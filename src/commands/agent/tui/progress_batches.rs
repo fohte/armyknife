@@ -668,6 +668,7 @@ mod tests {
             },
             ci_state: PrCiState::Successful,
             head_sha: None,
+            mergeable: None,
         }
     }
 
@@ -682,6 +683,7 @@ mod tests {
             },
             ci_state: PrCiState::Unknown,
             head_sha: None,
+            mergeable: None,
         }
     }
 
@@ -969,6 +971,7 @@ mod tests {
                     },
                     ci_state: PrCiState::InProgress,
                     head_sha: None,
+                    mergeable: None,
                 }),
                 lookup_unavailable: false,
             }],
@@ -1106,6 +1109,7 @@ mod tests {
             },
             ci_state: PrCiState::Successful,
             head_sha: None,
+            mergeable: None,
         };
         let plan = build_implementation_plan(
             &checklist,

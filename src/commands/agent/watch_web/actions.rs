@@ -5,15 +5,19 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use anyhow::Result;
-use axum::extract::{DefaultBodyLimit, Path as RoutePath, State};
+use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::routing::{get, post};
-use axum::{Json, Router};
-use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
+#[cfg(test)]
+use chrono::Utc;
 
 use super::super::store;
-use super::super::types::{Engine, Session, SessionStatus};
+#[cfg(test)]
+use super::super::types::Engine;
+use super::super::types::Session;
+use super::super::types::SessionStatus;
 use super::messages::RouteLoaders;
+use super::session_enrichment::SessionEnrichmentCache;
 #[cfg(test)]
 use crate::infra::process::SHELL_COMMANDS;
 use crate::shared::config::{self, Config};
@@ -38,10 +42,12 @@ mod proposals;
 mod queued_prompts;
 mod request_fields;
 mod restart;
+mod restart_all;
 pub(super) mod restart_when_idle;
 pub(super) mod resume;
 pub(super) mod rewind;
 mod runtime;
+mod session_controls;
 mod support;
 mod title;
 mod todos;
@@ -61,7 +67,7 @@ pub(super) use resume::PendingSessionResumes;
 pub(super) use runtime::{ActionRuntime, LiveActionRuntime};
 use support::{
     Success, load_session, load_session_start_generation, require_tmux, resolve_current_session_id,
-    resolve_sessions_dir, run_blocking, send_claude_escape,
+    resolve_sessions_dir, run_blocking,
 };
 pub(super) use until_done::{UntilDoneContinuation, continue_until_done};
 
@@ -72,6 +78,7 @@ pub(super) fn live_until_done_runtime() -> Arc<dyn ActionRuntime> {
 pub(in crate::commands::agent::watch_web) fn router_with_restart_dependencies(
     message_loaders: RouteLoaders,
     resume_pending: PendingSessionResumes,
+    pull_request_cache: SessionEnrichmentCache,
     session_action_locks: SessionActionLocks,
     restart_retries: RestartWhenIdleRetryScheduler,
     restart_shutdown: Option<tokio::sync::watch::Receiver<bool>>,
@@ -80,6 +87,7 @@ pub(in crate::commands::agent::watch_web) fn router_with_restart_dependencies(
         sessions_dir: None,
         attachment_dir: None,
         runtime: Arc::new(LiveActionRuntime),
+        pull_request_cache,
         vibe_config: Arc::new(config::load_config_or_default),
         repo_identity: Arc::new(crate::commands::agent::vibe::repo_identity_for_path),
         proposal_answer_locks: ProposalAnswerLocks::default(),
@@ -96,6 +104,8 @@ pub(in crate::commands::agent::watch_web) fn router_with_restart_dependencies(
             crate::commands::agent::claude_registry::load_peer_connection(session_id)
                 .map(|connection| connection.pid)
         }),
+        restart_all_liveness: restart_all::default_inspector(),
+        restart_all_when_idle_lock: Arc::new(tokio::sync::Mutex::new(())),
         message_loaders,
         close_checks_inspector: Arc::new(|session, stop_and_close| {
             Box::pin(
@@ -107,7 +117,7 @@ pub(in crate::commands::agent::watch_web) fn router_with_restart_dependencies(
 
 fn router_with_state(state: ActionState) -> Router {
     Router::new()
-        .route("/sessions/{id}/actions", get(actions))
+        .route("/sessions/{id}/actions", get(session_controls::actions))
         .route("/sessions/{id}/pane", get(pane::get_pane_snapshot))
         .route("/sessions/{id}/resume", post(resume::resume_session))
         .route("/sessions/{id}/resume/retry", post(resume::retry_resume))
@@ -116,6 +126,7 @@ fn router_with_state(state: ActionState) -> Router {
             "/sessions/{id}/restart/cancel",
             post(restart::cancel_restart_when_idle),
         )
+        .merge(restart_all::router())
         .route("/sessions/{id}/vibe", post(vibe::set_vibe))
         .route(
             "/sessions/{id}/messages",
@@ -165,13 +176,22 @@ fn router_with_state(state: ActionState) -> Router {
         )
         .route(
             "/sessions/{id}/permission/approve",
-            post(approve_permission),
+            post(session_controls::approve_permission),
         )
-        .route("/sessions/{id}/permission/reject", post(reject_permission))
-        .route("/sessions/{id}/interrupt", post(interrupt))
-        .route("/sessions/{id}/focus", post(focus))
-        .route("/sessions/{id}/read", post(mark_read))
-        .route("/sessions/{id}/primary-task", post(set_primary_task))
+        .route(
+            "/sessions/{id}/permission/reject",
+            post(session_controls::reject_permission),
+        )
+        .route(
+            "/sessions/{id}/interrupt",
+            post(session_controls::interrupt),
+        )
+        .route("/sessions/{id}/focus", post(session_controls::focus))
+        .route("/sessions/{id}/read", post(session_controls::mark_read))
+        .route(
+            "/sessions/{id}/primary-task",
+            post(session_controls::set_primary_task),
+        )
         .route("/sessions/{id}/close", post(close::close))
         .route(
             "/sessions/{id}/pull-requests/{number}/merge",
@@ -186,6 +206,7 @@ struct ActionState {
     sessions_dir: Option<PathBuf>,
     attachment_dir: Option<PathBuf>,
     runtime: Arc<dyn ActionRuntime>,
+    pull_request_cache: SessionEnrichmentCache,
     close_checks_inspector: CloseChecksInspector,
     vibe_config: VibeConfigLoader,
     repo_identity: RepoIdentityResolver,
@@ -202,6 +223,9 @@ struct ActionState {
     restart_shutdown: Option<tokio::sync::watch::Receiver<bool>>,
     process_is_alive: ProcessLiveness,
     current_peer_pid: CurrentPeerPidResolver,
+    restart_all_liveness: restart_all::RestartLivenessInspector,
+    // Cancel-all must wait for a bulk request to finish adding reservations.
+    restart_all_when_idle_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 type ProcessLiveness = Arc<dyn Fn(u32) -> bool + Send + Sync>;
@@ -221,281 +245,6 @@ pub(super) struct CommandResult {
     pub(super) stdout: String,
     pub(super) stderr: String,
     pub(super) timed_out: bool,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ActionCapabilities {
-    message: bool,
-    answer_question: bool,
-    resume: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    startup: Option<resume::ResumeStartupStatus>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    startup_at: Option<DateTime<Utc>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    resume_disabled_reason: Option<ResumeDisabledReason>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    permission: Option<PermissionCapabilities>,
-    interrupt: bool,
-    open_in_terminal: bool,
-    rewind: bool,
-    #[serde(skip_serializing_if = "is_false")]
-    restart: bool,
-}
-
-fn is_false(value: &bool) -> bool {
-    !*value
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-enum ResumeDisabledReason {
-    NoTmux,
-    WorkingDirectoryMissing,
-}
-
-#[derive(Serialize)]
-struct PermissionCapabilities {
-    approve: bool,
-    reject: bool,
-}
-
-async fn actions(
-    State(state): State<ActionState>,
-    RoutePath(id): RoutePath<String>,
-) -> Result<Json<ActionCapabilities>, ApiError> {
-    let current_id = resolve_current_session_id(&state, &id).await?;
-    let session = load_session(state.clone(), current_id.clone()).await?;
-    let session_start_generation = load_session_start_generation(&state, &current_id).await?;
-    let (startup, startup_at) = state
-        .resume_pending
-        .startup_status(&current_id, session.status, session_start_generation)
-        .await
-        .map_or((None, None), |(status, started_at)| {
-            (Some(status), Some(started_at))
-        });
-    let has_tmux = session.tmux_info.is_some();
-    let can_restart = restart::is_available(&state, &session, session_start_generation).await;
-    let can_resume_by_status =
-        matches!(session.status, SessionStatus::Ended | SessionStatus::Paused);
-    let has_working_directory = if can_resume_by_status && has_tmux {
-        let cwd = session.cwd.clone();
-        tokio::task::spawn_blocking(move || cwd.is_dir())
-            .await
-            .map_err(ApiError::internal)?
-    } else {
-        false
-    };
-    let resume_disabled_reason = if can_resume_by_status {
-        if !has_tmux {
-            Some(ResumeDisabledReason::NoTmux)
-        } else if !has_working_directory {
-            Some(ResumeDisabledReason::WorkingDirectoryMissing)
-        } else {
-            None
-        }
-    } else {
-        None
-    };
-    let has_live_session = session.status != SessionStatus::Ended;
-    Ok(Json(ActionCapabilities {
-        message: has_live_session,
-        answer_question: has_live_session
-            && session.engine == Engine::Claude
-            && session.has_pending_permission_requests(),
-        resume: can_resume_by_status && resume_disabled_reason.is_none(),
-        startup,
-        startup_at,
-        resume_disabled_reason,
-        permission: (has_live_session
-            && matches!(session.engine, Engine::Claude | Engine::Codex)
-            && session.has_pending_permission_requests())
-        .then_some(PermissionCapabilities {
-            approve: true,
-            reject: true,
-        }),
-        interrupt: session.status == SessionStatus::Running && has_tmux,
-        open_in_terminal: has_tmux,
-        rewind: super::rewind::can_rewind(&session),
-        restart: can_restart,
-    }))
-}
-
-async fn approve_permission(
-    State(state): State<ActionState>,
-    RoutePath(id): RoutePath<String>,
-    request: Option<Json<PermissionRequestAction>>,
-) -> Result<Json<Success>, ApiError> {
-    let request_id = require_permission_request_id(request)?;
-    resolve_permission_action(state, id, request_id, true).await
-}
-
-async fn reject_permission(
-    State(state): State<ActionState>,
-    RoutePath(id): RoutePath<String>,
-    request: Option<Json<PermissionRequestAction>>,
-) -> Result<Json<Success>, ApiError> {
-    let request_id = require_permission_request_id(request)?;
-    resolve_permission_action(state, id, request_id, false).await
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PermissionRequestAction {
-    request_id: Option<String>,
-}
-
-fn require_permission_request_id(
-    request: Option<Json<PermissionRequestAction>>,
-) -> Result<String, ApiError> {
-    request
-        .and_then(|Json(request)| request.request_id)
-        .filter(|request_id| !request_id.trim().is_empty())
-        .ok_or_else(|| ApiError::bad_request("requestId is required"))
-}
-
-async fn resolve_permission_action(
-    state: ActionState,
-    id: String,
-    request_id: String,
-    approved: bool,
-) -> Result<Json<Success>, ApiError> {
-    let session = load_session(state.clone(), id).await?;
-    if !matches!(session.engine, Engine::Claude | Engine::Codex) {
-        return Err(ApiError::conflict(
-            "permission approval is unavailable for this session",
-        ));
-    }
-    if session.status == SessionStatus::Ended {
-        return Err(ApiError::conflict("session has ended"));
-    }
-    let pending_request = session
-        .pending_permission_request_ids
-        .iter()
-        .find(|(agent_key, pending_request_id)| {
-            pending_request_id.as_str() == request_id
-                && session
-                    .pending_permission_agent_ids
-                    .contains(agent_key.as_str())
-        })
-        .map(|(agent_key, pending_request_id)| (agent_key.clone(), pending_request_id.clone()));
-    let Some((agent_key, request_id)) = pending_request else {
-        return Err(ApiError::conflict(
-            "permission request is no longer pending; answer it in the terminal",
-        ));
-    };
-    let decision = if approved {
-        store::PermissionRequestDecision::Allow
-    } else {
-        store::PermissionRequestDecision::Deny {
-            message: "Rejected from watch-web.".to_string(),
-            interrupt: false,
-        }
-    };
-    let sessions_dir = resolve_sessions_dir(state.sessions_dir).map_err(ApiError::internal)?;
-    let resolution = run_blocking(move || {
-        store::resolve_permission_request(
-            &sessions_dir,
-            &session.session_id,
-            &agent_key,
-            &request_id,
-            &decision,
-        )
-    })
-    .await?;
-    match resolution {
-        store::PermissionRequestResolution::Resolved => {}
-        store::PermissionRequestResolution::Missing
-        | store::PermissionRequestResolution::Finished => {
-            return Err(ApiError::conflict(
-                "permission request is no longer pending; answer it in the terminal",
-            ));
-        }
-    }
-    Ok(Json(Success::new()))
-}
-
-async fn interrupt(
-    State(state): State<ActionState>,
-    RoutePath(id): RoutePath<String>,
-) -> Result<Json<Success>, ApiError> {
-    let session = load_session(state.clone(), id).await?;
-    if session.status == SessionStatus::Ended {
-        return Err(ApiError::conflict("session has ended"));
-    }
-    if session.status != SessionStatus::Running {
-        return Err(ApiError::conflict("session is not running"));
-    }
-    let _guard = state
-        .interrupt_locks
-        .try_acquire(&session.session_id)
-        .await
-        .ok_or_else(|| ApiError::conflict("interrupt is already in progress"))?;
-
-    let runtime = state.runtime;
-    match session.engine {
-        Engine::Codex => {
-            let thread_id = session.session_id;
-            run_blocking(move || runtime.interrupt_codex(&thread_id)).await?;
-        }
-        Engine::Claude => {
-            let tmux_info = require_tmux(&session)?;
-            send_claude_escape(runtime, tmux_info).await?;
-        }
-    }
-    Ok(Json(Success::new()))
-}
-
-async fn focus(
-    State(state): State<ActionState>,
-    RoutePath(id): RoutePath<String>,
-) -> Result<Json<Success>, ApiError> {
-    let session = load_session(state.clone(), id).await?;
-    let tmux_info = require_tmux(&session)?;
-    let runtime = state.runtime;
-    let tmux_info = tmux_info.clone();
-    run_blocking(move || runtime.focus(&tmux_info)).await?;
-    Ok(Json(Success::new()))
-}
-
-async fn mark_read(
-    State(state): State<ActionState>,
-    RoutePath(id): RoutePath<String>,
-) -> Result<Json<Success>, ApiError> {
-    let session = load_session(state.clone(), id.clone()).await?;
-    let sessions_dir = resolve_sessions_dir(state.sessions_dir).map_err(ApiError::internal)?;
-    run_blocking(move || {
-        store::mark_session_read_in(&sessions_dir, &session.session_id, Utc::now())
-    })
-    .await?;
-    Ok(Json(Success::new()))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PrimaryTaskRequest {
-    task_id: String,
-}
-
-async fn set_primary_task(
-    State(state): State<ActionState>,
-    RoutePath(id): RoutePath<String>,
-    Json(request): Json<PrimaryTaskRequest>,
-) -> Result<Json<Success>, ApiError> {
-    let session = load_session(state.clone(), id).await?;
-    if request.task_id.trim().is_empty() {
-        return Err(ApiError::bad_request("taskId cannot be empty"));
-    }
-    let sessions_dir = resolve_sessions_dir(state.sessions_dir).map_err(ApiError::internal)?;
-    let changed = run_blocking(move || {
-        store::set_watch_web_primary_task_in(&sessions_dir, &session.session_id, &request.task_id)
-    })
-    .await?;
-    if !changed {
-        return Err(ApiError::not_found());
-    }
-    Ok(Json(Success::new()))
 }
 
 #[cfg(test)]
@@ -583,6 +332,9 @@ mod tests {
     #[path = "restart.rs"]
     mod restart;
 
+    #[path = "restart_all.rs"]
+    mod restart_all;
+
     #[path = "todos.rs"]
     mod todos;
 
@@ -612,6 +364,8 @@ mod tests {
         pub(super) restart_notifications: tokio::sync::Notify,
         message_error: Mutex<Option<String>>,
         restart_error: Mutex<Option<String>>,
+        restart_errors_by_session: Mutex<std::collections::HashMap<String, String>>,
+        restart_agent_not_running: Mutex<bool>,
         rewind_not_available: Mutex<bool>,
         after_message: Mutex<Option<Box<dyn FnOnce() + Send>>>,
         message_gate: Mutex<
@@ -656,6 +410,8 @@ mod tests {
                 restart_notifications: tokio::sync::Notify::new(),
                 message_error: Mutex::new(None),
                 restart_error: Mutex::new(None),
+                restart_errors_by_session: Mutex::new(std::collections::HashMap::new()),
+                restart_agent_not_running: Mutex::new(false),
                 rewind_not_available: Mutex::new(false),
                 after_message: Mutex::new(None),
                 message_gate: Mutex::new(None),
@@ -812,7 +568,18 @@ mod tests {
                 "engine": session.engine,
             }));
             self.restart_notifications.notify_one();
-            if let Some(error) = self.restart_error.lock().unwrap().clone() {
+            if *self.restart_agent_not_running.lock().unwrap() {
+                return Err(super::super::session_restart::AgentNotRunningError.into());
+            }
+            let session_error = self
+                .restart_errors_by_session
+                .lock()
+                .unwrap()
+                .get(&session.session_id)
+                .cloned();
+            if let Some(error) =
+                session_error.or_else(|| self.restart_error.lock().unwrap().clone())
+            {
                 if let Some(sessions_dir) = self.sessions_dir.lock().unwrap().clone() {
                     store::update_session_in(&sessions_dir, &session.session_id, |stored| {
                         stored.status = SessionStatus::Paused;
@@ -1018,6 +785,8 @@ mod tests {
         process_is_alive: Arc<Mutex<bool>>,
         current_peer_pid: Arc<Mutex<Option<u32>>>,
         pub(super) session_action_locks: SessionActionLocks,
+        pub(super) restart_all_liveness_values:
+            Arc<Mutex<std::collections::HashMap<String, super::restart_all::AgentLiveness>>>,
     }
 
     impl ActionContext {
@@ -1031,7 +800,17 @@ mod tests {
         }
 
         fn router(&self) -> Router {
-            self.router_with_proposal_answer_locks().0
+            self.router_with_pull_request_cache(SessionEnrichmentCache::new(
+                self.resume_updates.clone(),
+            ))
+        }
+
+        fn router_with_pull_request_cache(
+            &self,
+            pull_request_cache: SessionEnrichmentCache,
+        ) -> Router {
+            self.router_with_loaders_and_cache(empty_message_loaders(), pull_request_cache)
+                .0
         }
 
         fn router_with_proposal_answer_locks(&self) -> (Router, ProposalAnswerLocks) {
@@ -1057,6 +836,7 @@ mod tests {
                 sessions_dir: Some(self.temp_dir.path().join("sessions")),
                 attachment_dir: Some(self.temp_dir.path().join("attachments")),
                 runtime: self.runtime.clone(),
+                pull_request_cache: SessionEnrichmentCache::new(self.resume_updates.clone()),
                 close_checks_inspector: test_close_checks_inspector(),
                 vibe_config: Arc::new(vibe_config),
                 repo_identity: Arc::new(repo_identity),
@@ -1073,6 +853,10 @@ mod tests {
                 restart_shutdown: None,
                 process_is_alive,
                 current_peer_pid,
+                restart_all_liveness: super::restart_all::fake_inspector(
+                    self.restart_all_liveness_values.clone(),
+                ),
+                restart_all_when_idle_lock: Arc::new(tokio::sync::Mutex::new(())),
                 message_loaders: empty_message_loaders(),
             })
         }
@@ -1084,6 +868,7 @@ mod tests {
                 sessions_dir: Some(self.temp_dir.path().join("sessions")),
                 attachment_dir: Some(self.temp_dir.path().join("attachments")),
                 runtime: self.runtime.clone(),
+                pull_request_cache: SessionEnrichmentCache::new(self.resume_updates.clone()),
                 close_checks_inspector: test_close_checks_inspector(),
                 vibe_config: Arc::new(Config::default),
                 repo_identity: Arc::new(|_| None),
@@ -1100,6 +885,10 @@ mod tests {
                 restart_shutdown: None,
                 process_is_alive,
                 current_peer_pid,
+                restart_all_liveness: super::restart_all::fake_inspector(
+                    self.restart_all_liveness_values.clone(),
+                ),
+                restart_all_when_idle_lock: Arc::new(tokio::sync::Mutex::new(())),
                 message_loaders: empty_message_loaders(),
             });
             (router, permission_denied_locks)
@@ -1109,12 +898,24 @@ mod tests {
             &self,
             message_loaders: super::super::messages::RouteLoaders,
         ) -> (Router, ProposalAnswerLocks) {
+            self.router_with_loaders_and_cache(
+                message_loaders,
+                SessionEnrichmentCache::new(self.resume_updates.clone()),
+            )
+        }
+
+        fn router_with_loaders_and_cache(
+            &self,
+            message_loaders: super::super::messages::RouteLoaders,
+            pull_request_cache: SessionEnrichmentCache,
+        ) -> (Router, ProposalAnswerLocks) {
             let proposal_answer_locks = ProposalAnswerLocks::default();
             let (process_is_alive, current_peer_pid) = self.process_resolvers();
             let router = router_with_state(ActionState {
                 sessions_dir: Some(self.temp_dir.path().join("sessions")),
                 attachment_dir: Some(self.temp_dir.path().join("attachments")),
                 runtime: self.runtime.clone(),
+                pull_request_cache,
                 close_checks_inspector: test_close_checks_inspector(),
                 vibe_config: Arc::new(Config::default),
                 repo_identity: Arc::new(|_| None),
@@ -1131,6 +932,10 @@ mod tests {
                 restart_shutdown: None,
                 process_is_alive,
                 current_peer_pid,
+                restart_all_liveness: super::restart_all::fake_inspector(
+                    self.restart_all_liveness_values.clone(),
+                ),
+                restart_all_when_idle_lock: Arc::new(tokio::sync::Mutex::new(())),
                 message_loaders,
             });
             (router, proposal_answer_locks)
@@ -1291,6 +1096,7 @@ mod tests {
             process_is_alive: Arc::new(Mutex::new(false)),
             current_peer_pid: Arc::new(Mutex::new(None)),
             session_action_locks: SessionActionLocks::default(),
+            restart_all_liveness_values: Arc::new(Mutex::new(std::collections::HashMap::new())),
         }
     }
 
@@ -2437,7 +2243,9 @@ mod tests {
             .await
             .unwrap();
 
-        let can_restart = status != SessionStatus::Ended && has_pane && !sweep_signaled;
+        let can_restart = !matches!(status, SessionStatus::Ended | SessionStatus::Paused)
+            && has_pane
+            && !sweep_signaled;
         let mut expected = json!({
             "status": StatusCode::OK.as_u16(),
             "body": {

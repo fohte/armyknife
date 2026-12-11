@@ -158,6 +158,7 @@ function WorkspaceProbe({
     closeConfirmationSession: confirmationSession,
     closeConfirmationChildren: [],
     discardConfirmation,
+    restartAllDialogState: null,
   }
   const actions: AppWorkspaceProps['actions'] = {
     setInboxFilterQuery: noop,
@@ -215,6 +216,9 @@ function WorkspaceProbe({
     onComposerFocusRequestHandled: noop,
     focusSession: noop,
     runPaletteCommand: noop,
+    cancelRestartAllDialog: noop,
+    changeRestartAllEngine: () => Promise.resolve(),
+    confirmRestartAll: () => Promise.resolve(),
     navigate: noop,
     clearLinkedMessage: noop,
     closeMobileNav: noop,

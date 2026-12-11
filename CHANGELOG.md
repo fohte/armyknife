@@ -1,5 +1,49 @@
 # Changelog
 
+## [0.1.1145](https://github.com/fohte/armyknife/compare/v0.1.1144...v0.1.1145) (2026-12-11)
+
+
+### Bug Fixes
+
+* **watch-web:** expose commands in child todos ([#2796](https://github.com/fohte/armyknife/issues/2796)) ([990eaa4](https://github.com/fohte/armyknife/commit/990eaa4376c02ad64012d0e959b966015db0829c))
+
+## [0.1.1144](https://github.com/fohte/armyknife/compare/v0.1.1143...v0.1.1144) (2026-12-11)
+
+
+### Features
+
+* **agent/watch-web:** filter bulk restarts ([#2794](https://github.com/fohte/armyknife/issues/2794)) ([c24d9fc](https://github.com/fohte/armyknife/commit/c24d9fc0d7465bf1c8dff2ef553754c1bd09cfce))
+
+## [0.1.1143](https://github.com/fohte/armyknife/compare/v0.1.1142...v0.1.1143) (2026-12-11)
+
+
+### Bug Fixes
+
+* **agent/resume:** preserve reasoning effort ([#2792](https://github.com/fohte/armyknife/issues/2792)) ([62d3576](https://github.com/fohte/armyknife/commit/62d357695348105bea776c7bab0a41c8e2d49c71))
+
+## [0.1.1142](https://github.com/fohte/armyknife/compare/v0.1.1141...v0.1.1142) (2026-12-10)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** hide merge on PR conflicts ([#2788](https://github.com/fohte/armyknife/issues/2788)) ([f3d8d23](https://github.com/fohte/armyknife/commit/f3d8d23714b64d3741983197e3cf02f55d4df416))
+* **agent-watch-web:** refresh merged PRs ([#2790](https://github.com/fohte/armyknife/issues/2790)) ([ee74be9](https://github.com/fohte/armyknife/commit/ee74be921deaa35e9c86c00b34080de913842943))
+* **agent/watch-web:** include mergeable in test fixture ([#2791](https://github.com/fohte/armyknife/issues/2791)) ([5665b4e](https://github.com/fohte/armyknife/commit/5665b4ee4a2548902a4d9da034cb07e579364c3c))
+
+## [0.1.1141](https://github.com/fohte/armyknife/compare/v0.1.1140...v0.1.1141) (2026-12-10)
+
+
+### Features
+
+* **agent/watch-web:** bulk restart API ([#2785](https://github.com/fohte/armyknife/issues/2785)) ([303a98b](https://github.com/fohte/armyknife/commit/303a98b6817b579eebe38a6c55c40f933413b15b))
+
+## [0.1.1140](https://github.com/fohte/armyknife/compare/v0.1.1139...v0.1.1140) (2026-12-10)
+
+
+### Bug Fixes
+
+* **agent/watch-web:** avoid reviving exited agents ([#2781](https://github.com/fohte/armyknife/issues/2781)) ([0d9c790](https://github.com/fohte/armyknife/commit/0d9c790e4c28d182853cc43c26aad46c785bc35c))
+
 ## [0.1.1139](https://github.com/fohte/armyknife/compare/v0.1.1138...v0.1.1139) (2026-12-09)
 
 

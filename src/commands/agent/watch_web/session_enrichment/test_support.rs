@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rstest::fixture;
@@ -10,8 +11,9 @@ use crate::commands::agent::watch_web::blockers::{
     SessionBlockerKind, SessionBlockerState, SessionBlockerView,
 };
 
-use super::{FETCH_TIMEOUT, TqRefreshPlan};
+use super::{FETCH_TIMEOUT, SessionPullRequestInfo, TqRefreshPlan};
 
+use crate::infra::github::{PrCiState, PrInfo, PrNumberQuery, PrProgressInfo, PrState};
 use chrono::{TimeZone, Utc};
 
 use crate::commands::agent::tq_session_tasks::SessionTask;
@@ -76,6 +78,82 @@ pub(super) fn cache_with_fetchers(
 pub(super) struct CacheHarness {
     pub(super) cache: SessionEnrichmentCache,
     pub(super) receiver: watch::Receiver<()>,
+}
+
+pub(super) type PullRequestFetchScope = (
+    HashSet<(String, String, String)>,
+    HashSet<(String, String, u64)>,
+);
+
+pub(super) struct PullRequestFetcherHarness {
+    pub(super) fetcher: PullRequestFetcher,
+    pub(super) calls: Arc<AtomicUsize>,
+    pub(super) fetched_scopes: Arc<Mutex<Vec<PullRequestFetchScope>>>,
+}
+
+#[fixture]
+pub(super) fn pull_request_fetcher_harness() -> PullRequestFetcherHarness {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let fetch_calls = Arc::clone(&calls);
+    let fetched_scopes = Arc::new(Mutex::new(Vec::new()));
+    let recorded_scopes = Arc::clone(&fetched_scopes);
+    let fetcher: PullRequestFetcher = Arc::new(move |sessions, queries| {
+        let call = fetch_calls.fetch_add(1, Ordering::SeqCst);
+        let branch_keys = sessions
+            .iter()
+            .filter_map(|session| session.pr_context.as_ref())
+            .map(|context| {
+                (
+                    context.owner.clone(),
+                    context.repo.clone(),
+                    context.branch.clone(),
+                )
+            })
+            .collect::<HashSet<_>>();
+        let number_keys = queries
+            .iter()
+            .map(PrNumberQuery::key)
+            .collect::<HashSet<_>>();
+        recorded_scopes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((branch_keys, number_keys));
+        Box::pin(async move {
+            let mut refreshed = sessions
+                .into_iter()
+                .filter_map(|session| session.pr_context)
+                .map(|context| {
+                    let state = if call > 0 {
+                        PrState::Merged
+                    } else {
+                        PrState::Open
+                    };
+                    (
+                        PullRequestKey::Branch((context.owner, context.repo, context.branch)),
+                        Some(pull_request_progress(11, state)),
+                    )
+                })
+                .collect::<HashMap<_, _>>();
+            refreshed.extend(queries.into_iter().map(|query| {
+                let state = if call > 0 && query.number == 11 {
+                    PrState::Merged
+                } else {
+                    PrState::Open
+                };
+                (
+                    PullRequestKey::Number(query.key()),
+                    Some(pull_request_progress(query.number, state)),
+                )
+            }));
+            Ok(refreshed)
+        })
+    });
+
+    PullRequestFetcherHarness {
+        fetcher,
+        calls,
+        fetched_scopes,
+    }
 }
 
 pub(super) type CacheFactory = fn(TaskMetadataFetcher, Option<PullRequestFetcher>) -> CacheHarness;
@@ -377,5 +455,33 @@ pub(super) fn blocker(state: SessionBlockerState) -> SessionBlockerView {
         url: None,
         state,
         references: Vec::new(),
+    }
+}
+
+pub(super) fn pull_request_progress(number: u64, state: PrState) -> PrProgressInfo {
+    PrProgressInfo {
+        pull_request: PrInfo {
+            number,
+            title: format!("Example pull request {number}"),
+            state,
+            url: format!("https://github.com/example-owner/example-repository/pull/{number}"),
+            merged_at: None,
+        },
+        ci_state: PrCiState::Successful,
+        head_sha: Some("sample-head".to_string()),
+        mergeable: None,
+    }
+}
+
+pub(super) fn session_pull_request_info(
+    number: u64,
+    state: PrState,
+    from_cwd_branch: bool,
+) -> SessionPullRequestInfo {
+    SessionPullRequestInfo {
+        owner: "example-owner".to_string(),
+        repo: "example-repository".to_string(),
+        progress: pull_request_progress(number, state),
+        from_cwd_branch,
     }
 }

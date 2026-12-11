@@ -173,9 +173,19 @@ pub fn finish_command_error(command: &str, error: &Error) {
     finish_command_error_with_state(active_run, command, error);
 }
 
-/// Records an error as an intentional exit while preserving its fingerprint.
+/// Records an error with its dedicated exit code using the active command's classification.
 pub fn finish_error_with_exit_code(error: &Error, code: i32) {
-    finish_with_error(error, code, JournalResult::Exit);
+    let Some(active_run) = ACTIVE_RUN.get() else {
+        return;
+    };
+    let command = active_run
+        .lock()
+        .ok()
+        .and_then(|active_run| active_run.as_ref().map(|run| run.command.clone()));
+    let Some(command) = command else {
+        return;
+    };
+    finish_command_error_with_exit_code_with_state(active_run, &command, error, code);
 }
 
 /// Records a panic command exit if a release run was started.
@@ -226,24 +236,26 @@ pub fn finish_graceful_signal(signal: i32) {
     finish_signal_with_state(active_run, signal, true);
 }
 
-fn finish_with_error(error: &Error, exit_code: i32, result: JournalResult) {
-    let Some(active_run) = ACTIVE_RUN.get() else {
-        return;
-    };
-    finish_error_result_with_state(active_run, error, exit_code, result);
-}
-
 fn finish_command_error_with_state(
     active_run: &Mutex<Option<RunMetadata>>,
     command: &str,
     error: &Error,
+) {
+    finish_command_error_with_exit_code_with_state(active_run, command, error, 1);
+}
+
+fn finish_command_error_with_exit_code_with_state(
+    active_run: &Mutex<Option<RunMetadata>>,
+    command: &str,
+    error: &Error,
+    exit_code: i32,
 ) {
     let result = if is_short_lived_command(command) {
         JournalResult::Error
     } else {
         JournalResult::Exit
     };
-    finish_error_result_with_state(active_run, error, 1, result);
+    finish_error_result_with_state(active_run, error, exit_code, result);
 }
 
 fn finish_with_active(
@@ -451,10 +463,10 @@ mod tests {
 
     use super::{
         JournalResult, PANIC_EXIT_CODE, RunMetadata, error_fingerprint,
-        finish_command_error_with_state, finish_error_result_with_state,
-        finish_exit_code_with_active, finish_panic_with_state, finish_signal_with_state,
-        finish_usage_with_active, is_network_error, is_short_lived_command, read_version,
-        record_exec_handoff_with_state, start_with_config,
+        finish_command_error_with_exit_code_with_state, finish_command_error_with_state,
+        finish_error_result_with_state, finish_exit_code_with_active, finish_panic_with_state,
+        finish_signal_with_state, finish_usage_with_active, is_network_error,
+        is_short_lived_command, read_version, record_exec_handoff_with_state, start_with_config,
     };
     use crate::shared::update::{
         FailureReason, PreviousVersionErrors, RollbackJudgment, RollbackTrigger, judge_rollback,
@@ -665,6 +677,48 @@ mod tests {
                     "timestamp_ms": 0,
                     "result": expected_result,
                     "exit_code": 1,
+                    "error_fingerprint": "synthetic command failure",
+                    "is_network_error": false,
+                    "signal": null,
+                    "process_start_time": "<process-start-time>",
+                }),
+            ],
+        );
+    }
+
+    #[rstest]
+    fn records_dedicated_exit_code_errors_with_the_command_classification(tempdir: TempDir) {
+        let command = "fixture review";
+        let started_run = start_run(tempdir, command);
+        let error = anyhow::anyhow!("synthetic command failure");
+        finish_command_error_with_exit_code_with_state(&started_run.active_run, command, &error, 7);
+
+        assert_eq!(
+            journal_entries(&started_run.state_dir),
+            vec![
+                json!({
+                    "schema_version": 1,
+                    "event": "start",
+                    "pid": 0,
+                    "version": "<version>",
+                    "command": command,
+                    "timestamp_ms": 0,
+                    "result": null,
+                    "exit_code": null,
+                    "error_fingerprint": null,
+                    "is_network_error": null,
+                    "signal": null,
+                    "process_start_time": "<process-start-time>",
+                }),
+                json!({
+                    "schema_version": 1,
+                    "event": "finish",
+                    "pid": 0,
+                    "version": "<version>",
+                    "command": command,
+                    "timestamp_ms": 0,
+                    "result": "exit",
+                    "exit_code": 7,
                     "error_fingerprint": "synthetic command failure",
                     "is_network_error": false,
                     "signal": null,

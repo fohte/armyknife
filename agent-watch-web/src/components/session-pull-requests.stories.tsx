@@ -442,6 +442,24 @@ export const AFailingPullRequestCannotBeMergedOnMobile: Story = {
   decorators: [mobileMergeListDecorator],
 }
 
+export const AConflictingPullRequestCannotBeMerged: Story = {
+  name: 'The desktop list explains that a conflicting pull request cannot be merged',
+  args: {
+    pullRequests: [{ ...mergeablePullRequest, mergeable: 'CONFLICTING' }],
+    open: true,
+  },
+}
+
+export const AConflictingPullRequestCannotBeMergedOnMobile: Story = {
+  name: 'The mobile sheet explains why a conflicting pull request cannot be merged',
+  args: {
+    pullRequests: [{ ...mergeablePullRequest, mergeable: 'CONFLICTING' }],
+    isMobile: true,
+    open: true,
+  },
+  decorators: [mobileMergeListDecorator],
+}
+
 export const MobileCompactHeaderButton: Story = {
   name: 'The mobile header shows a compact pull request icon and total count',
   args: {
