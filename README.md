@@ -1349,6 +1349,8 @@ By default, watch-web accepts loopback Host values. To access it through a proxy
 
 `GET /api/events` sends per-session usage for Claude Code and Codex plus the latest quota for each engine with the `usage` event, and sends `usage-error` when a snapshot cannot be loaded. It emits `review-documents` with the `changed` payload when a PR draft file changes.
 
+Set both `ARMYKNIFE_CLIPROXYAPI_URL` (the management API base URL) and `ARMYKNIFE_CLIPROXYAPI_API_KEY` to show Claude account quotas from CLIProxyAPI in the quota panel. The panel shows each account's last recorded quota observation, which may be stale when that account has not handled a request. Management API errors appear separately from direct Claude and Codex quotas.
+
 Files sent by an agent are served by `GET /api/sessions/{id}/files/{file_id}` only when recorded for that session, or by `GET /api/sessions/{id}/transcript-files/{tool_use_id}/{index}` only when the session transcript contains the matching file-send record and file index.
 
 - `GET /api/sessions/{id}/review-document` returns a `revision` with the active review document's frontmatter and Markdown body. The session list includes `reviewDocumentCount` for recognized review markers and `reviewDocumentId` when an editor lock is active. Legacy v2 and unversioned markers are recognized only while their document lock is active.

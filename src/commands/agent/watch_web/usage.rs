@@ -13,6 +13,7 @@ use crate::commands::agent::store;
 use crate::commands::agent::types::{Engine, Session};
 use crate::commands::agent::usage::codex;
 use crate::commands::agent::usage::model::{EngineQuota, EngineQuotas, UsageResponse};
+use crate::commands::agent::watch_web::cliproxyapi;
 
 pub(super) trait UsageSource: Clone + Send + Sync + 'static {
     fn load(
@@ -27,6 +28,7 @@ pub(super) struct LiveUsageSource {
     transcript_cache: Arc<Mutex<codex::TranscriptCache>>,
     codex_home: Option<PathBuf>,
     codex_quota_cache: Arc<Mutex<CodexQuotaCache>>,
+    cliproxyapi_source: cliproxyapi::Source,
 }
 
 impl LiveUsageSource {
@@ -37,6 +39,7 @@ impl LiveUsageSource {
             transcript_cache: Arc::default(),
             codex_home,
             codex_quota_cache: Arc::new(Mutex::new(CodexQuotaCache::default())),
+            cliproxyapi_source: cliproxyapi::Source::from_env(),
         }
     }
 }
@@ -47,7 +50,7 @@ impl UsageSource for LiveUsageSource {
         let transcript_cache = Arc::clone(&self.transcript_cache);
         let codex_home = self.codex_home.clone();
         let codex_quota_cache = Arc::clone(&self.codex_quota_cache);
-        tokio::task::spawn_blocking(move || {
+        let mut usage = tokio::task::spawn_blocking(move || {
             load_usage_response(
                 &store,
                 &transcript_cache,
@@ -56,7 +59,9 @@ impl UsageSource for LiveUsageSource {
                 rescan_codex_rollouts,
             )
         })
-        .await?
+        .await??;
+        usage.cli_proxy_api = self.cliproxyapi_source.load().await;
+        Ok(usage)
     }
 }
 
@@ -486,6 +491,7 @@ fn usage_response(
     UsageResponse {
         sessions: response_sessions,
         quotas,
+        cli_proxy_api: None,
     }
 }
 
@@ -521,6 +527,7 @@ mod tests {
             Ok(UsageResponse {
                 sessions: Vec::new(),
                 quotas: EngineQuotas::default(),
+                cli_proxy_api: None,
             })
         }
     }
@@ -795,6 +802,7 @@ mod tests {
                             .to_utc(),
                     }),
                 },
+                cli_proxy_api: None,
             },
         );
     }
@@ -870,6 +878,7 @@ mod tests {
                             .to_utc(),
                     }),
                 },
+                cli_proxy_api: None,
             },
         );
     }
@@ -953,6 +962,7 @@ mod tests {
                             .to_utc(),
                     }),
                 },
+                cli_proxy_api: None,
             },
         );
     }
@@ -1018,6 +1028,7 @@ mod tests {
                             .to_utc(),
                     }),
                 },
+                cli_proxy_api: None,
             },
         );
     }
@@ -1096,6 +1107,7 @@ mod tests {
                             .to_utc(),
                     }),
                 },
+                cli_proxy_api: None,
             },
         );
     }

@@ -320,6 +320,7 @@ export function AgentWatchNav({
         />
       </div>
       <QuotaPanel
+        cliProxyApi={usage?.cliProxyApi}
         error={error}
         isMobile={isMobile}
         quotas={usage?.quotas ?? null}
