@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1145](https://github.com/fohte/armyknife/compare/v0.1.1144...v0.1.1145) (2026-12-11)
+
+
+### Bug Fixes
+
+* **watch-web:** expose commands in child todos ([#2796](https://github.com/fohte/armyknife/issues/2796)) ([990eaa4](https://github.com/fohte/armyknife/commit/990eaa4376c02ad64012d0e959b966015db0829c))
+
 ## [0.1.1144](https://github.com/fohte/armyknife/compare/v0.1.1143...v0.1.1144) (2026-12-11)
 
 
