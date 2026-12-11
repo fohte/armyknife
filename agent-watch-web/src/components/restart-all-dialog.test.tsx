@@ -24,6 +24,26 @@ function dialogButton(label: string) {
   return button
 }
 
+function engineSelectionState(select: HTMLSelectElement) {
+  return {
+    value: select.value,
+    options: Array.from(select.options, ({ value, textContent }) => ({
+      value,
+      label: textContent,
+    })),
+  }
+}
+
+function restartControlState(
+  confirmButton: HTMLButtonElement,
+  engineSelect: HTMLSelectElement,
+) {
+  return {
+    confirmDisabled: confirmButton.disabled,
+    engineDisabled: engineSelect.disabled,
+  }
+}
+
 function renderConfirmation(
   mode: 'immediate' | 'whenIdle',
   targets: readonly { sessionId: string }[],
@@ -197,12 +217,14 @@ it('offers every engine filter with All engines selected', () => {
   )
   if (engineSelect === null) throw new Error('Expected an engine selector')
 
-  expect(
-    `${engineSelect.value}|${Array.from(
-      engineSelect.options,
-      ({ value, textContent }) => `${value}:${textContent}`,
-    ).join('|')}`,
-  ).toBe('all|all:All engines|claude:Claude Code|codex:Codex')
+  expect(engineSelectionState(engineSelect)).toEqual({
+    value: 'all',
+    options: [
+      { value: 'all', label: 'All engines' },
+      { value: 'claude', label: 'Claude Code' },
+      { value: 'codex', label: 'Codex' },
+    ],
+  })
 })
 
 it('keeps the confirmation open while the filtered preview refreshes', () => {
@@ -237,8 +259,8 @@ it('keeps the confirmation open while the filtered preview refreshes', () => {
     'Restart all when idle',
   ])
   expect(
-    `${String(dialogButton('Restart all when idle').disabled)}:${String(engineSelect.disabled)}`,
-  ).toBe('true:false')
+    restartControlState(dialogButton('Restart all when idle'), engineSelect),
+  ).toEqual({ confirmDisabled: true, engineDisabled: false })
 })
 
 it('disables immediate restart when no targets are available', () => {
