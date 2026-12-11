@@ -3,12 +3,13 @@ use std::process::ExitStatus;
 
 use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Utc};
-use clap::Args;
+use clap::{Args, ValueEnum};
 use thiserror::Error;
 
 use super::store;
 use super::types::{
-    Engine, Session, SessionStatus, TMUX_SESSION_OPTION, TmuxInfo, resolve_session_option,
+    Engine, ReasoningEffort, Session, SessionStatus, TMUX_SESSION_OPTION, TmuxInfo,
+    resolve_session_option,
 };
 use crate::infra::process::{self, SHELL_COMMANDS};
 use crate::infra::tmux;
@@ -64,7 +65,10 @@ pub fn run(args: &ResumeArgs) -> Result<()> {
     let stored_engine = stored_session.as_ref().map(|session| session.engine);
     let engine = resolve_resume_engine(args.engine, stored_engine);
 
-    let (binary_name, resume_args) = resume_binary_and_args(engine, &session_id);
+    let effort = stored_session
+        .as_ref()
+        .and_then(|session| session.effort.as_deref());
+    let (binary_name, resume_args) = resume_binary_and_args(engine, &session_id, effort);
 
     let binary_path = find_command_path(binary_name)
         .ok_or_else(|| anyhow::anyhow!("Could not find '{binary_name}' command in PATH"))?;
@@ -323,12 +327,21 @@ fn restore_failed_codex_resume_in(
 /// Binary name and CLI args needed to resume `session_id` for `engine`.
 /// Codex's resume is a subcommand (`codex resume <id>`), not a flag like
 /// Claude Code's `--resume`.
-fn resume_binary_and_args(engine: Engine, session_id: &str) -> (&'static str, Vec<String>) {
+fn resume_binary_and_args(
+    engine: Engine,
+    session_id: &str,
+    effort: Option<&str>,
+) -> (&'static str, Vec<String>) {
     match engine {
-        Engine::Claude => (
-            "claude",
-            vec!["--resume".to_string(), session_id.to_string()],
-        ),
+        Engine::Claude => {
+            let mut args = vec!["--resume".to_string(), session_id.to_string()];
+            if let Some(effort) =
+                effort.and_then(|value| ReasoningEffort::from_str(value, false).ok())
+            {
+                args.extend(["--effort".to_string(), effort.as_str().to_string()]);
+            }
+            ("claude", args)
+        }
         Engine::Codex => ("codex", vec!["resume".to_string(), session_id.to_string()]),
     }
 }
@@ -706,19 +719,34 @@ mod tests {
         #[case::claude(
             Engine::Claude,
             "session-1",
+            Some("xhigh"),
+            ("claude", vec!["--resume".to_string(), "session-1".to_string(), "--effort".to_string(), "xhigh".to_string()])
+        )]
+        #[case::claude_without_effort(
+            Engine::Claude,
+            "session-1",
+            None,
+            ("claude", vec!["--resume".to_string(), "session-1".to_string()])
+        )]
+        #[case::claude_with_unrecognized_effort(
+            Engine::Claude,
+            "session-1",
+            Some("unexpected"),
             ("claude", vec!["--resume".to_string(), "session-1".to_string()])
         )]
         #[case::codex(
             Engine::Codex,
             "session-1",
+            Some("xhigh"),
             ("codex", vec!["resume".to_string(), "session-1".to_string()])
         )]
         fn cases(
             #[case] engine: Engine,
             #[case] session_id: &str,
+            #[case] effort: Option<&str>,
             #[case] expected: (&str, Vec<String>),
         ) {
-            assert_eq!(resume_binary_and_args(engine, session_id), expected);
+            assert_eq!(resume_binary_and_args(engine, session_id, effort), expected);
         }
     }
 
