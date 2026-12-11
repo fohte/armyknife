@@ -278,26 +278,32 @@ fn linked_task_pr_queries_for_session(
         .get(&session.session_id)
         .into_iter()
         .flatten()
-        .filter(|task| {
-            !session
-                .ancestor_session_ids
-                .iter()
-                .any(|ancestor_session_id| {
-                    task_metadata
-                        .links
-                        .get(ancestor_session_id)
-                        .is_some_and(|ancestor_tasks| {
-                            ancestor_tasks
-                                .iter()
-                                .any(|ancestor_task| ancestor_task.task_id == task.task_id)
-                        })
-                })
-        })
+        .filter(|task| !task_is_linked_to_ancestor(session, &task.task_id, task_metadata))
         .filter_map(|task| task_metadata.github_links.get(&task.task_id))
         .flatten()
         .filter_map(task_pr_query)
         .filter(|query| seen.insert(query.key()))
         .collect()
+}
+
+fn task_is_linked_to_ancestor(
+    session: &Session,
+    task_id: &str,
+    task_metadata: &SessionTaskMetadata,
+) -> bool {
+    session
+        .ancestor_session_ids
+        .iter()
+        .any(|ancestor_session_id| {
+            task_metadata
+                .links
+                .get(ancestor_session_id)
+                .is_some_and(|ancestor_tasks| {
+                    ancestor_tasks
+                        .iter()
+                        .any(|ancestor_task| ancestor_task.task_id == task_id)
+                })
+        })
 }
 
 pub(super) fn task_pull_request_keys(

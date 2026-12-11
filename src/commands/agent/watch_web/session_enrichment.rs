@@ -1426,13 +1426,50 @@ mod tests {
         #[case] task_pr_numbers: &[(&str, &[u64])],
         #[case] expected_pr_numbers: &[u64],
     ) {
+        assert_eq!(
+            run_task_linked_pr_case(
+                session_id,
+                ancestor_session_ids,
+                session_task_id,
+                ancestor_task_links,
+                task_pr_numbers,
+                expected_pr_numbers,
+            )
+            .await,
+            (
+                expected_task_prs(session_id, expected_pr_numbers),
+                expected_pr_numbers
+                    .iter()
+                    .map(|number| pr_query(*number))
+                    .collect(),
+                !expected_pr_numbers.is_empty(),
+            ),
+        );
+    }
+
+    async fn run_task_linked_pr_case(
+        session_id: &str,
+        ancestor_session_ids: &[&str],
+        session_task_id: &str,
+        ancestor_task_links: &[(&str, &str)],
+        task_pr_numbers: &[(&str, &[u64])],
+        expected_pr_numbers: &[u64],
+    ) -> (
+        HashMap<String, Vec<SessionPullRequestInfo>>,
+        Vec<PrNumberQuery>,
+        bool,
+    ) {
         let updates = EnrichmentUpdates::new();
         let mut receiver = updates.subscribe();
         let requested_number_queries = Arc::new(std::sync::Mutex::new(Vec::new()));
         let requested_queries = Arc::clone(&requested_number_queries);
+        let fetch_started = Arc::new(Notify::new());
+        let fetch_started_by_worker = Arc::clone(&fetch_started);
         let pull_request_fetcher: PullRequestFetcher = Arc::new(move |_, number_queries| {
             let requested_queries = Arc::clone(&requested_queries);
+            let fetch_started = Arc::clone(&fetch_started_by_worker);
             Box::pin(async move {
+                fetch_started.notify_one();
                 *requested_queries
                     .lock()
                     .expect("query recorder lock should not be poisoned") = number_queries.clone();
@@ -1485,18 +1522,37 @@ mod tests {
         let initial = cache
             .pull_requests(std::slice::from_ref(&current_session), &task_metadata)
             .await;
-        let pull_requests = if expected_pr_numbers.is_empty() {
-            initial
+        let (pull_requests, fetch_was_started) = if expected_pr_numbers.is_empty() {
+            (
+                initial,
+                tokio::time::timeout(Duration::from_secs(1), fetch_started.notified())
+                    .await
+                    .is_ok(),
+            )
         } else {
             wait_for_refresh(&mut receiver).await;
-            cache
-                .pull_requests(std::slice::from_ref(&current_session), &task_metadata)
-                .await
+            (
+                cache
+                    .pull_requests(std::slice::from_ref(&current_session), &task_metadata)
+                    .await,
+                true,
+            )
         };
-        let expected_queries = expected_pr_numbers
-            .iter()
-            .map(|number| pr_query(*number))
-            .collect::<Vec<_>>();
+
+        (
+            pull_requests,
+            requested_number_queries
+                .lock()
+                .expect("query recorder lock should not be poisoned")
+                .clone(),
+            fetch_was_started,
+        )
+    }
+
+    fn expected_task_prs(
+        session_id: &str,
+        expected_pr_numbers: &[u64],
+    ) -> HashMap<String, Vec<SessionPullRequestInfo>> {
         let expected_pull_requests = expected_pr_numbers
             .iter()
             .map(|number| SessionPullRequestInfo {
@@ -1506,22 +1562,11 @@ mod tests {
                 from_cwd_branch: false,
             })
             .collect::<Vec<_>>();
-        let expected_result = if expected_pr_numbers.is_empty() {
+        if expected_pull_requests.is_empty() {
             HashMap::new()
         } else {
             HashMap::from([(session_id.to_string(), expected_pull_requests)])
-        };
-
-        assert_eq!(
-            (
-                pull_requests,
-                requested_number_queries
-                    .lock()
-                    .expect("query recorder lock should not be poisoned")
-                    .clone(),
-            ),
-            (expected_result, expected_queries),
-        );
+        }
     }
 
     fn tq_pr_link(id: &str, number: u64) -> TqGithubLink {
