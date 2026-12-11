@@ -295,6 +295,7 @@ it('refreshes the selected engine preview and posts only its targets', async () 
   }
   const previewRequests: (string | undefined)[] = []
   const restartRequests: unknown[] = []
+  const startedActions: StartAsyncActionOptions[] = []
   const restartAllApi: NonNullable<ControllerOptions['restartAllApi']> = {
     getPreview: (engine) => {
       previewRequests.push(engine)
@@ -318,6 +319,10 @@ it('refreshes the selected engine preview and posts only its targets', async () 
         sessions={[]}
         runOperation={() => Promise.resolve(ok(null))}
         restartAllApi={restartAllApi}
+        startAsyncAction={(options) => {
+          startedActions.push(options)
+          return 0
+        }}
       />,
     )
   })
@@ -342,6 +347,12 @@ it('refreshes the selected engine preview and posts only its targets', async () 
 
   act(() => {
     currentController().confirmRestartAll()
+  })
+  const action = startedActions[0]
+  if (action === undefined)
+    throw new Error('Expected a started Activity action')
+  await act(async () => {
+    await action.run()
   })
 
   expect(previewRequests).toEqual([undefined, 'claude'])
