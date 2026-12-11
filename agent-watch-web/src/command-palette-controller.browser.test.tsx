@@ -1,4 +1,4 @@
-import { ok, ResultAsync } from 'neverthrow'
+import { errAsync, ok, ResultAsync } from 'neverthrow'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -215,6 +215,7 @@ it('checks restart targets before posting the selected live sessions', async () 
   expect(currentController().restartAllDialogState).toEqual({
     kind: 'confirm',
     mode: 'immediate',
+    engine: 'all',
     preview,
   } satisfies RestartAllDialogState)
 
@@ -233,6 +234,182 @@ it('checks restart targets before posting the selected live sessions', async () 
     mode: 'immediate',
     preview,
     response,
+  })
+})
+
+it('refreshes the selected engine preview and posts only its targets', async () => {
+  const allPreview = {
+    targets: [{ sessionId: 'live-claude' }, { sessionId: 'live-codex' }],
+    excluded: [],
+    unknown: [],
+  }
+  const claudePreview = {
+    targets: [{ sessionId: 'live-claude' }],
+    excluded: [],
+    unknown: [],
+  }
+  const previewRequests: (string | undefined)[] = []
+  const restartRequests: unknown[] = []
+  const restartAllApi: NonNullable<ControllerOptions['restartAllApi']> = {
+    getPreview: (engine) => {
+      previewRequests.push(engine)
+      return ResultAsync.fromSafePromise(
+        Promise.resolve(engine === 'claude' ? claudePreview : allPreview),
+      )
+    },
+    restartSessions: (mode, sessionIds) => {
+      restartRequests.push({ mode, sessionIds })
+      return ResultAsync.fromSafePromise(Promise.resolve({ results: [] }))
+    },
+    cancelAll: () =>
+      ResultAsync.fromSafePromise(
+        Promise.resolve({ cancelled: [], failed: [] }),
+      ),
+  }
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ControllerHarness
+        sessions={[]}
+        runOperation={() => Promise.resolve(ok(null))}
+        restartAllApi={restartAllApi}
+      />,
+    )
+  })
+
+  await act(async () => {
+    await currentController().runCommand({
+      type: 'command',
+      id: 'restart-all-when-idle',
+      label: 'Restart all sessions when idle',
+      description: 'Restart every live session after it becomes idle',
+    })
+  })
+  await act(async () => {
+    await currentController().changeRestartAllEngine('claude')
+  })
+  expect(currentController().restartAllDialogState).toEqual({
+    kind: 'confirm',
+    mode: 'whenIdle',
+    engine: 'claude',
+    preview: claudePreview,
+  })
+
+  await act(async () => {
+    await currentController().confirmRestartAll()
+  })
+
+  expect(previewRequests).toEqual([undefined, 'claude'])
+  expect(restartRequests).toEqual([
+    { mode: 'whenIdle', sessionIds: ['live-claude'] },
+  ])
+})
+
+it('discards an engine preview response after the dialog is canceled', async () => {
+  const preview = {
+    targets: [{ sessionId: 'live-session' }],
+    excluded: [],
+    unknown: [],
+  }
+  let resolveFilteredPreview: (value: RestartAllPreview) => void = () =>
+    undefined
+  const restartAllApi: NonNullable<ControllerOptions['restartAllApi']> = {
+    getPreview: (engine) =>
+      ResultAsync.fromSafePromise(
+        engine === 'claude'
+          ? new Promise<RestartAllPreview>((resolve) => {
+              resolveFilteredPreview = resolve
+            })
+          : Promise.resolve(preview),
+      ),
+    restartSessions: () =>
+      ResultAsync.fromSafePromise(Promise.resolve({ results: [] })),
+    cancelAll: () =>
+      ResultAsync.fromSafePromise(
+        Promise.resolve({ cancelled: [], failed: [] }),
+      ),
+  }
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ControllerHarness
+        sessions={[]}
+        runOperation={() => Promise.resolve(ok(null))}
+        restartAllApi={restartAllApi}
+      />,
+    )
+  })
+
+  await act(async () => {
+    await currentController().runCommand({
+      type: 'command',
+      id: 'restart-all-now',
+      label: 'Restart all sessions now',
+      description: 'Restart every live session immediately',
+    })
+  })
+  let pendingPreview: Promise<void> | undefined
+  await act(async () => {
+    pendingPreview = currentController().changeRestartAllEngine('claude')
+    await Promise.resolve()
+  })
+  act(() => {
+    currentController().cancelRestartAllDialog()
+  })
+  if (pendingPreview === undefined)
+    throw new Error('Expected a preview request')
+  await act(async () => {
+    resolveFilteredPreview(preview)
+    await pendingPreview
+  })
+
+  expect(currentController().restartAllDialogState).toBeNull()
+})
+
+it('shows an error when an engine preview refresh fails', async () => {
+  const preview = {
+    targets: [{ sessionId: 'live-session' }],
+    excluded: [],
+    unknown: [],
+  }
+  const restartAllApi: NonNullable<ControllerOptions['restartAllApi']> = {
+    getPreview: (engine) =>
+      engine === 'claude'
+        ? errAsync(new Error('Could not load Claude sessions.'))
+        : ResultAsync.fromSafePromise(Promise.resolve(preview)),
+    restartSessions: () =>
+      ResultAsync.fromSafePromise(Promise.resolve({ results: [] })),
+    cancelAll: () =>
+      ResultAsync.fromSafePromise(
+        Promise.resolve({ cancelled: [], failed: [] }),
+      ),
+  }
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ControllerHarness
+        sessions={[]}
+        runOperation={() => Promise.resolve(ok(null))}
+        restartAllApi={restartAllApi}
+      />,
+    )
+  })
+
+  await act(async () => {
+    await currentController().runCommand({
+      type: 'command',
+      id: 'restart-all-now',
+      label: 'Restart all sessions now',
+      description: 'Restart every live session immediately',
+    })
+  })
+  await act(async () => {
+    await currentController().changeRestartAllEngine('claude')
+  })
+
+  expect(currentController().restartAllDialogState).toEqual({
+    kind: 'error',
+    message: 'Could not load Claude sessions.',
   })
 })
 
@@ -330,6 +507,7 @@ it('does not submit a bulk restart when the preview has no eligible targets', as
   expect(currentController().restartAllDialogState).toEqual({
     kind: 'confirm',
     mode: 'whenIdle',
+    engine: 'all',
     preview: {
       targets: [],
       excluded: [{ sessionId: 'stopped-session', reason: 'Process exited.' }],
@@ -396,6 +574,7 @@ it('ignores another bulk command while the preview request is pending', async ()
   expect(currentController().restartAllDialogState).toEqual({
     kind: 'confirm',
     mode: 'immediate',
+    engine: 'all',
     preview,
   })
 })

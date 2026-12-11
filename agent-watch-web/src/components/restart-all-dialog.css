@@ -8,6 +8,18 @@
   font-size: 13px;
 }
 
+.restart-all-dialog-engine-filter {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0;
+  color: var(--aw-text-secondary);
+  font-size: 13px;
+}
+
+.restart-all-dialog-engine-filter select {
+  width: 100%;
+}
+
 .restart-all-dialog-list {
   max-height: min(240px, 32vh);
   overflow: auto;

@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use anyhow::Result;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
@@ -62,6 +62,11 @@ struct RestartAllRequest {
     session_ids: Vec<String>,
 }
 
+#[derive(Deserialize)]
+struct RestartAllQuery {
+    engine: Option<Engine>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct RestartResult {
@@ -88,11 +93,14 @@ pub(super) fn router() -> Router<ActionState> {
         .route("/restart-all/cancel", post(cancel_all))
 }
 
-async fn preview(State(state): State<ActionState>) -> Result<Json<RestartAllPreview>, ApiError> {
+async fn preview(
+    State(state): State<ActionState>,
+    Query(query): Query<RestartAllQuery>,
+) -> Result<Json<RestartAllPreview>, ApiError> {
     let sessions_dir =
         resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
     let sessions = run_blocking(move || store::list_all_sessions_from(&sessions_dir)).await?;
-    let candidates = supported_non_ended_sessions(sessions);
+    let candidates = supported_non_ended_sessions(sessions, query.engine);
     let liveness = inspect_liveness(&state, candidates.clone()).await?;
     Ok(Json(preview_from(candidates, liveness)))
 }
@@ -105,11 +113,11 @@ async fn inspect_liveness(
     run_blocking(move || Ok(inspector(&sessions))).await
 }
 
-fn supported_non_ended_sessions(sessions: Vec<Session>) -> Vec<Session> {
+fn supported_non_ended_sessions(sessions: Vec<Session>, engine: Option<Engine>) -> Vec<Session> {
     sessions
         .into_iter()
         .filter(|session| {
-            matches!(session.engine, Engine::Claude | Engine::Codex)
+            engine.is_none_or(|engine| session.engine == engine)
                 && session.status != SessionStatus::Ended
         })
         .collect()

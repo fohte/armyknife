@@ -12,7 +12,7 @@ const preview = {
 const meta = {
   component: RestartAllDialog,
   args: {
-    state: { kind: 'confirm', mode: 'immediate', preview },
+    state: { kind: 'confirm', mode: 'immediate', engine: 'all', preview },
     sessions: [
       { id: 'session-1', title: 'Update the deployment guide' },
       { id: 'session-2', title: 'Review the service migration' },
@@ -21,6 +21,7 @@ const meta = {
     ],
     onCancel: () => undefined,
     onConfirm: () => undefined,
+    onEngineChange: () => undefined,
   },
 } satisfies Meta<typeof RestartAllDialog>
 
@@ -34,7 +35,7 @@ export const ImmediateConfirmation: Story = {
 export const WhenIdleConfirmation: Story = {
   name: 'Each session restarts when its own work becomes idle',
   args: {
-    state: { kind: 'confirm', mode: 'whenIdle', preview },
+    state: { kind: 'confirm', mode: 'whenIdle', engine: 'all', preview },
   },
 }
 
@@ -44,11 +45,39 @@ export const NoEligibleSessions: Story = {
     state: {
       kind: 'confirm',
       mode: 'immediate',
+      engine: 'all',
       preview: {
         targets: [],
         excluded: preview.excluded,
         unknown: preview.unknown,
       },
+    },
+  },
+}
+
+export const ClaudeCodeFilter: Story = {
+  name: 'Only Claude Code sessions are included in the preview',
+  args: {
+    state: { kind: 'confirm', mode: 'whenIdle', engine: 'claude', preview },
+  },
+}
+
+export const CodexFilter: Story = {
+  name: 'Only Codex sessions are included in the preview',
+  args: {
+    state: { kind: 'confirm', mode: 'whenIdle', engine: 'codex', preview },
+  },
+}
+
+export const RefreshingFilteredPreview: Story = {
+  name: 'The confirmation stays open while the filtered preview refreshes',
+  args: {
+    state: {
+      kind: 'confirm',
+      mode: 'whenIdle',
+      engine: 'codex',
+      preview: { targets: [], excluded: [], unknown: [] },
+      previewLoading: true,
     },
   },
 }
@@ -60,7 +89,9 @@ export const CheckingTargets: Story = {
 
 export const RestartingSessions: Story = {
   name: 'The dialog shows while sessions are restarting',
-  args: { state: { kind: 'submitting', mode: 'immediate', preview } },
+  args: {
+    state: { kind: 'submitting', mode: 'immediate', engine: 'all', preview },
+  },
 }
 
 export const CancelingRestarts: Story = {

@@ -1,4 +1,7 @@
+import type { SessionEngine } from '#new-session-api'
+
 export type RestartAllMode = 'immediate' | 'whenIdle'
+export type RestartAllEngine = 'all' | SessionEngine
 
 type RestartAllSessionReason = {
   sessionId: string
@@ -26,10 +29,17 @@ export type CancelRestartAllResponse = {
 
 export type RestartAllDialogState =
   | { kind: 'loading-preview'; mode: RestartAllMode }
-  | { kind: 'confirm'; mode: RestartAllMode; preview: RestartAllPreview }
+  | {
+      kind: 'confirm'
+      mode: RestartAllMode
+      engine: RestartAllEngine
+      preview: RestartAllPreview
+      previewLoading?: boolean
+    }
   | {
       kind: 'submitting'
       mode: RestartAllMode
+      engine: RestartAllEngine
       preview: RestartAllPreview
     }
   | {

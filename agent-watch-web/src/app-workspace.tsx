@@ -360,6 +360,9 @@ export function AppWorkspace({
             sessions={state.sessions}
             state={state.restartAllDialogState}
             onCancel={actions.cancelRestartAllDialog}
+            onEngineChange={(engine) => {
+              void actions.changeRestartAllEngine(engine)
+            }}
             onConfirm={() => {
               void actions.confirmRestartAll()
             }}

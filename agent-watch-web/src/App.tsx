@@ -199,6 +199,7 @@ function AppContent() {
     closeDoneSessions,
     restartAllDialogState,
     cancelRestartAllDialog,
+    changeRestartAllEngine,
     confirmRestartAll,
     toggleToday,
   } = useCommandPaletteController({
@@ -484,6 +485,7 @@ function AppContent() {
           focusSession,
           runPaletteCommand,
           cancelRestartAllDialog,
+          changeRestartAllEngine,
           confirmRestartAll,
           navigate,
           clearLinkedMessage,
