@@ -1392,6 +1392,138 @@ mod tests {
         );
     }
 
+    #[rstest]
+    #[case::delegate_sharing_task_with_ancestor(
+        "delegate",
+        &["owner"],
+        "task-shared",
+        &[("owner", "task-shared")],
+        &[("task-shared", &[29, 31])],
+        &[],
+    )]
+    #[case::owner_without_task_ancestor(
+        "owner",
+        &[],
+        "task-owned",
+        &[],
+        &[("task-owned", &[29, 31])],
+        &[29, 31],
+    )]
+    #[case::ancestor_linked_to_another_task(
+        "delegate",
+        &["owner"],
+        "task-owned",
+        &[("owner", "task-other")],
+        &[("task-owned", &[41]), ("task-other", &[29])],
+        &[41],
+    )]
+    #[tokio::test]
+    async fn task_linked_prs_belong_to_the_session_without_a_linked_task_ancestor(
+        #[case] session_id: &str,
+        #[case] ancestor_session_ids: &[&str],
+        #[case] session_task_id: &str,
+        #[case] ancestor_task_links: &[(&str, &str)],
+        #[case] task_pr_numbers: &[(&str, &[u64])],
+        #[case] expected_pr_numbers: &[u64],
+    ) {
+        let updates = EnrichmentUpdates::new();
+        let mut receiver = updates.subscribe();
+        let requested_number_queries = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let requested_queries = Arc::clone(&requested_number_queries);
+        let pull_request_fetcher: PullRequestFetcher = Arc::new(move |_, number_queries| {
+            let requested_queries = Arc::clone(&requested_queries);
+            Box::pin(async move {
+                *requested_queries
+                    .lock()
+                    .expect("query recorder lock should not be poisoned") = number_queries.clone();
+                Ok(number_queries
+                    .into_iter()
+                    .map(|query| {
+                        (
+                            PullRequestKey::Number(query.key()),
+                            Some(head_info(query.number)),
+                        )
+                    })
+                    .collect())
+            })
+        });
+        let task_fetcher: TaskMetadataFetcher =
+            Arc::new(|_, previous, _| Box::pin(async move { Ok(previous) }));
+        let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
+        let mut current_session = session(session_id, None);
+        current_session.ancestor_session_ids = ancestor_session_ids
+            .iter()
+            .map(|session_id| (*session_id).to_string())
+            .collect();
+
+        let mut links =
+            HashMap::from([(session_id.to_string(), vec![linked_task(session_task_id)])]);
+        for (ancestor_session_id, task_id) in ancestor_task_links {
+            links.insert(
+                (*ancestor_session_id).to_string(),
+                vec![linked_task(task_id)],
+            );
+        }
+        let github_links = task_pr_numbers
+            .iter()
+            .map(|(task_id, numbers)| {
+                (
+                    (*task_id).to_string(),
+                    numbers
+                        .iter()
+                        .map(|number| tq_pr_link(&format!("pr-{number}"), *number))
+                        .collect(),
+                )
+            })
+            .collect();
+        let task_metadata = SessionTaskMetadata {
+            links,
+            github_links,
+            ..SessionTaskMetadata::default()
+        };
+
+        let initial = cache
+            .pull_requests(std::slice::from_ref(&current_session), &task_metadata)
+            .await;
+        let pull_requests = if expected_pr_numbers.is_empty() {
+            initial
+        } else {
+            wait_for_refresh(&mut receiver).await;
+            cache
+                .pull_requests(std::slice::from_ref(&current_session), &task_metadata)
+                .await
+        };
+        let expected_queries = expected_pr_numbers
+            .iter()
+            .map(|number| pr_query(*number))
+            .collect::<Vec<_>>();
+        let expected_pull_requests = expected_pr_numbers
+            .iter()
+            .map(|number| SessionPullRequestInfo {
+                owner: "example-owner".to_string(),
+                repo: "example-repository".to_string(),
+                progress: head_info(*number),
+                from_cwd_branch: false,
+            })
+            .collect::<Vec<_>>();
+        let expected_result = if expected_pr_numbers.is_empty() {
+            HashMap::new()
+        } else {
+            HashMap::from([(session_id.to_string(), expected_pull_requests)])
+        };
+
+        assert_eq!(
+            (
+                pull_requests,
+                requested_number_queries
+                    .lock()
+                    .expect("query recorder lock should not be poisoned")
+                    .clone(),
+            ),
+            (expected_result, expected_queries),
+        );
+    }
+
     fn tq_pr_link(id: &str, number: u64) -> TqGithubLink {
         TqGithubLink {
             id: id.to_string(),
