@@ -253,7 +253,7 @@ it('keeps the confirmation open while the filtered preview refreshes', () => {
   if (engineSelect === null) throw new Error('Expected an engine selector')
   expect(dialogText()).toEqual([
     'Restart all live sessions when idle?',
-    'Each live session restarts after its current turn, background tasks, subagents, and permission requests finish.',
+    'Each live session restarts after its current turn, background tasks, and subagents finish.',
     'Checking session targets…',
     'Cancel',
     'Restart all when idle',

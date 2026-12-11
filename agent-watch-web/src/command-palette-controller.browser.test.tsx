@@ -1,4 +1,4 @@
-import { err, ok, ResultAsync } from 'neverthrow'
+import { errAsync, ok, ResultAsync } from 'neverthrow'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -374,13 +374,9 @@ it('shows an error when an engine preview refresh fails', async () => {
   }
   const restartAllApi: NonNullable<ControllerOptions['restartAllApi']> = {
     getPreview: (engine) =>
-      ResultAsync.fromSafePromise(
-        Promise.resolve(
-          engine === 'claude'
-            ? err(new Error('Could not load Claude sessions.'))
-            : ok(preview),
-        ),
-      ),
+      engine === 'claude'
+        ? errAsync(new Error('Could not load Claude sessions.'))
+        : ResultAsync.fromSafePromise(Promise.resolve(preview)),
     restartSessions: () =>
       ResultAsync.fromSafePromise(Promise.resolve({ results: [] })),
     cancelAll: () =>
