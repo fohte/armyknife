@@ -181,6 +181,46 @@ export function copyAsyncAction(action: AsyncAction) {
         const target = action.untilDoneTarget ?? 'the waited work'
         return { title: `Wait failed · ${target}` }
       }
+      case 'restartingAll':
+        return {
+          title: 'Restarting all sessions',
+          line: 'Restarting all sessions…',
+        }
+      case 'restartedAll':
+        return {
+          title: 'Restarted all sessions',
+          line: 'Restarted all sessions',
+        }
+      case 'restartAllPartial':
+        return {
+          title: 'Restart all completed with failures',
+          line: 'Restart all completed with failures',
+        }
+      case 'restartAllFailed':
+        return {
+          title: 'Could not restart sessions',
+          line: 'Could not restart sessions',
+        }
+      case 'cancelingAllRestarts':
+        return {
+          title: 'Canceling scheduled restarts',
+          line: 'Canceling scheduled restarts…',
+        }
+      case 'canceledAllRestarts':
+        return {
+          title: 'Canceled scheduled restarts',
+          line: 'Canceled scheduled restarts',
+        }
+      case 'cancelAllRestartsPartial':
+        return {
+          title: 'Some scheduled restarts could not be canceled',
+          line: 'Some scheduled restarts could not be canceled',
+        }
+      case 'cancelAllRestartsFailed':
+        return {
+          title: 'Could not cancel scheduled restarts',
+          line: 'Could not cancel scheduled restarts',
+        }
     }
   })()
   const icon =
@@ -193,7 +233,9 @@ export function copyAsyncAction(action: AsyncAction) {
     action.status === 'runningCommand' ||
     action.status === 'reviewDocumentActionRunning' ||
     action.status === 'launching' ||
-    action.status === 'untilDoneNotifying'
+    action.status === 'untilDoneNotifying' ||
+    action.status === 'restartingAll' ||
+    action.status === 'cancelingAllRestarts'
       ? 'running'
       : action.status === 'merged' ||
           action.status === 'closed' ||
@@ -202,7 +244,9 @@ export function copyAsyncAction(action: AsyncAction) {
           action.status === 'ranCommand' ||
           action.status === 'reviewDocumentActionSucceeded' ||
           action.status === 'untilDoneResumed' ||
-          action.status === 'launched'
+          action.status === 'launched' ||
+          action.status === 'restartedAll' ||
+          action.status === 'canceledAllRestarts'
         ? 'success'
         : action.status === 'queued'
           ? 'queued'

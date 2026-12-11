@@ -1,7 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { RestartAllDialog } from '#components/restart-all-dialog'
-import type { RestartAllDialogState } from '#restart-all-types'
 
 const preview = {
   targets: [{ sessionId: 'session-1' }, { sessionId: 'session-2' }],
@@ -13,12 +12,6 @@ const meta = {
   component: RestartAllDialog,
   args: {
     state: { kind: 'confirm', mode: 'immediate', engine: 'all', preview },
-    sessions: [
-      { id: 'session-1', title: 'Update the deployment guide' },
-      { id: 'session-2', title: 'Review the service migration' },
-      { id: 'session-3', title: 'Check the release checklist' },
-      { id: 'session-4', title: 'Investigate the worker timeout' },
-    ],
     onCancel: () => undefined,
     onConfirm: () => undefined,
     onEngineChange: () => undefined,
@@ -85,52 +78,6 @@ export const RefreshingFilteredPreview: Story = {
 export const CheckingTargets: Story = {
   name: 'The dialog shows while target status is checked',
   args: { state: { kind: 'loading-preview', mode: 'immediate' } },
-}
-
-export const RestartingSessions: Story = {
-  name: 'The dialog shows while sessions are restarting',
-  args: {
-    state: { kind: 'submitting', mode: 'immediate', engine: 'all', preview },
-  },
-}
-
-export const CancelingRestarts: Story = {
-  name: 'The dialog shows while scheduled restarts are being canceled',
-  args: { state: { kind: 'canceling' } },
-}
-
-export const RestartResults: Story = {
-  name: 'The results show successful, excluded, unknown, and failed sessions',
-  args: {
-    state: {
-      kind: 'restart-result',
-      mode: 'immediate',
-      preview,
-      response: {
-        results: [
-          { sessionId: 'session-1', outcome: 'restarted' },
-          {
-            sessionId: 'session-2',
-            outcome: 'failed',
-            reason: 'Pane is busy.',
-          },
-        ],
-      },
-    } satisfies RestartAllDialogState,
-  },
-}
-
-export const CancellationResults: Story = {
-  name: 'The results show canceled restarts and failures',
-  args: {
-    state: {
-      kind: 'cancel-result',
-      response: {
-        cancelled: ['session-1'],
-        failed: [{ sessionId: 'session-2', reason: 'Session is unavailable.' }],
-      },
-    },
-  },
 }
 
 export const RequestError: Story = {

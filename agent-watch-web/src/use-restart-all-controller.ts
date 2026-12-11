@@ -1,5 +1,15 @@
 import { useCallback, useRef, useState } from 'react'
 
+import type {
+  AsyncActionOutcome,
+  StartAsyncActionOptions,
+} from '#async-action-feedback'
+import {
+  cancelAllRestartsActionOutcome,
+  cancelAllRestartsRequestError,
+  restartAllActionOutcome,
+  restartAllRequestError,
+} from '#restart-all-action'
 import {
   cancelAllRestarts,
   getRestartAllPreview,
@@ -28,7 +38,10 @@ type PreviewLoadingState = Extract<
   { kind: 'loading-preview' | 'confirm' }
 >
 
-export function useRestartAllController(apiOverride?: RestartAllApi) {
+export function useRestartAllController(
+  startAsyncAction: (options: StartAsyncActionOptions) => number,
+  apiOverride?: RestartAllApi,
+) {
   const restartAllApi = apiOverride ?? defaultRestartAllApi
   const [dialogState, setDialogState] = useState<RestartAllDialogState | null>(
     null,
@@ -74,26 +87,28 @@ export function useRestartAllController(apiOverride?: RestartAllApi) {
     [loadPreview],
   )
 
-  const cancelAllPendingRestarts = useCallback(async () => {
+  const cancelAllPendingRestarts = useCallback(() => {
     if (operationInFlight.current) return
     operationInFlight.current = true
-    const generation = ++operationGeneration.current
-    setDialogState({ kind: 'canceling' })
-    const response = await restartAllApi.cancelAll()
-    if (generation !== operationGeneration.current) return
-    operationInFlight.current = false
-    response.match(
-      (value) => {
-        setDialogState({ kind: 'cancel-result', response: value })
-      },
-      (error) => {
-        setDialogState({
-          kind: 'error',
-          message: error.message || 'Could not cancel scheduled restarts.',
-        })
-      },
-    )
-  }, [restartAllApi])
+    setDialogState(null)
+    const run = async (): Promise<AsyncActionOutcome> => {
+      const response = await restartAllApi.cancelAll()
+      const outcome = response.match(cancelAllRestartsActionOutcome, (error) =>
+        cancelAllRestartsRequestError(
+          error.message || 'Could not cancel scheduled restarts.',
+        ),
+      )
+      operationInFlight.current = false
+      return outcome
+    }
+    const options: StartAsyncActionOptions = {
+      kind: 'cancel_all_restarts',
+      sessionId: 'all-sessions',
+      sessionTitle: 'All sessions',
+      run,
+    }
+    startAsyncAction(options)
+  }, [restartAllApi, startAsyncAction])
 
   const cancelDialog = useCallback(() => {
     operationGeneration.current += 1
@@ -124,7 +139,7 @@ export function useRestartAllController(apiOverride?: RestartAllApi) {
     [dialogState, loadPreview],
   )
 
-  const confirmRestartAll = useCallback(async () => {
+  const confirmRestartAll = useCallback(() => {
     if (
       dialogState?.kind !== 'confirm' ||
       dialogState.previewLoading === true ||
@@ -132,34 +147,33 @@ export function useRestartAllController(apiOverride?: RestartAllApi) {
     ) {
       return
     }
-    const { mode, engine, preview } = dialogState
+    const { mode, preview } = dialogState
     if (preview.targets.length === 0) return
     operationInFlight.current = true
-    const generation = ++operationGeneration.current
-    setDialogState({ kind: 'submitting', mode, engine, preview })
-    const response = await restartAllApi.restartSessions(
-      mode,
-      preview.targets.map(({ sessionId }) => sessionId),
-    )
-    if (generation !== operationGeneration.current) return
-    operationInFlight.current = false
-    response.match(
-      (value) => {
-        setDialogState({
-          kind: 'restart-result',
-          mode,
-          preview,
-          response: value,
-        })
-      },
-      (error) => {
-        setDialogState({
-          kind: 'error',
-          message: error.message || 'Could not restart the sessions.',
-        })
-      },
-    )
-  }, [dialogState, restartAllApi])
+    setDialogState(null)
+    const run = async (): Promise<AsyncActionOutcome> => {
+      const response = await restartAllApi.restartSessions(
+        mode,
+        preview.targets.map(({ sessionId }) => sessionId),
+      )
+      const outcome = response.match(
+        (value) => restartAllActionOutcome(preview, value),
+        (error) =>
+          restartAllRequestError(
+            error.message || 'Could not restart the sessions.',
+          ),
+      )
+      operationInFlight.current = false
+      return outcome
+    }
+    const options: StartAsyncActionOptions = {
+      kind: 'restart_all',
+      sessionId: 'all-sessions',
+      sessionTitle: 'All sessions',
+      run,
+    }
+    startAsyncAction(options)
+  }, [dialogState, restartAllApi, startAsyncAction])
 
   return {
     dialogState,

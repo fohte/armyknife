@@ -48,8 +48,8 @@ type CommandPaletteControllerOptions = {
   runOperation: (
     operation: SessionOperation,
   ) => Promise<Result<unknown, SessionOperationError>>
-  startAsyncAction?: (options: StartAsyncActionOptions) => number
-  restartAllApi?: Parameters<typeof useRestartAllController>[0]
+  startAsyncAction: (options: StartAsyncActionOptions) => number
+  restartAllApi?: Parameters<typeof useRestartAllController>[1]
 }
 
 export function useCommandPaletteController({
@@ -76,7 +76,7 @@ export function useCommandPaletteController({
     cancelDialog: cancelRestartAllDialog,
     changeEngine: changeRestartAllEngine,
     confirmRestartAll,
-  } = useRestartAllController(restartAllApiOverride)
+  } = useRestartAllController(startAsyncAction, restartAllApiOverride)
   const sessionConversationCache = useSessionConversationCache()
   const [isOpen, setIsOpen] = useState(false)
   const [pendingFocusSessionId, setPendingFocusSessionId] = useState<
@@ -173,7 +173,7 @@ export function useCommandPaletteController({
             } as const
             const resultPromise = runOperation(operation)
             let firstAttempt = true
-            startAsyncAction?.({
+            startAsyncAction({
               kind: 'close',
               sessionId: session.id,
               sessionTitle: session.title,
@@ -320,7 +320,7 @@ export function useCommandPaletteController({
         return
       }
       if (command.id === 'cancel-all-restarts') {
-        await cancelAllPendingRestarts()
+        cancelAllPendingRestarts()
         return
       }
       switch (command.id) {

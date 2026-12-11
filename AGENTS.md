@@ -19,6 +19,7 @@ See [docs/architecture.md](docs/architecture.md).
 - Build (for humans): `cargo build`
 - Test (for humans): `mise run test` (runs tests in srt sandbox to prevent filesystem side effects)
 - Agent local verification policy: Do not run Cargo commands that compile or check the project locally, including `cargo build`, `cargo check`, `cargo clippy`, `cargo test`, `cargo run`, `cargo bench`, and `cargo llvm-cov`. Do not run `mise run test`, Vitest, or browser tests in `agent-watch-web` and `agent-watch-desktop` locally. Push changes, open a PR, and verify results with `gh pr checks`.
+- In `agent-watch-web`, user-triggered actions that wait on the server for more than a moment must run as Activity async actions via `useAsyncActionStarter`, rather than leaving a dialog or button pending.
 - Formatting and linting run automatically via lefthook pre-commit
 - Coverage (CI): `cargo llvm-cov` generates lcov.info for upload to Codecov.
 
