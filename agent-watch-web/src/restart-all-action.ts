@@ -26,6 +26,7 @@ export function restartAllActionOutcome(
   return {
     status: 'restartAllPartial',
     message,
+    retryable: false,
     error: failed
       .map(
         ({ sessionId, reason }) =>
@@ -47,6 +48,7 @@ export function cancelAllRestartsActionOutcome(
   return {
     status: 'cancelAllRestartsPartial',
     message,
+    retryable: false,
     error: response.failed
       .map(({ sessionId, reason }) => `${sessionId}: ${reason}`)
       .join(' · '),

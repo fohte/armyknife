@@ -467,6 +467,46 @@ it('shows restart-all success, partial failure, and request error in Activity', 
 
 it.each([
   {
+    name: 'restart_all',
+    kind: 'restart_all' as const,
+    status: 'restartAllPartial' as const,
+  },
+  {
+    name: 'cancel_all_restarts',
+    kind: 'cancel_all_restarts' as const,
+    status: 'cancelAllRestartsPartial' as const,
+  },
+])('does not offer retry for partial $name actions', ({ kind, status }) => {
+  const action: AsyncAction = {
+    id: 8,
+    kind,
+    sessionId: 'all-sessions',
+    sessionTitle: 'All sessions',
+    status,
+    error: 'example-session: The request failed.',
+    retryable: false,
+    createdAt: 1_799_000_000_024,
+  }
+  root = createRoot(container)
+  act(() => {
+    root?.render(<AsyncActionItem action={action} form="toast" />)
+  })
+
+  const snapshot = () => ({
+    buttons: Array.from(
+      container.querySelectorAll('.async-action-controls button'),
+      (button) => button.textContent,
+    ),
+    error: container.querySelector('.async-action-error')?.textContent ?? null,
+  })
+  expect(snapshot()).toEqual({
+    buttons: [],
+    error: 'example-session: The request failed.',
+  })
+})
+
+it.each([
+  {
     name: 'engine_and_repo',
     engine: 'claude' as const,
     repo: '/example/service',

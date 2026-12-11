@@ -140,6 +140,7 @@ export type AsyncActionOutcome =
       status: 'restartAllPartial' | 'cancelAllRestartsPartial'
       message: string
       error: string
+      retryable: false
     }
   | {
       status: 'restartAllFailed' | 'cancelAllRestartsFailed'

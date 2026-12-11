@@ -48,7 +48,7 @@ function ControllerHarness({
     isMobile: false,
     conversationOpen: false,
     runOperation,
-    ...(startAsyncAction === undefined ? {} : { startAsyncAction }),
+    startAsyncAction: startAsyncAction ?? (() => -1),
     ...(restartAllApi === undefined ? {} : { restartAllApi }),
   })
   return null
@@ -240,6 +240,7 @@ it('checks restart targets before posting the selected live sessions', async () 
 
   act(() => {
     currentController().confirmRestartAll()
+    currentController().confirmRestartAll()
   })
 
   expect(currentController().restartAllDialogState).toBeNull()
@@ -277,6 +278,7 @@ it('checks restart targets before posting the selected live sessions', async () 
     status: 'restartAllPartial',
     message: 'Restarted 1 · Scheduled 0 · Excluded 1 · Unknown 1 · Failed 1',
     error: 'live-b: Pane busy.',
+    retryable: false,
   })
 })
 
@@ -510,6 +512,92 @@ it('starts cancellation of scheduled restarts as an Activity action', async () =
     status: 'cancelAllRestartsPartial',
     message: 'Canceled 1 scheduled restart · Failed 1',
     error: 'session-b: Session is unavailable.',
+    retryable: false,
+  })
+})
+
+it('records request errors for restart and cancellation in Activity', async () => {
+  const startedActions: StartAsyncActionOptions[] = []
+  const actionRuns: Promise<AsyncActionOutcome>[] = []
+  const restartAllApi: NonNullable<ControllerOptions['restartAllApi']> = {
+    getPreview: () =>
+      ResultAsync.fromSafePromise(
+        Promise.resolve({
+          targets: [{ sessionId: 'session-a' }],
+          excluded: [],
+          unknown: [],
+        }),
+      ),
+    restartSessions: () => errAsync(new Error('')),
+    cancelAll: () => errAsync(new Error('')),
+  }
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ControllerHarness
+        sessions={[]}
+        runOperation={() => Promise.resolve(ok(null))}
+        restartAllApi={restartAllApi}
+        startAsyncAction={(options) => {
+          startedActions.push(options)
+          actionRuns.push(options.run())
+          return 0
+        }}
+      />,
+    )
+  })
+
+  await act(async () => {
+    await currentController().runCommand({
+      type: 'command',
+      id: 'restart-all-now',
+      label: 'Restart all sessions now',
+      description: 'Restart every live session immediately',
+    })
+  })
+  act(() => {
+    currentController().confirmRestartAll()
+  })
+  const restartRun = actionRuns[0]
+  if (restartRun === undefined) throw new Error('Expected a restart action')
+  let restartOutcome: AsyncActionOutcome | undefined
+  await act(async () => {
+    restartOutcome = await restartRun
+  })
+
+  await act(async () => {
+    await currentController().runCommand({
+      type: 'command',
+      id: 'cancel-all-restarts',
+      label: 'Cancel all scheduled restarts',
+      description: 'Cancel every restart scheduled for when idle',
+    })
+  })
+  const cancelRun = actionRuns[1]
+  if (cancelRun === undefined) throw new Error('Expected a cancellation action')
+  let cancelOutcome: AsyncActionOutcome | undefined
+  await act(async () => {
+    cancelOutcome = await cancelRun
+  })
+
+  const snapshot = () => ({
+    kinds: startedActions.map(({ kind }) => kind),
+    outcomes: [restartOutcome, cancelOutcome],
+    dialogState: currentController().restartAllDialogState,
+  })
+  expect(snapshot()).toEqual({
+    kinds: ['restart_all', 'cancel_all_restarts'],
+    outcomes: [
+      {
+        status: 'restartAllFailed',
+        error: 'Could not restart the sessions.',
+      },
+      {
+        status: 'cancelAllRestartsFailed',
+        error: 'Could not cancel scheduled restarts.',
+      },
+    ],
+    dialogState: null,
   })
 })
 

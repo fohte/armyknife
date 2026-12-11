@@ -20,11 +20,12 @@ it.each([
       results: [
         { sessionId: 'session-a', outcome: 'restarted' as const },
         { sessionId: 'session-b', outcome: 'scheduled' as const },
+        { sessionId: 'session-c', outcome: 'excluded' as const },
       ],
     },
     expected: {
       status: 'restartedAll',
-      message: 'Restarted 1 · Scheduled 1 · Excluded 1 · Unknown 1 · Failed 0',
+      message: 'Restarted 1 · Scheduled 1 · Excluded 2 · Unknown 1 · Failed 0',
     },
   },
   {
@@ -32,8 +33,9 @@ it.each([
     response: {
       results: [
         { sessionId: 'session-a', outcome: 'restarted' as const },
+        { sessionId: 'session-b', outcome: 'failed' as const },
         {
-          sessionId: 'session-b',
+          sessionId: 'session-c',
           outcome: 'failed' as const,
           reason: 'The pane is busy.',
         },
@@ -41,8 +43,9 @@ it.each([
     },
     expected: {
       status: 'restartAllPartial',
-      message: 'Restarted 1 · Scheduled 0 · Excluded 1 · Unknown 1 · Failed 1',
-      error: 'session-b: The pane is busy.',
+      message: 'Restarted 1 · Scheduled 0 · Excluded 1 · Unknown 1 · Failed 2',
+      error: 'session-b: The restart failed. · session-c: The pane is busy.',
+      retryable: false,
     },
   },
 ])('summarizes restart results after $name', ({ response, expected }) => {
@@ -59,10 +62,10 @@ it('records a failed restart request as an Activity error', () => {
 it.each([
   {
     name: 'success',
-    response: { cancelled: ['session-a'], failed: [] },
+    response: { cancelled: ['session-a', 'session-c'], failed: [] },
     expected: {
       status: 'canceledAllRestarts',
-      message: 'Canceled 1 scheduled restart · Failed 0',
+      message: 'Canceled 2 scheduled restarts · Failed 0',
     },
   },
   {
@@ -71,12 +74,15 @@ it.each([
       cancelled: ['session-a'],
       failed: [
         { sessionId: 'session-b', reason: 'The session is unavailable.' },
+        { sessionId: 'session-c', reason: 'The session is unavailable.' },
       ],
     },
     expected: {
       status: 'cancelAllRestartsPartial',
-      message: 'Canceled 1 scheduled restart · Failed 1',
-      error: 'session-b: The session is unavailable.',
+      message: 'Canceled 1 scheduled restart · Failed 2',
+      error:
+        'session-b: The session is unavailable. · session-c: The session is unavailable.',
+      retryable: false,
     },
   },
 ])(

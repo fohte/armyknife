@@ -48,7 +48,7 @@ type CommandPaletteControllerOptions = {
   runOperation: (
     operation: SessionOperation,
   ) => Promise<Result<unknown, SessionOperationError>>
-  startAsyncAction?: (options: StartAsyncActionOptions) => number
+  startAsyncAction: (options: StartAsyncActionOptions) => number
   restartAllApi?: Parameters<typeof useRestartAllController>[0]
 }
 
@@ -173,7 +173,7 @@ export function useCommandPaletteController({
             } as const
             const resultPromise = runOperation(operation)
             let firstAttempt = true
-            startAsyncAction?.({
+            startAsyncAction({
               kind: 'close',
               sessionId: session.id,
               sessionTitle: session.title,
