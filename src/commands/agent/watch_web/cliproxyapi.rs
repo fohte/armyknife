@@ -433,6 +433,7 @@ mod tests {
         Some(""),
         Some("ARMYKNIFE_CLIPROXYAPI_URL and ARMYKNIFE_CLIPROXYAPI_API_KEY must both be non-empty")
     )]
+    #[tokio::test]
     async fn proxy_source_configuration(
         #[case] base_url: Option<&str>,
         #[case] api_key: Option<&str>,

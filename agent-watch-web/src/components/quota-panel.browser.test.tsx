@@ -72,12 +72,13 @@ function directQuotaPanelState(element: HTMLElement) {
 
 function incompleteProxyPanelState(element: HTMLElement) {
   const total = element.querySelector('.quota-proxy-total')?.textContent
-  const quota = Array.from(element.querySelectorAll('.quota-window')).map(
-    (window) => [
-      window.querySelector('.quota-window-percentage')?.textContent ?? null,
-      window.querySelector('.quota-window-reset')?.textContent ?? null,
-    ],
-  )
+  const account = element.querySelector<HTMLElement>('.quota-proxy-account')
+  const quota = Array.from(
+    account?.querySelectorAll('.quota-window') ?? [],
+  ).map((window) => [
+    window.querySelector('.quota-window-percentage')?.textContent ?? null,
+    window.querySelector('.quota-window-reset')?.textContent ?? null,
+  ])
   const observed = element.querySelector('.quota-proxy-observed')?.textContent
   return { total, quota, observed }
 }
