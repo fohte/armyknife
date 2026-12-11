@@ -26,8 +26,8 @@ use crate::shared::run_journal;
 use crate::shared::update::judgment::judge_rollback;
 use crate::shared::update::versions::{install_location, versions_dir};
 use analysis::{
-    active_runs, failure_for_run, hung_runs_for_trigger, is_short_lived_command,
-    merge_previous_errors, observations, process_matches_run,
+    active_runs, failure_for_run, hung_runs_for_trigger, is_short_lived_command, observations,
+    process_matches_run,
 };
 use rollback::{failure_reason_label, rollback};
 use watcher::{journal_watcher, register_target_file_watches};
@@ -130,10 +130,8 @@ fn run_guard_inner(state_dir: &Path, version_root: &Path) -> Result<()> {
         let entries = run_journal::read_rollback_entries(
             &journal_path,
             &current.bad_version,
-            &current.previous_version,
             current.activated_at_ms,
         )?;
-        merge_previous_errors(state_dir, &state, &entries)?;
         let active_runs = active_runs(&entries, &current.bad_version);
         for run in &active_runs {
             if current
@@ -194,12 +192,7 @@ fn run_guard_inner(state_dir: &Path, version_root: &Path) -> Result<()> {
             return Ok(());
         }
         let observations = observations(&current.observed_failures);
-        let judgment = judge_rollback(
-            &current.bad_version,
-            &current.previous_error_fingerprints,
-            &entries,
-            &observations,
-        );
+        let judgment = judge_rollback(&current.bad_version, &entries, &observations);
         if let Some(trigger) = judgment.trigger {
             let hung_runs = hung_runs_for_trigger(&trigger, &current.observed_failures);
             let last_error = format!(
@@ -338,32 +331,25 @@ fn clear_state_if_current(state_dir: &Path, expected: &GuardState) -> Result<()>
 
 #[cfg(test)]
 mod tests {
-    use std::collections::{BTreeSet, HashSet};
+    use std::collections::HashSet;
     use std::io;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use rstest::{fixture, rstest};
-    use tempfile::TempDir;
+    use rstest::rstest;
 
-    use super::super::{GuardState, read_state, with_lock, write_state};
+    use super::super::GuardState;
     use super::analysis::ActiveRun;
     use super::{
-        GuardWake, RunKey, active_runs, disable_process_exit_watches, merge_previous_errors,
-        process_exit_watch_error, state_is_active_at,
+        GuardWake, RunKey, active_runs, disable_process_exit_watches, process_exit_watch_error,
+        state_is_active_at,
     };
     use crate::shared::run_journal::{JournalEvent, JournalResult, RunJournalEntry};
-
-    #[fixture]
-    fn directory() -> TempDir {
-        TempDir::new().unwrap()
-    }
 
     fn tracking_state() -> GuardState {
         GuardState {
             bad_version: "9.8.7".to_owned(),
             previous_version: "9.8.6".to_owned(),
             activated_at_ms: 1_000,
-            previous_error_fingerprints: BTreeSet::new(),
             observed_failures: Vec::new(),
             last_error: None,
             guard_pid: None,
@@ -491,22 +477,5 @@ mod tests {
             ),
             (true, false, false, true, HashSet::new()),
         );
-    }
-
-    #[rstest]
-    fn incorporates_late_errors_from_the_previous_version(directory: TempDir) {
-        let state = tracking_state();
-        with_lock(directory.path(), || write_state(directory.path(), &state)).unwrap();
-        let mut previous_error = entry(JournalEvent::Finish, 20, 2);
-        previous_error.version = "9.8.6".to_owned();
-        previous_error.result = Some(JournalResult::Error);
-        previous_error.error_fingerprint = Some("synthetic failure".to_owned());
-
-        merge_previous_errors(directory.path(), &state, &[previous_error]).unwrap();
-
-        let mut expected = state;
-        expected.previous_error_fingerprints =
-            BTreeSet::from([("fixture inspect".to_owned(), "synthetic failure".to_owned())]);
-        assert_eq!(read_state(directory.path()).unwrap(), Some(expected));
     }
 }

@@ -73,27 +73,13 @@ pub struct RunJournalEntry {
     pub process_start_time: Option<String>,
 }
 
-/// Reads supported records written by one armyknife version.
-pub(crate) fn read_version(
-    path: impl AsRef<std::path::Path>,
-    version: &str,
-) -> anyhow::Result<Vec<RunJournalEntry>> {
-    storage::read_entries(path.as_ref(), version)
-}
-
-/// Reads active-version records and late previous-version records needed for rollback judgment.
+/// Reads active-version records from the tracking window.
 pub(crate) fn read_rollback_entries(
     path: impl AsRef<std::path::Path>,
     active_version: &str,
-    previous_version: &str,
     after_timestamp_ms: u128,
 ) -> anyhow::Result<Vec<RunJournalEntry>> {
-    storage::read_rollback_entries(
-        path.as_ref(),
-        active_version,
-        previous_version,
-        after_timestamp_ms,
-    )
+    storage::read_rollback_entries(path.as_ref(), active_version, after_timestamp_ms)
 }
 
 /// Starts recording a release build's command run. Journal failures never affect the command.
