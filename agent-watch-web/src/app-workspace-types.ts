@@ -141,7 +141,7 @@ type AppWorkspaceActions = {
   ) => unknown
   cancelRestartAllDialog: () => void
   changeRestartAllEngine: (engine: RestartAllEngine) => Promise<void>
-  confirmRestartAll: () => Promise<void>
+  confirmRestartAll: () => void
   navigate: ReturnType<typeof useSessionHistory>['navigate']
   clearLinkedMessage: () => void
   closeMobileNav: () => void

@@ -363,7 +363,7 @@ export function AppWorkspace({
               void actions.changeRestartAllEngine(engine)
             }}
             onConfirm={() => {
-              void actions.confirmRestartAll()
+              actions.confirmRestartAll()
             }}
           />
         )}
