@@ -69,16 +69,27 @@ async fn restart_all_preview_uses_process_liveness_instead_of_database_status(
     let mut exited_paused = session("fixture-exited-paused");
     exited_paused.status = SessionStatus::Paused;
     let unknown = session("fixture-unknown");
+    let mut live_codex = session("fixture-live-codex");
+    live_codex.engine = crate::commands::agent::types::Engine::Codex;
+    live_codex.created_at = live_paused.created_at - chrono::Duration::days(1);
     let mut ended = session("fixture-ended");
     ended.status = SessionStatus::Ended;
     let mut archived = session("fixture-archived");
     archived.archived_at = Some(chrono::Utc::now());
-    for session in [live_paused, exited_paused, unknown, ended, archived] {
+    for session in [
+        live_paused,
+        exited_paused,
+        unknown,
+        live_codex,
+        ended,
+        archived,
+    ] {
         action_context.save_session(&session);
     }
     *action_context.restart_all_liveness_values.lock().unwrap() =
         std::collections::HashMap::from([
             ("fixture-live-paused".to_string(), AgentLiveness::Running),
+            ("fixture-live-codex".to_string(), AgentLiveness::Running),
             ("fixture-exited-paused".to_string(), AgentLiveness::Exited),
             (
                 "fixture-unknown".to_string(),
@@ -97,7 +108,10 @@ async fn restart_all_preview_uses_process_liveness_instead_of_database_status(
         json!({
             "status": StatusCode::OK.as_u16(),
             "body": {
-                "targets": [{"sessionId": "fixture-live-paused"}],
+                "targets": [
+                    {"sessionId": "fixture-live-paused"},
+                    {"sessionId": "fixture-live-codex"},
+                ],
                 "excluded": [{
                     "sessionId": "fixture-exited-paused",
                     "reason": "agent process is not running",
@@ -110,6 +124,65 @@ async fn restart_all_preview_uses_process_liveness_instead_of_database_status(
             "calls": [],
         }),
     );
+}
+
+#[rstest]
+#[tokio::test]
+async fn restart_all_preview_filters_by_engine_before_checking_liveness(
+    action_context: ActionContext,
+) {
+    let mut live_claude = session("fixture-live-claude");
+    live_claude.status = SessionStatus::Paused;
+    let mut exited_claude = session("fixture-exited-claude");
+    exited_claude.status = SessionStatus::Paused;
+    let mut live_codex = session("fixture-live-codex");
+    live_codex.engine = crate::commands::agent::types::Engine::Codex;
+    let mut ended_claude = session("fixture-ended-claude");
+    ended_claude.status = SessionStatus::Ended;
+    for session in [live_claude, exited_claude, live_codex, ended_claude] {
+        action_context.save_session(&session);
+    }
+    *action_context.restart_all_liveness_values.lock().unwrap() =
+        std::collections::HashMap::from([
+            ("fixture-live-claude".to_string(), AgentLiveness::Running),
+            ("fixture-exited-claude".to_string(), AgentLiveness::Exited),
+            ("fixture-live-codex".to_string(), AgentLiveness::Running),
+            ("fixture-ended-claude".to_string(), AgentLiveness::Running),
+        ]);
+
+    let response = action_context
+        .router()
+        .oneshot(get("/restart-all?engine=claude"))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        response_snapshot(response, &action_context).await,
+        json!({
+            "status": StatusCode::OK.as_u16(),
+            "body": {
+                "targets": [{"sessionId": "fixture-live-claude"}],
+                "excluded": [{
+                    "sessionId": "fixture-exited-claude",
+                    "reason": "agent process is not running",
+                }],
+                "unknown": [],
+            },
+            "calls": [],
+        }),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn restart_all_preview_rejects_an_unknown_engine(action_context: ActionContext) {
+    let response = action_context
+        .router()
+        .oneshot(get("/restart-all?engine=unknown"))
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
 #[rstest]

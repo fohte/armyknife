@@ -16,7 +16,11 @@ import {
   getRestartAllPreview,
   restartAllSessions,
 } from '#restart-all-http'
-import type { RestartAllDialogState, RestartAllMode } from '#restart-all-types'
+import type {
+  RestartAllDialogState,
+  RestartAllEngine,
+  RestartAllMode,
+} from '#restart-all-types'
 import { isLivingDirectChildOf } from '#session-child-state'
 import type { HistoryMode, SessionHistoryState } from '#session-history'
 import { createSessionNavigationActions } from '#session-navigation-actions'
@@ -338,7 +342,12 @@ export function useCommandPaletteController({
         restartAllOperationInFlight.current = false
         preview.match(
           (value) => {
-            setRestartAllDialogState({ kind: 'confirm', mode, preview: value })
+            setRestartAllDialogState({
+              kind: 'confirm',
+              mode,
+              engine: 'all',
+              preview: value,
+            })
           },
           (error) => {
             setRestartAllDialogState({
@@ -402,14 +411,64 @@ export function useCommandPaletteController({
     setRestartAllDialogState(null)
   }, [])
 
+  const changeRestartAllEngine = useCallback(
+    async (engine: RestartAllEngine) => {
+      if (
+        restartAllDialogState?.kind !== 'confirm' ||
+        restartAllDialogState.engine === engine ||
+        restartAllOperationInFlight.current
+      ) {
+        return
+      }
+      restartAllOperationInFlight.current = true
+      const generation = ++restartAllOperationGeneration.current
+      const { mode } = restartAllDialogState
+      setRestartAllDialogState({
+        kind: 'confirm',
+        mode,
+        engine,
+        preview: { targets: [], excluded: [], unknown: [] },
+        previewLoading: true,
+      })
+      const preview = await restartAllApi.getPreview(
+        engine === 'all' ? undefined : engine,
+      )
+      if (generation !== restartAllOperationGeneration.current) return
+      restartAllOperationInFlight.current = false
+      preview.match(
+        (value) => {
+          setRestartAllDialogState({
+            kind: 'confirm',
+            mode,
+            engine,
+            preview: value,
+          })
+        },
+        (error) => {
+          setRestartAllDialogState({
+            kind: 'error',
+            message: error.message || 'Could not check restart targets.',
+          })
+        },
+      )
+    },
+    [
+      restartAllApi,
+      restartAllDialogState,
+      restartAllOperationInFlight,
+      restartAllOperationGeneration,
+    ],
+  )
+
   const confirmRestartAll = useCallback(async () => {
     if (restartAllDialogState?.kind !== 'confirm') return
+    if (restartAllDialogState.previewLoading === true) return
     if (restartAllOperationInFlight.current) return
-    const { mode, preview } = restartAllDialogState
+    const { mode, engine, preview } = restartAllDialogState
     if (preview.targets.length === 0) return
     restartAllOperationInFlight.current = true
     const generation = ++restartAllOperationGeneration.current
-    setRestartAllDialogState({ kind: 'submitting', mode, preview })
+    setRestartAllDialogState({ kind: 'submitting', mode, engine, preview })
     const response = await restartAllApi.restartSessions(
       mode,
       preview.targets.map(({ sessionId }) => sessionId),
@@ -463,6 +522,7 @@ export function useCommandPaletteController({
     closeDoneSessions,
     restartAllDialogState,
     cancelRestartAllDialog,
+    changeRestartAllEngine,
     confirmRestartAll,
     toggleToday,
     runCommand,

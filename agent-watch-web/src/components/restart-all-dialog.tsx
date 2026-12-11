@@ -1,7 +1,10 @@
 import '#components/restart-all-dialog.css'
 
 import { ConfirmDialog } from '#components/confirm-dialog'
-import type { RestartAllDialogState } from '#restart-all-types'
+import type {
+  RestartAllDialogState,
+  RestartAllEngine,
+} from '#restart-all-types'
 import type { Session } from '#types'
 
 type RestartAllDialogProps = {
@@ -10,6 +13,7 @@ type RestartAllDialogProps = {
   mobile?: boolean
   onCancel: () => void
   onConfirm: () => void
+  onEngineChange: (engine: RestartAllEngine) => void
 }
 
 function sessionTitle(
@@ -19,12 +23,17 @@ function sessionTitle(
   return sessionsById.get(sessionId) ?? sessionId
 }
 
+function isRestartAllEngine(value: string): value is RestartAllEngine {
+  return value === 'all' || value === 'claude' || value === 'codex'
+}
+
 export function RestartAllDialog({
   state,
   sessions,
   mobile = false,
   onCancel,
   onConfirm,
+  onEngineChange,
 }: RestartAllDialogProps) {
   const sessionsById = new Map(
     sessions.map(({ id, title }) => [id, title] as const),
@@ -162,6 +171,8 @@ export function RestartAllDialog({
 
   const { mode, preview } = state
   const isImmediate = mode === 'immediate'
+  const previewLoading =
+    state.kind === 'confirm' && state.previewLoading === true
   return (
     <ConfirmDialog
       title={
@@ -177,19 +188,36 @@ export function RestartAllDialog({
       confirmLabel={isImmediate ? 'Restart all now' : 'Restart all when idle'}
       pending={state.kind === 'submitting'}
       pendingLabel="Restarting…"
-      confirmDisabled={preview.targets.length === 0}
+      confirmDisabled={preview.targets.length === 0 || previewLoading}
       confirmVariant={isImmediate ? 'danger' : 'default'}
       mobile={mobile}
       className="restart-all-dialog"
       onCancel={onCancel}
       onConfirm={onConfirm}
     >
+      <label className="restart-all-dialog-engine-filter">
+        Engine
+        <select
+          aria-label="Engine"
+          value={state.engine}
+          disabled={previewLoading || state.kind === 'submitting'}
+          onChange={(event) => {
+            if (isRestartAllEngine(event.currentTarget.value)) {
+              onEngineChange(event.currentTarget.value)
+            }
+          }}
+        >
+          <option value="all">All engines</option>
+          <option value="claude">Claude Code</option>
+          <option value="codex">Codex</option>
+        </select>
+      </label>
       <p className="restart-all-dialog-summary">
-        {String(preview.targets.length)} to restart ·{' '}
-        {String(preview.excluded.length)} excluded ·{' '}
-        {String(preview.unknown.length)} unknown
+        {previewLoading
+          ? 'Checking session targets…'
+          : `${String(preview.targets.length)} to restart · ${String(preview.excluded.length)} excluded · ${String(preview.unknown.length)} unknown`}
       </p>
-      {preview.targets.length === 0 ? (
+      {preview.targets.length === 0 && !previewLoading ? (
         <p>No live sessions can be restarted.</p>
       ) : null}
     </ConfirmDialog>

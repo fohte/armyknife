@@ -1,3 +1,4 @@
+import type { SessionEngine } from '#new-session-api'
 import type {
   CancelRestartAllResponse,
   RestartAllMode,
@@ -62,8 +63,11 @@ function isCancelRestartAllResponse(
   )
 }
 
-export function getRestartAllPreview() {
-  return requestGetJson('/api/restart-all', isRestartAllPreview)
+export function getRestartAllPreview(engine?: SessionEngine) {
+  const search = new URLSearchParams()
+  if (engine !== undefined) search.set('engine', engine)
+  const suffix = search.size === 0 ? '' : `?${search.toString()}`
+  return requestGetJson(`/api/restart-all${suffix}`, isRestartAllPreview)
 }
 
 export function restartAllSessions(mode: RestartAllMode, sessionIds: string[]) {

@@ -17,6 +17,8 @@ it('uses the bulk restart endpoints and sends confirmed target IDs', async () =>
       excluded: [{ sessionId: 'stopped-session', reason: 'Process exited.' }],
       unknown: [{ sessionId: 'unknown-session', reason: 'Pane unavailable.' }],
     },
+    { targets: [{ sessionId: 'claude-session' }], excluded: [], unknown: [] },
+    { targets: [{ sessionId: 'codex-session' }], excluded: [], unknown: [] },
     {
       results: [
         { sessionId: 'live-session', outcome: 'restarted' },
@@ -51,6 +53,8 @@ it('uses the bulk restart endpoints and sends confirmed target IDs', async () =>
   vi.stubGlobal('fetch', fetchMock)
 
   const preview = await getRestartAllPreview()
+  const claudePreview = await getRestartAllPreview('claude')
+  const codexPreview = await getRestartAllPreview('codex')
   const restarted = await restartAllSessions('whenIdle', ['live-session'])
   const canceled = await cancelAllRestarts()
 
@@ -58,6 +62,16 @@ it('uses the bulk restart endpoints and sends confirmed target IDs', async () =>
     targets: [{ sessionId: 'live-session' }],
     excluded: [{ sessionId: 'stopped-session', reason: 'Process exited.' }],
     unknown: [{ sessionId: 'unknown-session', reason: 'Pane unavailable.' }],
+  })
+  expect(claudePreview._unsafeUnwrap()).toEqual({
+    targets: [{ sessionId: 'claude-session' }],
+    excluded: [],
+    unknown: [],
+  })
+  expect(codexPreview._unsafeUnwrap()).toEqual({
+    targets: [{ sessionId: 'codex-session' }],
+    excluded: [],
+    unknown: [],
   })
   expect(restarted._unsafeUnwrap()).toEqual({
     results: [
@@ -71,6 +85,8 @@ it('uses the bulk restart endpoints and sends confirmed target IDs', async () =>
   })
   expect(requests).toEqual([
     { url: '/api/restart-all', method: 'GET', body: null },
+    { url: '/api/restart-all?engine=claude', method: 'GET', body: null },
+    { url: '/api/restart-all?engine=codex', method: 'GET', body: null },
     {
       url: '/api/restart-all',
       method: 'POST',

@@ -29,6 +29,9 @@ function renderConfirmation(
   targets: readonly { sessionId: string }[],
   onCancel: () => void,
   onConfirm: () => void,
+  onEngineChange: (engine: 'all' | 'claude' | 'codex') => void = () =>
+    undefined,
+  engine: 'all' | 'claude' | 'codex' = 'all',
 ) {
   root = createRoot(container)
   act(() => {
@@ -38,10 +41,12 @@ function renderConfirmation(
         state={{
           kind: 'confirm',
           mode,
+          engine,
           preview: { targets: [...targets], excluded: [], unknown: [] },
         }}
         onCancel={onCancel}
         onConfirm={onConfirm}
+        onEngineChange={onEngineChange}
       />,
     )
   })
@@ -102,6 +107,7 @@ it('shows restart counts and names with reasons for every unresolved result', ()
         }}
         onCancel={() => undefined}
         onConfirm={() => undefined}
+        onEngineChange={() => undefined}
       />,
     )
   })
@@ -146,6 +152,7 @@ it('shows the count canceled and the reason each cancellation failed', () => {
         }}
         onCancel={() => undefined}
         onConfirm={() => undefined}
+        onEngineChange={() => undefined}
       />,
     )
   })
@@ -177,6 +184,16 @@ it('shows which work an immediate restart interrupts', () => {
     'Cancel',
     'Restart all now',
   ])
+  const engineSelect = document.querySelector<HTMLSelectElement>(
+    '[aria-label="Engine"]',
+  )
+  if (engineSelect === null) throw new Error('Expected an engine selector')
+  expect(
+    `${engineSelect.value}|${Array.from(
+      engineSelect.options,
+      ({ value, textContent }) => `${value}:${textContent}`,
+    ).join('|')}`,
+  ).toBe('all|all:All engines|claude:Claude Code|codex:Codex')
 })
 
 it('disables immediate restart when no targets are available', () => {
@@ -184,6 +201,27 @@ it('disables immediate restart when no targets are available', () => {
   const onConfirm = vi.fn()
   renderConfirmation('immediate', [], onCancel, onConfirm)
   expect(dialogButton('Restart all now').disabled).toBe(true)
+})
+
+it('reports the selected engine when the preview filter changes', () => {
+  const onEngineChange = vi.fn()
+  renderConfirmation(
+    'whenIdle',
+    [{ sessionId: 'live-session' }],
+    () => undefined,
+    () => undefined,
+    onEngineChange,
+  )
+  const select = document.querySelector<HTMLSelectElement>(
+    '[aria-label="Engine"]',
+  )
+  if (select === null) throw new Error('Expected an engine selector')
+  act(() => {
+    select.value = 'claude'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+
+  expect(onEngineChange.mock.calls).toEqual([['claude']])
 })
 
 it('calls the cancel callback when cancel is clicked', () => {
