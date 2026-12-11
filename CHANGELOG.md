@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1146](https://github.com/fohte/armyknife/compare/v0.1.1145...v0.1.1146) (2026-12-11)
+
+
+### Bug Fixes
+
+* **update:** ignore errors in rollback checks ([#2798](https://github.com/fohte/armyknife/issues/2798)) ([b4b80aa](https://github.com/fohte/armyknife/commit/b4b80aa3a82c38cab6224953421d9468c7754b20))
+
 ## [0.1.1145](https://github.com/fohte/armyknife/compare/v0.1.1144...v0.1.1145) (2026-12-11)
 
 
