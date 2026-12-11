@@ -1398,7 +1398,7 @@ mod tests {
         &["owner"],
         "task-shared",
         &[("owner", "task-shared")],
-        &[("task-shared", &[29, 31])],
+        &[("task-shared", &[29_u64, 31][..])],
         &[],
     )]
     #[case::owner_without_task_ancestor(
@@ -1406,7 +1406,7 @@ mod tests {
         &[],
         "task-owned",
         &[],
-        &[("task-owned", &[29, 31])],
+        &[("task-owned", &[29_u64, 31][..])],
         &[29, 31],
     )]
     #[case::ancestor_linked_to_another_task(
@@ -1414,7 +1414,7 @@ mod tests {
         &["owner"],
         "task-owned",
         &[("owner", "task-other")],
-        &[("task-owned", &[41]), ("task-other", &[29])],
+        &[("task-owned", &[41_u64][..]), ("task-other", &[29_u64][..])],
         &[41],
     )]
     #[tokio::test]
