@@ -13,16 +13,14 @@ pub(in crate::shared::run_journal) fn read_rollback_entries(
     active_version: &str,
     after_timestamp_ms: u128,
 ) -> Result<Vec<RunJournalEntry>> {
-    read_matching_entries(
-        path,
-        JournalFilter::Rollback {
-            active_version,
-            after_timestamp_ms,
-        },
-    )
+    read_matching_entries(path, active_version, after_timestamp_ms)
 }
 
-fn read_matching_entries(path: &Path, filter: JournalFilter<'_>) -> Result<Vec<RunJournalEntry>> {
+fn read_matching_entries(
+    path: &Path,
+    active_version: &str,
+    after_timestamp_ms: u128,
+) -> Result<Vec<RunJournalEntry>> {
     match fs::metadata(path) {
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -79,7 +77,7 @@ fn read_matching_entries(path: &Path, filter: JournalFilter<'_>) -> Result<Vec<R
             );
             continue;
         }
-        if !filter.matches(&header) {
+        if header.version != active_version || header.timestamp_ms < after_timestamp_ms {
             continue;
         }
 
@@ -139,24 +137,6 @@ struct JournalHeader<'a> {
     #[serde(borrow)]
     version: &'a str,
     timestamp_ms: u128,
-}
-
-enum JournalFilter<'a> {
-    Rollback {
-        active_version: &'a str,
-        after_timestamp_ms: u128,
-    },
-}
-
-impl JournalFilter<'_> {
-    fn matches(&self, header: &JournalHeader<'_>) -> bool {
-        match self {
-            Self::Rollback {
-                active_version,
-                after_timestamp_ms,
-            } => header.version == *active_version && header.timestamp_ms >= *after_timestamp_ms,
-        }
-    }
 }
 
 #[cfg(test)]
