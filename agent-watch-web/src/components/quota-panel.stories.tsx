@@ -84,8 +84,13 @@ const cliProxyApiUsage: CliproxyApiUsage = {
       statusMessage: 'weekly quota exhausted',
       disabled: false,
       unavailable: true,
-      nextRetryAfter: '2026-11-17T12:30:00Z',
-      cooldowns: [{ reason: 'weekly quota', retry_at: '2026-11-17T12:45:00Z' }],
+      nextRetryAfter: '2026-11-17T12:30:00.123456789Z',
+      cooldowns: [
+        {
+          reason: 'weekly quota',
+          retry_at: '2026-11-17T20:30:00.123456789+08:00',
+        },
+      ],
       quota: {
         observedAt: '2026-11-16T12:00:00Z',
         fiveHour: {

@@ -149,7 +149,7 @@ function formatAccountValue(value: unknown) {
   return JSON.stringify(value)
 }
 
-function cooldownRetryTimes(cooldowns: unknown) {
+function cooldownRetryValues(cooldowns: unknown) {
   if (!Array.isArray(cooldowns)) return []
   return cooldowns.flatMap((cooldown: unknown) => {
     if (
@@ -159,42 +159,63 @@ function cooldownRetryTimes(cooldowns: unknown) {
     ) {
       return []
     }
-    const formatted = formatAccountValue(cooldown.retry_at)
-    return formatted === null ? [] : [formatted]
+    return [cooldown.retry_at]
   })
 }
 
-function retryAfterLabel(account: CliproxyApiAccount) {
+function formatRetryTime(value: unknown, nowSeconds: number) {
+  if (typeof value !== 'string') return formatAccountValue(value)
+  const timestampMilliseconds = Date.parse(value)
+  if (!Number.isFinite(timestampMilliseconds)) return value
+  return formatResetTime(Math.floor(timestampMilliseconds / 1_000), nowSeconds)
+}
+
+function retryAfterLabel(account: CliproxyApiAccount, nowSeconds: number) {
   const retryTimes = [
-    formatAccountValue(account.nextRetryAfter),
-    ...cooldownRetryTimes(account.cooldowns),
-  ].filter((value): value is string => value !== null)
+    account.nextRetryAfter,
+    ...cooldownRetryValues(account.cooldowns),
+  ]
+    .map((value) => formatRetryTime(value, nowSeconds))
+    .filter((value): value is string => value !== null)
   const uniqueRetryTimes = [...new Set(retryTimes)]
   return uniqueRetryTimes.length === 0
     ? ''
     : ` · retry after ${uniqueRetryTimes.join(', ')}`
 }
 
+type RemainingTotal = {
+  amount: number | null
+  knownAccountCount: number
+  accountCount: number
+}
+
 function totalRemaining(
   accounts: CliproxyApiAccount[],
   window: 'fiveHour' | 'sevenDay',
   nowSeconds: number,
-) {
-  if (accounts.length === 0) return null
-  const values = accounts.map((account) => {
+): RemainingTotal {
+  const knownValues = accounts.flatMap((account) => {
     const quotaWindow = account.quota[window]
     if (quotaWindow.resetsAt !== null && quotaWindow.resetsAt <= nowSeconds) {
-      return null
+      return []
     }
-    return quotaWindow.usedPercentage
+    return quotaWindow.usedPercentage === null
+      ? []
+      : [quotaWindow.usedPercentage]
   })
-  const knownValues = values.filter((value): value is number => value !== null)
-  if (knownValues.length !== accounts.length) return null
-  return knownValues.reduce((total, value) => total + (100 - value), 0)
+  return {
+    amount:
+      knownValues.length === 0
+        ? null
+        : knownValues.reduce((total, value) => total + (100 - value), 0),
+    knownAccountCount: knownValues.length,
+    accountCount: accounts.length,
+  }
 }
 
-function renderTotal(value: number | null) {
-  return value === null ? '--' : `${value.toFixed(1)}%`
+function renderTotal(total: RemainingTotal) {
+  const amount = total.amount === null ? '--' : `${total.amount.toFixed(1)}%`
+  return `${amount} (${String(total.knownAccountCount)}/${String(total.accountCount)} accounts)`
 }
 
 function CliproxyApiAccountRow({
@@ -217,7 +238,7 @@ function CliproxyApiAccountRow({
         {status || 'Status unavailable'}
         {account.disabled ? ' · disabled' : ''}
         {account.unavailable ? ' · unavailable' : ''}
-        {retryAfterLabel(account)}
+        {retryAfterLabel(account, nowSeconds)}
       </span>
       <ProxyQuotaWindow
         label="5h"

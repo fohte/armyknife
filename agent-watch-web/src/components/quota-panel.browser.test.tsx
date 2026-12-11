@@ -185,9 +185,12 @@ it('shows weekly-only proxy quota and account retry times', () => {
         statusMessage: 'weekly quota exhausted',
         disabled: false,
         unavailable: true,
-        nextRetryAfter: '2030-01-15T12:30:00Z',
+        nextRetryAfter: '2027-01-15T09:00:00.123456789Z',
         cooldowns: [
-          { reason: 'weekly quota', retry_at: '2030-01-15T12:45:00Z' },
+          {
+            reason: 'weekly quota',
+            retry_at: '2027-01-15T17:00:00.123456789+08:00',
+          },
         ],
         quota: {
           observedAt: new Date((nowSeconds - 60) * 1_000).toISOString(),
@@ -229,7 +232,7 @@ it('shows weekly-only proxy quota and account retry times', () => {
       ],
       [
         'Maple',
-        'error: weekly quota exhausted · unavailable · retry after 2030-01-15T12:30:00Z, 2030-01-15T12:45:00Z',
+        'error: weekly quota exhausted · unavailable · retry after 1h0m',
         [
           ['--', '--'],
           ['100%', '2d0h'],
@@ -237,7 +240,8 @@ it('shows weekly-only proxy quota and account retry times', () => {
         'Observed 1m ago · 2027-01-15T07:59:00.000Z',
       ],
     ],
-    remaining: 'Remaining total5h -- · 7d 32.0%',
+    remaining:
+      'Remaining total5h 58.0% (1/2 accounts) · 7d 32.0% (2/2 accounts)',
   })
 })
 
@@ -327,7 +331,7 @@ it('does not estimate a proxy total when an account has no utilization', () => {
   })
 
   expect(incompleteProxyPanelState(container)).toEqual({
-    total: 'Remaining total5h -- · 7d --',
+    total: 'Remaining total5h -- (0/1 accounts) · 7d -- (0/1 accounts)',
     quota: [
       ['--', '1h0m'],
       ['--', '--'],
