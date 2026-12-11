@@ -76,7 +76,7 @@ export function useCommandPaletteController({
     cancelDialog: cancelRestartAllDialog,
     changeEngine: changeRestartAllEngine,
     confirmRestartAll,
-  } = useRestartAllController(restartAllApiOverride, startAsyncAction)
+  } = useRestartAllController(startAsyncAction, restartAllApiOverride)
   const sessionConversationCache = useSessionConversationCache()
   const [isOpen, setIsOpen] = useState(false)
   const [pendingFocusSessionId, setPendingFocusSessionId] = useState<

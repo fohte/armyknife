@@ -39,8 +39,8 @@ type PreviewLoadingState = Extract<
 >
 
 export function useRestartAllController(
-  apiOverride?: RestartAllApi,
   startAsyncAction: (options: StartAsyncActionOptions) => number,
+  apiOverride?: RestartAllApi,
 ) {
   const restartAllApi = apiOverride ?? defaultRestartAllApi
   const [dialogState, setDialogState] = useState<RestartAllDialogState | null>(
