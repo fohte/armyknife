@@ -8480,6 +8480,106 @@ it('resolves a descendant to-do through its owning session and removes it after 
   })
 })
 
+it('runs a descendant to-do command in its owning session', async () => {
+  const markdown = 'Check `! printf child-only`.'
+  const childTodo: PendingDescendantCard = {
+    sessionId: 'child-session',
+    sessionTitle: 'Update retry strategy',
+    item: {
+      type: 'todo',
+      seq: 5,
+      title: 'Check the retry flow',
+      detail: markdown,
+      folded: false,
+      addedFolded: false,
+      completed: false,
+      resolution: null,
+      comment: null,
+    },
+  }
+  const requests: Array<{ url: string; method: string; body?: unknown }> = []
+  const fetcher = vi.fn<typeof fetch>((input, init) => {
+    const url = requestUrl(input)
+    const method = init?.method ?? 'GET'
+    const body =
+      typeof init?.body === 'string'
+        ? (JSON.parse(init.body) as unknown)
+        : undefined
+    requests.push({ url, method, ...(body === undefined ? {} : { body }) })
+    if (url.endsWith('/commands/preview'))
+      return Promise.resolve(jsonResponse({ cwd: '/workspace/child' }))
+    if (url.endsWith('/commands/execute'))
+      return Promise.resolve(
+        jsonResponse({ exitCode: 0, succeeded: true, timedOut: false }),
+      )
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(
+      jsonResponse(
+        url.split('?')[0]?.endsWith('/messages') === true
+          ? messagesResponse([], [], {
+              start: 0,
+              total: 0,
+              pendingDescendantCards: [childTodo],
+            })
+          : actions,
+      ),
+    )
+  })
+  vi.stubGlobal('fetch', fetcher)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPane
+        session={session}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        onSelectSession={() => undefined}
+      />,
+    )
+  })
+
+  const runButton = requireElement(
+    (await waitForState(() =>
+      Boolean(container.querySelector('.chat-todo-detail button')),
+    ))
+      ? container.querySelector<HTMLButtonElement>('.chat-todo-detail button')
+      : null,
+  )
+  await userEvent.click(runButton)
+  const dialog = requireElement(
+    (await waitForState(() =>
+      Boolean(document.body.querySelector('[role="dialog"]')),
+    ))
+      ? document.body.querySelector<HTMLElement>('[role="dialog"]')
+      : null,
+  )
+  const confirmButton = Array.from(dialog.querySelectorAll('button')).find(
+    (button) => button.textContent === 'Run command',
+  )
+  if (!(confirmButton instanceof HTMLButtonElement)) {
+    throw new Error('Expected the confirmation button')
+  }
+  await userEvent.click(confirmButton)
+  const commandRequestsSent = await waitForState(
+    () => requests.filter(({ url }) => url.includes('/commands/')).length === 2,
+  )
+  if (!commandRequestsSent)
+    throw new Error('Expected preview and execution requests')
+
+  expect(requests.filter(({ url }) => url.includes('/commands/'))).toEqual([
+    {
+      url: '/api/sessions/child-session/commands/preview',
+      method: 'POST',
+      body: { messageText: markdown, commands: ['printf child-only'] },
+    },
+    {
+      url: '/api/sessions/child-session/commands/execute',
+      method: 'POST',
+      body: { messageText: markdown, commands: ['printf child-only'] },
+    },
+  ])
+})
+
 it('shows images attached to a descendant proposal', async () => {
   const imagePath = '/fixture/child-proposal.png'
   const servedImagePath =
