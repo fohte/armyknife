@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.1147](https://github.com/fohte/armyknife/compare/v0.1.1146...v0.1.1147) (2026-12-11)
+
+
+### Features
+
+* **agent/watch-web:** support CLIProxyAPI quotas ([#2799](https://github.com/fohte/armyknife/issues/2799)) ([0c091a3](https://github.com/fohte/armyknife/commit/0c091a3a52a1b11eef567c285e0d9290611fe7e2))
+
+
+### Bug Fixes
+
+* **agent/watch-web:** run bulk restarts async ([#2802](https://github.com/fohte/armyknife/issues/2802)) ([b0ba8f7](https://github.com/fohte/armyknife/commit/b0ba8f718a24f25ff7e80c979bbe87cdd1d02fb5))
+* **agent/watch-web:** scope task PRs to owner ([#2801](https://github.com/fohte/armyknife/issues/2801)) ([31274af](https://github.com/fohte/armyknife/commit/31274af618b81c28259c9e216306615a84cb448b))
+
 ## [0.1.1146](https://github.com/fohte/armyknife/compare/v0.1.1145...v0.1.1146) (2026-12-11)
 
 
