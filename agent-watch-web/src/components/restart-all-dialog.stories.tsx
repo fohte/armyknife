@@ -69,6 +69,19 @@ export const CodexFilter: Story = {
   },
 }
 
+export const RefreshingFilteredPreview: Story = {
+  name: 'The confirmation stays open while the filtered preview refreshes',
+  args: {
+    state: {
+      kind: 'confirm',
+      mode: 'whenIdle',
+      engine: 'codex',
+      preview: { targets: [], excluded: [], unknown: [] },
+      previewLoading: true,
+    },
+  },
+}
+
 export const CheckingTargets: Story = {
   name: 'The dialog shows while target status is checked',
   args: { state: { kind: 'loading-preview', mode: 'immediate' } },

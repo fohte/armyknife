@@ -31,7 +31,6 @@ function renderConfirmation(
   onConfirm: () => void,
   onEngineChange: (engine: 'all' | 'claude' | 'codex') => void = () =>
     undefined,
-  engine: 'all' | 'claude' | 'codex' = 'all',
 ) {
   root = createRoot(container)
   act(() => {
@@ -41,7 +40,7 @@ function renderConfirmation(
         state={{
           kind: 'confirm',
           mode,
-          engine,
+          engine: 'all',
           preview: { targets: [...targets], excluded: [], unknown: [] },
         }}
         onCancel={onCancel}
@@ -184,16 +183,62 @@ it('shows which work an immediate restart interrupts', () => {
     'Cancel',
     'Restart all now',
   ])
+})
+
+it('offers every engine filter with All engines selected', () => {
+  renderConfirmation(
+    'whenIdle',
+    [{ sessionId: 'live-session' }],
+    () => undefined,
+    () => undefined,
+  )
   const engineSelect = document.querySelector<HTMLSelectElement>(
     '[aria-label="Engine"]',
   )
   if (engineSelect === null) throw new Error('Expected an engine selector')
+
   expect(
     `${engineSelect.value}|${Array.from(
       engineSelect.options,
       ({ value, textContent }) => `${value}:${textContent}`,
     ).join('|')}`,
   ).toBe('all|all:All engines|claude:Claude Code|codex:Codex')
+})
+
+it('keeps the confirmation open while the filtered preview refreshes', () => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <RestartAllDialog
+        sessions={[]}
+        state={{
+          kind: 'confirm',
+          mode: 'whenIdle',
+          engine: 'codex',
+          preview: { targets: [], excluded: [], unknown: [] },
+          previewLoading: true,
+        }}
+        onCancel={() => undefined}
+        onConfirm={() => undefined}
+        onEngineChange={() => undefined}
+      />,
+    )
+  })
+
+  const engineSelect = document.querySelector<HTMLSelectElement>(
+    '[aria-label="Engine"]',
+  )
+  if (engineSelect === null) throw new Error('Expected an engine selector')
+  expect(dialogText()).toEqual([
+    'Restart all live sessions when idle?',
+    'Each live session restarts after its current turn, background tasks, subagents, and permission requests finish.',
+    'Checking session targets…',
+    'Cancel',
+    'Restart all when idle',
+  ])
+  expect(
+    `${String(dialogButton('Restart all when idle').disabled)}:${String(engineSelect.disabled)}`,
+  ).toBe('true:false')
 })
 
 it('disables immediate restart when no targets are available', () => {

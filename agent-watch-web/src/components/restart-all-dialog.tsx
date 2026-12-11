@@ -200,7 +200,7 @@ export function RestartAllDialog({
         <select
           aria-label="Engine"
           value={state.engine}
-          disabled={previewLoading || state.kind === 'submitting'}
+          disabled={state.kind === 'submitting'}
           onChange={(event) => {
             if (isRestartAllEngine(event.currentTarget.value)) {
               onEngineChange(event.currentTarget.value)
