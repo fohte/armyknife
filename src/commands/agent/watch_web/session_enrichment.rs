@@ -1433,7 +1433,6 @@ mod tests {
                 session_task_id,
                 ancestor_task_links,
                 task_pr_numbers,
-                expected_pr_numbers,
             )
             .await,
             (
@@ -1453,7 +1452,6 @@ mod tests {
         session_task_id: &str,
         ancestor_task_links: &[(&str, &str)],
         task_pr_numbers: &[(&str, &[u64])],
-        expected_pr_numbers: &[u64],
     ) -> (
         HashMap<String, Vec<SessionPullRequestInfo>>,
         Vec<PrNumberQuery>,
@@ -1522,21 +1520,17 @@ mod tests {
         let initial = cache
             .pull_requests(std::slice::from_ref(&current_session), &task_metadata)
             .await;
-        let (pull_requests, fetch_was_started) = if expected_pr_numbers.is_empty() {
-            (
-                initial,
-                tokio::time::timeout(Duration::from_secs(1), fetch_started.notified())
-                    .await
-                    .is_ok(),
-            )
-        } else {
+        let fetch_was_started =
+            tokio::time::timeout(Duration::from_secs(1), fetch_started.notified())
+                .await
+                .is_ok();
+        let pull_requests = if fetch_was_started {
             wait_for_refresh(&mut receiver).await;
-            (
-                cache
-                    .pull_requests(std::slice::from_ref(&current_session), &task_metadata)
-                    .await,
-                true,
-            )
+            cache
+                .pull_requests(std::slice::from_ref(&current_session), &task_metadata)
+                .await
+        } else {
+            initial
         };
 
         (
