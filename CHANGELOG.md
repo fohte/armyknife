@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1143](https://github.com/fohte/armyknife/compare/v0.1.1142...v0.1.1143) (2026-12-11)
+
+
+### Bug Fixes
+
+* **agent/resume:** preserve reasoning effort ([#2792](https://github.com/fohte/armyknife/issues/2792)) ([62d3576](https://github.com/fohte/armyknife/commit/62d357695348105bea776c7bab0a41c8e2d49c71))
+
 ## [0.1.1142](https://github.com/fohte/armyknife/compare/v0.1.1141...v0.1.1142) (2026-12-10)
 
 
