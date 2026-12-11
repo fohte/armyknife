@@ -69,7 +69,7 @@ async fn command_preview_shows_cwd_only_for_a_transcript_command(action_context:
 
 #[rstest]
 #[tokio::test]
-async fn todo_markdown_command_can_be_previewed_and_executed(action_context: ActionContext) {
+async fn command_from_a_todo_body_can_be_previewed_and_executed(action_context: ActionContext) {
     let detail = "Check `! printf safe`.";
     let sessions_dir = action_context.temp_dir.path().join("sessions");
     let transcript_path = action_context.temp_dir.path().join("transcript.jsonl");
@@ -215,7 +215,7 @@ async fn command_preview_accepts_indented_code_commands(action_context: ActionCo
 
 #[rstest]
 #[tokio::test]
-async fn command_execution_rejects_commands_absent_from_the_transcript(
+async fn command_execution_rejects_commands_absent_from_todos_and_transcript(
     action_context: ActionContext,
 ) {
     let transcript_path = action_context.temp_dir.path().join("transcript.jsonl");
@@ -235,7 +235,7 @@ async fn command_execution_rejects_commands_absent_from_the_transcript(
         .oneshot(post(
             "/sessions/sample-session/commands/execute",
             json!({
-                "messageText": "Run `! printf safe` now.",
+                "messageText": "Run `! printf unsafe` now.",
                 "commands": ["printf unsafe"],
             }),
         ))
