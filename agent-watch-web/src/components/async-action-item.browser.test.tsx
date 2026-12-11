@@ -399,6 +399,72 @@ it('hides retry for PR actions that require a new review', () => {
   expect(snapshot()).toEqual(expected)
 })
 
+it('shows restart-all success, partial failure, and request error in Activity', () => {
+  const actions: AsyncAction[] = [
+    {
+      id: 5,
+      kind: 'restart_all',
+      sessionId: 'all-sessions',
+      sessionTitle: 'All sessions',
+      status: 'restartedAll',
+      message: 'Restarted 2 · Scheduled 1 · Excluded 0 · Unknown 0 · Failed 0',
+      createdAt: 1_799_000_000_015,
+    },
+    {
+      id: 6,
+      kind: 'restart_all',
+      sessionId: 'all-sessions',
+      sessionTitle: 'All sessions',
+      status: 'restartAllPartial',
+      message: 'Restarted 1 · Scheduled 0 · Excluded 0 · Unknown 0 · Failed 1',
+      error: 'sample-session: The terminal pane is busy.',
+      createdAt: 1_799_000_000_018,
+    },
+    {
+      id: 7,
+      kind: 'restart_all',
+      sessionId: 'all-sessions',
+      sessionTitle: 'All sessions',
+      status: 'restartAllFailed',
+      error: 'The bulk request could not be completed.',
+      createdAt: 1_799_000_000_021,
+    },
+  ]
+  root = createRoot(container)
+  const snapshots = actions.map((action) => {
+    act(() => {
+      root?.render(<AsyncActionItem action={action} form="row" />)
+    })
+    return {
+      title: container.querySelector('strong')?.textContent ?? null,
+      details: Array.from(
+        container.querySelectorAll('.async-action-item-content > span'),
+        (element) => element.textContent,
+      ),
+    }
+  })
+
+  expect(snapshots).toEqual([
+    {
+      title: 'Restarted all sessions',
+      details: [
+        'Restarted 2 · Scheduled 1 · Excluded 0 · Unknown 0 · Failed 0',
+      ],
+    },
+    {
+      title: 'Restart all completed with failures',
+      details: [
+        'Restarted 1 · Scheduled 0 · Excluded 0 · Unknown 0 · Failed 1',
+        'sample-session: The terminal pane is busy.',
+      ],
+    },
+    {
+      title: 'Could not restart sessions',
+      details: ['The bulk request could not be completed.'],
+    },
+  ])
+})
+
 it.each([
   {
     name: 'engine_and_repo',

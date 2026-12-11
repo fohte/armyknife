@@ -37,6 +37,14 @@ export type AsyncActionStatus =
   | 'untilDoneResumed'
   | 'untilDoneFailed'
   | 'untilDoneNotifying'
+  | 'restartingAll'
+  | 'restartedAll'
+  | 'restartAllPartial'
+  | 'restartAllFailed'
+  | 'cancelingAllRestarts'
+  | 'canceledAllRestarts'
+  | 'cancelAllRestartsPartial'
+  | 'cancelAllRestartsFailed'
 
 export type AsyncAction = {
   id: number
@@ -53,6 +61,8 @@ export type AsyncAction = {
     | 'review_document'
     | 'launch'
     | 'until_done'
+    | 'restart_all'
+    | 'cancel_all_restarts'
   status: AsyncActionStatus
   command?: string
   initialMessage?: string
@@ -125,6 +135,16 @@ export type AsyncActionOutcome =
   | { status: 'launchFailed'; error: string }
   | { status: 'untilDoneResumed' }
   | { status: 'untilDoneFailed'; error: string }
+  | { status: 'restartedAll' | 'canceledAllRestarts'; message: string }
+  | {
+      status: 'restartAllPartial' | 'cancelAllRestartsPartial'
+      message: string
+      error: string
+    }
+  | {
+      status: 'restartAllFailed' | 'cancelAllRestartsFailed'
+      error: string
+    }
   | {
       status:
         'mergeFailed' | 'closeFailed' | 'rewindFailed' | 'resumeRetryFailed'
@@ -190,7 +210,11 @@ export function isAsyncActionFailureStatus(status: AsyncActionStatus) {
     status === 'prConflict' ||
     status === 'draftConflict' ||
     status === 'launchFailed' ||
-    status === 'untilDoneFailed'
+    status === 'untilDoneFailed' ||
+    status === 'restartAllPartial' ||
+    status === 'restartAllFailed' ||
+    status === 'cancelAllRestartsPartial' ||
+    status === 'cancelAllRestartsFailed'
   )
 }
 
@@ -205,7 +229,9 @@ export function isAsyncActionRunningStatus(status: AsyncActionStatus) {
     status === 'runningCommand' ||
     status === 'reviewDocumentActionRunning' ||
     status === 'launching' ||
-    status === 'untilDoneNotifying'
+    status === 'untilDoneNotifying' ||
+    status === 'restartingAll' ||
+    status === 'cancelingAllRestarts'
   )
 }
 
@@ -236,5 +262,9 @@ export function runningStatusFor(kind: AsyncAction['kind']): AsyncActionStatus {
       return 'launching'
     case 'until_done':
       return 'untilDoneNotifying'
+    case 'restart_all':
+      return 'restartingAll'
+    case 'cancel_all_restarts':
+      return 'cancelingAllRestarts'
   }
 }

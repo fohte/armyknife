@@ -357,7 +357,6 @@ export function AppWorkspace({
         {state.restartAllDialogState === null ? null : (
           <RestartAllDialog
             mobile={state.isMobile}
-            sessions={state.sessions}
             state={state.restartAllDialogState}
             onCancel={actions.cancelRestartAllDialog}
             onEngineChange={(engine) => {

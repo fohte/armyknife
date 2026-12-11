@@ -1223,3 +1223,91 @@ export const UntilDoneFailedActivityOnIPhone: Story = {
   name: 'iPhone Activity splits Open and Details beside the target.',
   parameters: { viewport: { defaultViewport: 'mobile2' } },
 }
+
+const restartAllAction: AsyncAction = {
+  id: 92,
+  kind: 'restart_all',
+  sessionId: 'all-sessions',
+  sessionTitle: 'All sessions',
+  status: 'restartingAll',
+  createdAt: 1_800_000_000_000,
+}
+
+const cancelAllRestartsAction: AsyncAction = {
+  ...restartAllAction,
+  id: 93,
+  kind: 'cancel_all_restarts',
+  status: 'cancelingAllRestarts',
+}
+
+export const RestartAllInProgress: Story = {
+  name: 'Activity shows that all sessions are restarting.',
+  args: { action: restartAllAction, form: 'row' },
+}
+
+export const RestartAllSucceeded: Story = {
+  name: 'Activity keeps the restart counts after success.',
+  args: {
+    action: {
+      ...restartAllAction,
+      status: 'restartedAll',
+      message: 'Restarted 2 · Scheduled 1 · Excluded 0 · Unknown 0 · Failed 0',
+    },
+    form: 'row',
+  },
+}
+
+export const RestartAllPartiallyFailed: Story = {
+  name: 'Activity shows restart counts and the failed session reason.',
+  args: {
+    action: {
+      ...restartAllAction,
+      status: 'restartAllPartial',
+      message: 'Restarted 1 · Scheduled 0 · Excluded 0 · Unknown 0 · Failed 1',
+      error: 'example-session: The terminal pane is busy.',
+    },
+    form: 'row',
+  },
+}
+
+export const RestartAllRequestFailed: Story = {
+  name: 'Activity shows when the restart request fails.',
+  args: {
+    action: {
+      ...restartAllAction,
+      status: 'restartAllFailed',
+      error: 'The restart request could not be completed.',
+    },
+    form: 'row',
+  },
+}
+
+export const CancelAllRestartsInProgress: Story = {
+  name: 'Activity shows that scheduled restarts are being canceled.',
+  args: { action: cancelAllRestartsAction, form: 'row' },
+}
+
+export const CancelAllRestartsPartiallyFailed: Story = {
+  name: 'Activity shows canceled restarts and the failed session reason.',
+  args: {
+    action: {
+      ...cancelAllRestartsAction,
+      status: 'cancelAllRestartsPartial',
+      message: 'Canceled 1 scheduled restart · Failed 1',
+      error: 'example-session: The session is unavailable.',
+    },
+    form: 'row',
+  },
+}
+
+export const CancelAllRestartsRequestFailed: Story = {
+  name: 'Activity shows when the cancellation request fails.',
+  args: {
+    action: {
+      ...cancelAllRestartsAction,
+      status: 'cancelAllRestartsFailed',
+      error: 'The cancellation request could not be completed.',
+    },
+    form: 'row',
+  },
+}

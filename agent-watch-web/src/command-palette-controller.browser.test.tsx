@@ -3,6 +3,10 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import type {
+  AsyncActionOutcome,
+  StartAsyncActionOptions,
+} from '#async-action-feedback'
 import { useCommandPaletteController } from '#command-palette-controller'
 import type {
   RestartAllDialogState,
@@ -21,12 +25,14 @@ type HarnessProps = {
   sessions: readonly Session[]
   runOperation: ControllerOptions['runOperation']
   restartAllApi?: ControllerOptions['restartAllApi']
+  startAsyncAction?: ControllerOptions['startAsyncAction']
 }
 
 function ControllerHarness({
   sessions,
   runOperation,
   restartAllApi,
+  startAsyncAction,
 }: HarnessProps) {
   controller = useCommandPaletteController({
     sessions,
@@ -42,6 +48,7 @@ function ControllerHarness({
     isMobile: false,
     conversationOpen: false,
     runOperation,
+    ...(startAsyncAction === undefined ? {} : { startAsyncAction }),
     ...(restartAllApi === undefined ? {} : { restartAllApi }),
   })
   return null
@@ -182,11 +189,18 @@ it('checks restart targets before posting the selected live sessions', async () 
     ],
   }
   const calls: unknown[] = []
+  const startedActions: StartAsyncActionOptions[] = []
+  const actionRuns: Promise<AsyncActionOutcome>[] = []
+  let finishRestart: (value: typeof response) => void = () => undefined
   const restartAllApi: NonNullable<ControllerOptions['restartAllApi']> = {
     getPreview: () => ResultAsync.fromSafePromise(Promise.resolve(preview)),
     restartSessions: (mode, sessionIds) => {
       calls.push({ path: '/api/restart-all', body: { mode, sessionIds } })
-      return ResultAsync.fromSafePromise(Promise.resolve(response))
+      return ResultAsync.fromSafePromise(
+        new Promise<typeof response>((resolve) => {
+          finishRestart = resolve
+        }),
+      )
     },
     cancelAll: () =>
       ResultAsync.fromSafePromise(
@@ -200,6 +214,11 @@ it('checks restart targets before posting the selected live sessions', async () 
         sessions={[]}
         runOperation={() => Promise.resolve(ok(null))}
         restartAllApi={restartAllApi}
+        startAsyncAction={(options) => {
+          startedActions.push(options)
+          actionRuns.push(options.run())
+          return 0
+        }}
       />,
     )
   })
@@ -219,21 +238,45 @@ it('checks restart targets before posting the selected live sessions', async () 
     preview,
   } satisfies RestartAllDialogState)
 
-  await act(async () => {
-    await currentController().confirmRestartAll()
+  act(() => {
+    currentController().confirmRestartAll()
   })
 
+  expect(currentController().restartAllDialogState).toBeNull()
+  expect(
+    startedActions.map(({ kind, sessionId, sessionTitle }) => ({
+      kind,
+      sessionId,
+      sessionTitle,
+    })),
+  ).toEqual([
+    {
+      kind: 'restart_all',
+      sessionId: 'all-sessions',
+      sessionTitle: 'All sessions',
+    },
+  ])
+
+  const action = startedActions[0]
+  if (action === undefined)
+    throw new Error('Expected a started Activity action')
+  let outcome: Awaited<ReturnType<typeof action.run>> | undefined
+  await act(async () => {
+    const actionRun = actionRuns[0]
+    if (actionRun === undefined) throw new Error('Expected the action to run')
+    finishRestart(response)
+    outcome = await actionRun
+  })
   expect(calls).toEqual([
     {
       path: '/api/restart-all',
       body: { mode: 'immediate', sessionIds: ['live-a', 'live-b'] },
     },
   ])
-  expect(currentController().restartAllDialogState).toEqual({
-    kind: 'restart-result',
-    mode: 'immediate',
-    preview,
-    response,
+  expect(outcome).toEqual({
+    status: 'restartAllPartial',
+    message: 'Restarted 1 · Scheduled 0 · Excluded 1 · Unknown 1 · Failed 1',
+    error: 'live-b: Pane busy.',
   })
 })
 
@@ -295,8 +338,8 @@ it('refreshes the selected engine preview and posts only its targets', async () 
     preview: claudePreview,
   })
 
-  await act(async () => {
-    await currentController().confirmRestartAll()
+  act(() => {
+    currentController().confirmRestartAll()
   })
 
   expect(previewRequests).toEqual([undefined, 'claude'])
@@ -413,7 +456,8 @@ it('shows an error when an engine preview refresh fails', async () => {
   })
 })
 
-it('shows the response from canceling every scheduled restart', async () => {
+it('starts cancellation of scheduled restarts as an Activity action', async () => {
+  const startedActions: StartAsyncActionOptions[] = []
   const restartAllApi: NonNullable<ControllerOptions['restartAllApi']> = {
     getPreview: () =>
       ResultAsync.fromSafePromise(
@@ -438,6 +482,10 @@ it('shows the response from canceling every scheduled restart', async () => {
         sessions={[]}
         runOperation={() => Promise.resolve(ok(null))}
         restartAllApi={restartAllApi}
+        startAsyncAction={(options) => {
+          startedActions.push(options)
+          return 0
+        }}
       />,
     )
   })
@@ -451,12 +499,17 @@ it('shows the response from canceling every scheduled restart', async () => {
     })
   })
 
-  expect(currentController().restartAllDialogState).toEqual({
-    kind: 'cancel-result',
-    response: {
-      cancelled: ['session-a'],
-      failed: [{ sessionId: 'session-b', reason: 'Session is unavailable.' }],
-    },
+  expect(currentController().restartAllDialogState).toBeNull()
+  expect(startedActions.map(({ kind }) => kind)).toEqual([
+    'cancel_all_restarts',
+  ])
+  const action = startedActions[0]
+  if (action === undefined)
+    throw new Error('Expected a started Activity action')
+  await expect(action.run()).resolves.toEqual({
+    status: 'cancelAllRestartsPartial',
+    message: 'Canceled 1 scheduled restart · Failed 1',
+    error: 'session-b: Session is unavailable.',
   })
 })
 
@@ -500,8 +553,8 @@ it('does not submit a bulk restart when the preview has no eligible targets', as
       description: 'Restart every live session after it becomes idle',
     })
   })
-  await act(async () => {
-    await currentController().confirmRestartAll()
+  act(() => {
+    currentController().confirmRestartAll()
   })
 
   expect(currentController().restartAllDialogState).toEqual({

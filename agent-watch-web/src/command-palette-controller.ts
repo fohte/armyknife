@@ -76,7 +76,7 @@ export function useCommandPaletteController({
     cancelDialog: cancelRestartAllDialog,
     changeEngine: changeRestartAllEngine,
     confirmRestartAll,
-  } = useRestartAllController(restartAllApiOverride)
+  } = useRestartAllController(restartAllApiOverride, startAsyncAction)
   const sessionConversationCache = useSessionConversationCache()
   const [isOpen, setIsOpen] = useState(false)
   const [pendingFocusSessionId, setPendingFocusSessionId] = useState<
@@ -320,7 +320,7 @@ export function useCommandPaletteController({
         return
       }
       if (command.id === 'cancel-all-restarts') {
-        await cancelAllPendingRestarts()
+        cancelAllPendingRestarts()
         return
       }
       switch (command.id) {

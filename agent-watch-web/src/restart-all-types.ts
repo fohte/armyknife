@@ -36,18 +36,4 @@ export type RestartAllDialogState =
       preview: RestartAllPreview
       previewLoading?: boolean
     }
-  | {
-      kind: 'submitting'
-      mode: RestartAllMode
-      engine: RestartAllEngine
-      preview: RestartAllPreview
-    }
-  | {
-      kind: 'restart-result'
-      mode: RestartAllMode
-      preview: RestartAllPreview
-      response: RestartAllResponse
-    }
-  | { kind: 'canceling' }
-  | { kind: 'cancel-result'; response: CancelRestartAllResponse }
   | { kind: 'error'; message: string }
