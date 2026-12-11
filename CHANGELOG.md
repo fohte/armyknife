@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1144](https://github.com/fohte/armyknife/compare/v0.1.1143...v0.1.1144) (2026-12-11)
+
+
+### Features
+
+* **agent/watch-web:** filter bulk restarts ([#2794](https://github.com/fohte/armyknife/issues/2794)) ([c24d9fc](https://github.com/fohte/armyknife/commit/c24d9fc0d7465bf1c8dff2ef553754c1bd09cfce))
+
 ## [0.1.1143](https://github.com/fohte/armyknife/compare/v0.1.1142...v0.1.1143) (2026-12-11)
 
 
