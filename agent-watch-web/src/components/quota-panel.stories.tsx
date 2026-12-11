@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
-import type { EngineQuota } from '#agent-usage'
+import type { CliproxyApiUsage, EngineQuota } from '#agent-usage'
 import { QuotaPanel } from '#components/quota-panel'
 
 const nowSeconds = 1_794_832_000
@@ -51,6 +51,63 @@ const expiredClaudeQuota: EngineQuota = {
   },
 }
 
+const cliProxyApiUsage: CliproxyApiUsage = {
+  error: null,
+  accounts: [
+    {
+      id: 'fixture-account-cedar',
+      label: 'Cedar',
+      status: 'active',
+      statusMessage: 'ready',
+      disabled: false,
+      unavailable: false,
+      nextRetryAfter: null,
+      cooldowns: [],
+      quota: {
+        observedAt: '2026-11-16T11:00:00Z',
+        fiveHour: {
+          status: 'allowed',
+          usedPercentage: 42,
+          resetsAt: nowSeconds + 3_600,
+        },
+        sevenDay: {
+          status: 'allowed',
+          usedPercentage: 68,
+          resetsAt: nowSeconds + 172_800,
+        },
+      },
+    },
+    {
+      id: 'fixture-account-maple',
+      label: 'Maple',
+      status: 'error',
+      statusMessage: 'weekly quota exhausted',
+      disabled: false,
+      unavailable: true,
+      nextRetryAfter: '2026-11-17T12:30:00.123456789Z',
+      cooldowns: [
+        {
+          reason: 'weekly quota',
+          retry_at: '2026-11-17T20:30:00.123456789+08:00',
+        },
+      ],
+      quota: {
+        observedAt: '2026-11-16T12:00:00Z',
+        fiveHour: {
+          status: null,
+          usedPercentage: null,
+          resetsAt: null,
+        },
+        sevenDay: {
+          status: 'rejected',
+          usedPercentage: 100,
+          resetsAt: nowSeconds + 345_600,
+        },
+      },
+    },
+  ],
+}
+
 const meta = {
   component: QuotaPanel,
   args: {
@@ -71,6 +128,18 @@ type Story = StoryObj<typeof meta>
 
 export const BothEnginesShowTheirWindows: Story = {
   name: 'The panel shows 5h and 7d quota for both engines',
+}
+
+export const ProxyAccountsShowSeparateResetsAndRemainingTotals: Story = {
+  name: 'The panel shows separate resets and a weekly-only account',
+  args: { cliProxyApi: cliProxyApiUsage },
+}
+
+export const ProxyRefreshFailed: Story = {
+  name: 'The panel reports a proxy refresh failure beside direct quotas',
+  args: {
+    cliProxyApi: { accounts: [], error: 'CLIProxyAPI returned HTTP 401' },
+  },
 }
 
 export const UsageAheadOfPaceIsHighlighted: Story = {

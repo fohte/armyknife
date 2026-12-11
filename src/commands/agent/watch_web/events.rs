@@ -570,6 +570,7 @@ mod tests {
         let initial_usage = UsageResponse {
             sessions: Vec::new(),
             quotas: EngineQuotas::default(),
+            cli_proxy_api: None,
         };
         let changed_usage = UsageResponse {
             sessions: vec![SessionUsage {
@@ -585,6 +586,7 @@ mod tests {
                     .to_utc(),
             }],
             quotas: EngineQuotas::default(),
+            cli_proxy_api: None,
         };
         let snapshots = match case {
             UsageEventCase::Initial => vec![Ok(initial_usage.clone())],

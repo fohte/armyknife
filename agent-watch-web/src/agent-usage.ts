@@ -30,12 +30,40 @@ export type EngineQuota = {
   observedAt: string
 }
 
+export type CliproxyApiQuotaWindow = {
+  status: string | null
+  usedPercentage: number | null
+  resetsAt: number | null
+}
+
+export type CliproxyApiAccount = {
+  id: string
+  label: string | null
+  status: string | null
+  statusMessage: string | null
+  disabled: boolean
+  unavailable: boolean
+  nextRetryAfter: unknown
+  cooldowns: unknown
+  quota: {
+    observedAt: string | null
+    fiveHour: CliproxyApiQuotaWindow
+    sevenDay: CliproxyApiQuotaWindow
+  }
+}
+
+export type CliproxyApiUsage = {
+  accounts: CliproxyApiAccount[]
+  error: string | null
+}
+
 export type AgentUsage = {
   sessions: SessionUsage[]
   quotas: {
     claude: EngineQuota | null
     codex: EngineQuota | null
   }
+  cliProxyApi?: CliproxyApiUsage | null
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -86,6 +114,47 @@ function isEngineQuota(value: unknown): value is EngineQuota {
   )
 }
 
+function isCliproxyApiQuotaWindow(
+  value: unknown,
+): value is CliproxyApiQuotaWindow {
+  return (
+    isRecord(value) &&
+    (typeof value['status'] === 'string' || value['status'] === null) &&
+    (typeof value['usedPercentage'] === 'number' ||
+      value['usedPercentage'] === null) &&
+    (typeof value['resetsAt'] === 'number' || value['resetsAt'] === null)
+  )
+}
+
+function isCliproxyApiAccount(value: unknown): value is CliproxyApiAccount {
+  return (
+    isRecord(value) &&
+    typeof value['id'] === 'string' &&
+    (typeof value['label'] === 'string' || value['label'] === null) &&
+    (typeof value['status'] === 'string' || value['status'] === null) &&
+    (typeof value['statusMessage'] === 'string' ||
+      value['statusMessage'] === null) &&
+    typeof value['disabled'] === 'boolean' &&
+    typeof value['unavailable'] === 'boolean' &&
+    'nextRetryAfter' in value &&
+    'cooldowns' in value &&
+    isRecord(value['quota']) &&
+    (typeof value['quota']['observedAt'] === 'string' ||
+      value['quota']['observedAt'] === null) &&
+    isCliproxyApiQuotaWindow(value['quota']['fiveHour']) &&
+    isCliproxyApiQuotaWindow(value['quota']['sevenDay'])
+  )
+}
+
+function isCliproxyApiUsage(value: unknown): value is CliproxyApiUsage {
+  return (
+    isRecord(value) &&
+    Array.isArray(value['accounts']) &&
+    value['accounts'].every(isCliproxyApiAccount) &&
+    (typeof value['error'] === 'string' || value['error'] === null)
+  )
+}
+
 export function isAgentUsage(value: unknown): value is AgentUsage {
   return (
     isRecord(value) &&
@@ -95,7 +164,10 @@ export function isAgentUsage(value: unknown): value is AgentUsage {
     (value['quotas']['claude'] === null ||
       isEngineQuota(value['quotas']['claude'])) &&
     (value['quotas']['codex'] === null ||
-      isEngineQuota(value['quotas']['codex']))
+      isEngineQuota(value['quotas']['codex'])) &&
+    (value['cliProxyApi'] === undefined ||
+      value['cliProxyApi'] === null ||
+      isCliproxyApiUsage(value['cliProxyApi']))
   )
 }
 

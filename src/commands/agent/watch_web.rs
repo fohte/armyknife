@@ -2,6 +2,7 @@ mod actions;
 mod assets;
 mod attachments;
 mod blockers;
+mod cliproxyapi;
 mod codex_model_catalog;
 mod directories;
 mod draft_document_watcher;
