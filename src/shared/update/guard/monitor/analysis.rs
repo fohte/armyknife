@@ -1,12 +1,5 @@
-use std::path::Path;
-
-use anyhow::Result;
-
-use super::super::{
-    GuardState, ObservedFailureRecord, ObservedFailureRecordKind, read_state, with_lock,
-    write_state,
-};
-use crate::shared::run_journal::{JournalEvent, JournalResult, RunJournalEntry};
+use super::super::{ObservedFailureRecord, ObservedFailureRecordKind};
+use crate::shared::run_journal::{JournalEvent, RunJournalEntry};
 use crate::shared::update::judgment::{ObservedFailure, ObservedFailureKind, RollbackTrigger};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,44 +113,6 @@ pub(super) fn observations(records: &[ObservedFailureRecord]) -> Vec<ObservedFai
             },
         })
         .collect()
-}
-
-pub(super) fn merge_previous_errors(
-    state_dir: &Path,
-    expected: &GuardState,
-    entries: &[RunJournalEntry],
-) -> Result<()> {
-    let errors = entries
-        .iter()
-        .filter(|entry| {
-            entry.version == expected.previous_version
-                && entry.event == JournalEvent::Finish
-                && entry.result == Some(JournalResult::Error)
-        })
-        .filter_map(|entry| {
-            entry
-                .error_fingerprint
-                .as_ref()
-                .map(|fingerprint| (entry.command.clone(), fingerprint.clone()))
-        })
-        .collect::<Vec<_>>();
-    if errors.is_empty() {
-        return Ok(());
-    }
-    with_lock(state_dir, || {
-        let Some(mut current) = read_state(state_dir)? else {
-            return Ok(());
-        };
-        if !super::same_tracking_window(expected, &current) {
-            return Ok(());
-        }
-        let previous_len = current.previous_error_fingerprints.len();
-        current.previous_error_fingerprints.extend(errors);
-        if current.previous_error_fingerprints.len() != previous_len {
-            write_state(state_dir, &current)?;
-        }
-        Ok(())
-    })
 }
 
 #[cfg(test)]
@@ -275,8 +230,8 @@ mod tests {
             process_start_time: Some("hook-process-start".to_owned()),
         }]
     )]
-    #[case::later_error_still_stops_earlier_hang(
-        FailureReason::NewError,
+    #[case::later_panic_still_stops_earlier_hang(
+        FailureReason::Panic,
         vec![ObservedFailureRecord {
             pid: 17,
             command: "agent hook".to_owned(),
