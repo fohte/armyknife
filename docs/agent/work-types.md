@@ -83,6 +83,24 @@ Skill names must be non-empty and contain only ASCII letters, digits, hyphens, o
 
 The complete hook context stays below 10,000 UTF-16 code units, including other content in the same output. Parts end at line boundaries; a single line that cannot fit within the available space prevents injection.
 
+### Changing a running session
+
+Use `a agent work-type set <name> [--session <id>]` to assign an existing session a configured work type, or `a agent work-type clear [--session <id>]` to remove it. Without `--session`, the command targets the calling session. `set` accepts only work types effective for that session's repository, including repository-specific entries. Both commands update only the recorded work type and its pin; they do not message or signal the session. The next eligible hook applies the change, and a paused session applies it at `SessionStart(resume)`. Hook-driven tmux markers refresh at that time.
+
+Inspect the role and injection state with `a agent work-type show [--session <id>]`. Use `--json` to print one object with snake_case keys. The output includes the currently resolved `SKILL.md` path and version, the version and skill name recorded in context, injection time, pending part progress, and any current resolution or recorded error. `show` resolves the skill using its own process environment: a non-empty `CLAUDE_CONFIG_DIR`, otherwise the home directory's `.claude` directory, followed by the session repository paths. It does not resolve a skill for Codex sessions.
+
+The `status` field has these values, checked in order:
+
+- `not_persistent`: no persistent work type and no saved delivery state
+- `ending`: saved state belongs to a role that is no longer active or persistent
+- `unsupported_engine`: a persistent work type is assigned to Codex
+- `error`: the current skill resolution failed or the saved state has an error
+- `delivering`: one or more skill parts remain to be sent
+- `pending`: the current role or resolved version differs from what is recorded in context
+- `applied`: the current role and version are recorded in context
+
+The hook clears an `ending` state on its next eligible run. A configured non-persistent work type is reported with `persistent: false`; an absent or unconfigured work type has `persistent: null`.
+
 ### Codex integration
 
 Codex keeps the persistent `Session.work_type` role when another configured skill is detected, but armyknife does not currently resolve or inject its `SKILL.md` contents. Codex hooks can return `additionalContext` for `SessionStart`, `UserPromptSubmit`, and `PostToolUse`; `SessionStart` reports `source=resume` and `source=compact` among its start sources. A matching `SessionStart` hook runs before the next model request after compaction. The `additionalContextLimit` handler setting has a default threshold of about 2,500 tokens; oversized output is stored on disk and replaced by a shorter preview. These Codex hook capabilities are not currently used for persistent skill injection. See the [Codex hooks documentation](https://developers.openai.com/codex/hooks/).

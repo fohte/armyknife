@@ -787,6 +787,16 @@ $ a agent title set "Investigate the session refresh flow"
 $ a agent title set ""
 ```
 
+### `a agent work-type`
+
+Set or clear the work type for an existing session, or inspect its persistent skill delivery state. Without `--session`, commands target the calling session. Changes take effect at the session's next eligible hook. See [Agent work types](docs/agent/work-types.md#changing-a-running-session) for the status values and skill resolution details.
+
+```console
+$ a agent work-type set sample-role
+$ a agent work-type show --session sample-session --json
+$ a agent work-type clear --session sample-session
+```
+
 Vibe mode is an opt-in marker recorded by armyknife. Vibe-gated actions are denied for every repository by default, even when the marker is enabled. Set `orgs.<owner>.vibe` to `true` to allow repositories for an owner; `repos.<owner>/<repo>.vibe` can override that value for one repository. The effective repository value defaults to `false`.
 
 `a ai pr-draft submit --no-review` requires the marker and an allowed target repository. `a agent new --vibe` remains an explicit guard that requires the caller's effective vibe and an allowed target repository. `a gh pr-merge` applies both checks inside agent sessions. Hooks, skills, and prompt instructions can branch on `a agent vibe status`, which succeeds when the current session ran `vibe on`, or when it has an inheritance marker and a recorded ancestor still has vibe enabled. It does not check repository access:

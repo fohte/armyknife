@@ -62,6 +62,15 @@ mod vibe;
 mod watch_web;
 mod work_type;
 
+pub(crate) fn resolve_persistent_skill_for_status(
+    cwd: &Path,
+    skill_name: &str,
+    config_dir: Option<&Path>,
+    home_dir: Option<&Path>,
+) -> Result<(PathBuf, String)> {
+    persistent_skill::resolve_skill_for_status(cwd, skill_name, config_dir, home_dir)
+}
+
 use self::config_cache::{
     HookConfigCache, PersistentSkillSessionHint, cached_hook_config, new_hook_config_cache,
     persistent_skill_session, remember_persistent_skill_session,
