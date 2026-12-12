@@ -241,9 +241,9 @@ pub(crate) fn build_status(
         Some(Ok((path, version))) => (Some(path.to_string_lossy().into_owned()), Some(version)),
         _ => (None, None),
     };
-    let recorded_error = state
-        .filter(|state| Some(state.skill_name.as_str()) == session.work_type.as_deref())
-        .and_then(|state| state.last_error.clone());
+    let has_resolution_error = resolve_error.is_some();
+    let recorded_error =
+        recorded_error_for_work_type(session.work_type.as_deref(), state).map(str::to_owned);
     let error = resolve_error.or(recorded_error);
     let delivery = state.and_then(|state| state.delivery.as_ref());
     let status = derive_status(
@@ -252,7 +252,7 @@ pub(crate) fn build_status(
         is_persistent,
         state,
         current_skill_version.as_deref(),
-        error.is_some(),
+        has_resolution_error,
     );
 
     WorkTypeStatus {
@@ -273,13 +273,26 @@ pub(crate) fn build_status(
     }
 }
 
+fn recorded_error_for_work_type<'a>(
+    work_type: Option<&str>,
+    state: Option<&'a PersistentSkillState>,
+) -> Option<&'a str> {
+    state
+        .filter(|state| state_matches_role(state, work_type))
+        .and_then(|state| state.last_error.as_deref())
+}
+
+fn state_matches_role(state: &PersistentSkillState, work_type: Option<&str>) -> bool {
+    Some(state.skill_name.as_str()) == work_type
+}
+
 fn derive_status(
     work_type: Option<&str>,
     engine: Engine,
     is_persistent: bool,
     state: Option<&PersistentSkillState>,
     current_version: Option<&str>,
-    has_error: bool,
+    has_resolution_error: bool,
 ) -> WorkTypeDeliveryStatus {
     if !is_persistent && state.is_none() {
         return WorkTypeDeliveryStatus::NotPersistent;
@@ -290,10 +303,10 @@ fn derive_status(
     if is_persistent && engine != Engine::Claude {
         return WorkTypeDeliveryStatus::UnsupportedEngine;
     }
-    if has_error {
+    if has_resolution_error || recorded_error_for_work_type(work_type, state).is_some() {
         return WorkTypeDeliveryStatus::Error;
     }
-    if state.is_some_and(|state| Some(state.skill_name.as_str()) != work_type) {
+    if state.is_some_and(|state| !state_matches_role(state, work_type)) {
         return WorkTypeDeliveryStatus::Pending;
     }
     if state.is_some_and(|state| {
@@ -703,7 +716,7 @@ mod tests {
         engine: Engine,
         state: Option<PersistentSkillState>,
         current_version: Option<&'static str>,
-        has_error: bool,
+        has_resolution_error: bool,
         expected: WorkTypeDeliveryStatus,
     }
 
@@ -737,7 +750,7 @@ mod tests {
         engine: Engine::Claude,
         state: None,
         current_version: None,
-        has_error: false,
+        has_resolution_error: false,
         expected: WorkTypeDeliveryStatus::NotPersistent,
     })]
     #[case::ending_for_non_persistent_work_type(DerivedStatusCase {
@@ -746,7 +759,7 @@ mod tests {
         engine: Engine::Claude,
         state: Some(status_state("sample-role", Some("sample-role"), Some("old-version"), None, None)),
         current_version: None,
-        has_error: false,
+        has_resolution_error: false,
         expected: WorkTypeDeliveryStatus::Ending,
     })]
     #[case::ending_after_clear(DerivedStatusCase {
@@ -755,7 +768,7 @@ mod tests {
         engine: Engine::Claude,
         state: Some(status_state("sample-role", Some("sample-role"), Some("old-version"), None, None)),
         current_version: None,
-        has_error: false,
+        has_resolution_error: false,
         expected: WorkTypeDeliveryStatus::Ending,
     })]
     #[case::unsupported_engine(DerivedStatusCase {
@@ -764,7 +777,7 @@ mod tests {
         engine: Engine::Codex,
         state: None,
         current_version: None,
-        has_error: false,
+        has_resolution_error: false,
         expected: WorkTypeDeliveryStatus::UnsupportedEngine,
     })]
     #[case::error(DerivedStatusCase {
@@ -773,7 +786,7 @@ mod tests {
         engine: Engine::Claude,
         state: Some(status_state("sample-role", Some("sample-role"), None, None, Some("saved error"))),
         current_version: None,
-        has_error: true,
+        has_resolution_error: false,
         expected: WorkTypeDeliveryStatus::Error,
     })]
     #[case::delivering(DerivedStatusCase {
@@ -782,7 +795,7 @@ mod tests {
         engine: Engine::Claude,
         state: Some(status_state("sample-role", Some("sample-role"), Some("old-version"), Some((1, 3)), None)),
         current_version: Some("current-version"),
-        has_error: false,
+        has_resolution_error: false,
         expected: WorkTypeDeliveryStatus::Delivering,
     })]
     #[case::pending_version(DerivedStatusCase {
@@ -791,7 +804,7 @@ mod tests {
         engine: Engine::Claude,
         state: Some(status_state("sample-role", Some("sample-role"), Some("old-version"), None, None)),
         current_version: Some("current-version"),
-        has_error: false,
+        has_resolution_error: false,
         expected: WorkTypeDeliveryStatus::Pending,
     })]
     #[case::pending_context_role(DerivedStatusCase {
@@ -800,7 +813,7 @@ mod tests {
         engine: Engine::Claude,
         state: Some(status_state("sample-role", Some("previous-role"), Some("old-version"), None, None)),
         current_version: Some("old-version"),
-        has_error: false,
+        has_resolution_error: false,
         expected: WorkTypeDeliveryStatus::Pending,
     })]
     #[case::pending_role_switch(DerivedStatusCase {
@@ -809,7 +822,7 @@ mod tests {
         engine: Engine::Claude,
         state: Some(status_state("previous-role", Some("previous-role"), Some("old-version"), None, None)),
         current_version: Some("current-version"),
-        has_error: false,
+        has_resolution_error: false,
         expected: WorkTypeDeliveryStatus::Pending,
     })]
     #[case::pending_role_switch_with_previous_error(DerivedStatusCase {
@@ -818,7 +831,7 @@ mod tests {
         engine: Engine::Claude,
         state: Some(status_state("previous-role", Some("previous-role"), Some("old-version"), None, Some("previous role error"))),
         current_version: Some("current-version"),
-        has_error: false,
+        has_resolution_error: false,
         expected: WorkTypeDeliveryStatus::Pending,
     })]
     #[case::pending_role_switch_with_old_delivery(DerivedStatusCase {
@@ -827,7 +840,7 @@ mod tests {
         engine: Engine::Claude,
         state: Some(status_state("previous-role", Some("previous-role"), Some("old-version"), Some((1, 3)), None)),
         current_version: Some("current-version"),
-        has_error: false,
+        has_resolution_error: false,
         expected: WorkTypeDeliveryStatus::Pending,
     })]
     fn reports_derived_status(#[case] case: DerivedStatusCase) {
@@ -838,7 +851,7 @@ mod tests {
                 case.persistent,
                 case.state.as_ref(),
                 case.current_version,
-                case.has_error,
+                case.has_resolution_error,
             ),
             case.expected,
         );

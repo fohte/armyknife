@@ -87,14 +87,14 @@ The complete hook context stays below 10,000 UTF-16 code units, including other 
 
 Use `a agent work-type set <name> [--session <id>]` to assign an existing session a configured work type, or `a agent work-type clear [--session <id>]` to remove it. Without `--session`, the command targets the calling session. `set` accepts only work types effective for that session's repository, including repository-specific entries. Both commands update only the recorded work type and its pin; they do not message or signal the session. The next eligible hook applies the change, and a paused session applies it at `SessionStart(resume)`. Hook-driven tmux markers refresh at that time.
 
-Inspect the role and injection state with `a agent work-type show [--session <id>]`. Use `--json` to print one object with snake_case keys. The output includes the currently resolved `SKILL.md` path and version, the version and skill name recorded in context, injection time, pending part progress, and any current resolution or recorded error. `show` resolves the skill using its own process environment: a non-empty `CLAUDE_CONFIG_DIR`, otherwise the home directory's `.claude` directory, followed by the session repository paths. It does not resolve a skill for Codex sessions.
+Inspect the role and injection state with `a agent work-type show [--session <id>]`. Use `--json` to print one object with snake_case keys. The output includes the currently resolved `SKILL.md` path and version, the version and skill name recorded in context, injection time, pending part progress, and any current resolution error or recorded error for the current role. `show` resolves the skill using its own process environment: a non-empty `CLAUDE_CONFIG_DIR`, otherwise the home directory's `.claude` directory, followed by the session repository paths. It does not resolve a skill for Codex sessions.
 
 The `status` field is derived from the work type and saved injection state:
 
 - `not_persistent`: no persistent work type and no saved delivery state
 - `ending`: saved state remains when the work type is absent or is not configured as persistent
 - `unsupported_engine`: a persistent work type is assigned to Codex
-- `error`: the current skill resolution failed or the saved state has an error
+- `error`: the current skill resolution failed or the saved state for the current role has an error
 - `delivering`: parts remain for the role recorded in the saved state
 - `pending`: the current role or resolved version differs from what is recorded in context. A role change is pending even when delivery progress from the previous role remains.
 - `applied`: the current role and version are recorded in context
