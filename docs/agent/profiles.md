@@ -8,6 +8,12 @@ Without `--type`, an exact `--kind` match in `agent.launch_profiles` can provide
 
 If no matching kind entry exists, the global engine is used. An explicit engine can select a different engine's settings under the matching kind entry; values for the other engine are ignored.
 
+Set `agent.default_engine` to change the global fallback, or override it for one launch:
+
+```sh
+ARMYKNIFE_AGENT__DEFAULT_ENGINE=codex a agent new --prompt "Inspect the sample parser"
+```
+
 ```yaml
 agent:
   launch_profiles:

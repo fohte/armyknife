@@ -12,7 +12,7 @@ The branch name is resolved using the configured `agent.worktree.branch_prefix` 
 
 The new worktree is placed under the repository's configured `agent.worktree.dir`. Use `a config get agent.worktree` to inspect effective settings and `docs/config-schema.json` for their descriptions and defaults.
 
-Worktree sessions use `agent.worktree.layout` for their tmux window. For a Codex launch, panes configured with `claude` are changed to plain `codex`; existing `codex` panes and other commands are left as configured. A prompted Codex launch requires exactly one Codex pane. See [profiles](profiles.md) for how the engine and launch settings are selected.
+Worktree sessions use `agent.worktree.layout` for their tmux window. For a Codex launch, panes configured with `claude` are changed to plain `codex`; existing `codex` panes and other commands are left as configured. See [profiles](profiles.md) for how the engine and launch settings are selected.
 
 Creation in the same repository is serialized through the worktree hooks. New worktrees run `post-worktree-create` followed by `pre-session-start`; reusing a worktree runs only `pre-session-start`. A hook failure rolls back a worktree created by that invocation. See [the hook contracts](../hooks.md#post-worktree-create) and [session startup hook](../hooks.md#pre-session-start).
 
@@ -22,14 +22,14 @@ For the exact option list, run `a agent new --help`.
 
 ## Close or keep a worktree
 
-Closing a session ID closes that session and removes its linked worktree and branch when no other tracked session uses them. Pass `--keep-worktree` to close just the session and retain the checkout. Closing by worktree name or path closes eligible tracked sessions in that worktree, then removes the checkout and branch. Active or recently updated sessions, pending work, and unsent drafts can prevent closure; use [session commands](sessions.md) for session-specific close behavior.
+Closing a session ID closes that session and removes its linked worktree and branch when no other tracked session uses them. If another session uses the same worktree, armyknife closes only the target session and keeps the worktree, even with `--force`. Pass `--keep-worktree` to close just the session and retain the checkout. Closing by worktree name or path closes eligible tracked sessions in that worktree, then removes the checkout and branch. Active or recently updated sessions, pending work, and unsent drafts can prevent closure; use [session commands](sessions.md) for session-specific close behavior.
 
 ```sh
 a agent close sample-feature
 a agent close sample-session --keep-worktree
 ```
 
-If removing a worktree would leave living child sessions running, choose whether to close them with `--children close` or keep them with `--children keep`. `--force` bypasses session and unmerged-branch protections and permits deletion of uncommitted changes. Check the target and its changes before using it.
+If removing a worktree would leave living child sessions running, choose whether to close them with `--children close` or keep them with `--children keep`. `--force` bypasses dirty-worktree and unmerged-branch checks, but not the shared-session guard or the final branch-identity check before deletion. See [session close safety](sessions.md) for the related session-level checks.
 
 ## Clean merged worktrees
 
