@@ -227,12 +227,14 @@ mod tests {
             .command;
         assert!(
             actual
-                == crate::commands::agent::AgentCommands::Peer(super::super::PeerCommands::Adopt(
-                    AdoptArgs {
-                        session_id: "session-x".to_string(),
-                        force,
-                    }
-                ))
+                == crate::commands::agent::AgentCommands::More(
+                    crate::commands::agent::MoreCommands::Peer(super::super::PeerCommands::Adopt(
+                        AdoptArgs {
+                            session_id: "session-x".to_string(),
+                            force,
+                        }
+                    ),),
+                )
         );
     }
 

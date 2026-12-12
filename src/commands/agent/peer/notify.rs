@@ -876,8 +876,8 @@ mod tests {
             "a", "agent", "peer", "notify", "--parent", "-m", "hello",
         ])
         .expect("parent notification arguments should parse");
-        let crate::cli::Commands::Agent(crate::commands::agent::AgentCommands::Peer(
-            super::super::PeerCommands::Notify(args),
+        let crate::cli::Commands::Agent(crate::commands::agent::AgentCommands::More(
+            crate::commands::agent::MoreCommands::Peer(super::super::PeerCommands::Notify(args)),
         )) = cli.command
         else {
             panic!("CLI should parse a peer notify command");

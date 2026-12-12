@@ -1,7 +1,7 @@
 use anyhow::Result;
 use armyknife::cli::{Cli, Commands};
 use armyknife::commands::agent::{
-    AgentCommands, BgCommands, CompatCommands, HookCommands, InternalCommands,
+    AgentCommands, BgCommands, CompatCommands, HookCommands, InternalCommands, MoreCommands,
     is_caller_target_error,
 };
 use armyknife::shared;
@@ -129,8 +129,11 @@ fn should_auto_update_for_build(command: &Commands, release_build: bool) -> bool
                 | Commands::UpdateGuard
                 | Commands::Completions { .. }
                 | Commands::Doctor(_)
-                | Commands::Agent(AgentCommands::Current(_))
-                | Commands::Agent(AgentCommands::Bg(BgCommands::ReminderHook(_)))
+                | Commands::Agent(AgentCommands::Help(_))
+                | Commands::Agent(AgentCommands::More(MoreCommands::Current(_)))
+                | Commands::Agent(AgentCommands::More(MoreCommands::Bg(
+                    BgCommands::ReminderHook(_),
+                )))
         )
 }
 

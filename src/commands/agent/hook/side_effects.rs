@@ -427,12 +427,14 @@ mod tests {
 
         assert!(
             parsed_commands
-                == vec![Commands::Agent(AgentCommands::Transcript(
-                    TranscriptCommands::Slim(SlimArgs {
-                        session_id: "fixture-session".to_string(),
-                        cwd: PathBuf::from("."),
-                        transcript_path: Some(transcript_path.to_path_buf()),
-                    })
+                == vec![Commands::Agent(AgentCommands::More(
+                    super::super::super::MoreCommands::Transcript(TranscriptCommands::Slim(
+                        SlimArgs {
+                            session_id: "fixture-session".to_string(),
+                            cwd: PathBuf::from("."),
+                            transcript_path: Some(transcript_path.to_path_buf()),
+                        }
+                    )),
                 ))]
         );
     }
