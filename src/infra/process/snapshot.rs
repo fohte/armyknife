@@ -646,7 +646,7 @@ mod tests {
             30 25 armyknife
         "});
 
-        assert_eq!(snapshot.has_codex_exec_ancestor(30), false);
+        assert!(!snapshot.has_codex_exec_ancestor(30));
     }
 
     #[rstest]
