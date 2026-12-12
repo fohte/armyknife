@@ -54,6 +54,7 @@ mod tests {
                 id: id.to_string(),
                 engine: Engine::Claude,
                 work_type: None,
+                work_type_nav_label: None,
                 category,
                 kind: None,
                 title: id.to_string(),

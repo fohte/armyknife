@@ -12,7 +12,6 @@ const setError = () => undefined
 const setShowAllInProgress = () => undefined
 const setShowAllWaiting = () => undefined
 const elapsedStartedAtForSession = () => null
-const workTypeNavLabels = {}
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -61,7 +60,6 @@ function ProjectionProbe({ nowMs }: { nowMs: number }) {
     selectedId: null,
     setShowAllInProgress,
     setShowAllWaiting,
-    workTypeNavLabels,
     view: 'board',
     setError,
   })

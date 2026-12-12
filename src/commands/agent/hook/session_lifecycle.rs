@@ -166,11 +166,14 @@ fn finish_ended_session(
         .work_type
         .as_ref()
         .map(|_| config::load_config_or_default());
+    let effective_work_types = work_type_config.as_ref().map(|config| {
+        crate::commands::agent::work_types::resolve_for_session(config, &session.cwd)
+    });
     side_effects.sync_tmux(
         session.tmux_info.as_ref().map(|info| info.pane_id.as_str()),
         Some(SessionStatus::Ended),
         Some(session),
-        work_type_config.as_ref().map(|config| &config.agent),
+        effective_work_types.as_ref(),
         sessions_dir,
     );
 }
@@ -224,11 +227,14 @@ pub(super) fn codex_session_end_hook_in(
             .work_type
             .as_ref()
             .map(|_| config::load_config_or_default());
+        let effective_work_types = work_type_config.as_ref().map(|config| {
+            crate::commands::agent::work_types::resolve_for_session(config, &session.cwd)
+        });
         side_effects.sync_tmux(
             session.tmux_info.as_ref().map(|info| info.pane_id.as_str()),
             Some(session.status),
             Some(&session),
-            work_type_config.as_ref().map(|config| &config.agent),
+            effective_work_types.as_ref(),
             sessions_dir,
         );
     }

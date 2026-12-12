@@ -153,7 +153,6 @@ function WorkspaceProbe({
     laterMutationPending: false,
     commandPaletteOpen: false,
     recentSessionIds: [],
-    workTypeNavLabels: {},
     pendingFocusSessionId: null,
     closeConfirmationSession: confirmationSession,
     closeConfirmationChildren: [],

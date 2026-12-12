@@ -12,8 +12,7 @@
 //! controls the level so a debugging session can be turned up without
 //! editing config files.
 //!
-//! See `docs/logging.md` for caller-side conventions and debugging
-//! recipes.
+//! See `docs/logging.md` for log paths, queries, and event conventions.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};

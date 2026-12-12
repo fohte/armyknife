@@ -73,6 +73,7 @@ mod watch_web;
 mod watch_web_user_marker;
 mod web_ui;
 mod window_status;
+pub(crate) mod work_types;
 
 use clap::Subcommand;
 
