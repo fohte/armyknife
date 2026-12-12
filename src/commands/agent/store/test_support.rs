@@ -105,5 +105,6 @@ pub(super) fn make_session(session_id: &str, engine: Engine) -> Session {
         engine,
         model: None,
         effort: None,
+        persistent_skill: None,
     }
 }

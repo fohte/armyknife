@@ -478,6 +478,7 @@ mod tests {
                 engine: Engine::Claude,
                 model: None,
                 effort: None,
+                persistent_skill: None,
             })
             .collect();
 
@@ -993,6 +994,7 @@ mod tests {
                 engine: Engine::Claude,
                 model: None,
                 effort: None,
+                persistent_skill: None,
             },
             Session {
                 launch_id: None,
@@ -1034,6 +1036,7 @@ mod tests {
                 engine: Engine::Claude,
                 model: None,
                 effort: None,
+                persistent_skill: None,
             },
             Session {
                 launch_id: None,
@@ -1075,6 +1078,7 @@ mod tests {
                 engine: Engine::Claude,
                 model: None,
                 effort: None,
+                persistent_skill: None,
             },
             Session {
                 launch_id: None,
@@ -1116,6 +1120,7 @@ mod tests {
                 engine: Engine::Claude,
                 model: None,
                 effort: None,
+                persistent_skill: None,
             },
         ];
         App::with_sessions(sessions)
@@ -1283,6 +1288,7 @@ mod tests {
             engine: Engine::Claude,
             model: None,
             effort: None,
+            persistent_skill: None,
         }
     }
 

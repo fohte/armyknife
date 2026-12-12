@@ -153,6 +153,7 @@ fn record_in(
         engine: Engine::Codex,
         model: None,
         effort: None,
+        persistent_skill: None,
     });
 
     if let Some(label) = metadata.label {
@@ -257,6 +258,7 @@ mod tests {
             engine: Engine::Codex,
             model: None,
             effort: None,
+            persistent_skill: None,
         }
     }
 

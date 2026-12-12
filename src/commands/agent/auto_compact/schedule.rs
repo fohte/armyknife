@@ -415,6 +415,11 @@ fn mark_paused_in(sessions_dir: &Path, session: &Session) -> Result<()> {
         return Ok(());
     };
     stored.status = SessionStatus::Paused;
+    if let Some(persistent_skill) = stored.persistent_skill.as_mut() {
+        persistent_skill.version_in_context = None;
+        persistent_skill.context_skill_name = None;
+        persistent_skill.delivery = None;
+    }
     stored.updated_at = Utc::now();
     store::save_session_to(sessions_dir, &stored)?;
     Ok(())
@@ -423,7 +428,9 @@ fn mark_paused_in(sessions_dir: &Path, session: &Session) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::agent::types::SessionStatus;
+    use crate::commands::agent::types::{
+        PersistentSkillDelivery, PersistentSkillState, SessionStatus,
+    };
     use chrono::Utc;
     use rstest::rstest;
     use std::path::PathBuf;
@@ -485,13 +492,28 @@ mod tests {
             engine: Engine::Claude,
             model: None,
             effort: None,
+            persistent_skill: None,
         }
     }
 
     #[test]
     fn mark_paused_flips_status() {
         let dir = TempDir::new().expect("temp dir");
-        let session = make_session("sess", SessionStatus::Stopped);
+        let mut session = make_session("sess", SessionStatus::Stopped);
+        session.persistent_skill = Some(PersistentSkillState {
+            skill_name: "sample-role".to_owned(),
+            skill_path: Some(PathBuf::from("/fixture/skills/sample-role/SKILL.md")),
+            version_in_context: Some("fixture-version".to_owned()),
+            context_skill_name: Some("sample-role".to_owned()),
+            injected_at: None,
+            delivery: Some(PersistentSkillDelivery {
+                version: "fixture-version".to_owned(),
+                budget: 9_000,
+                next_part: 1,
+                parts: 2,
+            }),
+            last_error: Some("fixture error".to_owned()),
+        });
         store::save_session_to(dir.path(), &session).expect("save");
 
         mark_paused_in(dir.path(), &session).expect("mark paused");
@@ -499,7 +521,21 @@ mod tests {
         let reloaded = store::load_session_from(dir.path(), "sess")
             .expect("load")
             .expect("session exists");
-        assert_eq!(reloaded.status, SessionStatus::Paused);
+        assert_eq!(
+            (reloaded.status, reloaded.persistent_skill),
+            (
+                SessionStatus::Paused,
+                Some(PersistentSkillState {
+                    skill_name: "sample-role".to_owned(),
+                    skill_path: Some(PathBuf::from("/fixture/skills/sample-role/SKILL.md")),
+                    version_in_context: None,
+                    context_skill_name: None,
+                    injected_at: None,
+                    delivery: None,
+                    last_error: Some("fixture error".to_owned()),
+                }),
+            ),
+        );
     }
 
     #[test]

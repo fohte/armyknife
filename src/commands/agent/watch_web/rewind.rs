@@ -295,6 +295,7 @@ fn sessions_after_rewind(
     forked_session.agent_status = None;
     forked_session.agent_status_clear_pending = false;
     forked_session.current_tool = None;
+    forked_session.persistent_skill = None;
     forked_session.pending_bg_task_ids.clear();
     forked_session.pending_agent_task_ids.clear();
     forked_session.pending_permission_agent_ids.clear();
@@ -1112,6 +1113,7 @@ mod tests {
             engine: Engine::Claude,
             model: None,
             effort: None,
+            persistent_skill: None,
         }
     }
 }

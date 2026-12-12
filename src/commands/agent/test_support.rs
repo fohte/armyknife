@@ -192,5 +192,6 @@ pub(super) fn deferred_stop_delegate() -> Session {
         engine: Engine::Codex,
         model: None,
         effort: None,
+        persistent_skill: None,
     }
 }

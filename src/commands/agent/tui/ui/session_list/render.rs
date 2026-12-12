@@ -191,6 +191,7 @@ mod tests {
                     crate::shared::config::AgentWorkTypeNamedColor::LightBlue,
                 ),
                 nav_label: None,
+                persistent: false,
             },
         );
         let output =
@@ -343,6 +344,7 @@ mod tests {
                         crate::shared::config::AgentWorkTypeNamedColor::Red,
                     ),
                     nav_label: None,
+                    persistent: false,
                 },
             )]),
             ..AgentConfig::default()
@@ -401,6 +403,7 @@ mod tests {
                     crate::shared::config::AgentWorkTypeNamedColor::LightBlue,
                 ),
                 nav_label: None,
+                persistent: false,
             };
             if let Some(work_type) = configured_work_type {
                 app.agent_config
@@ -441,6 +444,7 @@ mod tests {
                         crate::shared::config::AgentWorkTypeNamedColor::Cyan,
                     ),
                     nav_label: None,
+                    persistent: false,
                 },
             );
             app.work_types_by_session_id.insert(
@@ -453,6 +457,7 @@ mod tests {
                             crate::shared::config::AgentWorkTypeNamedColor::Red,
                         ),
                         nav_label: None,
+                        persistent: false,
                     },
                 )]),
             );
