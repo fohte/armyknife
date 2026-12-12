@@ -118,10 +118,8 @@ function poolRow(
 
 const severityOrder = ['error', 'unavailable', 'disabled', 'empty'] as const
 
-// The 5h row is "what this 5h window still allows": an account's 5h or 7d
-// usage, whichever leaves less. An account without a 5h value counts by 7d.
-// Accounts with an issue count as fully used, except those with no data yet,
-// which are left out instead of guessed.
+// The 5h row is "what this 5h window still allows": for accounts with a 5h
+// value, count the larger of its 5h and 7d usage percentages.
 export function buildProxyPool(
   accounts: CliproxyApiAccount[],
   nowSeconds: number,
@@ -166,8 +164,8 @@ export function buildProxyPool(
     if (account.issue === null) return healthyEntry(account.windows)
     return account.issue.kind === 'empty' ? null : usedUp
   }
-  const fiveHourResets = poolAccounts.flatMap(
-    ({ windows }) => windows.fiveHour?.resetsAt ?? [],
+  const fiveHourResets = poolAccounts.flatMap(({ issue, windows }) =>
+    issue === null ? (windows.fiveHour?.resetsAt ?? []) : [],
   )
   const sevenDayResets = poolAccounts.flatMap(
     ({ windows }) => windows.sevenDay?.resetsAt ?? [],
@@ -192,20 +190,17 @@ export function buildProxyPool(
     },
     fiveHour: poolRow(
       poolAccounts,
-      poolAccounts.map((account) =>
-        entryFor(account, ({ fiveHour, sevenDay }) =>
-          fiveHour === null && sevenDay === null
-            ? null
-            : {
-                used: Math.max(
-                  fiveHour?.usedPercentage ?? 0,
-                  sevenDay?.usedPercentage ?? 0,
-                ),
-                paced: fiveHour ?? sevenDay,
-              },
-        ),
-      ),
-      fiveHourResets.length > 0 ? fiveHourResets : sevenDayResets,
+      poolAccounts.map(({ issue, windows }) => {
+        if (issue !== null || windows.fiveHour === null) return null
+        return {
+          used: Math.max(
+            windows.fiveHour.usedPercentage,
+            windows.sevenDay?.usedPercentage ?? 0,
+          ),
+          paced: windows.fiveHour,
+        }
+      }),
+      fiveHourResets,
       nowSeconds,
     ),
     sevenDay: poolRow(
@@ -214,7 +209,10 @@ export function buildProxyPool(
         entryFor(account, ({ sevenDay }) =>
           sevenDay === null
             ? null
-            : { used: sevenDay.usedPercentage, paced: sevenDay },
+            : {
+                used: sevenDay.usedPercentage,
+                paced: sevenDay,
+              },
         ),
       ),
       sevenDayResets,

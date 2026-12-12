@@ -69,21 +69,25 @@ function summarizePool(pool: ReturnType<typeof buildProxyPool>) {
   }
 }
 
+function summarizePoolWithIssues(pool: ReturnType<typeof buildProxyPool>) {
+  return { summary: summarizePool(pool), issues: pool.issues }
+}
+
 const weeklyOnly = account('main@example.com', noWindow, window(62, 262_800))
 const both = account('sub@example.com', window(40, 7_800), window(30, 439_200))
 
 describe('buildProxyPool', () => {
-  it('pools 7d usage and counts each account by what the 5h window still allows', () => {
+  it('excludes accounts without a 5h value from the 5h pool', () => {
     const pool = buildProxyPool([weeklyOnly, both], nowSeconds)
 
     expect(summarizePool(pool)).toEqual({
       fiveHour: {
-        used: 51,
+        used: 40,
         resetsAt: nowSeconds + 7_800,
         elapsedPercentage: 57,
         segments: [
-          ['main@example.com', 31, 1],
-          ['sub@example.com', 20, 0.5],
+          ['main@example.com', 0, 1],
+          ['sub@example.com', 40, 0.5],
         ],
       },
       sevenDay: {
@@ -124,7 +128,7 @@ describe('buildProxyPool', () => {
     })
   })
 
-  it('follows the 7d windows in the 5h row when no account has a 5h value', () => {
+  it('leaves the 5h row empty when no account has a 5h value', () => {
     const pool = buildProxyPool(
       [
         account('a@example.com', noWindow, window(60, 262_800)),
@@ -132,17 +136,26 @@ describe('buildProxyPool', () => {
       ],
       nowSeconds,
     )
-    const weekly = {
-      used: 40,
-      resetsAt: nowSeconds + 262_800,
-      elapsedPercentage: 42,
-      segments: [
-        ['a@example.com', 30, 1],
-        ['b@example.com', 10, 0.5],
-      ],
-    }
-
-    expect(summarizePool(pool)).toEqual({ fiveHour: weekly, sevenDay: weekly })
+    expect(summarizePool(pool)).toEqual({
+      fiveHour: {
+        used: null,
+        resetsAt: null,
+        elapsedPercentage: null,
+        segments: [
+          ['a@example.com', 0, 1],
+          ['b@example.com', 0, 0.5],
+        ],
+      },
+      sevenDay: {
+        used: 40,
+        resetsAt: nowSeconds + 262_800,
+        elapsedPercentage: 42,
+        segments: [
+          ['a@example.com', 30, 1],
+          ['b@example.com', 10, 0.5],
+        ],
+      },
+    })
   })
 
   it('counts a failing account as used up and leaves out one with no data yet', () => {
@@ -157,12 +170,12 @@ describe('buildProxyPool', () => {
 
     expect(summarizePool(pool)).toEqual({
       fiveHour: {
-        used: 70,
+        used: 40,
         resetsAt: nowSeconds + 7_800,
         elapsedPercentage: 57,
         segments: [
-          ['sub@example.com', 20, 1],
-          ['team@example.com', 50, 0.25],
+          ['sub@example.com', 40, 1],
+          ['team@example.com', 0, 0.25],
           ['new@example.com', 0, 1],
         ],
       },
@@ -181,6 +194,45 @@ describe('buildProxyPool', () => {
       count: 2,
       worstKind: 'error',
       text: 'team@example.com: auth error, new@example.com: no data yet',
+    })
+  })
+
+  it('keeps quota cooldown accounts out of issues and the 5h pool', () => {
+    const quotaExhausted = {
+      ...account('weekly@example.com', noWindow, window(100, 262_800)),
+      status: 'error',
+      unavailable: true,
+      cooldowns: [
+        {
+          reason: 'credential_quota',
+          retry_at: new Date((nowSeconds + 262_800) * 1_000).toISOString(),
+        },
+      ],
+    }
+    const pool = buildProxyPool([quotaExhausted, both], nowSeconds)
+
+    expect(summarizePoolWithIssues(pool)).toEqual({
+      summary: {
+        fiveHour: {
+          used: 40,
+          resetsAt: nowSeconds + 7_800,
+          elapsedPercentage: 57,
+          segments: [
+            ['weekly@example.com', 0, 1],
+            ['sub@example.com', 40, 0.5],
+          ],
+        },
+        sevenDay: {
+          used: 65,
+          resetsAt: nowSeconds + 262_800,
+          elapsedPercentage: 42,
+          segments: [
+            ['weekly@example.com', 50, 1],
+            ['sub@example.com', 15, 0.5],
+          ],
+        },
+      },
+      issues: { count: 0, worstKind: null, text: '' },
     })
   })
 

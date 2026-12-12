@@ -8,6 +8,7 @@ export type AccountIssue = {
 // CLIProxyAPI sets these cooldown reasons when the credential itself is
 // rejected, and it still schedules a retry for them.
 const AUTH_FAILURE_REASONS = ['unauthorized', 'invalid_grant']
+const QUOTA_COOLDOWN_REASONS = ['quota', 'credential_quota']
 
 function cooldownEntries(
   account: CliproxyApiAccount,
@@ -42,6 +43,14 @@ export function accountIssue(
 ): AccountIssue | null {
   if (account.disabled) return { kind: 'disabled', note: 'disabled' }
   const failing = account.unavailable || account.status === 'error'
+  if (
+    failing &&
+    cooldownEntries(account).some((cooldown) =>
+      QUOTA_COOLDOWN_REASONS.includes(String(cooldown['reason'])),
+    )
+  ) {
+    return null
+  }
   if (
     failing &&
     cooldownEntries(account).some((cooldown) =>
@@ -87,8 +96,14 @@ export function accountFlag(
   nowSeconds: number,
 ) {
   if (issue !== null) return issue.note
+  const fiveHourUnknown = account.quota.fiveHour.usedPercentage === null
+  const sevenDayUsedUp =
+    account.quota.sevenDay.usedPercentage !== null &&
+    account.quota.sevenDay.usedPercentage >= 100 &&
+    (account.quota.sevenDay.resetsAt === null ||
+      account.quota.sevenDay.resetsAt > nowSeconds)
   return [
-    account.quota.fiveHour.usedPercentage === null ? '5h unknown' : null,
+    fiveHourUnknown ? (sevenDayUsedUp ? '7d used up' : '5h unknown') : null,
     formatAge(account.quota.observedAt, nowSeconds),
   ]
     .filter((part) => part !== null)

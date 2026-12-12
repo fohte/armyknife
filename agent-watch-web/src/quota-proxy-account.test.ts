@@ -86,10 +86,30 @@ describe('accountIssue', () => {
       expected: { kind: 'error', note: 'auth error' },
     },
     {
-      name: 'a quota cooldown is not an auth error',
+      name: 'a quota cooldown is not an issue',
+      target: account({
+        status: 'error',
+        unavailable: true,
+        cooldowns: [{ reason: 'quota', retry_at: retryIn(30 * 60) }],
+      }),
+      expected: null,
+    },
+    {
+      name: 'a credential quota cooldown is not an issue',
+      target: account({
+        status: 'error',
+        unavailable: true,
+        cooldowns: [{ reason: 'credential_quota', retry_at: retryIn(30 * 60) }],
+      }),
+      expected: null,
+    },
+    {
+      name: 'a transient rate limit cooldown remains unavailable',
       target: account({
         unavailable: true,
-        cooldowns: [{ reason: 'weekly quota', retry_at: retryIn(30 * 60) }],
+        cooldowns: [
+          { reason: 'transient_rate_limit', retry_at: retryIn(30 * 60) },
+        ],
       }),
       expected: { kind: 'unavailable', note: 'unavailable · retry 30m' },
     },
@@ -139,6 +159,32 @@ describe('accountFlag', () => {
           observedAt: observed(60),
           fiveHour: noWindow,
           sevenDay: someWindow,
+        },
+      }),
+      expected: '5h unknown',
+    },
+    {
+      name: 'a missing 5h value with an active full 7d window is marked used up',
+      target: account({
+        quota: {
+          observedAt: observed(60),
+          fiveHour: noWindow,
+          sevenDay: { ...someWindow, usedPercentage: 100 },
+        },
+      }),
+      expected: '7d used up',
+    },
+    {
+      name: 'an expired full 7d value remains marked unknown',
+      target: account({
+        quota: {
+          observedAt: observed(60),
+          fiveHour: noWindow,
+          sevenDay: {
+            ...someWindow,
+            usedPercentage: 100,
+            resetsAt: nowSeconds,
+          },
         },
       }),
       expected: '5h unknown',
