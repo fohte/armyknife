@@ -4,9 +4,12 @@ import {
   getExpectedUsagePercentage,
   type RateLimitWindow,
 } from '#agent-usage'
+import { type AccountIssue, accountIssue } from '#quota-proxy-account'
 
 const FIVE_HOUR_SECONDS = 18_000
 const SEVEN_DAY_SECONDS = 604_800
+// Accounts counted as used up share one faint shade at the end of the bar.
+const USED_UP_OPACITY = 0.25
 
 export type PoolSegment = {
   accountId: string
@@ -19,9 +22,16 @@ type PoolRow = {
   segments: PoolSegment[]
 }
 
-// Adjacent accounts alternate shades so the stacked bar segments stay apart.
-export function accountOpacity(index: number) {
-  return index % 2 === 0 ? 1 : 0.5
+export type PoolAccount = {
+  account: CliproxyApiAccount
+  issue: AccountIssue | null
+  // Shared by the account's segment in the pool bar and its swatch in the list.
+  opacity: number
+  // Only accounts without an issue have windows to show.
+  windows: {
+    fiveHour: RateLimitWindow | null
+    sevenDay: RateLimitWindow | null
+  }
 }
 
 // A snapshot cannot tell how much was used after its reset, so an expired
@@ -40,24 +50,6 @@ function currentWindow(
   }
 }
 
-export function accountWindows(
-  account: CliproxyApiAccount,
-  nowSeconds: number,
-) {
-  return {
-    fiveHour: currentWindow(
-      account.quota.fiveHour,
-      FIVE_HOUR_SECONDS,
-      nowSeconds,
-    ),
-    sevenDay: currentWindow(
-      account.quota.sevenDay,
-      SEVEN_DAY_SECONDS,
-      nowSeconds,
-    ),
-  }
-}
-
 type PoolEntry = {
   used: number
   // The window whose elapsed share drives the pace marker and forecast.
@@ -69,23 +61,35 @@ function elapsedRatio(window: RateLimitWindow, nowSeconds: number) {
   return (getExpectedUsagePercentage(window, nowSeconds) ?? 0) / 100
 }
 
+// Used-up accounts last, accounts with no data (no segment) after them.
+function segmentOrder(account: PoolAccount) {
+  if (account.issue === null) return 0
+  return account.issue.kind === 'empty' ? 2 : 1
+}
+
 function poolRow(
-  accounts: CliproxyApiAccount[],
+  accounts: PoolAccount[],
   entries: (PoolEntry | null)[],
   resetsAt: number[],
   nowSeconds: number,
 ): PoolRow {
   const known = entries.filter((entry) => entry !== null)
   const segments = (share: (entry: PoolEntry) => number) =>
-    accounts.map((account, i) => {
-      const entry = entries[i]
-      return {
-        accountId: account.id,
-        widthPercentage:
-          entry === null || entry === undefined ? 0 : share(entry),
-        opacity: accountOpacity(i),
-      }
-    })
+    accounts
+      .map((account, i) => {
+        const entry = entries[i]
+        return {
+          order: segmentOrder(account),
+          segment: {
+            accountId: account.account.id,
+            widthPercentage:
+              entry === null || entry === undefined ? 0 : share(entry),
+            opacity: account.opacity,
+          },
+        }
+      })
+      .sort((a, b) => a.order - b.order)
+      .map(({ segment }) => segment)
   if (known.length === 0) return { window: null, segments: segments(() => 0) }
   const used = known.reduce((total, entry) => total + entry.used, 0)
   const ratios = known.flatMap((entry) => {
@@ -112,65 +116,109 @@ function poolRow(
   }
 }
 
+const severityOrder = ['error', 'unavailable', 'disabled', 'empty'] as const
+
 // The 5h row is "what this 5h window still allows": an account's 5h or 7d
 // usage, whichever leaves less. An account without a 5h value counts by 7d.
+// Accounts with an issue count as fully used, except those with no data yet,
+// which are left out instead of guessed.
 export function buildProxyPool(
   accounts: CliproxyApiAccount[],
   nowSeconds: number,
-): { fiveHour: PoolRow; sevenDay: PoolRow } {
-  const windows = accounts.map((account) => accountWindows(account, nowSeconds))
-  const fiveHourResets = windows.flatMap(
-    ({ fiveHour }) => fiveHour?.resetsAt ?? [],
+) {
+  let healthyCount = 0
+  const poolAccounts: PoolAccount[] = accounts.map((account) => {
+    const issue = accountIssue(account, nowSeconds)
+    if (issue !== null) {
+      return {
+        account,
+        issue,
+        opacity: issue.kind === 'empty' ? 1 : USED_UP_OPACITY,
+        windows: { fiveHour: null, sevenDay: null },
+      }
+    }
+    // Adjacent accounts alternate shades so the stacked bar segments stay apart.
+    const opacity = healthyCount % 2 === 0 ? 1 : 0.5
+    healthyCount += 1
+    return {
+      account,
+      issue,
+      opacity,
+      windows: {
+        fiveHour: currentWindow(
+          account.quota.fiveHour,
+          FIVE_HOUR_SECONDS,
+          nowSeconds,
+        ),
+        sevenDay: currentWindow(
+          account.quota.sevenDay,
+          SEVEN_DAY_SECONDS,
+          nowSeconds,
+        ),
+      },
+    }
+  })
+  const usedUp: PoolEntry = { used: 100, paced: null }
+  const entryFor = (
+    account: PoolAccount,
+    healthyEntry: (windows: PoolAccount['windows']) => PoolEntry | null,
+  ) => {
+    if (account.issue === null) return healthyEntry(account.windows)
+    return account.issue.kind === 'empty' ? null : usedUp
+  }
+  const fiveHourResets = poolAccounts.flatMap(
+    ({ windows }) => windows.fiveHour?.resetsAt ?? [],
   )
-  const sevenDayResets = windows.flatMap(
-    ({ sevenDay }) => sevenDay?.resetsAt ?? [],
+  const sevenDayResets = poolAccounts.flatMap(
+    ({ windows }) => windows.sevenDay?.resetsAt ?? [],
+  )
+  const issues = poolAccounts.flatMap(({ issue }) =>
+    issue === null ? [] : [issue],
   )
   return {
+    accounts: poolAccounts,
+    issues: {
+      count: issues.length,
+      worstKind:
+        severityOrder.find((kind) => issues.some((i) => i.kind === kind)) ??
+        null,
+      text: poolAccounts
+        .flatMap(({ account, issue }) =>
+          issue === null
+            ? []
+            : [`${account.label ?? account.id}: ${issue.note}`],
+        )
+        .join(', '),
+    },
     fiveHour: poolRow(
-      accounts,
-      windows.map(({ fiveHour, sevenDay }) =>
-        fiveHour === null && sevenDay === null
-          ? null
-          : {
-              used: Math.max(
-                fiveHour?.usedPercentage ?? 0,
-                sevenDay?.usedPercentage ?? 0,
-              ),
-              paced: fiveHour ?? sevenDay,
-            },
+      poolAccounts,
+      poolAccounts.map((account) =>
+        entryFor(account, ({ fiveHour, sevenDay }) =>
+          fiveHour === null && sevenDay === null
+            ? null
+            : {
+                used: Math.max(
+                  fiveHour?.usedPercentage ?? 0,
+                  sevenDay?.usedPercentage ?? 0,
+                ),
+                paced: fiveHour ?? sevenDay,
+              },
+        ),
       ),
       fiveHourResets.length > 0 ? fiveHourResets : sevenDayResets,
       nowSeconds,
     ),
     sevenDay: poolRow(
-      accounts,
-      windows.map(({ sevenDay }) =>
-        sevenDay === null
-          ? null
-          : { used: sevenDay.usedPercentage, paced: sevenDay },
+      poolAccounts,
+      poolAccounts.map((account) =>
+        entryFor(account, ({ sevenDay }) =>
+          sevenDay === null
+            ? null
+            : { used: sevenDay.usedPercentage, paced: sevenDay },
+        ),
       ),
       sevenDayResets,
       nowSeconds,
     ),
   }
-}
-
-function formatAge(observedAt: string | null, nowSeconds: number) {
-  if (observedAt === null) return null
-  const observedSeconds = Date.parse(observedAt) / 1_000
-  if (!Number.isFinite(observedSeconds)) return null
-  const hours = Math.floor((nowSeconds - observedSeconds) / 3_600)
-  if (hours < 1) return null
-  return hours < 24
-    ? `${String(hours)}h ago`
-    : `${String(Math.floor(hours / 24))}d ago`
-}
-
-export function accountFlag(account: CliproxyApiAccount, nowSeconds: number) {
-  return [
-    account.quota.fiveHour.usedPercentage === null ? 'no 5h limit' : null,
-    formatAge(account.quota.observedAt, nowSeconds),
-  ]
-    .filter((part) => part !== null)
-    .join(' · ')
 }

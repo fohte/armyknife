@@ -127,7 +127,7 @@ export const ProxyAccountsArePooledIntoTheClaudeRow: Story = {
 }
 
 export const ProxyAccountsAreListedWhenOpened: Story = {
-  name: 'The claude row lists each proxy account, one without a 5h limit',
+  name: 'The claude row lists each proxy account, one with an unknown 5h',
   args: { cliProxyApi: cliProxyApiUsage, proxyDefaultOpen: true },
 }
 

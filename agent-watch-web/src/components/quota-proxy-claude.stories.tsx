@@ -67,6 +67,52 @@ export const AccountsAreCollapsedIntoOneRow: Story = {
 }
 
 export const AccountsAreListedWhenOpen: Story = {
-  name: 'The opened row lists each account, flagging the one without a 5h limit',
+  name: 'The opened row lists each account, marking the one with an unknown 5h',
   args: { defaultOpen: true },
+}
+
+const noQuota = { status: null, usedPercentage: null, resetsAt: null }
+
+const accountsWithIssues = [
+  ...accounts,
+  {
+    ...account('team@example.com', {
+      observedAt: null,
+      fiveHour: noQuota,
+      sevenDay: noQuota,
+    }),
+    status: 'error',
+  },
+  {
+    ...account('spare@example.com', {
+      observedAt: null,
+      fiveHour: noQuota,
+      sevenDay: noQuota,
+    }),
+    unavailable: true,
+    nextRetryAfter: new Date((nowSeconds + 840) * 1_000).toISOString(),
+  },
+  {
+    ...account('old@example.com', {
+      observedAt: null,
+      fiveHour: noQuota,
+      sevenDay: noQuota,
+    }),
+    disabled: true,
+  },
+  account('new@example.com', {
+    observedAt: null,
+    fiveHour: noQuota,
+    sevenDay: noQuota,
+  }),
+]
+
+export const IssuesAreCountedInTheHeading: Story = {
+  name: 'The heading counts accounts with issues in the color of the worst one',
+  args: { accounts: accountsWithIssues },
+}
+
+export const IssuesAreNamedWhenOpen: Story = {
+  name: 'The opened row names each issue instead of showing quota rows',
+  args: { accounts: accountsWithIssues, defaultOpen: true },
 }

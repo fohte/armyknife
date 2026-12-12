@@ -307,7 +307,7 @@ it('lists each account with its own windows when the claude heading is pressed',
       ['7d', '46%', '3d1h'],
     ],
     accounts: [
-      ['main@example.com', 'no 5h limit', [['7d', '62%', '3d1h']]],
+      ['main@example.com', '5h unknown', [['7d', '62%', '3d1h']]],
       [
         'sub@example.com',
         '9h ago',
@@ -345,5 +345,61 @@ it('shows placeholders in the pooled rows when no account has a value', () => {
       ['7d', '--', '--'],
     ],
     accounts: [],
+  })
+})
+
+it('flags accounts with issues, counts failing ones as used up and leaves out ones with no data', () => {
+  const problem = (
+    id: string,
+    overrides: Partial<CliproxyApiAccount>,
+  ): CliproxyApiAccount => ({
+    ...proxyAccount(id, {
+      observedAt: null,
+      fiveHour: noQuotaWindow,
+      sevenDay: noQuotaWindow,
+    }),
+    ...overrides,
+  })
+  renderProxyPanel({
+    error: null,
+    accounts: [
+      ...proxyUsage.accounts,
+      problem('team@example.com', { status: 'error' }),
+      problem('spare@example.com', {
+        unavailable: true,
+        nextRetryAfter: new Date((proxyNowSeconds + 840) * 1_000).toISOString(),
+      }),
+      problem('old@example.com', { disabled: true }),
+      problem('new@example.com', {}),
+    ],
+  })
+  act(() => {
+    container.querySelector<HTMLButtonElement>('.quota-proxy-toggle')?.click()
+  })
+  const state = proxyPanelState(container)
+
+  expect(state).toEqual({
+    directEngines: ['codex'],
+    toggle: 'claude6 accounts· 4 issues',
+    expanded: 'true',
+    pool: [
+      ['5h', '80%', '2h10m'],
+      ['7d', '78%', '3d1h'],
+    ],
+    accounts: [
+      ['main@example.com', '5h unknown', [['7d', '62%', '3d1h']]],
+      [
+        'sub@example.com',
+        '9h ago',
+        [
+          ['5h', '40%', '2h10m'],
+          ['7d', '30%', '5d2h'],
+        ],
+      ],
+      ['team@example.com', 'auth error', []],
+      ['spare@example.com', 'unavailable · retry 14m', []],
+      ['old@example.com', 'disabled', []],
+      ['new@example.com', 'no data yet', []],
+    ],
   })
 })

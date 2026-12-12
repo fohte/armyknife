@@ -5,7 +5,7 @@ import {
   type CliproxyApiQuotaWindow,
   getExpectedUsagePercentage,
 } from '#agent-usage'
-import { accountFlag, buildProxyPool } from '#quota-proxy-pool'
+import { buildProxyPool } from '#quota-proxy-pool'
 
 const nowSeconds = 1_800_000_000
 
@@ -145,6 +145,45 @@ describe('buildProxyPool', () => {
     expect(summarizePool(pool)).toEqual({ fiveHour: weekly, sevenDay: weekly })
   })
 
+  it('counts a failing account as used up and leaves out one with no data yet', () => {
+    const failing = {
+      ...account('team@example.com', noWindow, window(5, 60)),
+      status: 'error',
+    }
+    const pool = buildProxyPool(
+      [failing, account('new@example.com', noWindow, noWindow), both],
+      nowSeconds,
+    )
+
+    expect(summarizePool(pool)).toEqual({
+      fiveHour: {
+        used: 70,
+        resetsAt: nowSeconds + 7_800,
+        elapsedPercentage: 57,
+        segments: [
+          ['sub@example.com', 20, 1],
+          ['team@example.com', 50, 0.25],
+          ['new@example.com', 0, 1],
+        ],
+      },
+      sevenDay: {
+        used: 65,
+        resetsAt: nowSeconds + 439_200,
+        elapsedPercentage: 27,
+        segments: [
+          ['sub@example.com', 15, 1],
+          ['team@example.com', 50, 0.25],
+          ['new@example.com', 0, 1],
+        ],
+      },
+    })
+    expect(pool.issues).toEqual({
+      count: 2,
+      worstKind: 'error',
+      text: 'team@example.com: auth error, new@example.com: no data yet',
+    })
+  })
+
   it('has no pool window when no account has a value', () => {
     const pool = buildProxyPool(
       [account('main@example.com', noWindow, noWindow)],
@@ -165,50 +204,5 @@ describe('buildProxyPool', () => {
         segments: [['main@example.com', 0, 1]],
       },
     })
-  })
-})
-
-describe('accountFlag', () => {
-  const observed = (secondsAgo: number) =>
-    new Date((nowSeconds - secondsAgo) * 1_000).toISOString()
-
-  it.each([
-    {
-      name: 'a fresh account with a 5h value has no flag',
-      target: account(
-        'a@example.com',
-        window(1, 60),
-        window(1, 60),
-        observed(0),
-      ),
-      expected: '',
-    },
-    {
-      name: 'a missing 5h value is flagged',
-      target: account('a@example.com', noWindow, window(1, 60), observed(60)),
-      expected: 'no 5h limit',
-    },
-    {
-      name: 'an old observation shows its age in hours',
-      target: account(
-        'a@example.com',
-        window(1, 60),
-        window(1, 60),
-        observed(9 * 3_600 + 59),
-      ),
-      expected: '9h ago',
-    },
-    {
-      name: 'an observation over a day old shows its age in days',
-      target: account(
-        'a@example.com',
-        noWindow,
-        window(1, 60),
-        observed(50 * 3_600),
-      ),
-      expected: 'no 5h limit · 2d ago',
-    },
-  ])('$name', ({ target, expected }) => {
-    expect(accountFlag(target, nowSeconds)).toBe(expected)
   })
 })

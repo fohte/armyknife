@@ -4,12 +4,8 @@ import { useId, useState } from 'react'
 
 import type { CliproxyApiAccount } from '#agent-usage'
 import { QuotaWindow } from '#components/quota-window'
-import {
-  accountFlag,
-  accountOpacity,
-  accountWindows,
-  buildProxyPool,
-} from '#quota-proxy-pool'
+import { accountFlag } from '#quota-proxy-account'
+import { buildProxyPool } from '#quota-proxy-pool'
 
 export function QuotaProxyClaude({
   accounts,
@@ -43,6 +39,15 @@ export function QuotaProxyClaude({
         <span className="quota-proxy-count">
           {accounts.length} {accounts.length === 1 ? 'account' : 'accounts'}
         </span>
+        {pool.issues.count > 0 ? (
+          <span
+            className="quota-proxy-issues"
+            data-issue={pool.issues.worstKind}
+            title={pool.issues.text}
+          >
+            · {pool.issues.count} {pool.issues.count === 1 ? 'issue' : 'issues'}
+          </span>
+        ) : null}
         <svg
           aria-hidden="true"
           className="quota-proxy-chevron"
@@ -72,38 +77,45 @@ export function QuotaProxyClaude({
       />
       {open ? (
         <div className="quota-proxy-accounts" id={accountsId}>
-          {accounts.map((account, index) => {
+          {pool.accounts.map(({ account, issue, opacity, windows }) => {
             const name = account.label ?? account.id
-            const windows = accountWindows(account, nowSeconds)
             return (
               <div className="quota-proxy-account" key={account.id}>
                 <div className="quota-proxy-account-head">
                   <span
                     aria-hidden="true"
                     className="quota-proxy-swatch"
-                    style={{ opacity: accountOpacity(index) }}
+                    data-outline={issue?.kind === 'empty' ? 'true' : 'false'}
+                    style={{ opacity }}
                   />
                   <span className="quota-proxy-account-name" title={name}>
                     {name}
                   </span>
-                  <span className="quota-proxy-flag">
-                    {accountFlag(account, nowSeconds)}
+                  <span
+                    className="quota-proxy-flag"
+                    data-issue={issue?.kind ?? null}
+                  >
+                    {accountFlag(account, issue, nowSeconds)}
                   </span>
                 </div>
-                {account.quota.fiveHour.usedPercentage === null ? null : (
-                  <QuotaWindow
-                    engine={name}
-                    label="5h"
-                    nowSeconds={nowSeconds}
-                    window={windows.fiveHour}
-                  />
+                {issue !== null ? null : (
+                  <>
+                    {account.quota.fiveHour.usedPercentage === null ? null : (
+                      <QuotaWindow
+                        engine={name}
+                        label="5h"
+                        nowSeconds={nowSeconds}
+                        window={windows.fiveHour}
+                      />
+                    )}
+                    <QuotaWindow
+                      engine={name}
+                      label="7d"
+                      nowSeconds={nowSeconds}
+                      window={windows.sevenDay}
+                    />
+                  </>
                 )}
-                <QuotaWindow
-                  engine={name}
-                  label="7d"
-                  nowSeconds={nowSeconds}
-                  window={windows.sevenDay}
-                />
               </div>
             )
           })}
