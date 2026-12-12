@@ -1,7 +1,7 @@
 mod render;
 mod resolve;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use chrono::Utc;
@@ -23,7 +23,7 @@ pub(crate) fn resolve_skill_for_status(
     skill_name: &str,
     config_dir: Option<&Path>,
     home_dir: Option<&Path>,
-) -> Result<(std::path::PathBuf, String)> {
+) -> Result<(PathBuf, String)> {
     let resolved = resolve::resolve_skill(cwd, skill_name, config_dir, home_dir)?;
     let version = render::version(&resolved.contents, &resolved.path);
     Ok((resolved.path, version))
