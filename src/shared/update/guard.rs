@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -10,7 +11,7 @@ use super::lock::FileLock;
 use super::versions::{install_location, versioned_binary_path, versions_dir};
 use crate::infra::process::spawn_detached_with_pid;
 use crate::infra::process::{process_start_time, process_start_time_matches};
-use crate::shared::dirs;
+use crate::shared::{dirs, run_journal};
 
 const GUARD_FILE: &str = "update-guard.json";
 const GUARD_LOCK_FILE: &str = "update-guard.lock";
@@ -28,6 +29,8 @@ pub(super) struct GuardState {
     pub(super) bad_version: String,
     pub(super) previous_version: String,
     pub(super) activated_at_ms: u128,
+    #[serde(default)]
+    pub(super) previous_error_fingerprints: BTreeSet<(String, String)>,
     #[serde(default)]
     pub(super) observed_failures: Vec<ObservedFailureRecord>,
     #[serde(default)]
@@ -86,6 +89,7 @@ pub(super) fn track_update(previous_version: &str, new_version: &str) {
         bad_version: new_version.to_owned(),
         previous_version: previous_version.to_owned(),
         activated_at_ms: current_time_millis(),
+        previous_error_fingerprints: previous_error_fingerprints(&state_dir, previous_version),
         observed_failures: Vec::new(),
         last_error: None,
         guard_pid: None,
@@ -362,6 +366,30 @@ pub(super) fn check_candidate_once(
     mark_candidate_self_check_passed(state_dir, expected).map(CandidateSelfCheckResult::Passed)
 }
 
+pub(super) fn previous_error_fingerprints(
+    state_dir: &Path,
+    version: &str,
+) -> BTreeSet<(String, String)> {
+    match run_journal::read_version(state_dir.join("run-journal.jsonl"), version) {
+        Ok(entries) => entries
+            .into_iter()
+            .filter(|entry| {
+                entry.event == run_journal::JournalEvent::Finish
+                    && entry.result == Some(run_journal::JournalResult::Error)
+            })
+            .filter_map(|entry| {
+                entry
+                    .error_fingerprint
+                    .map(|fingerprint| (entry.command, fingerprint))
+            })
+            .collect(),
+        Err(error) => {
+            tracing::warn!(%error, version, "failed to read previous-version error fingerprints");
+            BTreeSet::new()
+        }
+    }
+}
+
 pub(super) fn read_state(state_dir: &Path) -> Result<Option<GuardState>> {
     match fs::read(state_path(state_dir)) {
         Ok(contents) => Ok(Some(
@@ -425,8 +453,10 @@ fn current_time_millis() -> u128 {
 
 #[cfg(test)]
 mod tests {
-    use anyhow::anyhow;
     use std::cell::RefCell;
+    use std::collections::BTreeSet;
+
+    use anyhow::anyhow;
     use tempfile::TempDir;
 
     use super::{
@@ -441,6 +471,7 @@ mod tests {
             bad_version: "9.8.7".to_owned(),
             previous_version: "9.8.6".to_owned(),
             activated_at_ms: 1_000,
+            previous_error_fingerprints: BTreeSet::new(),
             observed_failures: Vec::new(),
             last_error: None,
             guard_pid: Some(19),
@@ -625,6 +656,7 @@ mod tests {
             bad_version: "9.8.7".to_owned(),
             previous_version: "9.8.6".to_owned(),
             activated_at_ms: 1_000,
+            previous_error_fingerprints: BTreeSet::new(),
             observed_failures: Vec::new(),
             last_error: None,
             guard_pid: None,

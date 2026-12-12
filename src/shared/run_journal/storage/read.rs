@@ -8,17 +8,29 @@ use serde::Deserialize;
 use super::super::RunJournalEntry;
 use super::{JournalLock, MAX_LINE_SIZE};
 
+pub(in crate::shared::run_journal) fn read_entries(
+    path: &Path,
+    version: &str,
+) -> Result<Vec<RunJournalEntry>> {
+    read_matching_entries(path, &[version], 0)
+}
+
 pub(in crate::shared::run_journal) fn read_rollback_entries(
     path: &Path,
     active_version: &str,
+    previous_version: &str,
     after_timestamp_ms: u128,
 ) -> Result<Vec<RunJournalEntry>> {
-    read_matching_entries(path, active_version, after_timestamp_ms)
+    read_matching_entries(
+        path,
+        &[active_version, previous_version],
+        after_timestamp_ms,
+    )
 }
 
 fn read_matching_entries(
     path: &Path,
-    active_version: &str,
+    versions: &[&str],
     after_timestamp_ms: u128,
 ) -> Result<Vec<RunJournalEntry>> {
     match fs::metadata(path) {
@@ -77,7 +89,7 @@ fn read_matching_entries(
             );
             continue;
         }
-        if header.version != active_version || header.timestamp_ms < after_timestamp_ms {
+        if !versions.contains(&header.version) || header.timestamp_ms < after_timestamp_ms {
             continue;
         }
 
@@ -150,7 +162,7 @@ mod tests {
     use crate::shared::run_journal::{JournalEvent, JournalResult, RunJournalEntry};
 
     use super::super::MAX_LINE_SIZE;
-    use super::read_rollback_entries;
+    use super::{read_entries, read_rollback_entries};
 
     #[fixture]
     fn tempdir() -> TempDir {
@@ -172,7 +184,7 @@ mod tests {
         fs::write(&path, contents).expect("journal rows should be written");
 
         assert_eq!(
-            read_rollback_entries(&path, "9.8.7", 0).expect("complete rows should be read"),
+            read_entries(&path, "9.8.7").expect("complete rows should be read"),
             vec![RunJournalEntry {
                 schema_version: 1,
                 event: JournalEvent::Finish,
@@ -194,12 +206,12 @@ mod tests {
     fn reads_usage_results_with_error_details(tempdir: TempDir) {
         let path = tempdir.path().join("run-journal.jsonl");
         let contents = indoc! {r#"
-            {"schema_version":1,"event":"finish","pid":42,"version":"9.8.7","command":"fixture inspect","timestamp_ms":123,"result":"usage","exit_code":1,"error_fingerprint":"caller target missing","is_network_error":false,"signal":null}
+            {"schema_version":1,"event":"finish","pid":42,"version":"9.8.7","command":"fixture inspect","timestamp_ms":123,"result":"usage","exit_code":1,"error_fingerprint":"sample command rejected","is_network_error":false,"signal":null}
         "#};
         fs::write(&path, contents).expect("usage result should be written");
 
         assert_eq!(
-            read_rollback_entries(&path, "9.8.7", 0).expect("usage result should be readable"),
+            read_entries(&path, "9.8.7").expect("usage result should be readable"),
             vec![RunJournalEntry {
                 schema_version: 1,
                 event: JournalEvent::Finish,
@@ -209,7 +221,7 @@ mod tests {
                 timestamp_ms: 123,
                 result: Some(JournalResult::Usage),
                 exit_code: Some(1),
-                error_fingerprint: Some("caller target missing".to_owned()),
+                error_fingerprint: Some("sample command rejected".to_owned()),
                 is_network_error: Some(false),
                 signal: None,
                 process_start_time: None,
@@ -218,7 +230,7 @@ mod tests {
     }
 
     #[rstest]
-    fn rollback_reader_keeps_only_active_version_rows_after_activation(tempdir: TempDir) {
+    fn rollback_reader_keeps_active_and_late_previous_version_rows(tempdir: TempDir) {
         let path = tempdir.path().join("run-journal.jsonl");
         let contents = indoc! {r#"
             {"schema_version":1,"event":"finish","pid":42,"version":"previous-version","command":"fixture command","timestamp_ms":124,"result":"error","exit_code":1,"error_fingerprint":"old version","is_network_error":false,"signal":null}
@@ -228,22 +240,38 @@ mod tests {
         fs::write(&path, contents).expect("journal rows should be written");
 
         assert_eq!(
-            read_rollback_entries(&path, "candidate-version", 124)
+            read_rollback_entries(&path, "candidate-version", "previous-version", 124)
                 .expect("rollback rows should be read"),
-            vec![RunJournalEntry {
-                schema_version: 1,
-                event: JournalEvent::Finish,
-                pid: 44,
-                version: "candidate-version".to_owned(),
-                command: "fixture command".to_owned(),
-                timestamp_ms: 125,
-                result: Some(JournalResult::Error),
-                exit_code: Some(1),
-                error_fingerprint: Some("after activation".to_owned()),
-                is_network_error: Some(false),
-                signal: None,
-                process_start_time: None,
-            }],
+            vec![
+                RunJournalEntry {
+                    schema_version: 1,
+                    event: JournalEvent::Finish,
+                    pid: 42,
+                    version: "previous-version".to_owned(),
+                    command: "fixture command".to_owned(),
+                    timestamp_ms: 124,
+                    result: Some(JournalResult::Error),
+                    exit_code: Some(1),
+                    error_fingerprint: Some("old version".to_owned()),
+                    is_network_error: Some(false),
+                    signal: None,
+                    process_start_time: None,
+                },
+                RunJournalEntry {
+                    schema_version: 1,
+                    event: JournalEvent::Finish,
+                    pid: 44,
+                    version: "candidate-version".to_owned(),
+                    command: "fixture command".to_owned(),
+                    timestamp_ms: 125,
+                    result: Some(JournalResult::Error),
+                    exit_code: Some(1),
+                    error_fingerprint: Some("after activation".to_owned()),
+                    is_network_error: Some(false),
+                    signal: None,
+                    process_start_time: None,
+                },
+            ],
         );
     }
 
@@ -264,7 +292,7 @@ mod tests {
         fs::write(&path, contents).expect("large journal should be written");
 
         assert_eq!(
-            read_rollback_entries(&path, "9.8.7", 0).expect("large journal should be read"),
+            read_entries(&path, "9.8.7").expect("large journal should be read"),
             vec![RunJournalEntry {
                 schema_version: 1,
                 event: JournalEvent::Finish,
@@ -290,7 +318,7 @@ mod tests {
         fs::write(&path, contents).expect("oversized row should be written");
 
         assert_eq!(
-            read_rollback_entries(&path, "9.8.7", 0).expect("journal should be read"),
+            read_entries(&path, "9.8.7").expect("journal should be read"),
             [],
         );
     }

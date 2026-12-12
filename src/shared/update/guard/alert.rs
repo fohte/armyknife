@@ -121,6 +121,7 @@ mod tests {
             bad_version: "9.8.7".to_owned(),
             previous_version: "9.8.6".to_owned(),
             activated_at_ms: 1_000,
+            previous_error_fingerprints: Default::default(),
             observed_failures: Vec::new(),
             last_error: Some("fixture inspect: synthetic failure".to_owned()),
             guard_pid: None,

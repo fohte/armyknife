@@ -94,6 +94,7 @@ fn rollback_outcome(
 pub(super) fn failure_reason_label(reason: crate::shared::update::FailureReason) -> &'static str {
     match reason {
         crate::shared::update::FailureReason::Panic => "panic",
+        crate::shared::update::FailureReason::NewError => "new error",
         crate::shared::update::FailureReason::AbnormalExit => "abnormal exit",
         crate::shared::update::FailureReason::Hung => "hung",
     }

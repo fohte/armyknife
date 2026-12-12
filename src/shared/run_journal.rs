@@ -56,6 +56,21 @@ pub enum JournalResult {
     Signal,
 }
 
+/// Returns whether a command is watched for hangs and its errors can roll back an update.
+pub fn is_short_lived_command(command: &str) -> bool {
+    matches!(
+        command,
+        "agent attribution commit-msg"
+            | "agent attribution pre-tool-use"
+            | "agent attribution prepare-commit-msg"
+            | "agent attribution reference-transaction"
+            | "agent bg reminder-hook"
+            | "agent current"
+            | "agent hook"
+            | "completions"
+    )
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct RunJournalEntry {
     pub schema_version: u8,
@@ -73,13 +88,27 @@ pub struct RunJournalEntry {
     pub process_start_time: Option<String>,
 }
 
-/// Reads active-version records from the tracking window.
+/// Reads supported records written by one armyknife version.
+pub(crate) fn read_version(
+    path: impl AsRef<std::path::Path>,
+    version: &str,
+) -> anyhow::Result<Vec<RunJournalEntry>> {
+    storage::read_entries(path.as_ref(), version)
+}
+
+/// Reads active-version records and late previous-version records needed for rollback judgment.
 pub(crate) fn read_rollback_entries(
     path: impl AsRef<std::path::Path>,
     active_version: &str,
+    previous_version: &str,
     after_timestamp_ms: u128,
 ) -> anyhow::Result<Vec<RunJournalEntry>> {
-    storage::read_rollback_entries(path.as_ref(), active_version, after_timestamp_ms)
+    storage::read_rollback_entries(
+        path.as_ref(),
+        active_version,
+        previous_version,
+        after_timestamp_ms,
+    )
 }
 
 /// Starts recording a release build's command run. Journal failures never affect the command.
@@ -136,22 +165,27 @@ pub fn finish_success() {
     finish_with_active(JournalResult::Ok, None, false, 0);
 }
 
-/// Records an error command exit if a release run was started.
-pub fn finish_error(error: &Error) {
-    finish_with_error(error, 1, JournalResult::Error);
-}
-
-/// Preserves a dedicated process exit code alongside its error details.
-pub fn finish_error_with_exit_code(error: &Error, code: i32) {
-    finish_with_error(error, code, JournalResult::Error);
-}
-
-/// Records caller-target errors as usage results so older guards can read them.
-pub fn finish_caller_error(error: &Error) {
+/// Records a command error according to whether the command can roll back an update.
+pub fn finish_command_error(command: &str, error: &Error) {
     let Some(active_run) = ACTIVE_RUN.get() else {
         return;
     };
-    finish_caller_error_with_state(active_run, error, 1);
+    finish_command_error_with_state(active_run, command, error);
+}
+
+/// Records an error with its dedicated exit code using the active command's classification.
+pub fn finish_error_with_exit_code(error: &Error, code: i32) {
+    let Some(active_run) = ACTIVE_RUN.get() else {
+        return;
+    };
+    let command = active_run
+        .lock()
+        .ok()
+        .and_then(|active_run| active_run.as_ref().map(|run| run.command.clone()));
+    let Some(command) = command else {
+        return;
+    };
+    finish_command_error_with_exit_code_with_state(active_run, &command, error, code);
 }
 
 /// Records a panic command exit if a release run was started.
@@ -202,9 +236,24 @@ pub fn finish_graceful_signal(signal: i32) {
     finish_signal_with_state(active_run, signal, true);
 }
 
-fn finish_with_error(error: &Error, exit_code: i32, result: JournalResult) {
-    let Some(active_run) = ACTIVE_RUN.get() else {
-        return;
+fn finish_command_error_with_state(
+    active_run: &Mutex<Option<RunMetadata>>,
+    command: &str,
+    error: &Error,
+) {
+    finish_command_error_with_exit_code_with_state(active_run, command, error, 1);
+}
+
+fn finish_command_error_with_exit_code_with_state(
+    active_run: &Mutex<Option<RunMetadata>>,
+    command: &str,
+    error: &Error,
+    exit_code: i32,
+) {
+    let result = if is_short_lived_command(command) {
+        JournalResult::Error
+    } else {
+        JournalResult::Exit
     };
     finish_error_result_with_state(active_run, error, exit_code, result);
 }
@@ -230,14 +279,6 @@ fn finish_panic_with_state(active_run: &Mutex<Option<RunMetadata>>, message: &st
         PANIC_EXIT_CODE,
         None,
     );
-}
-
-fn finish_caller_error_with_state(
-    active_run: &Mutex<Option<RunMetadata>>,
-    error: &Error,
-    exit_code: i32,
-) {
-    finish_error_result_with_state(active_run, error, exit_code, JournalResult::Usage);
 }
 
 fn finish_error_result_with_state(
@@ -422,10 +463,13 @@ mod tests {
 
     use super::{
         JournalResult, PANIC_EXIT_CODE, RunMetadata, error_fingerprint,
-        finish_caller_error_with_state, finish_error_result_with_state,
-        finish_exit_code_with_active, finish_panic_with_state, finish_signal_with_state,
-        finish_usage_with_active, is_network_error, record_exec_handoff_with_state,
-        start_with_config,
+        finish_command_error_with_exit_code_with_state, finish_command_error_with_state,
+        finish_error_result_with_state, finish_exit_code_with_active, finish_panic_with_state,
+        finish_signal_with_state, finish_usage_with_active, is_network_error,
+        is_short_lived_command, read_version, record_exec_handoff_with_state, start_with_config,
+    };
+    use crate::shared::update::{
+        FailureReason, PreviousVersionErrors, RollbackJudgment, RollbackTrigger, judge_rollback,
     };
 
     #[fixture]
@@ -439,16 +483,46 @@ mod tests {
         active_run: Mutex<Option<RunMetadata>>,
     }
 
-    #[fixture]
-    fn started_run(tempdir: TempDir) -> StartedRun {
+    fn start_run(tempdir: TempDir, command: &str) -> StartedRun {
         let state_dir = tempdir.path().to_path_buf();
         let active_run = Mutex::new(None);
-        start_with_config(&active_run, "sample inspect", true, Some(state_dir.clone()));
+        start_with_config(&active_run, command, true, Some(state_dir.clone()));
         StartedRun {
             _tempdir: tempdir,
             state_dir,
             active_run,
         }
+    }
+
+    #[fixture]
+    fn started_run(tempdir: TempDir) -> StartedRun {
+        start_run(tempdir, "sample inspect")
+    }
+
+    #[rstest]
+    #[case::hook("agent hook", true)]
+    #[case::reminder_hook("agent bg reminder-hook", true)]
+    #[case::current_session("agent current", true)]
+    #[case::attribution_pre_tool_use("agent attribution pre-tool-use", true)]
+    #[case::attribution_commit_msg("agent attribution commit-msg", true)]
+    #[case::attribution_prepare_commit_msg("agent attribution prepare-commit-msg", true)]
+    #[case::attribution_reference_transaction("agent attribution reference-transaction", true)]
+    #[case::completions("completions", true)]
+    #[case::attribution_group("agent attribution", false)]
+    #[case::agent_close("agent close", false)]
+    #[case::config_get("config get", false)]
+    #[case::codex_session("agent codex", false)]
+    #[case::interactive_review("ai pr-draft review", false)]
+    #[case::issue_review("gh issue-agent review", false)]
+    #[case::pull_request_merge("gh pr-merge", false)]
+    #[case::update("update", false)]
+    #[case::resident_watch("agent watch", false)]
+    #[case::unknown_command("unknown command", false)]
+    fn classifies_commands_that_can_trigger_error_rollbacks(
+        #[case] command: &str,
+        #[case] expected: bool,
+    ) {
+        assert_eq!(is_short_lived_command(command), expected);
     }
 
     fn journal_entries(state_dir: &std::path::Path) -> Vec<Value> {
@@ -566,9 +640,16 @@ mod tests {
     }
 
     #[rstest]
-    fn records_caller_errors_as_usage_with_error_details(started_run: StartedRun) {
-        let error = anyhow::anyhow!("Session not found: fixture");
-        finish_caller_error_with_state(&started_run.active_run, &error, 1);
+    #[case::hook_error("agent hook", "error")]
+    #[case::non_hook_error("agent close", "exit")]
+    fn records_command_errors_with_their_rollback_classification(
+        tempdir: TempDir,
+        #[case] command: &str,
+        #[case] expected_result: &str,
+    ) {
+        let started_run = start_run(tempdir, command);
+        let error = anyhow::anyhow!("synthetic command failure");
+        finish_command_error_with_state(&started_run.active_run, command, &error);
 
         assert_eq!(
             journal_entries(&started_run.state_dir),
@@ -578,7 +659,7 @@ mod tests {
                     "event": "start",
                     "pid": 0,
                     "version": "<version>",
-                    "command": "sample inspect",
+                    "command": command,
                     "timestamp_ms": 0,
                     "result": null,
                     "exit_code": null,
@@ -592,17 +673,102 @@ mod tests {
                     "event": "finish",
                     "pid": 0,
                     "version": "<version>",
-                    "command": "sample inspect",
+                    "command": command,
                     "timestamp_ms": 0,
-                    "result": "usage",
+                    "result": expected_result,
                     "exit_code": 1,
-                    "error_fingerprint": "Session not found: fixture",
+                    "error_fingerprint": "synthetic command failure",
                     "is_network_error": false,
                     "signal": null,
                     "process_start_time": "<process-start-time>",
                 }),
             ],
         );
+    }
+
+    #[rstest]
+    fn records_dedicated_exit_code_errors_with_the_command_classification(tempdir: TempDir) {
+        let command = "fixture review";
+        let started_run = start_run(tempdir, command);
+        let error = anyhow::anyhow!("synthetic command failure");
+        finish_command_error_with_exit_code_with_state(&started_run.active_run, command, &error, 7);
+
+        assert_eq!(
+            journal_entries(&started_run.state_dir),
+            vec![
+                json!({
+                    "schema_version": 1,
+                    "event": "start",
+                    "pid": 0,
+                    "version": "<version>",
+                    "command": command,
+                    "timestamp_ms": 0,
+                    "result": null,
+                    "exit_code": null,
+                    "error_fingerprint": null,
+                    "is_network_error": null,
+                    "signal": null,
+                    "process_start_time": "<process-start-time>",
+                }),
+                json!({
+                    "schema_version": 1,
+                    "event": "finish",
+                    "pid": 0,
+                    "version": "<version>",
+                    "command": command,
+                    "timestamp_ms": 0,
+                    "result": "exit",
+                    "exit_code": 7,
+                    "error_fingerprint": "synthetic command failure",
+                    "is_network_error": false,
+                    "signal": null,
+                    "process_start_time": "<process-start-time>",
+                }),
+            ],
+        );
+    }
+
+    #[rstest]
+    #[case::non_hook_command("agent close", None)]
+    #[case::hook_command("agent hook", Some(FailureReason::NewError))]
+    fn judges_three_command_errors_through_the_journal_classification(
+        tempdir: TempDir,
+        #[case] command: &str,
+        #[case] trigger_reason: Option<FailureReason>,
+    ) {
+        let state_dir = tempdir.path().to_path_buf();
+        let active_run = Mutex::new(None);
+        let error = anyhow::anyhow!("synthetic command failure");
+        for _ in 0..3 {
+            start_with_config(&active_run, command, true, Some(state_dir.clone()));
+            finish_command_error_with_state(&active_run, command, &error);
+        }
+
+        let entries = read_version(
+            state_dir.join("run-journal.jsonl"),
+            env!("CARGO_PKG_VERSION"),
+        )
+        .expect("journal entries should be readable");
+        let judgment = judge_rollback(
+            env!("CARGO_PKG_VERSION"),
+            &PreviousVersionErrors::default(),
+            &entries,
+            &[],
+        );
+        let expected = match trigger_reason {
+            Some(reason) => RollbackJudgment {
+                consecutive_failures: std::collections::BTreeMap::from([(command.to_owned(), 3)]),
+                trigger: Some(RollbackTrigger {
+                    command: command.to_owned(),
+                    consecutive_failures: 3,
+                    reason,
+                    error_fingerprint: Some("synthetic command failure".to_owned()),
+                }),
+            },
+            None => RollbackJudgment::default(),
+        };
+
+        assert_eq!(judgment, expected);
     }
 
     #[rstest]

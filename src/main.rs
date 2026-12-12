@@ -1,6 +1,6 @@
 use anyhow::Result;
 use armyknife::cli::{Cli, Commands};
-use armyknife::commands::agent::{AgentCommands, BgCommands, is_caller_target_error};
+use armyknife::commands::agent::{AgentCommands, BgCommands};
 use armyknife::shared;
 use armyknife::shared::update;
 use clap::{ArgMatches, Command, CommandFactory, FromArgMatches};
@@ -59,11 +59,7 @@ async fn main_inner() {
         },
         Err(e) => {
             eprintln!("Error: {e:?}");
-            if is_caller_target_error(&e) {
-                shared::run_journal::finish_caller_error(&e);
-            } else {
-                shared::run_journal::finish_error(&e);
-            }
+            shared::run_journal::finish_command_error(&command_kind, &e);
             std::process::exit(1);
         }
     }

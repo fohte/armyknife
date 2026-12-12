@@ -1,5 +1,13 @@
-use super::super::{ObservedFailureRecord, ObservedFailureRecordKind};
-use crate::shared::run_journal::{JournalEvent, RunJournalEntry};
+use std::path::Path;
+
+use anyhow::Result;
+
+use super::super::{
+    GuardState, ObservedFailureRecord, ObservedFailureRecordKind, read_state, with_lock,
+    write_state,
+};
+use crate::shared::run_journal;
+use crate::shared::run_journal::{JournalEvent, JournalResult, RunJournalEntry};
 use crate::shared::update::judgment::{ObservedFailure, ObservedFailureKind, RollbackTrigger};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,7 +61,7 @@ pub(super) fn failure_for_run(
             process_start_time: None,
         });
     }
-    if is_short_lived_command(&run.command)
+    if run_journal::is_short_lived_command(&run.command)
         && now_ms.saturating_sub(run.started_at_ms) >= super::HUNG_COMMAND_TIMEOUT_MS
     {
         return Some(ObservedFailureRecord {
@@ -70,20 +78,6 @@ pub(super) fn failure_for_run(
 
 pub(super) fn process_matches_run(run: &ActiveRun, current_start_time: Option<&str>) -> bool {
     run.process_start_time.as_deref() == current_start_time
-}
-
-pub(super) fn is_short_lived_command(command: &str) -> bool {
-    matches!(
-        command,
-        "agent attribution commit-msg"
-            | "agent attribution pre-tool-use"
-            | "agent attribution prepare-commit-msg"
-            | "agent attribution reference-transaction"
-            | "agent bg reminder-hook"
-            | "agent current"
-            | "agent hook"
-            | "completions"
-    )
 }
 
 pub(super) fn hung_runs_for_trigger(
@@ -115,14 +109,49 @@ pub(super) fn observations(records: &[ObservedFailureRecord]) -> Vec<ObservedFai
         .collect()
 }
 
+pub(super) fn merge_previous_errors(
+    state_dir: &Path,
+    expected: &GuardState,
+    entries: &[RunJournalEntry],
+) -> Result<()> {
+    let errors = entries
+        .iter()
+        .filter(|entry| {
+            entry.version == expected.previous_version
+                && entry.event == JournalEvent::Finish
+                && entry.result == Some(JournalResult::Error)
+        })
+        .filter_map(|entry| {
+            entry
+                .error_fingerprint
+                .as_ref()
+                .map(|fingerprint| (entry.command.clone(), fingerprint.clone()))
+        })
+        .collect::<Vec<_>>();
+    if errors.is_empty() {
+        return Ok(());
+    }
+    with_lock(state_dir, || {
+        let Some(mut current) = read_state(state_dir)? else {
+            return Ok(());
+        };
+        if !super::same_tracking_window(expected, &current) {
+            return Ok(());
+        }
+        let previous_len = current.previous_error_fingerprints.len();
+        current.previous_error_fingerprints.extend(errors);
+        if current.previous_error_fingerprints.len() != previous_len {
+            write_state(state_dir, &current)?;
+        }
+        Ok(())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
 
-    use super::{
-        ActiveRun, failure_for_run, hung_runs_for_trigger, is_short_lived_command,
-        process_matches_run,
-    };
+    use super::{ActiveRun, failure_for_run, hung_runs_for_trigger, process_matches_run};
     use crate::shared::update::FailureReason;
     use crate::shared::update::guard::{ObservedFailureRecord, ObservedFailureRecordKind};
     use crate::shared::update::judgment::RollbackTrigger;
@@ -143,30 +172,6 @@ mod tests {
         };
 
         assert_eq!(process_matches_run(&run, current_start_time), expected);
-    }
-
-    #[rstest]
-    #[case::hook("agent hook", true)]
-    #[case::reminder_hook("agent bg reminder-hook", true)]
-    #[case::current_session("agent current", true)]
-    #[case::attribution_pre_tool_use("agent attribution pre-tool-use", true)]
-    #[case::attribution_commit_msg("agent attribution commit-msg", true)]
-    #[case::attribution_prepare_commit_msg("agent attribution prepare-commit-msg", true)]
-    #[case::attribution_reference_transaction("agent attribution reference-transaction", true)]
-    #[case::attribution_group("agent attribution", false)]
-    #[case::completions("completions", true)]
-    #[case::codex_session("agent codex", false)]
-    #[case::interactive_review("ai pr-draft review", false)]
-    #[case::issue_review("gh issue-agent review", false)]
-    #[case::pull_request_merge("gh pr-merge", false)]
-    #[case::update("update", false)]
-    #[case::resident_watch("agent watch", false)]
-    #[case::unknown_command("unknown command", false)]
-    fn only_known_short_commands_are_checked_for_hangs(
-        #[case] command: &str,
-        #[case] expected: bool,
-    ) {
-        assert_eq!(is_short_lived_command(command), expected);
     }
 
     #[rstest]
@@ -230,8 +235,8 @@ mod tests {
             process_start_time: Some("hook-process-start".to_owned()),
         }]
     )]
-    #[case::later_panic_still_stops_earlier_hang(
-        FailureReason::Panic,
+    #[case::later_error_still_stops_earlier_hang(
+        FailureReason::NewError,
         vec![ObservedFailureRecord {
             pid: 17,
             command: "agent hook".to_owned(),
