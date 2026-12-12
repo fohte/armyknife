@@ -22,7 +22,7 @@ type PoolRow = {
   segments: PoolSegment[]
 }
 
-export type PoolAccount = {
+type PoolAccount = {
   account: CliproxyApiAccount
   issue: AccountIssue | null
   // Shared by the account's segment in the pool bar and its swatch in the list.
