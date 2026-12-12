@@ -7,7 +7,10 @@ pub(super) fn deserialize_config_value(
     let result = serde_ignored::deserialize(value, |path| unknown_paths.push(path.to_string()));
     unknown_paths.sort_unstable();
     unknown_paths.dedup();
-    result.map(|config| (config, unknown_paths))
+    result.map(|mut config: Config| {
+        config.agent.apply_profile_overrides(chrono::Utc::now());
+        (config, unknown_paths)
+    })
 }
 
 pub(super) fn deserialize_config_without_warnings(
