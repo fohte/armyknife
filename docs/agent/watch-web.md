@@ -54,7 +54,7 @@ An agent can register a local development interface so it appears beside its con
 $ a agent web-ui add http://127.0.0.1:49321/ --name "Sample preview"
 ```
 
-The URL must use `localhost` or `127.0.0.1` and include a port. Use `a agent web-ui list` to inspect registrations and `a agent web-ui remove <name>` to remove one. A tracked session receives a SessionStart instruction to register local HTTP interfaces it starts. Registering a name or URL that already exists replaces that registration; the reserved name `crit` cannot be removed with this command. See `a agent web-ui --help` for command details.
+The URL must use `localhost` or `127.0.0.1` and include a port. Use `a agent web-ui list` to inspect registrations and `a agent web-ui remove <name>` to remove one. A tracked session receives a SessionStart instruction to register local HTTP interfaces it starts. Registering a name or URL that already exists replaces that registration; the name `crit` is reserved regardless of letter case and cannot be added or removed. See `a agent web-ui --help` for command details.
 
 For local browser access, watch-web uses the registered local URL. Remote browser access requires the optional `web-ui-expose` hook to publish the session's loopback relay; without an exposed URL, the interface remains local. See [the web UI hook contract](../hooks.md#web-ui-expose-and-web-ui-unexpose) for exposure and cleanup behavior.
 
