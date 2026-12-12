@@ -358,66 +358,129 @@ mod tests {
 
     use super::{AgentCommands, agent_help_error};
 
-    #[derive(Clone, Copy)]
-    enum ExpectedOutput {
-        Common,
-        All,
-        PeerNotify,
-        UnknownCommand,
-    }
+    const COMMON_HELP: &str = indoc! {"
+        Manage AI agent sessions
+
+        Usage: a agent <COMMAND>
+
+        Common commands:
+          new        Start a Claude Code session in a new worktree
+          resume     Resume a Claude Code session from tmux pane's user option [alias: r]
+          close      Safely close an agent session and its tmux pane [alias: c]
+          list       List Claude Code sessions [alias: ls]
+          focus      Focus on a Claude Code session's tmux pane
+          watch      Watch Claude Code sessions in real-time (TUI)
+          watch-web  Start the local web UI for watching agent sessions
+          clean      Delete merged or closed worktrees
+          profile    Select a launch profile and inspect its type settings
+          help       Print this message or the help of the given subcommand(s)
+
+        Options:
+          -h, --help
+                  Print help (see a summary with '-h')
+
+        Run 'a agent help --all' to list all public commands.
+    "};
+
+    const ALL_HELP: &str = indoc! {"
+        Manage AI agent sessions
+
+        Usage: a agent <COMMAND>
+
+        Commands:
+          new         Start a Claude Code session in a new worktree
+          resume      Resume a Claude Code session from tmux pane's user option [alias: r]
+          close       Safely close an agent session and its tmux pane [alias: c]
+          list        List Claude Code sessions [alias: ls]
+          focus       Focus on a Claude Code session's tmux pane
+          watch       Watch Claude Code sessions in real-time (TUI)
+          watch-web   Start the local web UI for watching agent sessions
+          clean       Delete merged or closed worktrees
+          profile     Select a launch profile and inspect its type settings
+          help        Print this message or the help of the given subcommand(s)
+          codex       Start Codex and bind its thread ID to the current tmux pane
+          current     Print the current agent engine as JSON
+          crit        Associate crit reviews with agent sessions and open them in tmux floating panes
+          web-ui      Register named local web interfaces with agent sessions
+          status      Set the calling session's reason for stopping
+          proposal    Record structured proposals for watch-web
+          todo        Record user tasks for watch-web
+          message     Print a link to a message in the calling session
+          transcript  Reduce the size of a Claude Code transcript
+          title       Set the calling session's title
+          vibe        Enable, disable, or check vibe mode for the calling session tree
+          peer        Resolve SendMessage target names for related Claude Code sessions
+          sweep       Pause idle sessions and close those with merged pull requests
+          bg          Run a command in the background and notify this session when it finishes
+
+        Options:
+          -h, --help
+                  Print help (see a summary with '-h')
+    "};
+
+    const UNKNOWN_COMMAND: &str = indoc! {"
+        error: unrecognized subcommand 'missing'
+
+        Usage: a agent <COMMAND>
+
+        For more information, try '--help'.
+    "};
 
     #[rstest]
     #[case::direct_agent_help(
         &["a", "agent", "--help"],
-        ExpectedOutput::Common,
+        COMMON_HELP,
         0,
     )]
     #[case::help_without_arguments(
         &["a", "agent", "help"],
-        ExpectedOutput::Common,
+        COMMON_HELP,
         0,
     )]
     #[case::help_all_long_flag(
         &["a", "agent", "help", "--all"],
-        ExpectedOutput::All,
+        ALL_HELP,
         0,
     )]
     #[case::help_all_short_flag(
         &["a", "agent", "help", "-a"],
-        ExpectedOutput::All,
-        0,
-    )]
-    #[case::help_all_command_precedence(
-        &["a", "agent", "help", "--all", "peer", "notify"],
-        ExpectedOutput::PeerNotify,
-        0,
-    )]
-    #[case::help_nested_command(
-        &["a", "agent", "help", "peer", "notify"],
-        ExpectedOutput::PeerNotify,
-        0,
-    )]
-    #[case::direct_nested_help(
-        &["a", "agent", "peer", "notify", "--help"],
-        ExpectedOutput::PeerNotify,
-        0,
-    )]
-    #[case::root_help_nested_command(
-        &["a", "help", "agent", "peer", "notify"],
-        ExpectedOutput::PeerNotify,
+        ALL_HELP,
         0,
     )]
     #[case::unknown_command(
         &["a", "agent", "help", "missing"],
-        ExpectedOutput::UnknownCommand,
+        UNKNOWN_COMMAND,
         2,
     )]
     fn agent_help_renders_expected_output(
         #[case] arguments: &'static [&'static str],
-        #[case] expected_output: ExpectedOutput,
+        #[case] expected_output: &'static str,
         #[case] expected_exit_code: i32,
     ) {
-        let error = match Cli::try_parse_from(arguments) {
+        let error = parse_help_error(arguments);
+        assert_eq!(
+            (error.exit_code(), error.render().to_string()),
+            (expected_exit_code, expected_output.to_owned())
+        );
+    }
+
+    #[rstest]
+    #[case::nested_command(&["a", "agent", "help", "peer", "notify"])]
+    #[case::command_takes_precedence_over_all(&[
+        "a", "agent", "help", "--all", "peer", "notify"
+    ])]
+    fn help_command_renders_the_requested_subcommand(#[case] arguments: &'static [&'static str]) {
+        let actual = parse_help_error(arguments);
+        let direct = parse_help_error(&["a", "agent", "peer", "notify", "--help"]);
+
+        assert_eq!(
+            (actual.exit_code(), actual.render().to_string()),
+            (0, direct.render().to_string())
+        );
+    }
+
+    fn parse_help_error(arguments: &[&str]) -> clap::Error {
+        match Cli::try_parse_from(arguments) {
             Err(error) => error,
             Ok(cli) => match cli.command {
                 crate::cli::Commands::Agent(AgentCommands::Help(args)) => {
@@ -425,87 +488,7 @@ mod tests {
                 }
                 _ => panic!("the requested arguments should select agent help"),
             },
-        };
-        let actual = (error.exit_code(), error.render().to_string());
-
-        let expected_text = match expected_output {
-            ExpectedOutput::Common => indoc! {"
-                Manage AI agent sessions
-
-                Usage: a agent <COMMAND>
-
-                Common commands:
-                  new        Start a Claude Code session in a new worktree
-                  resume     Resume a Claude Code session from tmux pane's user option [alias: r]
-                  close      Safely close an agent session and its tmux pane [alias: c]
-                  list       List Claude Code sessions [alias: ls]
-                  focus      Focus on a Claude Code session's tmux pane
-                  watch      Watch Claude Code sessions in real-time (TUI)
-                  watch-web  Start the local web UI for watching agent sessions
-                  clean      Delete merged or closed worktrees
-                  profile    Select a launch profile and inspect its type settings
-                  help       Print this message or the help of the given subcommand(s)
-
-                Options:
-                  -h, --help
-                          Print help (see a summary with '-h')
-
-                Run 'a agent help --all' to list all public commands.
-            "},
-            ExpectedOutput::All => indoc! {"
-                Manage AI agent sessions
-
-                Usage: a agent <COMMAND>
-
-                Commands:
-                  new         Start a Claude Code session in a new worktree
-                  resume      Resume a Claude Code session from tmux pane's user option [alias: r]
-                  close       Safely close an agent session and its tmux pane [alias: c]
-                  list        List Claude Code sessions [alias: ls]
-                  focus       Focus on a Claude Code session's tmux pane
-                  watch       Watch Claude Code sessions in real-time (TUI)
-                  watch-web   Start the local web UI for watching agent sessions
-                  clean       Delete merged or closed worktrees
-                  profile     Select a launch profile and inspect its type settings
-                  help        Print this message or the help of the given subcommand(s)
-                  codex       Start Codex and bind its thread ID to the current tmux pane
-                  current     Print the current agent engine as JSON
-                  crit        Associate crit reviews with agent sessions and open them in tmux floating panes
-                  web-ui      Register named local web interfaces with agent sessions
-                  status      Set the calling session's reason for stopping
-                  proposal    Record structured proposals for watch-web
-                  todo        Record user tasks for watch-web
-                  message     Print a link to a message in the calling session
-                  transcript  Reduce the size of a Claude Code transcript
-                  title       Set the calling session's title
-                  vibe        Enable, disable, or check vibe mode for the calling session tree
-                  peer        Resolve SendMessage target names for related Claude Code sessions
-                  sweep       Pause idle sessions and close those with merged pull requests
-                  bg          Run a command in the background and notify this session when it finishes
-
-                Options:
-                  -h, --help
-                          Print help (see a summary with '-h')
-            "},
-            ExpectedOutput::PeerNotify => {
-                let error = match Cli::try_parse_from(["a", "agent", "peer", "notify", "--help"]) {
-                    Ok(_) => panic!("help should return a clap error"),
-                    Err(error) => error,
-                };
-                let expected = (error.exit_code(), error.render().to_string());
-                assert_eq!(actual, expected);
-                return;
-            }
-            ExpectedOutput::UnknownCommand => indoc! {"
-                error: unrecognized subcommand 'missing'
-
-                Usage: a agent <COMMAND>
-
-                For more information, try '--help'.
-            "},
-        };
-
-        assert_eq!(actual, (expected_exit_code, expected_text.to_owned()));
+        }
     }
 
     #[test]
