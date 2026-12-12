@@ -356,7 +356,27 @@ mod tests {
     }
 
     #[rstest]
-    #[case::archive_detached(&["a", "agent", "internal", "archive-detached", "--session-id", "sample-session"], &["a", "agent", "archive-detached", "--session-id", "sample-session"])]
+    #[case::archive_detached(
+        &[
+            "a",
+            "agent",
+            "internal",
+            "archive-detached",
+            "--thread-id",
+            "sample-thread",
+            "--parent-pid",
+            "42",
+        ],
+        &[
+            "a",
+            "agent",
+            "archive-detached",
+            "--thread-id",
+            "sample-thread",
+            "--parent-pid",
+            "42",
+        ]
+    )]
     fn legacy_and_namespaced_internal_commands_share_the_same_args(
         #[case] current_argv: &[&str],
         #[case] legacy_argv: &[&str],
