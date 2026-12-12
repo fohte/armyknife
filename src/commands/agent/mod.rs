@@ -18,6 +18,7 @@ mod codex;
 pub(crate) mod codex_steer;
 mod codex_subagent_stop;
 mod compact_transcript_slim;
+mod compat;
 mod crit;
 mod current;
 mod delegated_request_notification;
@@ -34,6 +35,7 @@ mod hook;
 mod list;
 mod mark_read;
 mod message_link;
+mod namespaces;
 pub(crate) mod new;
 pub(crate) mod pane;
 mod pane_options;
@@ -93,6 +95,7 @@ pub(crate) use close::close_worktree_path;
 pub(crate) use close::{SessionLifecyclePersistenceError, close_from_watch_web};
 pub use codex::CodexArgs;
 pub use codex_subagent_stop::{CodexSubagentStopArgs, CodexSubagentStopWorkerArgs};
+pub use compat::CompatCommands;
 pub use crit::CritCommands;
 pub use focus::FocusArgs;
 pub use generate_title_detached::GenerateTitleDetachedArgs;
@@ -101,6 +104,7 @@ pub use hook::permission_notification::DelayedPermissionNotificationArgs;
 pub use list::ListArgs;
 pub use mark_read::MarkReadArgs;
 pub use message_link::{MessageCommands, MessageLinkArgs};
+pub use namespaces::{HookCommands, HookNamespaceArgs, InternalCommands, TmuxCommands};
 pub use new::NewArgs;
 pub use pane::status::HasPausedArgs;
 pub use parent_notification::ParentNotificationArgs;
@@ -133,20 +137,8 @@ pub enum AgentCommands {
     /// Print the current agent engine as JSON
     Current(current::CurrentArgs),
 
-    /// Wake an idle Codex parent after a subagent turn completes
-    #[command(name = "codex-subagent-stop")]
-    CodexSubagentStop(CodexSubagentStopArgs),
-
-    /// Internal: wait for a Codex subagent turn and queue a wake for its idle parent.
-    #[command(name = "codex-subagent-stop-worker", hide = true)]
-    CodexSubagentStopWorker(CodexSubagentStopWorkerArgs),
-
     /// Delete merged or closed worktrees
     Clean(CleanArgs),
-
-    /// Archive sessions with missing tmux panes or working directories and withdraw unanswered to-dos and proposals
-    #[command(name = "cleanup-stale-sessions")]
-    CleanupStaleSessions,
 
     /// Safely close an agent session and its tmux pane
     #[command(visible_alias = "c")]
@@ -160,17 +152,9 @@ pub enum AgentCommands {
     #[command(name = "web-ui", subcommand)]
     WebUi(WebUiCommands),
 
-    /// Record Claude Code session events (called from hooks)
-    Hook(HookArgs),
-
-    /// Attribute AI-created Git commits when explicitly wired into provider and Git hooks
-    #[command(subcommand)]
-    Attribution(AttributionCommands),
-
-    /// Internal: send a delayed permission notification after the
-    /// request remains unresolved through the grace period.
-    #[command(name = "permission-notification", hide = true)]
-    PermissionNotification(DelayedPermissionNotificationArgs),
+    /// Provider hook commands and hook event handling
+    #[command(hide = true)]
+    Hook(HookNamespaceArgs),
 
     /// List Claude Code sessions
     #[command(visible_alias = "ls")]
@@ -185,10 +169,6 @@ pub enum AgentCommands {
 
     /// Focus on a Claude Code session's tmux pane
     Focus(FocusArgs),
-
-    /// Mark the pane's Claude Code session as read (wire from tmux pane-focus-in)
-    #[command(name = "mark-read")]
-    MarkRead(MarkReadArgs),
 
     /// Set the calling session's reason for stopping
     #[command(subcommand)]
@@ -210,10 +190,6 @@ pub enum AgentCommands {
     #[command(subcommand)]
     Transcript(TranscriptCommands),
 
-    /// Record Claude Code status-line usage for watch-web
-    #[command(subcommand)]
-    Usage(usage::UsageCommands),
-
     /// Set the calling session's title
     #[command(subcommand)]
     Title(TitleCommands),
@@ -229,10 +205,6 @@ pub enum AgentCommands {
     #[command(visible_alias = "r")]
     Resume(ResumeArgs),
 
-    /// Save/restore session IDs for tmux-resurrect integration
-    #[command(subcommand)]
-    Resurrect(ResurrectCommands),
-
     /// Resolve SendMessage target names for related Claude Code sessions
     #[command(subcommand)]
     Peer(PeerCommands),
@@ -244,44 +216,16 @@ pub enum AgentCommands {
     #[command(subcommand)]
     Bg(BgCommands),
 
-    /// Schedule a `/compact` for an idle session while the prompt cache is warm.
-    #[command(name = "auto-compact")]
-    AutoCompact(AutoCompactArgs),
+    /// Tmux integration commands
+    #[command(hide = true, subcommand)]
+    Tmux(TmuxCommands),
 
-    /// Print status symbols for the Claude Code sessions in a tmux window
-    #[command(name = "window-status")]
-    WindowStatus(WindowStatusArgs),
+    /// Internal commands used by armyknife and provider integrations
+    #[command(hide = true, subcommand)]
+    Internal(InternalCommands),
 
-    /// Print `1` when the tmux pane carries a Paused Claude Code session,
-    /// the empty string otherwise.
-    #[command(name = "pane-has-paused")]
-    PaneHasPaused(HasPausedArgs),
-
-    /// Internal: non-interactive batch worktree cleanup for `agent watch`.
-    #[command(name = "clean-detached", hide = true)]
-    CleanDetached(CleanDetachedArgs),
-
-    /// Internal: non-interactive title generation for `agent watch`'s Ctrl+g.
-    #[command(name = "generate-title-detached", hide = true)]
-    GenerateTitleDetached(GenerateTitleDetachedArgs),
-
-    /// Internal: archive a Codex thread after worktree cleanup exits.
-    #[command(name = "archive-detached", hide = true)]
-    ArchiveDetached(ArchiveDetachedArgs),
-
-    /// Internal: best-effort tq session archiving, spawned detached when a
-    /// session is confirmed Ended so a slow/unreachable tq never blocks an
-    /// agent process exit.
-    #[command(name = "archive-tq-session-detached", hide = true)]
-    ArchiveTqSessionDetached(ArchiveTqSessionDetachedArgs),
-
-    /// Internal: send a rendered notification to a delegate's parent.
-    #[command(
-        name = "parent-notification",
-        alias = "unreported-stop-notification",
-        hide = true
-    )]
-    ParentNotification(ParentNotificationArgs),
+    #[command(flatten)]
+    Compatibility(CompatCommands),
 }
 
 impl AgentCommands {
@@ -296,21 +240,15 @@ impl AgentCommands {
                 }
                 return Ok(Some(output.exit_code));
             }
-            Self::CodexSubagentStop(args) => codex_subagent_stop::run(args)?,
-            Self::CodexSubagentStopWorker(args) => codex_subagent_stop::run_worker(args)?,
             Self::Clean(args) => clean::run(args).await?,
-            Self::CleanupStaleSessions => cleanup_stale_sessions::run()?,
             Self::Close(args) => close::run(args).await?,
             Self::Crit(command) => crit::run(command)?,
             Self::WebUi(command) => web_ui::run(command)?,
-            Self::Hook(args) => hook::run(args)?,
-            Self::Attribution(command) => attribution::run(command)?,
-            Self::PermissionNotification(args) => hook::permission_notification::run(args)?,
+            Self::Hook(args) => namespaces::run_hook(args)?,
             Self::List(args) => list::run(args)?,
             Self::Watch(args) => watch::run(args)?,
             Self::WatchWeb(args) => watch_web::run(args).await?,
             Self::Focus(args) => focus::run(args)?,
-            Self::MarkRead(args) => mark_read::run(args)?,
             Self::Status(command) => status::run(command)?,
             Self::Proposal(command) => {
                 let stdout = std::io::stdout();
@@ -319,23 +257,16 @@ impl AgentCommands {
             Self::Todo(command) => todo::run(command)?,
             Self::Message(command) => message_link::run(command)?,
             Self::Transcript(command) => transcript::run(command)?,
-            Self::Usage(command) => usage::run(command)?,
             Self::Title(command) => title::run(command)?,
             Self::Profile(command) => profile::run(command)?,
             Self::Vibe(command) => vibe::run(command)?,
             Self::Resume(args) => resume::run(args)?,
-            Self::Resurrect(cmd) => resurrect::run(cmd)?,
             Self::Peer(cmd) => peer::run(cmd)?,
             Self::Sweep(args) => sweep::run(args).await?,
             Self::Bg(cmd) => return bg::run(cmd),
-            Self::AutoCompact(args) => auto_compact::run(args).await?,
-            Self::WindowStatus(args) => window_status::run(args)?,
-            Self::PaneHasPaused(args) => pane::status::run(args)?,
-            Self::CleanDetached(args) => clean_detached::run(args).await?,
-            Self::GenerateTitleDetached(args) => generate_title_detached::run(args)?,
-            Self::ArchiveDetached(args) => archive_detached::run(args)?,
-            Self::ArchiveTqSessionDetached(args) => archive_tq_session_detached::run(args)?,
-            Self::ParentNotification(args) => parent_notification::run(args)?,
+            Self::Tmux(command) => namespaces::run_tmux(command)?,
+            Self::Internal(command) => namespaces::run_internal(command).await?,
+            Self::Compatibility(command) => command.run().await?,
         }
         Ok(None)
     }

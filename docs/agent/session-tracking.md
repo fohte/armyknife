@@ -8,6 +8,8 @@
 
 Register provider hooks once. Keep existing entries in each file and add these commands under its top-level `hooks` object.
 
+Existing hook registrations using `a agent hook <event> [--engine <engine>]` remain accepted during migration.
+
 ### Claude Code
 
 Add the following entries to `~/.claude/settings.json`:
@@ -18,66 +20,86 @@ Add the following entries to `~/.claude/settings.json`:
     "SessionStart": [
       {
         "hooks": [
-          { "type": "command", "command": "a agent hook session-start" }
+          { "type": "command", "command": "a agent hook event session-start" }
         ]
       }
     ],
     "PostModelSwitch": [
       {
         "hooks": [
-          { "type": "command", "command": "a agent hook post-model-switch" }
+          {
+            "type": "command",
+            "command": "a agent hook event post-model-switch"
+          }
         ]
       }
     ],
     "UserPromptSubmit": [
       {
         "hooks": [
-          { "type": "command", "command": "a agent hook user-prompt-submit" }
+          {
+            "type": "command",
+            "command": "a agent hook event user-prompt-submit"
+          }
         ]
       }
     ],
     "PreToolUse": [
       {
-        "hooks": [{ "type": "command", "command": "a agent hook pre-tool-use" }]
+        "hooks": [
+          { "type": "command", "command": "a agent hook event pre-tool-use" }
+        ]
       }
     ],
     "PostToolUse": [
       {
         "hooks": [
-          { "type": "command", "command": "a agent hook post-tool-use" }
+          { "type": "command", "command": "a agent hook event post-tool-use" }
         ]
       }
     ],
     "Notification": [
       {
-        "hooks": [{ "type": "command", "command": "a agent hook notification" }]
+        "hooks": [
+          { "type": "command", "command": "a agent hook event notification" }
+        ]
       }
     ],
     "PermissionRequest": [
       {
         "hooks": [
-          { "type": "command", "command": "a agent hook permission-request" }
+          {
+            "type": "command",
+            "command": "a agent hook event permission-request"
+          }
         ]
       }
     ],
     "PermissionDenied": [
       {
         "hooks": [
-          { "type": "command", "command": "a agent hook permission-denied" }
+          {
+            "type": "command",
+            "command": "a agent hook event permission-denied"
+          }
         ]
       }
     ],
     "Stop": [
-      { "hooks": [{ "type": "command", "command": "a agent hook stop" }] }
+      { "hooks": [{ "type": "command", "command": "a agent hook event stop" }] }
     ],
     "StopFailure": [
       {
-        "hooks": [{ "type": "command", "command": "a agent hook stop-failure" }]
+        "hooks": [
+          { "type": "command", "command": "a agent hook event stop-failure" }
+        ]
       }
     ],
     "SessionEnd": [
       {
-        "hooks": [{ "type": "command", "command": "a agent hook session-end" }]
+        "hooks": [
+          { "type": "command", "command": "a agent hook event session-end" }
+        ]
       }
     ]
   }
@@ -90,15 +112,15 @@ Claude Code provides `CLAUDE_ENV_FILE` only during `SessionStart`. The `SessionS
 
 Add the supported events to Codex's `hooks.json`. Pass `--engine codex` to every command so armyknife does not interpret the event as a Claude Code hook.
 
-| Codex event         | Command                                          |
-| ------------------- | ------------------------------------------------ |
-| `SessionStart`      | `a agent hook session-start --engine codex`      |
-| `UserPromptSubmit`  | `a agent hook user-prompt-submit --engine codex` |
-| `PreToolUse`        | `a agent hook pre-tool-use --engine codex`       |
-| `PostToolUse`       | `a agent hook post-tool-use --engine codex`      |
-| `PermissionRequest` | `a agent hook permission-request --engine codex` |
-| `Stop`              | `a agent hook stop --engine codex`               |
-| `SessionEnd`        | `a agent hook session-end --engine codex`        |
+| Codex event         | Command                                                |
+| ------------------- | ------------------------------------------------------ |
+| `SessionStart`      | `a agent hook event session-start --engine codex`      |
+| `UserPromptSubmit`  | `a agent hook event user-prompt-submit --engine codex` |
+| `PreToolUse`        | `a agent hook event pre-tool-use --engine codex`       |
+| `PostToolUse`       | `a agent hook event post-tool-use --engine codex`      |
+| `PermissionRequest` | `a agent hook event permission-request --engine codex` |
+| `Stop`              | `a agent hook event stop --engine codex`               |
+| `SessionEnd`        | `a agent hook event session-end --engine codex`        |
 
 For example, a Codex `Stop` entry has this shape:
 
@@ -109,7 +131,10 @@ For example, a Codex `Stop` entry has this shape:
       {
         "matcher": ".*",
         "hooks": [
-          { "type": "command", "command": "a agent hook stop --engine codex" }
+          {
+            "type": "command",
+            "command": "a agent hook event stop --engine codex"
+          }
         ]
       }
     ]

@@ -3,7 +3,7 @@
 //!
 //! Generation itself never runs inside `agent watch`: pressing Ctrl+g builds
 //! the prompt and returns to `AppMode::Normal` immediately, and the actual
-//! LLM call happens in a fully detached `a agent generate-title-detached`
+//! LLM call happens in a fully detached `a agent internal generate-title-detached`
 //! process (see `spawn_detached_title_generation`) that keeps running even
 //! if the whole TUI is closed. There is deliberately no in-process
 //! progress tracking or result channel -- the detached process applies the

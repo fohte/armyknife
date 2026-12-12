@@ -29,7 +29,7 @@ pub struct WindowStatusArgs {
 /// panes of the given tmux window. The event-driven path writes the same
 /// string to the window's `@armyknife-cc-window-status` option (see
 /// `sync_window_option`); this command exists for manual inspection and for
-/// a polling-based `window-status-format` that calls `#(a agent window-status)`.
+/// a polling-based `window-status-format` that calls `#(a agent tmux window-status)`.
 pub fn run(args: &WindowStatusArgs) -> Result<()> {
     let sessions = load_window_sessions(&args.window_id, &store::sessions_dir()?)?;
 
@@ -47,8 +47,8 @@ pub fn run(args: &WindowStatusArgs) -> Result<()> {
 /// matches what tmux already holds, so an event that only changes one of the
 /// two (e.g. a status transition with no rename) costs a single option write.
 /// The status-bar refresh still runs at most once, if either option changed.
-/// This is what turns the per-redraw polling of `#(a agent window-status)` into
-/// an event-driven update fired only by `a agent hook`.
+/// This is what turns the per-redraw polling of `#(a agent tmux window-status)` into
+/// an event-driven update fired only by `a agent hook event`.
 /// Best-effort push of the tmux window title option after `session`'s
 /// `label` changed. Silently does nothing without a live tmux pane for
 /// `session`, an unresolvable window, or an unavailable sessions

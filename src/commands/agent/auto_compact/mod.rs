@@ -1,4 +1,4 @@
-//! `a agent auto-compact` subcommand.
+//! `a agent internal auto-compact` command namespace.
 //!
 //! Stop hook spawns one detached `schedule` process per Stop event. Each
 //! waits `idle_timeout` (anchored on the Stop time, set slightly below the

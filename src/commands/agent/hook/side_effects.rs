@@ -65,7 +65,7 @@ pub(super) struct SideEffects {
     pub(super) tmux: bool,
     /// Send/remove notifications via hammerspoon
     pub(super) notifications: bool,
-    /// Spawn the detached `a agent auto-compact schedule` worker on Stop events.
+    /// Spawn the detached `a agent internal auto-compact schedule` worker on Stop events.
     /// Off in tests (would fork a real process and survive past the test).
     pub(super) auto_compact: bool,
     /// Spawn the detached transcript slimmer after a large Claude compact.
@@ -74,7 +74,7 @@ pub(super) struct SideEffects {
     /// Spawn one detached session-title generation after an eligible Stop.
     pub(super) title_generation: bool,
     pub(super) capture_pr_context: Option<PrContextCapture>,
-    /// Spawn the detached `a agent archive-tq-session-detached` worker on a
+    /// Spawn the detached `a agent internal archive-tq-session-detached` worker on a
     /// genuine Ended transition. Off in tests (would fork a real process).
     pub(super) tq_archive: bool,
     /// Include `a agent bg run` state in Stop processing.
