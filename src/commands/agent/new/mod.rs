@@ -3,7 +3,7 @@ use clap::Args;
 use std::path::{Path, PathBuf};
 
 use crate::commands::agent::types::{ChildLaunchPermission, Engine, ReasoningEffort};
-use crate::commands::agent::{ensure_repo_vibe_access, is_vibe_enabled, work_types};
+use crate::commands::agent::{ensure_repo_vibe_access, is_vibe_enabled};
 use crate::infra::git::{GitRepo, get_repo_root, github_owner_and_repo, open_repo, open_repo_at};
 use crate::shared::config::{Config, LayoutNode, PaneConfig, load_config};
 use crate::shared::env_var::EnvVars;
@@ -210,21 +210,7 @@ fn run_inner(args: &NewArgs) -> Result<()> {
     let config = load_config()?;
 
     validate_type_selection(&args.common, &config)?;
-    if args.common.kind.is_some()
-        && config
-            .repos
-            .values()
-            .any(|repo| !repo.agent.work_types.is_empty())
-    {
-        let target_cwd = args
-            .common
-            .repo
-            .as_deref()
-            .or(args.common.watch_web_directory.as_deref())
-            .unwrap_or_else(|| Path::new("."));
-        let work_types = work_types::resolve_for_session(&config, target_cwd);
-        validate_kind_selection(&args.common, &work_types)?;
-    }
+    validate_kind_selection(&args.common, &config)?;
 
     let repo = match &args.common.repo {
         Some(path) => Some(open_repo_at(path)?),

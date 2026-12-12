@@ -30,6 +30,7 @@ use crate::commands::agent::types::{
 };
 use crate::commands::agent::user_turn::{UserTurnKind, user_turns};
 use crate::commands::agent::vibe::VibeState;
+use crate::commands::agent::work_types::SessionWorkType;
 use crate::infra::github::{PrCiState, PrState};
 use crate::infra::tq::{TqClient, TqTaskDetails, TqTaskSearchResult, TqTaskSummary};
 use crate::shared::config::Config;
@@ -816,16 +817,7 @@ async fn list_sessions<S: SessionSource>(
                 .work_type_nav_labels_by_id
                 .get(&session.session_id)
                 .cloned()
-                .unwrap_or_else(|| {
-                    session.work_type.as_deref().and_then(|work_type| {
-                        crate::commands::agent::work_types::resolve_for_session(
-                            &snapshot.vibe_config,
-                            &session.cwd,
-                        )
-                        .get(work_type)
-                        .and_then(|config| config.nav_label.clone())
-                    })
-                });
+                .flatten();
             SessionView {
                 row: SessionRowView::new(
                     session,
@@ -998,35 +990,15 @@ fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<Sessio
     let closed_session_ids = read_store.closed_session_ids()?;
 
     let mut config = config::load_config_or_default();
-    let mut effective_work_types_by_repo = HashMap::new();
-    let work_type_nav_labels_by_id = sessions
-        .iter()
-        .filter_map(|session| {
-            let work_type = session.work_type.as_deref()?;
-            let repo_id = repo_by_id.get(&session.session_id).map(String::as_str);
-            let cache_key = repo_id
-                .map(str::to_owned)
-                .unwrap_or_else(|| session.cwd.display().to_string());
-            let effective_work_types = effective_work_types_by_repo
-                .entry(cache_key)
-                .or_insert_with(|| {
-                    if repo_id.is_some() {
-                        crate::commands::agent::work_types::resolve_for_repo(&config, repo_id)
-                    } else {
-                        crate::commands::agent::work_types::resolve_for_session(
-                            &config,
-                            &session.cwd,
-                        )
-                    }
-                });
-            Some((
-                session.session_id.clone(),
-                effective_work_types
-                    .get(work_type)
-                    .and_then(|config| config.nav_label.clone()),
-            ))
-        })
-        .collect();
+    let work_type_nav_labels_by_id = crate::commands::agent::work_types::nav_labels_by_session_id(
+        &config,
+        sessions.iter().map(|session| SessionWorkType {
+            session_id: &session.session_id,
+            cwd: &session.cwd,
+            work_type: session.work_type.as_deref(),
+        }),
+        &repo_by_id,
+    );
     let agent_config = std::mem::take(&mut config.agent);
 
     Ok(SessionSnapshot {

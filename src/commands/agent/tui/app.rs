@@ -3,7 +3,7 @@ use crate::commands::agent::store;
 use crate::commands::agent::types::Engine;
 use crate::commands::agent::types::{Session, SessionStatus};
 use crate::commands::agent::user_turn::next_user_turn;
-use crate::commands::agent::work_types::{self, WorkTypes};
+use crate::commands::agent::work_types::{WorkTypeResolver, WorkTypes};
 use crate::shared::config::AgentConfig;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -106,6 +106,8 @@ pub struct App {
     session_store_revision: i64,
     /// Makes work type display settings available without reloading config during rendering.
     pub(super) agent_config: AgentConfig,
+    pub(super) work_type_resolver: WorkTypeResolver,
+    pub(super) work_types_by_cwd: HashMap<PathBuf, WorkTypes>,
     pub(super) work_types_by_session_id: HashMap<String, WorkTypes>,
     pub(super) max_work_type_icon_width: usize,
     /// Session IDs whose stored records explicitly enabled vibe mode.
@@ -218,14 +220,15 @@ impl App {
         let sessions = load_sessions()?;
         let vibe_enabled_session_ids = load_vibe_enabled_session_ids()?;
         let mut config = crate::shared::config::load_config_or_default();
-        let max_work_type_icon_width = work_types::max_icon_width(&config);
+        let work_type_resolver = WorkTypeResolver::from_config(&config);
+        let max_work_type_icon_width = work_type_resolver.max_icon_width();
         let mut work_types_by_cwd = HashMap::<PathBuf, WorkTypes>::new();
         let work_types_by_session_id = sessions
             .iter()
             .map(|session| {
                 let work_types = work_types_by_cwd
                     .entry(session.cwd.clone())
-                    .or_insert_with(|| work_types::resolve_for_session(&config, &session.cwd));
+                    .or_insert_with(|| work_type_resolver.resolve_for_session(&session.cwd));
                 (session.session_id.clone(), work_types.clone())
             })
             .collect();
@@ -243,6 +246,8 @@ impl App {
             focus_session_id.as_deref(),
             last_selected_session_id.as_deref(),
         );
+        app.work_type_resolver = work_type_resolver;
+        app.work_types_by_cwd = work_types_by_cwd;
         app.max_work_type_icon_width = max_work_type_icon_width;
         app.work_types_by_session_id = work_types_by_session_id;
         app.vibe_enabled_session_ids = vibe_enabled_session_ids;
@@ -275,15 +280,15 @@ impl App {
             .map(|session| session.session_id.clone())
             .collect();
 
+        let work_type_resolver =
+            WorkTypeResolver::from_global_work_types(agent_config.work_types.clone());
+        let max_work_type_icon_width = work_type_resolver.max_icon_width();
         let mut app = Self {
             sessions,
             session_store_revision: 0,
-            max_work_type_icon_width: agent_config
-                .work_types
-                .values()
-                .map(|work_type| unicode_width::UnicodeWidthStr::width(work_type.icon.as_str()))
-                .max()
-                .unwrap_or(1),
+            max_work_type_icon_width,
+            work_type_resolver,
+            work_types_by_cwd: HashMap::new(),
             work_types_by_session_id: HashMap::new(),
             agent_config,
             vibe_enabled_session_ids,

@@ -1,7 +1,9 @@
+use std::path::Path;
+
 use anyhow::{Context, Result, bail};
 
 use crate::commands::agent::types::{Engine, ReasoningEffort};
-use crate::commands::agent::work_types::WorkTypes;
+use crate::commands::agent::work_types::{WorkTypeResolver, WorkTypes};
 use crate::shared::config::{
     AgentProfileTypeEngine, Config, ResolvedAgentProfileType, ResolvedLaunchOptions,
 };
@@ -107,14 +109,32 @@ pub(super) fn validate_type_selection(common: &CommonNewArgs, config: &Config) -
     Ok(())
 }
 
-pub(super) fn validate_kind_selection(
+pub(super) fn validate_kind_selection(common: &CommonNewArgs, config: &Config) -> Result<()> {
+    let Some(kind) = common.kind.as_deref() else {
+        return Ok(());
+    };
+    let resolver = WorkTypeResolver::from_config(config);
+    if !resolver.has_repository_work_types() {
+        return Ok(());
+    }
+    let target_cwd = common
+        .watch_web_directory
+        .as_deref()
+        .or(common.repo.as_deref())
+        .unwrap_or_else(|| Path::new("."));
+    let work_types = resolver.resolve_for_session(target_cwd);
+    validate_kind_against_effective_work_types(common, &work_types, config)
+}
+
+fn validate_kind_against_effective_work_types(
     common: &CommonNewArgs,
     work_types: &WorkTypes,
+    config: &Config,
 ) -> Result<()> {
     let Some(kind) = common.kind.as_deref() else {
         return Ok(());
     };
-    if !work_types.contains_key(kind) {
+    if !work_types.contains_key(kind) && !config.agent.launch_profiles.contains_key(kind) {
         bail!(
             "unknown work type `{kind}`; configured work types: {}",
             crate::shared::config::format_sorted_names(work_types.keys())
@@ -166,6 +186,7 @@ mod tests {
 
     #[rstest]
     #[case::configured_kind("sample-role", true, Ok(()))]
+    #[case::launch_profile_only_kind("review", false, Ok(()))]
     #[case::unknown_kind(
         "missing-role",
         true,
@@ -180,6 +201,7 @@ mod tests {
         #[case] kind: &str,
         #[case] work_types_configured: bool,
         #[case] expected: Result<(), &str>,
+        config: Config,
     ) {
         let cli = TestCli::try_parse_from(["a", "--kind", kind]).unwrap();
         let work_types = if work_types_configured {
@@ -198,8 +220,30 @@ mod tests {
         };
 
         assert_eq!(
-            validate_kind_selection(&cli.common, &work_types).map_err(|error| error.to_string()),
+            validate_kind_against_effective_work_types(&cli.common, &work_types, &config)
+                .map_err(|error| error.to_string()),
             expected.map_err(str::to_owned),
+        );
+    }
+
+    #[test]
+    fn kind_validation_is_skipped_without_repository_work_types() {
+        let cli = TestCli::try_parse_from(["a", "--kind", "legacy-kind"]).unwrap();
+        let mut config = Config::default();
+        config.agent.work_types.insert(
+            "sample-role".to_owned(),
+            crate::shared::config::AgentWorkTypeConfig {
+                icon: "R".to_owned(),
+                color: crate::shared::config::AgentWorkTypeColor::Named(
+                    crate::shared::config::AgentWorkTypeNamedColor::Cyan,
+                ),
+                nav_label: None,
+            },
+        );
+
+        assert_eq!(
+            validate_kind_selection(&cli.common, &config).map_err(|error| error.to_string()),
+            Ok(()),
         );
     }
 
