@@ -14,7 +14,7 @@ Use `a gh pr-review check <pr-number>` for a concise summary of a PR's review co
 
 ## Draft and post replies
 
-Pull the PR's review threads to a local Markdown file before editing:
+Pull the PR's review threads to a local Markdown file before editing; `reply review` requires this pulled data for the same PR:
 
 ```sh
 a gh pr-review reply pull 42 -R example-org/example-repo
@@ -31,7 +31,7 @@ a gh pr-review reply review 42 -R example-org/example-repo
 a gh pr-review reply push 42 -R example-org/example-repo
 ```
 
-The `--no-review` option for `a gh pr-review reply push` skips editor approval only when vibe mode is enabled and the target repository is allowed; see [vibe mode](../agent/vibe-mode.md) for the requirements on no-review operations. Push checks for conflicting remote changes on threads with a draft reply or resolution action. A successful push also asks an open review session for that file to finish. Dry runs and pushes with no changes do not need editor approval.
+The `--no-review` option for `a gh pr-review reply push` skips editor approval only when vibe mode is enabled and the target repository is allowed; see [vibe mode](../agent/vibe-mode.md) for the requirements on no-review operations. Push checks for conflicting remote changes on threads with a draft reply or resolution action. A successful push also asks an open review session for that file to finish. A successful watch-web `Post replies` action also ends the reply review. Dry runs and pushes with no changes do not need editor approval.
 
 While a reply review is open, it also finishes when the PR is merged or closed, or when every thread with a local reply draft is resolved. These automatic completions are reported separately from an explicit approval.
 
