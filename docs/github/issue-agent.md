@@ -10,7 +10,7 @@ Use `view` for a read-only view of an Issue and its comments. Use `pull` to save
 a gh issue-agent pull 42 -R example-org/example-repo
 ```
 
-A pulled directory contains `issue.md` for editable issue fields and body, `comments/` for existing comment files and new `new_*.md` comment drafts, and two managed snapshots. `.issue.base.md` records the Issue fields and body from the last pull; `.comments.base.json` records comment IDs and bodies for comparison. Edit `issue.md` and files under `comments/`. Do not edit the snapshot files; pull and push manage them.
+A pulled directory contains `issue.md` for editable issue fields and body, `comments/` for your own existing comment files and new `new_*.md` comment drafts, and two managed snapshots. `.issue.base.md` records the Issue fields and body from the last pull; `.comments.base.json` records comment IDs and bodies for comparison. Edit `issue.md` and your own existing comment files under `comments/`, or add a `new_*.md` file for a new comment. Editing another user's existing comment requires `--edit-others` when pushing. Do not edit the snapshot files; pull and push manage them.
 
 Use `diff` to compare local changes with GitHub. A normal pull protects local edits: if refreshing would overwrite changed Issue fields or comments, it stops. `pull --force` replaces local edits with remote values. New `new_*.md` comment files are kept during a pull.
 

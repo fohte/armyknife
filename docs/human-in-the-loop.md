@@ -30,7 +30,7 @@ In an agent tmux pane, open a Crit URL with `a agent crit add <url>`; the URL mu
 
 Use `a agent crit open` to reopen the last displayed review or cycle to the next one. Use `a agent crit close` to hide the displayed review while it continues running. Crit panes require tmux 3.7 or later, `shpool`, and `terminal-browser` on `PATH`. Outside an agent pane, editor reviews are not queued and cannot be reopened with these commands.
 
-The `@armyknife-review-queue` pane option contains the queue text with the displayed review in brackets. The `@armyknife-review-count` option contains the number of waiting reviews on the agent pane when none is displayed. Add them to `pane-border-format` to show the queue in pane borders:
+The `@armyknife-review-queue` pane option is set on the displayed floating review pane and contains the queue text with the displayed review in brackets. The `@armyknife-review-count` option is set on the agent pane when no review is displayed and contains the number of waiting reviews. Add them to `pane-border-format` to show the queue in pane borders:
 
 ```tmux
 set -g pane-border-format '#{?#{@armyknife-review-queue},#{@armyknife-review-queue},#{?#{@armyknife-review-count},review #{@armyknife-review-count},#{pane_index}}}'
