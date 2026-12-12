@@ -57,7 +57,7 @@ Use `a agent vibe grant <session-id>` to grant inheritance to an existing descen
 These operations require both an enabled session marker and repository permission:
 
 - `a ai pr-draft submit --no-review` skips draft approval checks.
-- `a agent new --vibe` is a gate, not a switch that turns vibe on: it requires effective vibe in the caller and permission for the target repository, or the launch fails. A successful launch marks the child as eligible to inherit vibe while an ancestor remains enabled.
+- `a agent new --vibe` is a gate, not a switch that turns vibe on: it requires the caller's effective vibe and permission for the target repository, or the launch fails. The caller's effective vibe marks a child launched by `a agent new` as eligible to inherit vibe, even when `--vibe` is omitted; inheritance remains active only while an ancestor is enabled.
 - `a gh pr-review reply push <pr-number> --no-review` skips editor approval for review replies.
 - `a gh pr-merge` allows a merge from inside an agent session.
 
