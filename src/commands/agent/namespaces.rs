@@ -229,6 +229,7 @@ mod tests {
         assert_eq!(hook_input_outcome(argv), expected);
     }
 
+    #[test]
     fn hook_event_names_do_not_conflict_with_namespace_commands() {
         let command = Cli::command();
         let hook_command = command
