@@ -150,6 +150,7 @@ mod tests {
             icon: icon.to_owned(),
             color: AgentWorkTypeColor::Named(color),
             nav_label: None,
+            persistent: false,
         }
     }
 
@@ -219,6 +220,7 @@ mod tests {
                 icon: expected_shared_icon.to_owned(),
                 color: AgentWorkTypeColor::Named(expected_shared_color),
                 nav_label: expected_nav_label.map(str::to_owned),
+                persistent: false,
             },
         )]);
         if includes_repo_role {

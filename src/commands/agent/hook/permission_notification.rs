@@ -6,11 +6,12 @@ use std::time::Duration;
 use anyhow::Result;
 use clap::Args;
 
-use super::{build_notification_with_message, config, is_notification_enabled, store};
+use super::{build_notification_with_message, is_notification_enabled, store};
 use crate::commands::agent::types::{Engine, Session, SessionStatus};
 use crate::infra::notification;
 #[cfg(not(test))]
 use crate::infra::process;
+use crate::shared::config;
 use crate::shared::dirs;
 
 #[cfg(test)]
@@ -274,6 +275,7 @@ mod tests {
             engine: Engine::Codex,
             model: None,
             effort: None,
+            persistent_skill: None,
         }
     }
 

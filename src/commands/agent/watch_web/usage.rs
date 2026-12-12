@@ -721,6 +721,7 @@ mod tests {
             engine: Engine::Codex,
             model: None,
             effort: None,
+            persistent_skill: None,
         }
     }
 

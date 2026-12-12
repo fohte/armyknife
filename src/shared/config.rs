@@ -1254,6 +1254,7 @@ mod tests {
                             icon: "◇".to_string(),
                             color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Cyan),
                             nav_label: None,
+                            persistent: false,
                         },
                     ),
                     (
@@ -1262,6 +1263,7 @@ mod tests {
                             icon: "◆".to_string(),
                             color: AgentWorkTypeColor::Rgb([12, 34, 56]),
                             nav_label: None,
+                            persistent: false,
                         },
                     ),
                     (
@@ -1270,6 +1272,7 @@ mod tests {
                             icon: "○".to_string(),
                             color: AgentWorkTypeColor::Indexed(123),
                             nav_label: None,
+                            persistent: false,
                         },
                     ),
                 ])
@@ -1302,6 +1305,7 @@ mod tests {
                         icon: "◇".to_string(),
                         color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Cyan),
                         nav_label: None,
+                        persistent: false,
                     },
                 ),
                 (
@@ -1310,6 +1314,7 @@ mod tests {
                         icon: "∅".to_string(),
                         color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Yellow),
                         nav_label: None,
+                        persistent: false,
                     },
                 ),
             ]),
@@ -2224,6 +2229,7 @@ mod tests {
                                 icon: "S".to_string(),
                                 color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Cyan),
                                 nav_label: None,
+                                persistent: false,
                             },
                         )]),
                         worktree: WorktreeConfig {
@@ -2266,6 +2272,7 @@ mod tests {
                                             AgentWorkTypeNamedColor::Red,
                                         ),
                                         nav_label: None,
+                                        persistent: false,
                                     },
                                 )]),
                             },

@@ -51,6 +51,7 @@ pub(in crate::commands::agent::tui) fn create_test_session(id: &str) -> Session 
         engine: Engine::Claude,
         model: None,
         effort: None,
+        persistent_skill: None,
     }
 }
 
