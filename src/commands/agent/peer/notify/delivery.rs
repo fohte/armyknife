@@ -153,4 +153,27 @@ mod tests {
             })],
         );
     }
+
+    #[test]
+    fn notify_with_receiver_pid_logs_self_notification_failure() {
+        let (result, events) = capture_json_events(tracing::Level::WARN, || {
+            notify_with_receiver_pid("fixture-session", "hello", Some("fixture-session"), None)
+        });
+
+        assert_eq!(
+            (
+                result.map(|_| "ok").map_err(|error| error.to_string()),
+                events,
+            ),
+            (
+                Err("Cannot notify your own session 'fixture-session'".to_string()),
+                vec![serde_json::json!({
+                    "event": "agent.peer.notify.failed",
+                    "to_session": "fixture-session",
+                    "from_session": "fixture-session",
+                    "error": "Cannot notify your own session 'fixture-session'",
+                })],
+            ),
+        );
+    }
 }
