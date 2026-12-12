@@ -349,7 +349,7 @@ fn agent_help_command(all: bool) -> ClapCommand {
             }
             agent
                 .subcommand_help_heading("Commands")
-                .after_help(None::<clap::builder::StyledStr>)
+                .after_help(None::<&'static str>)
         });
     }
     command
