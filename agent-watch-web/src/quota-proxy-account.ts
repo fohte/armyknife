@@ -57,6 +57,12 @@ export function accountIssue(
       QUOTA_COOLDOWN_REASONS.includes(String(cooldown['reason'])),
     )
   ) {
+    if (
+      account.quota.fiveHour.usedPercentage === null &&
+      account.quota.sevenDay.usedPercentage === null
+    ) {
+      return { kind: 'empty', note: 'no data yet' }
+    }
     return null
   }
   const retrySeconds = failing ? nextRetrySeconds(account, nowSeconds) : null

@@ -104,6 +104,16 @@ describe('accountIssue', () => {
       expected: null,
     },
     {
+      name: 'a quota cooldown with no recorded windows remains no data yet',
+      target: account({
+        status: 'error',
+        unavailable: true,
+        cooldowns: [{ reason: 'quota', retry_at: retryIn(30 * 60) }],
+        quota: { observedAt: null, fiveHour: noWindow, sevenDay: noWindow },
+      }),
+      expected: { kind: 'empty', note: 'no data yet' },
+    },
+    {
       name: 'an auth cooldown remains an issue when a quota cooldown is also present',
       target: account({
         status: 'error',
