@@ -73,13 +73,15 @@ pub(super) fn process_hook_event_impl_with_env_and_config_cache(
     let session_id = input.session_id.clone();
 
     super::process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
-        event,
-        input,
-        sessions_dir,
-        side_effects,
-        stop_hook_instruction,
-        env,
-        config_cache.clone(),
+        super::HookEventProcessingContext {
+            event,
+            input,
+            sessions_dir,
+            side_effects,
+            stop_hook_instruction,
+            env,
+            config_cache: config_cache.clone(),
+        },
         move |event, session, input, sessions_dir| {
             #[cfg(test)]
             let agent_config = crate::shared::config::AgentConfig::default();

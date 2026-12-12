@@ -66,11 +66,13 @@ use self::config_cache::{
     HookConfigCache, PersistentSkillSessionHint, cached_hook_config, new_hook_config_cache,
     persistent_skill_session, remember_persistent_skill_session,
 };
-use self::process::process_hook_event_with_config_cache;
 #[cfg(test)]
 use self::process::{
-    process_hook_event_impl_with_config_cache, process_hook_event_impl_with_env_and_config_cache,
+    process_hook_event_impl_with_config_cache,
     process_hook_event_impl_with_instruction_and_config_cache,
+};
+use self::process::{
+    process_hook_event_impl_with_env_and_config_cache, process_hook_event_with_config_cache,
 };
 
 /// Delay between retries when waiting for transcript to be updated.
@@ -240,9 +242,11 @@ pub fn run(args: &HookArgs) -> Result<()> {
     } else {
         None
     };
-    let base_context = (event == HookEvent::SessionStart)
-        .then(|| session_start::session_start_context(marker.as_deref()))
-        .unwrap_or_default();
+    let base_context = if event == HookEvent::SessionStart {
+        session_start::session_start_context(marker.as_deref())
+    } else {
+        String::new()
+    };
     let persistent_context = match persistent_skill_session(&config_cache) {
         Some(session_hint)
             if should_prepare_persistent_skill_context(
@@ -631,27 +635,42 @@ fn process_hook_event_impl_with_env_and_parent_notification(
     notify_parent: impl FnMut(HookEvent, &Session, &HookInput, &Path) -> Result<()>,
 ) -> Result<ProcessResult> {
     process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
+        HookEventProcessingContext {
+            event,
+            input,
+            sessions_dir,
+            side_effects,
+            stop_hook_instruction,
+            env,
+            config_cache: new_hook_config_cache(),
+        },
+        notify_parent,
+    )
+}
+
+struct HookEventProcessingContext<'a> {
+    event: HookEvent,
+    input: HookInput,
+    sessions_dir: &'a Path,
+    side_effects: &'a SideEffects,
+    stop_hook_instruction: Option<&'a str>,
+    env: EnvVars,
+    config_cache: HookConfigCache,
+}
+
+fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
+    context: HookEventProcessingContext<'_>,
+    mut notify_parent: impl FnMut(HookEvent, &Session, &HookInput, &Path) -> Result<()>,
+) -> Result<ProcessResult> {
+    let HookEventProcessingContext {
         event,
         input,
         sessions_dir,
         side_effects,
         stop_hook_instruction,
         env,
-        new_hook_config_cache(),
-        notify_parent,
-    )
-}
-
-fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
-    event: HookEvent,
-    input: HookInput,
-    sessions_dir: &Path,
-    side_effects: &SideEffects,
-    stop_hook_instruction: Option<&str>,
-    env: EnvVars,
-    config_cache: HookConfigCache,
-    mut notify_parent: impl FnMut(HookEvent, &Session, &HookInput, &Path) -> Result<()>,
-) -> Result<ProcessResult> {
+        config_cache,
+    } = context;
     session_env::refresh(input.engine, &input.session_id);
 
     // Claude's SessionEnd confirms termination; Codex's hook does not because
@@ -1416,7 +1435,7 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
     // Send notification if applicable (errors are logged but don't fail the hook).
     if stop_block_reason.is_none() && side_effects.notifications {
         let config = cached_hook_config(&config_cache);
-        if should_notify(event, session.has_pending_bg_tasks(), &config) {
+        if should_notify(event, session.has_pending_bg_tasks(), config) {
             #[cfg(test)]
             side_effects.send_notification(event);
             #[cfg(not(test))]
@@ -2019,78 +2038,93 @@ mod tests {
         );
     }
 
+    struct PersistentSkillContextGateCase {
+        event: HookEvent,
+        engine: Engine,
+        agent_id: Option<&'static str>,
+        work_type: Option<&'static str>,
+        has_persistent_skill_state: bool,
+        resolver_result: bool,
+        expected_should_prepare: bool,
+        expected_resolver_calls: usize,
+    }
+
     #[rstest]
-    #[case::unconfigured_session(
-        HookEvent::UserPromptSubmit,
-        Engine::Claude,
-        None,
-        None,
-        false,
-        false,
-        false,
-        0
-    )]
-    #[case::non_persistent_work_type(
-        HookEvent::UserPromptSubmit,
-        Engine::Claude,
-        None,
-        Some("fixture-skill"),
-        false,
-        false,
-        false,
-        1
-    )]
-    #[case::persistent_work_type(
-        HookEvent::UserPromptSubmit,
-        Engine::Claude,
-        None,
-        Some("fixture-skill"),
-        false,
-        true,
-        true,
-        1
-    )]
-    #[case::existing_state_needs_cleanup(
-        HookEvent::UserPromptSubmit,
-        Engine::Claude,
-        None,
-        None,
-        true,
-        false,
-        true,
-        0
-    )]
-    #[case::codex_session(
-        HookEvent::UserPromptSubmit,
-        Engine::Codex,
-        None,
-        Some("fixture-skill"),
-        false,
-        false,
-        false,
-        0
-    )]
-    #[case::subagent_event(
-        HookEvent::PostToolUse,
-        Engine::Claude,
-        Some("fixture-agent"),
-        Some("fixture-skill"),
-        false,
-        false,
-        false,
-        0
-    )]
+    #[case::unconfigured_session(PersistentSkillContextGateCase {
+        event: HookEvent::UserPromptSubmit,
+        engine: Engine::Claude,
+        agent_id: None,
+        work_type: None,
+        has_persistent_skill_state: false,
+        resolver_result: false,
+        expected_should_prepare: false,
+        expected_resolver_calls: 0,
+    })]
+    #[case::non_persistent_work_type(PersistentSkillContextGateCase {
+        event: HookEvent::UserPromptSubmit,
+        engine: Engine::Claude,
+        agent_id: None,
+        work_type: Some("fixture-skill"),
+        has_persistent_skill_state: false,
+        resolver_result: false,
+        expected_should_prepare: false,
+        expected_resolver_calls: 1,
+    })]
+    #[case::persistent_work_type(PersistentSkillContextGateCase {
+        event: HookEvent::UserPromptSubmit,
+        engine: Engine::Claude,
+        agent_id: None,
+        work_type: Some("fixture-skill"),
+        has_persistent_skill_state: false,
+        resolver_result: true,
+        expected_should_prepare: true,
+        expected_resolver_calls: 1,
+    })]
+    #[case::existing_state_needs_cleanup(PersistentSkillContextGateCase {
+        event: HookEvent::UserPromptSubmit,
+        engine: Engine::Claude,
+        agent_id: None,
+        work_type: None,
+        has_persistent_skill_state: true,
+        resolver_result: false,
+        expected_should_prepare: true,
+        expected_resolver_calls: 0,
+    })]
+    #[case::codex_session(PersistentSkillContextGateCase {
+        event: HookEvent::UserPromptSubmit,
+        engine: Engine::Codex,
+        agent_id: None,
+        work_type: Some("fixture-skill"),
+        has_persistent_skill_state: false,
+        resolver_result: false,
+        expected_should_prepare: false,
+        expected_resolver_calls: 0,
+    })]
+    #[case::subagent_event(PersistentSkillContextGateCase {
+        event: HookEvent::PostToolUse,
+        engine: Engine::Claude,
+        agent_id: Some("fixture-agent"),
+        work_type: Some("fixture-skill"),
+        has_persistent_skill_state: false,
+        resolver_result: false,
+        expected_should_prepare: false,
+        expected_resolver_calls: 0,
+    })]
     fn persistent_skill_context_gate_avoids_unneeded_resolution(
-        #[case] event: HookEvent,
-        #[case] engine: Engine,
-        #[case] agent_id: Option<&str>,
-        #[case] work_type: Option<&str>,
-        #[case] has_persistent_skill_state: bool,
-        #[case] resolver_result: bool,
-        #[case] expected_should_prepare: bool,
-        #[case] expected_resolver_calls: usize,
+        #[case] case: PersistentSkillContextGateCase,
     ) {
         use std::cell::Cell;
+
+        let PersistentSkillContextGateCase {
+            event,
+            engine,
+            agent_id,
+            work_type,
+            has_persistent_skill_state,
+            resolver_result,
+            expected_should_prepare,
+            expected_resolver_calls,
+        } = case;
 
         let mut input = create_test_input(None);
         input.engine = engine;
