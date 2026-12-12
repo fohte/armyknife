@@ -10,7 +10,7 @@ Use `view` for a read-only view of an Issue and its comments. Use `pull` to save
 a gh issue-agent pull 42 -R example-org/example-repo
 ```
 
-A pulled directory contains `issue.md` for editable issue fields and body, `comments/` for your own existing comment files and new `new_*.md` comment drafts, and two managed snapshots. `.issue.base.md` records the Issue fields and body from the last pull; `.comments.base.json` records comment IDs and bodies for comparison. Edit `issue.md` and your own existing comment files under `comments/`, or add a `new_*.md` file for a new comment. Editing another user's existing comment requires `--edit-others` when pushing. Do not edit the snapshot files; pull and push manage them.
+A pulled directory contains `issue.md` for editable Issue fields and body, `comments/` for existing comments from all authors and new `new_*.md` comment drafts, and two managed snapshots. `.issue.base.md` records the Issue fields and body from the last pull; `.comments.base.json` records comment IDs and bodies for comparison. Edit `issue.md` and your own existing comment files under `comments/`, or add a `new_*.md` file for a new comment. Pushing changes to another author's existing comment requires `--edit-others`. Do not edit the snapshot files; pull and push manage them.
 
 Use `diff` to compare local changes with GitHub. A normal pull protects local edits: if refreshing would overwrite changed Issue fields or comments, it stops. `pull --force` replaces local edits with remote values. New `new_*.md` comment files are kept during a pull.
 
@@ -24,7 +24,7 @@ Push changes to an existing Issue by its number:
 a gh issue-agent push 42 -R example-org/example-repo
 ```
 
-When a saved snapshot exists, push preserves remote-only field changes and stops if the same field changed locally and remotely to different values. Use `--force` only when local values should overwrite those remote changes. Editing another person's comment and deleting a comment require explicit `--edit-others` and `--allow-delete` options; check `a gh issue-agent push --help` before using them. A dry run previews changes without applying them or requiring approval.
+When a saved snapshot exists, push preserves remote-only field changes and stops if the same field changed locally and remotely to different values. Use `--force` only when local values should overwrite those remote changes. Deleting a comment requires the explicit `--allow-delete` option; check `a gh issue-agent push --help` before using it. A dry run previews changes without applying them or requiring approval.
 
 ## Create an Issue or comment
 
