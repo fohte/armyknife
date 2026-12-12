@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1157](https://github.com/fohte/armyknife/compare/v0.1.1156...v0.1.1157) (2026-12-12)
+
+
+### Features
+
+* **agent:** allow live session work type changes ([#2830](https://github.com/fohte/armyknife/issues/2830)) ([ccf4174](https://github.com/fohte/armyknife/commit/ccf41748119db005ef1d337279621cee66f4cf5f))
+
 ## [0.1.1156](https://github.com/fohte/armyknife/compare/v0.1.1155...v0.1.1156) (2026-12-12)
 
 
