@@ -40,7 +40,7 @@
     "@fontsource-variable/noto-sans-jp": "5.3.1",
     "@lezer/highlight": "1.2.5",
     "clsx": "2.1.1",
-    "lucide-react": "1.83.0",
+    "lucide-react": "1.88.0",
     "neverthrow": "8.2.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
