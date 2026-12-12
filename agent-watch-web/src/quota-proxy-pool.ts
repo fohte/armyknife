@@ -14,7 +14,7 @@ export type PoolSegment = {
   opacity: number
 }
 
-export type PoolRow = {
+type PoolRow = {
   window: RateLimitWindow | null
   segments: PoolSegment[]
 }
@@ -26,7 +26,7 @@ export function accountOpacity(index: number) {
 
 // A snapshot cannot tell how much was used after its reset, so an expired
 // window counts as unknown.
-export function currentWindow(
+function currentWindow(
   window: CliproxyApiQuotaWindow,
   windowSeconds: number,
   nowSeconds: number,

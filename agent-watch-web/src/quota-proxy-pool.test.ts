@@ -5,7 +5,7 @@ import {
   type CliproxyApiQuotaWindow,
   getExpectedUsagePercentage,
 } from '#agent-usage'
-import { accountFlag, buildProxyPool, type PoolRow } from '#quota-proxy-pool'
+import { accountFlag, buildProxyPool } from '#quota-proxy-pool'
 
 const nowSeconds = 1_800_000_000
 
@@ -47,7 +47,7 @@ function account(
 
 // The elapsed share is rounded so the assertion does not depend on the
 // floating-point window length that stands in for the pool.
-function summarize(row: PoolRow) {
+function summarize(row: ReturnType<typeof buildProxyPool>['fiveHour']) {
   return {
     used: row.window?.usedPercentage ?? null,
     resetsAt: row.window?.resetsAt ?? null,
@@ -122,6 +122,27 @@ describe('buildProxyPool', () => {
         ],
       },
     })
+  })
+
+  it('follows the 7d windows in the 5h row when no account has a 5h value', () => {
+    const pool = buildProxyPool(
+      [
+        account('a@example.com', noWindow, window(60, 262_800)),
+        account('b@example.com', noWindow, window(20, 439_200)),
+      ],
+      nowSeconds,
+    )
+    const weekly = {
+      used: 40,
+      resetsAt: nowSeconds + 262_800,
+      elapsedPercentage: 42,
+      segments: [
+        ['a@example.com', 30, 1],
+        ['b@example.com', 10, 0.5],
+      ],
+    }
+
+    expect(summarizePool(pool)).toEqual({ fiveHour: weekly, sevenDay: weekly })
   })
 
   it('has no pool window when no account has a value', () => {
