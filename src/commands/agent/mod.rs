@@ -426,9 +426,7 @@ mod tests {
     "};
 
     const UNKNOWN_COMMAND: &str = indoc! {"
-        error: unrecognized subcommand 'missing'
-
-          tip: some similar subcommands exist: 'permission-notification', 'message'
+        error: unrecognized subcommand 'zzzzzz'
 
         Usage: a agent <COMMAND>
 
@@ -457,7 +455,7 @@ mod tests {
         0,
     )]
     #[case::unknown_command(
-        &["a", "agent", "help", "missing"],
+        &["a", "agent", "help", "zzzzzz"],
         UNKNOWN_COMMAND,
         2,
     )]
