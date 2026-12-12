@@ -241,7 +241,10 @@ pub(crate) fn build_status(
         Some(Ok((path, version))) => (Some(path.to_string_lossy().into_owned()), Some(version)),
         _ => (None, None),
     };
-    let error = resolve_error.or_else(|| state.and_then(|state| state.last_error.clone()));
+    let recorded_error = state
+        .filter(|state| Some(state.skill_name.as_str()) == session.work_type.as_deref())
+        .and_then(|state| state.last_error.clone());
+    let error = resolve_error.or(recorded_error);
     let delivery = state.and_then(|state| state.delivery.as_ref());
     let status = derive_status(
         session.work_type.as_deref(),
@@ -809,6 +812,15 @@ mod tests {
         has_error: false,
         expected: WorkTypeDeliveryStatus::Pending,
     })]
+    #[case::pending_role_switch_with_previous_error(DerivedStatusCase {
+        work_type: Some("sample-role"),
+        persistent: true,
+        engine: Engine::Claude,
+        state: Some(status_state("previous-role", Some("previous-role"), Some("old-version"), None, Some("previous role error"))),
+        current_version: Some("current-version"),
+        has_error: false,
+        expected: WorkTypeDeliveryStatus::Pending,
+    })]
     #[case::pending_role_switch_with_old_delivery(DerivedStatusCase {
         work_type: Some("sample-role"),
         persistent: true,
@@ -871,6 +883,58 @@ mod tests {
                     skill_path.display()
                 )),
                 status: WorkTypeDeliveryStatus::Error,
+            },
+        );
+    }
+
+    #[rstest]
+    #[case::current_role("sample-role", Some("saved role error"), WorkTypeDeliveryStatus::Error)]
+    #[case::previous_role("previous-role", None, WorkTypeDeliveryStatus::Pending)]
+    fn uses_only_errors_recorded_for_the_current_role(
+        #[case] saved_skill_name: &str,
+        #[case] expected_error: Option<&str>,
+        #[case] expected_status: WorkTypeDeliveryStatus,
+        role_skill_dir: TempDir,
+    ) {
+        let mut target = session("sample-session");
+        target.work_type = Some("sample-role".to_owned());
+        target.work_type_pinned = true;
+        target.persistent_skill = Some(PersistentSkillState {
+            skill_name: saved_skill_name.to_owned(),
+            skill_path: Some(PathBuf::from("/fixture/saved-role/SKILL.md")),
+            version_in_context: Some("old-version".to_owned()),
+            context_skill_name: Some(saved_skill_name.to_owned()),
+            injected_at: None,
+            delivery: None,
+            last_error: Some("saved role error".to_owned()),
+        });
+        let work_types = HashMap::from([("sample-role".to_owned(), work_type(true))]);
+        let (skill_path, skill_version) = hook::resolve_skill_for_status(
+            &target.cwd,
+            "sample-role",
+            Some(role_skill_dir.path()),
+            None,
+        )
+        .expect("new role skill should resolve");
+        let status = build_status(&target, &work_types, Some(role_skill_dir.path()), None);
+
+        assert_eq!(
+            status,
+            WorkTypeStatus {
+                session_id: "sample-session".to_owned(),
+                engine: Engine::Claude,
+                work_type: Some("sample-role".to_owned()),
+                pinned: true,
+                persistent: Some(true),
+                current_skill_path: Some(skill_path.to_string_lossy().into_owned()),
+                current_skill_version: Some(skill_version),
+                version_in_context: Some("old-version".to_owned()),
+                context_skill_name: Some(saved_skill_name.to_owned()),
+                injected_at: None,
+                delivery_next_part: None,
+                delivery_parts: None,
+                error: expected_error.map(str::to_owned),
+                status: expected_status,
             },
         );
     }
