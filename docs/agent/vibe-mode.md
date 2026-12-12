@@ -28,6 +28,16 @@ a agent vibe status
 
 `a agent vibe status` succeeds when this session has its own marker or valid inheritance from an enabled ancestor. It reports session state only; it does not check whether the current repository allows vibe mode. A gated operation checks both the session marker and the target repository's permission.
 
+Hooks and skills can branch on the command's exit status:
+
+```sh
+if a agent vibe status >/dev/null 2>&1; then
+  echo "Vibe mode is enabled for this session."
+else
+  echo "Vibe mode is not enabled for this session."
+fi
+```
+
 Use `a config get repo.vibe` to inspect the effective permission for the current repository. The optional `agent.vibe_marker` setting controls how vibe-enabled and inherited sessions appear in the `a agent watch` TASKS tree; see the [configuration schema](../config-schema.json).
 
 The session can also enable its marker when its main-thread prompt starts with `/enable-vibe-coding` in Claude Code or `$enable-vibe-coding` in Codex. This does not bypass repository permission checks.
@@ -40,12 +50,15 @@ Use `a agent vibe grant <session-id>` to grant inheritance to an existing descen
 
 `a agent vibe off` clears only the calling session's explicit marker. If an enabled ancestor still grants inheritance, vibe mode remains effective for that session.
 
+`a agent peer detach` also clears the child's `launched_with_vibe` marker along with its recorded ancestor chain, ending inherited vibe from the former parent. See [delegation.md](delegation.md) for peer operations.
+
 ## Vibe-gated operations
 
 These operations require both an enabled session marker and repository permission:
 
 - `a ai pr-draft submit --no-review` skips draft approval checks.
-- `a agent new --vibe` launches a child with vibe inheritance eligibility.
+- `a agent new --vibe` is a gate, not a switch that turns vibe on: it requires effective vibe in the caller and permission for the target repository, or the launch fails. A successful launch marks the child as eligible to inherit vibe while an ancestor remains enabled.
+- `a gh pr-review reply push <pr-number> --no-review` skips editor approval for review replies.
 - `a gh pr-merge` allows a merge from inside an agent session.
 
 Use each command's `--help` output for its full command behavior and options. Watch-web also allows the user to toggle a session marker; turning it on requires an identifiable repository that allows vibe mode and queues a notice to the session. See [the session status and requests guide](status-and-requests.md) for other watch-web requests.

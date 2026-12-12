@@ -11,15 +11,15 @@ parent_id=$(a agent peer me | jq -r '.[0].session_id')
 a agent new --parent-session-id "$parent_id" --child-launch deny --prompt "Summarize the example report"
 ```
 
-`--child-launch deny` is also required for delegated request forwarding described below. Run `a agent new --help` for all launch options.
+`--child-launch` defaults to `allow`. A tracked session launched with `--child-launch deny` cannot run `a agent new`; the guard does not apply to callers without a tracked session ID, such as a normal shell. This restriction is also required for request forwarding described below. Run `a agent new --help` for all launch options.
 
 Use `a agent peer parent` to find the direct parent and `a agent peer children` to find direct children. The parent lookup includes an archived parent until it has ended. `a agent peer list` lists tracked sessions, including sessions that are not related to the caller. Use `a agent peer me` from a session’s tmux pane when a command needs to identify the session running in that pane; it resolves from tmux pane metadata rather than the shell’s environment.
 
-The output includes a Claude Code peer name when one is available. That name is assigned by Claude Code and can change after a session resumes. Use the recorded `session_id` to address a session with armyknife commands; use the current peer name when calling Claude Code’s `SendMessage` tool. Codex sessions do not have a Claude Code peer name.
+For a tracked Claude Code session, `name: null` means Claude Code has no matching registry entry, which can happen after `a agent sweep` pauses the session; an empty `peer list` result means the query found no tracked peer. Use `session_id` with armyknife commands and a current peer name with Claude Code’s `SendMessage` tool. A resumed Claude Code session gets a new peer name. Codex sessions do not have a Claude Code peer name.
 
 Use `a agent peer adopt <session_id>` to attach an existing tracked session as a direct child. Adoption is refused for an ended target, if it would create a cycle, or if the target already has a living parent; pass `--force` only when intentionally replacing that relationship. Use `a agent peer detach <session_id>` to remove a direct child’s parent link. Detaching removes its entire recorded ancestor chain, so it no longer reports to the former parent. Descendant sessions keep their own recorded chains.
 
-Use `a agent peer wake <session_id>` to resume a paused or archived, non-ended peer. A resumed Claude Code session gets a new peer name, so resolve the name again before using `SendMessage`. A Codex session has no peer name to return. For the exact flags and current command syntax, run `a agent peer --help` and the relevant subcommand’s `--help`.
+Use `a agent peer wake <session_id>` for a paused or archived Claude Code peer whose name is `null`. It resumes the peer and returns its newly registered name. Unlike `a agent resume`, it does not replace the caller’s process; `a agent resume` runs in the target pane and replaces that pane’s process. If the recorded pane is gone or no longer belongs to the peer, `peer wake` opens a new window using the configured resume layout. A Codex session has no peer name to return. For the exact flags and current command syntax, run `a agent peer --help` and the relevant subcommand’s `--help`.
 
 Session close behavior, including how child sessions are handled, is documented in [sessions.md](sessions.md).
 
@@ -34,11 +34,11 @@ a agent peer notify sample-session --message "Please review the generated report
 
 Claude Code messages go through its peer messaging socket. Codex messages are delivered through its persistent app-server, which steers an active turn or starts a new turn when the thread is idle. armyknife resumes a paused peer before delivery and refuses to message an ended session.
 
-When the sender can be identified, the message is wrapped in a `<peer-message>` envelope naming that sender so the recipient can distinguish messages from multiple peers. Delivery failures that may be temporary are saved for retry by `a agent sweep` or a later session resume; the recipient may see a message twice if delivery was uncertain. A permanent error, such as a missing session or unavailable Claude Code messaging socket, is reported to the caller. Inspect the command output before assuming a saved message was delivered.
+When the sender can be identified, the message is wrapped in a `<peer-message>` envelope naming that sender so the recipient can distinguish messages from multiple peers. A temporary delivery failure is saved for retry. `a agent sweep` retries messages saved during the previous 24 hours; older messages are retried only when their session next resumes. If delivery was uncertain, the recipient may see a message twice. A permanent error, such as a missing session or unavailable Claude Code messaging socket, is reported to the caller. Inspect the command output before assuming a saved message was delivered.
 
 ## Forward requests to the parent
 
-Set `agent.delegated_request_notification` to forward requests from a delegated child to its direct parent. It applies when the child was launched with child launches denied and a non-ended parent is available. The template receives `{session_id}` and `{request}`; the latter contains the request type and the original request data.
+Here, a `delegated session` means a tracked child launched with `--child-launch deny` and a recorded direct parent. Set `agent.delegated_request_notification` to forward requests from a delegated session to its parent when that parent is available and has not ended. The template receives `{session_id}` and `{request}`; the latter contains the request type and the original request data.
 
 The setting forwards todos and proposals instead of recording them in the child session. For questions, the Claude Code `AskUserQuestion` tool and Codex `request_user_input_async` call are intercepted before execution. After a successful forward, the child is told to wait for the parent’s response and end its turn. If forwarding is unavailable because the setting is omitted, the parent is unavailable, or delivery fails, todo and proposal requests are recorded for the user in the child session and question tools proceed normally.
 
@@ -46,13 +46,11 @@ Use [status-and-requests.md](status-and-requests.md) for creating and resolving 
 
 ## Notify the parent about session events
 
-The following optional `agent` templates send messages to a delegate’s direct parent. If a template is omitted, its notification is disabled. Templates are sent through the peer notification path, so a parent that is paused may be resumed. Notification delivery is best effort where noted below.
-
-The unreported-stop and failed-stop templates apply to delegated sessions with child launches denied and a recorded parent.
+The unreported-stop and failed-stop templates apply to delegated sessions as defined above. The merge template follows a separate worktree-cleanup condition. Each template is optional; an omitted template disables its notification. Notifications use the peer delivery path, so a paused recipient may be resumed.
 
 | Setting                        | When it is sent                                                                                                                                                                                                                                                     | Template values                  |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
-| `merge_notification`           | After a successfully removed worktree is confirmed to have a merged PR and a delegated session was tracked in that worktree. The PR URL must still be resolvable. Delivery failures do not prevent worktree removal.                                                | `{branch}`, `{pr_url}`           |
+| `merge_notification`           | After a successfully removed worktree is confirmed to have a merged PR and a child session was tracked in that worktree. The PR URL must still be resolvable. Delivery failures do not prevent worktree removal.                                                    | `{branch}`, `{pr_url}`           |
 | `unreported_stop_notification` | When a delegated child stops without having sent its parent a peer message newer than both its previous completed Stop check and the latest delivered message from its direct parent. If the Stop hook blocks or background work is pending, the check is deferred. | `{session_id}`, `{last_message}` |
 | `failed_stop_notification`     | When a delegated turn fails: Claude Code’s `StopFailure` event or a failed Codex turn detected by sweep.                                                                                                                                                            | `{session_id}`, `{error}`        |
 
@@ -80,7 +78,7 @@ agent:
 
 The merge notification is triggered by the worktree cleanup paths after they confirm the branch PR is merged. The unreported-stop check avoids repeating a report when the child has already sent a newer peer message. When a failure notification is sent, armyknife clears any deferred unreported-stop report for that failure to avoid a second notification.
 
-See [background-tasks.md](background-tasks.md) for background task lifecycle and output. Background task details are not repeated here.
+See [background-tasks.md](background-tasks.md) for background task lifecycle and output.
 
 For complete configuration definitions, see [`config-schema.json`](../config-schema.json).
 

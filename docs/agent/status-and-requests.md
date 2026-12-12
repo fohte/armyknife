@@ -20,13 +20,15 @@ a agent status set waiting_for_ci "Waiting for the checks to finish"
 
 The `user` state marks a turn for the user and appears as an action label. Use `waiting` when an external event or another session must finish, and `done` when the work is complete. Status names are configuration-defined; `a agent status set --help` describes the command, and [the configuration schema](../config-schema.json) lists the supported settings.
 
+Status names saved on existing sessions resolve to `user` when they are absent from `agent.statuses`. Include names used by existing session records when updating this configuration so waiting or done statuses do not become user-action statuses.
+
 The note must be one line. A status remains visible through the Stop event and is cleared when the main thread resumes work, normally on the next user prompt. Notifications, subagent activity, and a resume hook do not clear it. A Codex subagent thread shares the root session record, so setting status from that thread succeeds without changing the root session's status.
 
 ### Stop hook instruction
 
 `agent.stop_hook_instruction` can return a reminder when a Stop event has no recognized stop reason and at least one status name is configured. For example, the instruction can ask the agent to summarize its result and set an appropriate status before stopping.
 
-The hook does not block when the session already has a status, pending work or agent requests, a pending permission or user question, or a paused state. When it blocks, the session stays running, and that Stop event does not send Stop-related notifications or schedule auto-compaction. See [the configuration schema](../config-schema.json) for the configuration key definition.
+The hook does not block when the session already has a status, pending work or agent requests, a pending permission or user question, or a paused state. It blocks a Stop event at most once: the follow-up event has `stop_hook_active` set and is not blocked again. When it blocks, the session stays running, and that Stop event does not send Stop-related notifications or schedule auto-compaction. See [the configuration schema](../config-schema.json) for the configuration key definition.
 
 ## Todos
 
