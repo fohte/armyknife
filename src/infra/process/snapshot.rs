@@ -11,7 +11,11 @@ pub(crate) fn current_caller_pane_pid() -> Option<u32> {
 }
 
 mod caller;
+mod codex_exec;
+mod command_line;
 mod worktree;
+
+use command_line::{parse_ps_args_output, resume_process_key};
 
 pub use caller::find_caller_pids_in_path;
 pub use worktree::{ProcessInPath, SHELL_COMMANDS, find_non_shell_processes_in_path};
@@ -41,15 +45,13 @@ impl ProcessSnapshot {
 
     /// Captures process topology and command lines for session-id lookups.
     pub(crate) fn capture_with_command_lines() -> Option<Self> {
-        let processes = capture_process_table()?;
-        let args_output = process_args_command().output().ok()?;
-        if !args_output.status.success() {
+        let output = process_table_with_args_command().output().ok()?;
+        if !output.status.success() {
             return None;
         }
-        let args_text = String::from_utf8_lossy(&args_output.stdout);
-        let mut snapshot = Self::from_ps_output(&processes);
-        snapshot.set_command_lines(&args_text);
-        Some(snapshot)
+        Some(Self::from_ps_args_output(&String::from_utf8_lossy(
+            &output.stdout,
+        )))
     }
 
     /// Captures command arguments for checks that distinguish subcommands sharing one executable.
@@ -177,24 +179,6 @@ impl ProcessSnapshot {
             }
         }
         None
-    }
-
-    /// Returns whether the nearest `codex` ancestor is running its exec command.
-    pub(crate) fn has_codex_exec_ancestor(&self, pid: u32) -> bool {
-        let mut current = pid;
-        let mut visited = HashSet::from([pid]);
-        while let Some(&parent) = self.parents.get(&current) {
-            if !visited.insert(parent) {
-                break;
-            }
-            if self.comm_basename(parent) == Some("codex") {
-                return self
-                    .command_line(parent)
-                    .is_some_and(is_codex_exec_command_line);
-            }
-            current = parent;
-        }
-        false
     }
 
     /// Returns caller-pane descendants that should not block worktree removal.
@@ -428,6 +412,12 @@ fn process_args_command() -> Command {
     command
 }
 
+fn process_table_with_args_command() -> Command {
+    let mut command = command::new("ps");
+    command.args(["-A", "-ww", "-o", "pid=,ppid=,args="]);
+    command
+}
+
 fn capture_process_table() -> Option<String> {
     let output = command::new("ps")
         .args(["-A", "-o", "pid=,ppid=,comm="])
@@ -448,91 +438,6 @@ fn capture_process_groups_table() -> Option<String> {
         .status
         .success()
         .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-fn parse_ps_args_output(text: &str) -> HashMap<u32, String> {
-    text.lines()
-        .filter_map(|line| {
-            let mut columns = line.split_whitespace();
-            let pid = columns.next()?.parse::<u32>().ok()?;
-            let args = columns.collect::<Vec<_>>().join(" ");
-            (!args.is_empty()).then_some((pid, args))
-        })
-        .collect()
-}
-
-fn is_codex_exec_command_line(command_line: &str) -> bool {
-    let mut args = command_line.split_whitespace();
-    let Some(executable) = args.next() else {
-        return false;
-    };
-    if Path::new(executable)
-        .file_name()
-        .and_then(|name| name.to_str())
-        != Some("codex")
-    {
-        return false;
-    }
-
-    while let Some(argument) = args.next() {
-        if argument == "--" {
-            return false;
-        }
-        if !argument.starts_with('-') {
-            return matches!(argument, "exec" | "e");
-        }
-
-        if argument.contains('=') {
-            continue;
-        }
-
-        if matches!(
-            argument,
-            "-c" | "--config"
-                | "--enable"
-                | "--disable"
-                | "--remote"
-                | "--remote-auth-token-env"
-                | "-i"
-                | "--image"
-                | "-m"
-                | "--model"
-                | "--local-provider"
-                | "-p"
-                | "--profile"
-                | "-s"
-                | "--sandbox"
-                | "-C"
-                | "--cd"
-                | "--add-dir"
-                | "-a"
-                | "--ask-for-approval"
-        ) {
-            let _ = args.next();
-            continue;
-        }
-
-        if ["-c", "-i", "-m", "-p", "-s", "-C", "-a"]
-            .iter()
-            .any(|option| argument.starts_with(option) && argument.len() > option.len())
-        {
-            continue;
-        }
-    }
-    false
-}
-
-fn resume_process_key(command_line: &str) -> Option<((String, String), bool)> {
-    let args = command_line.split_whitespace().collect::<Vec<_>>();
-    let executable = *args.first()?;
-    let process_name = Path::new(executable).file_name()?.to_str()?;
-    let (resume_command, session_id, forked) = match process_name {
-        "claude" => ("--resume", *args.get(2)?, args.contains(&"--fork-session")),
-        "codex" => ("resume", *args.get(2)?, false),
-        _ => return None,
-    };
-    (args.get(1).copied() == Some(resume_command))
-        .then(|| ((process_name.to_string(), session_id.to_string()), forked))
 }
 
 /// Captures the current working directory of every process visible to the
@@ -586,6 +491,16 @@ mod tests {
             .collect::<Vec<_>>();
 
         assert_eq!(args, ["-A", "-ww", "-o", "pid=,args="]);
+    }
+
+    #[test]
+    fn process_table_with_args_command_requests_parent_ids_and_unlimited_width() {
+        let args = process_table_with_args_command()
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+
+        assert_eq!(args, ["-A", "-ww", "-o", "pid=,ppid=,args="]);
     }
 
     #[rstest]
@@ -702,23 +617,36 @@ mod tests {
     #[case::exec("codex exec prompt", true)]
     #[case::exec_alias("codex e prompt", true)]
     #[case::config_before_exec("codex -c feature.flag=true exec prompt", true)]
+    #[case::config_value_with_spaces("codex -c feature.flag=true extra exec prompt", true)]
     #[case::config_alias_before_exec("codex --config feature.flag=true e prompt", true)]
     #[case::tui("codex", false)]
     #[case::tui_with_options("codex --model sample-model --no-alt-screen", false)]
+    #[case::tui_prompt_mentions_exec("codex please explain exec", false)]
     #[case::option_value_named_exec("codex --model exec resume session-id", false)]
     #[case::resume("codex resume session-id", false)]
     #[case::app_server("codex app-server", false)]
+    #[case::prompt_after_terminator("codex -- exec prompt", false)]
     fn identifies_codex_exec_ancestor(#[case] command_line: &str, #[case] expected: bool) {
-        let snapshot = ProcessSnapshot::from_ps_outputs_with_groups(
-            indoc! {"
-                10 1 10 init
-                20 10 20 codex
-                30 20 30 armyknife
-            "},
-            &format!("20 {command_line}\n"),
-        );
+        let processes = indoc::formatdoc! {"
+            10 1 init
+            20 10 {command_line}
+            30 20 armyknife
+        "};
+        let snapshot = ProcessSnapshot::from_ps_args_output(&processes);
 
         assert_eq!(snapshot.has_codex_exec_ancestor(30), expected);
+    }
+
+    #[test]
+    fn uses_the_nearest_codex_ancestor() {
+        let snapshot = ProcessSnapshot::from_ps_args_output(indoc! {"
+            10 1 init
+            20 10 codex exec prompt
+            25 20 codex
+            30 25 armyknife
+        "});
+
+        assert_eq!(snapshot.has_codex_exec_ancestor(30), false);
     }
 
     #[rstest]
