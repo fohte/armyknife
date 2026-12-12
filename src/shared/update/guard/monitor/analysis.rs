@@ -79,9 +79,14 @@ pub(super) fn is_short_lived_command(command: &str) -> bool {
             | "agent attribution pre-tool-use"
             | "agent attribution prepare-commit-msg"
             | "agent attribution reference-transaction"
+            | "agent hook attribution commit-msg"
+            | "agent hook attribution pre-tool-use"
+            | "agent hook attribution prepare-commit-msg"
+            | "agent hook attribution reference-transaction"
             | "agent bg reminder-hook"
             | "agent current"
             | "agent hook"
+            | "agent hook event"
             | "completions"
     )
 }
@@ -153,6 +158,17 @@ mod tests {
     #[case::attribution_commit_msg("agent attribution commit-msg", true)]
     #[case::attribution_prepare_commit_msg("agent attribution prepare-commit-msg", true)]
     #[case::attribution_reference_transaction("agent attribution reference-transaction", true)]
+    #[case::namespaced_hook_event("agent hook event", true)]
+    #[case::namespaced_attribution_pre_tool_use("agent hook attribution pre-tool-use", true)]
+    #[case::namespaced_attribution_commit_msg("agent hook attribution commit-msg", true)]
+    #[case::namespaced_attribution_prepare_commit_msg(
+        "agent hook attribution prepare-commit-msg",
+        true
+    )]
+    #[case::namespaced_attribution_reference_transaction(
+        "agent hook attribution reference-transaction",
+        true
+    )]
     #[case::attribution_group("agent attribution", false)]
     #[case::completions("completions", true)]
     #[case::codex_session("agent codex", false)]

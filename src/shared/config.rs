@@ -507,7 +507,7 @@ fn default_auto_pause_timeout() -> String {
 /// Configuration for automatically running `/compact` against sessions that
 /// have been idle for `idle_timeout` while the prompt cache is still warm.
 ///
-/// The Stop hook spawns a detached `a agent auto-compact schedule` process for
+/// The Stop hook spawns a detached `a agent internal auto-compact schedule` process for
 /// each Stop event. After `idle_timeout` of inactivity (anchored on the Stop
 /// hook fire time), it SIGTERMs the live `claude` process and then re-runs
 /// `claude -r <id> -p "/compact"` so that the compaction itself benefits from

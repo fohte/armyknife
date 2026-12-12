@@ -1,4 +1,4 @@
-//! Detached `a agent clean-detached` spawn + tracing-log tailing.
+//! Detached `a agent internal clean-detached` spawn + tracing-log tailing.
 //!
 //! The clean view spawns the cleanup as a fully detached process (its own
 //! session, stdio redirected to `/dev/null`) so that closing `agent watch`

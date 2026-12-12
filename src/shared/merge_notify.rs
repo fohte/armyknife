@@ -3,7 +3,7 @@
 //! continue.
 //!
 //! Shared by all three worktree-cleanup entry points (`agent close`, `agent
-//! clean`, and the TUI clean view's detached `agent clean-detached` child) so
+//! clean`, and the TUI clean view's detached `agent internal clean-detached` child) so
 //! the notification fires identically regardless of which one removes a
 //! merged worktree.
 

@@ -1,9 +1,9 @@
-//! `a agent auto-compact schedule` — the detached worker spawned by the Stop
+//! `a agent internal auto-compact schedule` — the detached worker spawned by the Stop
 //! hook.
 //!
 //! Lifecycle:
 //! 1. Stop hook fires `spawn_in_background(session_id)`, which forks a fresh
-//!    `a agent auto-compact schedule --session <id>` process and returns
+//!    `a agent internal auto-compact schedule --session <id>` process and returns
 //!    immediately so the hook stays well under its budget.
 //! 2. Schedule reads `@armyknife-auto-compact-timer-pid` from the session's
 //!    tmux pane. If a previous schedule worker is still sleeping for this

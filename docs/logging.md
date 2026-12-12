@@ -1,7 +1,7 @@
 # Logging
 
 Structured JSONL logs for debugging armyknife internals — primarily the
-`agent auto-compact` and `agent sweep` workflows that misbehave silently when they
+`agent internal auto-compact` and `agent sweep` workflows that misbehave silently when they
 fail.
 
 ## Where logs go
@@ -84,7 +84,7 @@ tail -F "$LOG" | jq -c .
 
 ## Event reference
 
-### `agent auto-compact`
+### `agent internal auto-compact`
 
 Stop hook (parent process):
 

@@ -232,7 +232,7 @@ If the installed version cannot be identified, the kept binary can still restore
 
 Releases that predate `doctor --self-check` are refused. `--force` is accepted only with an explicit `--to <version>` and skips the self-check entirely, including when the check would fail. A forced switch is not monitored. Use it only when an emergency rollback must proceed despite the check.
 
-Release builds automatically install available updates after the same check succeeds. After an update, the previous kept version starts a detached `a update-guard` process. It runs `doctor --self-check` with the installed binary, then watches command outcomes, abnormal exits, and hangs for up to 24 hours. Only the four nested `agent attribution` hooks, `agent bg reminder-hook`, `agent current`, `agent hook`, and `completions` are checked for hangs; a run of one of these commands that exceeds 30 minutes is considered hung. Three consecutive panics, abnormal exits, or hangs from the same command trigger a rollback; a successful run of that command resets only its own failure streak. Error, usage, exit, and signal results neither count nor reset a streak. Before restoring, the guard attempts to stop hung processes for the triggering command, restores the previous kept version even if stopping fails, and attempts to reject the failed version so automatic updates skip it until a newer release is published. A failed stop is included in the alert and requires manual action. A manual update that changes the installed version makes the guard exit without stopping processes. If another update holds the update lock, the guard does not wait or stop processes; it reports that rollback needs manual attention. If recording the rejection fails, the alert says manual action is required. If the guard exits unexpectedly, the updated binary starts it again on a later command with increasing retry intervals capped at 30 minutes; after five guard failures it creates one alert and stops retrying. A successful self-check is saved and not repeated after a guard restart. The guard stops when the installed version changes, rollback finishes, or the 24-hour window expires. The first update from a release without update-guard support cannot start a guard. A failure before the new process can record its start in the run journal is visible to the guard only when the immediate self-check also fails. If process-exit event waiting is unavailable, the guard warns and continues journal and hang-deadline monitoring, but an abnormal exit may not be detected until a later journal update or the end of the tracking window. When tq is available, armyknife attempts to create a task labeled `alert/armyknife` with the failed version, restored version, and last error. If tq is unavailable or task creation fails, armyknife writes the details to `update-rollback.log` and the application log. This behavior is disabled in non-release builds.
+Release builds automatically install available updates after the same check succeeds. After an update, the previous kept version starts a detached `a update-guard` process. It runs `doctor --self-check` with the installed binary, then watches command outcomes, abnormal exits, and hangs for up to 24 hours. Only `agent hook event`, the four `agent hook attribution` commands, their legacy `agent hook` / `agent attribution` forms, `agent bg reminder-hook`, `agent current`, and `completions` are checked for hangs; a run of one of these commands that exceeds 30 minutes is considered hung. Three consecutive panics, abnormal exits, or hangs from the same command trigger a rollback; a successful run of that command resets only its own failure streak. Error, usage, exit, and signal results neither count nor reset a streak. Before restoring, the guard attempts to stop hung processes for the triggering command, restores the previous kept version even if stopping fails, and attempts to reject the failed version so automatic updates skip it until a newer release is published. A failed stop is included in the alert and requires manual action. A manual update that changes the installed version makes the guard exit without stopping processes. If another update holds the update lock, the guard does not wait or stop processes; it reports that rollback needs manual attention. If recording the rejection fails, the alert says manual action is required. If the guard exits unexpectedly, the updated binary starts it again on a later command with increasing retry intervals capped at 30 minutes; after five guard failures it creates one alert and stops retrying. A successful self-check is saved and not repeated after a guard restart. The guard stops when the installed version changes, rollback finishes, or the 24-hour window expires. The first update from a release without update-guard support cannot start a guard. A failure before the new process can record its start in the run journal is visible to the guard only when the immediate self-check also fails. If process-exit event waiting is unavailable, the guard warns and continues journal and hang-deadline monitoring, but an abnormal exit may not be detected until a later journal update or the end of the tracking window. When tq is available, armyknife attempts to create a task labeled `alert/armyknife` with the failed version, restored version, and last error. If tq is unavailable or task creation fails, armyknife writes the details to `update-rollback.log` and the application log. This behavior is disabled in non-release builds.
 
 When a release asset for a published target is still uploading, `a update` retries every 10 seconds with an authenticated GitHub token or every 60 seconds anonymously, for up to 30 minutes.
 
@@ -586,12 +586,14 @@ Claude Code session monitoring with tmux integration. The canonical command is `
 | `current`                                                                                        |         | Print the current engine as JSON, or exit 1 when no supported agent is detected                           |
 | `close [target] [--child] [--force] [--skip-hooks] [--keep-worktree] [--children <close\|keep>]` | `c`     | List living direct children and choose whether to close them recursively or keep them running             |
 | `clean [--dry-run] [--all] [--force]`                                                            |         | Delete merged or closed worktrees                                                                         |
-| `cleanup-stale-sessions`                                                                         |         | Archive sessions with missing tmux panes or working directories; withdraw unanswered to-dos and proposals |
-| `hook <event>`                                                                                   |         | Record coding agent hook events                                                                           |
-| `attribution pre-tool-use <provider>`                                                            |         | Pass through the existing provider permission proxy result                                                |
+| `tmux cleanup-stale-sessions`                                                                    |         | Archive sessions with missing tmux panes or working directories; withdraw unanswered to-dos and proposals |
+| `hook event <event>`                                                                             |         | Record coding agent hook events                                                                           |
+| `hook attribution pre-tool-use <provider>`                                                       |         | Pass through the existing provider permission proxy result                                                |
+| `hook usage record`                                                                              |         | Record Claude Code status-line usage for watch-web                                                        |
+| `hook codex-subagent-stop`                                                                       |         | Wake an idle Codex parent after a subagent turn completes                                                 |
 | `list`                                                                                           | `ls`    | List all Claude Code sessions with status                                                                 |
 | `focus <session_id> [--review-pane-id <pane_id>]`                                                |         | Focus the review pane when available, then the session's tmux pane                                        |
-| `mark-read [-t <pane_id>]`                                                                       |         | Mark the pane's session as read (wire from tmux `pane-focus-in`)                                          |
+| `tmux mark-read [-t <pane_id>]`                                                                  |         | Mark the pane's session as read (wire from tmux `pane-focus-in`)                                          |
 | `message link [--user-message]`                                                                  |         | Link to the latest assistant message, or the latest user message when requested                           |
 | `status set <kind> <note>`                                                                       |         | Set the calling session's reason for stopping                                                             |
 | `proposal add`                                                                                   |         | Record a structured proposal from JSON read from stdin                                                    |
@@ -610,8 +612,8 @@ Claude Code session monitoring with tmux integration. The canonical command is `
 | `profile override <type> --engine <e> --until <time>`                                            |         | Temporarily replace a type of the selected profile until a deadline; `--clear` removes it                 |
 | `vibe on / off / status / grant <session-id>`                                                    |         | Enable, disable, check, or grant vibe mode to a descendant session                                        |
 | `resume [session_id]`                                                                            | `r`     | Resume the pane's Claude Code session (reads pane option if no argument)                                  |
-| `resurrect save`                                                                                 |         | Save pane session IDs for tmux-resurrect (run from post-save hook)                                        |
-| `resurrect restore`                                                                              |         | Restore pane session IDs and pause inactive sessions (from post-restore)                                  |
+| `tmux resurrect save`                                                                            |         | Save pane session IDs for tmux-resurrect (run from post-save hook)                                        |
+| `tmux resurrect restore`                                                                         |         | Restore pane session IDs and pause inactive sessions (from post-restore)                                  |
 | `peer parent`                                                                                    |         | List the tracked parent, including an archived non-ended session, if any (JSON)                           |
 | `peer children`                                                                                  |         | List the sessions this one delegated to (JSON)                                                            |
 | `peer adopt <session_id> [--force]`                                                              |         | Adopt an existing session as a direct child                                                               |
@@ -629,11 +631,11 @@ Claude Code session monitoring with tmux integration. The canonical command is `
 | `bg auto -- <shell-command>`                                                                     |         | Return short commands, skip running task log reads, and hand off long commands                            |
 | `bg reminder-hook`                                                                               |         | Internal PostToolUse hook for Claude Code background Bash reminders                                       |
 | `sweep`                                                                                          |         | Reconcile Codex turns and orphaned sessions, pause idle sessions, and close merged sessions               |
-| `auto-compact schedule --session <id>`                                                           |         | Detached worker spawned by the Stop hook (not for direct use)                                             |
-| `window-status <window_id>`                                                                      |         | Print status symbols for the sessions in a tmux window                                                    |
-| `pane-has-paused <pane_id>`                                                                      |         | Print `1` when the pane holds a Paused Claude Code session, else empty                                    |
+| `internal auto-compact schedule --session <id>`                                                  |         | Detached worker spawned by the Stop hook (not for direct use)                                             |
+| `tmux window-status <window_id>`                                                                 |         | Print status symbols for the sessions in a tmux window                                                    |
+| `tmux pane-has-paused <pane_id>`                                                                 |         | Print `1` when the pane holds a Paused Claude Code session, else empty                                    |
 
-The hidden `a agent parent-notification --session-id <id> --recipient-session-id <id> --message <text>` command sends a rendered message to the specified recipient session. `unreported-stop-notification` remains a backward-compatible alias.
+The hidden `a agent internal parent-notification --session-id <id> --recipient-session-id <id> --message <text>` command sends a rendered message to the specified recipient session. During migration, the old root-level forms remain accepted as hidden compatibility commands, including `a agent hook <event>`, `a agent attribution ...`, and `a agent parent-notification ...`. The `unreported-stop-notification` alias remains on the old parent-notification form.
 
 `a agent current` prints JSON with an `engine` value of `claude-code` or `codex` when it detects a supported agent. If process ancestry is unavailable, it uses `CLAUDECODE` or `CODEX_SESSION_ID` as a fallback. For example:
 
@@ -668,13 +670,13 @@ After a Claude Code `SessionStart(compact)` hook, armyknife starts this command 
 
 #### AI commit attribution
 
-`a agent attribution pre-tool-use <claude-code|codex>` reads a JSON envelope from stdin and returns its `hook_output` unchanged. It emits no output when `hook_output` is `null` or unavailable. The command remains as a compatibility entrypoint for existing provider proxy registrations and does not inspect or modify commands or permission decisions.
+`a agent hook attribution pre-tool-use <claude-code|codex>` reads a JSON envelope from stdin and returns its `hook_output` unchanged. It emits no output when `hook_output` is `null` or unavailable. The old `a agent attribution ...` form remains accepted during migration. The command does not inspect or modify commands or permission decisions.
 
 The `prepare-commit-msg` hook resolves the calling session in this order: `ARMYKNIFE_SESSION_ID`, `CLAUDE_CODE_SESSION_ID`, then `CODEX_SESSION_ID`. A trailer-safe model adds `Co-authored-by: Codex ({model}) <noreply@openai.com>` or `Co-authored-by: Claude Code ({model}) <noreply@anthropic.com>`; the model ID is used without normalization. A non-empty, trailer-safe effort is included after the model as `({model}, {effort})`. The hook adds no attribution when the session ID, record, or usable model is unavailable. Existing `Co-authored-by` trailers are preserved, and an identical trailer is not added twice. Legacy `AI-Tool`, `AI-Model`, and `AI-Model-Reason` footer trailers are removed when attribution is added. See the [Claude Code attribution documentation](https://code.claude.com/docs/en/settings-reference#attribution-commit).
 
 Human commits without a matching agent session remain unchanged. If session loading fails, or message replacement fails, the original message remains unchanged and a diagnostic is written to stderr, allowing Git to continue. Existing author, committer, signature, and unrelated trailers are left alone.
 
-Existing provider proxies can pass their PreToolUse envelope through `a agent attribution pre-tool-use <provider>` and use the returned response as the provider's hook response. Existing Git hook scripts can run `a agent attribution prepare-commit-msg "$1"` from `prepare-commit-msg`. The `commit-msg` and `reference-transaction` commands remain as no-op compatibility entrypoints for older hook registrations. The legacy `--unknown-reason` and `--final-object` options are accepted but have no effect.
+Existing provider proxies can pass their PreToolUse envelope through `a agent hook attribution pre-tool-use <provider>` and use the returned response as the provider's hook response. Existing Git hook scripts can run `a agent hook attribution prepare-commit-msg "$1"` from `prepare-commit-msg`. The `commit-msg` and `reference-transaction` commands remain as no-op compatibility entrypoints for older hook registrations. The legacy `--unknown-reason` and `--final-object` options are accepted but have no effect.
 
 Only provider metadata attribution is performed. Git command permissions, aliases, compound commands, pull, merge, and rebase remain under the existing permission proxy and Git configuration.
 
@@ -760,12 +762,12 @@ $ cat todo.json | a agent todo edit 1
 Edited todo 1
 ```
 
-### `a agent usage record`
+### `a agent hook usage record`
 
 Read a Claude Code status-line JSON object from stdin and save its latest model, effort, context usage, rate limits, and CLI version for watch-web. The command is best-effort and exits successfully when recording fails so callers can keep their status-line output. Watch-web sends usage snapshots over the `usage` event on `GET /api/events`.
 
 ```console
-$ cat status-line.json | a agent usage record
+$ cat status-line.json | a agent hook usage record
 ```
 
 ### `a agent title set`
@@ -883,7 +885,7 @@ For Claude Code background Bash commands, add this entry alongside the existing 
 }
 ```
 
-Set the hook timeout in seconds to a value longer than `agent.bg_task_reminder.timeout` (the example above uses 18 minutes for the 17-minute config example). The existing `a agent hook post-tool-use` registration records each background Bash task ID, and the `Stop` hook in [Setup](#setup) refreshes that list from Claude Code's task registry at each Stop event. Both hooks must be registered for reminders to work. When the task remains pending after the configured timeout, the hook exits with status `2` and writes the reminder to stderr.
+Set the hook timeout in seconds to a value longer than `agent.bg_task_reminder.timeout` (the example above uses 18 minutes for the 17-minute config example). The existing `a agent hook event post-tool-use` registration records each background Bash task ID, and the `Stop` hook in [Setup](#setup) refreshes that list from Claude Code's task registry at each Stop event. Both hooks must be registered for reminders to work. When the task remains pending after the configured timeout, the hook exits with status `2` and writes the reminder to stderr.
 
 `a agent list --tmux` prints one next user action for a tmux status line and includes the session name at the end. The shared action order is `failed`, `crit`, `body`, user-state status names, `allow`, `ask`, then `merge`; configured status names are shown as labels. The oldest session update wins within each action. `waiting` and `done` statuses produce no user action.
 
@@ -977,7 +979,7 @@ The daemon route marks its Codex pane as armyknife-managed, so an environment wh
 
 With `--worktree`, the session runs in `config.agent.worktree.layout`, whose pane commands are yours to write. Every pane running `claude` (e.g. `command: claude`) is replaced by plain `codex`, dropping its arguments because they are Claude Code flags. The layout is left as written when it already has a `codex` pane, and panes running anything else are never touched. With `--prompt`, the layout must contain exactly one Codex pane because `thread/started` does not identify its originating pane.
 
-A session's engine is recorded on first hook event (see `--engine` on `a agent hook` below) and later read back by `a agent resume` to decide which binary to relaunch. An explicit `a agent resume --engine` value takes precedence when manually resuming without a store record. `resume` never uses `agent.default_engine`, so changing the default doesn't affect resuming existing sessions.
+A session's engine is recorded on first hook event (see `--engine` on `a agent hook event` below) and later read back by `a agent resume` to decide which binary to relaunch. An explicit `a agent resume --engine` value takes precedence when manually resuming without a store record. `resume` never uses `agent.default_engine`, so changing the default doesn't affect resuming existing sessions.
 
 When a session record exists, `a agent resume` and automatic pane respawns use its recorded working directory. Resume exits with an error if that directory is unavailable.
 
@@ -995,68 +997,88 @@ Add the following to your Claude Code settings (`~/.claude/settings.json`):
     "SessionStart": [
       {
         "hooks": [
-          { "type": "command", "command": "a agent hook session-start" }
+          { "type": "command", "command": "a agent hook event session-start" }
         ]
       }
     ],
     "PostModelSwitch": [
       {
         "hooks": [
-          { "type": "command", "command": "a agent hook post-model-switch" }
+          {
+            "type": "command",
+            "command": "a agent hook event post-model-switch"
+          }
         ]
       }
     ],
     "UserPromptSubmit": [
       {
         "hooks": [
-          { "type": "command", "command": "a agent hook user-prompt-submit" }
+          {
+            "type": "command",
+            "command": "a agent hook event user-prompt-submit"
+          }
         ]
       }
     ],
     "PreToolUse": [
       {
-        "hooks": [{ "type": "command", "command": "a agent hook pre-tool-use" }]
+        "hooks": [
+          { "type": "command", "command": "a agent hook event pre-tool-use" }
+        ]
       }
     ],
     "PostToolUse": [
       {
         "hooks": [
-          { "type": "command", "command": "a agent hook post-tool-use" }
+          { "type": "command", "command": "a agent hook event post-tool-use" }
         ]
       }
     ],
     "Notification": [
       {
-        "hooks": [{ "type": "command", "command": "a agent hook notification" }]
+        "hooks": [
+          { "type": "command", "command": "a agent hook event notification" }
+        ]
       }
     ],
     "PermissionRequest": [
       {
         "hooks": [
-          { "type": "command", "command": "a agent hook permission-request" }
+          {
+            "type": "command",
+            "command": "a agent hook event permission-request"
+          }
         ]
       }
     ],
     "PermissionDenied": [
       {
         "hooks": [
-          { "type": "command", "command": "a agent hook permission-denied" }
+          {
+            "type": "command",
+            "command": "a agent hook event permission-denied"
+          }
         ]
       }
     ],
     "Stop": [
       {
-        "hooks": [{ "type": "command", "command": "a agent hook stop" }]
+        "hooks": [{ "type": "command", "command": "a agent hook event stop" }]
       }
     ],
     "StopFailure": [
       {
-        "hooks": [{ "type": "command", "command": "a agent hook stop-failure" }]
+        "hooks": [
+          { "type": "command", "command": "a agent hook event stop-failure" }
+        ]
       }
     ],
     "SessionEnd": [
       {
-        "hooks": [{ "type": "command", "command": "a agent hook session-end" }]
+        "hooks": [
+          { "type": "command", "command": "a agent hook event session-end" }
+        ]
       }
     ]
   }
@@ -1067,13 +1089,13 @@ These hooks record session state changes, enabling `a agent list` to display act
 
 The `SessionStart` and `UserPromptSubmit` hooks store the agent session ID in the tmux pane user option `@armyknife-last-agent-session-id`, so that `a agent resume` can relaunch the session inside that pane. Reading this option falls back to the pre-rename key `@armyknife-last-claude-code-session-id` when the current key is unset, since a pane only gets its option rewritten on those two hook events, and a pane holding a still-running session would otherwise lose its binding right after the rename.
 
-On each `SessionStart`, armyknife starts stale-session cleanup in a detached process before configuring global `pane-exited`, `pane-died`, `after-kill-pane`, `window-unlinked`, `after-kill-window`, and `session-closed` hooks when it can identify the tmux server from the hook process or the session's recorded tmux binding. This covers Codex hooks that run outside their pane's process tree, while the startup cleanup recovers sessions left behind by a tmux server crash. The hooks run `a agent cleanup-stale-sessions` in the background and discard its output; watch-web also runs cleanup once on startup.
+On each `SessionStart`, armyknife starts stale-session cleanup in a detached process before configuring global `pane-exited`, `pane-died`, `after-kill-pane`, `window-unlinked`, `after-kill-window`, and `session-closed` hooks when it can identify the tmux server from the hook process or the session's recorded tmux binding. This covers Codex hooks that run outside their pane's process tree, while the startup cleanup recovers sessions left behind by a tmux server crash. The hooks run `a agent tmux cleanup-stale-sessions` in the background and discard its output; watch-web also runs cleanup once on startup.
 
 Claude Code records the model from `SessionStart.model` or `PostModelSwitch.to_model`; if no model has been recorded, the last assistant message in the transcript supplies it. Hook events that include `effort.level` record that effort. Codex sessions also record model and effort metadata when available.
 
 The pane is normally found by walking the hook process's ancestry up to it. A Codex session running through the shared `codex app-server` daemon breaks that link: the daemon runs the agent loop, hooks included, outside any pane's process tree, so armyknife falls back to the launcher-written session ID option. It binds only when exactly one pane has that session ID and is currently running the Codex CLI. The lookup accepts both `@armyknife-last-agent-session-id` and the pre-rename `@armyknife-last-claude-code-session-id` option; if there is no unique match, the session remains unbound.
 
-`a agent hook <event> --engine <claude|codex>` (default: `claude`) records which coding agent CLI fired the hook; this is the engine `a agent resume` reads back to pick which binary to relaunch (see `--engine` on `new` above). Event names and JSON payload shape are the same regardless of engine: an allowed `stop` resolves to `Stopped` ("waiting for the next prompt"), while an unclassified stop remains `Running` until the agent reports its status. Both `permission-request` and `notification` with `notification_type: "permission_prompt"` resolve to `WaitingInput` ("waiting for tool-call approval") -- so a Codex hook configuration that maps Codex's own hook events onto these same `--event` values and payload fields gets the same approval-wait/input-wait distinction in `a agent list` for free.
+`a agent hook event <event> --engine <claude|codex>` (default: `claude`) records which coding agent CLI fired the hook; this is the engine `a agent resume` reads back to pick which binary to relaunch (see `--engine` on `new` above). Event names and JSON payload shape are the same regardless of engine: an allowed `stop` resolves to `Stopped` ("waiting for the next prompt"), while an unclassified stop remains `Running` until the agent reports its status. Both `permission-request` and `notification` with `notification_type: "permission_prompt"` resolve to `WaitingInput` ("waiting for tool-call approval") -- so a Codex hook configuration that maps Codex's own hook events onto these same `--event` values and payload fields gets the same approval-wait/input-wait distinction in `a agent list` for free.
 
 Claude Code and Codex `PermissionRequest` hooks let watch-web approve or reject requests from the main thread and subagents. Claude Code also supports answering `AskUserQuestion`; Codex's hook schema does not accept the `updatedInput` needed for question answers. The hook waits up to 590 seconds for a watch-web or terminal decision. If neither responds in time, it removes the pending request and returns a deny decision with `interrupt: false`. If the terminal resolves a request first, the hook exits without a decision. Approve returns an allow decision; reject returns a deny decision with `interrupt: false`. Skipping a Claude Code question returns a deny decision with `interrupt: false` and tells Claude that the user skipped it.
 
@@ -1081,15 +1103,15 @@ For a delegated session with `child_launch: deny`, the `PreToolUse` hook forward
 
 Register these in Codex's `hooks.json` (each command with `--engine codex`) to track Codex sessions the same way as Claude Code sessions:
 
-| Codex event         | Command                                          |
-| ------------------- | ------------------------------------------------ |
-| `SessionStart`      | `a agent hook session-start --engine codex`      |
-| `UserPromptSubmit`  | `a agent hook user-prompt-submit --engine codex` |
-| `PreToolUse`        | `a agent hook pre-tool-use --engine codex`       |
-| `PostToolUse`       | `a agent hook post-tool-use --engine codex`      |
-| `PermissionRequest` | `a agent hook permission-request --engine codex` |
-| `Stop`              | `a agent hook stop --engine codex`               |
-| `SessionEnd`        | `a agent hook session-end --engine codex`        |
+| Codex event         | Command                                                |
+| ------------------- | ------------------------------------------------------ |
+| `SessionStart`      | `a agent hook event session-start --engine codex`      |
+| `UserPromptSubmit`  | `a agent hook event user-prompt-submit --engine codex` |
+| `PreToolUse`        | `a agent hook event pre-tool-use --engine codex`       |
+| `PostToolUse`       | `a agent hook event post-tool-use --engine codex`      |
+| `PermissionRequest` | `a agent hook event permission-request --engine codex` |
+| `Stop`              | `a agent hook event stop --engine codex`               |
+| `SessionEnd`        | `a agent hook event session-end --engine codex`        |
 
 ```json
 {
@@ -1098,7 +1120,10 @@ Register these in Codex's `hooks.json` (each command with `--engine codex`) to t
       {
         "matcher": ".*",
         "hooks": [
-          { "type": "command", "command": "a agent hook stop --engine codex" }
+          {
+            "type": "command",
+            "command": "a agent hook event stop --engine codex"
+          }
         ]
       }
     ]
@@ -1114,7 +1139,7 @@ Register `SubagentStop` separately to queue a finished child turn result for its
     "SubagentStop": [
       {
         "hooks": [
-          { "type": "command", "command": "a agent codex-subagent-stop" }
+          { "type": "command", "command": "a agent hook codex-subagent-stop" }
         ]
       }
     ]
@@ -1126,7 +1151,7 @@ The handler reads `session_id`, `agent_id`, and `turn_id` from hook stdin, then 
 
 The parent status check and queue request are separate operations. If the parent reads the result from its native mailbox before the queued item starts, the queue can still cause an extra turn after the active turn ends. Codex rejects queue submissions to a parent that is itself a multi-agent v2 subagent, so that parent cannot be resumed by this handler.
 
-Codex has no `Notification` event, so nothing maps to `a agent hook notification`. A Codex `SessionEnd` hook is best-effort and may not fire; when it does, it records the session as `Stopped`, or keeps it `Paused` when sweep has requested shutdown. The app-server daemon also fires this hook during shutdown, including restarts. Exiting through `a agent codex` marks the thread `Ended` when a thread ID is bound to its tmux pane. Exiting through `a agent resume` marks the thread bound to its pane `Ended`, falling back to the requested resume thread when no pane binding is available. Both paths preserve `Paused` when sweep has already requested shutdown. `a agent close` also marks a Codex session `Ended` after confirming its exit, and a new thread taking over a pane ends the previous Codex session. A raw `codex` invocation does not provide process-exit confirmation; if its `SessionEnd` hook does not arrive, `a agent sweep` handles the session like any other stopped session. Codex has no equivalent of `CLAUDE_ENV_FILE` and does not set `ARMYKNIFE_SESSION_ID` itself. Caller session resolution prefers `ARMYKNIFE_SESSION_ID`, then `CLAUDE_CODE_SESSION_ID`, then `CODEX_SESSION_ID`, which Codex exports to every command it runs; this order is used by `a agent new`'s parent resolution and `a agent peer parent`/`children`.
+Codex has no `Notification` event, so nothing maps to `a agent hook event notification`. A Codex `SessionEnd` hook is best-effort and may not fire; when it does, it records the session as `Stopped`, or keeps it `Paused` when sweep has requested shutdown. The app-server daemon also fires this hook during shutdown, including restarts. Exiting through `a agent codex` marks the thread `Ended` when a thread ID is bound to its tmux pane. Exiting through `a agent resume` marks the thread bound to its pane `Ended`, falling back to the requested resume thread when no pane binding is available. Both paths preserve `Paused` when sweep has already requested shutdown. `a agent close` also marks a Codex session `Ended` after confirming its exit, and a new thread taking over a pane ends the previous Codex session. A raw `codex` invocation does not provide process-exit confirmation; if its `SessionEnd` hook does not arrive, `a agent sweep` handles the session like any other stopped session. Codex has no equivalent of `CLAUDE_ENV_FILE` and does not set `ARMYKNIFE_SESSION_ID` itself. Caller session resolution prefers `ARMYKNIFE_SESSION_ID`, then `CLAUDE_CODE_SESSION_ID`, then `CODEX_SESSION_ID`, which Codex exports to every command it runs; this order is used by `a agent new`'s parent resolution and `a agent peer parent`/`children`.
 
 Both engines delay permission notifications by about one second because another `PermissionRequest` hook can resolve the request without showing the approval UI. A subsequent event that clears the pending request, such as `PostToolUse` or `Stop`, cancels the notification. Codex sessions with a top-level `approvals_reviewer = "auto_review"` in `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) wait through Codex v0.155.1's 90-second automatic approval review timeout before rechecking, so the notification is delayed by about 92 seconds in that case. Profile-scoped values are not read. Launch-only `codex -c` overrides and Apps connector reviewer overrides are resolved inside Codex and are not visible to armyknife: when the persisted global setting is `auto_review`, those cases use the same conservative delayed path; when it is not, the one-second path can notify while an override review is running. An approved command that runs longer than this window can still leave the hook state pending until `PostToolUse` and may produce a notification because hooks do not expose a separate running-tool signal.
 
@@ -1195,15 +1220,15 @@ $ a agent peer notify --parent -m "The delegated work is complete"
 
 #### tmux-resurrect integration
 
-Pane user options are not preserved by tmux-resurrect, so `a agent resurrect save` persists them to `~/.cache/armyknife/cc/resurrect/pane_sessions.txt`, and `a agent resurrect restore` re-applies them after a tmux server crash or restart without starting agents. If a saved pane is missing, its session row exists, and its working directory exists, restore creates a new window in the saved tmux session. If the session row, working directory, or saved tmux session is unavailable, or window creation fails, restore logs a warning and skips the pane. If a session row is missing while its pane exists, restore rebuilds it as `Paused`; if a nonterminal row exists but its pane has no live agent process, restore marks it `Paused` so it can be resumed later from watch-web, the TUI, or the pane. If tmux cannot list panes, restore logs a warning and skips restoration. The restore state file is kept for the next save.
+Pane user options are not preserved by tmux-resurrect, so `a agent tmux resurrect save` persists them to `~/.cache/armyknife/cc/resurrect/pane_sessions.txt`, and `a agent tmux resurrect restore` re-applies them after a tmux server crash or restart without starting agents. If a saved pane is missing, its session row exists, and its working directory exists, restore creates a new window in the saved tmux session. If the session row, working directory, or saved tmux session is unavailable, or window creation fails, restore logs a warning and skips the pane. If a session row is missing while its pane exists, restore rebuilds it as `Paused`; if a nonterminal row exists but its pane has no live agent process, restore marks it `Paused` so it can be resumed later from watch-web, the TUI, or the pane. If tmux cannot list panes, restore logs a warning and skips restoration. The restore state file is kept for the next save.
 
-`a agent resurrect save` also records each session's engine, `ancestor_session_ids` (used by `a agent peer parent`/`children`, see above), vibe inheritance marker, and `work_type` alongside its session ID, since a tmux server restart can wipe the session database before restore runs. When a row is missing, restore rebuilds it as `Paused` with that saved metadata and the restored pane's tmux information and current directory. If the database cannot be read, restore only reapplies the pane option and logs a warning.
+`a agent tmux resurrect save` also records each session's engine, `ancestor_session_ids` (used by `a agent peer parent`/`children`, see above), vibe inheritance marker, and `work_type` alongside its session ID, since a tmux server restart can wipe the session database before restore runs. When a row is missing, restore rebuilds it as `Paused` with that saved metadata and the restored pane's tmux information and current directory. If the database cannot be read, restore only reapplies the pane option and logs a warning.
 
 Wire the commands into tmux-resurrect via its post-save / post-restore hooks:
 
 ```tmux
-set -g @resurrect-hook-post-save-all '$HOME/.cargo/bin/a agent resurrect save'
-set -g @resurrect-hook-post-restore-all '$HOME/.cargo/bin/a agent resurrect restore'
+set -g @resurrect-hook-post-save-all '$HOME/.cargo/bin/a agent tmux resurrect save'
+set -g @resurrect-hook-post-restore-all '$HOME/.cargo/bin/a agent tmux resurrect restore'
 ```
 
 Use `$HOME` rather than `~`: tmux escapes a leading `~` in option values, which prevents tilde expansion when tmux-resurrect `eval`s the hook.
@@ -1259,7 +1284,7 @@ Set `enabled: false` to disable auto-pausing. Merged pull request cleanup contin
 
 Default Claude Code auto-compact fires the moment a hard token threshold is crossed, which often interrupts an in-flight chain of prompts and discards context the user still needs. Armyknife's auto-compact instead fires only when the session has been idle long enough that the user is likely done — but still soon enough that the prompt cache is warm, so the `/compact` invocation itself reuses the cache rather than re-paying for the whole context.
 
-The Stop hook spawns a detached `a agent auto-compact schedule` worker per Stop event. After `idle_timeout` of inactivity (anchored on the Stop event) it SIGTERMs the live `claude` process and runs `claude -r <session_id> -p "/compact"` so the compaction lands on the same session.
+The Stop hook spawns a detached `a agent internal auto-compact schedule` worker per Stop event. After `idle_timeout` of inactivity (anchored on the Stop event) it SIGTERMs the live `claude` process and runs `claude -r <session_id> -p "/compact"` so the compaction lands on the same session.
 
 The worker re-checks state at wake-up and aborts in any of these cases:
 
@@ -1286,11 +1311,11 @@ The default `idle_timeout` of 4m30s targets the 5-minute prompt cache TTL on Cla
 
 #### Unread stopped sessions
 
-Stopped sessions that have not been focused since their most recent Stop render as `✱` (unread); focusing the pane reverts them to `○` (read). Wire `a agent mark-read` into tmux's `pane-focus-in` hook to enable this — see [docs/setup.md](docs/setup.md).
+Stopped sessions that have not been focused since their most recent Stop render as `✱` (unread); focusing the pane reverts them to `○` (read). Wire `a agent tmux mark-read` into tmux's `pane-focus-in` hook to enable this — see [docs/setup.md](docs/setup.md).
 
 #### Window status
 
-`a agent hook` keeps each tmux window's aggregated Claude Code status in the window-scoped user option `@armyknife-cc-window-status`. On every session state change it recomputes the status symbols (`●` running, `◐` waiting for input or stopped with pending work and a waiting Crit client or Human-in-the-Loop review, `◎` main loop idle with only a background task/subagent still in flight and no review waiting for user input, `✱` stopped & unread, `○` stopped & read, `⏸` paused, `✗` failed) of every Claude Code session in the window's panes, concatenates them without a separator, writes the result to `@armyknife-cc-window-status`, and refreshes the status bar — but only when the rendered value actually changed, so no-op transitions cause no redraw. `a agent bg run` workers also use `◎` while the main loop is stopped and no review is waiting for user input.
+`a agent hook event` keeps each tmux window's aggregated Claude Code status in the window-scoped user option `@armyknife-cc-window-status`. On every session state change it recomputes the status symbols (`●` running, `◐` waiting for input or stopped with pending work and a waiting Crit client or Human-in-the-Loop review, `◎` main loop idle with only a background task/subagent still in flight and no review waiting for user input, `✱` stopped & unread, `○` stopped & read, `⏸` paused, `✗` failed) of every Claude Code session in the window's panes, concatenates them without a separator, writes the result to `@armyknife-cc-window-status`, and refreshes the status bar — but only when the rendered value actually changed, so no-op transitions cause no redraw. `a agent bg run` workers also use `◎` while the main loop is stopped and no review is waiting for user input.
 
 The same sync also mirrors a session title into the window-scoped `@armyknife-cc-window-title` option: the `label` of the first session in the window (in pane order) that has one set, or an empty string if none do — titles are not concatenated across sessions in the same window. Press `e` in `a agent watch` to rename the selected session's title, persisting it as `label`; the tmux option is refreshed best-effort on confirm (skipped silently if the pane has no resolvable window), and otherwise catches up on the next status-changing hook event for that window. While renaming, press `Ctrl+g` to generate a title from the session's transcript (its first user message and latest assistant message) — this returns you to the session list immediately, no waiting: generation runs in a fully detached background process that keeps going even if `agent watch` is closed entirely, and applies the generated title directly once it lands, but only if you haven't renamed the session again in the meantime. Generation shells out to the same backend as `a agent new` (the `claude` CLI, falling back to `opencode`), so it requires one of those to be installed and authenticated.
 
@@ -1302,11 +1327,11 @@ Reference both options from tmux's `window-status-format` to surface per-window 
 set -g window-status-format '#{@armyknife-cc-window-status}#I:#{?#{@armyknife-cc-window-title},#{@armyknife-cc-window-title},#W}'
 ```
 
-`a agent window-status <window_id>` prints the same status symbols on demand, for manual inspection or a polling-based `window-status-format`. The output contains no tmux style markup so the symbols inherit the surrounding `window-status-*` style (avoids `reverse` painting the icon cell as a colored block).
+`a agent tmux window-status <window_id>` prints the same status symbols on demand, for manual inspection or a polling-based `window-status-format`. The output contains no tmux style markup so the symbols inherit the surrounding `window-status-*` style (avoids `reverse` painting the icon cell as a colored block).
 
 #### Pane border metadata
 
-`a agent hook` writes the session status to the pane-scoped `@armyknife-cc-pane-status` option, the agent status kind to `@armyknife-agent-status-kind`, and the configured work type icon and foreground color to `@armyknife-cc-pane-work-type`. The status and status-kind options are unset when the session ends; the status-kind option is also unset when no kind is set. The work type option is unset when no configured work type applies. `a agent watch` also writes a linked tq task to `@armyknife-tq-task` as `##1234 Example task` (the doubled `#` is required by tmux format parsing), and sets `@armyknife-tq-closed` to `1` only for completed tasks. These tq options refresh when `a agent watch` fetches task data.
+`a agent hook event` writes the session status to the pane-scoped `@armyknife-cc-pane-status` option, the agent status kind to `@armyknife-agent-status-kind`, and the configured work type icon and foreground color to `@armyknife-cc-pane-work-type`. The status and status-kind options are unset when the session ends; the status-kind option is also unset when no kind is set. The work type option is unset when no configured work type applies. `a agent watch` also writes a linked tq task to `@armyknife-tq-task` as `##1234 Example task` (the doubled `#` is required by tmux format parsing), and sets `@armyknife-tq-closed` to `1` only for completed tasks. These tq options refresh when `a agent watch` fetches task data.
 
 Reference the options from tmux's `pane-border-format` to display them in the pane border:
 
@@ -1316,7 +1341,7 @@ set -g pane-border-format '#{@armyknife-cc-pane-status}#{@armyknife-agent-status
 
 #### Pane has-paused flag
 
-`a agent hook` also materializes a per-pane paused flag as a marker file at `${TMPDIR:-/tmp}/armyknife-cc-paused-${USER:-unknown}-<pane_id>` (e.g. `/tmp/armyknife-cc-paused-fohte-%17`). The file exists exactly while the pane's Claude Code session is `Paused` (e.g. SIGTERMed by `auto_pause`); every other state (`Running` / `WaitingInput` / `Stopped` / `Failed` / `Ended`) removes it. The `${USER:-unknown}` segment prevents collisions on multi-user hosts where `TMPDIR` falls back to a shared `/tmp` and tmux pane IDs clash across users. Downstream prompt renderers (e.g. starship) can surface a resumable-session label with a `test -e "${TMPDIR:-/tmp}/armyknife-cc-paused-${USER:-unknown}-${TMUX_PANE}"` check, which avoids the tmux client round trip a pane user option would require on every prompt. A file-existence flag is used rather than the session name so the prompt distinguishes an armyknife-paused session (file exists) from a user-driven Ctrl-C exit (no file). `a agent pane-has-paused <pane_id>` prints `1` / empty on demand from the session state and is intended for manual inspection; prompt renderers on the hot path should read the file instead.
+`a agent hook event` also materializes a per-pane paused flag as a marker file at `${TMPDIR:-/tmp}/armyknife-cc-paused-${USER:-unknown}-<pane_id>` (e.g. `/tmp/armyknife-cc-paused-fohte-%17`). The file exists exactly while the pane's Claude Code session is `Paused` (e.g. SIGTERMed by `auto_pause`); every other state (`Running` / `WaitingInput` / `Stopped` / `Failed` / `Ended`) removes it. The `${USER:-unknown}` segment prevents collisions on multi-user hosts where `TMPDIR` falls back to a shared `/tmp` and tmux pane IDs clash across users. Downstream prompt renderers (e.g. starship) can surface a resumable-session label with a `test -e "${TMPDIR:-/tmp}/armyknife-cc-paused-${USER:-unknown}-${TMUX_PANE}"` check, which avoids the tmux client round trip a pane user option would require on every prompt. A file-existence flag is used rather than the session name so the prompt distinguishes an armyknife-paused session (file exists) from a user-driven Ctrl-C exit (no file). `a agent tmux pane-has-paused <pane_id>` prints `1` / empty on demand from the session state and is intended for manual inspection; prompt renderers on the hot path should read the file instead.
 
 #### Task linking (tq)
 
@@ -1326,7 +1351,7 @@ When `tq` isn't on `PATH`, or the command fails, rows keep task associations fro
 
 Press `t` to open the selected session's linked task in the browser (no-op if the session has no linked task).
 
-armyknife distinguishes a `Paused` session (auto-paused by `a agent sweep`, resumable) from an `Ended` one (the agent exited; watch-web can resume it from the saved session ID) -- tq's own hooks see both as the same `SessionEnd` event. Claude Code `SessionEnd`, Codex exits through `a agent codex` or `a agent resume`, explicit close with `a agent close` or watch-web (including paused sessions), and thread takeovers can transition sessions to `Ended`. Codex `SessionEnd` keeps an existing `Paused` session paused, records a sweep-signaled shutdown as `Paused`, and otherwise records `Stopped` because a daemon restart also triggers it. Ended sessions are archived by a detached `a agent archive-tq-session-detached --session <id>` worker. Archiving is best-effort and never blocks session shutdown; failures are logged and ignored. This requires a tq CLI that supports `tq session archive`.
+armyknife distinguishes a `Paused` session (auto-paused by `a agent sweep`, resumable) from an `Ended` one (the agent exited; watch-web can resume it from the saved session ID) -- tq's own hooks see both as the same `SessionEnd` event. Claude Code `SessionEnd`, Codex exits through `a agent codex` or `a agent resume`, explicit close with `a agent close` or watch-web (including paused sessions), and thread takeovers can transition sessions to `Ended`. Codex `SessionEnd` keeps an existing `Paused` session paused, records a sweep-signaled shutdown as `Paused`, and otherwise records `Stopped` because a daemon restart also triggers it. Ended sessions are archived by a detached `a agent internal archive-tq-session-detached --session <id>` worker. Archiving is best-effort and never blocks session shutdown; failures are logged and ignored. This requires a tq CLI that supports `tq session archive`.
 
 #### Environment Variables
 
