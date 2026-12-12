@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1156](https://github.com/fohte/armyknife/compare/v0.1.1155...v0.1.1156) (2026-12-12)
+
+
+### Features
+
+* **agent:** group integration commands ([#2822](https://github.com/fohte/armyknife/issues/2822)) ([9b7390e](https://github.com/fohte/armyknife/commit/9b7390eb4523708b4b046e1107b08af3d2838ed0))
+
 ## [0.1.1155](https://github.com/fohte/armyknife/compare/v0.1.1154...v0.1.1155) (2026-12-12)
 
 
