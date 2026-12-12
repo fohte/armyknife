@@ -77,7 +77,9 @@ mod web_ui;
 mod window_status;
 pub(crate) mod work_types;
 
-use clap::{Command, CommandFactory, Subcommand};
+use clap::{Command as ClapCommand, CommandFactory, Subcommand};
+
+use crate::cli::Cli;
 
 pub(crate) use display::{display_label, repo_name};
 pub(crate) use hook::process_self_check;
@@ -312,19 +314,7 @@ fn print_agent_help(
     output: &mut impl std::io::Write,
 ) -> anyhow::Result<Option<i32>> {
     if !args.commands.is_empty() {
-        let mut command = Cli::command();
-        let mut arguments = vec!["a".to_owned(), "agent".to_owned()];
-        arguments.extend(args.commands.iter().cloned());
-        arguments.push("--help".to_owned());
-
-        return match command.try_get_matches_from_mut(arguments) {
-            Ok(_) => Ok(Some(0)),
-            Err(error) => {
-                let exit_code = error.exit_code();
-                error.print()?;
-                Ok(Some(exit_code))
-            }
-        };
+        return print_requested_command_help(&args.commands);
     }
 
     let mut command = agent_help_command(args.all);
@@ -335,10 +325,25 @@ fn print_agent_help(
     Ok(Some(0))
 }
 
-fn agent_help_command(all: bool) -> Command {
+fn print_requested_command_help(commands: &[String]) -> anyhow::Result<Option<i32>> {
+    let mut command = Cli::command();
+    let mut arguments = vec!["a".to_owned(), "agent".to_owned()];
+    arguments.extend(commands.iter().cloned());
+    arguments.push("--help".to_owned());
+
+    let error = command
+        .try_get_matches_from_mut(arguments)
+        .err()
+        .ok_or_else(|| anyhow::anyhow!("help request did not produce a clap error"))?;
+    let exit_code = error.exit_code();
+    error.print()?;
+    Ok(Some(exit_code))
+}
+
+fn agent_help_command(all: bool) -> ClapCommand {
     let mut command = Cli::command();
     if all {
-        let more_commands = MoreCommands::augment_subcommands(Command::default().name("x"))
+        let more_commands = MoreCommands::augment_subcommands(ClapCommand::new("x"))
             .get_subcommands()
             .map(|subcommand| subcommand.get_name().to_owned())
             .collect::<Vec<_>>();
@@ -417,11 +422,11 @@ mod tests {
                   codex       Start Codex and bind its thread ID to the current tmux pane
                   current     Print the current agent engine as JSON
                   crit        Associate crit reviews with agent sessions and open them in tmux floating panes
-                  web-ui       Register named local web interfaces with agent sessions
-                  status       Set the calling session's reason for stopping
-                  proposal     Record structured proposals for watch-web
-                  todo         Record user tasks for watch-web
-                  message      Print a link to a message in the calling session
+                  web-ui      Register named local web interfaces with agent sessions
+                  status      Set the calling session's reason for stopping
+                  proposal    Record structured proposals for watch-web
+                  todo        Record user tasks for watch-web
+                  message     Print a link to a message in the calling session
                   transcript  Reduce the size of a Claude Code transcript
                   title       Set the calling session's title
                   vibe        Enable, disable, or check vibe mode for the calling session tree

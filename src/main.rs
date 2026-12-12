@@ -252,6 +252,7 @@ mod tests {
     #[case::release_namespaced_archive(&["a", "agent", "internal", "archive-detached", "--thread-id", "sample-thread", "--parent-pid", "42"], true, false)]
     #[case::release_update_command(&["a", "update"], true, false)]
     #[case::release_update_guard(&["a", "update-guard"], true, false)]
+    #[case::agent_help(&["a", "agent", "help"], true, false)]
     #[case::development_update_command(&["a", "update"], false, false)]
     fn test_should_auto_update(
         #[case] argv: &[&str],
