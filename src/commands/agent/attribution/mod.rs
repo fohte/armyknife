@@ -20,7 +20,7 @@ enum Provider {
     Codex,
 }
 
-#[derive(Subcommand, Clone, PartialEq, Eq)]
+#[derive(Subcommand, Clone, Debug, PartialEq, Eq)]
 pub enum AttributionCommands {
     /// Pass through the existing provider PreToolUse permission proxy result
     #[command(name = "pre-tool-use")]
@@ -39,7 +39,7 @@ pub enum AttributionCommands {
     ReferenceTransaction(ReferenceTransactionArgs),
 }
 
-#[derive(Args, Clone, PartialEq, Eq)]
+#[derive(Args, Clone, Debug, PartialEq, Eq)]
 pub struct PreToolUseArgs {
     /// Provider whose original PreToolUse JSON is on stdin
     #[arg(value_enum)]
@@ -54,13 +54,13 @@ pub struct PreToolUseArgs {
     final_object: bool,
 }
 
-#[derive(Args, Clone, PartialEq, Eq)]
+#[derive(Args, Clone, Debug, PartialEq, Eq)]
 pub struct GitHookArgs {
     /// Commit message file supplied by Git
     message_file: PathBuf,
 }
 
-#[derive(Args, Clone, PartialEq, Eq)]
+#[derive(Args, Clone, Debug, PartialEq, Eq)]
 pub struct ReferenceTransactionArgs {
     /// Git reference-transaction phase
     state: String,

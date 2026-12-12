@@ -159,8 +159,8 @@ pub async fn run_internal(command: &InternalCommands) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use clap::Parser;
     use clap::error::ErrorKind;
+    use clap::{CommandFactory, Parser};
     use rstest::rstest;
 
     use crate::cli::{Cli, Commands};
@@ -169,6 +169,27 @@ mod tests {
         AgentCommands, CompatCommands, HookArgs, HookCommands, HookNamespaceArgs, InternalCommands,
         TmuxCommands,
     };
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum HookInputOutcome {
+        ClapError(ErrorKind),
+        EventArgsError,
+        Accepted,
+        UnexpectedCommand,
+    }
+
+    fn hook_input_outcome(argv: &[&str]) -> HookInputOutcome {
+        match Cli::try_parse_from(argv) {
+            Err(error) => HookInputOutcome::ClapError(error.kind()),
+            Ok(Cli {
+                command: Commands::Agent(AgentCommands::Hook(args)),
+            }) => match args.event_args() {
+                Ok(_) => HookInputOutcome::Accepted,
+                Err(_) => HookInputOutcome::EventArgsError,
+            },
+            Ok(_) => HookInputOutcome::UnexpectedCommand,
+        }
+    }
 
     fn hook_namespace(argv: &[&str]) -> HookNamespaceArgs {
         let Cli {
@@ -189,45 +210,41 @@ mod tests {
         #[case] argv: &[&str],
         #[case] expected: HookArgs,
     ) {
-        assert!(hook_namespace(argv).event_args().unwrap() == expected);
+        assert_eq!(hook_namespace(argv).event_args().unwrap(), expected);
     }
 
     #[rstest]
-    #[case::empty(&["a", "agent", "hook"])]
-    #[case::engine_only(&["a", "agent", "hook", "--engine", "codex"])]
-    fn hook_requires_an_event_or_a_subcommand(#[case] argv: &[&str]) {
-        let rejected = Cli::try_parse_from(argv)
-            .map(|cli| match cli.command {
-                Commands::Agent(AgentCommands::Hook(args)) => args.event_args().is_err(),
-                _ => false,
-            })
-            .unwrap_or_else(|error| error.kind() == ErrorKind::DisplayHelp);
-
-        assert!(rejected);
-    }
-
-    #[rstest]
-    #[case::session_start("session-start", true)]
-    #[case::pre_compact("pre-compact", true)]
-    #[case::user_prompt_submit("user-prompt-submit", true)]
-    #[case::pre_tool_use("pre-tool-use", true)]
-    #[case::post_tool_use("post-tool-use", true)]
-    #[case::permission_request("permission-request", true)]
-    #[case::permission_denied("permission-denied", true)]
-    #[case::notification("notification", true)]
-    #[case::stop("stop", true)]
-    #[case::stop_failure("stop-failure", true)]
-    #[case::post_model_switch("post-model-switch", true)]
-    #[case::session_end("session-end", true)]
-    #[case::event_subcommand("event", false)]
-    #[case::attribution_subcommand("attribution", false)]
-    #[case::usage_subcommand("usage", false)]
-    #[case::codex_subagent_stop("codex-subagent-stop", false)]
-    fn hook_event_names_do_not_conflict_with_namespace_commands(
-        #[case] name: &str,
-        #[case] is_event: bool,
+    #[case::empty(
+        &["a", "agent", "hook"],
+        HookInputOutcome::ClapError(ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand)
+    )]
+    #[case::engine_only(
+        &["a", "agent", "hook", "--engine", "codex"],
+        HookInputOutcome::EventArgsError
+    )]
+    fn hook_requires_an_event_or_a_subcommand(
+        #[case] argv: &[&str],
+        #[case] expected: HookInputOutcome,
     ) {
-        assert_eq!(HookEvent::from_str(name).is_ok(), is_event);
+        assert_eq!(hook_input_outcome(argv), expected);
+    }
+
+    fn hook_event_names_do_not_conflict_with_namespace_commands() {
+        let command = Cli::command();
+        let hook_command = command
+            .find_subcommand("agent")
+            .and_then(|agent| agent.find_subcommand("hook"))
+            .expect("agent hook namespace should be registered");
+        let conflicts = hook_command
+            .get_subcommands()
+            .flat_map(|subcommand| {
+                std::iter::once(subcommand.get_name()).chain(subcommand.get_all_aliases())
+            })
+            .filter(|name| HookEvent::from_str(name).is_ok())
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+
+        assert_eq!(conflicts, Vec::<String>::new());
     }
 
     #[rstest]
@@ -251,7 +268,7 @@ mod tests {
         else {
             panic!("both forms should resolve to attribution");
         };
-        assert!(current == legacy);
+        assert_eq!(current, legacy);
     }
 
     #[rstest]
@@ -272,7 +289,7 @@ mod tests {
         else {
             panic!("both forms should resolve to usage recording");
         };
-        assert!(current == legacy);
+        assert_eq!(current, legacy);
     }
 
     #[rstest]
@@ -295,7 +312,7 @@ mod tests {
         else {
             panic!("both forms should resolve to codex-subagent-stop");
         };
-        assert!(current == legacy);
+        assert_eq!(current, legacy);
     }
 
     #[rstest]
@@ -315,7 +332,7 @@ mod tests {
         else {
             panic!("both forms should resolve to mark-read");
         };
-        assert!(current == legacy);
+        assert_eq!(current, legacy);
     }
 
     #[rstest]
@@ -334,7 +351,7 @@ mod tests {
         else {
             panic!("both forms should resolve to resurrect");
         };
-        assert!(current == legacy);
+        assert_eq!(current, legacy);
     }
 
     #[rstest]
@@ -352,7 +369,7 @@ mod tests {
         else {
             panic!("both forms should resolve to archive-detached");
         };
-        assert!(current == legacy);
+        assert_eq!(current, legacy);
     }
 
     fn moved_command_name(argv: &[&str]) -> &'static str {

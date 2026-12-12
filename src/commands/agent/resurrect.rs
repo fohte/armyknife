@@ -25,7 +25,7 @@ use state_file::{
 
 pub(in crate::commands::agent) use state_file::RestoredPaneSession as PaneResumeSession;
 
-#[derive(Subcommand, Clone, PartialEq, Eq)]
+#[derive(Subcommand, Clone, Debug, PartialEq, Eq)]
 pub enum ResurrectCommands {
     /// Save all pane session IDs (called from tmux-resurrect post-save hook)
     Save(SaveArgs),
@@ -34,10 +34,10 @@ pub enum ResurrectCommands {
     Restore(RestoreArgs),
 }
 
-#[derive(Args, Clone, PartialEq, Eq)]
+#[derive(Args, Clone, Debug, PartialEq, Eq)]
 pub struct SaveArgs {}
 
-#[derive(Args, Clone, PartialEq, Eq)]
+#[derive(Args, Clone, Debug, PartialEq, Eq)]
 pub struct RestoreArgs {}
 
 /// Runs the resurrect subcommand.

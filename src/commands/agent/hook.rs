@@ -66,7 +66,7 @@ const TRANSCRIPT_RETRY_DELAY: Duration = Duration::from_millis(100);
 /// Maximum number of retries when transcript hasn't been updated yet.
 const TRANSCRIPT_MAX_RETRIES: u32 = 5;
 
-#[derive(Args, Clone, PartialEq, Eq)]
+#[derive(Args, Clone, Debug, PartialEq, Eq)]
 pub struct HookArgs {
     /// Hook event name (e.g., user-prompt-submit, stop, stop-failure)
     pub event: String,
