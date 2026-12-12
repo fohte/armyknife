@@ -774,11 +774,14 @@ fn process_hook_event_impl_with_env_and_parent_notification_and_config_cache(
                     .work_type
                     .as_ref()
                     .map(|_| cached_hook_config(&config_cache));
+                let effective_work_types = work_type_config
+                    .as_ref()
+                    .map(|config| super::work_types::resolve_for_session(config, &session.cwd));
                 side_effects.sync_tmux(
                     pane_id.as_deref(),
                     Some(session.status),
                     Some(&session),
-                    work_type_config.as_ref().map(|config| &config.agent),
+                    effective_work_types.as_ref(),
                     sessions_dir,
                 );
             }
@@ -1046,6 +1049,9 @@ fn process_hook_event_impl_with_env_and_parent_notification_and_config_cache(
 
     let work_type_config = (may_contain_work_type || session.work_type.is_some())
         .then(|| cached_hook_config(&config_cache));
+    let effective_work_types = work_type_config
+        .as_ref()
+        .map(|config| super::work_types::resolve_for_session(config, &session.cwd));
 
     // Update session fields
     session.updated_at = now;
@@ -1275,8 +1281,8 @@ fn process_hook_event_impl_with_env_and_parent_notification_and_config_cache(
         };
     }
 
-    if let Some(config) = &work_type_config {
-        work_type::update_session_work_type(&mut session, event, &input, &config.agent);
+    if let Some(work_types) = &effective_work_types {
+        work_type::update_session_work_type(&mut session, event, &input, work_types);
     }
     let vibe_setting_requested = vibe::enable_on_prompt_submit(event, &input, &mut session);
 
@@ -1455,7 +1461,7 @@ fn process_hook_event_impl_with_env_and_parent_notification_and_config_cache(
         session.tmux_info.as_ref().map(|info| info.pane_id.as_str()),
         Some(session.status),
         Some(&session),
-        work_type_config.as_ref().map(|config| &config.agent),
+        effective_work_types.as_ref(),
         sessions_dir,
     );
 

@@ -194,34 +194,36 @@ it('keeps Nav category order and sorts unknown categories after Done', () => {
     {
       ...session('guide-in-progress', 'sample project', 'in_progress'),
       workType: 'release-guide',
+      workTypeNavLabel: 'Guides',
     },
     {
       ...session('guide-later', 'sample project', 'later'),
       workType: 'release-guide',
+      workTypeNavLabel: 'Guides',
     },
     {
       ...session('guide-waiting', 'sample project', 'waiting'),
       workType: 'release-guide',
+      workTypeNavLabel: 'Guides',
     },
     {
       ...session('guide-done', 'sample project', 'done'),
       workType: 'release-guide',
+      workTypeNavLabel: 'Guides',
     },
     {
       ...session('guide-unknown', 'sample project', 'future_category'),
       workType: 'release-guide',
+      workTypeNavLabel: 'Guides',
     },
     {
       ...session('guide-needs-action', 'sample project', 'needs_action'),
       workType: 'release-guide',
+      workTypeNavLabel: 'Guides',
     },
   ] as const
 
-  expect(
-    buildWorkTypeNavGroups(sessions, {
-      'release-guide': 'Guides',
-    }),
-  ).toEqual([
+  expect(buildWorkTypeNavGroups(sessions)).toEqual([
     {
       label: 'Guides',
       sessions: [
@@ -242,11 +244,13 @@ it('sorts Nav sessions by their elapsed anchors after sparse updates', () => {
       ...session('session-a', 'sample project', 'in_progress'),
       elapsedSeconds: 10,
       workType: 'release-guide',
+      workTypeNavLabel: 'Guides',
     },
     {
       ...session('session-b', 'sample project', 'in_progress'),
       elapsedSeconds: 50,
       workType: 'release-guide',
+      workTypeNavLabel: 'Guides',
     },
   ] as const
   const elapsedAnchors = new Map([
@@ -257,7 +261,6 @@ it('sorts Nav sessions by their elapsed anchors after sparse updates', () => {
   expect(
     buildWorkTypeNavGroups(
       sessions,
-      { 'release-guide': 'Guides' },
       (sessionId) => elapsedAnchors.get(sessionId) ?? null,
     ),
   ).toEqual([
@@ -265,5 +268,25 @@ it('sorts Nav sessions by their elapsed anchors after sparse updates', () => {
       label: 'Guides',
       sessions: [sessions[1], sessions[0]],
     },
+  ])
+})
+
+it('groups the same work type by each session repository label', () => {
+  const sessions = [
+    {
+      ...session('session-one', 'First role', 'in_progress'),
+      workType: 'project-management',
+      workTypeNavLabel: 'Planning',
+    },
+    {
+      ...session('session-two', 'Second role', 'in_progress'),
+      workType: 'project-management',
+      workTypeNavLabel: 'Operations',
+    },
+  ] as const
+
+  expect(buildWorkTypeNavGroups(sessions)).toEqual([
+    { label: 'Operations', sessions: [sessions[1]] },
+    { label: 'Planning', sessions: [sessions[0]] },
   ])
 })

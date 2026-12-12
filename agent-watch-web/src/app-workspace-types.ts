@@ -66,7 +66,6 @@ type AppWorkspaceState = {
   laterMutationPending: boolean
   commandPaletteOpen: boolean
   recentSessionIds: readonly string[]
-  workTypeNavLabels: Readonly<Record<string, string>>
   pendingFocusSessionId: string | null
   closeConfirmationSession: Session | undefined
   closeConfirmationChildren: readonly Session[]

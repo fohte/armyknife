@@ -1,6 +1,6 @@
 use super::super::types::{Engine, HookEvent, HookInput, Session};
 use super::prompt_skill;
-use crate::shared::config::AgentConfig;
+use crate::commands::agent::work_types::WorkTypes;
 
 pub(super) fn may_contain_work_type(event: HookEvent, input: &HookInput) -> bool {
     work_type_candidate(event, input).is_some()
@@ -10,7 +10,7 @@ pub(super) fn update_session_work_type(
     session: &mut Session,
     event: HookEvent,
     input: &HookInput,
-    agent_config: &AgentConfig,
+    work_types: &WorkTypes,
 ) {
     if session.work_type_pinned {
         return;
@@ -27,15 +27,13 @@ pub(super) fn update_session_work_type(
 
     let skill_name = match work_type_candidate(event, input) {
         Some(WorkTypeCandidate::ClaudePrompt(prompt)) => claude_prompt_skill(prompt)
-            .filter(|skill_name| agent_config.work_type(skill_name).is_some())
+            .filter(|skill_name| work_types.contains_key(*skill_name))
             .map(str::to_owned),
-        Some(WorkTypeCandidate::ClaudeSkill(skill_name)) => agent_config
-            .work_type(skill_name)
-            .map(|_| skill_name.to_owned()),
-        Some(WorkTypeCandidate::CodexPrompt(prompt)) => codex_prompt_skill(prompt, agent_config),
-        Some(WorkTypeCandidate::CodexCommand(command)) => {
-            codex_command_skill(command, agent_config)
+        Some(WorkTypeCandidate::ClaudeSkill(skill_name)) => {
+            work_types.get(skill_name).map(|_| skill_name.to_owned())
         }
+        Some(WorkTypeCandidate::CodexPrompt(prompt)) => codex_prompt_skill(prompt, work_types),
+        Some(WorkTypeCandidate::CodexCommand(command)) => codex_command_skill(command, work_types),
         None => None,
     };
 
@@ -93,27 +91,24 @@ fn claude_prompt_skill(prompt: &str) -> Option<&str> {
     prompt_skill::leading_prompt_skill(Engine::Claude, prompt)
 }
 
-fn codex_prompt_skill(prompt: &str, agent_config: &AgentConfig) -> Option<String> {
+fn codex_prompt_skill(prompt: &str, work_types: &WorkTypes) -> Option<String> {
     prompt.match_indices('$').find_map(|(offset, _)| {
         let remaining = &prompt[offset + 1..];
         let skill_name: String = remaining
             .chars()
             .take_while(|character| is_skill_name_character(*character))
             .collect();
-        (!skill_name.is_empty() && agent_config.work_type(&skill_name).is_some())
-            .then_some(skill_name)
+        (!skill_name.is_empty() && work_types.contains_key(&skill_name)).then_some(skill_name)
     })
 }
 
-fn codex_command_skill(command: &str, agent_config: &AgentConfig) -> Option<String> {
+fn codex_command_skill(command: &str, work_types: &WorkTypes) -> Option<String> {
     let words = shlex::split(command)
         .unwrap_or_else(|| command.split_whitespace().map(str::to_owned).collect());
 
     words.iter().find_map(|word| {
         let skill_name = skill_name_from_path(word)?;
-        agent_config
-            .work_type(skill_name)
-            .map(|_| skill_name.to_owned())
+        work_types.get(skill_name).map(|_| skill_name.to_owned())
     })
 }
 
@@ -150,10 +145,10 @@ mod tests {
     use crate::shared::config::{AgentWorkTypeColor, AgentWorkTypeConfig, AgentWorkTypeNamedColor};
 
     #[fixture]
-    fn agent_config() -> AgentConfig {
-        let mut config = AgentConfig::default();
+    fn agent_config() -> WorkTypes {
+        let mut work_types = WorkTypes::new();
         for skill_name in ["flow-one", "flow-two"] {
-            config.work_types.insert(
+            work_types.insert(
                 skill_name.to_owned(),
                 AgentWorkTypeConfig {
                     icon: "*".to_owned(),
@@ -163,7 +158,7 @@ mod tests {
                 },
             );
         }
-        config
+        work_types
     }
 
     type HookInputFactory = fn(Value) -> HookInput;
@@ -296,7 +291,7 @@ mod tests {
         Some("flow-one"),
     )]
     fn updates_work_type_for_configured_skills(
-        agent_config: AgentConfig,
+        agent_config: WorkTypes,
         hook_input_factory: HookInputFactory,
         session_factory: SessionFactory,
         #[case] event: HookEvent,
@@ -340,7 +335,7 @@ mod tests {
         json!({"engine": "codex", "prompt": "Please use $flow-two for this task."}),
     )]
     fn preserves_pinned_work_type(
-        agent_config: AgentConfig,
+        agent_config: WorkTypes,
         hook_input_factory: HookInputFactory,
         session_factory: SessionFactory,
         #[case] event: HookEvent,
@@ -519,7 +514,7 @@ mod tests {
         }),
     )]
     fn preserves_work_type_without_configured_skill(
-        agent_config: AgentConfig,
+        agent_config: WorkTypes,
         hook_input_factory: HookInputFactory,
         session_factory: SessionFactory,
         #[case] event: HookEvent,

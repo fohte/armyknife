@@ -164,6 +164,15 @@ pub(super) async fn session_tree<S: SessionSource>(
             .into_iter()
             .filter(|(session_id, _)| missing_repo_ids.contains(session_id)),
     );
+    let work_type_nav_labels_by_id = crate::commands::agent::work_types::nav_labels_by_session_id(
+        &snapshot.vibe_config,
+        tree_sessions.iter().map(|session| SessionWorkType {
+            session_id: &session.session_id,
+            cwd: &session.cwd,
+            work_type: session.work_type.as_deref(),
+        }),
+        &repo_by_id,
+    );
     let vibe_modes = super::session_vibe_modes(&snapshot, &tree_sessions, &repo_by_id).await?;
     let turns = user_turns(tree_sessions.iter(), &snapshot.agent_config)
         .into_iter()
@@ -258,12 +267,17 @@ pub(super) async fn session_tree<S: SessionSource>(
                 .get(&session.session_id)
                 .cloned()
                 .unwrap_or_default();
+            let work_type_nav_label = work_type_nav_labels_by_id
+                .get(&session.session_id)
+                .cloned()
+                .flatten();
             TreeSessionView {
                 row: SessionRowView::new(
                     session,
                     SessionRowDetails {
                         category,
                         kind,
+                        work_type_nav_label,
                         title,
                         preview,
                         elapsed_seconds,

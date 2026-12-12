@@ -808,10 +808,32 @@
         "max"
       ]
     },
+    "RepoAgentConfig": {
+      "description": "Agent settings that can be overridden for one repository.",
+      "type": "object",
+      "properties": {
+        "work_types": {
+          "description": "Display configuration for work types available in this repository.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/AgentWorkTypeConfig"
+          },
+          "default": {}
+        }
+      },
+      "additionalProperties": false
+    },
     "RepoConfig": {
       "description": "Per-repository configuration.",
       "type": "object",
       "properties": {
+        "agent": {
+          "description": "Agent settings scoped to this repository.",
+          "$ref": "#/$defs/RepoAgentConfig",
+          "default": {
+            "work_types": {}
+          }
+        },
         "ai": {
           "description": "AI-related per-repo overrides (e.g., reviewer set for `a ai review wait`).",
           "$ref": "#/$defs/AiConfig",

@@ -246,12 +246,11 @@ it('finds starred and work-type sessions in search results', () => {
   const workType = {
     ...session('work-type', 'Review delivery', 'in_progress', null, 'beta'),
     workType: 'project-management',
+    workTypeNavLabel: 'PM',
   }
 
   const results = ['Starred', 'PM'].map((query) =>
-    buildCommandPaletteGroups([starred, workType], query, 'all', [], {
-      'project-management': 'PM',
-    }),
+    buildCommandPaletteGroups([starred, workType], query, 'all', []),
   )
 
   expect(results).toEqual([

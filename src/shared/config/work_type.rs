@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 /// Display settings for a configured work type.
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema-gen", schemars(extend("additionalProperties" = false)))]
-#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct AgentWorkTypeConfig {
     /// Icon shown in the agent watch marker.
     pub icon: String,

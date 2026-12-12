@@ -16,7 +16,6 @@ pub(super) enum SessionsFeedResponse {
     Full {
         token: String,
         revision: i64,
-        work_type_nav_labels: HashMap<String, String>,
         sessions: Vec<SessionView>,
     },
     Delta {
@@ -25,8 +24,6 @@ pub(super) enum SessionsFeedResponse {
         updated_sessions: Vec<SessionView>,
         removed_session_ids: Vec<String>,
         session_order: Vec<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        work_type_nav_labels: Option<HashMap<String, String>>,
     },
 }
 
@@ -68,7 +65,6 @@ pub(super) fn session_feed_response(
         return Ok(SessionsFeedResponse::Full {
             token,
             revision: response.revision,
-            work_type_nav_labels: response.work_type_nav_labels,
             sessions: response.sessions,
         });
     };
@@ -99,9 +95,6 @@ pub(super) fn session_feed_response(
         .filter(|session| !current_by_id.contains_key(session.id.as_str()))
         .map(|session| session.id.clone())
         .collect();
-    let work_type_nav_labels = (previous.work_type_nav_labels != response.work_type_nav_labels)
-        .then_some(response.work_type_nav_labels);
-
     Ok(SessionsFeedResponse::Delta {
         token,
         revision: response.revision,
@@ -112,7 +105,6 @@ pub(super) fn session_feed_response(
             .iter()
             .map(|session| session.id.clone())
             .collect(),
-        work_type_nav_labels,
     })
 }
 

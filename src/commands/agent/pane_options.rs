@@ -1,6 +1,7 @@
 use crate::commands::agent::types::{Session, SessionStatus};
+use crate::commands::agent::work_types::WorkTypes;
 use crate::infra::tmux;
-use crate::shared::config::{AgentConfig, AgentWorkTypeColor, AgentWorkTypeNamedColor};
+use crate::shared::config::{AgentWorkTypeColor, AgentWorkTypeNamedColor};
 
 pub(crate) const TMUX_CC_PANE_STATUS_OPTION: &str = "@armyknife-cc-pane-status";
 pub(crate) const TMUX_CC_PANE_WORK_TYPE_OPTION: &str = "@armyknife-cc-pane-work-type";
@@ -9,14 +10,14 @@ pub(crate) const TMUX_AGENT_STATUS_KIND_OPTION: &str = "@armyknife-agent-status-
 pub(crate) fn tmux_option_commands(
     pane_id: &str,
     session: Option<&Session>,
-    config: &AgentConfig,
+    work_types: &WorkTypes,
 ) -> Vec<Vec<String>> {
     let status = session
         .filter(|session| session.status != SessionStatus::Ended)
         .map(|session| session.display_symbol().to_string());
     let work_type = session
         .and_then(|session| session.work_type.as_deref())
-        .and_then(|work_type| config.work_type(work_type))
+        .and_then(|work_type| work_types.get(work_type))
         .map(|config| format!("#[fg={}]{}", tmux_color(config.color), config.icon));
     let agent_status_kind = session
         .filter(|session| session.status != SessionStatus::Ended)
@@ -121,9 +122,9 @@ mod tests {
         }
     }
 
-    fn config_with_work_type(color: AgentWorkTypeColor) -> AgentConfig {
-        let mut config = AgentConfig::default();
-        config.work_types.insert(
+    fn config_with_work_type(color: AgentWorkTypeColor) -> WorkTypes {
+        let mut work_types = WorkTypes::default();
+        work_types.insert(
             "review".to_string(),
             AgentWorkTypeConfig {
                 icon: "⚙".to_string(),
@@ -132,7 +133,7 @@ mod tests {
                 persistent: false,
             },
         );
-        config
+        work_types
     }
 
     #[test]
@@ -340,7 +341,7 @@ mod tests {
     #[test]
     fn tmux_options_unset_when_session_cannot_be_loaded() {
         assert_eq!(
-            tmux_option_commands("%42", None, &AgentConfig::default()),
+            tmux_option_commands("%42", None, &WorkTypes::default()),
             vec![
                 vec![
                     "set-option",

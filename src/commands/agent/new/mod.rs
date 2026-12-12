@@ -58,7 +58,7 @@ pub struct CommonNewArgs {
     #[arg(long)]
     pub label: Option<String>,
 
-    /// Initial work type for the new session, using the workflow skill name.
+    /// Initial work type label for the new session.
     /// A matching `agent.work_types` entry controls its display metadata.
     #[arg(long)]
     pub kind: Option<String>,
