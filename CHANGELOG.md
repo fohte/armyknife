@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1149](https://github.com/fohte/armyknife/compare/v0.1.1148...v0.1.1149) (2026-12-12)
+
+
+### Features
+
+* **agent:** support expiring type overrides ([#2807](https://github.com/fohte/armyknife/issues/2807)) ([c29fa79](https://github.com/fohte/armyknife/commit/c29fa79ccee94573b314c70264d4bb7b8ef8f3c2))
+
 ## [0.1.1148](https://github.com/fohte/armyknife/compare/v0.1.1147...v0.1.1148) (2026-12-12)
 
 
