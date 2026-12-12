@@ -440,7 +440,7 @@ mod tests {
             json: true,
         }))
     )]
-    fn parses_work_type_commands(argv: &[&str], expected: AgentCommands) {
+    fn parses_work_type_commands(#[case] argv: &[&str], #[case] expected: AgentCommands) {
         let actual = TestCli::try_parse_from(argv.iter().copied())
             .expect("work type command should parse")
             .command;
@@ -1169,7 +1169,7 @@ mod tests {
         assert_eq!(
             (previous, current),
             (
-                expected_status(old_version, WorkTypeDeliveryStatus::Applied),
+                expected_status(old_version.clone(), WorkTypeDeliveryStatus::Applied),
                 expected_status(new_version, WorkTypeDeliveryStatus::Pending),
             ),
         );
