@@ -2663,6 +2663,7 @@ mod tests {
                 "parentId": null,
                 "engine": "claude",
                 "workType": null,
+                "workTypeNavLabel": null,
                 "category": "later",
                 "isActive": true,
                 "kind": "Stopped",
@@ -2698,6 +2699,35 @@ mod tests {
                 expected_child_tree(serde_json::json!({ "mode": "repo_disabled" })),
             ),
         );
+    }
+
+    #[tokio::test]
+    async fn session_tree_route_resolves_work_type_nav_label() {
+        let mut source = source();
+        source.sessions[0].work_type = Some("sample-role".to_string());
+        source.all_sessions[0] = source.sessions[0].clone();
+        source.vibe_config = Arc::new(Config {
+            agent: AgentConfig {
+                work_types: HashMap::from([(
+                    "sample-role".to_string(),
+                    AgentWorkTypeConfig {
+                        icon: "◇".to_string(),
+                        color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Cyan),
+                        nav_label: Some("Sample roles".to_string()),
+                    },
+                )]),
+                ..AgentConfig::default()
+            },
+            ..Config::default()
+        });
+
+        let (status, tree) = session_tree_response(source, "child-session").await;
+
+        let mut expected = expected_child_tree(serde_json::json!({ "mode": "repo_disabled" }));
+        expected["sessions"][0]["workType"] = serde_json::json!("sample-role");
+        expected["sessions"][0]["workTypeNavLabel"] = serde_json::json!("Sample roles");
+
+        assert_eq!((status, tree), (StatusCode::OK, expected));
     }
 
     #[rstest]
@@ -2783,6 +2813,7 @@ mod tests {
                         "parentId": null,
                         "engine": "claude",
                         "workType": null,
+                        "workTypeNavLabel": null,
                         "category": "in_progress",
                         "isActive": true,
                         "kind": null,
@@ -2857,6 +2888,7 @@ mod tests {
                         "parentId": null,
                         "engine": "codex",
                         "workType": "development",
+                        "workTypeNavLabel": null,
                         "category": "later",
                         "isActive": true,
                         "kind": "Stopped",
@@ -2883,6 +2915,7 @@ mod tests {
                         "parentId": "child-session",
                         "engine": "claude",
                         "workType": null,
+                        "workTypeNavLabel": null,
                         "category": "needs_action",
                         "isActive": true,
                         "kind": "Stopped",
