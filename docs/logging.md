@@ -42,7 +42,7 @@ jq -c 'select(.span.run_id == "abcd1234")' "$LOG"
 jq -c 'select(.session == "sample-session")' "$LOG"
 
 # Events from one subsystem
-jq -c 'select(.event | startswith("agent.auto_compact"))' "$LOG"
+jq -c 'select((.event // "") | startswith("agent.auto_compact"))' "$LOG"
 
 # Follow the current log
 tail -F "$LOG" | jq -c .
@@ -50,4 +50,4 @@ tail -F "$LOG" | jq -c .
 
 ## Adding events
 
-Search `src/` for existing event fields with `rg -n 'event\s*=' src`. Add event names as fully qualified `<area>.<verb>` values and keep filterable data in structured fields rather than formatted strings. When a workflow needs correlated events, create a span at its entry point with a short `run_id`; use one event per independently useful concern.
+Search `src/` for existing event fields with `rg -n 'event\s*=' src`. Add event names as fully qualified `<area>.<verb>` values, and match `<area>` to the span name so `startswith("<area>")` on `event` and `.span.name == "<area>"` select the same events. Keep filterable values in structured fields; use `%expr` (`Display`) instead of `?expr` (`Debug`) when the value needs stable filtering. When a workflow needs correlated events, create a span at its entry point with a short `run_id`; use one event per independently useful concern.

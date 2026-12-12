@@ -46,6 +46,8 @@ Files attached in the browser are added to the prompt sent to the session. A mes
 
 The conversation can also show local images referenced by an assistant reply's Markdown. On first load, watch-web snapshots eligible PNG, JPEG, GIF, or WebP files from absolute local paths. Each source image must be a regular file no larger than 10 MiB; a reply can display up to 16 images with 50 MiB combined. Cached image copies expire after 30 days.
 
+Deleting a session also removes its saved image copies.
+
 ## Registering a local Web UI
 
 An agent can register a local development interface so it appears beside its conversation:
