@@ -445,7 +445,7 @@ mod tests {
             .expect("work type command should parse")
             .command;
 
-        assert_eq!(actual, expected);
+        assert!(actual == expected);
     }
 
     #[fixture]
