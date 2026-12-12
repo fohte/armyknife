@@ -514,8 +514,7 @@
         },
         "persistent": {
           "description": "Keep this work type as the session role and inject the latest Claude Code skill contents.",
-          "type": "boolean",
-          "default": false
+          "type": "boolean"
         }
       },
       "additionalProperties": false,
