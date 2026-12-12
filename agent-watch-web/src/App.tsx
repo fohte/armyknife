@@ -76,9 +76,6 @@ function AppContent() {
     recordSessionSnapshot,
   } = useAppSessionOperations(sessions)
   const { nowMs } = useLaterDeadlineClock(optimisticSessions)
-  const [workTypeNavLabels, setWorkTypeNavLabels] = useState<
-    Record<string, string>
-  >({})
   const { sessionRevisions, recordSessionChanges } =
     useSessionRefreshRevisions()
   const notifyReviewDocumentsChanged = useCallback(() => {
@@ -154,7 +151,6 @@ function AppContent() {
     selectedId,
     setShowAllInProgress,
     setShowAllWaiting,
-    workTypeNavLabels,
     view,
     setError,
   })
@@ -291,7 +287,6 @@ function AppContent() {
     sessionElapsedStore,
     recordSessionSnapshot,
     recordSessionChanges,
-    setWorkTypeNavLabels,
     setSessions,
     setSessionsReceivedAt,
     setLoaded,
@@ -418,7 +413,6 @@ function AppContent() {
           laterMutationPending,
           commandPaletteOpen,
           recentSessionIds,
-          workTypeNavLabels,
           pendingFocusSessionId,
           closeConfirmationSession,
           closeConfirmationChildren,

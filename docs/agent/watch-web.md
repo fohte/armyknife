@@ -10,7 +10,7 @@ The server listens on `127.0.0.1:4317` by default. Use `a agent watch-web --help
 
 ## Using the interface
 
-The Inbox groups sessions by whether they need action, are later, waiting, in progress, or done. The Board groups sessions by project and can hide quiet projects. Open a session to inspect its conversation and use the available actions for messages, permission requests, questions, proposals, and todos.
+The Inbox groups sessions by whether they need action, are later, waiting, in progress, or done. The Board groups sessions by project and can hide quiet projects. Open a session to inspect its conversation and use the available actions for messages, permission requests, questions, proposals, and todos. A permission-denied card can approve a one-time retry only when Claude Code supplied a classifier verdict; without a verdict, the card is display-only.
 
 Sessions can be marked for Today or moved to Later. A session with an active parent or child has a Tree view, and a session with a live review document has a Review view. The command palette also provides immediate or when-idle restarts for eligible sessions.
 

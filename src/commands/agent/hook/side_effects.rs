@@ -9,8 +9,8 @@ use super::super::types::{
 };
 #[cfg(not(test))]
 use super::super::{archive_tq_session_detached, bg};
+use crate::commands::agent::work_types::WorkTypes;
 use crate::infra::tmux;
-use crate::shared::config::AgentConfig;
 
 pub(super) type PrContextCapture = Arc<dyn Fn(&Path) -> Option<SessionPrContext> + Send + Sync>;
 
@@ -332,7 +332,7 @@ impl SideEffects {
         pane_id: Option<&str>,
         status: Option<SessionStatus>,
         session: Option<&Session>,
-        agent_config: Option<&AgentConfig>,
+        work_types: Option<&WorkTypes>,
         sessions_dir: &Path,
     ) {
         #[cfg(test)]
@@ -345,7 +345,7 @@ impl SideEffects {
             ));
         }
         if self.tmux {
-            LiveTmuxStatusSyncer.sync(pane_id, status, session, agent_config, sessions_dir);
+            LiveTmuxStatusSyncer.sync(pane_id, status, session, work_types, sessions_dir);
         }
     }
 

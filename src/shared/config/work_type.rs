@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 /// Display settings for a configured work type.
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema-gen", schemars(extend("additionalProperties" = false)))]
-#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct AgentWorkTypeConfig {
     /// Icon shown in the agent watch marker.
     pub icon: String,
@@ -14,6 +14,14 @@ pub struct AgentWorkTypeConfig {
     /// Heading used for this work type's session list in the agent watch navigation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nav_label: Option<String>,
+
+    /// Keep this work type as the session role and inject the latest Claude Code skill contents.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub persistent: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// Display settings for an agent watch marker without a named work type.
@@ -108,21 +116,31 @@ mod tests {
             icon: '◇'
             color: cyan
         "},
-        None
+        (None, false)
     )]
     #[case::configured(
         indoc! {"
             icon: '◇'
             color: cyan
             nav_label: Workflows
+            persistent: true
         "},
-        Some("Workflows")
+        (Some("Workflows"), true)
     )]
-    fn work_type_config_deserializes_optional_nav_label(
+    #[case::nav_label_without_persistence(
+        indoc! {"
+            icon: '◇'
+            color: cyan
+            nav_label: Workflows
+        "},
+        (Some("Workflows"), false)
+    )]
+    fn work_type_config_deserializes_persistence_with_nav_label(
         #[case] yaml: &str,
-        #[case] nav_label: Option<&str>,
+        #[case] expected: (Option<&str>, bool),
     ) {
         let actual: AgentWorkTypeConfig = serde_yaml::from_str(yaml).unwrap();
+        let (nav_label, persistent) = expected;
 
         assert_eq!(
             actual,
@@ -130,6 +148,7 @@ mod tests {
                 icon: "◇".to_owned(),
                 color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Cyan),
                 nav_label: nav_label.map(str::to_owned),
+                persistent,
             },
         );
     }

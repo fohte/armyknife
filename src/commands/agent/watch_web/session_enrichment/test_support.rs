@@ -253,6 +253,7 @@ pub(super) fn session(session_id: &str, pr_context: Option<SessionPrContext>) ->
         engine: Engine::Claude,
         model: None,
         effort: None,
+        persistent_skill: None,
     }
 }
 

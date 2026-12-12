@@ -414,6 +414,7 @@ fn restore_missing_session(
         engine: pane_session.engine.unwrap_or(Engine::Claude),
         model: None,
         effort: None,
+        persistent_skill: None,
     });
 
     let mut changed = session.restore_from_archive();
@@ -646,6 +647,7 @@ mod tests {
             engine: Engine::Codex,
             model: None,
             effort: None,
+            persistent_skill: None,
         };
 
         assert_eq!(

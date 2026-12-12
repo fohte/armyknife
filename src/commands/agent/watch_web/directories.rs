@@ -346,6 +346,7 @@ mod tests {
             engine: crate::commands::agent::types::Engine::Claude,
             model: None,
             effort: None,
+            persistent_skill: None,
         }
     }
 

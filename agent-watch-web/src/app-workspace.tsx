@@ -337,7 +337,6 @@ export function AppWorkspace({
             }}
             recentSessionIds={state.recentSessionIds}
             sessions={state.sessions}
-            workTypeNavLabels={state.workTypeNavLabels}
             pendingFocusSessionId={state.pendingFocusSessionId}
             mobile={state.isMobile}
           />

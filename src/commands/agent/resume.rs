@@ -805,6 +805,7 @@ mod tests {
                 engine,
                 model: None,
                 effort: None,
+                persistent_skill: None,
             }
         }
 
@@ -1104,6 +1105,7 @@ mod tests {
                 engine: Engine::Claude,
                 model: None,
                 effort: None,
+                persistent_skill: None,
             }
         }
 

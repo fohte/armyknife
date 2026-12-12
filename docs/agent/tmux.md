@@ -16,7 +16,7 @@ The status option is updated when session state changes, and the status bar is r
 
 ## Pane borders
 
-Agent hooks write pane-scoped options for session status, the configured agent status kind, and the configured work-type icon and color. `a agent watch` also refreshes the linked tq task options after task data is fetched. Reference them from `pane-border-format`:
+Agent hooks write pane-scoped options for session status, the configured agent status kind, and the work-type icon and color resolved for the session's repository. `a agent watch` also refreshes the linked tq task options after task data is fetched. Reference them from `pane-border-format`:
 
 ```tmux
 set -g pane-border-format '#{@armyknife-cc-pane-status}#{@armyknife-agent-status-kind}#{@armyknife-cc-pane-work-type} #{@armyknife-tq-task}'
@@ -36,7 +36,11 @@ The `-b` option runs `a agent tmux mark-read` in the background so a focus trans
 
 ## Status bar action
 
-`a agent list --tmux` prints the highest-priority pending user action across sessions, or nothing when there is no action to show. Add it to a tmux status line:
+`a agent list --tmux` prints the highest-priority pending user action across sessions, or nothing when there is no action to show.
+
+Actions are prioritized as `failed`, `crit`, `body`, configured user status, `allow`, then `ask`. Ties go to the session with the oldest update.
+
+Add it to a tmux status line:
 
 ```tmux
 set -g status-right '#(a agent list --tmux)'

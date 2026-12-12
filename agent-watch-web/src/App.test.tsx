@@ -204,7 +204,7 @@ function renderSessionHistoryProbe() {
 }
 
 function projectSessions(): Session[] {
-  return [
+  const sessions = [
     session(
       'session-guide-old',
       'Review the release notes',
@@ -238,6 +238,11 @@ function projectSessions(): Session[] {
       'release-guide',
     ),
   ]
+  return sessions.map((entry) =>
+    entry.workType === 'release-guide'
+      ? { ...entry, workTypeNavLabel: 'Guides' }
+      : entry,
+  )
 }
 
 const openSessionCases = [
@@ -437,7 +442,6 @@ it('keeps ended sessions out of Board projects and work-type navigation', () => 
         isEnded: true,
       },
     ],
-    workTypeNavLabels: { 'ended-work-type': 'Ended type' },
   })
 
   act(() => {
@@ -612,7 +616,6 @@ it.each(openSessionCases)(
     publishSessions({
       revision: 1,
       sessions: projectSessions(),
-      workTypeNavLabels: { 'release-guide': 'Guides' },
     })
     act(() => {
       dispatchKey(window, 'B', { shiftKey: true })
@@ -658,7 +661,6 @@ it('omits the work type list when no display labels are configured', () => {
         'release-guide',
       ),
     ],
-    workTypeNavLabels: {},
   })
 
   expect(container.querySelectorAll('.work-type-nav')).toHaveLength(0)
@@ -670,18 +672,20 @@ it('shows configured work-type sessions within the needs-action group', () => {
   publishSessions({
     revision: 1,
     sessions: [
-      session(
-        'session-pm',
-        'Coordinate a project',
-        'needs_action',
-        8,
-        'sample project',
-        null,
-        [],
-        'project-management',
-      ),
+      {
+        ...session(
+          'session-pm',
+          'Coordinate a project',
+          'needs_action',
+          8,
+          'sample project',
+          null,
+          [],
+          'project-management',
+        ),
+        workTypeNavLabel: 'PM',
+      },
     ],
-    workTypeNavLabels: { 'project-management': 'PM' },
   })
   act(() => {
     dispatchKey(window, 'k', { metaKey: true })
@@ -711,18 +715,20 @@ it('opens a configured Later session from Nav while Later is collapsed', () => {
   publishSessions({
     revision: 1,
     sessions: [
-      session(
-        'session-later-guide',
-        'Defer a report',
-        'later',
-        8,
-        'sample project',
-        null,
-        [],
-        'release-guide',
-      ),
+      {
+        ...session(
+          'session-later-guide',
+          'Defer a report',
+          'later',
+          8,
+          'sample project',
+          null,
+          [],
+          'release-guide',
+        ),
+        workTypeNavLabel: 'Guides',
+      },
     ],
-    workTypeNavLabels: { 'release-guide': 'Guides' },
   })
 
   act(() => {
@@ -1413,12 +1419,7 @@ function publishSessions(
     (id) => !responseSessionIds.has(id),
   )
   act(() => {
-    onSessions(
-      { workTypeNavLabels: {}, ...response },
-      changedSessionIds,
-      changedSessions,
-      removedSessionIds,
-    )
+    onSessions(response, changedSessionIds, changedSessions, removedSessionIds)
   })
 }
 
@@ -4905,7 +4906,6 @@ it('closes the mobile navigation after opening a session from a work type', () =
   publishSessions({
     revision: 1,
     sessions: projectSessions(),
-    workTypeNavLabels: { 'release-guide': 'Guides' },
   })
   clickButton('[aria-label="Open navigation"]')
   act(() => {

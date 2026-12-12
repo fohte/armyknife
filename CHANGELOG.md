@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.1.1155](https://github.com/fohte/armyknife/compare/v0.1.1154...v0.1.1155) (2026-12-12)
+
+
+### Features
+
+* **agent:** preserve persistent work type guidance ([#2826](https://github.com/fohte/armyknife/issues/2826)) ([4fe3490](https://github.com/fohte/armyknife/commit/4fe34900ef4f9cb77fb3a6338193cffd5b43ddcd))
+* **agent:** support repository-scoped work types ([#2821](https://github.com/fohte/armyknife/issues/2821)) ([4396661](https://github.com/fohte/armyknife/commit/4396661c1e517c19d11fbaef5ce378cda700057d))
+
+## [0.1.1154](https://github.com/fohte/armyknife/compare/v0.1.1153...v0.1.1154) (2026-12-12)
+
+
+### Bug Fixes
+
+* **agent:** skip hooks from Codex exec ([#2824](https://github.com/fohte/armyknife/issues/2824)) ([58f5877](https://github.com/fohte/armyknife/commit/58f58772cd0d8c21e6b05cebac8dc285b3c565ef))
+
 ## [0.1.1153](https://github.com/fohte/armyknife/compare/v0.1.1152...v0.1.1153) (2026-12-12)
 
 

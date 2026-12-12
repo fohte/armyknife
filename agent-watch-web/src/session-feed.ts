@@ -53,14 +53,12 @@ type SessionsFeedResponse =
       mode: 'full'
       token: string
       revision: number
-      workTypeNavLabels?: Record<string, string>
       sessions: Session[]
     }
   | {
       mode: 'delta'
       token: string
       revision: number
-      workTypeNavLabels?: Record<string, string>
       updatedSessions: Session[]
       removedSessionIds: string[]
       sessionOrder: string[]
@@ -134,6 +132,9 @@ function isSession(value: unknown): value is Session {
     (value['workType'] === undefined ||
       value['workType'] === null ||
       typeof value['workType'] === 'string') &&
+    (value['workTypeNavLabel'] === undefined ||
+      value['workTypeNavLabel'] === null ||
+      typeof value['workTypeNavLabel'] === 'string') &&
     typeof category === 'string' &&
     (kind === null || typeof kind === 'string') &&
     typeof value['title'] === 'string' &&
@@ -150,13 +151,6 @@ function isSession(value: unknown): value is Session {
   )
 }
 
-function isWorkTypeNavLabels(value: unknown): value is Record<string, string> {
-  return (
-    isRecord(value) &&
-    Object.values(value).every((label) => typeof label === 'string')
-  )
-}
-
 function isSessionArray(value: unknown): value is Session[] {
   return Array.isArray(value) && value.every(isSession)
 }
@@ -168,16 +162,11 @@ function isStringArray(value: unknown): value is string[] {
 }
 
 function isSessionsFeedResponse(value: unknown): value is SessionsFeedResponse {
-  const workTypeNavLabels = isRecord(value)
-    ? value['workTypeNavLabels']
-    : undefined
-
   if (
     !isRecord(value) ||
     typeof value['token'] !== 'string' ||
     value['token'].length === 0 ||
-    typeof value['revision'] !== 'number' ||
-    (workTypeNavLabels !== undefined && !isWorkTypeNavLabels(workTypeNavLabels))
+    typeof value['revision'] !== 'number'
   ) {
     return false
   }
@@ -230,9 +219,6 @@ function applySessionsFeedResponse(
     const response: SessionsResponse = {
       revision: body.revision,
       sessions: body.sessions,
-      ...(body.workTypeNavLabels === undefined
-        ? {}
-        : { workTypeNavLabels: body.workTypeNavLabels }),
     }
     return ok({ token: body.token, response })
   }
@@ -267,12 +253,9 @@ function applySessionsFeedResponse(
     return err(new Error('Session delta is invalid'))
   }
 
-  const workTypeNavLabels =
-    body.workTypeNavLabels ?? current.response.workTypeNavLabels
   const response: SessionsResponse = {
     revision: body.revision,
     sessions,
-    ...(workTypeNavLabels === undefined ? {} : { workTypeNavLabels }),
   }
   return ok({ token: body.token, response })
 }

@@ -1115,6 +1115,7 @@ pub(super) mod test_support {
             engine: Engine::Claude,
             model: None,
             effort: None,
+            persistent_skill: None,
         }
     }
 }
