@@ -55,53 +55,44 @@ const cliProxyApiUsage: CliproxyApiUsage = {
   error: null,
   accounts: [
     {
-      id: 'fixture-account-cedar',
-      label: 'Cedar',
-      status: 'active',
-      statusMessage: 'ready',
+      id: 'main@example.com',
+      label: null,
+      status: null,
+      statusMessage: null,
       disabled: false,
       unavailable: false,
       nextRetryAfter: null,
       cooldowns: [],
       quota: {
-        observedAt: '2026-11-16T11:00:00Z',
-        fiveHour: {
-          status: 'allowed',
-          usedPercentage: 42,
-          resetsAt: nowSeconds + 3_600,
-        },
+        observedAt: new Date(nowSeconds * 1_000).toISOString(),
+        fiveHour: { status: null, usedPercentage: null, resetsAt: null },
         sevenDay: {
           status: 'allowed',
-          usedPercentage: 68,
-          resetsAt: nowSeconds + 172_800,
+          usedPercentage: 62,
+          resetsAt: nowSeconds + 262_800,
         },
       },
     },
     {
-      id: 'fixture-account-maple',
-      label: 'Maple',
-      status: 'error',
-      statusMessage: 'weekly quota exhausted',
+      id: 'sub@example.com',
+      label: null,
+      status: null,
+      statusMessage: null,
       disabled: false,
-      unavailable: true,
-      nextRetryAfter: '2026-11-17T12:30:00.123456789Z',
-      cooldowns: [
-        {
-          reason: 'weekly quota',
-          retry_at: '2026-11-17T20:30:00.123456789+08:00',
-        },
-      ],
+      unavailable: false,
+      nextRetryAfter: null,
+      cooldowns: [],
       quota: {
-        observedAt: '2026-11-16T12:00:00Z',
+        observedAt: new Date((nowSeconds - 9 * 3_600) * 1_000).toISOString(),
         fiveHour: {
-          status: null,
-          usedPercentage: null,
-          resetsAt: null,
+          status: 'allowed',
+          usedPercentage: 40,
+          resetsAt: nowSeconds + 7_800,
         },
         sevenDay: {
-          status: 'rejected',
-          usedPercentage: 100,
-          resetsAt: nowSeconds + 345_600,
+          status: 'allowed',
+          usedPercentage: 30,
+          resetsAt: nowSeconds + 439_200,
         },
       },
     },
@@ -130,9 +121,23 @@ export const BothEnginesShowTheirWindows: Story = {
   name: 'The panel shows 5h and 7d quota for both engines',
 }
 
-export const ProxyAccountsShowSeparateResetsAndRemainingTotals: Story = {
-  name: 'The panel shows separate resets and a weekly-only account',
+export const ProxyAccountsArePooledIntoTheClaudeRow: Story = {
+  name: 'The claude row pools the proxy accounts and keeps them collapsed',
   args: { cliProxyApi: cliProxyApiUsage },
+}
+
+export const ProxyAccountsAreListedWhenOpened: Story = {
+  name: 'The claude row lists each proxy account, one with an unknown 5h',
+  args: { cliProxyApi: cliProxyApiUsage, proxyDefaultOpen: true },
+}
+
+export const MobileProxyAccountsAreListedWhenOpened: Story = {
+  name: 'The opened proxy accounts keep a tall tap target in the mobile drawer',
+  args: {
+    cliProxyApi: cliProxyApiUsage,
+    proxyDefaultOpen: true,
+    isMobile: true,
+  },
 }
 
 export const ProxyRefreshFailed: Story = {

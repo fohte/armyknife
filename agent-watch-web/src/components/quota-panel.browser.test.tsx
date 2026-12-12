@@ -2,7 +2,11 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import type { CliproxyApiUsage, EngineQuota } from '#agent-usage'
+import type {
+  CliproxyApiAccount,
+  CliproxyApiUsage,
+  EngineQuota,
+} from '#agent-usage'
 import { QuotaPanel } from '#components/quota-panel'
 
 let container: HTMLDivElement
@@ -43,20 +47,32 @@ function visibleQuotaState(element: HTMLElement) {
   ]
 }
 
-function proxyAccountPanelState(element: HTMLElement) {
+function windowRows(windows: Iterable<Element>) {
+  return Array.from(windows).map((window) => [
+    window.firstElementChild?.textContent ?? null,
+    window.querySelector('.quota-window-percentage')?.textContent ?? null,
+    window.querySelector('.quota-window-reset')?.textContent ?? null,
+  ])
+}
+
+function proxyPanelState(element: HTMLElement) {
+  const toggle = element.querySelector('.quota-proxy-toggle')
   const accounts = Array.from(
     element.querySelectorAll<HTMLElement>('.quota-proxy-account'),
   ).map((account) => [
-    account.querySelector('.quota-engine-name')?.textContent ?? null,
-    account.querySelector('.quota-proxy-state')?.textContent ?? null,
-    Array.from(account.querySelectorAll('.quota-window')).map((window) => [
-      window.querySelector('.quota-window-percentage')?.textContent ?? null,
-      window.querySelector('.quota-window-reset')?.textContent ?? null,
-    ]),
-    account.querySelector('.quota-proxy-observed')?.textContent ?? null,
+    account.querySelector('.quota-proxy-account-name')?.textContent ?? null,
+    account.querySelector('.quota-proxy-flag')?.textContent ?? null,
+    windowRows(account.querySelectorAll('.quota-window')),
   ])
-  const remaining = element.querySelector('.quota-proxy-total')?.textContent
-  return { accounts, remaining }
+  return {
+    directEngines: Array.from(
+      element.querySelectorAll('.quota-engine-name'),
+    ).map((name) => name.textContent),
+    toggle: toggle?.textContent ?? null,
+    expanded: toggle?.getAttribute('aria-expanded') ?? null,
+    pool: windowRows(element.querySelectorAll('.quota-proxy > .quota-window')),
+    accounts,
+  }
 }
 
 function directQuotaPanelState(element: HTMLElement) {
@@ -68,19 +84,6 @@ function directQuotaPanelState(element: HTMLElement) {
   ])
   const proxyError = element.querySelector('.quota-panel-error')?.textContent
   return { directRows, proxyError }
-}
-
-function incompleteProxyPanelState(element: HTMLElement) {
-  const total = element.querySelector('.quota-proxy-total')?.textContent
-  const account = element.querySelector<HTMLElement>('.quota-proxy-account')
-  const quota = Array.from(
-    account?.querySelectorAll('.quota-window') ?? [],
-  ).map((window) => [
-    window.querySelector('.quota-window-percentage')?.textContent ?? null,
-    window.querySelector('.quota-window-reset')?.textContent ?? null,
-  ])
-  const observed = element.querySelector('.quota-proxy-observed')?.textContent
-  return { total, quota, observed }
 }
 
 it('hides an expired window while preserving the current window', () => {
@@ -151,101 +154,6 @@ it('right-aligns the quota reset time', () => {
   expect(getComputedStyle(resetTime).textAlign).toBe('right')
 })
 
-it('shows weekly-only proxy quota and account retry times', () => {
-  const nowSeconds = 1_800_000_000
-  const proxyUsage: CliproxyApiUsage = {
-    error: null,
-    accounts: [
-      {
-        id: 'fixture-account-cedar',
-        label: 'Cedar',
-        status: 'active',
-        statusMessage: 'ready',
-        disabled: false,
-        unavailable: false,
-        nextRetryAfter: null,
-        cooldowns: [],
-        quota: {
-          observedAt: new Date((nowSeconds - 7_200) * 1_000).toISOString(),
-          fiveHour: {
-            status: 'allowed',
-            usedPercentage: 42,
-            resetsAt: nowSeconds + 3_600,
-          },
-          sevenDay: {
-            status: 'allowed',
-            usedPercentage: 68,
-            resetsAt: nowSeconds + 86_400,
-          },
-        },
-      },
-      {
-        id: 'fixture-account-maple',
-        label: 'Maple',
-        status: 'error',
-        statusMessage: 'weekly quota exhausted',
-        disabled: false,
-        unavailable: true,
-        nextRetryAfter: '2027-01-15T09:00:00.123456789Z',
-        cooldowns: [
-          {
-            reason: 'weekly quota',
-            retry_at: '2027-01-15T17:00:00.123456789+08:00',
-          },
-        ],
-        quota: {
-          observedAt: new Date((nowSeconds - 60) * 1_000).toISOString(),
-          fiveHour: {
-            status: null,
-            usedPercentage: null,
-            resetsAt: null,
-          },
-          sevenDay: {
-            status: 'rejected',
-            usedPercentage: 100,
-            resetsAt: nowSeconds + 172_800,
-          },
-        },
-      },
-    ],
-  }
-
-  act(() => {
-    root?.render(
-      <QuotaPanel
-        cliProxyApi={proxyUsage}
-        nowSeconds={nowSeconds}
-        quotas={{ claude: null, codex: null }}
-      />,
-    )
-  })
-
-  expect(proxyAccountPanelState(container)).toEqual({
-    accounts: [
-      [
-        'Cedar',
-        'active: ready',
-        [
-          ['42%', '1h0m'],
-          ['68%', '1d0h'],
-        ],
-        'Observed 2h ago · 2027-01-15T06:00:00.000Z',
-      ],
-      [
-        'Maple',
-        'error: weekly quota exhausted · unavailable · retry after 1h0m',
-        [
-          ['--', '--'],
-          ['100%', '2d0h'],
-        ],
-        'Observed 1m ago · 2027-01-15T07:59:00.000Z',
-      ],
-    ],
-    remaining:
-      'Remaining total5h 58.0% (1/2 accounts) · 7d 32.0% (2/2 accounts)',
-  })
-})
-
 it('keeps direct Claude and Codex quotas visible when proxy refresh fails', () => {
   const nowSeconds = 1_800_000_000
   const quota: EngineQuota = {
@@ -291,52 +199,207 @@ it('keeps direct Claude and Codex quotas visible when proxy refresh fails', () =
   })
 })
 
-it('does not estimate a proxy total when an account has no utilization', () => {
-  const nowSeconds = 1_800_000_000
-  const proxyUsage: CliproxyApiUsage = {
-    error: null,
-    accounts: [
-      {
-        id: 'fixture-account-cedar',
-        label: 'Cedar',
-        status: 'active',
-        statusMessage: null,
-        disabled: false,
-        unavailable: false,
-        nextRetryAfter: null,
-        cooldowns: null,
-        quota: {
-          observedAt: null,
-          fiveHour: {
-            status: null,
-            usedPercentage: null,
-            resetsAt: nowSeconds + 3_600,
-          },
-          sevenDay: {
-            status: null,
-            usedPercentage: null,
-            resetsAt: null,
-          },
-        },
-      },
-    ],
+const proxyNowSeconds = 1_800_000_000
+
+function proxyAccount(
+  id: string,
+  quota: CliproxyApiAccount['quota'],
+): CliproxyApiAccount {
+  return {
+    id,
+    label: id,
+    status: null,
+    statusMessage: null,
+    disabled: false,
+    unavailable: false,
+    nextRetryAfter: null,
+    cooldowns: null,
+    quota,
   }
+}
+
+const noQuotaWindow = { status: null, usedPercentage: null, resetsAt: null }
+
+const proxyUsage: CliproxyApiUsage = {
+  error: null,
+  accounts: [
+    proxyAccount('main@example.com', {
+      observedAt: new Date(proxyNowSeconds * 1_000).toISOString(),
+      fiveHour: noQuotaWindow,
+      sevenDay: {
+        status: 'allowed',
+        usedPercentage: 62,
+        resetsAt: proxyNowSeconds + 262_800,
+      },
+    }),
+    proxyAccount('sub@example.com', {
+      observedAt: new Date((proxyNowSeconds - 9 * 3_600) * 1_000).toISOString(),
+      fiveHour: {
+        status: 'allowed',
+        usedPercentage: 40,
+        resetsAt: proxyNowSeconds + 7_800,
+      },
+      sevenDay: {
+        status: 'allowed',
+        usedPercentage: 30,
+        resetsAt: proxyNowSeconds + 439_200,
+      },
+    }),
+  ],
+}
+
+function renderProxyPanel(cliProxyApi: CliproxyApiUsage) {
   act(() => {
     root?.render(
       <QuotaPanel
-        cliProxyApi={proxyUsage}
-        nowSeconds={nowSeconds}
-        quotas={{ claude: null, codex: null }}
+        cliProxyApi={cliProxyApi}
+        nowSeconds={proxyNowSeconds}
+        quotas={{
+          claude: {
+            engine: 'claude',
+            rateLimits: {
+              fiveHour: {
+                usedPercentage: 41,
+                resetsAt: proxyNowSeconds + 7_800,
+                windowSeconds: 18_000,
+              },
+              sevenDay: null,
+            },
+            observedAt: '2030-01-15T12:00:00Z',
+          },
+          codex: null,
+        }}
       />,
     )
   })
+}
 
-  expect(incompleteProxyPanelState(container)).toEqual({
-    total: 'Remaining total5h -- (0/1 accounts) · 7d -- (0/1 accounts)',
-    quota: [
-      ['--', '1h0m'],
-      ['--', '--'],
+it('replaces the direct claude row with the pooled proxy accounts, collapsed by default', () => {
+  renderProxyPanel(proxyUsage)
+
+  expect(proxyPanelState(container)).toEqual({
+    directEngines: ['codex'],
+    toggle: 'claude2 accounts',
+    expanded: 'false',
+    pool: [
+      ['5h', '51%', '2h10m'],
+      ['7d', '46%', '3d1h'],
     ],
-    observed: 'Quota not recorded',
+    accounts: [],
+  })
+})
+
+it('lists each account with its own windows when the claude heading is pressed', () => {
+  renderProxyPanel(proxyUsage)
+  const toggle = container.querySelector<HTMLButtonElement>(
+    '.quota-proxy-toggle',
+  )
+  act(() => {
+    toggle?.click()
+  })
+
+  expect(proxyPanelState(container)).toEqual({
+    directEngines: ['codex'],
+    toggle: 'claude2 accounts',
+    expanded: 'true',
+    pool: [
+      ['5h', '51%', '2h10m'],
+      ['7d', '46%', '3d1h'],
+    ],
+    accounts: [
+      ['main@example.com', '5h unknown', [['7d', '62%', '3d1h']]],
+      [
+        'sub@example.com',
+        '9h ago',
+        [
+          ['5h', '40%', '2h10m'],
+          ['7d', '30%', '5d2h'],
+        ],
+      ],
+    ],
+  })
+})
+
+it('shows placeholders in the pooled rows when no account has a value', () => {
+  renderProxyPanel({
+    error: null,
+    accounts: [
+      proxyAccount('main@example.com', {
+        observedAt: null,
+        fiveHour: {
+          status: null,
+          usedPercentage: null,
+          resetsAt: proxyNowSeconds + 3_600,
+        },
+        sevenDay: noQuotaWindow,
+      }),
+    ],
+  })
+
+  expect(proxyPanelState(container)).toEqual({
+    directEngines: ['codex'],
+    toggle: 'claude1 account· 1 issue',
+    expanded: 'false',
+    pool: [
+      ['5h', '--', '--'],
+      ['7d', '--', '--'],
+    ],
+    accounts: [],
+  })
+})
+
+it('flags accounts with issues, counts failing ones as used up and leaves out ones with no data', () => {
+  const problem = (
+    id: string,
+    overrides: Partial<CliproxyApiAccount>,
+  ): CliproxyApiAccount => ({
+    ...proxyAccount(id, {
+      observedAt: null,
+      fiveHour: noQuotaWindow,
+      sevenDay: noQuotaWindow,
+    }),
+    ...overrides,
+  })
+  renderProxyPanel({
+    error: null,
+    accounts: [
+      ...proxyUsage.accounts,
+      problem('team@example.com', { status: 'error' }),
+      problem('spare@example.com', {
+        unavailable: true,
+        nextRetryAfter: new Date((proxyNowSeconds + 840) * 1_000).toISOString(),
+      }),
+      problem('old@example.com', { disabled: true }),
+      problem('new@example.com', {}),
+    ],
+  })
+  act(() => {
+    container.querySelector<HTMLButtonElement>('.quota-proxy-toggle')?.click()
+  })
+  const state = proxyPanelState(container)
+
+  expect(state).toEqual({
+    directEngines: ['codex'],
+    toggle: 'claude6 accounts· 4 issues',
+    expanded: 'true',
+    pool: [
+      ['5h', '80%', '2h10m'],
+      ['7d', '78%', '3d1h'],
+    ],
+    accounts: [
+      ['main@example.com', '5h unknown', [['7d', '62%', '3d1h']]],
+      [
+        'sub@example.com',
+        '9h ago',
+        [
+          ['5h', '40%', '2h10m'],
+          ['7d', '30%', '5d2h'],
+        ],
+      ],
+      ['team@example.com', 'auth error', []],
+      ['spare@example.com', 'unavailable · retry 14m', []],
+      ['old@example.com', 'disabled', []],
+      ['new@example.com', 'no data yet', []],
+    ],
   })
 })
