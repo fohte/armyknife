@@ -12,13 +12,13 @@ use super::transcript::read_total_tokens;
 use crate::commands::agent::store;
 use crate::commands::agent::types::Engine;
 
-#[derive(Subcommand, Clone, PartialEq, Eq)]
+#[derive(Subcommand, Clone, Debug, PartialEq, Eq)]
 pub enum UsageCommands {
     /// Record the Claude Code status-line JSON from stdin
     Record(RecordArgs),
 }
 
-#[derive(Args, Clone, PartialEq, Eq)]
+#[derive(Args, Clone, Debug, PartialEq, Eq)]
 pub struct RecordArgs {}
 
 pub fn run(command: &UsageCommands) -> Result<()> {

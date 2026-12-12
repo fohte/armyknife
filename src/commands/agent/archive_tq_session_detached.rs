@@ -1,4 +1,4 @@
-//! `a agent archive-tq-session-detached` (hidden) subcommand.
+//! `a agent internal archive-tq-session-detached` command.
 //!
 //! Spawned once a session is confirmed `Ended` (never `Paused` — a paused
 //! session must stay resumable), after a confirmed session end or when a

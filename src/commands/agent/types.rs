@@ -102,9 +102,9 @@ pub(crate) fn resolve_session_option_with(
 }
 
 /// Tmux window-scoped user option holding the aggregated Claude Code status
-/// symbols for the window. `a agent hook` writes it whenever a session's state
+/// symbols for the window. `a agent hook event` writes it whenever a session's state
 /// changes, so tmux's `window-status-format` can read `#{@armyknife-cc-window-status}`
-/// directly instead of re-running `a agent window-status` on every redraw.
+/// directly instead of re-running `a agent tmux window-status` on every redraw.
 pub const TMUX_WINDOW_STATUS_OPTION: &str = "@armyknife-cc-window-status";
 
 /// Tmux window-scoped user option mirroring the `label` of the window's

@@ -598,7 +598,7 @@
       "additionalProperties": false
     },
     "AutoCompactConfig": {
-      "description": "Configuration for automatically running `/compact` against sessions that\nhave been idle for `idle_timeout` while the prompt cache is still warm.\n\nThe Stop hook spawns a detached `a agent auto-compact schedule` process for\neach Stop event. After `idle_timeout` of inactivity (anchored on the Stop\nhook fire time), it SIGTERMs the live `claude` process and then re-runs\n`claude -r <id> -p \"/compact\"` so that the compaction itself benefits from\nthe still-warm prompt cache.",
+      "description": "Configuration for automatically running `/compact` against sessions that\nhave been idle for `idle_timeout` while the prompt cache is still warm.\n\nThe Stop hook spawns a detached `a agent internal auto-compact schedule` process for\neach Stop event. After `idle_timeout` of inactivity (anchored on the Stop\nhook fire time), it SIGTERMs the live `claude` process and then re-runs\n`claude -r <id> -p \"/compact\"` so that the compaction itself benefits from\nthe still-warm prompt cache.",
       "type": "object",
       "properties": {
         "enabled": {

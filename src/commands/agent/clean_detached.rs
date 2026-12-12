@@ -1,4 +1,4 @@
-//! `a agent clean-detached` (hidden) subcommand.
+//! `a agent internal clean-detached` command.
 //!
 //! Non-interactive batch worktree cleanup designed to be spawned in the
 //! background by `a agent watch`. The caller is responsible for detaching

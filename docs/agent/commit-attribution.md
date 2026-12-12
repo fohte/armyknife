@@ -8,12 +8,14 @@ Add the command below to the `prepare-commit-msg` Git hook script already used f
 
 ```sh
 #!/bin/sh
-a agent attribution prepare-commit-msg "$1"
+a agent hook attribution prepare-commit-msg "$1"
 ```
 
 ## What the hook records
 
 The hook resolves the calling session using the provider environment and session record described in [session tracking](session-tracking.md). It reads the session's provider, model, and effort from armyknife's session record.
+
+The previous `a agent attribution ...` form remains accepted during migration.
 
 For a usable session record, it adds the provider's co-author identity and the recorded model identifier without normalization. Claude Code uses its `Claude Code` name and `noreply@anthropic.com` address; Codex uses `Codex` and `noreply@openai.com`. A non-empty, trailer-safe effort is included after the model. For example, the trailer has this general shape:
 
@@ -25,4 +27,4 @@ If the session ID, session record, or usable model is unavailable, the commit me
 
 If loading the session or replacing the message file fails, armyknife leaves the original message in place, writes a diagnostic to stderr, and lets Git continue.
 
-Attribution records provider metadata only. The compatibility `pre-tool-use` command passes through a provider proxy response; it does not inspect or change command permissions. The implementation is in `src/commands/agent/attribution/mod.rs`.
+Attribution records provider metadata only. The `a agent hook attribution pre-tool-use` command passes through a provider proxy response; it does not inspect or change command permissions. The implementation is in `src/commands/agent/attribution/mod.rs`.

@@ -71,7 +71,9 @@ mod tests {
         ])
         .expect("notification arguments should parse");
 
-        let crate::cli::Commands::Agent(AgentCommands::ParentNotification(args)) = cli.command
+        let crate::cli::Commands::Agent(AgentCommands::Compatibility(
+            super::super::compat::CompatCommands::ParentNotification(args),
+        )) = cli.command
         else {
             panic!("CLI should parse a parent notification");
         };

@@ -1,4 +1,4 @@
-//! `a agent generate-title-detached` (hidden) subcommand.
+//! `a agent internal generate-title-detached` command.
 //!
 //! Non-interactive title generation designed to be spawned in the
 //! background by `a agent watch` (see `tui::title_generate::spawn_detached_title_generation`).
