@@ -4,13 +4,11 @@ armyknife supports git-style hooks for command lifecycle events. Place executabl
 
 A synchronous hook fails the calling command if it exits with a non-zero status, or if the file exists without execute permission. A hook that does not exist is silently skipped. `pre-worktree-delete`, `post-worktree-delete`, `web-ui-expose`, and `web-ui-unexpose` are best-effort exceptions.
 
-> **Behavior change (post 0.1.160).** Earlier versions only printed a warning on hook failure and continued the calling command. Synchronous hooks (including `post-worktree-create` and `pre-session-start`) now abort the calling command on a non-zero exit or a non-executable file. Worktree deletion hooks are exceptions: `pre-worktree-delete` runs best-effort and `post-worktree-delete` runs detached, so neither blocks deletion.
-
 ## `web-ui-expose` and `web-ui-unexpose`
 
 When watch-web starts, it opens a separate loopback relay for each registered local web interface and calls `web-ui-expose` with that relay URL and port. The URL keeps the registered interface's path and query. The relay forwards HTTP requests, streaming responses, and WebSocket connections to the registered local port. The hook may print an external URL to stdout; watch-web stores that URL for remote clients. A missing hook or empty output leaves the interface without an external URL, while the local relay remains available. A failed expose hook also leaves it without an external URL until a retry succeeds.
 
-When a registration disappears or watch-web shuts down, watch-web calls `web-ui-unexpose` with the relay URL and port plus the URL returned by `web-ui-expose`, if any, then closes the relay. watch-web also records successful exposures and unexposes registrations left by a previous process when it starts or synchronizes. Failed expose and unexpose attempts are retried with exponential backoff, starting after 2 seconds and capped at 10 minutes. Each retry occurs during a synchronization after its delay expires. Failed unexpose attempts remain recorded. If the port is already assigned to an active relay, watch-web discards the stale record without calling the hook, which acts on the port and could remove the active relay's exposure. Hooks time out after 30 seconds. Failures are logged and do not interrupt cleanup. Adding or removing a registration only updates the session record; hook execution follows when watch-web observes that change.
+When a registration disappears or watch-web shuts down, watch-web calls `web-ui-unexpose` with the relay URL and port plus the URL returned by `web-ui-expose`, if any, then closes the relay. It also cleans up exposures left by a previous process when it starts or synchronizes. Failed expose and unexpose attempts are retried during later synchronizations; failures do not interrupt cleanup. Adding or removing a registration updates the session record, and the hook runs when watch-web observes that change.
 
 | Variable                       | Description                                        |
 | ------------------------------ | -------------------------------------------------- |
@@ -93,7 +91,7 @@ pkill -f "$ARMYKNIFE_WORKTREE_PATH" || true
 
 Starts after a worktree has been removed successfully by `a agent close`, `a agent clean`, or the clean view in `a agent watch`. armyknife starts the hook in a detached session before it cleans up tmux panes, then continues without waiting for the hook to finish. A hook failure or a failure to start it does not undo deletion; startup failures are logged as warnings. The hook's working directory is the parent repository root.
 
-This hook lets repository-specific scripts perform follow-up work after deletion. The built-in base-conflict notification was removed; add any replacement behavior to this hook. For example, gate repository-specific follow-up work on the merge status:
+Use this hook for repository-specific follow-up work after deletion. For example, gate the work on the merge status:
 
 ```sh
 #!/bin/sh
@@ -142,7 +140,7 @@ Example: forbid links to issues or PRs in other organizations. Symlinking the sa
 # Match any github.com link to an issue/PR, then filter out the allow-listed owner.
 if grep -oE 'https?://github\.com/[^/]+/[^/]+/(issues|pull)/[0-9]+' \
     "$ARMYKNIFE_PR_BODY_FILE" \
-    | grep -vE '^https?://github\.com/fohte/'; then
+    | grep -vE '^https?://github\.com/example-org/'; then
   echo "cross-org issue/PR links are not allowed" >&2
   exit 1
 fi
