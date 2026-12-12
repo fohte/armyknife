@@ -122,7 +122,7 @@ pub(super) fn set_override(
     profile_override: &AgentProfileTypeOverride,
     now: DateTime<Utc>,
 ) -> Result<()> {
-    let overrides = overrides_mapping(document, now)?;
+    let overrides = pruned_overrides_mapping(document, now)?;
     overrides.insert(
         Value::String(type_name.to_string()),
         serde_yaml::to_value(profile_override).context("failed to serialize profile override")?,
@@ -135,13 +135,16 @@ pub(super) fn clear_override(
     type_name: &str,
     now: DateTime<Utc>,
 ) -> Result<()> {
-    overrides_mapping(document, now)?.remove(type_name);
+    pruned_overrides_mapping(document, now)?.remove(type_name);
     Ok(())
 }
 
 /// Drop expired entries on every write so they do not accumulate. Entries that fail to
 /// parse are kept because they may hold settings the user still wants to repair.
-fn overrides_mapping(document: &mut Value, now: DateTime<Utc>) -> Result<&mut serde_yaml::Mapping> {
+fn pruned_overrides_mapping(
+    document: &mut Value,
+    now: DateTime<Utc>,
+) -> Result<&mut serde_yaml::Mapping> {
     let agent = mapping_child(document, "agent")?;
     let overrides = mapping_child(agent, "profile_overrides")?
         .as_mapping_mut()
