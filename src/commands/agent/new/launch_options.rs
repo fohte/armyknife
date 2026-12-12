@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, bail};
 
 use crate::commands::agent::types::{Engine, ReasoningEffort};
+use crate::commands::agent::work_types::WorkTypes;
 use crate::shared::config::{
     AgentProfileTypeEngine, Config, ResolvedAgentProfileType, ResolvedLaunchOptions,
 };
@@ -106,6 +107,22 @@ pub(super) fn validate_type_selection(common: &CommonNewArgs, config: &Config) -
     Ok(())
 }
 
+pub(super) fn validate_kind_selection(
+    common: &CommonNewArgs,
+    work_types: &WorkTypes,
+) -> Result<()> {
+    let Some(kind) = common.kind.as_deref() else {
+        return Ok(());
+    };
+    if !work_types.contains_key(kind) {
+        bail!(
+            "unknown work type `{kind}`; configured work types: {}",
+            crate::shared::config::format_sorted_names(work_types.keys())
+        );
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,6 +162,45 @@ mod tests {
             "
         })
         .unwrap()
+    }
+
+    #[rstest]
+    #[case::configured_kind("sample-role", true, Ok(()))]
+    #[case::unknown_kind(
+        "missing-role",
+        true,
+        Err("unknown work type `missing-role`; configured work types: sample-role")
+    )]
+    #[case::empty_effective_set(
+        "missing-role",
+        false,
+        Err("unknown work type `missing-role`; configured work types: (none)")
+    )]
+    fn validates_kind_against_effective_work_types(
+        #[case] kind: &str,
+        #[case] work_types_configured: bool,
+        #[case] expected: Result<(), &str>,
+    ) {
+        let cli = TestCli::try_parse_from(["a", "--kind", kind]).unwrap();
+        let work_types = if work_types_configured {
+            crate::commands::agent::work_types::WorkTypes::from([(
+                "sample-role".to_string(),
+                crate::shared::config::AgentWorkTypeConfig {
+                    icon: "R".to_string(),
+                    color: crate::shared::config::AgentWorkTypeColor::Named(
+                        crate::shared::config::AgentWorkTypeNamedColor::Cyan,
+                    ),
+                    nav_label: None,
+                },
+            )])
+        } else {
+            crate::commands::agent::work_types::WorkTypes::new()
+        };
+
+        assert_eq!(
+            validate_kind_selection(&cli.common, &work_types).map_err(|error| error.to_string()),
+            expected.map_err(str::to_owned),
+        );
     }
 
     fn review_type_settings_mut(

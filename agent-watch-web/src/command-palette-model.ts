@@ -195,11 +195,7 @@ function baseCommands(): PaletteCommandItem[] {
   ]
 }
 
-function itemMatches(
-  query: string,
-  item: PaletteItem,
-  workTypeNavLabels: Readonly<Record<string, string>> = {},
-) {
+function itemMatches(query: string, item: PaletteItem) {
   switch (item.type) {
     case 'session':
       return matches(
@@ -207,9 +203,7 @@ function itemMatches(
         item.session.title,
         item.session.kind,
         item.session.workType,
-        typeof item.session.workType === 'string'
-          ? workTypeNavLabels[item.session.workType]
-          : undefined,
+        item.session.workTypeNavLabel,
         item.session.task?.title,
         item.session.task === null
           ? null
@@ -242,7 +236,6 @@ export function buildCommandPaletteGroups(
   input: string,
   selectedScope: PaletteScope,
   recentSessionIds: readonly string[],
-  workTypeNavLabels: Readonly<Record<string, string>> = {},
 ): PaletteGroup[] {
   const { scope, query } = resolveScope(input, selectedScope)
   const tasks = taskItems(sessions)
@@ -287,11 +280,7 @@ export function buildCommandPaletteGroups(
 
   const sessionItems = sessions
     .filter((session) =>
-      itemMatches(
-        query,
-        { type: 'session', id: session.id, session },
-        workTypeNavLabels,
-      ),
+      itemMatches(query, { type: 'session', id: session.id, session }),
     )
     .map((session) => ({ type: 'session' as const, id: session.id, session }))
   const candidates: Array<[PaletteScope, string, PaletteItem[]]> = [
@@ -302,9 +291,7 @@ export function buildCommandPaletteGroups(
   ]
   return candidates.flatMap(([candidateScope, heading, items]) => {
     if (scope !== 'all' && scope !== candidateScope) return []
-    const filtered = items.filter((item) =>
-      itemMatches(query, item, workTypeNavLabels),
-    )
+    const filtered = items.filter((item) => itemMatches(query, item))
     return filtered.length === 0 ? [] : [{ heading, items: filtered }]
   })
 }

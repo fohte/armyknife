@@ -97,6 +97,7 @@ mod tests {
     use crate::commands::agent::types::AgentStatus;
     use crate::commands::agent::types::Session;
     use crate::commands::agent::types::SessionStatus;
+    use crate::commands::agent::work_types::WorkTypes;
     use crate::shared::config::{
         AgentConfig, AgentWorkTypeColor, AgentWorkTypeConfig, AgentWorkTypeMarkerConfig,
     };
@@ -417,6 +418,50 @@ mod tests {
                 buffer[(icon_column, 2)].fg
             ),
             (expected_icon, expected_color)
+        );
+    }
+
+    #[test]
+    fn test_render_uses_work_types_resolved_for_the_session() {
+        let now = Utc::now();
+        let mut session = create_test_session("configured");
+        session.updated_at = now;
+        session.status = SessionStatus::Running;
+        session.work_type = Some("sample-flow".to_string());
+
+        let buffer = render_buffer_with(&[session], Some(1), now, 80, 9, |app| {
+            app.agent_config.work_types.insert(
+                "sample-flow".to_string(),
+                AgentWorkTypeConfig {
+                    icon: "G".to_string(),
+                    color: AgentWorkTypeColor::Named(
+                        crate::shared::config::AgentWorkTypeNamedColor::Cyan,
+                    ),
+                    nav_label: None,
+                },
+            );
+            app.work_types_by_session_id.insert(
+                "configured".to_string(),
+                WorkTypes::from([(
+                    "sample-flow".to_string(),
+                    AgentWorkTypeConfig {
+                        icon: "R".to_string(),
+                        color: AgentWorkTypeColor::Named(
+                            crate::shared::config::AgentWorkTypeNamedColor::Red,
+                        ),
+                        nav_label: None,
+                    },
+                )]),
+            );
+        });
+
+        let icon_column = (WAITING_QUESTION_INDENT - MIN_WORK_TYPE_COLUMN_WIDTH) as u16;
+        assert_eq!(
+            (
+                buffer[(icon_column, 2)].symbol(),
+                buffer[(icon_column, 2)].fg
+            ),
+            ("R", Color::Red)
         );
     }
 
