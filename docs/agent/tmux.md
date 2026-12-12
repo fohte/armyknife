@@ -1,0 +1,66 @@
+# Agent sessions in tmux
+
+Armyknife associates tracked sessions with tmux panes so that session actions, window indicators, and restore hooks can find the same conversation after pane changes. Configure the agent hooks described in [session tracking setup](session-tracking.md#setup) before relying on these integrations.
+
+## Window status and title
+
+Agent hooks keep two window-scoped tmux options current: `@armyknife-cc-window-status` contains the status symbols for sessions in the window, and `@armyknife-cc-window-title` contains the first non-empty session title in pane order. If no session has a title, the title option is empty and the format below falls back to tmux's window name (`#W`).
+
+Reference the options from `window-status-format`:
+
+```tmux
+set -g window-status-format '#{@armyknife-cc-window-status}#I:#{?#{@armyknife-cc-window-title},#{@armyknife-cc-window-title},#W}'
+```
+
+The status option is updated when session state changes, and the status bar is refreshed only when the rendered status or title changes. The symbols have the meanings described in [Agent Watch](watch.md). Use `a agent window-status <window_id>` to print the status on demand for inspection or for a polling-based format.
+
+## Pane borders
+
+Agent hooks write pane-scoped options for session status, the configured agent status kind, and the configured work-type icon and color. `a agent watch` also refreshes the linked tq task options after task data is fetched. Reference them from `pane-border-format`:
+
+```tmux
+set -g pane-border-format '#{@armyknife-cc-pane-status}#{@armyknife-agent-status-kind}#{@armyknife-cc-pane-work-type} #{@armyknife-tq-task}'
+```
+
+Both tq options are refreshed when `a agent watch` fetches task data; the closed flag is set only when tq reports the task as closed. Work-type icons and colors come from [work-type configuration](work-types.md).
+
+## Unread stopped sessions
+
+A stopped session is shown as unread until its pane is focused; another Stop event makes it unread again. To clear the mark when focus changes through tmux key bindings or the mouse, add this hook to tmux configuration:
+
+```tmux
+set-hook -g pane-focus-in 'run-shell -b "a agent mark-read -t #{pane_id}"'
+```
+
+The `-b` option runs `a agent mark-read` in the background so a focus transition does not wait for the disk update. Without the hook, the TUI's focus action still marks the session read.
+
+## Status bar action
+
+`a agent list --tmux` prints the highest-priority pending user action across sessions, or nothing when there is no action to show. Add it to a tmux status line:
+
+```tmux
+set -g status-right '#(a agent list --tmux)'
+```
+
+## tmux-resurrect
+
+tmux-resurrect does not preserve tmux pane user options. Its post-save and post-restore hooks can save and reapply armyknife's session association and the metadata needed to reconstruct the session tree and launch engine:
+
+```tmux
+set -g @resurrect-hook-post-save-all '$HOME/.cargo/bin/a agent resurrect save'
+set -g @resurrect-hook-post-restore-all '$HOME/.cargo/bin/a agent resurrect restore'
+```
+
+Use `$HOME` instead of `~` in these option values because tmux escapes a leading tilde before tmux-resurrect evaluates the hook.
+
+Restore reattaches session IDs to the restored panes and does not start agent processes. If the session record is missing, armyknife rebuilds it as paused when it can recover the pane; an existing nonterminal record whose pane has no live agent process is also marked paused. Resume these sessions from the TUI, watch-web, or their pane. If the saved tmux session or working directory is unavailable, restoration skips that pane and logs a warning.
+
+## Paused-pane marker
+
+For prompt renderers, armyknife maintains a marker file while a pane's session is paused. Its path uses the current temporary directory and user name to avoid collisions on hosts where multiple users share `/tmp`:
+
+```sh
+test -e "${TMPDIR:-/tmp}/armyknife-cc-paused-${USER:-unknown}-${TMUX_PANE}"
+```
+
+The marker is removed for every other session state. `a agent pane-has-paused <pane_id>` is available for manual inspection; prompt renderers can read the file directly to avoid a tmux command on each prompt render.
