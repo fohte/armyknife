@@ -10,11 +10,11 @@ When a session is linked to a tq task, its row shows the task title and number. 
 
 When the terminal is wide enough, `TASKS` and `PROGRESS` appear side by side. Press `Tab` to switch focus; on narrow terminals only the focused pane is shown.
 
-`PROGRESS` follows the selected session. When its session is linked to a tq task and tq data is available, the view combines sessions linked to that task, descendant delegates, and the task's implementation checklist. Project-manager sessions show their own work row. Without a selected task or available checklist data, the view shows the selected session's direct delegates.
+`PROGRESS` follows the selected session. When its session is linked to a tq task and tq data is available, the view combines sessions linked to that task, descendant delegates, and only the checklist named exactly `実装`. Project-manager sessions show their own work row. Without a selected task or available checklist data, the view shows the selected session's direct delegates.
 
-The checklist groups planned work and pull requests by batch. Unmatched delegates appear under a `Checklist outside` group. Checklist entries without a delegate or pull request remain visible as planned work; batches whose pull requests are all merged start collapsed. Use `j` and `k` to select progress rows, `h` and `l` to collapse or expand a group, and `Enter` to toggle a heading or focus a session row. Press `o` on a pull request row to open it in the browser. Press `Esc` or Left Arrow to return focus to `TASKS`.
+The checklist groups planned work and pull requests by batch. Unmatched delegates appear under `チェックリスト外`. Checklist entries without a delegate or pull request remain visible as planned work; batches whose pull requests are all merged start collapsed. Ended delegates without a pull request number or URL are omitted. Rows whose pull request lookup is unavailable display `(PR unavailable)`. Use `j` and `k` to select progress rows, `h` and `l` to collapse or expand a group, and `Enter` to toggle a heading or focus a session row. Press `o` on a pull request row to open it in the browser. Press `Esc` or Left Arrow to return focus to `TASKS`.
 
-Progress columns summarize implementation, diff review, PR body, CI, and merge. The marks are `✓` done, `◐` needs user attention, `●` active, `◷` waiting, and `○` not started or unknown.
+Progress columns summarize implementation, diff review, PR body, CI, and merge. The marks are `✓` done, `◐` needs user attention, `●` active, `◷` waiting, and `○` not started, unknown, or failed CI.
 
 ## Session status symbols
 
@@ -28,7 +28,7 @@ Progress columns summarize implementation, diff review, PR body, CI, and merge. 
 | `⏸`    | Paused and resumable                                                |
 | `✗`    | Failed                                                              |
 
-The unread mark applies to stopped sessions and is cleared when their tmux pane is focused. Configure tmux's `pane-focus-in` hook as described in [tmux integration](tmux.md) to clear it when focus changes outside the TUI as well.
+For when the unread mark is cleared and how to configure tmux focus handling, see [tmux integration](tmux.md).
 
 ## Session titles
 

@@ -24,7 +24,7 @@ The `idle_timeout` is measured from the Stop hook, not from general session-reco
 
 ## Transcript slimming
 
-After an automatic compact, armyknife schedules transcript slimming in a detached worker when the Claude Code transcript exceeds its size threshold. The compaction hook returns without waiting. Slimming rewrites records before the latest compact boundary, while preserving UUIDs that the boundary marks as needed and leaving records at and after the boundary intact. It removes redundant request and attachment payloads and replaces embedded image data with text placeholders.
+On a Claude `SessionStart` event with `source=compact`, armyknife schedules transcript slimming in a detached worker when the transcript exceeds its size threshold. With the Claude hooks installed, this also covers a manually invoked `/compact`. The compaction hook returns without waiting; armyknife's own auto-compact invocation skips other hooks but carries a marker that enables this slim operation. Slimming rewrites records before the latest compact boundary, preserves UUIDs that the boundary marks as needed, and leaves records at and after the boundary intact. It drops API request records, reduces `toolUseResult` payloads to task metadata, replaces embedded image data with text placeholders, and clears payloads from `invoked_skills`, `deferred_tools_*`, `prompt_snapshot`, `instructions`, and `hook_success` attachments while retaining their type and UUID links.
 
 The rewrite uses a temporary file and locks the session and transcript. Concurrent complete transcript appends are reconciled into the replacement. If an existing writer cannot be reconciled, the worker reports an error instead of silently losing appended records; an incomplete appended row is saved for recovery.
 
@@ -38,15 +38,17 @@ The command modifies the transcript in place. See `a agent transcript slim --hel
 
 ## Investigating auto-compact
 
-Use the log location and JSONL setup in [logging](../logging.md), then inspect the records for the affected session:
+Set `$LOG` to today's release-build log path from the log-path section in [logging](../logging.md); use the development log directory for development builds:
 
 ```sh
+LOG="$HOME/.cache/armyknife/logs/armyknife.log.$(date +%F)"
 jq -c 'select(.session == "sample-session")' "$LOG"
 ```
 
 - If no `agent.auto_compact.spawn` record appears after a Stop, verify the Stop hook registration in [session tracking setup](session-tracking.md#setup) and check that `ARMYKNIFE_SKIP_HOOKS` is not suppressing it.
-- A `skipped` record with `reason=disabled` means auto-compact was disabled when the hook ran. `reason=bg_task_pending` is expected while a background task is still active.
-- If the worker was spawned but no schedule start appears, inspect the spawn failure record. If a timer was armed but no decision followed, look for cancellation or worker exit records.
-- When a decision is not to compact, inspect the preceding inputs record to see whether the session resumed, work was still pending, the branch was merged, or the context threshold was not met.
+- A `skipped` record with `reason=disabled` means auto-compact was disabled when the hook ran. `reason=bg_task_pending` is expected while a background task is still active; the next genuine Stop event gets another chance to schedule compaction.
+- If the worker was spawned but no schedule start appears, inspect the spawn failure record.
+- If `agent.auto_compact.schedule.armed` appears without `agent.auto_compact.schedule.decision`, check for `agent.auto_compact.schedule.exit` with `reason=preempted`; a newer Stop replaced that timer.
+- When the decision is not `Compact`, inspect the immediately preceding `agent.auto_compact.schedule.inputs` record. `BelowThreshold` usually means `context_tokens` is below `min_context_tokens`; a missing `context_tokens` means the transcript or usage record could not be read.
 
-Implementation: [auto-compact scheduler](../../src/commands/agent/auto_compact/schedule.rs), [decision rules](../../src/commands/agent/auto_compact/decision.rs), and [transcript worker](../../src/commands/agent/transcript/slim/worker.rs).
+Implementation: [auto-compact scheduler](../../src/commands/agent/auto_compact/schedule.rs), [compact hook trigger](../../src/commands/agent/compact_transcript_slim.rs), [decision rules](../../src/commands/agent/auto_compact/decision.rs), and [transcript worker](../../src/commands/agent/transcript/slim/worker.rs).

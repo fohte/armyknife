@@ -22,7 +22,7 @@ Agent hooks write pane-scoped options for session status, the configured agent s
 set -g pane-border-format '#{@armyknife-cc-pane-status}#{@armyknife-agent-status-kind}#{@armyknife-cc-pane-work-type} #{@armyknife-tq-task}'
 ```
 
-Both tq options are refreshed when `a agent watch` fetches task data; the closed flag is set only when tq reports the task as closed. Work-type icons and colors come from [work-type configuration](work-types.md).
+`@armyknife-tq-task` contains `##<number> <title>` for a linked task. The doubled `##` escapes tmux format parsing so the task number's `#` renders literally. `@armyknife-tq-closed` is set to `1` only when tq reports the task as closed. Both options are refreshed when `a agent watch` fetches task data. Work-type icons and colors come from [work-type configuration](work-types.md).
 
 ## Unread stopped sessions
 
@@ -53,7 +53,7 @@ set -g @resurrect-hook-post-restore-all '$HOME/.cargo/bin/a agent resurrect rest
 
 Use `$HOME` instead of `~` in these option values because tmux escapes a leading tilde before tmux-resurrect evaluates the hook.
 
-Restore reattaches session IDs to the restored panes and does not start agent processes. If the session record is missing, armyknife rebuilds it as paused when it can recover the pane; an existing nonterminal record whose pane has no live agent process is also marked paused. Resume these sessions from the TUI, watch-web, or their pane. If the saved tmux session or working directory is unavailable, restoration skips that pane and logs a warning.
+Restore reattaches session IDs to restored panes and does not start agent processes. If a saved pane is missing but its tmux session, session record, and working directory still exist, armyknife creates a `restore-<session_id>` window for it. If a pane is restored but its session record is missing, armyknife rebuilds the record as paused. An existing nonterminal record whose pane has no live agent process is also marked paused; resume these sessions from the TUI, watch-web, or their pane. If a required tmux session or working directory is unavailable, restoration skips that pane and logs a warning. If the session database cannot be read, restore only reapplies the pane's session-ID option and logs a warning.
 
 ## Paused-pane marker
 

@@ -12,9 +12,21 @@ The server listens on `127.0.0.1:4317` by default. Use `a agent watch-web --help
 
 The Inbox groups sessions by whether they need action, are later, waiting, in progress, or done. The Board groups sessions by project and can hide quiet projects. Open a session to inspect its conversation and use the available actions for messages, permission requests, questions, proposals, and todos.
 
-Sessions can be marked for Today or moved to Later. A session with an active parent or child has a Tree view, and a session with a live review document has a Review view. The command palette also provides immediate or when-idle restarts for eligible sessions. The exact state and actions shown depend on the selected session.
+Sessions can be marked for Today or moved to Later. A session with an active parent or child has a Tree view, and a session with a live review document has a Review view. The command palette also provides immediate or when-idle restarts for eligible sessions.
 
-The server embeds the UI assets from `agent-watch-web/dist` when armyknife is compiled. Release builds include the assets. If a local binary was built without them, the server page displays the SPA build instructions.
+Later until-done adds blockers to the session's primary tq task; a failed blocker returns the session to Needs action. Closing a session with living children requires choosing whether to close them with their descendants or leave them running. Before merging a pull request, watch-web checks that its head SHA still matches and that every lower pull request in its stack is merged; after a successful merge, it tries to close the matching local head worktree. Restart-all in when-idle mode waits for the turn, background tasks, subagents, and permission requests to finish; a Codex thread must also report idle.
+
+The server embeds the UI assets from `agent-watch-web/dist` when armyknife is compiled. Release builds include the assets. To build the SPA and then armyknife from a checkout:
+
+```console
+$ cd agent-watch-web
+$ pnpm install --frozen-lockfile
+$ pnpm run build
+$ cd ..
+$ cargo build
+```
+
+If a local binary was built without the assets, the server page displays the same build instructions.
 
 ## Access through a proxy or tunnel
 
@@ -25,6 +37,8 @@ $ ARMYKNIFE_WATCH_WEB_ALLOWED_HOSTS=watch.example.test a agent watch-web
 ```
 
 Mutation requests and WebSocket upgrades require an `Origin` authority that matches `Host`, including its port. Configure the proxy to preserve matching authorities; adding a hostname to the allowlist does not make watch-web listen on a network interface.
+
+watch-web has no user authentication. Its Host and Origin checks mitigate DNS rebinding and CSRF only; anyone who can reach an allowlisted host can send messages, approve permission requests, and execute commands. Put authentication on the proxy or tunnel before exposing the service.
 
 ## Session files and images
 
@@ -40,7 +54,7 @@ An agent can register a local development interface so it appears beside its con
 $ a agent web-ui add http://127.0.0.1:49321/ --name "Sample preview"
 ```
 
-The URL must use `localhost` or `127.0.0.1` and include a port. Use `a agent web-ui list` to inspect registrations and `a agent web-ui remove <name>` to remove one. See `a agent web-ui --help` for command details.
+The URL must use `localhost` or `127.0.0.1` and include a port. Use `a agent web-ui list` to inspect registrations and `a agent web-ui remove <name>` to remove one. A tracked session receives a SessionStart instruction to register local HTTP interfaces it starts. Registering a name or URL that already exists replaces that registration; the reserved name `crit` cannot be removed with this command. See `a agent web-ui --help` for command details.
 
 For local browser access, watch-web uses the registered local URL. Remote browser access requires the optional `web-ui-expose` hook to publish the session's loopback relay; without an exposed URL, the interface remains local. See [the web UI hook contract](../hooks.md#web-ui-expose-and-web-ui-unexpose) for exposure and cleanup behavior.
 
@@ -60,7 +74,7 @@ $ pnpm install --frozen-lockfile
 $ ./scripts/install
 ```
 
-Start `a agent watch-web` separately. The app opens the server at `http://127.0.0.1:4317`; it does not start or stop the server. If the server is unavailable, the app shows the startup command and retries the connection. The app is unsigned, so macOS may ask to confirm the first launch.
+Rerun `./scripts/install` after pulling updates. It stages the replacement before changing `/Applications/Agent Watch.app`, requires write access to `/Applications`, and never uses `sudo`; if replacing the app fails, the installer restores the previous app. Start `a agent watch-web` separately. The app opens the server at `http://127.0.0.1:4317`; it does not start or stop the server. If the server is unavailable, the app shows the startup command and retries the connection. The app is unsigned, so macOS may ask to confirm the first launch.
 
 For development, `AGENT_WATCH_URL` can point the app to an HTTP URL on `localhost` or `127.0.0.1`. See `agent-watch-desktop/src/config.ts` for the accepted URL form.
 
