@@ -31,6 +31,7 @@ use super::types::{
     SessionPrContext, SessionStatus, TmuxInfo,
 };
 use crate::infra::notification::{Notification, NotificationAction};
+use crate::infra::process::ProcessSnapshot;
 use crate::infra::tmux;
 use crate::shared::cache;
 #[cfg(test)]
@@ -124,6 +125,13 @@ pub fn run(args: &HookArgs) -> Result<()> {
     // Headless runs inherit TMUX_PANE from their parent interactive session;
     // skip them to avoid overwriting the parent's registered session state.
     if is_headless_entrypoint(env::var("CLAUDE_CODE_ENTRYPOINT").ok().as_deref()) {
+        return write_stop_response(args.engine, event, None, &mut io::stdout().lock());
+    }
+
+    if args.engine == Engine::Codex
+        && ProcessSnapshot::capture_for_codex_exec_hook()
+            .is_some_and(|snapshot| snapshot.has_codex_exec_ancestor(std::process::id()))
+    {
         return write_stop_response(args.engine, event, None, &mut io::stdout().lock());
     }
 

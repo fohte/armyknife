@@ -11,7 +11,11 @@ pub(crate) fn current_caller_pane_pid() -> Option<u32> {
 }
 
 mod caller;
+mod codex_exec;
+mod command_line;
 mod worktree;
+
+use command_line::{parse_ps_args_output, resume_process_key};
 
 pub use caller::find_caller_pids_in_path;
 pub use worktree::{ProcessInPath, SHELL_COMMANDS, find_non_shell_processes_in_path};
@@ -29,6 +33,14 @@ pub struct ProcessSnapshot {
     resume_processes: HashMap<(String, String), u32>,
     forked_resume_processes: HashMap<(String, String), Vec<u32>>,
     pgids: HashMap<u32, libc::pid_t>,
+}
+
+struct ProcessRow {
+    pid: u32,
+    ppid: u32,
+    comm: String,
+    command_line: String,
+    pgid: Option<libc::pid_t>,
 }
 
 impl ProcessSnapshot {
@@ -50,6 +62,17 @@ impl ProcessSnapshot {
         let mut snapshot = Self::from_ps_output(&processes);
         snapshot.set_command_lines(&args_text);
         Some(snapshot)
+    }
+
+    /// Captures the ancestor chain and arguments needed to identify Codex exec hooks.
+    pub(crate) fn capture_for_codex_exec_hook() -> Option<Self> {
+        let output = process_table_with_args_command().output().ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        Some(Self::from_ancestor_args_output(&String::from_utf8_lossy(
+            &output.stdout,
+        )))
     }
 
     /// Captures command arguments for checks that distinguish subcommands sharing one executable.
@@ -77,43 +100,50 @@ impl ProcessSnapshot {
     }
 
     fn from_process_table(text: &str, includes_groups: bool) -> Self {
-        let mut children: HashMap<u32, Vec<(u32, String)>> = HashMap::new();
-        let mut parents: HashMap<u32, u32> = HashMap::new();
-        let mut comms: HashMap<u32, String> = HashMap::new();
-        let mut command_lines: HashMap<u32, String> = HashMap::new();
-        let mut pgids: HashMap<u32, libc::pid_t> = HashMap::new();
-        for line in text.lines() {
+        let rows = text.lines().filter_map(|line| {
             let mut columns = line.split_whitespace();
-            let Some(pid) = columns.next().and_then(|value| value.parse::<u32>().ok()) else {
-                continue;
-            };
-            let Some(ppid) = columns.next().and_then(|value| value.parse::<u32>().ok()) else {
-                continue;
-            };
+            let pid = columns.next()?.parse::<u32>().ok()?;
+            let ppid = columns.next()?.parse::<u32>().ok()?;
             let pgid = if includes_groups {
-                let Some(pgid) = columns
-                    .next()
-                    .and_then(|value| value.parse::<libc::pid_t>().ok())
-                else {
-                    continue;
-                };
+                let pgid = columns.next()?.parse::<libc::pid_t>().ok()?;
                 Some(pgid)
             } else {
                 None
             };
             let comm = columns.collect::<Vec<_>>().join(" ");
             if comm.is_empty() {
-                continue;
+                return None;
             }
-            children.entry(ppid).or_default().push((pid, comm.clone()));
-            parents.insert(pid, ppid);
-            comms.insert(pid, comm.clone());
-            command_lines.insert(pid, comm);
-            if let Some(pgid) = pgid {
-                pgids.insert(pid, pgid);
+            Some(ProcessRow {
+                pid,
+                ppid,
+                comm: comm.clone(),
+                command_line: comm,
+                pgid,
+            })
+        });
+        Self::from_process_rows(rows)
+    }
+
+    fn from_process_rows(rows: impl IntoIterator<Item = ProcessRow>) -> Self {
+        let mut children: HashMap<u32, Vec<(u32, String)>> = HashMap::new();
+        let mut parents: HashMap<u32, u32> = HashMap::new();
+        let mut comms: HashMap<u32, String> = HashMap::new();
+        let mut command_lines: HashMap<u32, String> = HashMap::new();
+        let mut pgids: HashMap<u32, libc::pid_t> = HashMap::new();
+        for row in rows {
+            children
+                .entry(row.ppid)
+                .or_default()
+                .push((row.pid, row.comm.clone()));
+            parents.insert(row.pid, row.ppid);
+            comms.insert(row.pid, row.comm);
+            command_lines.insert(row.pid, row.command_line);
+            if let Some(pgid) = row.pgid {
+                pgids.insert(row.pid, pgid);
             }
         }
-        Self {
+        let mut snapshot = Self {
             children,
             parents,
             comms,
@@ -121,11 +151,17 @@ impl ProcessSnapshot {
             resume_processes: HashMap::new(),
             forked_resume_processes: HashMap::new(),
             pgids,
-        }
+        };
+        snapshot.index_resume_processes();
+        snapshot
     }
 
     fn set_command_lines(&mut self, text: &str) {
         self.command_lines = parse_ps_args_output(text);
+        self.index_resume_processes();
+    }
+
+    fn index_resume_processes(&mut self) {
         self.resume_processes.clear();
         self.forked_resume_processes.clear();
         for (&pid, command_line) in &self.command_lines {
@@ -410,6 +446,12 @@ fn process_args_command() -> Command {
     command
 }
 
+fn process_table_with_args_command() -> Command {
+    let mut command = command::new("ps");
+    command.args(["-A", "-ww", "-o", "pid=,ppid=,args="]);
+    command
+}
+
 fn capture_process_table() -> Option<String> {
     let output = command::new("ps")
         .args(["-A", "-o", "pid=,ppid=,comm="])
@@ -430,30 +472,6 @@ fn capture_process_groups_table() -> Option<String> {
         .status
         .success()
         .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-fn parse_ps_args_output(text: &str) -> HashMap<u32, String> {
-    text.lines()
-        .filter_map(|line| {
-            let mut columns = line.split_whitespace();
-            let pid = columns.next()?.parse::<u32>().ok()?;
-            let args = columns.collect::<Vec<_>>().join(" ");
-            (!args.is_empty()).then_some((pid, args))
-        })
-        .collect()
-}
-
-fn resume_process_key(command_line: &str) -> Option<((String, String), bool)> {
-    let args = command_line.split_whitespace().collect::<Vec<_>>();
-    let executable = *args.first()?;
-    let process_name = Path::new(executable).file_name()?.to_str()?;
-    let (resume_command, session_id, forked) = match process_name {
-        "claude" => ("--resume", *args.get(2)?, args.contains(&"--fork-session")),
-        "codex" => ("resume", *args.get(2)?, false),
-        _ => return None,
-    };
-    (args.get(1).copied() == Some(resume_command))
-        .then(|| ((process_name.to_string(), session_id.to_string()), forked))
 }
 
 /// Captures the current working directory of every process visible to the
@@ -507,6 +525,16 @@ mod tests {
             .collect::<Vec<_>>();
 
         assert_eq!(args, ["-A", "-ww", "-o", "pid=,args="]);
+    }
+
+    #[test]
+    fn process_table_with_args_command_requests_parent_ids_and_unlimited_width() {
+        let args = process_table_with_args_command()
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+
+        assert_eq!(args, ["-A", "-ww", "-o", "pid=,ppid=,args="]);
     }
 
     #[rstest]
@@ -591,6 +619,15 @@ mod tests {
         30,
         Some("codex"),
     )]
+    #[case::codex_in_path_with_spaces(
+        indoc! {"
+            10 1 launchd
+            20 10 /Applications/Sample Tool.app/Contents/MacOS/codex
+            30 20 armyknife
+        "},
+        30,
+        Some("codex"),
+    )]
     #[case::nearest_agent_ancestor(
         indoc! {"
             10 1 launchd
@@ -617,6 +654,42 @@ mod tests {
     ) {
         let snapshot = ProcessSnapshot::from_ps_output(processes);
         assert_eq!(snapshot.agent_ancestor_engine(pid), expected);
+    }
+
+    #[rstest]
+    #[case::exec("codex exec prompt", true)]
+    #[case::exec_alias("codex e prompt", true)]
+    #[case::config_before_exec("codex -c feature.flag=true exec prompt", true)]
+    #[case::config_value_with_spaces("codex -c feature.flag=true extra exec prompt", true)]
+    #[case::config_alias_before_exec("codex --config feature.flag=true e prompt", true)]
+    #[case::tui("codex", false)]
+    #[case::tui_with_options("codex --model sample-model --no-alt-screen", false)]
+    #[case::tui_prompt_mentions_exec("codex please explain exec", false)]
+    #[case::option_value_named_exec("codex --model exec resume session-id", false)]
+    #[case::resume("codex resume session-id", false)]
+    #[case::app_server("codex app-server", false)]
+    #[case::prompt_after_terminator("codex -- exec prompt", false)]
+    fn identifies_codex_exec_ancestor(#[case] command_line: &str, #[case] expected: bool) {
+        let processes = indoc::formatdoc! {"
+            10 1 init
+            20 10 {command_line}
+            30 20 armyknife
+        "};
+        let snapshot = ProcessSnapshot::from_ancestor_args_output(&processes);
+
+        assert_eq!(snapshot.has_codex_exec_ancestor(30), expected);
+    }
+
+    #[test]
+    fn uses_the_nearest_codex_ancestor() {
+        let snapshot = ProcessSnapshot::from_ancestor_args_output(indoc! {"
+            10 1 init
+            20 10 codex exec prompt
+            25 20 codex
+            30 25 armyknife
+        "});
+
+        assert!(!snapshot.has_codex_exec_ancestor(30));
     }
 
     #[rstest]
