@@ -16,4 +16,4 @@ Scopes name a domain or resource; the final command names the operation. For exa
 
 `src/cli.rs` defines the top-level CLI. Command groups and their feature modules live under `src/commands/`; shared external integrations live under `src/infra/`, and cross-cutting modules live under `src/shared/`.
 
-Command handlers should delegate to `infra` or `shared` modules instead of holding substantial business logic. Keep domain errors near the module that owns them, and do not make one command depend on a sibling command. The `main()` entry point owns Tokio runtime creation.
+Keep command handlers focused on CLI coordination and prefer `infra` or `shared` modules for behavior reused across features. Keep domain errors near the module that owns them. The `main()` entry point owns Tokio runtime creation.

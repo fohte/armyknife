@@ -23,10 +23,10 @@ Each line is a JSON object. The formatter includes a timestamp, level, target, a
 {
   "timestamp": "2025-01-02T03:04:05.000000Z",
   "level": "INFO",
-  "event": "agent.sweep.start",
+  "event": "agent.auto_compact.schedule.start",
   "session": "sample-session",
-  "target": "a::commands::agent::sweep",
-  "span": { "run_id": "abcd1234", "name": "agent.sweep" }
+  "target": "a::commands::agent::auto_compact::schedule",
+  "span": { "run_id": "abcd1234", "name": "agent.auto_compact.schedule" }
 }
 ```
 
