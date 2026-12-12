@@ -128,6 +128,10 @@ impl ProcessSnapshot {
 
     fn set_command_lines(&mut self, text: &str) {
         self.command_lines = parse_ps_args_output(text);
+        self.index_resume_processes();
+    }
+
+    fn index_resume_processes(&mut self) {
         self.resume_processes.clear();
         self.forked_resume_processes.clear();
         for (&pid, command_line) in &self.command_lines {
@@ -524,10 +528,11 @@ mod tests {
         #[case] session_id: &str,
         #[case] expected: Option<u32>,
     ) {
-        let snapshot = ProcessSnapshot::from_ps_outputs_with_groups(
-            &format!("200 100 200 {process_name}\n"),
-            &format!("200 {command_line}\n"),
-        );
+        let processes = indoc::formatdoc! {"
+            100 1 init
+            200 100 {command_line}
+        "};
+        let snapshot = ProcessSnapshot::from_ps_args_output(&processes);
 
         assert_eq!(
             snapshot.find_resume_process(process_name, session_id),
