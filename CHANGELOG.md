@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1148](https://github.com/fohte/armyknife/compare/v0.1.1147...v0.1.1148) (2026-12-12)
+
+
+### Features
+
+* **agent/watch-web:** show pooled proxy quota ([#2805](https://github.com/fohte/armyknife/issues/2805)) ([ac0b7f7](https://github.com/fohte/armyknife/commit/ac0b7f7232b1a2879d67ea961e42978de4beac6d))
+
 ## [0.1.1147](https://github.com/fohte/armyknife/compare/v0.1.1146...v0.1.1147) (2026-12-11)
 
 
