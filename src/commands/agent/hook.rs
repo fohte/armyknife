@@ -32,8 +32,6 @@ use crate::infra::notification::{Notification, NotificationAction};
 use crate::infra::process::ProcessSnapshot;
 use crate::infra::tmux;
 use crate::shared::cache;
-#[cfg(test)]
-use crate::shared::config::AgentConfig;
 use crate::shared::config::Config;
 use crate::shared::env_var::{EnvVars, parse_ancestor_session_ids};
 use crate::shared::log::short_run_id;
@@ -64,14 +62,15 @@ mod vibe;
 mod watch_web;
 mod work_type;
 
-pub(super) use self::config_cache::{
+use self::config_cache::{
     HookConfigCache, PersistentSkillSessionHint, cached_hook_config, new_hook_config_cache,
     persistent_skill_session, remember_persistent_skill_session,
 };
-pub(super) use self::process::{
+use self::process::process_hook_event_with_config_cache;
+#[cfg(test)]
+use self::process::{
     process_hook_event_impl_with_config_cache, process_hook_event_impl_with_env_and_config_cache,
     process_hook_event_impl_with_instruction_and_config_cache,
-    process_hook_event_with_config_cache,
 };
 
 /// Delay between retries when waiting for transcript to be updated.
@@ -340,12 +339,6 @@ enum ProcessResult {
     StopBlocked(String),
 }
 
-/// Processes a hook event with the given input.
-/// This is the core logic separated from stdin handling for testability.
-fn process_hook_event(event: HookEvent, input: HookInput) -> Result<ProcessResult> {
-    process_hook_event_with_config_cache(event, input, new_hook_config_cache())
-}
-
 /// Marks a Codex session ended after its CLI process exits.
 pub fn codex_process_exited(session_id: &str) -> Result<()> {
     session_lifecycle::codex_process_exited(session_id)
@@ -574,6 +567,7 @@ fn startup_metadata_for_resume(sessions_dir: &Path, input: &HookInput) -> Result
 
 /// Internal implementation that returns ProcessResult for testing.
 /// Accepts sessions_dir as a parameter to allow testing with temporary directories.
+#[cfg(test)]
 fn process_hook_event_impl(
     event: HookEvent,
     input: HookInput,
@@ -589,6 +583,7 @@ fn process_hook_event_impl(
     )
 }
 
+#[cfg(test)]
 fn process_hook_event_impl_with_instruction(
     event: HookEvent,
     input: HookInput,
@@ -606,6 +601,7 @@ fn process_hook_event_impl_with_instruction(
     )
 }
 
+#[cfg(test)]
 fn process_hook_event_impl_with_env(
     event: HookEvent,
     input: HookInput,
@@ -622,27 +618,6 @@ fn process_hook_event_impl_with_env(
         stop_hook_instruction,
         env,
         new_hook_config_cache(),
-    )
-}
-
-fn process_hook_event_impl_with_env_and_parent_notification(
-    event: HookEvent,
-    input: HookInput,
-    sessions_dir: &Path,
-    side_effects: &SideEffects,
-    stop_hook_instruction: Option<&str>,
-    env: EnvVars,
-    notify_parent: impl FnMut(HookEvent, &Session, &HookInput, &Path) -> Result<()>,
-) -> Result<ProcessResult> {
-    process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
-        event,
-        input,
-        sessions_dir,
-        side_effects,
-        stop_hook_instruction,
-        env,
-        new_hook_config_cache(),
-        notify_parent,
     )
 }
 

@@ -2,9 +2,7 @@ use std::path::Path;
 
 use anyhow::Result;
 
-use super::config_cache::HookConfigCache;
-#[cfg(not(test))]
-use super::config_cache::cached_hook_config;
+use super::config_cache::{HookConfigCache, cached_hook_config};
 use super::{HookEvent, HookInput, ProcessResult, SideEffects};
 use crate::commands::agent::store;
 use crate::shared::env_var::EnvVars;
@@ -32,9 +30,7 @@ pub(super) fn process_hook_event_impl_with_config_cache(
     config_cache: HookConfigCache,
 ) -> Result<ProcessResult> {
     let agent_config = (event == HookEvent::Stop).then(|| &cached_hook_config(&config_cache).agent);
-    let stop_hook_instruction = agent_config
-        .as_ref()
-        .and_then(super::stop::configured_instruction);
+    let stop_hook_instruction = agent_config.and_then(super::stop::configured_instruction);
     process_hook_event_impl_with_instruction_and_config_cache(
         event,
         input,

@@ -59,13 +59,11 @@ agent:
       persistent: true
 ```
 
-### Shared role behavior
+### Shared role and delivery model
 
-The configured persistent work type is not replaced when automatic detection sees another skill. A configured non-persistent work type can still transition to a persistent one. A native main-thread invocation of the current role's skill records the role as current without duplicating its contents. Subagent skill calls do not change the main session role.
+`Session.work_type` is the role field for both Claude Code and Codex. A configured persistent work type is not replaced when automatic detection sees another skill. A configured non-persistent work type can still transition to a persistent one. A native main-thread invocation of the current role's skill records the role as current without duplicating its contents. Subagent skill calls do not change the main session role.
 
-### Versioning and delivery state
-
-For Claude Code, the hook derives a version from the current `SKILL.md` bytes and resolved skill directory, then compares it with the version recorded in session state. The directory path is part of this SHA-256-based fingerprint, so it does not match a file-only checksum from `sha256sum`. When the version is absent from context or has changed, the hook delivers the skill in numbered parts when needed. `persistent_skill` records the skill name and path, version and skill known to be in context, injection time, part progress, and the last error. This content-delivery pipeline runs for Claude Code only.
+The Claude Code content-delivery path fingerprints `SKILL.md` from its bytes and resolved directory, then compares that version with saved session state. The directory path is part of this SHA-256-based fingerprint, so it does not match a file-only checksum from `sha256sum`. When the version is absent from context or has changed, the hook delivers the skill in numbered, line-aligned parts. The `persistent_skill` state records the skill name and path, version and skill known to be in context, injection time, part progress, and the last error. Codex shares role persistence but does not use this content-delivery state.
 
 ### Claude Code behavior
 
@@ -85,9 +83,11 @@ Skill names must be non-empty and contain only ASCII letters, digits, hyphens, o
 
 The complete hook context stays below 10,000 UTF-16 code units, including other content in the same output. Parts end at line boundaries; a single line that cannot fit within the available space prevents injection.
 
-### Codex behavior
+### Codex integration
 
-Codex uses the same persistent `Session.work_type` role and does not replace it when another configured skill is detected. It does not resolve or inject `SKILL.md`, store content-delivery progress, or use Claude Code's compaction signals.
+Codex keeps the persistent `Session.work_type` role when another configured skill is detected, but armyknife does not currently resolve or inject its `SKILL.md` contents. Codex hooks can return `additionalContext` for `SessionStart`, `UserPromptSubmit`, and `PostToolUse`; `SessionStart` reports `source=resume` and `source=compact` among its start sources. A matching `SessionStart` hook runs before the next model request after compaction. The `additionalContextLimit` handler setting has a default threshold of about 2,500 tokens; oversized output is stored on disk and replaced by a shorter preview. These Codex hook capabilities are not currently used for persistent skill injection. See the [Codex hooks documentation](https://developers.openai.com/codex/hooks/).
+
+Codex discovers project skills from `.agents/skills` in directories from the current working directory up to the repository root, and user skills from `~/.agents/skills` and `~/.codex/skills`. This describes Codex's skill lookup roots; it does not enable injection by armyknife. See [Build skills](https://developers.openai.com/codex/skills/) for Codex's discovery behavior.
 
 ### Limits and state
 

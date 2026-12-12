@@ -24,30 +24,51 @@ pub(super) fn prepare_hook_context(
     base_context: &str,
     config_cache: &super::HookConfigCache,
 ) -> Result<Option<String>> {
-    if !is_eligible(event, input) {
-        return Ok(None);
-    }
+    Ok(prepare_hook_context_best_effort(event, input, || {
+        if !is_eligible(event, input) {
+            return Ok(None);
+        }
 
-    let sessions_dir = store::sessions_dir()?;
-    let config = super::cached_hook_config(config_cache);
-    let mut persistent_work_type = |cwd: &Path, name: &str| {
-        crate::commands::agent::work_types::resolve_for_session(config, cwd)
-            .get(name)
-            .map(|entry| entry.persistent)
-    };
-    let config_dir = std::env::var_os("CLAUDE_CONFIG_DIR")
-        .filter(|path| !path.is_empty())
-        .map(std::path::PathBuf::from);
-    let home_dir = dirs::home_dir();
-    prepare_hook_context_in_with_resolver(
-        &sessions_dir,
-        event,
-        input,
-        base_context,
-        &mut persistent_work_type,
-        config_dir.as_deref(),
-        home_dir.as_deref(),
-    )
+        let sessions_dir = store::sessions_dir()?;
+        let config = super::cached_hook_config(config_cache);
+        let mut persistent_work_type = |cwd: &Path, name: &str| {
+            crate::commands::agent::work_types::resolve_for_session(config, cwd)
+                .get(name)
+                .map(|entry| entry.persistent)
+        };
+        let config_dir = std::env::var_os("CLAUDE_CONFIG_DIR")
+            .filter(|path| !path.is_empty())
+            .map(std::path::PathBuf::from);
+        let home_dir = dirs::home_dir();
+        prepare_hook_context_in_with_resolver(
+            &sessions_dir,
+            event,
+            input,
+            base_context,
+            &mut persistent_work_type,
+            config_dir.as_deref(),
+            home_dir.as_deref(),
+        )
+    }))
+}
+
+fn prepare_hook_context_best_effort(
+    event: HookEvent,
+    input: &HookInput,
+    prepare: impl FnOnce() -> Result<Option<String>>,
+) -> Option<String> {
+    match prepare() {
+        Ok(context) => context,
+        Err(error) => {
+            tracing::warn!(
+                event = "agent.persistent_skill.prepare_failed",
+                session = %input.session_id,
+                hook_event = ?event,
+                error = %format!("{error:#}"),
+            );
+            None
+        }
+    }
 }
 
 #[cfg(test)]
@@ -594,7 +615,7 @@ mod tests {
         session.persistent_skill = Some(state(version_is_current.then_some(version.as_str())));
         store::save_session_to(persistent_fixture.sessions_dir.path(), &session)
             .expect("session state should save");
-        let mut input = persistent_fixture.input;
+        let mut input = persistent_fixture.input.clone();
         input.source = Some(source.to_owned());
         let expected_context = expected_context(
             &persistent_fixture,
@@ -759,7 +780,7 @@ mod tests {
             .path()
             .join(".claude/skills/sample-role/SKILL.md");
         let version = render::version("Keep the sample role active.\n", &skill_path);
-        let mut input = persistent_fixture.input;
+        let mut input = persistent_fixture.input.clone();
         input.tool_name = Some("Skill".to_owned());
         input.tool_input = Some(
             serde_json::from_value(serde_json::json!({"skill": "sample-role"}))
@@ -1081,7 +1102,7 @@ mod tests {
         store::save_session_to(persistent_fixture.sessions_dir.path(), &session)
             .expect("previous persistent state should save");
         fs::remove_file(&skill_path).expect("skill file should be removed");
-        let mut input = persistent_fixture.input;
+        let mut input = persistent_fixture.input.clone();
         input.source = Some(source.to_owned());
 
         let context = prepare_hook_context_in(
@@ -1286,21 +1307,21 @@ mod tests {
         assert_eq!(
             (initial, resume_delivery, resumed, next_delivery, next),
             (
-                Some(initial_parts[0].clone()),
+                initial_parts[0].clone(),
                 Some(PersistentSkillDelivery {
                     version: skill_version.clone(),
                     budget: 8_498,
                     next_part: 1,
                     parts: stable_parts.len(),
                 }),
-                Some(context_parts(&"X".repeat(1_000), Some(&stable_parts[0]))),
+                context_parts(&"X".repeat(1_000), Some(&stable_parts[0])),
                 Some(PersistentSkillDelivery {
                     version: skill_version,
                     budget: 8_498,
                     next_part: 2,
                     parts: stable_parts.len(),
                 }),
-                Some(stable_parts[1].clone()),
+                stable_parts[1].clone(),
             ),
         );
     }
@@ -1361,6 +1382,33 @@ mod tests {
                     next_part: 1,
                     parts: parts.len(),
                 }),
+            ),
+        );
+    }
+
+    #[rstest]
+    fn preparation_failure_warns_and_returns_no_persistent_context(
+        persistent_fixture: PersistentFixture,
+    ) {
+        let (context, warnings) =
+            crate::shared::testing::capture_json_events(tracing::Level::WARN, || {
+                prepare_hook_context_best_effort(
+                    HookEvent::SessionStart,
+                    &persistent_fixture.input,
+                    || Err(anyhow::anyhow!("fixture storage failure")),
+                )
+            });
+
+        assert_eq!(
+            (context, warnings),
+            (
+                None,
+                vec![serde_json::json!({
+                    "event": "agent.persistent_skill.prepare_failed",
+                    "session": "fixture-session",
+                    "hook_event": "SessionStart",
+                    "error": "fixture storage failure",
+                })],
             ),
         );
     }

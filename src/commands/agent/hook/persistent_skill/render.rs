@@ -9,7 +9,7 @@ pub(super) fn version(contents: &str, skill_path: &Path) -> String {
     hasher.update(contents.as_bytes());
     hasher.update([0]);
     hasher.update(base_directory.as_bytes());
-    crate::shared::hex::encode(hasher.finalize())
+    crate::shared::hex::encode(&hasher.finalize())
 }
 
 pub(super) fn render_parts(
