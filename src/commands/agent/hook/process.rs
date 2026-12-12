@@ -84,7 +84,7 @@ pub(super) fn process_hook_event_impl_with_env_and_config_cache(
         },
         move |event, session, input, sessions_dir| {
             #[cfg(test)]
-            let agent_config = crate::shared::config::AgentConfig::default();
+            let agent_config = &crate::shared::config::AgentConfig::default();
             #[cfg(not(test))]
             let agent_config = &cached_hook_config(&config_cache).agent;
             let mut send = |recipient: &str, message: &str| {
@@ -100,7 +100,7 @@ pub(super) fn process_hook_event_impl_with_env_and_config_cache(
                     input.agent_id.as_deref(),
                     &error,
                     sessions_dir,
-                    &agent_config,
+                    agent_config,
                     &mut send,
                 );
                 Ok(())
@@ -109,7 +109,7 @@ pub(super) fn process_hook_event_impl_with_env_and_config_cache(
                     session,
                     input,
                     sessions_dir,
-                    &agent_config,
+                    agent_config,
                     send,
                 )
             }

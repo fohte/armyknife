@@ -1443,7 +1443,7 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
                 let message = permission_notification_message(&input);
                 permission_notification::spawn(&session, &permission_agent_key, &message);
             } else {
-                send_notification(event, &input, &session, &config);
+                send_notification(event, &input, &session, config);
             }
         } else if event == HookEvent::Stop && session.has_pending_bg_tasks() {
             tracing::info!(
