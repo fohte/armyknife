@@ -899,6 +899,7 @@ mod tests {
                     default_engine: Engine::Claude,
                     active_profile: None,
                     profiles: HashMap::new(),
+                    profile_overrides: HashMap::new(),
                     merge_notification: None,
                     unreported_stop_notification: None,
                     failed_stop_notification: None,
