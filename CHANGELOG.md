@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.1153](https://github.com/fohte/armyknife/compare/v0.1.1152...v0.1.1153) (2026-12-12)
+
+
+### Bug Fixes
+
+* **update-guard:** exclude completed runs ([#2814](https://github.com/fohte/armyknife/issues/2814)) ([46e39d1](https://github.com/fohte/armyknife/commit/46e39d1c7b0a85829f13337c9a52c6f9d6da0cb5))
+
+## [0.1.1152](https://github.com/fohte/armyknife/compare/v0.1.1151...v0.1.1152) (2026-12-12)
+
+
+### Bug Fixes
+
+* **agent/peer:** log delivery outcomes ([#2813](https://github.com/fohte/armyknife/issues/2813)) ([2f0ce32](https://github.com/fohte/armyknife/commit/2f0ce32c24f86f7055f1f3490df6014456c6897c))
+
 ## [0.1.1151](https://github.com/fohte/armyknife/compare/v0.1.1150...v0.1.1151) (2026-12-12)
 
 
