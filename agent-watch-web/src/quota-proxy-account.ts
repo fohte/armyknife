@@ -5,19 +5,26 @@ export type AccountIssue = {
   note: string
 }
 
+// CLIProxyAPI sets these cooldown reasons when the credential itself is
+// rejected, and it still schedules a retry for them.
+const AUTH_FAILURE_REASONS = ['unauthorized', 'invalid_grant']
+
+function cooldownEntries(
+  account: CliproxyApiAccount,
+): Record<string, unknown>[] {
+  if (!Array.isArray(account.cooldowns)) return []
+  return account.cooldowns.filter(
+    (cooldown: unknown): cooldown is Record<string, unknown> =>
+      typeof cooldown === 'object' && cooldown !== null,
+  )
+}
+
 // CLIProxyAPI reports retry times as RFC 3339 strings, either on the account
 // or inside each cooldown entry.
 function nextRetrySeconds(account: CliproxyApiAccount, nowSeconds: number) {
-  const cooldowns = Array.isArray(account.cooldowns) ? account.cooldowns : []
   const candidates: unknown[] = [
     account.nextRetryAfter,
-    ...cooldowns.map((cooldown: unknown) =>
-      typeof cooldown === 'object' &&
-      cooldown !== null &&
-      'retry_at' in cooldown
-        ? cooldown.retry_at
-        : null,
-    ),
+    ...cooldownEntries(account).map((cooldown) => cooldown['retry_at']),
   ]
   const futureSeconds = candidates.flatMap((value) => {
     const seconds =
@@ -35,6 +42,14 @@ export function accountIssue(
 ): AccountIssue | null {
   if (account.disabled) return { kind: 'disabled', note: 'disabled' }
   const failing = account.unavailable || account.status === 'error'
+  if (
+    failing &&
+    cooldownEntries(account).some((cooldown) =>
+      AUTH_FAILURE_REASONS.includes(String(cooldown['reason'])),
+    )
+  ) {
+    return { kind: 'error', note: 'auth error' }
+  }
   const retrySeconds = failing ? nextRetrySeconds(account, nowSeconds) : null
   if (retrySeconds !== null) {
     return {

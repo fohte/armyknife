@@ -68,6 +68,39 @@ describe('accountIssue', () => {
       expected: { kind: 'unavailable', note: 'unavailable · retry 30m' },
     },
     {
+      name: 'a rejected credential is an auth error even though a retry is scheduled',
+      target: account({
+        status: 'error',
+        unavailable: true,
+        nextRetryAfter: retryIn(30 * 60),
+        cooldowns: [{ reason: 'unauthorized', retry_at: retryIn(30 * 60) }],
+      }),
+      expected: { kind: 'error', note: 'auth error' },
+    },
+    {
+      name: 'an invalid grant is an auth error',
+      target: account({
+        unavailable: true,
+        cooldowns: [{ reason: 'invalid_grant', retry_at: retryIn(30 * 60) }],
+      }),
+      expected: { kind: 'error', note: 'auth error' },
+    },
+    {
+      name: 'a quota cooldown is not an auth error',
+      target: account({
+        unavailable: true,
+        cooldowns: [{ reason: 'weekly quota', retry_at: retryIn(30 * 60) }],
+      }),
+      expected: { kind: 'unavailable', note: 'unavailable · retry 30m' },
+    },
+    {
+      name: 'a stale auth cooldown on an account that is serving requests is ignored',
+      target: account({
+        cooldowns: [{ reason: 'unauthorized', retry_at: retryIn(30 * 60) }],
+      }),
+      expected: null,
+    },
+    {
       name: 'an error without a retry time is an auth error',
       target: account({ status: 'error', nextRetryAfter: retryIn(-60) }),
       expected: { kind: 'error', note: 'auth error' },
