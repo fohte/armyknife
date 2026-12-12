@@ -37,7 +37,7 @@ pub(super) fn process_hook_event_impl_with_config_cache(
         sessions_dir,
         side_effects,
         stop_hook_instruction,
-        config_cache,
+        config_cache.clone(),
     )
 }
 

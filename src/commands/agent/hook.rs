@@ -601,7 +601,6 @@ fn process_hook_event_impl_with_instruction(
     )
 }
 
-#[cfg(test)]
 fn process_hook_event_impl_with_env(
     event: HookEvent,
     input: HookInput,
@@ -618,6 +617,28 @@ fn process_hook_event_impl_with_env(
         stop_hook_instruction,
         env,
         new_hook_config_cache(),
+    )
+}
+
+#[cfg(test)]
+fn process_hook_event_impl_with_env_and_parent_notification(
+    event: HookEvent,
+    input: HookInput,
+    sessions_dir: &Path,
+    side_effects: &SideEffects,
+    stop_hook_instruction: Option<&str>,
+    env: EnvVars,
+    notify_parent: impl FnMut(HookEvent, &Session, &HookInput, &Path) -> Result<()>,
+) -> Result<ProcessResult> {
+    process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
+        event,
+        input,
+        sessions_dir,
+        side_effects,
+        stop_hook_instruction,
+        env,
+        new_hook_config_cache(),
+        notify_parent,
     )
 }
 
