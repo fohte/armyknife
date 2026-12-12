@@ -216,11 +216,11 @@ pub enum AgentCommands {
     Bg(BgCommands),
 
     /// Tmux integration commands
-    #[command(hide = true)]
+    #[command(hide = true, subcommand)]
     Tmux(TmuxCommands),
 
     /// Internal commands used by armyknife and provider integrations
-    #[command(hide = true)]
+    #[command(hide = true, subcommand)]
     Internal(InternalCommands),
 
     #[command(flatten)]
