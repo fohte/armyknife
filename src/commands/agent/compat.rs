@@ -1,16 +1,12 @@
 use anyhow::Result;
 use clap::Subcommand;
 
+use super::namespaces::{self, HookCommands, HookNamespaceArgs, InternalCommands, TmuxCommands};
 use super::{
     ArchiveDetachedArgs, ArchiveTqSessionDetachedArgs, AttributionCommands, AutoCompactArgs,
     CleanDetachedArgs, CodexSubagentStopArgs, CodexSubagentStopWorkerArgs,
     DelayedPermissionNotificationArgs, GenerateTitleDetachedArgs, HasPausedArgs, MarkReadArgs,
     ParentNotificationArgs, ResurrectCommands, WindowStatusArgs, usage::UsageCommands,
-};
-use super::{
-    archive_detached, archive_tq_session_detached, attribution, auto_compact, clean_detached,
-    cleanup_stale_sessions, codex_subagent_stop, generate_title_detached, hook, mark_read, pane,
-    parent_notification, resurrect, usage, window_status,
 };
 
 #[derive(Subcommand, Clone, PartialEq, Eq)]
@@ -87,23 +83,64 @@ pub enum CompatCommands {
 impl CompatCommands {
     pub async fn run(&self) -> Result<()> {
         match self {
-            Self::CodexSubagentStop(args) => codex_subagent_stop::run(args)?,
-            Self::CleanupStaleSessions => cleanup_stale_sessions::run()?,
-            Self::Attribution(command) => attribution::run(command)?,
-            Self::PermissionNotification(args) => hook::permission_notification::run(args)?,
-            Self::Usage(command) => usage::run(command)?,
-            Self::MarkRead(args) => mark_read::run(args)?,
-            Self::Resurrect(command) => resurrect::run(command)?,
-            Self::AutoCompact(args) => auto_compact::run(args).await?,
-            Self::WindowStatus(args) => window_status::run(args)?,
-            Self::PaneHasPaused(args) => pane::status::run(args)?,
-            Self::CleanDetached(args) => clean_detached::run(args).await?,
-            Self::GenerateTitleDetached(args) => generate_title_detached::run(args)?,
-            Self::ArchiveDetached(args) => archive_detached::run(args)?,
-            Self::ArchiveTqSessionDetached(args) => archive_tq_session_detached::run(args)?,
-            Self::ParentNotification(args) => parent_notification::run(args)?,
-            Self::CodexSubagentStopWorker(args) => codex_subagent_stop::run_worker(args)?,
+            Self::CodexSubagentStop(args) => {
+                run_hook_compat(HookCommands::CodexSubagentStop(args.clone()))?
+            }
+            Self::CleanupStaleSessions => {
+                namespaces::run_tmux(&TmuxCommands::CleanupStaleSessions)?
+            }
+            Self::Attribution(command) => {
+                run_hook_compat(HookCommands::Attribution(command.clone()))?
+            }
+            Self::PermissionNotification(args) => {
+                namespaces::run_internal(&InternalCommands::PermissionNotification(args.clone()))
+                    .await?
+            }
+            Self::Usage(command) => run_hook_compat(HookCommands::Usage(command.clone()))?,
+            Self::MarkRead(args) => namespaces::run_tmux(&TmuxCommands::MarkRead(args.clone()))?,
+            Self::Resurrect(command) => {
+                namespaces::run_tmux(&TmuxCommands::Resurrect(command.clone()))?
+            }
+            Self::AutoCompact(args) => {
+                namespaces::run_internal(&InternalCommands::AutoCompact(args.clone())).await?
+            }
+            Self::WindowStatus(args) => {
+                namespaces::run_tmux(&TmuxCommands::WindowStatus(args.clone()))?
+            }
+            Self::PaneHasPaused(args) => {
+                namespaces::run_tmux(&TmuxCommands::PaneHasPaused(args.clone()))?
+            }
+            Self::CleanDetached(args) => {
+                namespaces::run_internal(&InternalCommands::CleanDetached(args.clone())).await?
+            }
+            Self::GenerateTitleDetached(args) => {
+                namespaces::run_internal(&InternalCommands::GenerateTitleDetached(args.clone()))
+                    .await?
+            }
+            Self::ArchiveDetached(args) => {
+                namespaces::run_internal(&InternalCommands::ArchiveDetached(args.clone())).await?
+            }
+            Self::ArchiveTqSessionDetached(args) => {
+                namespaces::run_internal(&InternalCommands::ArchiveTqSessionDetached(args.clone()))
+                    .await?
+            }
+            Self::ParentNotification(args) => {
+                namespaces::run_internal(&InternalCommands::ParentNotification(args.clone()))
+                    .await?
+            }
+            Self::CodexSubagentStopWorker(args) => {
+                namespaces::run_internal(&InternalCommands::CodexSubagentStopWorker(args.clone()))
+                    .await?
+            }
         }
         Ok(())
     }
+}
+
+fn run_hook_compat(command: HookCommands) -> Result<()> {
+    namespaces::run_hook(&HookNamespaceArgs {
+        command: Some(command),
+        legacy_event: None,
+        legacy_engine: super::types::Engine::Claude,
+    })
 }

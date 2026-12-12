@@ -23,7 +23,12 @@ pub struct HookNamespaceArgs {
     #[arg(value_name = "EVENT", hide = true)]
     pub legacy_event: Option<String>,
 
-    #[arg(long, value_enum, default_value_t = super::types::Engine::Claude, hide = true)]
+    #[arg(
+        long = "engine",
+        value_enum,
+        default_value_t = super::types::Engine::Claude,
+        hide = true
+    )]
     pub legacy_engine: super::types::Engine,
 }
 
@@ -184,7 +189,7 @@ mod tests {
         #[case] argv: &[&str],
         #[case] expected: HookArgs,
     ) {
-        assert_eq!(hook_namespace(argv).event_args().unwrap(), expected);
+        assert!(hook_namespace(argv).event_args().unwrap() == expected);
     }
 
     #[rstest]
@@ -227,6 +232,9 @@ mod tests {
 
     #[rstest]
     #[case::pre_tool_use(&["a", "agent", "hook", "attribution", "pre-tool-use", "codex"], &["a", "agent", "attribution", "pre-tool-use", "codex"])]
+    #[case::commit_msg(&["a", "agent", "hook", "attribution", "commit-msg", "sample-message.txt"], &["a", "agent", "attribution", "commit-msg", "sample-message.txt"])]
+    #[case::prepare_commit_msg(&["a", "agent", "hook", "attribution", "prepare-commit-msg", "sample-message.txt"], &["a", "agent", "attribution", "prepare-commit-msg", "sample-message.txt"])]
+    #[case::reference_transaction(&["a", "agent", "hook", "attribution", "reference-transaction", "prepared"], &["a", "agent", "attribution", "reference-transaction", "prepared"])]
     fn legacy_and_namespaced_attribution_share_the_same_command(
         #[case] current_argv: &[&str],
         #[case] legacy_argv: &[&str],
@@ -243,7 +251,7 @@ mod tests {
         else {
             panic!("both forms should resolve to attribution");
         };
-        assert_eq!(current, legacy);
+        assert!(current == legacy);
     }
 
     #[rstest]
@@ -264,7 +272,7 @@ mod tests {
         else {
             panic!("both forms should resolve to usage recording");
         };
-        assert_eq!(current, legacy);
+        assert!(current == legacy);
     }
 
     #[rstest]
@@ -287,7 +295,7 @@ mod tests {
         else {
             panic!("both forms should resolve to codex-subagent-stop");
         };
-        assert_eq!(current, legacy);
+        assert!(current == legacy);
     }
 
     #[rstest]
@@ -307,7 +315,7 @@ mod tests {
         else {
             panic!("both forms should resolve to mark-read");
         };
-        assert_eq!(current, legacy);
+        assert!(current == legacy);
     }
 
     #[rstest]
@@ -326,7 +334,7 @@ mod tests {
         else {
             panic!("both forms should resolve to resurrect");
         };
-        assert_eq!(current, legacy);
+        assert!(current == legacy);
     }
 
     #[rstest]
@@ -344,6 +352,181 @@ mod tests {
         else {
             panic!("both forms should resolve to archive-detached");
         };
-        assert_eq!(current, legacy);
+        assert!(current == legacy);
+    }
+
+    fn moved_command_name(argv: &[&str]) -> &'static str {
+        let Cli {
+            command: Commands::Agent(command),
+        } = Cli::try_parse_from(argv).expect("moved command should parse")
+        else {
+            panic!("command should resolve to agent");
+        };
+
+        match command {
+            AgentCommands::Hook(args) => match args.command {
+                Some(HookCommands::Event(_)) | None => "hook event",
+                Some(HookCommands::Attribution(_)) => "hook attribution",
+                Some(HookCommands::Usage(_)) => "hook usage",
+                Some(HookCommands::CodexSubagentStop(_)) => "hook codex-subagent-stop",
+            },
+            AgentCommands::Tmux(command) => match command {
+                TmuxCommands::MarkRead(_) => "tmux mark-read",
+                TmuxCommands::Resurrect(_) => "tmux resurrect",
+                TmuxCommands::WindowStatus(_) => "tmux window-status",
+                TmuxCommands::PaneHasPaused(_) => "tmux pane-has-paused",
+                TmuxCommands::CleanupStaleSessions => "tmux cleanup-stale-sessions",
+            },
+            AgentCommands::Internal(command) => match command {
+                InternalCommands::AutoCompact(_) => "internal auto-compact",
+                InternalCommands::CleanDetached(_) => "internal clean-detached",
+                InternalCommands::GenerateTitleDetached(_) => "internal generate-title-detached",
+                InternalCommands::ArchiveDetached(_) => "internal archive-detached",
+                InternalCommands::ArchiveTqSessionDetached(_) => {
+                    "internal archive-tq-session-detached"
+                }
+                InternalCommands::ParentNotification(_) => "internal parent-notification",
+                InternalCommands::PermissionNotification(_) => "internal permission-notification",
+                InternalCommands::CodexSubagentStopWorker(_) => {
+                    "internal codex-subagent-stop-worker"
+                }
+            },
+            AgentCommands::Compatibility(command) => match command {
+                CompatCommands::CodexSubagentStop(_) => "hook codex-subagent-stop",
+                CompatCommands::CleanupStaleSessions => "tmux cleanup-stale-sessions",
+                CompatCommands::Attribution(_) => "hook attribution",
+                CompatCommands::PermissionNotification(_) => "internal permission-notification",
+                CompatCommands::Usage(_) => "hook usage",
+                CompatCommands::MarkRead(_) => "tmux mark-read",
+                CompatCommands::Resurrect(_) => "tmux resurrect",
+                CompatCommands::AutoCompact(_) => "internal auto-compact",
+                CompatCommands::WindowStatus(_) => "tmux window-status",
+                CompatCommands::PaneHasPaused(_) => "tmux pane-has-paused",
+                CompatCommands::CleanDetached(_) => "internal clean-detached",
+                CompatCommands::GenerateTitleDetached(_) => "internal generate-title-detached",
+                CompatCommands::ArchiveDetached(_) => "internal archive-detached",
+                CompatCommands::ArchiveTqSessionDetached(_) => {
+                    "internal archive-tq-session-detached"
+                }
+                CompatCommands::ParentNotification(_) => "internal parent-notification",
+                CompatCommands::CodexSubagentStopWorker(_) => "internal codex-subagent-stop-worker",
+            },
+            _ => panic!("command should resolve to a moved command"),
+        }
+    }
+
+    #[rstest]
+    #[case::hook_attribution_pre_tool_use(
+        &["a", "agent", "hook", "attribution", "pre-tool-use", "codex"],
+        &["a", "agent", "attribution", "pre-tool-use", "codex"],
+        "hook attribution"
+    )]
+    #[case::hook_attribution_commit_msg(
+        &["a", "agent", "hook", "attribution", "commit-msg", "sample-message.txt"],
+        &["a", "agent", "attribution", "commit-msg", "sample-message.txt"],
+        "hook attribution"
+    )]
+    #[case::hook_attribution_prepare_commit_msg(
+        &["a", "agent", "hook", "attribution", "prepare-commit-msg", "sample-message.txt"],
+        &["a", "agent", "attribution", "prepare-commit-msg", "sample-message.txt"],
+        "hook attribution"
+    )]
+    #[case::hook_attribution_reference_transaction(
+        &["a", "agent", "hook", "attribution", "reference-transaction", "prepared"],
+        &["a", "agent", "attribution", "reference-transaction", "prepared"],
+        "hook attribution"
+    )]
+    #[case::hook_usage(
+        &["a", "agent", "hook", "usage", "record"],
+        &["a", "agent", "usage", "record"],
+        "hook usage"
+    )]
+    #[case::hook_codex_subagent_stop(
+        &["a", "agent", "hook", "codex-subagent-stop"],
+        &["a", "agent", "codex-subagent-stop"],
+        "hook codex-subagent-stop"
+    )]
+    #[case::tmux_mark_read(
+        &["a", "ag", "tmux", "mark-read", "--target", "%42"],
+        &["a", "cc", "mark-read", "--target", "%42"],
+        "tmux mark-read"
+    )]
+    #[case::tmux_resurrect_save(
+        &["a", "agent", "tmux", "resurrect", "save"],
+        &["a", "agent", "resurrect", "save"],
+        "tmux resurrect"
+    )]
+    #[case::tmux_resurrect_restore(
+        &["a", "agent", "tmux", "resurrect", "restore"],
+        &["a", "agent", "resurrect", "restore"],
+        "tmux resurrect"
+    )]
+    #[case::tmux_window_status(
+        &["a", "agent", "tmux", "window-status", "@42"],
+        &["a", "agent", "window-status", "@42"],
+        "tmux window-status"
+    )]
+    #[case::tmux_pane_has_paused(
+        &["a", "agent", "tmux", "pane-has-paused", "%42"],
+        &["a", "agent", "pane-has-paused", "%42"],
+        "tmux pane-has-paused"
+    )]
+    #[case::tmux_cleanup_stale_sessions(
+        &["a", "agent", "tmux", "cleanup-stale-sessions"],
+        &["a", "agent", "cleanup-stale-sessions"],
+        "tmux cleanup-stale-sessions"
+    )]
+    #[case::internal_auto_compact(
+        &["a", "agent", "internal", "auto-compact", "schedule", "--session", "sample-session"],
+        &["a", "agent", "auto-compact", "schedule", "--session", "sample-session"],
+        "internal auto-compact"
+    )]
+    #[case::internal_clean_detached(
+        &["a", "agent", "internal", "clean-detached", "--run-id", "sample-run"],
+        &["a", "agent", "clean-detached", "--run-id", "sample-run"],
+        "internal clean-detached"
+    )]
+    #[case::internal_generate_title_detached(
+        &["a", "agent", "internal", "generate-title-detached", "sample-session", "--prompt-file", "sample-prompt.txt", "--previous-label", "sample-title"],
+        &["a", "agent", "generate-title-detached", "sample-session", "--prompt-file", "sample-prompt.txt", "--previous-label", "sample-title"],
+        "internal generate-title-detached"
+    )]
+    #[case::internal_archive_detached(
+        &["a", "agent", "internal", "archive-detached", "--thread-id", "sample-thread", "--parent-pid", "42"],
+        &["a", "agent", "archive-detached", "--thread-id", "sample-thread", "--parent-pid", "42"],
+        "internal archive-detached"
+    )]
+    #[case::internal_archive_tq_session_detached(
+        &["a", "agent", "internal", "archive-tq-session-detached", "--session", "sample-session"],
+        &["a", "agent", "archive-tq-session-detached", "--session", "sample-session"],
+        "internal archive-tq-session-detached"
+    )]
+    #[case::internal_parent_notification(
+        &["a", "agent", "internal", "parent-notification", "--session-id", "sample-session", "--recipient-session-id", "sample-recipient", "--message", "sample message"],
+        &["a", "agent", "unreported-stop-notification", "--session-id", "sample-session", "--recipient-session-id", "sample-recipient", "--message", "sample message"],
+        "internal parent-notification"
+    )]
+    #[case::internal_permission_notification(
+        &["a", "agent", "internal", "permission-notification", "--session", "sample-session", "--agent-key", "sample-agent", "--request-id", "sample-request", "--message", "sample-message"],
+        &["a", "agent", "permission-notification", "--session", "sample-session", "--agent-key", "sample-agent", "--request-id", "sample-request", "--message", "sample-message"],
+        "internal permission-notification"
+    )]
+    #[case::internal_codex_subagent_stop_worker(
+        &["a", "agent", "internal", "codex-subagent-stop-worker", "--session-id", "sample-session", "--child-thread-id", "sample-child", "--turn-id", "sample-turn"],
+        &["a", "agent", "codex-subagent-stop-worker", "--session-id", "sample-session", "--child-thread-id", "sample-child", "--turn-id", "sample-turn"],
+        "internal codex-subagent-stop-worker"
+    )]
+    fn legacy_and_namespaced_commands_resolve_to_the_same_route(
+        #[case] namespaced_argv: &[&str],
+        #[case] legacy_argv: &[&str],
+        #[case] expected: &str,
+    ) {
+        assert_eq!(
+            (
+                moved_command_name(namespaced_argv),
+                moved_command_name(legacy_argv),
+            ),
+            (expected, expected),
+        );
     }
 }
