@@ -10,7 +10,9 @@ Use `view` for a read-only view of an Issue and its comments. Use `pull` to save
 a gh issue-agent pull 42 -R example-org/example-repo
 ```
 
-Edit the local files, then use `diff` to compare them with GitHub. A normal pull protects local edits: if refreshing would overwrite changed Issue fields or comments, it stops. `pull --force` discards those local changes. New local comment files are kept during a pull.
+A pulled directory contains `issue.md` for editable issue fields and body, `comments/` for existing comment files and new `new_*.md` comment drafts, and two managed snapshots. `.issue.base.md` records the Issue fields and body from the last pull; `.comments.base.json` records comment IDs and bodies for comparison. Edit `issue.md` and files under `comments/`. Do not edit the snapshot files; pull and push manage them.
+
+Use `diff` to compare local changes with GitHub. A normal pull protects local edits: if refreshing would overwrite changed Issue fields or comments, it stops. `pull --force` replaces local edits with remote values. New `new_*.md` comment files are kept during a pull.
 
 ## Review and push changes
 
@@ -28,4 +30,17 @@ When a saved snapshot exists, push preserves remote-only field changes and stops
 
 Use `a gh issue-agent init issue` to create an Issue draft, optionally based on a repository template. Review its `issue.md`, then push the containing directory to create the Issue. Use `a gh issue-agent init comment <issue-number>` to create a local comment draft; review the file and run `a gh issue-agent push <issue-number>` to post it.
 
-Run `a gh issue-agent --help` and the relevant subcommand's `--help` for flags and accepted frontmatter. The command implementation is under `src/commands/gh/issue_agent/`.
+The `init issue` frontmatter accepts `parentIssue` and `subIssues`. One push can create the Issue and link it to a parent and sub-issues:
+
+```yaml
+---
+title: Sample child issue
+submit: false
+parentIssue: example-org/example-repo#10
+subIssues:
+  - example-org/example-repo#21
+---
+Describe the sample issue here.
+```
+
+`submit` is an approval marker for the local review and is not sent to GitHub. Unknown frontmatter keys produce an error, which helps catch misspellings. See `a gh issue-agent --help` and the relevant subcommand's `--help` for accepted fields and options.
