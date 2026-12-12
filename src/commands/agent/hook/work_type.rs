@@ -19,7 +19,7 @@ pub(super) fn update_session_work_type(
     if session
         .work_type
         .as_deref()
-        .and_then(|work_type| agent_config.work_type(work_type))
+        .and_then(|work_type| work_types.get(work_type))
         .is_some_and(|config| config.persistent)
     {
         return;
@@ -359,12 +359,11 @@ mod tests {
 
     #[rstest]
     fn persistent_work_type_is_sticky_but_non_persistent_work_type_can_transition(
-        mut agent_config: AgentConfig,
+        mut agent_config: WorkTypes,
         hook_input_factory: HookInputFactory,
         session_factory: SessionFactory,
     ) {
         agent_config
-            .work_types
             .get_mut("flow-one")
             .expect("fixture work type should exist")
             .persistent = true;
@@ -398,6 +397,39 @@ mod tests {
             (persistent_session.work_type, ordinary_session.work_type),
             (Some("flow-one".to_owned()), Some("flow-one".to_owned())),
         );
+    }
+
+    #[rstest]
+    fn persistent_repository_work_type_is_sticky_when_resolved_for_session(
+        agent_config: WorkTypes,
+        hook_input_factory: HookInputFactory,
+        session_factory: SessionFactory,
+    ) {
+        let mut effective_work_types = agent_config;
+        effective_work_types.insert(
+            "repo-only-role".to_owned(),
+            AgentWorkTypeConfig {
+                icon: "*".to_owned(),
+                color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Cyan),
+                nav_label: None,
+                persistent: true,
+            },
+        );
+        let mut session = session_factory(Some("repo-only-role"));
+        let temporary_skill_input = hook_input_factory(json!({
+            "engine": "claude",
+            "tool_name": "Skill",
+            "tool_input": {"skill": "flow-two"},
+        }));
+
+        update_session_work_type(
+            &mut session,
+            HookEvent::PostToolUse,
+            &temporary_skill_input,
+            &effective_work_types,
+        );
+
+        assert_eq!(session.work_type, Some("repo-only-role".to_owned()));
     }
 
     #[rstest]

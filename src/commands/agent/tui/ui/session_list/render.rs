@@ -444,6 +444,7 @@ mod tests {
                         crate::shared::config::AgentWorkTypeNamedColor::Cyan,
                     ),
                     nav_label: None,
+                    persistent: false,
                 },
             );
             app.work_types_by_session_id.insert(
@@ -456,6 +457,7 @@ mod tests {
                             crate::shared::config::AgentWorkTypeNamedColor::Red,
                         ),
                         nav_label: None,
+                        persistent: false,
                     },
                 )]),
             );

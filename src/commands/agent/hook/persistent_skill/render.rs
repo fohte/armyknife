@@ -191,7 +191,7 @@ mod tests {
         let first = version(contents, Path::new("/fixture/first/SKILL.md"));
         let second = version(contents, Path::new("/fixture/second/SKILL.md"));
 
-        assert_eq!(first == second, false);
+        assert_ne!(first, second);
     }
 
     #[test]

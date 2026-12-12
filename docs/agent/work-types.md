@@ -6,7 +6,7 @@ A work type labels the workflow for an agent session. `--kind <name>` records th
 
 Pass `--kind <name>` to `a agent new` to set the session's initial work type. The value is recorded as supplied and does not need to match a configured work type. This assignment is pinned for the session, so later hook events do not replace it.
 
-Without `--kind`, hooks can record a configured skill used by the main thread. Claude Code work types are detected from a leading `/skill` prompt or a `Skill` tool invocation. Codex work types are detected from a `$skill` prompt or a shell command that references the skill's `SKILL.md` file. Calls from subagents do not change the parent session's work type. Automatic detection recognizes only names in the work types effective for the session's repository.
+Without `--kind`, hooks can record a configured skill used by the main thread. Claude Code work types are detected from a leading `/skill` prompt or a `Skill` tool invocation. Codex work types are detected from a `$skill` prompt or a shell command that references the skill's `SKILL.md` file. Calls from subagents do not change the parent session's work type. Automatic detection recognizes only names in the work types effective for the session's repository. A work type with `persistent: true` is not replaced by automatic detection in either engine.
 
 `--kind` and `agent.work_types` have separate roles: `--kind` records the session label, while `agent.work_types` maps configured names to display settings and enables automatic detection. Without `--type`, a matching `agent.launch_profiles` entry can also use the same `--kind` value for launch defaults; see [agent profiles](profiles.md).
 
@@ -25,7 +25,7 @@ agent:
 
 A matching entry controls the work type marker in [`a agent watch`](watch.md) and the pane marker in [tmux integration](tmux.md). In watch, `work_type_fallback` can provide a marker only for sessions with no recorded work type. An unconfigured recorded name remains blank and does not use the fallback.
 
-In [`a agent watch-web`](watch-web.md), each session's `nav_label` is resolved from the work type effective for its repository. Non-ended sessions with the same resolved label share one navigation heading, including sessions from different repositories that resolve to the same label. Entries without a label do not add a heading. The accepted icon and color formats are defined in [`docs/config-schema.json`](../config-schema.json); use that schema as the source of truth rather than copying its value list here.
+In [`a agent watch-web`](watch-web.md), each session's `nav_label` comes from the work type effective for its repository. Non-ended sessions with the same resolved label share a navigation section, including sessions from different repositories. Entries without a label do not add a section. The accepted icon and color formats are defined in [`docs/config-schema.json`](../config-schema.json); use that schema as the source of truth rather than copying its value list here.
 
 ## Repository-specific work types
 
@@ -43,3 +43,65 @@ repos:
 ```
 
 The repository key is matched case-insensitively. A session's repository is resolved from its working directory, including linked worktrees and subdirectories. A repository-specific entry applies only to that repository; other repositories use global work types. When a repository and global configuration define the same name, the repository entry replaces the entire global entry rather than merging individual fields.
+
+## Persistent work types
+
+Set `agent.work_types.<skill-name>.persistent: true` to keep the configured work type as the session's ongoing role. `Session.work_type` remains the single role field; this setting does not create a second role. Persistent role pinning applies to Claude Code and Codex, while skill-content injection currently applies only to Claude Code.
+
+For example:
+
+```yaml
+agent:
+  work_types:
+    sample-role:
+      icon: '◇'
+      color: cyan
+      persistent: true
+```
+
+### Shared role behavior
+
+The configured persistent work type is not replaced when automatic detection sees another skill. A configured non-persistent work type can still transition to a persistent one. A native main-thread invocation of the current role's skill records the role as current without duplicating its contents. Subagent skill calls do not change the main session role.
+
+### Versioning and delivery state
+
+For Claude Code, the hook derives a version from the current `SKILL.md` bytes and resolved skill directory, then compares it with the version recorded in session state. The directory path is part of this SHA-256-based fingerprint, so it does not match a file-only checksum from `sha256sum`. When the version is absent from context or has changed, the hook delivers the skill in numbered parts when needed. `persistent_skill` records the skill name and path, version and skill known to be in context, injection time, part progress, and the last error. This content-delivery pipeline runs for Claude Code only.
+
+### Claude Code behavior
+
+The hook removes YAML frontmatter, substitutes `${CLAUDE_SKILL_DIR}` and `${CLAUDE_SESSION_ID}`, and leaves other placeholders and `!` dynamic context unchanged. Supporting files are not injected and commands in a skill are never run. Injection targets the main session context; delivery on a completed hook does not guarantee that the model follows the instructions.
+
+Unless a native invocation already loaded the role skill, the first eligible hook after the session acquires a persistent work type delivers it. Later delivery occurs on `SessionStart` with `startup`, `clear`, `fork`, or `compact` source; on `SessionStart(resume)` when the stored version is absent from context, the skill changed, or a part is pending; and on `UserPromptSubmit` or `PostToolUse` when the version changed, context is missing, the role changed, or another part is pending. Armyknife clears the context-present marker when it starts automatic compaction, so the next resume injects the current skill again. Rewind and resume through a temporary session ID also cause the skill to be injected again.
+
+When the role changes after its contents were delivered, the hook adds a short end-of-role notice. Removing `persistent: true` while keeping the same work type clears its delivery state without adding a notice.
+
+For a Claude Code session, the hook searches these locations in order:
+
+1. `$CLAUDE_CONFIG_DIR/skills/<skill-name>/SKILL.md`, or `~/.claude/skills/<skill-name>/SKILL.md` when `CLAUDE_CONFIG_DIR` is unset.
+2. `.claude/skills/<skill-name>/SKILL.md` from the session cwd upward to the worktree root, nearest first.
+3. For a linked worktree whose root has no `.claude/skills` directory, the main checkout's `.claude/skills/<skill-name>/SKILL.md`.
+
+Skill names must be non-empty and contain only ASCII letters, digits, hyphens, or underscores. Qualified names and names containing other characters are unsupported.
+
+The complete hook context stays below 10,000 UTF-16 code units, including other content in the same output. Parts end at line boundaries; a single line that cannot fit within the available space prevents injection.
+
+### Codex behavior
+
+Codex uses the same persistent `Session.work_type` role and does not replace it when another configured skill is detected. It does not resolve or inject `SKILL.md`, store content-delivery progress, or use Claude Code's compaction signals.
+
+### Limits and state
+
+- Managed, plugin, nested-qualified, and `--add-dir` skills are unsupported. A missing or unsupported skill records an error and emits no skill text.
+- Claude Code may re-attach its own captured copy of an invoked skill after compaction. That copy can be stale and can appear alongside this injection once per compaction.
+- Chunked delivery takes multiple eligible events. If a hook times out after saving delivery progress, the current context may not contain the saved part.
+- Subagent `SessionStart` exclusion relies on Claude Code providing `agent_id` for that event.
+- A resolve or read error is recorded without output. Startup, clear, fork, and compact events clear the prior context-present and delivery markers when resolution fails; resume keeps the prior markers because its context may still contain the skill.
+
+The default session database is `~/.cache/armyknife/cc/sessions/sessions.db`; `XDG_CACHE_HOME` can change the cache root. To inspect the state for a fictional session:
+
+```sh
+sqlite3 "$HOME/.cache/armyknife/cc/sessions/sessions.db" \
+  "select json_extract(data, '$.persistent_skill') from sessions where session_id = 'sample-session';"
+```
+
+Tracing records `agent.persistent_skill.injected`, `agent.persistent_skill.native_invocation_recorded`, `agent.persistent_skill.role_ended`, and `agent.persistent_skill.state_cleared`. Resolve and render failures are recorded with the session, skill, version where available, failure reason, and delivery details where applicable.

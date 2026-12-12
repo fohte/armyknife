@@ -2272,6 +2272,7 @@ mod tests {
                                             AgentWorkTypeNamedColor::Red,
                                         ),
                                         nav_label: None,
+                                        persistent: false,
                                     },
                                 )]),
                             },

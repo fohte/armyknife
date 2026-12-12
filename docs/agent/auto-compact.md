@@ -4,6 +4,8 @@ Auto-compact runs Claude Code's `/compact` after a Stop event has remained idle 
 
 The Stop hook starts a detached timer and returns immediately. When the timer expires, armyknife checks the session again, signals the live Claude Code process if it can be resolved, and resumes the same session with `/compact` in print mode. A new Stop event replaces the earlier timer for that pane when the pane is known.
 
+When armyknife starts the automatic compact-resume process, it clears the paused session's persistent-skill context marker. After compaction succeeds, the next `SessionStart` with `source=resume` injects the current `SKILL.md` again for a persistent work type.
+
 ## Configuration
 
 Configure the feature under `agent.auto_compact`. Keep `idle_timeout` slightly shorter than the prompt-cache lifetime for the account in use. For an account with a one-hour cache lifetime:

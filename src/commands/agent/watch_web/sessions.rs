@@ -2717,6 +2717,7 @@ mod tests {
                         icon: "◇".to_string(),
                         color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Cyan),
                         nav_label: Some("Sample roles".to_string()),
+                        persistent: false,
                     },
                 )]),
                 ..AgentConfig::default()

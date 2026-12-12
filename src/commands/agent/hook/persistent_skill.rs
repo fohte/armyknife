@@ -29,17 +29,17 @@ pub(super) fn prepare_hook_context(
     }
 
     let sessions_dir = store::sessions_dir()?;
-    let mut persistent_work_type = |name: &str| {
-        super::cached_hook_config(config_cache)
-            .agent
-            .work_type(name)
+    let config = super::cached_hook_config(config_cache);
+    let mut persistent_work_type = |cwd: &Path, name: &str| {
+        crate::commands::agent::work_types::resolve_for_session(config, cwd)
+            .get(name)
             .map(|entry| entry.persistent)
     };
     let config_dir = std::env::var_os("CLAUDE_CONFIG_DIR")
         .filter(|path| !path.is_empty())
         .map(std::path::PathBuf::from);
     let home_dir = dirs::home_dir();
-    prepare_hook_context_in(
+    prepare_hook_context_in_with_resolver(
         &sessions_dir,
         event,
         input,
@@ -59,6 +59,26 @@ fn prepare_hook_context_in(
     config_dir: Option<&Path>,
     home_dir: Option<&Path>,
 ) -> Result<Option<String>> {
+    prepare_hook_context_in_with_resolver(
+        sessions_dir,
+        event,
+        input,
+        base_context,
+        |_, name| persistent_work_type(name),
+        config_dir,
+        home_dir,
+    )
+}
+
+fn prepare_hook_context_in_with_resolver(
+    sessions_dir: &Path,
+    event: HookEvent,
+    input: &HookInput,
+    base_context: &str,
+    mut persistent_work_type: impl FnMut(&Path, &str) -> Option<bool>,
+    config_dir: Option<&Path>,
+    home_dir: Option<&Path>,
+) -> Result<Option<String>> {
     if !is_eligible(event, input) {
         return Ok(None);
     }
@@ -72,7 +92,8 @@ fn prepare_hook_context_in(
     if current_work_type.is_none() && old_state.is_none() {
         return Ok(None);
     }
-    let persistent_config = current_work_type.and_then(&mut persistent_work_type);
+    let persistent_config =
+        current_work_type.and_then(|name| persistent_work_type(&session.cwd, name));
 
     let Some(true) = persistent_config else {
         let Some(old_state) = old_state else {
@@ -88,6 +109,19 @@ fn prepare_hook_context_in(
         let notice = context_skill_ended
             .then(|| ended_notice(&old_state))
             .flatten();
+        if notice.is_some() {
+            trace_role_ended(&session.session_id, &old_state, "work_type_changed");
+        }
+        tracing::info!(
+            event = "agent.persistent_skill.state_cleared",
+            session = %session.session_id,
+            skill = %old_state.skill_name,
+            reason = if persistent_config == Some(false) {
+                "persistent_disabled"
+            } else {
+                "work_type_not_persistent"
+            },
+        );
         return Ok(append_context(base_context, notice.as_deref()));
     };
 
@@ -96,16 +130,26 @@ fn prepare_hook_context_in(
         Ok(resolved) => resolved,
         Err(error) => {
             let message = format!("{error:#}");
-            tracing::warn!(
-                event = "agent.persistent_skill.resolve_failed",
-                session = %session.session_id,
-                skill = skill_name,
-                error = %message,
-            );
             let mut state = old_state.unwrap_or_else(|| empty_state(skill_name));
-            state.last_error = Some(message);
-            session.persistent_skill = Some(state);
-            lock.save(&session)?;
+            if clears_context_on_session_start(event, input.source.as_deref()) {
+                state.version_in_context = None;
+                state.context_skill_name = None;
+                state.delivery = None;
+            }
+            let error_is_unchanged = state.last_error.as_deref() == Some(message.as_str());
+            if !error_is_unchanged {
+                tracing::warn!(
+                    event = "agent.persistent_skill.resolve_failed",
+                    session = %session.session_id,
+                    skill = skill_name,
+                    error = %message,
+                );
+                state.last_error = Some(message);
+            }
+            if session.persistent_skill.as_ref() != Some(&state) {
+                session.persistent_skill = Some(state);
+                lock.save(&session)?;
+            }
             return Ok(None);
         }
     };
@@ -118,6 +162,11 @@ fn prepare_hook_context_in(
     } else {
         None
     };
+    if notice.is_some()
+        && let Some(old_state) = old_state.as_ref()
+    {
+        trace_role_ended(&session.session_id, old_state, "work_type_changed");
+    }
     let mut state = if role_changed {
         empty_state(skill_name)
     } else {
@@ -265,6 +314,11 @@ fn is_eligible(event: HookEvent, input: &HookInput) -> bool {
         )
 }
 
+fn clears_context_on_session_start(event: HookEvent, source: Option<&str>) -> bool {
+    event == HookEvent::SessionStart
+        && matches!(source, Some("startup" | "clear" | "fork" | "compact"))
+}
+
 fn is_native_invocation(event: HookEvent, input: &HookInput, skill_name: &str) -> bool {
     match event {
         HookEvent::PostToolUse if input.tool_name.as_deref() == Some("Skill") => {
@@ -354,6 +408,18 @@ fn ended_notice(state: &PersistentSkillState) -> Option<String> {
                 .unwrap_or(&state.skill_name)
         )
     })
+}
+
+fn trace_role_ended(session_id: &str, state: &PersistentSkillState, reason: &str) {
+    tracing::info!(
+        event = "agent.persistent_skill.role_ended",
+        session = session_id,
+        skill = state
+            .context_skill_name
+            .as_deref()
+            .unwrap_or(&state.skill_name),
+        reason,
+    );
 }
 
 fn context_parts(base_context: &str, addition: Option<&str>) -> String {
@@ -583,12 +649,16 @@ mod tests {
             "Keep the sample role active.\n",
             "Existing context.",
         );
-        let actual_context = prepare_hook_context_in(
+        let mut resolved_cwd = None;
+        let actual_context = prepare_hook_context_in_with_resolver(
             persistent_fixture.sessions_dir.path(),
             HookEvent::UserPromptSubmit,
             &persistent_fixture.input,
             "Existing context.",
-            |name| work_type_persistence(&persistent_fixture.agent_config, name),
+            |cwd, name| {
+                resolved_cwd = Some(cwd.to_path_buf());
+                work_type_persistence(&persistent_fixture.agent_config, name)
+            },
             None,
             None,
         )
@@ -596,7 +666,7 @@ mod tests {
         let saved_state = saved_state(&persistent_fixture);
 
         assert_eq!(
-            (actual_context, saved_state),
+            (actual_context, saved_state, resolved_cwd),
             (
                 Some(expected_context),
                 (
@@ -611,6 +681,7 @@ mod tests {
                     }),
                     true,
                 ),
+                Some(persistent_fixture.worktree.path().to_path_buf()),
             ),
         );
     }
@@ -744,22 +815,37 @@ mod tests {
         store::save_session_to(persistent_fixture.sessions_dir.path(), &session)
             .expect("previous persistent state should save");
 
-        let context = prepare_hook_context_in(
-            persistent_fixture.sessions_dir.path(),
-            HookEvent::UserPromptSubmit,
-            &persistent_fixture.input,
-            "",
-            |name| work_type_persistence(&agent_config, name),
-            None,
-            None,
-        )
-        .expect("ordinary work type should not inject context");
+        let (context, events) =
+            crate::shared::testing::capture_json_events(tracing::Level::INFO, || {
+                prepare_hook_context_in(
+                    persistent_fixture.sessions_dir.path(),
+                    HookEvent::UserPromptSubmit,
+                    &persistent_fixture.input,
+                    "",
+                    |name| work_type_persistence(&agent_config, name),
+                    None,
+                    None,
+                )
+            });
+        let context = context.expect("ordinary work type should not inject context");
         let saved =
             store::load_session_from(persistent_fixture.sessions_dir.path(), "fixture-session")
                 .expect("session should load")
                 .expect("session should exist");
 
-        assert_eq!((context, saved.persistent_skill), (None, None));
+        assert_eq!(
+            (context, saved.persistent_skill, events),
+            (
+                None,
+                None,
+                vec![serde_json::json!({
+                    "event": "agent.persistent_skill.state_cleared",
+                    "session": "fixture-session",
+                    "skill": "sample-role",
+                    "reason": "persistent_disabled",
+                })],
+            ),
+        );
     }
 
     #[rstest]
@@ -910,29 +996,201 @@ mod tests {
         store::save_session_to(persistent_fixture.sessions_dir.path(), &session)
             .expect("session update should save");
 
-        let context = prepare_hook_context_in(
-            persistent_fixture.sessions_dir.path(),
-            HookEvent::UserPromptSubmit,
-            &persistent_fixture.input,
-            "Existing context.",
-            |_| None,
-            None,
-            None,
-        )
-        .expect("role end should be recorded");
+        let (context, events) =
+            crate::shared::testing::capture_json_events(tracing::Level::INFO, || {
+                prepare_hook_context_in(
+                    persistent_fixture.sessions_dir.path(),
+                    HookEvent::UserPromptSubmit,
+                    &persistent_fixture.input,
+                    "Existing context.",
+                    |_| None,
+                    None,
+                    None,
+                )
+            });
+        let context = context.expect("role end should be recorded");
         let saved =
             store::load_session_from(persistent_fixture.sessions_dir.path(), "fixture-session")
                 .expect("session should load")
                 .expect("session should exist");
 
         assert_eq!(
-            (context, saved.persistent_skill),
+            (context, saved.persistent_skill, events),
             (
                 Some(context_parts(
                     "Existing context.",
                     Some("The persistent role skill `sample-role` has ended."),
                 )),
                 None,
+                vec![
+                    serde_json::json!({
+                        "event": "agent.persistent_skill.role_ended",
+                        "session": "fixture-session",
+                        "skill": "sample-role",
+                        "reason": "work_type_changed",
+                    }),
+                    serde_json::json!({
+                        "event": "agent.persistent_skill.state_cleared",
+                        "session": "fixture-session",
+                        "skill": "sample-role",
+                        "reason": "work_type_not_persistent",
+                    }),
+                ],
+            ),
+        );
+    }
+
+    #[rstest]
+    #[case::startup("startup", true)]
+    #[case::clear("clear", true)]
+    #[case::fork("fork", true)]
+    #[case::compact("compact", true)]
+    #[case::resume("resume", false)]
+    fn resolve_failure_clears_context_only_after_session_start_rebuild(
+        persistent_fixture: PersistentFixture,
+        #[case] source: &str,
+        #[case] should_clear_context: bool,
+    ) {
+        let skill_path = persistent_fixture
+            .worktree
+            .path()
+            .join(".claude/skills/sample-role/SKILL.md");
+        let error = format!(
+            "persistent skill `sample-role` was not found; searched paths:\n  - {}/.claude/skills/sample-role/SKILL.md",
+            persistent_fixture.worktree.path().display(),
+        );
+        let mut session =
+            store::load_session_from(persistent_fixture.sessions_dir.path(), "fixture-session")
+                .expect("session should load")
+                .expect("session should exist");
+        session.persistent_skill = Some(PersistentSkillState {
+            skill_name: "sample-role".to_owned(),
+            skill_path: Some(skill_path.clone()),
+            version_in_context: Some("previous-version".to_owned()),
+            context_skill_name: Some("sample-role".to_owned()),
+            injected_at: None,
+            delivery: Some(PersistentSkillDelivery {
+                version: "previous-version".to_owned(),
+                budget: 9_000,
+                next_part: 1,
+                parts: 2,
+            }),
+            last_error: None,
+        });
+        store::save_session_to(persistent_fixture.sessions_dir.path(), &session)
+            .expect("previous persistent state should save");
+        fs::remove_file(&skill_path).expect("skill file should be removed");
+        let mut input = persistent_fixture.input;
+        input.source = Some(source.to_owned());
+
+        let context = prepare_hook_context_in(
+            persistent_fixture.sessions_dir.path(),
+            HookEvent::SessionStart,
+            &input,
+            "",
+            |name| work_type_persistence(&persistent_fixture.agent_config, name),
+            None,
+            None,
+        )
+        .expect("missing skill should not fail the hook");
+        let (saved, injected_at) = saved_state(&persistent_fixture);
+        let mut expected_state = PersistentSkillState {
+            skill_name: "sample-role".to_owned(),
+            skill_path: Some(skill_path),
+            version_in_context: Some("previous-version".to_owned()),
+            context_skill_name: Some("sample-role".to_owned()),
+            injected_at: None,
+            delivery: Some(PersistentSkillDelivery {
+                version: "previous-version".to_owned(),
+                budget: 9_000,
+                next_part: 1,
+                parts: 2,
+            }),
+            last_error: Some(error),
+        };
+        if should_clear_context {
+            expected_state.version_in_context = None;
+            expected_state.context_skill_name = None;
+            expected_state.delivery = None;
+        }
+
+        assert_eq!(
+            (context, saved, injected_at),
+            (None, Some(expected_state), false),
+        );
+    }
+
+    #[rstest]
+    fn skips_repeated_resolve_failure_warnings_and_state_writes(
+        persistent_fixture: PersistentFixture,
+    ) {
+        let skill_path = persistent_fixture
+            .worktree
+            .path()
+            .join(".claude/skills/sample-role/SKILL.md");
+        fs::remove_file(&skill_path).expect("skill file should be removed");
+        let (first_context, first_warnings) =
+            crate::shared::testing::capture_json_events(tracing::Level::WARN, || {
+                prepare_hook_context_in(
+                    persistent_fixture.sessions_dir.path(),
+                    HookEvent::PostToolUse,
+                    &persistent_fixture.input,
+                    "",
+                    |name| work_type_persistence(&persistent_fixture.agent_config, name),
+                    None,
+                    None,
+                )
+            });
+        let first_state = saved_state(&persistent_fixture);
+        let connection =
+            rusqlite::Connection::open(persistent_fixture.sessions_dir.path().join("sessions.db"))
+                .expect("session database should open");
+        connection
+            .execute_batch(
+                "CREATE TRIGGER reject_repeated_persistent_skill_state_write
+                 BEFORE UPDATE OF data ON sessions
+                 BEGIN SELECT RAISE(ABORT, 'repeated state write'); END;",
+            )
+            .expect("state-write trigger should be installed");
+
+        let (repeated_context, repeated_warnings) =
+            crate::shared::testing::capture_json_events(tracing::Level::WARN, || {
+                prepare_hook_context_in(
+                    persistent_fixture.sessions_dir.path(),
+                    HookEvent::PostToolUse,
+                    &persistent_fixture.input,
+                    "",
+                    |name| work_type_persistence(&persistent_fixture.agent_config, name),
+                    None,
+                    None,
+                )
+            });
+        let repeated_state = saved_state(&persistent_fixture);
+        drop(connection);
+
+        assert_eq!(
+            (
+                first_context.map_err(|error| error.to_string()),
+                first_warnings,
+                repeated_context.map_err(|error| error.to_string()),
+                repeated_warnings,
+                repeated_state,
+            ),
+            (
+                Ok(None),
+                vec![serde_json::json!({
+                    "event": "agent.persistent_skill.resolve_failed",
+                    "session": "fixture-session",
+                    "skill": "sample-role",
+                    "error": first_state
+                        .0
+                        .as_ref()
+                        .and_then(|state| state.last_error.clone())
+                        .expect("first failure should save its error"),
+                })],
+                Ok(None),
+                Vec::new(),
+                first_state,
             ),
         );
     }

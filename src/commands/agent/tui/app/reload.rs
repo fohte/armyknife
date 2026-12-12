@@ -475,6 +475,7 @@ mod tests {
                     crate::shared::config::AgentWorkTypeNamedColor::Cyan,
                 ),
                 nav_label: None,
+                persistent: false,
             },
         )]);
         app.work_type_resolver = WorkTypeResolver::from_global_work_types(work_types.clone());
