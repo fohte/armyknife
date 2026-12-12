@@ -46,18 +46,18 @@ export function accountIssue(
   if (
     failing &&
     cooldownEntries(account).some((cooldown) =>
-      QUOTA_COOLDOWN_REASONS.includes(String(cooldown['reason'])),
-    )
-  ) {
-    return null
-  }
-  if (
-    failing &&
-    cooldownEntries(account).some((cooldown) =>
       AUTH_FAILURE_REASONS.includes(String(cooldown['reason'])),
     )
   ) {
     return { kind: 'error', note: 'auth error' }
+  }
+  if (
+    failing &&
+    cooldownEntries(account).some((cooldown) =>
+      QUOTA_COOLDOWN_REASONS.includes(String(cooldown['reason'])),
+    )
+  ) {
+    return null
   }
   const retrySeconds = failing ? nextRetrySeconds(account, nowSeconds) : null
   if (retrySeconds !== null) {

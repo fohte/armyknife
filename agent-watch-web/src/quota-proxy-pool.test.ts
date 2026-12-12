@@ -158,7 +158,7 @@ describe('buildProxyPool', () => {
     })
   })
 
-  it('counts a failing account as used up and leaves out one with no data yet', () => {
+  it('counts a failing account as used up only in 7d and leaves out one with no data yet', () => {
     const failing = {
       ...account('team@example.com', noWindow, window(5, 60)),
       status: 'error',

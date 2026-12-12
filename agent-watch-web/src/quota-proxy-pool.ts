@@ -118,8 +118,9 @@ function poolRow(
 
 const severityOrder = ['error', 'unavailable', 'disabled', 'empty'] as const
 
-// The 5h row is "what this 5h window still allows": for accounts with a 5h
-// value, count the larger of its 5h and 7d usage percentages.
+// The 5h row shows what the 5h window still allows, so only healthy accounts
+// with a 5h value count. The 7d row counts issue accounts as fully used, except
+// accounts with no data yet, which stay out.
 export function buildProxyPool(
   accounts: CliproxyApiAccount[],
   nowSeconds: number,
@@ -157,13 +158,6 @@ export function buildProxyPool(
     }
   })
   const usedUp: PoolEntry = { used: 100, paced: null }
-  const entryFor = (
-    account: PoolAccount,
-    healthyEntry: (windows: PoolAccount['windows']) => PoolEntry | null,
-  ) => {
-    if (account.issue === null) return healthyEntry(account.windows)
-    return account.issue.kind === 'empty' ? null : usedUp
-  }
   const fiveHourResets = poolAccounts.flatMap(({ issue, windows }) =>
     issue === null ? (windows.fiveHour?.resetsAt ?? []) : [],
   )
@@ -205,16 +199,13 @@ export function buildProxyPool(
     ),
     sevenDay: poolRow(
       poolAccounts,
-      poolAccounts.map((account) =>
-        entryFor(account, ({ sevenDay }) =>
-          sevenDay === null
-            ? null
-            : {
-                used: sevenDay.usedPercentage,
-                paced: sevenDay,
-              },
-        ),
-      ),
+      poolAccounts.map(({ issue, windows }) => {
+        if (issue !== null) return issue.kind === 'empty' ? null : usedUp
+        const { sevenDay } = windows
+        return sevenDay === null
+          ? null
+          : { used: sevenDay.usedPercentage, paced: sevenDay }
+      }),
       sevenDayResets,
       nowSeconds,
     ),

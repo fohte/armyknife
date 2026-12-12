@@ -104,6 +104,18 @@ describe('accountIssue', () => {
       expected: null,
     },
     {
+      name: 'an auth cooldown remains an issue when a quota cooldown is also present',
+      target: account({
+        status: 'error',
+        unavailable: true,
+        cooldowns: [
+          { reason: 'credential_quota', retry_at: retryIn(30 * 60) },
+          { reason: 'unauthorized', retry_at: retryIn(30 * 60) },
+        ],
+      }),
+      expected: { kind: 'error', note: 'auth error' },
+    },
+    {
       name: 'a transient rate limit cooldown remains unavailable',
       target: account({
         unavailable: true,
