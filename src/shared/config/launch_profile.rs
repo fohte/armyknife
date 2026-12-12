@@ -1,4 +1,5 @@
 use anyhow::Context;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::commands::agent::types::{Engine, ReasoningEffort};
@@ -7,7 +8,7 @@ use super::{AgentConfig, format_sorted_names};
 
 /// Engines accepted in profiles, including values that cannot launch agent sessions.
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, clap::ValueEnum)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentProfileTypeEngine {
     Claude,
@@ -61,6 +62,8 @@ pub struct ResolvedAgentProfileType {
     pub profile_name: String,
     pub type_name: String,
     pub settings: AgentProfileTypeConfig,
+    /// Set when `settings` come from an unexpired `agent.profile_overrides` entry.
+    pub override_expires_at: Option<DateTime<Utc>>,
 }
 
 impl AgentConfig {
@@ -87,6 +90,10 @@ impl AgentConfig {
             profile_name: profile_name.to_string(),
             type_name: type_name.to_string(),
             settings: settings.clone(),
+            override_expires_at: self
+                .profile_overrides
+                .get(type_name)
+                .map(|profile_override| profile_override.expires_at),
         })
     }
 }
@@ -397,6 +404,7 @@ mod tests {
                     model: Some("model-ember".to_string()),
                     reasoning_effort: Some(ReasoningEffort::High),
                 },
+                override_expires_at: None,
             },
         );
     }

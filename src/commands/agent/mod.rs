@@ -104,7 +104,7 @@ pub use new::NewArgs;
 pub use pane::status::HasPausedArgs;
 pub use parent_notification::ParentNotificationArgs;
 pub use peer::PeerCommands;
-pub use profile::{ProfileCommands, UseProfileArgs};
+pub use profile::{OverrideProfileArgs, ProfileCommands, UseProfileArgs};
 pub use proposal::ProposalCommands;
 pub use resume::ResumeArgs;
 pub use resurrect::ResurrectCommands;

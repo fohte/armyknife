@@ -13,6 +13,7 @@ mod codex;
 mod editor_focus;
 mod env_overlay;
 mod launch_profile;
+mod profile_override;
 mod unknown_keys;
 #[cfg(test)]
 pub(crate) mod test_support {
@@ -61,6 +62,7 @@ pub use launch_profile::{
     AgentLaunchEngineConfig, AgentLaunchProfileConfig, AgentProfileTypeConfig,
     AgentProfileTypeEngine, ResolvedAgentProfileType, ResolvedLaunchOptions,
 };
+pub use profile_override::AgentProfileTypeOverride;
 #[cfg(feature = "schema-gen")]
 pub use schema::generate_schema;
 pub use work_type::{
@@ -1989,7 +1991,41 @@ mod tests {
                     model: Some("model-ember".to_string()),
                     reasoning_effort: Some(ReasoningEffort::High),
                 },
+                override_expires_at: None,
             },
+        );
+    }
+
+    #[rstest]
+    #[case::active("2100-01-01T00:00:00Z", serde_json::json!({"engine": "claude", "model": "model-slate"}))]
+    #[case::expired(
+        "2000-01-01T00:00:00Z",
+        serde_json::json!({"engine": "codex", "model": "model-ember", "reasoning_effort": "high"})
+    )]
+    fn load_config_applies_profile_override_only_until_expiry(
+        profile_config_dir: TempDir,
+        #[case] expires_at: &str,
+        #[case] expected: serde_json::Value,
+    ) {
+        fs::write(
+            profile_config_dir.path().join("zz-local.yaml"),
+            formatdoc! {"
+                agent:
+                  active_profile: selected-profile
+                  profile_overrides:
+                    review-type:
+                      engine: claude
+                      model: model-slate
+                      expires_at: {expires_at}
+            "},
+        )
+        .unwrap();
+
+        let config = load_config_from_dir(profile_config_dir.path()).unwrap();
+
+        assert_eq!(
+            config.get_value("agent.profile.review-type", None),
+            Some(expected),
         );
     }
 
