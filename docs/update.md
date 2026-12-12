@@ -10,11 +10,11 @@ Pass `--to <version>` to switch to a specific kept or published version:
 a update --to <version>
 ```
 
-Release builds automatically install available updates after the candidate passes its check. A failed candidate version is skipped by automatic updates until a newer release is available. If a release asset is still uploading, `a update` retries the download. For GitHub API authentication, it uses the first non-empty token from `ARMYKNIFE_GITHUB_TOKEN`, `GITHUB_TOKEN`, `GH_TOKEN`, or `gh auth token`; without one, requests are anonymous and subject to GitHub's lower rate limit.
+Release builds automatically install available updates after the candidate passes its check. A candidate rejected by `doctor --self-check` is skipped by automatic updates. If a release asset is still uploading, `a update` retries the download. For GitHub API authentication, it uses the first non-empty token from `ARMYKNIFE_GITHUB_TOKEN`, `GITHUB_TOKEN`, `GH_TOKEN`, or `gh auth token`; without one, requests are anonymous and subject to GitHub's lower rate limit.
 
 ## Recovery after an update
 
-In release builds, the previous kept binary runs a guard that checks the new installation and monitors command outcomes. It attempts to restore the prior version and reject the failed version from automatic updates if the guard's self-check fails or the same command repeatedly exits abnormally or hangs; ordinary command errors do not trigger rollback. If the installed release predates the update guard, its first update is not monitored.
+In release builds, the previous kept binary runs a guard that checks the new installation and monitors command outcomes. It attempts to restore the prior version and reject the failed version from automatic updates if the guard's self-check fails or the same command repeatedly panics, exits abnormally, or hangs; ordinary command errors do not trigger rollback. If the installed release predates the update guard, its first update is not monitored.
 
 Rollback may need manual attention if another update holds the update lock, a hung process cannot be stopped, or the failed version cannot be recorded as rejected. The result is reported in a tq alert task when one can be created; otherwise, it is written to `update-rollback.log` in the state directory.
 
@@ -24,7 +24,7 @@ If the installed binary cannot start, invoke a kept binary directly to restore a
 <state-dir>/versions/<target>/<version>/a update --to <version>
 ```
 
-The state directory is `~/Library/Application Support/armyknife` on macOS and `${XDG_STATE_HOME:-~/.local/state}/armyknife` on other platforms. `<target>` is the platform's Rust target triple. The installed executable records its path when it starts; if it has never started successfully, run it once before using a kept binary. If the installed version cannot be identified, a kept binary can still restore a checked version. The replaced executable is saved as `versions/.replaced/a` and may be installed by a later automatic update.
+The state directory is `~/Library/Application Support/armyknife` on macOS and `${XDG_STATE_HOME:-~/.local/state}/armyknife` on other platforms. `<target>` is the platform's Rust target triple. The installed executable records its path when it starts; if it has never started successfully, run it once before using a kept binary. If the installed version cannot be identified, a kept binary can still restore a checked version.
 
 Use `a doctor --self-check` to verify the current binary's migrations, configuration loading, and hook processing against copies of the local state. It leaves the original configuration and session database unchanged. Run `a doctor --help` for other diagnostic options.
 
