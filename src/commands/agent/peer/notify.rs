@@ -28,6 +28,9 @@ use crate::shared::env_var::{EnvVars, OwnSessionIdSource};
 use crate::shared::log::short_run_id;
 use crate::shared::sanitize::strip_angle_brackets;
 
+mod delivery;
+pub(crate) use delivery::notify_with_receiver_pid;
+
 const MAX_SESSION_ID_SUGGESTIONS: usize = 3;
 const MAX_SESSION_ID_EDIT_DISTANCE: usize = 2;
 const MIN_SESSION_ID_PREFIX_LENGTH: usize = 8;
@@ -379,75 +382,6 @@ pub fn notify(
 ) -> Result<Delivery> {
     notify_with_receiver_pid(session_id, message, from, from_engine_hint)
         .map(|(delivery, _)| delivery)
-}
-
-pub(crate) fn notify_with_receiver_pid(
-    session_id: &str,
-    message: &str,
-    from: Option<&str>,
-    from_engine_hint: Option<Engine>,
-) -> Result<(Delivery, Option<u32>)> {
-    ensure_not_self_notify(session_id, from)?;
-    let sessions_dir = store::sessions_dir()?;
-    let mut current_session_id = store::resolve_current_session_id_from(&sessions_dir, session_id)?;
-    loop {
-        let (resolved_session_id, initial_session) =
-            resolve_notification_target(&sessions_dir, &current_session_id)?;
-        current_session_id = resolved_session_id;
-        ensure_not_self_notify(&current_session_id, from)?;
-        if initial_session.sweep_signaled {
-            anyhow::bail!("Session '{current_session_id}' is being stopped; refusing to notify");
-        }
-        let woke_session = session_needs_wake(&initial_session);
-        if woke_session {
-            wake::wake(&current_session_id)?;
-        }
-
-        let session_wake_lock = store::lock_session_for_wake(&sessions_dir, &current_session_id)?;
-        let (latest_session_id, session) =
-            resolve_notification_target(&sessions_dir, &current_session_id)?;
-        if latest_session_id != current_session_id {
-            drop(session_wake_lock);
-            current_session_id = latest_session_id;
-            continue;
-        }
-
-        ensure_fresh_session(
-            &current_session_id,
-            &initial_session,
-            woke_session,
-            &session,
-        )?;
-        let mut receiver_pid = None;
-        let delivery = notify_session(
-            &current_session_id,
-            message,
-            from,
-            from_engine_hint,
-            &session,
-            |_| Ok(None),
-            |session, content| {
-                deliver_with_timestamp(&sessions_dir, session, content, |session, content| {
-                    match session.engine {
-                        Engine::Claude => {
-                            receiver_pid = Some(send_to_claude(&session.session_id, content)?);
-                            Ok(Delivery::Sent)
-                        }
-                        Engine::Codex => send_to_codex(
-                            &session.session_id,
-                            content,
-                            matches!(
-                                session.status,
-                                SessionStatus::Running | SessionStatus::WaitingInput
-                            ),
-                            codex_steer::send_message,
-                        ),
-                    }
-                })
-            },
-        )?;
-        return Ok((delivery, receiver_pid));
-    }
 }
 
 fn resolve_notification_target(sessions_dir: &Path, session_id: &str) -> Result<(String, Session)> {
