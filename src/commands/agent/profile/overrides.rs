@@ -90,20 +90,20 @@ fn parse_until(input: &str, now: DateTime<Utc>) -> Result<DateTime<Utc>> {
     ensure_future(deadline, now)
 }
 
-/// Use the window that is closest to exhaustion because it limits when Codex is usable again.
+/// Use the pending window closest to exhaustion because it limits when Codex is usable again.
+/// Windows that already reset (or never report a reset time) do not constrain it.
 fn codex_reset_deadline(quota: Option<EngineQuota>, now: DateTime<Utc>) -> Result<DateTime<Utc>> {
     let quota = quota.context("Codex quota is unavailable")?;
-    let window = [quota.rate_limits.five_hour, quota.rate_limits.seven_day]
+    [quota.rate_limits.five_hour, quota.rate_limits.seven_day]
         .into_iter()
         .flatten()
-        .max_by(|left, right| left.used_percentage.total_cmp(&right.used_percentage))
-        .context("Codex quota has no rate limit window")?;
-    let resets_at = window
-        .resets_at
-        .context("Codex quota window has no reset time")?;
-    let deadline =
-        DateTime::from_timestamp(resets_at, 0).context("Codex quota reset time is out of range")?;
-    ensure_future(deadline, now)
+        .filter_map(|window| {
+            let deadline = DateTime::from_timestamp(window.resets_at?, 0)?;
+            (deadline > now).then_some((window.used_percentage, deadline))
+        })
+        .max_by(|left, right| left.0.total_cmp(&right.0))
+        .map(|(_, deadline)| deadline)
+        .context("Codex quota has no window that resets in the future")
 }
 
 fn ensure_future(deadline: DateTime<Utc>, now: DateTime<Utc>) -> Result<DateTime<Utc>> {
@@ -225,8 +225,15 @@ mod tests {
     )]
     #[case::unreadable(None, None)]
     #[case::no_windows(Some(quota(None, None)), None)]
-    #[case::no_reset_time(Some(quota(Some((95.0, None)), Some((10.0, Some(LATER))))), None)]
-    #[case::reset_in_past(Some(quota(Some((95.0, Some(1_000))), None)), None)]
+    #[case::skips_window_without_reset_time(
+        Some(quota(Some((95.0, None)), Some((10.0, Some(LATER))))),
+        Some("2026-12-14T00:00:00+00:00")
+    )]
+    #[case::skips_most_used_window_already_reset(
+        Some(quota(Some((95.0, Some(1_000))), Some((10.0, Some(LATER))))),
+        Some("2026-12-14T00:00:00+00:00")
+    )]
+    #[case::all_windows_already_reset(Some(quota(Some((95.0, Some(1_000))), None)), None)]
     fn codex_reset_deadline_uses_highest_usage_window(
         #[case] quota: Option<EngineQuota>,
         #[case] expected: Option<&str>,
