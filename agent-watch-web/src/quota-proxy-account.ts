@@ -51,19 +51,16 @@ export function accountIssue(
   ) {
     return { kind: 'error', note: 'auth error' }
   }
+  const noData =
+    account.quota.fiveHour.usedPercentage === null &&
+    account.quota.sevenDay.usedPercentage === null
   if (
     failing &&
     cooldownEntries(account).some((cooldown) =>
       QUOTA_COOLDOWN_REASONS.includes(String(cooldown['reason'])),
     )
   ) {
-    if (
-      account.quota.fiveHour.usedPercentage === null &&
-      account.quota.sevenDay.usedPercentage === null
-    ) {
-      return { kind: 'empty', note: 'no data yet' }
-    }
-    return null
+    return noData ? { kind: 'empty', note: 'no data yet' } : null
   }
   const retrySeconds = failing ? nextRetrySeconds(account, nowSeconds) : null
   if (retrySeconds !== null) {
@@ -74,10 +71,7 @@ export function accountIssue(
   }
   if (account.status === 'error') return { kind: 'error', note: 'auth error' }
   if (account.unavailable) return { kind: 'unavailable', note: 'unavailable' }
-  if (
-    account.quota.fiveHour.usedPercentage === null &&
-    account.quota.sevenDay.usedPercentage === null
-  ) {
+  if (noData) {
     return { kind: 'empty', note: 'no data yet' }
   }
   return null
