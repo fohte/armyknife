@@ -159,6 +159,18 @@ impl App {
 
     /// Inserts or updates a session in the list.
     fn upsert_session(&mut self, session: Session) {
+        let work_types = self
+            .work_types_by_cwd
+            .get(&session.cwd)
+            .cloned()
+            .unwrap_or_else(|| {
+                let work_types = self.work_type_resolver.resolve_for_session(&session.cwd);
+                self.work_types_by_cwd
+                    .insert(session.cwd.clone(), work_types.clone());
+                work_types
+            });
+        self.work_types_by_session_id
+            .insert(session.session_id.clone(), work_types);
         if let Some(existing) = self
             .sessions
             .iter_mut()
@@ -174,6 +186,7 @@ impl App {
     pub(super) fn remove_session(&mut self, session_id: &str) {
         self.sessions.retain(|s| s.session_id != session_id);
         self.title_cache.remove(session_id);
+        self.work_types_by_session_id.remove(session_id);
         if let Some(ref mut cache) = self.searchable_text_cache {
             cache.remove(session_id);
         }
@@ -388,6 +401,7 @@ mod tests {
     use super::*;
     use crate::commands::agent::tui::session_rows::SessionTask;
     use crate::commands::agent::tui::tq_snapshot::TqSnapshot;
+    use crate::commands::agent::work_types::{WorkTypeResolver, WorkTypes};
     use chrono::{TimeDelta, TimeZone, Utc};
     use rstest::{fixture, rstest};
     use std::path::PathBuf;
@@ -447,6 +461,31 @@ mod tests {
 
     fn create_test_app(sessions: Vec<Session>) -> App {
         App::with_sessions(sessions)
+    }
+
+    #[test]
+    fn upserted_session_receives_resolved_work_types() {
+        let mut app = create_test_app(Vec::new());
+        let work_types = WorkTypes::from([(
+            "sample-role".to_owned(),
+            crate::shared::config::AgentWorkTypeConfig {
+                icon: "R".to_owned(),
+                color: crate::shared::config::AgentWorkTypeColor::Named(
+                    crate::shared::config::AgentWorkTypeNamedColor::Cyan,
+                ),
+                nav_label: None,
+            },
+        )]);
+        app.work_type_resolver = WorkTypeResolver::from_global_work_types(work_types.clone());
+        let mut session = create_test_session("new-session");
+        session.work_type = Some("sample-role".to_owned());
+
+        app.upsert_session(session);
+
+        assert_eq!(
+            app.work_types_by_session_id,
+            HashMap::from([("new-session".to_owned(), work_types)]),
+        );
     }
 
     #[test]

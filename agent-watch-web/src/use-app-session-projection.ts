@@ -26,7 +26,6 @@ type UseAppSessionProjectionOptions = {
   selectedId: string | null
   setShowAllInProgress: Dispatch<SetStateAction<boolean>>
   setShowAllWaiting: Dispatch<SetStateAction<boolean>>
-  workTypeNavLabels: Readonly<Record<string, string>>
   view: SessionHistoryState['view']
   setError: Dispatch<SetStateAction<string | null>>
 }
@@ -58,7 +57,6 @@ export function useAppSessionProjection({
   selectedId,
   setShowAllInProgress,
   setShowAllWaiting,
-  workTypeNavLabels,
   view,
   setError,
 }: UseAppSessionProjectionOptions) {
@@ -202,13 +200,8 @@ export function useAppSessionProjection({
     [inboxSessions],
   )
   const workTypeNavGroups = useMemo(
-    () =>
-      buildWorkTypeNavGroups(
-        inboxSessions,
-        workTypeNavLabels,
-        elapsedStartedAtForSession,
-      ),
-    [elapsedStartedAtForSession, inboxSessions, workTypeNavLabels],
+    () => buildWorkTypeNavGroups(inboxSessions, elapsedStartedAtForSession),
+    [elapsedStartedAtForSession, inboxSessions],
   )
   const needsActionCount = filteredOrderedSessions.filter(
     (session) => session.category === 'needs_action',

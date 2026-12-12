@@ -78,32 +78,30 @@ export function buildBoardProjects(
 
 export function buildWorkTypeNavGroups(
   sessions: readonly Session[],
-  workTypeNavLabels: Readonly<Record<string, string>>,
   getElapsedAnchorAt?: (sessionId: string) => number | null,
 ): WorkTypeNavGroup[] {
-  const workTypesByLabel = new Map<string, Set<string>>()
-  for (const [workType, label] of Object.entries(workTypeNavLabels)) {
-    if (label.trim().length === 0) {
+  const sessionsByLabel = new Map<string, Session[]>()
+  for (const session of sessions) {
+    const label = session.workTypeNavLabel
+    if (
+      session.workType == null ||
+      label === undefined ||
+      label === null ||
+      label.trim().length === 0
+    ) {
       continue
     }
 
-    const workTypes = workTypesByLabel.get(label) ?? new Set<string>()
-    workTypes.add(workType)
-    workTypesByLabel.set(label, workTypes)
+    const labeledSessions = sessionsByLabel.get(label) ?? []
+    labeledSessions.push(session)
+    sessionsByLabel.set(label, labeledSessions)
   }
 
-  return Array.from(workTypesByLabel, ([label, workTypes]) => ({
+  return Array.from(sessionsByLabel, ([label, labeledSessions]) => ({
     label,
-    sessions: sessions
-      .filter(
-        (session) =>
-          session.workType !== null &&
-          session.workType !== undefined &&
-          workTypes.has(session.workType),
-      )
-      .toSorted((left, right) =>
-        compareNavSessions(left, right, getElapsedAnchorAt),
-      ),
+    sessions: labeledSessions.toSorted((left, right) =>
+      compareNavSessions(left, right, getElapsedAnchorAt),
+    ),
   })).sort((left, right) => left.label.localeCompare(right.label, 'en'))
 }
 

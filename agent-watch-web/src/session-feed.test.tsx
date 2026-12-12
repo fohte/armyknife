@@ -151,7 +151,6 @@ it('requests deltas and restores the ordered full session response', async () =>
         mode: 'full',
         token: 'snapshot-1',
         revision: 1,
-        workTypeNavLabels: { 'type-a': 'Type A' },
         sessions: [sessionA, sessionB],
       }),
     )
@@ -170,7 +169,6 @@ it('requests deltas and restores the ordered full session response', async () =>
         mode: 'delta',
         token: 'snapshot-3',
         revision: 3,
-        workTypeNavLabels: { 'type-a': 'Updated Type A' },
         updatedSessions: [updatedSessionC],
         removedSessionIds: [],
         sessionOrder: ['session-c', 'session-b'],
@@ -223,7 +221,6 @@ it('requests deltas and restores the ordered full session response', async () =>
       {
         response: {
           revision: 1,
-          workTypeNavLabels: { 'type-a': 'Type A' },
           sessions: [sessionA, sessionB],
         },
         changedSessionIds: ['session-a', 'session-b'],
@@ -233,7 +230,6 @@ it('requests deltas and restores the ordered full session response', async () =>
       {
         response: {
           revision: 2,
-          workTypeNavLabels: { 'type-a': 'Type A' },
           sessions: [sessionC, updatedSessionB],
         },
         changedSessionIds: ['session-b', 'session-c', 'session-a'],
@@ -243,7 +239,6 @@ it('requests deltas and restores the ordered full session response', async () =>
       {
         response: {
           revision: 3,
-          workTypeNavLabels: { 'type-a': 'Updated Type A' },
           sessions: [updatedSessionC, updatedSessionB],
         },
         changedSessionIds: ['session-c'],
@@ -490,13 +485,13 @@ it('delivers session metadata and enriched pull request status', async () => {
   const fetcher = vi.fn().mockResolvedValue(
     jsonResponse({
       revision: 1,
-      workTypeNavLabels: { 'release-guide': 'Guides' },
       sessions: [
         {
           id: 'sample-session',
           isPaused: false,
           hasSessionTree: true,
           workType: 'release-guide',
+          workTypeNavLabel: 'Guides',
           category: 'in_progress',
           activityStatus: 'waiting',
           waitingReason: 'waiting for a synthetic check',
@@ -535,13 +530,13 @@ it('delivers session metadata and enriched pull request status', async () => {
     responses: [
       {
         revision: 1,
-        workTypeNavLabels: { 'release-guide': 'Guides' },
         sessions: [
           {
             id: 'sample-session',
             isPaused: false,
             hasSessionTree: true,
             workType: 'release-guide',
+            workTypeNavLabel: 'Guides',
             category: 'in_progress',
             activityStatus: 'waiting',
             waitingReason: 'waiting for a synthetic check',

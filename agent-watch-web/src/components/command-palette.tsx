@@ -34,7 +34,6 @@ import type { Session } from '#types'
 type CommandPaletteProps = {
   sessions: readonly Session[]
   recentSessionIds: readonly string[]
-  workTypeNavLabels?: Readonly<Record<string, string>>
   initialQuery?: string
   initialScope?: PaletteScope
   initialActionItemId?: string
@@ -64,7 +63,6 @@ const SCOPES: Array<{ key: PaletteScope; label: string }> = [
 export function CommandPalette({
   sessions,
   recentSessionIds,
-  workTypeNavLabels = {},
   initialQuery = '',
   initialScope = 'all',
   initialActionItemId,
@@ -102,15 +100,8 @@ export function CommandPalette({
   } | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const groups = useMemo(
-    () =>
-      buildCommandPaletteGroups(
-        sessions,
-        query,
-        scope,
-        recentSessionIds,
-        workTypeNavLabels,
-      ),
-    [query, recentSessionIds, scope, sessions, workTypeNavLabels],
+    () => buildCommandPaletteGroups(sessions, query, scope, recentSessionIds),
+    [query, recentSessionIds, scope, sessions],
   )
   const items = groups.flatMap((group) => group.items)
   const openBesideShortcut = getCommandPaletteShortcut(navigator.platform)

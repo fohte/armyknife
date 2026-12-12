@@ -30,6 +30,7 @@ use crate::commands::agent::types::{
 };
 use crate::commands::agent::user_turn::{UserTurnKind, user_turns};
 use crate::commands::agent::vibe::VibeState;
+use crate::commands::agent::work_types::SessionWorkType;
 use crate::infra::github::{PrCiState, PrState};
 use crate::infra::tq::{TqClient, TqTaskDetails, TqTaskSearchResult, TqTaskSummary};
 use crate::shared::config::Config;
@@ -130,6 +131,7 @@ struct SessionRowView {
     id: String,
     engine: Engine,
     work_type: Option<String>,
+    work_type_nav_label: Option<String>,
     category: SessionCategory,
     kind: Option<SessionKind>,
     title: String,
@@ -143,6 +145,7 @@ struct SessionRowView {
 struct SessionRowDetails {
     category: SessionCategory,
     kind: Option<SessionKind>,
+    work_type_nav_label: Option<String>,
     title: String,
     preview: Option<String>,
     elapsed_seconds: u64,
@@ -157,6 +160,7 @@ impl SessionRowView {
             id: session.session_id.clone(),
             engine: session.engine,
             work_type: session.work_type.clone(),
+            work_type_nav_label: details.work_type_nav_label,
             category: details.category,
             kind: details.kind,
             title: details.title,
@@ -283,7 +287,6 @@ impl std::ops::DerefMut for SessionView {
 #[serde(rename_all = "camelCase")]
 struct SessionsResponse {
     revision: i64,
-    work_type_nav_labels: HashMap<String, String>,
     sessions: Vec<SessionView>,
 }
 
@@ -295,6 +298,7 @@ pub(super) struct SessionSnapshot {
     web_states: Vec<store::WatchWebSessionState>,
     title_by_id: HashMap<String, String>,
     repo_by_id: HashMap<String, String>,
+    work_type_nav_labels_by_id: HashMap<String, Option<String>>,
     session_revisions: HashMap<String, i64>,
     agent_response_timestamps: HashMap<String, DateTime<Utc>>,
     unanswered_proposal_titles: HashMap<String, String>,
@@ -809,12 +813,18 @@ async fn list_sessions<S: SessionSource>(
                 .signed_duration_since(last_conversation_activity_at)
                 .num_seconds()
                 .max(0) as u64;
+            let work_type_nav_label = snapshot
+                .work_type_nav_labels_by_id
+                .get(&session.session_id)
+                .cloned()
+                .flatten();
             SessionView {
                 row: SessionRowView::new(
                     session,
                     SessionRowDetails {
                         category,
                         kind,
+                        work_type_nav_label,
                         title,
                         preview,
                         elapsed_seconds,
@@ -916,21 +926,8 @@ async fn list_sessions<S: SessionSource>(
 
     sort_session_views(&mut sessions);
 
-    let work_type_nav_labels = snapshot
-        .agent_config
-        .work_types
-        .iter()
-        .filter_map(|(work_type, config)| {
-            config
-                .nav_label
-                .as_ref()
-                .map(|label| (work_type.clone(), label.clone()))
-        })
-        .collect();
-
     let response = SessionsResponse {
         revision: snapshot.revision,
-        work_type_nav_labels,
         sessions,
     };
 
@@ -993,6 +990,15 @@ fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<Sessio
     let closed_session_ids = read_store.closed_session_ids()?;
 
     let mut config = config::load_config_or_default();
+    let work_type_nav_labels_by_id = crate::commands::agent::work_types::nav_labels_by_session_id(
+        &config,
+        sessions.iter().map(|session| SessionWorkType {
+            session_id: &session.session_id,
+            cwd: &session.cwd,
+            work_type: session.work_type.as_deref(),
+        }),
+        &repo_by_id,
+    );
     let agent_config = std::mem::take(&mut config.agent);
 
     Ok(SessionSnapshot {
@@ -1003,6 +1009,7 @@ fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<Sessio
         web_states: read_store.watch_web_session_states()?,
         title_by_id,
         repo_by_id,
+        work_type_nav_labels_by_id,
         session_revisions,
         agent_response_timestamps,
         unanswered_proposal_titles,
@@ -1293,6 +1300,16 @@ mod tests {
                 web_states: self.web_states.clone(),
                 title_by_id: self.title_by_id.clone(),
                 repo_by_id: self.repo_by_id.clone(),
+                work_type_nav_labels_by_id: self
+                    .all_sessions
+                    .iter()
+                    .filter_map(|session| {
+                        let work_type = session.work_type.as_deref()?;
+                        self.work_type_nav_labels
+                            .get(work_type)
+                            .map(|label| (session.session_id.clone(), Some(label.clone())))
+                    })
+                    .collect(),
                 session_revisions,
                 agent_response_timestamps: self.agent_response_timestamps.clone(),
                 unanswered_proposal_titles: self.unanswered_proposal_titles.clone(),
@@ -1472,6 +1489,10 @@ mod tests {
                         color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Cyan),
                         nav_label: Some("Synthetic label".to_string()),
                     },
+                );
+                snapshot.work_type_nav_labels_by_id.insert(
+                    "child-session".to_string(),
+                    Some("Synthetic label".to_string()),
                 );
                 snapshot
                     .sessions
@@ -2642,6 +2663,7 @@ mod tests {
                 "parentId": null,
                 "engine": "claude",
                 "workType": null,
+                "workTypeNavLabel": null,
                 "category": "later",
                 "isActive": true,
                 "kind": "Stopped",
@@ -2677,6 +2699,35 @@ mod tests {
                 expected_child_tree(serde_json::json!({ "mode": "repo_disabled" })),
             ),
         );
+    }
+
+    #[tokio::test]
+    async fn session_tree_route_resolves_work_type_nav_label() {
+        let mut source = source();
+        source.sessions[0].work_type = Some("sample-role".to_string());
+        source.all_sessions[0] = source.sessions[0].clone();
+        source.vibe_config = Arc::new(Config {
+            agent: AgentConfig {
+                work_types: HashMap::from([(
+                    "sample-role".to_string(),
+                    AgentWorkTypeConfig {
+                        icon: "◇".to_string(),
+                        color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Cyan),
+                        nav_label: Some("Sample roles".to_string()),
+                    },
+                )]),
+                ..AgentConfig::default()
+            },
+            ..Config::default()
+        });
+
+        let (status, tree) = session_tree_response(source, "child-session").await;
+
+        let mut expected = expected_child_tree(serde_json::json!({ "mode": "repo_disabled" }));
+        expected["sessions"][0]["workType"] = serde_json::json!("sample-role");
+        expected["sessions"][0]["workTypeNavLabel"] = serde_json::json!("Sample roles");
+
+        assert_eq!((status, tree), (StatusCode::OK, expected));
     }
 
     #[rstest]
@@ -2762,6 +2813,7 @@ mod tests {
                         "parentId": null,
                         "engine": "claude",
                         "workType": null,
+                        "workTypeNavLabel": null,
                         "category": "in_progress",
                         "isActive": true,
                         "kind": null,
@@ -2836,6 +2888,7 @@ mod tests {
                         "parentId": null,
                         "engine": "codex",
                         "workType": "development",
+                        "workTypeNavLabel": null,
                         "category": "later",
                         "isActive": true,
                         "kind": "Stopped",
@@ -2862,6 +2915,7 @@ mod tests {
                         "parentId": "child-session",
                         "engine": "claude",
                         "workType": null,
+                        "workTypeNavLabel": null,
                         "category": "needs_action",
                         "isActive": true,
                         "kind": "Stopped",
@@ -3013,11 +3067,15 @@ mod tests {
         });
         let mut expected = serde_json::json!({
             "revision": 7,
-            "workTypeNavLabels": response.work_type_nav_labels,
             "sessions": [{
                 "id": "child-session",
                 "engine": response.engine,
                 "workType": response.work_type,
+                "workTypeNavLabel": response
+                    .work_type
+                    .and_then(|work_type| response.work_type_nav_labels.get(work_type))
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null),
                 "category": category,
                 "isPaused": details.is_paused,
                 "activityStatus": if category == "in_progress" { "working" } else { "stopped" },
@@ -3399,6 +3457,7 @@ mod tests {
             queued_review_document_path.display()
         ));
         source.sessions[0].work_type = Some("release-guide".to_string());
+        source.all_sessions[0].work_type = Some("release-guide".to_string());
         source
             .work_type_nav_labels
             .insert("release-guide".to_string(), "Guides".to_string());
@@ -3599,6 +3658,8 @@ mod tests {
     async fn sessions_route_returns_deltas_for_known_tokens_and_full_data_for_unknown_tokens(
         mut source: TestSessionSource,
     ) {
+        source.sessions[0].work_type = Some("fixture-work-type".to_string());
+        source.all_sessions[0].work_type = Some("fixture-work-type".to_string());
         let mut removed_session = session(SessionStatus::Stopped);
         removed_session.session_id = "removed-session".to_string();
         source.sessions.push(removed_session.clone());
@@ -3629,6 +3690,7 @@ mod tests {
             .unwrap()
             .clone();
         updated_child["elapsedSeconds"] = serde_json::json!(102);
+        updated_child["workTypeNavLabel"] = serde_json::json!("Synthetic label");
         let mut fallback_child = updated_child.clone();
         fallback_child["elapsedSeconds"] = serde_json::json!(104);
         let mut full_without_token = full.clone();
@@ -3662,16 +3724,12 @@ mod tests {
                 serde_json::json!({
                     "mode": "full",
                     "revision": 7,
-                    "workTypeNavLabels": {},
                     "sessions": full["sessions"],
                 }),
                 StatusCode::OK,
                 serde_json::json!({
                     "mode": "delta",
                     "revision": 8,
-                    "workTypeNavLabels": {
-                        "fixture-work-type": "Synthetic label",
-                    },
                     "updatedSessions": [updated_child.clone()],
                     "removedSessionIds": ["removed-session"],
                     "sessionOrder": ["child-session"],
@@ -3688,9 +3746,6 @@ mod tests {
                 serde_json::json!({
                     "mode": "full",
                     "revision": 8,
-                    "workTypeNavLabels": {
-                        "fixture-work-type": "Synthetic label",
-                    },
                     "sessions": [fallback_child],
                 }),
             ),
@@ -4427,7 +4482,6 @@ mod tests {
                 serde_json::json!({
                     "mode": "delta",
                     "revision": 8,
-                    "workTypeNavLabels": {"fixture-work-type": "Synthetic label"},
                     "updatedSessions": [],
                     "removedSessionIds": ["child-session"],
                     "sessionOrder": [],
@@ -4491,7 +4545,6 @@ mod tests {
                 StatusCode::OK,
                 serde_json::json!({
                     "revision": 7,
-                    "workTypeNavLabels": {},
                     "sessions": [],
                 }),
             ),
