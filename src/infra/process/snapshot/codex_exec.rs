@@ -27,7 +27,7 @@ impl ProcessSnapshot {
             comms.insert(pid, comm);
             command_lines.insert(pid, command_line);
         }
-        let mut snapshot = Self {
+        Self {
             children,
             parents,
             comms,
@@ -35,9 +35,7 @@ impl ProcessSnapshot {
             resume_processes: HashMap::new(),
             forked_resume_processes: HashMap::new(),
             pgids: HashMap::new(),
-        };
-        snapshot.index_resume_processes();
-        snapshot
+        }
     }
 
     /// Returns whether the nearest `codex` ancestor is running its exec command.

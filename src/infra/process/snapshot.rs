@@ -45,6 +45,19 @@ impl ProcessSnapshot {
 
     /// Captures process topology and command lines for session-id lookups.
     pub(crate) fn capture_with_command_lines() -> Option<Self> {
+        let processes = capture_process_table()?;
+        let args_output = process_args_command().output().ok()?;
+        if !args_output.status.success() {
+            return None;
+        }
+        let args_text = String::from_utf8_lossy(&args_output.stdout);
+        let mut snapshot = Self::from_ps_output(&processes);
+        snapshot.set_command_lines(&args_text);
+        Some(snapshot)
+    }
+
+    /// Captures the ancestor chain and arguments needed to identify Codex exec hooks.
+    pub(crate) fn capture_for_codex_exec_hook() -> Option<Self> {
         let output = process_table_with_args_command().output().ok()?;
         if !output.status.success() {
             return None;
@@ -128,10 +141,6 @@ impl ProcessSnapshot {
 
     fn set_command_lines(&mut self, text: &str) {
         self.command_lines = parse_ps_args_output(text);
-        self.index_resume_processes();
-    }
-
-    fn index_resume_processes(&mut self) {
         self.resume_processes.clear();
         self.forked_resume_processes.clear();
         for (&pid, command_line) in &self.command_lines {
@@ -528,11 +537,10 @@ mod tests {
         #[case] session_id: &str,
         #[case] expected: Option<u32>,
     ) {
-        let processes = indoc::formatdoc! {"
-            100 1 init
-            200 100 {command_line}
-        "};
-        let snapshot = ProcessSnapshot::from_ps_args_output(&processes);
+        let snapshot = ProcessSnapshot::from_ps_outputs_with_groups(
+            &format!("200 100 200 {process_name}\n"),
+            &format!("200 {command_line}\n"),
+        );
 
         assert_eq!(
             snapshot.find_resume_process(process_name, session_id),

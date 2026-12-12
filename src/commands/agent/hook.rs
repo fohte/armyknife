@@ -120,7 +120,7 @@ pub fn run(args: &HookArgs) -> Result<()> {
     }
 
     if args.engine == Engine::Codex
-        && ProcessSnapshot::capture_with_command_lines()
+        && ProcessSnapshot::capture_for_codex_exec_hook()
             .is_some_and(|snapshot| snapshot.has_codex_exec_ancestor(std::process::id()))
     {
         return write_stop_response(args.engine, event, None, &mut io::stdout().lock());
