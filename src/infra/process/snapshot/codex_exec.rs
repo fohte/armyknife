@@ -1,41 +1,26 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
-use super::ProcessSnapshot;
 use super::command_line::is_codex_exec_command_line;
+use super::{ProcessRow, ProcessSnapshot};
 
 impl ProcessSnapshot {
-    pub(super) fn from_ps_args_output(text: &str) -> Self {
-        let mut children: HashMap<u32, Vec<(u32, String)>> = HashMap::new();
-        let mut parents: HashMap<u32, u32> = HashMap::new();
-        let mut comms: HashMap<u32, String> = HashMap::new();
-        let mut command_lines = HashMap::new();
-        for line in text.lines() {
+    /// Builds process topology from args output for Codex hook ancestry checks.
+    pub(super) fn from_ancestor_args_output(text: &str) -> Self {
+        let rows = text.lines().filter_map(|line| {
             let mut columns = line.split_whitespace();
-            let Some(pid) = columns.next().and_then(|value| value.parse::<u32>().ok()) else {
-                continue;
-            };
-            let Some(ppid) = columns.next().and_then(|value| value.parse::<u32>().ok()) else {
-                continue;
-            };
+            let pid = columns.next()?.parse::<u32>().ok()?;
+            let ppid = columns.next()?.parse::<u32>().ok()?;
             let command_line = columns.collect::<Vec<_>>().join(" ");
-            let Some(executable) = command_line.split_whitespace().next() else {
-                continue;
-            };
-            let comm = executable.to_string();
-            children.entry(ppid).or_default().push((pid, comm.clone()));
-            parents.insert(pid, ppid);
-            comms.insert(pid, comm);
-            command_lines.insert(pid, command_line);
-        }
-        Self {
-            children,
-            parents,
-            comms,
-            command_lines,
-            resume_processes: HashMap::new(),
-            forked_resume_processes: HashMap::new(),
-            pgids: HashMap::new(),
-        }
+            let executable = command_line.split_whitespace().next()?;
+            Some(ProcessRow {
+                pid,
+                ppid,
+                comm: executable.to_string(),
+                command_line,
+                pgid: None,
+            })
+        });
+        Self::from_process_rows(rows)
     }
 
     /// Returns whether the nearest `codex` ancestor is running its exec command.
