@@ -288,6 +288,7 @@ mod tests {
             engine: Engine::Claude,
             model: None,
             effort: None,
+            persistent_skill: None,
         }
     }
 
@@ -466,6 +467,7 @@ mod tests {
                 engine: Engine::Claude,
                 model: None,
                 effort: None,
+                persistent_skill: None,
             },
             Session {
                 launch_id: None,
@@ -507,6 +509,7 @@ mod tests {
                 engine: Engine::Claude,
                 model: None,
                 effort: None,
+                persistent_skill: None,
             },
             Session {
                 launch_id: None,
@@ -548,6 +551,7 @@ mod tests {
                 engine: Engine::Claude,
                 model: None,
                 effort: None,
+                persistent_skill: None,
             },
             Session {
                 launch_id: None,
@@ -589,6 +593,7 @@ mod tests {
                 engine: Engine::Claude,
                 model: None,
                 effort: None,
+                persistent_skill: None,
             },
         ];
 
@@ -920,6 +925,7 @@ mod tests {
                 engine: Engine::Claude,
                 model: None,
                 effort: None,
+                persistent_skill: None,
             },
             Session {
                 launch_id: None,
@@ -967,6 +973,7 @@ mod tests {
                 engine: Engine::Claude,
                 model: None,
                 effort: None,
+                persistent_skill: None,
             },
             Session {
                 launch_id: None,
@@ -1008,6 +1015,7 @@ mod tests {
                 engine: Engine::Claude,
                 model: None,
                 effort: None,
+                persistent_skill: None,
             },
         ];
 

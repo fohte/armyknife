@@ -76,6 +76,7 @@ pub(super) fn record_codex_resume_metadata_if_needed(
         engine: Engine::Codex,
         model: None,
         effort: None,
+        persistent_skill: None,
     });
 
     if apply_resume_metadata(&mut session, &ancestor_session_ids, launched_with_vibe) {
@@ -174,6 +175,7 @@ mod tests {
             engine: Engine::Codex,
             model: None,
             effort: None,
+            persistent_skill: None,
         }
     }
 

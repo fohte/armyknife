@@ -1,8 +1,10 @@
+use std::cell::OnceCell;
 use std::collections::BTreeSet;
 use std::env;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::thread;
 use std::time::Duration;
 
@@ -43,6 +45,7 @@ mod pane_binding;
 pub(super) mod permission_notification;
 mod permission_request;
 mod permission_retry;
+mod persistent_skill;
 mod prompt_skill;
 mod self_check;
 pub(crate) use self_check::process as process_self_check;
@@ -59,6 +62,12 @@ mod unreported_stop;
 mod vibe;
 mod watch_web;
 mod work_type;
+
+type HookConfigCache = Rc<OnceCell<Config>>;
+
+fn cached_hook_config(cache: &HookConfigCache) -> &Config {
+    cache.get_or_init(config::load_config_or_default)
+}
 
 /// Delay between retries when waiting for transcript to be updated.
 const TRANSCRIPT_RETRY_DELAY: Duration = Duration::from_millis(100);
@@ -174,7 +183,9 @@ pub fn run(args: &HookArgs) -> Result<()> {
             error = %error,
         );
     }
-    let result = process_hook_event(event, input)?;
+    let config_cache = Rc::new(OnceCell::new());
+    let result =
+        process_hook_event_with_config_cache(event, input.clone(), Rc::clone(&config_cache))?;
     if delegated_question::handle_pre_tool_use(
         event,
         args.engine,
@@ -219,11 +230,22 @@ pub fn run(args: &HookArgs) -> Result<()> {
     } else {
         None
     };
+    let base_context = (event == HookEvent::SessionStart)
+        .then(|| session_start::session_start_context(marker.as_deref()))
+        .unwrap_or_default();
+    let persistent_context =
+        persistent_skill::prepare_hook_context(event, &input, &base_context, &config_cache)?;
+    let hook_context = if event == HookEvent::SessionStart {
+        Some(persistent_context.as_deref().unwrap_or(&base_context))
+    } else {
+        persistent_context.as_deref()
+    };
     session_start::write_hook_response(
         event,
         args.engine,
         block_reason.as_deref(),
         marker.as_deref(),
+        hook_context,
         &mut io::stdout().lock(),
     )
 }
@@ -270,8 +292,22 @@ enum ProcessResult {
 /// Processes a hook event with the given input.
 /// This is the core logic separated from stdin handling for testability.
 fn process_hook_event(event: HookEvent, input: HookInput) -> Result<ProcessResult> {
+    process_hook_event_with_config_cache(event, input, Rc::new(OnceCell::new()))
+}
+
+fn process_hook_event_with_config_cache(
+    event: HookEvent,
+    input: HookInput,
+    config_cache: HookConfigCache,
+) -> Result<ProcessResult> {
     let sessions_dir = store::sessions_dir()?;
-    process_hook_event_impl(event, input, &sessions_dir, &SideEffects::all())
+    process_hook_event_impl_with_config_cache(
+        event,
+        input,
+        &sessions_dir,
+        &SideEffects::all(),
+        config_cache,
+    )
 }
 
 /// Marks a Codex session ended after its CLI process exits.
@@ -434,6 +470,7 @@ fn new_session_record(
         engine: input.engine,
         model: None,
         effort: None,
+        persistent_skill: None,
     }
 }
 
@@ -492,7 +529,10 @@ fn startup_metadata_for_resume(sessions_dir: &Path, input: &HookInput) -> Result
                 && session.tmux_info.is_none()
                 && session.cwd.as_path() == input.cwd.as_path()
                 && session.transcript_path.as_deref() == Some(transcript_path)
-                && (session.model.is_some() || session.effort.is_some())
+                && (session.model.is_some()
+                    || session.effort.is_some()
+                    || session.work_type.is_some()
+                    || session.work_type_pinned)
         }))
 }
 
@@ -504,14 +544,31 @@ fn process_hook_event_impl(
     sessions_dir: &Path,
     side_effects: &SideEffects,
 ) -> Result<ProcessResult> {
-    let agent_config = (event == HookEvent::Stop).then(|| config::load_config_or_default().agent);
+    process_hook_event_impl_with_config_cache(
+        event,
+        input,
+        sessions_dir,
+        side_effects,
+        Rc::new(OnceCell::new()),
+    )
+}
+
+fn process_hook_event_impl_with_config_cache(
+    event: HookEvent,
+    input: HookInput,
+    sessions_dir: &Path,
+    side_effects: &SideEffects,
+    config_cache: HookConfigCache,
+) -> Result<ProcessResult> {
+    let agent_config = (event == HookEvent::Stop).then(|| &cached_hook_config(&config_cache).agent);
     let stop_hook_instruction = agent_config.as_ref().and_then(stop::configured_instruction);
-    process_hook_event_impl_with_instruction(
+    process_hook_event_impl_with_instruction_and_config_cache(
         event,
         input,
         sessions_dir,
         side_effects,
         stop_hook_instruction,
+        Rc::clone(&config_cache),
     )
 }
 
@@ -522,13 +579,32 @@ fn process_hook_event_impl_with_instruction(
     side_effects: &SideEffects,
     stop_hook_instruction: Option<&str>,
 ) -> Result<ProcessResult> {
-    process_hook_event_impl_with_env(
+    process_hook_event_impl_with_instruction_and_config_cache(
+        event,
+        input,
+        sessions_dir,
+        side_effects,
+        stop_hook_instruction,
+        Rc::new(OnceCell::new()),
+    )
+}
+
+fn process_hook_event_impl_with_instruction_and_config_cache(
+    event: HookEvent,
+    input: HookInput,
+    sessions_dir: &Path,
+    side_effects: &SideEffects,
+    stop_hook_instruction: Option<&str>,
+    config_cache: HookConfigCache,
+) -> Result<ProcessResult> {
+    process_hook_event_impl_with_env_and_config_cache(
         event,
         input,
         sessions_dir,
         side_effects,
         stop_hook_instruction,
         EnvVars::load(),
+        config_cache,
     )
 }
 
@@ -540,21 +616,42 @@ fn process_hook_event_impl_with_env(
     stop_hook_instruction: Option<&str>,
     env: EnvVars,
 ) -> Result<ProcessResult> {
-    #[cfg(not(test))]
-    let session_id = input.session_id.clone();
-
-    process_hook_event_impl_with_env_and_parent_notification(
+    process_hook_event_impl_with_env_and_config_cache(
         event,
         input,
         sessions_dir,
         side_effects,
         stop_hook_instruction,
         env,
+        Rc::new(OnceCell::new()),
+    )
+}
+
+fn process_hook_event_impl_with_env_and_config_cache(
+    event: HookEvent,
+    input: HookInput,
+    sessions_dir: &Path,
+    side_effects: &SideEffects,
+    stop_hook_instruction: Option<&str>,
+    env: EnvVars,
+    config_cache: HookConfigCache,
+) -> Result<ProcessResult> {
+    #[cfg(not(test))]
+    let session_id = input.session_id.clone();
+
+    process_hook_event_impl_with_env_and_parent_notification_and_config_cache(
+        event,
+        input,
+        sessions_dir,
+        side_effects,
+        stop_hook_instruction,
+        env,
+        Rc::clone(&config_cache),
         move |event, session, input, sessions_dir| {
             #[cfg(test)]
             let agent_config = AgentConfig::default();
             #[cfg(not(test))]
-            let agent_config = config::load_config_or_default().agent;
+            let agent_config = &cached_hook_config(&config_cache).agent;
             let mut send = |recipient: &str, message: &str| {
                 #[cfg(test)]
                 let _ = (recipient, message);
@@ -592,6 +689,28 @@ fn process_hook_event_impl_with_env_and_parent_notification(
     side_effects: &SideEffects,
     stop_hook_instruction: Option<&str>,
     env: EnvVars,
+    notify_parent: impl FnMut(HookEvent, &Session, &HookInput, &Path) -> Result<()>,
+) -> Result<ProcessResult> {
+    process_hook_event_impl_with_env_and_parent_notification_and_config_cache(
+        event,
+        input,
+        sessions_dir,
+        side_effects,
+        stop_hook_instruction,
+        env,
+        Rc::new(OnceCell::new()),
+        notify_parent,
+    )
+}
+
+fn process_hook_event_impl_with_env_and_parent_notification_and_config_cache(
+    event: HookEvent,
+    input: HookInput,
+    sessions_dir: &Path,
+    side_effects: &SideEffects,
+    stop_hook_instruction: Option<&str>,
+    env: EnvVars,
+    config_cache: HookConfigCache,
     mut notify_parent: impl FnMut(HookEvent, &Session, &HookInput, &Path) -> Result<()>,
 ) -> Result<ProcessResult> {
     session_env::refresh(input.engine, &input.session_id);
@@ -646,7 +765,7 @@ fn process_hook_event_impl_with_env_and_parent_notification(
                 let work_type_config = session
                     .work_type
                     .as_ref()
-                    .map(|_| config::load_config_or_default());
+                    .map(|_| cached_hook_config(&config_cache));
                 side_effects.sync_tmux(
                     pane_id.as_deref(),
                     Some(session.status),
@@ -906,6 +1025,10 @@ fn process_hook_event_impl_with_env_and_parent_notification(
         if session.effort.is_none() {
             session.effort.clone_from(&startup_metadata.effort);
         }
+        if session.work_type.is_none() {
+            session.work_type.clone_from(&startup_metadata.work_type);
+            session.work_type_pinned = startup_metadata.work_type_pinned;
+        }
     }
     let was_waiting_for_input = session.status == SessionStatus::WaitingInput;
     let had_pending_permission_requests = session.has_pending_permission_requests();
@@ -913,8 +1036,8 @@ fn process_hook_event_impl_with_env_and_parent_notification(
         || (input.engine == Engine::Codex
             && session.is_current_tool_named("request_user_input_async"));
 
-    let work_type_config =
-        (may_contain_work_type || session.work_type.is_some()).then(config::load_config_or_default);
+    let work_type_config = (may_contain_work_type || session.work_type.is_some())
+        .then(|| cached_hook_config(&config_cache));
 
     // Update session fields
     session.updated_at = now;
@@ -1344,7 +1467,7 @@ fn process_hook_event_impl_with_env_and_parent_notification(
 
     // Send notification if applicable (errors are logged but don't fail the hook).
     if stop_block_reason.is_none() && side_effects.notifications {
-        let config = config::load_config_or_default();
+        let config = cached_hook_config(&config_cache);
         if should_notify(event, session.has_pending_bg_tasks(), &config) {
             #[cfg(test)]
             side_effects.send_notification(event);
@@ -1410,7 +1533,7 @@ fn process_hook_event_impl_with_env_and_parent_notification(
                 pending = session.pending_bg_task_ids.len(),
             );
         } else {
-            let config = config::load_config_or_default();
+            let config = cached_hook_config(&config_cache);
             if config.agent.auto_compact.enabled {
                 side_effects.schedule_auto_compact(&session.session_id);
             } else {
@@ -4364,6 +4487,7 @@ mod tests {
             engine: Engine::Claude,
             model: None,
             effort: None,
+            persistent_skill: None,
         };
         store::save_session_to(sessions_dir, &session).expect("save");
 
@@ -5022,6 +5146,7 @@ mod tests {
             engine,
             model: None,
             effort: None,
+            persistent_skill: None,
         };
         store::save_session_to(sessions_dir, &session).expect("save");
         session_end_cards.add_to(sessions_dir, &session.session_id);
@@ -5983,6 +6108,7 @@ mod tests {
             engine: Engine::Claude,
             model: None,
             effort: None,
+            persistent_skill: None,
         }
     }
 
@@ -8187,6 +8313,51 @@ mod tests {
             assert_eq!(actual, expected);
         }
 
+        #[rstest]
+        #[case::restores_previous_role(None, "sample-role", true)]
+        #[case::preserves_explicit_role(Some("requested-role"), "requested-role", true)]
+        fn resumed_temporary_session_restores_or_preserves_work_type(
+            #[case] requested_work_type: Option<&str>,
+            #[case] expected_work_type: &str,
+            #[case] expected_pinned: bool,
+        ) {
+            let sessions_dir = create_temp_sessions_dir();
+            let transcript_path = PathBuf::from("/fixture/transcripts/session.jsonl");
+            let mut previous = create_test_session(None);
+            previous.session_id = "previous-session".to_owned();
+            previous.status = SessionStatus::Ended;
+            previous.transcript_path = Some(transcript_path.clone());
+            previous.work_type = Some("sample-role".to_owned());
+            previous.work_type_pinned = true;
+            store::save_session_to(sessions_dir.path(), &previous)
+                .expect("previous session should save");
+
+            let mut input = create_test_input_with_source(None, Some("resume"));
+            input.session_id = "resumed-session".to_owned();
+            input.transcript_path = Some(transcript_path);
+            temp_env::with_vars(
+                [(EnvVars::session_work_type_name(), requested_work_type)],
+                || {
+                    process_hook_event_impl(
+                        HookEvent::SessionStart,
+                        input,
+                        sessions_dir.path(),
+                        &SideEffects::none(),
+                    )
+                },
+            )
+            .expect("resume hook should succeed");
+
+            let resumed = store::load_session_from(sessions_dir.path(), "resumed-session")
+                .expect("resumed session should load")
+                .expect("resumed session should exist");
+
+            assert_eq!(
+                (resumed.work_type, resumed.work_type_pinned),
+                (Some(expected_work_type.to_owned()), expected_pinned),
+            );
+        }
+
         #[test]
         fn session_start_clear_does_not_pin_initial_work_type() {
             let temp_dir = create_temp_sessions_dir();
@@ -8385,6 +8556,7 @@ mod tests {
                 engine: Engine::Claude,
                 model: None,
                 effort: None,
+                persistent_skill: None,
             }
         }
 

@@ -117,6 +117,7 @@ mod tests {
             engine: Engine::Claude,
             model: None,
             effort: None,
+            persistent_skill: None,
         }
     }
 
@@ -128,6 +129,7 @@ mod tests {
                 icon: "⚙".to_string(),
                 color,
                 nav_label: None,
+                persistent: false,
             },
         );
         config

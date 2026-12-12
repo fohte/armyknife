@@ -190,6 +190,7 @@ mod tests {
                     crate::shared::config::AgentWorkTypeNamedColor::LightBlue,
                 ),
                 nav_label: None,
+                persistent: false,
             },
         );
         let output =
@@ -342,6 +343,7 @@ mod tests {
                         crate::shared::config::AgentWorkTypeNamedColor::Red,
                     ),
                     nav_label: None,
+                    persistent: false,
                 },
             );
         });
@@ -397,6 +399,7 @@ mod tests {
                     crate::shared::config::AgentWorkTypeNamedColor::LightBlue,
                 ),
                 nav_label: None,
+                persistent: false,
             };
             if let Some(work_type) = configured_work_type {
                 app.agent_config

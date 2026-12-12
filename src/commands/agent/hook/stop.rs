@@ -133,6 +133,28 @@ pub(super) fn write_session_start_response(
     Ok(())
 }
 
+pub(super) fn write_additional_context_response(
+    event: HookEvent,
+    additional_context: &str,
+    mut writer: impl Write,
+) -> Result<()> {
+    let hook_event_name = match event {
+        HookEvent::UserPromptSubmit => "UserPromptSubmit",
+        HookEvent::PostToolUse => "PostToolUse",
+        _ => return Ok(()),
+    };
+    let response = json!({
+        "hookSpecificOutput": {
+            "hookEventName": hook_event_name,
+            "additionalContext": additional_context,
+        }
+    });
+    serde_json::to_writer(&mut writer, &response)?;
+    writeln!(writer)?;
+    writer.flush()?;
+    Ok(())
+}
+
 fn response_value(engine: Engine, block_reason: Option<&str>) -> Option<Value> {
     match block_reason {
         Some(reason) => Some(json!({

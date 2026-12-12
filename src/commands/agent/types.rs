@@ -10,7 +10,10 @@ mod agent_status;
 mod session;
 mod status;
 pub use agent_status::AgentStatus;
-pub use session::{ChildLaunchPermission, Session, SessionPrContext, WebUiRegistration};
+pub use session::{
+    ChildLaunchPermission, PersistentSkillDelivery, PersistentSkillState, Session,
+    SessionPrContext, WebUiRegistration,
+};
 
 /// Which coding agent CLI hosts a session. Determines the process name to
 /// look for in a tmux pane, and which binary/subcommand `a agent new` /
@@ -189,7 +192,7 @@ pub enum DisplayStatus {
 }
 
 /// Common fields present in all hook events.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct HookInput {
     pub session_id: String,
     pub cwd: PathBuf,
@@ -293,7 +296,7 @@ pub struct HookInput {
 }
 
 /// Effort payload included by Claude Code hooks.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct HookEffort {
     #[serde(default)]
     pub level: Option<String>,
@@ -350,7 +353,7 @@ impl HookInput {
 /// One entry of `HookInput::background_tasks`. Only `id` and `type` are
 /// consumed by armyknife; `status`, `description`, `command`, `agent_type`
 /// are accepted implicitly (serde ignores unlisted JSON keys).
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct BackgroundTask {
     pub id: String,
     #[serde(rename = "type")]
@@ -358,7 +361,7 @@ pub struct BackgroundTask {
 }
 
 /// Tool input data from tool-use hook events.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolInput {
     /// Command for Bash tool
     pub command: Option<String>,

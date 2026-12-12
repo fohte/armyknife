@@ -1164,6 +1164,7 @@ mod tests {
             engine: Engine::Claude,
             model: None,
             effort: None,
+            persistent_skill: None,
         }
     }
 
@@ -1310,6 +1311,7 @@ mod tests {
                                     icon: "◇".to_string(),
                                     color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Cyan),
                                     nav_label: Some(nav_label.clone()),
+                                    persistent: false,
                                 },
                             )
                         })
@@ -1471,6 +1473,7 @@ mod tests {
                         icon: "◇".to_string(),
                         color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Cyan),
                         nav_label: Some("Synthetic label".to_string()),
+                        persistent: false,
                     },
                 );
                 snapshot
