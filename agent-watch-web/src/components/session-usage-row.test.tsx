@@ -4,38 +4,34 @@ import { expect, it } from 'vitest'
 import type { SessionUsage } from '#agent-usage'
 import { SessionUsageRow } from '#components/session-usage-row'
 
-it.each([
-  { severity: 'normal', usedPercentage: 3 },
-  { severity: 'warning', usedPercentage: 82 },
-  { severity: 'danger', usedPercentage: 97 },
-])(
-  'announces $severity quota usage when a forecast is unavailable',
-  ({ severity, usedPercentage }) => {
-    const nowSeconds = 1_800_000_000
-    const usage: SessionUsage = {
-      sessionId: 'sample-session',
-      engine: 'codex',
-      model: null,
-      effort: null,
-      context: null,
-      rateLimits: {
-        fiveHour: {
-          usedPercentage,
-          resetsAt: null,
-          windowSeconds: 18_000,
-        },
-        sevenDay: null,
+it('hides session rate limits while showing the remaining usage details', () => {
+  const usage: SessionUsage = {
+    sessionId: 'example-session',
+    engine: 'claude',
+    model: 'Example Model',
+    effort: 'medium',
+    context: {
+      usedTokens: 12_345,
+      windowTokens: 200_000,
+      usedPercentage: 37,
+    },
+    rateLimits: {
+      fiveHour: {
+        usedPercentage: 23,
+        resetsAt: 1_900_000_000,
+        windowSeconds: 18_000,
       },
-      version: null,
-      observedAt: '2030-01-15T12:00:00Z',
-    }
+      sevenDay: {
+        usedPercentage: 58,
+        resetsAt: 1_900_500_000,
+        windowSeconds: 604_800,
+      },
+    },
+    version: '0.1.0',
+    observedAt: '2030-01-01T00:00:00Z',
+  }
 
-    const expectedMarkup = `<div aria-label="Session usage" class="session-usage-row" data-mobile="false" role="group"><span class="session-usage-engine" title="Codex">codex</span><span aria-hidden="true" class="session-usage-separator">|</span><span aria-label="5h: ${String(usedPercentage)}% used" class="session-usage-rate session-usage-rate-five-hour" role="group" title="5h: ${String(usedPercentage)}% used"><span aria-hidden="true" class="session-usage-rate-current is-${severity}"><span class="session-usage-rate-label">5h</span><span class="session-usage-rate-percentage">${String(usedPercentage)}%</span></span></span></div>`
-
-    expect(
-      renderToStaticMarkup(
-        <SessionUsageRow nowSeconds={nowSeconds} usage={usage} />,
-      ),
-    ).toEqual(expectedMarkup)
-  },
-)
+  expect(renderToStaticMarkup(<SessionUsageRow usage={usage} />)).toEqual(
+    '<div aria-label="Session usage" class="session-usage-row" data-mobile="false" role="group"><span class="session-usage-engine" title="Claude Code">claude</span><span class="session-usage-model">Example Model</span><span class="session-usage-effort">(medium)</span><span aria-hidden="true" class="session-usage-separator">|</span><span class="session-usage-context"><span aria-label="Context used" aria-valuemax="100" aria-valuemin="0" aria-valuenow="37" class="session-usage-context-meter" role="meter"><span style="width:37%"></span></span><span>12.3k (37%)</span></span><span aria-hidden="true" class="session-usage-separator">|</span><span>v0.1.0</span></div>',
+  )
+})

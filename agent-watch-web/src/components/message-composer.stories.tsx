@@ -5,29 +5,29 @@ import { MessageComposer } from '#components/message-composer'
 import { SessionUsageRow } from '#components/session-usage-row'
 
 const mobileUsage: SessionUsage = {
-  sessionId: 'sample-mobile-session',
+  sessionId: 'example-mobile-session',
   engine: 'claude',
-  model: 'Sonnet 4',
+  model: 'Example Model C',
   effort: 'medium',
   context: {
-    usedTokens: 42_000,
+    usedTokens: 18_765,
     windowTokens: 200_000,
-    usedPercentage: 21,
+    usedPercentage: 9,
   },
   rateLimits: {
     fiveHour: {
-      usedPercentage: 38,
-      resetsAt: 1_800_010_000,
+      usedPercentage: 31,
+      resetsAt: 1_900_100_000,
       windowSeconds: 18_000,
     },
     sevenDay: {
-      usedPercentage: 44,
-      resetsAt: 1_800_432_000,
+      usedPercentage: 62,
+      resetsAt: 1_900_600_000,
       windowSeconds: 604_800,
     },
   },
-  version: '2.0.0',
-  observedAt: '2026-11-17T00:00:00Z',
+  version: '0.3.0',
+  observedAt: '2030-01-02T00:00:00Z',
 }
 
 const meta = {
@@ -71,7 +71,7 @@ const mobileViewportDecorator: Decorator = (Story) => (
     }}
   >
     <Story />
-    <SessionUsageRow isMobile nowSeconds={1_800_000_000} usage={mobileUsage} />
+    <SessionUsageRow isMobile usage={mobileUsage} />
   </div>
 )
 
