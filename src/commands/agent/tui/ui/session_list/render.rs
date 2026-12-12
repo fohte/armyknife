@@ -334,8 +334,8 @@ mod tests {
         unknown.label = Some("Blank".to_string());
 
         let sessions = vec![waiting, unknown];
-        let output = render_to_string_with(&sessions, Some(1), now, 80, 12, |app| {
-            app.agent_config.work_types.insert(
+        let agent_config = AgentConfig {
+            work_types: WorkTypes::from([(
                 "wide-skill".to_string(),
                 AgentWorkTypeConfig {
                     icon: "界".to_string(),
@@ -344,8 +344,11 @@ mod tests {
                     ),
                     nav_label: None,
                 },
-            );
-        });
+            )]),
+            ..AgentConfig::default()
+        };
+        let output =
+            render_to_string_with_agent_config(&sessions, Some(1), now, 80, 12, agent_config);
 
         let waiting_row = format!(
             ">◐ project               界  Wide crit{}just now",
