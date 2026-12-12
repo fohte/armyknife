@@ -51,7 +51,7 @@ Generic framework for interactive document editing:
 
 ### Release workflow
 
-Release publication is automated with release-please. Follow [updates and releases](docs/update.md) for the required post-release steps.
+After release-please creates a GitHub release, run `a update` yourself without asking the user. Do not run it immediately after a feature PR merges or wait for release asset uploads. See [updates and releases](docs/update.md).
 
 ### Lints
 

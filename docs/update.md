@@ -10,7 +10,7 @@ Pass `--to <version>` to switch to a specific kept or published version:
 a update --to <version>
 ```
 
-Release builds automatically install available updates after the candidate passes its check. A candidate rejected by `doctor --self-check` is skipped by automatic updates. If a release asset is still uploading, `a update` retries the download. For GitHub API authentication, it uses the first non-empty token from `ARMYKNIFE_GITHUB_TOKEN`, `GITHUB_TOKEN`, `GH_TOKEN`, or `gh auth token`; without one, requests are anonymous and subject to GitHub's lower rate limit.
+Release builds automatically install available updates after the candidate passes its check. A rejected version and older releases are skipped by automatic updates until a newer release is available. If a release asset is still uploading, `a update` retries the download. For GitHub API authentication, it uses the first non-empty token from `ARMYKNIFE_GITHUB_TOKEN`, `GITHUB_TOKEN`, `GH_TOKEN`, or `gh auth token`; without one, requests are anonymous and subject to GitHub's lower rate limit.
 
 ## Recovery after an update
 
@@ -32,4 +32,4 @@ Use `a doctor --self-check` to verify the current binary's migrations, configura
 
 The [release-please workflow](../.github/workflows/release-please.yml) creates or updates a release pull request after tests pass on the default branch. Merging it marks a version as pending publication. A successful test run on that release commit creates the GitHub release, after which build jobs upload prebuilt binaries.
 
-If tests fail or time out on the merged release commit, the workflow creates a tag as a changelog boundary without publishing a release, then clears the pending release state. Once tests pass on the current default branch, the next release pull request covers commits after that boundary. Run `a update` after the GitHub release is created; an agent should run it directly. Do not run it immediately after a feature PR merges, because the release may not exist yet. The command does not wait for release creation, but retries while the platform asset uploads, so there is no need to wait for binary upload jobs.
+If tests fail or time out on the merged release commit, the workflow creates a tag as a changelog boundary without publishing a release, then clears the pending release state. Once tests pass on the current default branch, the next release pull request covers commits after that boundary. The command retries while the platform asset uploads.

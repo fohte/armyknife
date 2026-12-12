@@ -38,7 +38,7 @@ The `-b` option runs `a agent mark-read` in the background so a focus transition
 
 `a agent list --tmux` prints the highest-priority pending user action across sessions, or nothing when there is no action to show.
 
-Actions are prioritized as `failed`, `crit`, `body`, configured user status, `allow`, `ask`, then `merge`. Ties go to the session with the oldest update.
+Actions are prioritized as `failed`, `crit`, `body`, configured user status, `allow`, then `ask`. Ties go to the session with the oldest update.
 
 Add it to a tmux status line:
 
