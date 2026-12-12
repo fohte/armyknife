@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1151](https://github.com/fohte/armyknife/compare/v0.1.1150...v0.1.1151) (2026-12-12)
+
+
+### Bug Fixes
+
+* **agent/watch-web:** exclude weekly quota from 5h ([#2811](https://github.com/fohte/armyknife/issues/2811)) ([47725f9](https://github.com/fohte/armyknife/commit/47725f9268eac7f3587dd7cdc9278119927745f0))
+
 ## [0.1.1150](https://github.com/fohte/armyknife/compare/v0.1.1149...v0.1.1150) (2026-12-12)
 
 
