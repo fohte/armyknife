@@ -674,9 +674,9 @@ mod tests {
         let parsed = crate::cli::Cli::try_parse_from(argv).expect("the clean command should parse");
 
         let clean_args = match parsed.command {
-            crate::cli::Commands::Agent(super::super::AgentCommands::More(
-                super::super::MoreCommands::Clean(args),
-            )) => Some((args.dry_run, args.all, args.force, args.yes)),
+            crate::cli::Commands::Agent(super::super::AgentCommands::Clean(args)) => {
+                Some((args.dry_run, args.all, args.force, args.yes))
+            }
             _ => None,
         };
 

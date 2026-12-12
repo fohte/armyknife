@@ -197,6 +197,7 @@ pub struct AgentHelpArgs {
 }
 
 #[derive(Subcommand, Clone, PartialEq, Eq)]
+// Each flattened variant must be hidden individually; hiding this enum hides `agent`.
 pub enum MoreCommands {
     /// Start Codex and bind its thread ID to the current tmux pane
     #[command(hide = true)]
@@ -267,7 +268,7 @@ impl AgentCommands {
             Self::WatchWeb(args) => watch_web::run(args).await?,
             Self::Clean(args) => clean::run(args).await?,
             Self::Profile(command) => profile::run(command)?,
-            Self::Help(args) => return print_agent_help(args, &mut std::io::stdout().lock()),
+            Self::Help(args) => return print_agent_help(args),
             Self::More(command) => return command.run().await,
             Self::Hook(args) => namespaces::run_hook(args)?,
             Self::Tmux(command) => namespaces::run_tmux(command)?,
@@ -309,32 +310,20 @@ impl MoreCommands {
     }
 }
 
-fn print_agent_help(
-    args: &AgentHelpArgs,
-    output: &mut impl std::io::Write,
-) -> anyhow::Result<Option<i32>> {
-    if !args.commands.is_empty() {
-        return print_requested_command_help(&args.commands);
-    }
-
-    let mut command = agent_help_command(args.all);
-    let agent = command
-        .find_subcommand_mut("agent")
-        .ok_or_else(|| anyhow::anyhow!("agent command is not registered"))?;
-    agent.write_help(output)?;
-    Ok(Some(0))
-}
-
-fn print_requested_command_help(commands: &[String]) -> anyhow::Result<Option<i32>> {
-    let mut command = Cli::command();
+fn agent_help_error(args: &AgentHelpArgs) -> anyhow::Result<clap::Error> {
+    let mut command = agent_help_command(args.all && args.commands.is_empty());
     let mut arguments = vec!["a".to_owned(), "agent".to_owned()];
-    arguments.extend(commands.iter().cloned());
+    arguments.extend(args.commands.iter().cloned());
     arguments.push("--help".to_owned());
 
-    let error = command
+    command
         .try_get_matches_from_mut(arguments)
         .err()
-        .ok_or_else(|| anyhow::anyhow!("help request did not produce a clap error"))?;
+        .ok_or_else(|| anyhow::anyhow!("help request did not produce a clap error"))
+}
+
+fn print_agent_help(args: &AgentHelpArgs) -> anyhow::Result<Option<i32>> {
+    let error = agent_help_error(args)?;
     let exit_code = error.exit_code();
     error.print()?;
     Ok(Some(exit_code))
@@ -353,7 +342,7 @@ fn agent_help_command(all: bool) -> ClapCommand {
             }
             agent
                 .subcommand_help_heading("Commands")
-                .after_help(None::<String>)
+                .after_help(None::<clap::builder::StyledStr>)
         });
     }
     command
@@ -361,19 +350,86 @@ fn agent_help_command(all: bool) -> ClapCommand {
 
 #[cfg(test)]
 mod tests {
-    use clap::CommandFactory;
+    use clap::{CommandFactory, Parser};
     use indoc::indoc;
     use rstest::rstest;
 
     use crate::cli::Cli;
 
-    use super::{AgentCommands, AgentHelpArgs, agent_help_command, print_agent_help};
+    use super::{AgentCommands, agent_help_error};
 
-    #[test]
-    fn agent_help_lists_common_commands() {
-        assert_eq!(
-            render_agent_help(false),
-            indoc! {"
+    #[derive(Clone, Copy)]
+    enum ExpectedOutput {
+        Common,
+        All,
+        PeerNotify,
+        UnknownCommand,
+    }
+
+    #[rstest]
+    #[case::direct_agent_help(
+        &["a", "agent", "--help"],
+        ExpectedOutput::Common,
+        0,
+    )]
+    #[case::help_without_arguments(
+        &["a", "agent", "help"],
+        ExpectedOutput::Common,
+        0,
+    )]
+    #[case::help_all_long_flag(
+        &["a", "agent", "help", "--all"],
+        ExpectedOutput::All,
+        0,
+    )]
+    #[case::help_all_short_flag(
+        &["a", "agent", "help", "-a"],
+        ExpectedOutput::All,
+        0,
+    )]
+    #[case::help_all_command_precedence(
+        &["a", "agent", "help", "--all", "peer", "notify"],
+        ExpectedOutput::PeerNotify,
+        0,
+    )]
+    #[case::help_nested_command(
+        &["a", "agent", "help", "peer", "notify"],
+        ExpectedOutput::PeerNotify,
+        0,
+    )]
+    #[case::direct_nested_help(
+        &["a", "agent", "peer", "notify", "--help"],
+        ExpectedOutput::PeerNotify,
+        0,
+    )]
+    #[case::root_help_nested_command(
+        &["a", "help", "agent", "peer", "notify"],
+        ExpectedOutput::PeerNotify,
+        0,
+    )]
+    #[case::unknown_command(
+        &["a", "agent", "help", "missing"],
+        ExpectedOutput::UnknownCommand,
+        2,
+    )]
+    fn agent_help_renders_expected_output(
+        #[case] arguments: &'static [&'static str],
+        #[case] expected_output: ExpectedOutput,
+        #[case] expected_exit_code: i32,
+    ) {
+        let error = match Cli::try_parse_from(arguments) {
+            Err(error) => error,
+            Ok(cli) => match cli.command {
+                crate::cli::Commands::Agent(AgentCommands::Help(args)) => {
+                    agent_help_error(&args).expect("help should return a clap error")
+                }
+                _ => panic!("the requested arguments should select agent help"),
+            },
+        };
+        let actual = (error.exit_code(), error.render().to_string());
+
+        let expected_text = match expected_output {
+            ExpectedOutput::Common => indoc! {"
                 Manage AI agent sessions
 
                 Usage: a agent <COMMAND>
@@ -396,14 +452,7 @@ mod tests {
 
                 Run 'a agent help --all' to list all public commands.
             "},
-        );
-    }
-
-    #[test]
-    fn agent_help_all_lists_all_public_commands() {
-        assert_eq!(
-            render_agent_help(true),
-            indoc! {"
+            ExpectedOutput::All => indoc! {"
                 Manage AI agent sessions
 
                 Usage: a agent <COMMAND>
@@ -438,73 +487,25 @@ mod tests {
                   -h, --help
                           Print help (see a summary with '-h')
             "},
-        );
-    }
+            ExpectedOutput::PeerNotify => {
+                let error = match Cli::try_parse_from(["a", "agent", "peer", "notify", "--help"]) {
+                    Ok(_) => panic!("help should return a clap error"),
+                    Err(error) => error,
+                };
+                let expected = (error.exit_code(), error.render().to_string());
+                assert_eq!(actual, expected);
+                return;
+            }
+            ExpectedOutput::UnknownCommand => indoc! {"
+                error: unrecognized subcommand 'missing'
 
-    #[rstest]
-    #[case::codex("codex")]
-    #[case::current("current")]
-    #[case::crit("crit")]
-    #[case::web_ui("web-ui")]
-    #[case::status("status")]
-    #[case::proposal("proposal")]
-    #[case::todo("todo")]
-    #[case::message("message")]
-    #[case::transcript("transcript")]
-    #[case::title("title")]
-    #[case::vibe("vibe")]
-    #[case::peer("peer")]
-    #[case::sweep("sweep")]
-    #[case::background("bg")]
-    fn more_commands_are_hidden_by_default_and_visible_with_all(#[case] name: &str) {
-        let visibility = |all| {
-            agent_help_command(all)
-                .find_subcommand("agent")
-                .and_then(|agent| agent.find_subcommand(name))
-                .map(|command| command.is_hide_set())
+                Usage: a agent <COMMAND>
+
+                For more information, try '--help'.
+            "},
         };
 
-        assert_eq!(
-            (visibility(false), visibility(true)),
-            (Some(true), Some(false))
-        );
-    }
-
-    #[rstest]
-    #[case::nested_command(vec!["peer".to_owned(), "notify".to_owned()], false, 0)]
-    #[case::command_takes_precedence_over_all(
-        vec!["peer".to_owned(), "notify".to_owned()],
-        true,
-        0,
-    )]
-    #[case::unknown_command(vec!["missing".to_owned()], false, 2)]
-    #[tokio::test]
-    async fn help_command_returns_the_requested_help_exit_code(
-        #[case] commands: Vec<String>,
-        #[case] all: bool,
-        #[case] expected: i32,
-    ) {
-        let result = AgentCommands::Help(AgentHelpArgs { all, commands })
-            .run()
-            .await;
-
-        assert_eq!(
-            result.expect("help should return an exit code"),
-            Some(expected)
-        );
-    }
-
-    fn render_agent_help(all: bool) -> String {
-        let mut output = Vec::new();
-        print_agent_help(
-            &AgentHelpArgs {
-                all,
-                commands: Vec::new(),
-            },
-            &mut output,
-        )
-        .expect("agent help should render");
-        String::from_utf8(output).expect("agent help should be UTF-8")
+        assert_eq!(actual, (expected_exit_code, expected_text.to_owned()));
     }
 
     #[test]
