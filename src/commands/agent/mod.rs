@@ -75,6 +75,7 @@ mod watch_web;
 mod watch_web_user_marker;
 mod web_ui;
 mod window_status;
+pub(crate) mod work_type_cmd;
 pub(crate) mod work_types;
 
 use clap::Subcommand;
@@ -125,6 +126,7 @@ pub use watch::WatchArgs;
 pub use watch_web::WatchWebArgs;
 pub use web_ui::WebUiCommands;
 pub use window_status::WindowStatusArgs;
+pub use work_type_cmd::WorkTypeCommands;
 
 #[derive(Subcommand, Clone, PartialEq, Eq)]
 pub enum AgentCommands {
@@ -193,6 +195,9 @@ pub enum AgentCommands {
     /// Set the calling session's title
     #[command(subcommand)]
     Title(TitleCommands),
+    /// Set, clear, or inspect a session's work type
+    #[command(name = "work-type", subcommand)]
+    WorkType(WorkTypeCommands),
     /// Select a launch profile and inspect its type settings
     #[command(subcommand)]
     Profile(ProfileCommands),
@@ -258,6 +263,7 @@ impl AgentCommands {
             Self::Message(command) => message_link::run(command)?,
             Self::Transcript(command) => transcript::run(command)?,
             Self::Title(command) => title::run(command)?,
+            Self::WorkType(command) => work_type_cmd::run(command)?,
             Self::Profile(command) => profile::run(command)?,
             Self::Vibe(command) => vibe::run(command)?,
             Self::Resume(args) => resume::run(args)?,

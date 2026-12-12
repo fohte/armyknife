@@ -62,6 +62,8 @@ mod vibe;
 mod watch_web;
 mod work_type;
 
+pub(crate) use self::persistent_skill::resolve_skill_for_status;
+
 use self::config_cache::{
     HookConfigCache, PersistentSkillSessionHint, cached_hook_config, new_hook_config_cache,
     persistent_skill_session, remember_persistent_skill_session,
