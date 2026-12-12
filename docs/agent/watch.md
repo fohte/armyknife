@@ -43,3 +43,5 @@ Run `a agent title set <TITLE>` from a tracked Claude Code or Codex session to s
 Press `c` from `TASKS` to open the clean view. Merged worktrees without active sessions start in `To delete`; other worktrees start in `Kept`. Use `Enter` on a worktree to move it between sections, or select a child session and press `Enter` to focus its pane. Press `y` to confirm cleanup or `n`, `Esc`, or `q` to cancel.
 
 Cleanup runs in a detached process, so closing the TUI does not stop it. The TUI shows progress in its bottom bar while it remains open.
+
+The detached worker does not return output to the terminal; it records `agent.clean.*` events in the shared log under a `run_id`. If the TUI closes, inspect those log entries for the run's progress and completion counts; see [logging](../logging.md) for querying logs.
