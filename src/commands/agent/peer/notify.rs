@@ -387,13 +387,34 @@ pub(crate) fn notify_with_receiver_pid(
     from: Option<&str>,
     from_engine_hint: Option<Engine>,
 ) -> Result<(Delivery, Option<u32>)> {
+    let mut target_session_id = session_id.to_string();
+    let result = notify_with_receiver_pid_inner(
+        session_id,
+        message,
+        from,
+        from_engine_hint,
+        &mut target_session_id,
+    );
+    log_delivery_result(&target_session_id, from, &result);
+    result
+}
+
+fn notify_with_receiver_pid_inner(
+    session_id: &str,
+    message: &str,
+    from: Option<&str>,
+    from_engine_hint: Option<Engine>,
+    target_session_id: &mut String,
+) -> Result<(Delivery, Option<u32>)> {
     ensure_not_self_notify(session_id, from)?;
     let sessions_dir = store::sessions_dir()?;
     let mut current_session_id = store::resolve_current_session_id_from(&sessions_dir, session_id)?;
+    *target_session_id = current_session_id.clone();
     loop {
         let (resolved_session_id, initial_session) =
             resolve_notification_target(&sessions_dir, &current_session_id)?;
         current_session_id = resolved_session_id;
+        *target_session_id = current_session_id.clone();
         ensure_not_self_notify(&current_session_id, from)?;
         if initial_session.sweep_signaled {
             anyhow::bail!("Session '{current_session_id}' is being stopped; refusing to notify");
@@ -406,6 +427,7 @@ pub(crate) fn notify_with_receiver_pid(
         let session_wake_lock = store::lock_session_for_wake(&sessions_dir, &current_session_id)?;
         let (latest_session_id, session) =
             resolve_notification_target(&sessions_dir, &current_session_id)?;
+        *target_session_id = latest_session_id.clone();
         if latest_session_id != current_session_id {
             drop(session_wake_lock);
             current_session_id = latest_session_id;
@@ -447,6 +469,37 @@ pub(crate) fn notify_with_receiver_pid(
             },
         )?;
         return Ok((delivery, receiver_pid));
+    }
+}
+
+fn log_delivery_result(
+    session_id: &str,
+    from: Option<&str>,
+    result: &Result<(Delivery, Option<u32>)>,
+) {
+    match (result, from) {
+        (Ok((delivery, _)), Some(from)) => tracing::info!(
+            event = "agent.peer.notify.delivered",
+            to_session = %session_id,
+            from_session = %from,
+            delivery = ?delivery,
+        ),
+        (Ok((delivery, _)), None) => tracing::info!(
+            event = "agent.peer.notify.delivered",
+            to_session = %session_id,
+            delivery = ?delivery,
+        ),
+        (Err(error), Some(from)) => tracing::warn!(
+            event = "agent.peer.notify.failed",
+            to_session = %session_id,
+            from_session = %from,
+            error = %format!("{error:#}"),
+        ),
+        (Err(error), None) => tracing::warn!(
+            event = "agent.peer.notify.failed",
+            to_session = %session_id,
+            error = %format!("{error:#}"),
+        ),
     }
 }
 
@@ -610,6 +663,7 @@ fn notify_readiness(status: SessionStatus) -> NotifyReadiness {
 mod tests {
     use super::*;
     use crate::commands::agent::types::TmuxInfo;
+    use crate::shared::testing::capture_json_events;
     use chrono::Utc;
     use rstest::{fixture, rstest};
     use std::cell::RefCell;
@@ -675,6 +729,44 @@ mod tests {
             model: None,
             effort: None,
         }
+    }
+
+    #[rstest]
+    #[case::sent(Delivery::Sent, "Sent")]
+    #[case::steered(Delivery::Steered, "Steered")]
+    #[case::started(Delivery::Started, "Started")]
+    fn logs_successful_peer_delivery(#[case] delivery: Delivery, #[case] expected_delivery: &str) {
+        let result = Ok((delivery, None));
+        let (_, events) = capture_json_events(tracing::Level::INFO, || {
+            log_delivery_result("recipient-session", Some("sender-session"), &result);
+        });
+
+        assert_eq!(
+            events,
+            vec![serde_json::json!({
+                "event": "agent.peer.notify.delivered",
+                "to_session": "recipient-session",
+                "from_session": "sender-session",
+                "delivery": expected_delivery,
+            })],
+        );
+    }
+
+    #[test]
+    fn logs_failed_peer_delivery_without_sender() {
+        let result = Err(anyhow::anyhow!("session has ended"));
+        let (_, events) = capture_json_events(tracing::Level::WARN, || {
+            log_delivery_result("recipient-session", None, &result);
+        });
+
+        assert_eq!(
+            events,
+            vec![serde_json::json!({
+                "event": "agent.peer.notify.failed",
+                "to_session": "recipient-session",
+                "error": "session has ended",
+            })],
+        );
     }
 
     #[rstest]
