@@ -92,7 +92,7 @@ Inspect the role and injection state with `a agent work-type show [--session <id
 The `status` field has these values, checked in order:
 
 - `not_persistent`: no persistent work type and no saved delivery state
-- `ending`: saved state belongs to a role that is no longer active or persistent
+- `ending`: saved state remains when the work type is absent or is not configured as persistent
 - `unsupported_engine`: a persistent work type is assigned to Codex
 - `error`: the current skill resolution failed or the saved state has an error
 - `delivering`: one or more skill parts remain to be sent

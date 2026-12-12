@@ -96,9 +96,7 @@ pub fn run(command: &WorkTypeCommands) -> Result<()> {
             let config = config::load_config()?;
             let sessions_dir = store::sessions_dir()?;
             let session_id = requested_session_id(args.session.as_deref())?;
-            let current_id = store::resolve_current_session_id_from(&sessions_dir, &session_id)?;
-            let session = store::load_session_from(&sessions_dir, &current_id)?
-                .ok_or_else(|| CcError::SessionNotFound(current_id.clone()))?;
+            let session = load_session_in(&sessions_dir, &session_id)?;
             let work_types = super::work_types::resolve_for_session(&config, &session.cwd);
             let config_dir = std::env::var_os("CLAUDE_CONFIG_DIR")
                 .filter(|path| !path.is_empty())
@@ -179,6 +177,12 @@ fn update_session_in(
     lock.save(&session)
 }
 
+fn load_session_in(sessions_dir: &Path, session_id: &str) -> Result<Session> {
+    let current_id = store::resolve_current_session_id_from(sessions_dir, session_id)?;
+    store::load_session_from(sessions_dir, &current_id)?
+        .ok_or_else(|| CcError::SessionNotFound(current_id).into())
+}
+
 /// Builds the same delivery status for CLI and watch-web callers.
 pub(crate) fn build_status(
     session: &Session,
@@ -234,7 +238,7 @@ pub(crate) fn build_status(
         current_skill_version,
         version_in_context: state.and_then(|state| state.version_in_context.clone()),
         context_skill_name: state.and_then(|state| state.context_skill_name.clone()),
-        injected_at: state.and_then(|state| state.injected_at.clone()),
+        injected_at: state.and_then(|state| state.injected_at),
         delivery_next_part: delivery.map(|delivery| delivery.next_part.saturating_add(1)),
         delivery_parts: delivery.map(|delivery| delivery.parts),
         error,
@@ -253,7 +257,7 @@ fn derive_status(
     if !is_persistent && state.is_none() {
         return WorkTypeDeliveryStatus::NotPersistent;
     }
-    if state.is_some_and(|state| !is_persistent || Some(state.skill_name.as_str()) != work_type) {
+    if state.is_some_and(|_| !is_persistent) {
         return WorkTypeDeliveryStatus::Ending;
     }
     if is_persistent && engine != Engine::Claude {
@@ -261,6 +265,9 @@ fn derive_status(
     }
     if has_error {
         return WorkTypeDeliveryStatus::Error;
+    }
+    if state.is_some_and(|state| Some(state.skill_name.as_str()) != work_type) {
+        return WorkTypeDeliveryStatus::Pending;
     }
     if state.is_some_and(|state| {
         state
@@ -372,6 +379,13 @@ mod tests {
         command: AgentCommands,
     }
 
+    #[derive(Debug, Clone, Copy)]
+    enum MissingSessionOperation {
+        Set,
+        Clear,
+        Show,
+    }
+
     #[rstest]
     #[case::set(
         &["a", "work-type", "set", "sample-role", "--session", "sample-session"],
@@ -473,7 +487,7 @@ mod tests {
     fn set_accepts_a_repository_specific_effective_work_type(sessions_dir: (TempDir, PathBuf)) {
         let (_temp, dir) = sessions_dir;
         let mut target = session("sample-session");
-        let recorded_state = Some(PersistentSkillState {
+        target.persistent_skill = Some(PersistentSkillState {
             skill_name: "previous-role".to_owned(),
             skill_path: None,
             version_in_context: Some("old-version".to_owned()),
@@ -482,7 +496,9 @@ mod tests {
             delivery: None,
             last_error: None,
         });
-        target.persistent_skill = recorded_state.clone();
+        let mut expected = target.clone();
+        expected.work_type = Some("repo-role".to_owned());
+        expected.work_type_pinned = true;
         store::save_session_to(&dir, &target).expect("session should save");
         let effective_work_types = HashMap::from([("repo-role".to_owned(), work_type(true))]);
 
@@ -497,12 +513,8 @@ mod tests {
             .expect("session should exist");
 
         assert_eq!(
-            (
-                updated.work_type,
-                updated.work_type_pinned,
-                updated.persistent_skill
-            ),
-            (Some("repo-role".to_owned()), true, recorded_state),
+            serde_json::to_value(updated).expect("updated session should serialize"),
+            serde_json::to_value(expected).expect("expected session should serialize"),
         );
     }
 
@@ -553,11 +565,10 @@ mod tests {
     fn set_preserves_persistent_skill_state(sessions_dir: (TempDir, PathBuf)) {
         let (_temp, dir) = sessions_dir;
         let mut target = session("sample-session");
-        let persistent_skill = persistent_state();
-        target.persistent_skill = persistent_skill.clone();
-        let mut expected = serde_json::to_value(&target).expect("session should serialize");
-        expected["work_type"] = serde_json::json!("sample-role");
-        expected["work_type_pinned"] = serde_json::json!(true);
+        target.persistent_skill = persistent_state();
+        let mut expected = target.clone();
+        expected.work_type = Some("sample-role".to_owned());
+        expected.work_type_pinned = true;
         store::save_session_to(&dir, &target).expect("session should save");
         set_work_type_in(&dir, "sample-session", &config(), "sample-role")
             .expect("configured work type should set");
@@ -567,7 +578,7 @@ mod tests {
 
         assert_eq!(
             serde_json::to_value(after_set).expect("updated session should serialize"),
-            expected,
+            serde_json::to_value(expected).expect("expected session should serialize"),
         );
     }
 
@@ -577,14 +588,10 @@ mod tests {
         let mut target = session("sample-session");
         target.work_type = Some("sample-role".to_owned());
         target.work_type_pinned = true;
-        let persistent_skill = persistent_state();
-        target.persistent_skill = persistent_skill.clone();
-        let mut expected = serde_json::to_value(&target).expect("session should serialize");
-        expected["work_type"] = serde_json::Value::Null;
-        expected
-            .as_object_mut()
-            .expect("session JSON should be an object")
-            .remove("work_type_pinned");
+        target.persistent_skill = persistent_state();
+        let mut expected = target.clone();
+        expected.work_type = None;
+        expected.work_type_pinned = false;
         store::save_session_to(&dir, &target).expect("session should save");
         clear_work_type_in(&dir, "sample-session").expect("work type should clear");
         let after_clear = store::load_session_from(&dir, "sample-session")
@@ -593,7 +600,31 @@ mod tests {
 
         assert_eq!(
             serde_json::to_value(after_clear).expect("updated session should serialize"),
-            expected,
+            serde_json::to_value(expected).expect("expected session should serialize"),
+        );
+    }
+
+    #[rstest]
+    #[case::set(MissingSessionOperation::Set)]
+    #[case::clear(MissingSessionOperation::Clear)]
+    #[case::show(MissingSessionOperation::Show)]
+    fn reports_missing_sessions_for_all_commands(
+        #[case] operation: MissingSessionOperation,
+        sessions_dir: (TempDir, PathBuf),
+    ) {
+        let (_temp, dir) = sessions_dir;
+        std::fs::create_dir_all(&dir).expect("sessions directory should be created");
+        let result = match operation {
+            MissingSessionOperation::Set => {
+                set_work_type_in(&dir, "sample-session", &config(), "sample-role")
+            }
+            MissingSessionOperation::Clear => clear_work_type_in(&dir, "sample-session"),
+            MissingSessionOperation::Show => load_session_in(&dir, "sample-session").map(|_| ()),
+        };
+
+        assert_eq!(
+            result.map_err(|error| error.to_string()),
+            Err("Session not found: sample-session".to_owned()),
         );
     }
 
@@ -628,12 +659,23 @@ mod tests {
         None,
         WorkTypeDeliveryStatus::NotPersistent
     )]
-    #[case::ending(
-        Some("sample-role"),
-        true,
+    #[case::ending_for_non_persistent_work_type(
+        Some("other-role"),
+        false,
         Engine::Claude,
-        Some("previous-role"),
-        Some("previous-role"),
+        Some("sample-role"),
+        Some("sample-role"),
+        Some("old-version"),
+        None,
+        None,
+        WorkTypeDeliveryStatus::Ending
+    )]
+    #[case::ending_after_clear(
+        None,
+        false,
+        Engine::Claude,
+        Some("sample-role"),
+        Some("sample-role"),
         Some("old-version"),
         None,
         None,
@@ -684,6 +726,28 @@ mod tests {
         None,
         WorkTypeDeliveryStatus::Pending
     )]
+    #[case::pending_role_switch(
+        Some("sample-role"),
+        true,
+        Engine::Claude,
+        Some("previous-role"),
+        Some("previous-role"),
+        Some("old-version"),
+        None,
+        None,
+        WorkTypeDeliveryStatus::Pending
+    )]
+    #[case::pending_role_switch_with_old_delivery(
+        Some("sample-role"),
+        true,
+        Engine::Claude,
+        Some("previous-role"),
+        Some("previous-role"),
+        Some("old-version"),
+        Some((1, 3)),
+        None,
+        WorkTypeDeliveryStatus::Pending
+    )]
     fn reports_derived_status(
         #[case] work_type_name: Option<&str>,
         #[case] persistent: bool,
@@ -720,6 +784,49 @@ mod tests {
         let status = build_status(&target, &work_types, Some(role_skill_dir.path()), None);
 
         assert_eq!(status.status, expected);
+    }
+
+    #[rstest]
+    fn reports_resolution_error_when_switching_persistent_roles(role_skill_dir: TempDir) {
+        let mut target = session("sample-session");
+        target.work_type = Some("sample-role".to_owned());
+        target.work_type_pinned = true;
+        target.persistent_skill = Some(PersistentSkillState {
+            skill_name: "previous-role".to_owned(),
+            skill_path: Some(PathBuf::from("/fixture/previous-role/SKILL.md")),
+            version_in_context: Some("old-version".to_owned()),
+            context_skill_name: Some("previous-role".to_owned()),
+            injected_at: None,
+            delivery: None,
+            last_error: None,
+        });
+        let work_types = HashMap::from([("sample-role".to_owned(), work_type(true))]);
+        let missing_config_dir = role_skill_dir.path().join("missing-config");
+        let status = build_status(&target, &work_types, Some(&missing_config_dir), None);
+        let skill_path = missing_config_dir.join("skills/sample-role/SKILL.md");
+
+        assert_eq!(
+            status,
+            WorkTypeStatus {
+                session_id: "sample-session".to_owned(),
+                engine: Engine::Claude,
+                work_type: Some("sample-role".to_owned()),
+                pinned: true,
+                persistent: Some(true),
+                current_skill_path: None,
+                current_skill_version: None,
+                version_in_context: Some("old-version".to_owned()),
+                context_skill_name: Some("previous-role".to_owned()),
+                injected_at: None,
+                delivery_next_part: None,
+                delivery_parts: None,
+                error: Some(format!(
+                    "persistent skill `sample-role` was not found; searched paths:\n  - {}",
+                    skill_path.display()
+                )),
+                status: WorkTypeDeliveryStatus::Error,
+            },
+        );
     }
 
     #[rstest]
