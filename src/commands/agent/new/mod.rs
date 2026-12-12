@@ -24,7 +24,7 @@ mod worktree_creation;
 
 use child_launch_guard::ensure_caller_may_launch_children;
 use launch_inputs::build_env_vars;
-use launch_options::{resolve_launch_options, validate_kind_selection, validate_type_selection};
+use launch_options::{resolve_launch_options, validate_type_selection};
 use prompt::{ResolvedArgs, delete_prompt_cache, resolve_args, save_prompt_cache};
 use session_context::resolve_prompt;
 use session_mode::{caller_repo_root, should_open_window};
@@ -58,7 +58,7 @@ pub struct CommonNewArgs {
     #[arg(long)]
     pub label: Option<String>,
 
-    /// Initial work type for the new session, using the workflow skill name.
+    /// Initial work type label for the new session.
     /// A matching `agent.work_types` entry controls its display metadata.
     #[arg(long)]
     pub kind: Option<String>,
@@ -210,7 +210,6 @@ fn run_inner(args: &NewArgs) -> Result<()> {
     let config = load_config()?;
 
     validate_type_selection(&args.common, &config)?;
-    validate_kind_selection(&args.common, &config)?;
 
     let repo = match &args.common.repo {
         Some(path) => Some(open_repo_at(path)?),

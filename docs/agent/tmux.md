@@ -16,7 +16,7 @@ The status option is updated when session state changes, and the status bar is r
 
 ## Pane borders
 
-Agent hooks write pane-scoped options for session status, the configured agent status kind, and the configured work-type icon and color. `a agent watch` also refreshes the linked tq task options after task data is fetched. Reference them from `pane-border-format`:
+Agent hooks write pane-scoped options for session status, the configured agent status kind, and the work-type icon and color resolved for the session's repository. `a agent watch` also refreshes the linked tq task options after task data is fetched. Reference them from `pane-border-format`:
 
 ```tmux
 set -g pane-border-format '#{@armyknife-cc-pane-status}#{@armyknife-agent-status-kind}#{@armyknife-cc-pane-work-type} #{@armyknife-tq-task}'
