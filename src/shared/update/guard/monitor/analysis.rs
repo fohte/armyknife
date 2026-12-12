@@ -68,6 +68,27 @@ pub(super) fn failure_for_run(
     None
 }
 
+pub(super) fn failure_for_dead_run(
+    run: &ActiveRun,
+    entries: &[RunJournalEntry],
+    bad_version: &str,
+    now_ms: u128,
+) -> Option<ObservedFailureRecord> {
+    let has_terminal_event = entries.iter().any(|entry| {
+        entry.version == bad_version
+            && entry.pid == run.pid
+            && entry.command == run.command
+            && entry.timestamp_ms >= run.started_at_ms
+            && entry.process_start_time == run.process_start_time
+            && matches!(entry.event, JournalEvent::Finish | JournalEvent::Handoff)
+    });
+    if has_terminal_event {
+        return None;
+    }
+
+    failure_for_run(run, false, now_ms, None)
+}
+
 pub(super) fn process_matches_run(run: &ActiveRun, current_start_time: Option<&str>) -> bool {
     run.process_start_time.as_deref() == current_start_time
 }
@@ -120,9 +141,10 @@ mod tests {
     use rstest::rstest;
 
     use super::{
-        ActiveRun, failure_for_run, hung_runs_for_trigger, is_short_lived_command,
-        process_matches_run,
+        ActiveRun, failure_for_dead_run, failure_for_run, hung_runs_for_trigger,
+        is_short_lived_command, process_matches_run,
     };
+    use crate::shared::run_journal::{JournalEvent, JournalResult, RunJournalEntry};
     use crate::shared::update::FailureReason;
     use crate::shared::update::guard::{ObservedFailureRecord, ObservedFailureRecordKind};
     use crate::shared::update::judgment::RollbackTrigger;
@@ -214,6 +236,65 @@ mod tests {
                 1_000 + 30 * 60 * 1_000,
                 Some("fixture-process-start".to_owned()),
             ),
+            expected,
+        );
+    }
+
+    #[rstest]
+    #[case::finish_written(Some(JournalEvent::Finish), false)]
+    #[case::handoff_written(Some(JournalEvent::Handoff), false)]
+    #[case::killed_without_terminal_event(None, true)]
+    fn ignores_dead_runs_with_a_terminal_journal_event(
+        #[case] terminal_event: Option<JournalEvent>,
+        #[case] expected_failure: bool,
+    ) {
+        let run = ActiveRun {
+            pid: 19,
+            command: "fixture inspect".to_owned(),
+            started_at_ms: 1_000,
+            process_start_time: Some("fixture-process-start".to_owned()),
+        };
+        let mut entries = vec![RunJournalEntry {
+            schema_version: 1,
+            event: JournalEvent::Start,
+            pid: run.pid,
+            version: "9.8.7".to_owned(),
+            command: run.command.clone(),
+            timestamp_ms: run.started_at_ms,
+            result: None,
+            exit_code: None,
+            error_fingerprint: None,
+            is_network_error: None,
+            signal: None,
+            process_start_time: run.process_start_time.clone(),
+        }];
+        if let Some(event) = terminal_event {
+            entries.push(RunJournalEntry {
+                schema_version: 1,
+                event,
+                pid: run.pid,
+                version: "9.8.7".to_owned(),
+                command: run.command.clone(),
+                timestamp_ms: 1_001,
+                result: (event == JournalEvent::Finish).then_some(JournalResult::Error),
+                exit_code: (event == JournalEvent::Finish).then_some(1),
+                error_fingerprint: None,
+                is_network_error: None,
+                signal: None,
+                process_start_time: run.process_start_time.clone(),
+            });
+        }
+        let expected = expected_failure.then_some(ObservedFailureRecord {
+            pid: run.pid,
+            command: run.command.clone(),
+            started_at_ms: run.started_at_ms,
+            timestamp_ms: 2_000,
+            kind: ObservedFailureRecordKind::AbnormalExit,
+            process_start_time: None,
+        });
+
+        assert_eq!(
+            failure_for_dead_run(&run, &entries, "9.8.7", 2_000),
             expected,
         );
     }
