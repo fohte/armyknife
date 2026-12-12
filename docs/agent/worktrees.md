@@ -22,7 +22,7 @@ For the exact option list, run `a agent new --help`.
 
 ## Close or keep a worktree
 
-Closing a session ID closes that session and removes its linked worktree and branch when no other tracked session uses them. If another session uses the same worktree, armyknife closes only the target session and keeps the worktree, even with `--force`. Pass `--keep-worktree` to close just the session and retain the checkout. Closing by worktree name or path closes eligible tracked sessions in that worktree, then removes the checkout and branch. Active or recently updated sessions, pending work, and unsent drafts can prevent closure; use [session commands](sessions.md) for session-specific close behavior.
+Closing a session ID closes that session and removes its linked worktree and branch when no other tracked session uses them. Armyknife treats another session as a worktree user when its recorded cwd is inside that worktree and its pane is not confirmed dead; unknown pane liveness also counts as use. The recorded cwd is set at session creation and does not change when the agent later runs `cd`. If another session uses the same worktree, armyknife closes only the target session and keeps the worktree, even with `--force`. Pass `--keep-worktree` to close just the session and retain the checkout; it applies only when the target resolves to a session ID and cannot be combined with `--skip-hooks`. Closing by worktree name or path closes eligible tracked sessions in that worktree, then removes the checkout and branch. Active or recently updated sessions, pending work, and unsent drafts can prevent closure; use [session commands](sessions.md) for session-specific close behavior.
 
 ```sh
 a agent close sample-feature
@@ -40,7 +40,7 @@ a agent clean --dry-run
 a agent clean
 ```
 
-Use `--all` to scan repositories under the configured worktree repository root. The preview does not run the process check described below, so a listed candidate may still be skipped during cleanup. Cleanup asks for terminal confirmation unless `--yes` is passed. For exact flags, run `a agent clean --help`.
+Use `--all` to scan repositories under the configured worktree repository root. The preview does not run the process check described below, so a listed candidate may still be skipped during cleanup. Cleanup asks for confirmation through terminal stdin unless `--yes` is passed; piped input is rejected. For exact flags, run `a agent clean --help`.
 
 When cleanup removes a merged delegated worktree and a merge notification template is configured, armyknife sends the notification to its delegator. Notification failures do not prevent deletion; see [delegation](delegation.md) for notification configuration. Deletion runs `pre-worktree-delete` before removal and starts `post-worktree-delete` after successful removal; see [the deletion hook contracts](../hooks.md#pre-worktree-delete) and [post-delete hook](../hooks.md#post-worktree-delete).
 

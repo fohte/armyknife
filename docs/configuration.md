@@ -22,11 +22,13 @@ Environment variables take priority over YAML for scalar values. Convert a dotte
 ARMYKNIFE_AGENT__AUTO_COMPACT__ENABLED=false
 ```
 
-This sets `agent.auto_compact.enabled`. Values are parsed as YAML scalars. Lists and mappings cannot be set this way. `repos.*` and `orgs.*` entries are not addressable through this overlay.
+This sets `agent.auto_compact.enabled`. Values are parsed as YAML scalars. Lists and mappings cannot be set this way. Environment variables named `ARMYKNIFE_<NAME>` without `__` are ignored by the configuration overlay, so session and hook variables such as `ARMYKNIFE_SESSION_ID` are not mistaken for settings. `repos.*` and `orgs.*` entries are not addressable through this overlay. Organization names are case-sensitive, while the overlay lowercases every path segment, so it cannot safely address `orgs.*`.
 
 ## Repository and organization settings
 
 Use `repos.<owner>/<repo>` for repository-specific values such as commit language, or settings consumed by external Git hooks. Use `orgs.<owner>` for organization defaults such as reviewers. Repository values take precedence over organization values where a feature supports both; see [PR reviews](github/pr-review.md) and [vibe mode](agent/vibe-mode.md) for feature behavior.
+
+When `repos.*.language` is unset, armyknife uses `repo_language` from the repository's `.copier-answers.yml`; if that is unavailable, it uses `ja` for a private repository and `en` for a public repository.
 
 For example, this sets the language used for commit and PR text in a sample repository:
 

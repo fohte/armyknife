@@ -3,7 +3,7 @@
 //! Both `review` and `submit` expose the same PR-shaped contract to user
 //! hooks (title, body, owner/repo/branch). Centralizing the env-var wiring
 //! here keeps the two call sites in sync and keeps a single source of truth
-//! for the env-var names listed in `docs/hooks.md`.
+//! for the env-var names documented in `docs/hooks.md`.
 
 use std::io::Write;
 

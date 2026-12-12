@@ -6,6 +6,10 @@
 
 The default `TASKS` view lists sessions as a parent/child tree. Use `j` and `k` to move, `h` or Left Arrow to select a parent, and `l` or Right Arrow to show a selected session's descendants. Press `Enter` or `f` to focus the selected session's tmux pane, `r` to resume a paused session, `/` to search, and `?` to show all keys.
 
+`TASKS` rows use `✓` for done, `◐` for a user action, `●` for active work, and `◷` for waiting; unclassified rows use the session status symbol below. Labels for `failed`, `crit`, `body`, `allow`, `ask`, and `merge`, along with configured user-status labels, appear on a red background. Rows needing user action sort first, then rows with more recent activity. While navigating, the displayed order stays fixed; it is sorted once after a short idle period.
+
+Set `ARMYKNIFE_FOCUS_SESSION` to a child session ID to select its nearest ancestor in the `TASKS` tree and focus the direct child row leading to it in `PROGRESS`. The TUI reads this variable rather than inferring a child from the current pane.
+
 When a session is linked to a tq task, its row shows the task title and number. Task numbers are dimmed when the linked task is unrelated to the selected session's task, and closed task numbers are struck through. Press `t` to open the selected session's linked task. If tq is unavailable, the TUI keeps the last successful task lookup (including the startup cache); local actions such as focus and resume remain available.
 
 When the terminal is wide enough, `TASKS` and `PROGRESS` appear side by side. Press `Tab` to switch focus; on narrow terminals only the focused pane is shown.
