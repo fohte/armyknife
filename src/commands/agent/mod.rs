@@ -131,6 +131,7 @@ pub use window_status::WindowStatusArgs;
 pub use work_type_cmd::WorkTypeCommands;
 
 #[derive(Subcommand, Clone, PartialEq, Eq)]
+#[command(disable_help_subcommand = true)]
 pub enum AgentCommands {
     /// Start a Claude Code session in a new worktree
     New(NewArgs),
@@ -383,8 +384,7 @@ mod tests {
           help       Print this message or the help of the given subcommand(s)
 
         Options:
-          -h, --help
-                  Print help (see a summary with '-h')
+          -h, --help  Print help
 
         Run 'a agent help --all' to list all public commands.
     "};
@@ -422,12 +422,13 @@ mod tests {
           bg          Run a command in the background and notify this session when it finishes
 
         Options:
-          -h, --help
-                  Print help (see a summary with '-h')
+          -h, --help  Print help
     "};
 
     const UNKNOWN_COMMAND: &str = indoc! {"
         error: unrecognized subcommand 'missing'
+
+          tip: some similar subcommands exist: 'permission-notification', 'message'
 
         Usage: a agent <COMMAND>
 

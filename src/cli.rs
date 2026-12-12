@@ -46,7 +46,6 @@ pub enum Commands {
         subcommand,
         alias = "cc",
         visible_alias = "ag",
-        disable_help_subcommand = true,
         subcommand_help_heading = "Common commands",
         after_help = "Run 'a agent help --all' to list all public commands."
     )]
