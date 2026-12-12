@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1150](https://github.com/fohte/armyknife/compare/v0.1.1149...v0.1.1150) (2026-12-12)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** hide 5h/7d from prompt row ([#2809](https://github.com/fohte/armyknife/issues/2809)) ([f0c807c](https://github.com/fohte/armyknife/commit/f0c807c2b62e6654ed496aac471b4b1e820e3a66))
+
 ## [0.1.1149](https://github.com/fohte/armyknife/compare/v0.1.1148...v0.1.1149) (2026-12-12)
 
 
