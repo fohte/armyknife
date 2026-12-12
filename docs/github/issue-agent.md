@@ -1,0 +1,46 @@
+# GitHub Issues as local files
+
+`a gh issue-agent` lets an AI agent inspect and edit an Issue locally, then review and push the change. The shared editor behavior is documented in [Human-in-the-loop reviews](../human-in-the-loop.md).
+
+## Fetch and edit
+
+Use `view` for a read-only view of an Issue and its comments. Use `pull` to save an Issue locally; the command prints the directory containing `issue.md` and the comment files.
+
+```sh
+a gh issue-agent pull 42 -R example-org/example-repo
+```
+
+A pulled directory contains `issue.md` for editable Issue fields and body, `comments/` for existing comments from all authors and new `new_*.md` comment drafts, and two managed snapshots. `.issue.base.md` records the Issue fields and body from the last pull; `.comments.base.json` records comment IDs and bodies for comparison. Edit `issue.md` and your own existing comment files under `comments/`, or add a `new_*.md` file for a new comment. Pushing changes to another author's existing comment requires `--edit-others`. Do not edit the snapshot files; pull and push manage them.
+
+Use `diff` to compare local changes with GitHub. A normal pull protects local edits: if refreshing would overwrite changed Issue fields or comments, it stops. `pull --force` replaces local edits with remote values. New `new_*.md` comment files are kept during a pull.
+
+## Review and push changes
+
+Review every changed file before pushing. Open each file with `a gh issue-agent review <path>`, set `submit: true` in its frontmatter, and save. A successful matching Issue action in watch-web also completes that file's review.
+
+Push changes to an existing Issue by its number:
+
+```sh
+a gh issue-agent push 42 -R example-org/example-repo
+```
+
+When a saved snapshot exists, push preserves remote-only field changes and stops if the same field changed locally and remotely to different values. Use `--force` only when local values should overwrite those remote changes. Deleting a comment requires the explicit `--allow-delete` option; check `a gh issue-agent push --help` before using it. A dry run previews changes without applying them or requiring approval.
+
+## Create an Issue or comment
+
+Use `a gh issue-agent init issue` to create an Issue draft, optionally based on a repository template. Review its `issue.md`, then push the containing directory to create the Issue. Use `a gh issue-agent init comment <issue-number>` to create a local comment draft; review the file and run `a gh issue-agent push <issue-number>` to post it.
+
+The `init issue` frontmatter accepts `parentIssue` and `subIssues`. One push can create the Issue and link it to a parent and sub-issues:
+
+```yaml
+---
+title: Sample child issue
+submit: false
+parentIssue: example-org/example-repo#10
+subIssues:
+  - example-org/example-repo#21
+---
+Describe the sample issue here.
+```
+
+`submit` is an approval marker for the local review and is not sent to GitHub. Unknown frontmatter keys produce an error, which helps catch misspellings. See `a gh issue-agent --help` and the relevant subcommand's `--help` for accepted fields and options.

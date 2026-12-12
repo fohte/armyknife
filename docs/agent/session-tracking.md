@@ -1,0 +1,180 @@
+# Agent session tracking
+
+`a agent` records Claude Code and Codex lifecycle events so their sessions can be listed, resumed, and managed from tmux. Launch and close workflows are covered in [Agent sessions](sessions.md); engine and model selection is covered in [Profiles](profiles.md).
+
+`a ag` is a visible alias for `a agent`; `a cc` is a hidden compatibility alias used by existing hooks and tmux configuration. Both aliases are defined in [`cli.rs`](../../src/cli.rs).
+
+## Setup
+
+Register provider hooks once. Keep existing entries in each file and add these commands under its top-level `hooks` object.
+
+Existing hook registrations using `a agent hook <event> [--engine <engine>]` remain accepted during migration.
+
+### Claude Code
+
+Add the following entries to `~/.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "a agent hook event session-start" }
+        ]
+      }
+    ],
+    "PostModelSwitch": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "a agent hook event post-model-switch"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "a agent hook event user-prompt-submit"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          { "type": "command", "command": "a agent hook event pre-tool-use" }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          { "type": "command", "command": "a agent hook event post-tool-use" }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          { "type": "command", "command": "a agent hook event notification" }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "a agent hook event permission-request"
+          }
+        ]
+      }
+    ],
+    "PermissionDenied": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "a agent hook event permission-denied"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "a agent hook event stop" }] }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          { "type": "command", "command": "a agent hook event stop-failure" }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          { "type": "command", "command": "a agent hook event session-end" }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Claude Code provides `CLAUDE_ENV_FILE` only during `SessionStart`. The `SessionStart` hook writes `ARMYKNIFE_SESSION_ID` there so later shell commands can resolve their calling session. Without this hook, commands such as `a agent new`, `a agent close --child`, and commit attribution may not be able to identify their caller. Codex has no equivalent env file and exposes its session ID as `CODEX_SESSION_ID`.
+
+### Codex
+
+Add the supported events to Codex's `hooks.json`. Pass `--engine codex` to every command so armyknife does not interpret the event as a Claude Code hook.
+
+| Codex event         | Command                                                |
+| ------------------- | ------------------------------------------------------ |
+| `SessionStart`      | `a agent hook event session-start --engine codex`      |
+| `UserPromptSubmit`  | `a agent hook event user-prompt-submit --engine codex` |
+| `PreToolUse`        | `a agent hook event pre-tool-use --engine codex`       |
+| `PostToolUse`       | `a agent hook event post-tool-use --engine codex`      |
+| `PermissionRequest` | `a agent hook event permission-request --engine codex` |
+| `Stop`              | `a agent hook event stop --engine codex`               |
+| `SessionEnd`        | `a agent hook event session-end --engine codex`        |
+
+For example, a Codex `Stop` entry has this shape:
+
+```json
+{
+  "hooks": {
+    "Stop": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "a agent hook event stop --engine codex"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+The handlers read the provider's JSON event from stdin. The event names and input parsing are defined in [`hook.rs`](../../src/commands/agent/hook.rs) and [`types.rs`](../../src/commands/agent/types.rs).
+
+Codex has no `Notification` or `PostModelSwitch` event, so do not register those hooks. Register `SubagentStop` separately as described in [agent delegation](delegation.md).
+
+## Recorded state
+
+The session record includes its engine, working directory, lifecycle status, and available model and effort metadata. A hook normally finds its tmux pane through process ancestry. Claude Code's `SessionStart` and first `UserPromptSubmit` also store the session ID in the tmux pane option `@armyknife-last-agent-session-id`, which lets `a agent resume` find it later. Reads fall back to `@armyknife-last-claude-code-session-id` for existing panes that still have the old option. Both option names are defined in [`types.rs`](../../src/commands/agent/types.rs).
+
+Codex hooks may run in a shared app-server daemon outside the pane's process tree. Armyknife then matches the hook's thread ID to a pane option written by the launcher, and binds the session only when exactly one matching pane has a live Codex process. Ambiguous or missing matches leave the session unbound. See [`pane_binding.rs`](../../src/commands/agent/hook/pane_binding.rs) and [`codex.rs`](../../src/commands/agent/codex.rs).
+
+Claude Code records the model from `SessionStart` or `PostModelSwitch`; if neither provides one, it can read the latest assistant model from the transcript. Effort is recorded when a hook provides it. Codex records model metadata from hooks and effort metadata from its transcript. See [`session_metadata.rs`](../../src/commands/agent/hook/session_metadata.rs).
+
+| Status         | Meaning                                                                                    |
+| -------------- | ------------------------------------------------------------------------------------------ |
+| `Running`      | The session is working.                                                                    |
+| `WaitingInput` | The session is waiting for user input or a permission decision.                            |
+| `Stopped`      | The main turn is idle and waiting for another prompt; background work can still be active. |
+| `Paused`       | Armyknife stopped an idle process while keeping its record resumable.                      |
+| `Ended`        | The session ended or was explicitly closed; its record may remain available for resume.    |
+| `Failed`       | The agent reported a failed turn, such as an API error.                                    |
+
+`PermissionRequest` records a pending decision and may wait up to 590 seconds for a response from watch-web or the terminal. If it times out, armyknife removes the pending request and returns a deny decision with `interrupt: false`. If the terminal resolves the request first, the hook exits without returning a decision. Claude Code can return answers to `AskUserQuestion` through `updatedInput`; Codex cannot because its `PermissionRequest` hook does not support `updatedInput`. A matching later event clears a pending request. Claude Code's `PermissionDenied` records the blocked operation for watch-web without changing the session status. See [`permission_request.rs`](../../src/commands/agent/hook/permission_request.rs).
+
+Permission notifications are delayed so a later event can resolve a request before the notification is shown. Codex notifications use the longer automatic-review delay when the top-level `approvals_reviewer = "auto_review"` setting is present in `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`). Armyknife cannot see profile-scoped settings or launch-only `codex -c` overrides. A global `auto_review` value therefore keeps the longer delay even when an override changes review behavior; without the global value, a notification may arrive while an override review is running. This check is implemented in [`permission_notification.rs`](../../src/commands/agent/hook/permission_notification.rs).
+
+A Claude Code `Stop` normally records `Stopped`. If the stop is not classified, armyknife asks the agent to report why it stopped and keeps the session `Running` until that response arrives. `StopFailure` marks it `Failed`; the next user prompt returns it to `Running` when no permission request is pending. These transitions are handled in [`hook.rs`](../../src/commands/agent/hook.rs).
+
+`Paused` and `Ended` are different: `Paused` means armyknife stopped an idle process and can resume it; `Ended` means the agent exited or a close/takeover was confirmed. Claude Code's `SessionEnd` confirms an exit. Codex may fire `SessionEnd` during app-server shutdown, so that event records `Stopped` (or preserves `Paused`); `a agent codex`, `a agent resume`, and `a agent close` mark Codex `Ended` after confirming exit. See [`session_lifecycle.rs`](../../src/commands/agent/hook/session_lifecycle.rs).
+
+On `SessionStart`, armyknife starts stale-session cleanup in the background and configures tmux pane lifecycle hooks when it can identify the tmux server. This recovers records after a tmux server crash and archives sessions whose pane or working directory is gone.
+
+## Inspecting the current context
+
+Run `a agent current` inside a supported agent process to identify the detected engine. Armyknife checks process ancestry first, then the `CLAUDECODE` and `CODEX_SESSION_ID` environment variables; it exits with status 1 when neither engine is detected. Commands that need to identify their caller resolve session IDs in this order: `ARMYKNIFE_SESSION_ID`, `CLAUDE_CODE_SESSION_ID`, then `CODEX_SESSION_ID`, as implemented in [`env_var.rs`](../../src/shared/env_var.rs).
+
+Set `ARMYKNIFE_CC_HOOK_LOG` in the agent process environment to `debug` to log successful hook calls as well as errors, or to `off` to disable hook logs. The default records errors only. Debug logs include raw event input, so treat them as sensitive. The setting is read in [`hook.rs`](../../src/commands/agent/hook.rs); hook log files use the shared location described in [logging](../logging.md).
