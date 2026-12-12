@@ -32,6 +32,7 @@
         "failed_stop_notification": null,
         "launch_profiles": {},
         "merge_notification": null,
+        "profile_overrides": {},
         "profiles": {},
         "statuses": {},
         "stop_hook_instruction": null,
@@ -175,6 +176,14 @@
             "null"
           ],
           "default": null
+        },
+        "profile_overrides": {
+          "description": "Temporary replacements for types of the selected profile, keyed by type name.\nWritten by `a agent profile override`; an entry past its `expires_at` is ignored.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/AgentProfileTypeOverride"
+          },
+          "default": {}
         },
         "profiles": {
           "description": "Named profiles containing execution settings for each arbitrary type.",
@@ -399,6 +408,44 @@
         "agy"
       ]
     },
+    "AgentProfileTypeOverride": {
+      "description": "Temporary replacement for one type of the selected profile, ignored after `expires_at`.",
+      "type": "object",
+      "properties": {
+        "engine": {
+          "description": "Coding agent CLI used instead of the profile type's engine.",
+          "$ref": "#/$defs/AgentProfileTypeEngine"
+        },
+        "expires_at": {
+          "description": "RFC 3339 UTC time after which this override is ignored.",
+          "type": "string"
+        },
+        "model": {
+          "description": "Model used instead of the profile type's model; never merged with the original.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "reasoning_effort": {
+          "description": "Reasoning effort used instead of the profile type's; never merged with the original.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReasoningEffort"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "engine",
+        "expires_at"
+      ]
+    },
     "AgentStatusConfig": {
       "description": "Configuration for one user-defined agent status name.",
       "type": "object",
@@ -464,6 +511,10 @@
             "string",
             "null"
           ]
+        },
+        "persistent": {
+          "description": "Keep this work type as the session role and inject the latest Claude Code skill contents.",
+          "type": "boolean"
         }
       },
       "additionalProperties": false,
@@ -756,10 +807,32 @@
         "max"
       ]
     },
+    "RepoAgentConfig": {
+      "description": "Agent settings that can be overridden for one repository.",
+      "type": "object",
+      "properties": {
+        "work_types": {
+          "description": "Display configuration for work types available in this repository.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/AgentWorkTypeConfig"
+          },
+          "default": {}
+        }
+      },
+      "additionalProperties": false
+    },
     "RepoConfig": {
       "description": "Per-repository configuration.",
       "type": "object",
       "properties": {
+        "agent": {
+          "description": "Agent settings scoped to this repository.",
+          "$ref": "#/$defs/RepoAgentConfig",
+          "default": {
+            "work_types": {}
+          }
+        },
         "ai": {
           "description": "AI-related per-repo overrides (e.g., reviewer set for `a ai review wait`).",
           "$ref": "#/$defs/AiConfig",

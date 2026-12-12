@@ -9,7 +9,7 @@ use crate::commands::agent::types::Session;
 
 #[derive(Clone, Copy, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
-enum RestartMode {
+pub(super) enum RestartMode {
     #[default]
     Immediate,
     WhenIdle,
@@ -28,6 +28,7 @@ pub(super) async fn is_available(
     session_start_generation: i64,
 ) -> bool {
     super::super::session_restart::can_restart(session)
+        && session.status != crate::commands::agent::types::SessionStatus::Paused
         && !state
             .resume_pending
             .is_pending(
@@ -44,12 +45,23 @@ pub(super) async fn restart_session(
     request: Option<Json<RestartRequest>>,
 ) -> Result<Json<Success>, ApiError> {
     let current_id = resolve_current_session_id(&state, &id).await?;
-    if matches!(
+    restart_session_for_mode(
+        state,
+        current_id,
         request
             .map(|Json(request)| request.mode)
             .unwrap_or_default(),
-        RestartMode::WhenIdle
-    ) {
+    )
+    .await?;
+    Ok(Json(Success::new()))
+}
+
+pub(super) async fn restart_session_for_mode(
+    state: ActionState,
+    current_id: String,
+    mode: RestartMode,
+) -> Result<bool, ApiError> {
+    if matches!(mode, RestartMode::WhenIdle) {
         {
             let _session_action_guard =
                 super::messages::lock_session_action(&state.session_action_locks, &current_id)
@@ -73,7 +85,7 @@ pub(super) async fn restart_session(
         }
         let sessions_dir =
             resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
-        super::restart_when_idle::process_pending(
+        let restarted = super::restart_when_idle::process_pending(
             sessions_dir,
             state.runtime.clone(),
             state.resume_pending.clone(),
@@ -83,8 +95,20 @@ pub(super) async fn restart_session(
             current_id,
         )
         .await
-        .map_err(ApiError::operation)?;
-        return Ok(Json(Success::new()));
+        .map_err(|error| {
+            if error
+                .downcast_ref::<super::super::session_restart::SessionNotRestartableError>()
+                .is_some()
+                || error
+                    .downcast_ref::<super::super::session_restart::AgentNotRunningError>()
+                    .is_some()
+            {
+                ApiError::conflict(error.to_string())
+            } else {
+                ApiError::operation(error)
+            }
+        })?;
+        return Ok(restarted);
     }
 
     let _session_action_guard =
@@ -129,6 +153,9 @@ pub(super) async fn restart_session(
             if error
                 .downcast_ref::<super::super::session_restart::SessionNotRestartableError>()
                 .is_some()
+                || error
+                    .downcast_ref::<super::super::session_restart::AgentNotRunningError>()
+                    .is_some()
             {
                 ApiError::conflict(error.to_string())
             } else {
@@ -140,7 +167,7 @@ pub(super) async fn restart_session(
         .resume_pending
         .mark_pending(current_id, session_start_generation)
         .await;
-    Ok(Json(Success::new()))
+    Ok(true)
 }
 
 pub(super) async fn cancel_restart_when_idle(
@@ -148,6 +175,14 @@ pub(super) async fn cancel_restart_when_idle(
     RoutePath(id): RoutePath<String>,
 ) -> Result<Json<Success>, ApiError> {
     let current_id = resolve_current_session_id(&state, &id).await?;
+    cancel_restart_when_idle_for_session(state, current_id).await?;
+    Ok(Json(Success::new()))
+}
+
+pub(super) async fn cancel_restart_when_idle_for_session(
+    state: ActionState,
+    current_id: String,
+) -> Result<(), ApiError> {
     let _session_action_guard =
         super::messages::lock_session_action(&state.session_action_locks, &current_id).await;
     let sessions_dir =
@@ -161,5 +196,5 @@ pub(super) async fn cancel_restart_when_idle(
         Ok(())
     })
     .await?;
-    Ok(Json(Success::new()))
+    Ok(())
 }

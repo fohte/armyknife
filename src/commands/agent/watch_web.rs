@@ -2,6 +2,7 @@ mod actions;
 mod assets;
 mod attachments;
 mod blockers;
+mod cliproxyapi;
 mod codex_model_catalog;
 mod directories;
 mod draft_document_watcher;
@@ -599,6 +600,7 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
         .merge(actions::router_with_restart_dependencies(
             loaders.clone(),
             resume_pending,
+            session_enrichment.clone(),
             session_action_locks.clone(),
             restart_retries,
             Some(output_shutdown_signal.clone()),

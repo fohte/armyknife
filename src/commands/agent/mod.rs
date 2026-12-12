@@ -73,6 +73,7 @@ mod watch_web;
 mod watch_web_user_marker;
 mod web_ui;
 mod window_status;
+pub(crate) mod work_types;
 
 use clap::Subcommand;
 
@@ -104,7 +105,7 @@ pub use new::NewArgs;
 pub use pane::status::HasPausedArgs;
 pub use parent_notification::ParentNotificationArgs;
 pub use peer::PeerCommands;
-pub use profile::{ProfileCommands, UseProfileArgs};
+pub use profile::{OverrideProfileArgs, ProfileCommands, UseProfileArgs};
 pub use proposal::ProposalCommands;
 pub use resume::ResumeArgs;
 pub use resurrect::ResurrectCommands;

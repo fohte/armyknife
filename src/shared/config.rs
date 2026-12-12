@@ -13,6 +13,7 @@ mod codex;
 mod editor_focus;
 mod env_overlay;
 mod launch_profile;
+mod profile_override;
 mod unknown_keys;
 #[cfg(test)]
 pub(crate) mod test_support {
@@ -61,12 +62,12 @@ pub use launch_profile::{
     AgentLaunchEngineConfig, AgentLaunchProfileConfig, AgentProfileTypeConfig,
     AgentProfileTypeEngine, ResolvedAgentProfileType, ResolvedLaunchOptions,
 };
+pub use profile_override::AgentProfileTypeOverride;
 #[cfg(feature = "schema-gen")]
 pub use schema::generate_schema;
 pub use work_type::{
     AgentWorkTypeColor, AgentWorkTypeConfig, AgentWorkTypeMarkerConfig, AgentWorkTypeNamedColor,
 };
-
 pub(crate) fn format_sorted_names<'a>(names: impl Iterator<Item = &'a String>) -> String {
     let mut names = names.map(String::as_str).collect::<Vec<_>>();
     names.sort_unstable();
@@ -423,6 +424,20 @@ pub struct RepoConfig {
     /// AI-related per-repo overrides (e.g., reviewer set for `a ai review wait`).
     #[serde(default)]
     pub ai: AiConfig,
+
+    /// Agent settings scoped to this repository.
+    #[serde(default)]
+    pub agent: RepoAgentConfig,
+}
+
+/// Agent settings that can be overridden for one repository.
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema-gen", schemars(extend("additionalProperties" = false)))]
+#[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
+pub struct RepoAgentConfig {
+    /// Display configuration for work types available in this repository.
+    #[serde(default)]
+    pub work_types: HashMap<String, AgentWorkTypeConfig>,
 }
 
 /// Per-organization (GitHub owner) configuration.
@@ -897,6 +912,7 @@ mod tests {
                     default_engine: Engine::Claude,
                     active_profile: None,
                     profiles: HashMap::new(),
+                    profile_overrides: HashMap::new(),
                     merge_notification: None,
                     unreported_stop_notification: None,
                     failed_stop_notification: None,
@@ -1238,6 +1254,7 @@ mod tests {
                             icon: "◇".to_string(),
                             color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Cyan),
                             nav_label: None,
+                            persistent: false,
                         },
                     ),
                     (
@@ -1246,6 +1263,7 @@ mod tests {
                             icon: "◆".to_string(),
                             color: AgentWorkTypeColor::Rgb([12, 34, 56]),
                             nav_label: None,
+                            persistent: false,
                         },
                     ),
                     (
@@ -1254,6 +1272,7 @@ mod tests {
                             icon: "○".to_string(),
                             color: AgentWorkTypeColor::Indexed(123),
                             nav_label: None,
+                            persistent: false,
                         },
                     ),
                 ])
@@ -1286,6 +1305,7 @@ mod tests {
                         icon: "◇".to_string(),
                         color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Cyan),
                         nav_label: None,
+                        persistent: false,
                     },
                 ),
                 (
@@ -1294,6 +1314,7 @@ mod tests {
                         icon: "∅".to_string(),
                         color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Yellow),
                         nav_label: None,
+                        persistent: false,
                     },
                 ),
             ]),
@@ -1989,7 +2010,41 @@ mod tests {
                     model: Some("model-ember".to_string()),
                     reasoning_effort: Some(ReasoningEffort::High),
                 },
+                override_expires_at: None,
             },
+        );
+    }
+
+    #[rstest]
+    #[case::active("2100-01-01T00:00:00Z", serde_json::json!({"engine": "claude", "model": "model-slate"}))]
+    #[case::expired(
+        "2000-01-01T00:00:00Z",
+        serde_json::json!({"engine": "codex", "model": "model-ember", "reasoning_effort": "high"})
+    )]
+    fn load_config_applies_profile_override_only_until_expiry(
+        profile_config_dir: TempDir,
+        #[case] expires_at: &str,
+        #[case] expected: serde_json::Value,
+    ) {
+        fs::write(
+            profile_config_dir.path().join("zz-local.yaml"),
+            formatdoc! {"
+                agent:
+                  active_profile: selected-profile
+                  profile_overrides:
+                    review-type:
+                      engine: claude
+                      model: model-slate
+                      expires_at: {expires_at}
+            "},
+        )
+        .unwrap();
+
+        let config = load_config_from_dir(profile_config_dir.path()).unwrap();
+
+        assert_eq!(
+            config.get_value("agent.profile.review-type", None),
+            Some(expected),
         );
     }
 
@@ -2133,6 +2188,12 @@ mod tests {
                 repos:
                   sample-org/sample-repo:
                     direct_commit: true
+                    agent:
+                      work_types:
+                        sample-role:
+                          icon: R
+                          color: red
+                          extra_work_type: true
                     extra: true
                 unknown_section: {}
             "},
@@ -2168,6 +2229,7 @@ mod tests {
                                 icon: "S".to_string(),
                                 color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Cyan),
                                 nav_label: None,
+                                persistent: false,
                             },
                         )]),
                         worktree: WorktreeConfig {
@@ -2201,6 +2263,19 @@ mod tests {
                         "sample-org/sample-repo".to_string(),
                         RepoConfig {
                             direct_commit: true,
+                            agent: RepoAgentConfig {
+                                work_types: HashMap::from([(
+                                    "sample-role".to_string(),
+                                    AgentWorkTypeConfig {
+                                        icon: "R".to_string(),
+                                        color: AgentWorkTypeColor::Named(
+                                            AgentWorkTypeNamedColor::Red,
+                                        ),
+                                        nav_label: None,
+                                        persistent: false,
+                                    },
+                                )]),
+                            },
                             ..Default::default()
                         },
                     )]),
@@ -2208,7 +2283,7 @@ mod tests {
                 },
                 vec![serde_json::json!({
                     "message": "Ignoring unknown configuration keys",
-                    "unknown_key_paths": "agent.launch_profiles.sample-kind.extra_launch, agent.statuses.finished.extra_status, agent.work_types.sample-skill.extra_work_type, agent.worktree.layout.extra_split, agent.worktree.layout.first.extra_nested_split, agent.worktree.layout.first.first.extra_pane, agent.worktree.layout.second.direction, agent.worktree.layout.second.extra_pane, notification.extra, repos.sample-org/sample-repo.extra, unknown_section",
+                    "unknown_key_paths": "agent.launch_profiles.sample-kind.extra_launch, agent.statuses.finished.extra_status, agent.work_types.sample-skill.extra_work_type, agent.worktree.layout.extra_split, agent.worktree.layout.first.extra_nested_split, agent.worktree.layout.first.first.extra_pane, agent.worktree.layout.second.direction, agent.worktree.layout.second.extra_pane, notification.extra, repos.sample-org/sample-repo.agent.work_types.sample-role.extra_work_type, repos.sample-org/sample-repo.extra, unknown_section",
                 }),],
             )
         );

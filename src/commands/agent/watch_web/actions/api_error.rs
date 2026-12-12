@@ -7,7 +7,7 @@ use super::close_checks::CloseChecks;
 
 #[derive(Debug)]
 pub struct ApiError {
-    status: StatusCode,
+    pub(super) status: StatusCode,
     pub(super) message: String,
     code: Option<&'static str>,
     checks: Option<Box<CloseChecks>>,

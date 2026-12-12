@@ -32,6 +32,7 @@ pub(super) fn write_hook_response(
     engine: Engine,
     block_reason: Option<&str>,
     marker: Option<&str>,
+    hook_context: Option<&str>,
     output: impl Write,
 ) -> Result<()> {
     if event == HookEvent::SessionStart {
@@ -40,7 +41,19 @@ pub(super) fn write_hook_response(
         } else {
             None
         };
-        return stop::write_session_start_response(&session_start_context(marker), output);
+        let context = if let Some(hook_context) = hook_context {
+            hook_context
+        } else {
+            let base_context = session_start_context(marker);
+            return stop::write_session_start_response(&base_context, output);
+        };
+        return stop::write_session_start_response(context, output);
+    }
+    if let Some(additional_context) = hook_context
+        && engine == Engine::Claude
+        && matches!(event, HookEvent::UserPromptSubmit | HookEvent::PostToolUse)
+    {
+        return stop::write_additional_context_response(event, additional_context, output);
     }
     stop::write_response(engine, event, block_reason, output)
 }
@@ -49,7 +62,7 @@ pub(super) fn write_without_instruction(output: impl Write) -> Result<()> {
     stop::write_session_start_response("", output)
 }
 
-fn session_start_context(marker: Option<&str>) -> String {
+pub(super) fn session_start_context(marker: Option<&str>) -> String {
     let web_ui_instruction = super::super::web_ui::session_start_instruction();
     let mut context = web_ui_instruction.to_string();
     if let Some(marker) = marker {
@@ -81,8 +94,15 @@ mod tests {
     ) {
         let mut output = Vec::new();
 
-        write_hook_response(HookEvent::SessionStart, engine, None, marker, &mut output)
-            .expect("SessionStart response should serialize");
+        write_hook_response(
+            HookEvent::SessionStart,
+            engine,
+            None,
+            marker,
+            None,
+            &mut output,
+        )
+        .expect("SessionStart response should serialize");
 
         let web_ui_instruction = "When you start a local web UI (an HTTP server with a port), register it with `a agent web-ui add <URL> --name <NAME>`.";
         let mut expected_context = web_ui_instruction.to_string();
@@ -115,10 +135,42 @@ mod tests {
             Engine::Codex,
             None,
             None,
+            None,
             &mut output,
         )
         .expect("Codex response should write");
 
         assert_eq!(output, b"");
+    }
+
+    #[rstest]
+    #[case::user_prompt_submit(HookEvent::UserPromptSubmit, "UserPromptSubmit")]
+    #[case::post_tool_use(HookEvent::PostToolUse, "PostToolUse")]
+    fn response_adds_persistent_context(
+        #[case] event: HookEvent,
+        #[case] expected_event_name: &str,
+    ) {
+        let mut output = Vec::new();
+
+        write_hook_response(
+            event,
+            Engine::Claude,
+            None,
+            None,
+            Some("Persistent role instructions."),
+            &mut output,
+        )
+        .expect("additional context should write");
+
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&output)
+                .expect("response should be valid JSON"),
+            serde_json::json!({
+                "hookSpecificOutput": {
+                    "hookEventName": expected_event_name,
+                    "additionalContext": "Persistent role instructions.",
+                }
+            }),
+        );
     }
 }

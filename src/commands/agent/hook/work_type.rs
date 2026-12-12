@@ -1,6 +1,6 @@
 use super::super::types::{Engine, HookEvent, HookInput, Session};
 use super::prompt_skill;
-use crate::shared::config::AgentConfig;
+use crate::commands::agent::work_types::WorkTypes;
 
 pub(super) fn may_contain_work_type(event: HookEvent, input: &HookInput) -> bool {
     work_type_candidate(event, input).is_some()
@@ -10,23 +10,30 @@ pub(super) fn update_session_work_type(
     session: &mut Session,
     event: HookEvent,
     input: &HookInput,
-    agent_config: &AgentConfig,
+    work_types: &WorkTypes,
 ) {
     if session.work_type_pinned {
         return;
     }
 
+    if session
+        .work_type
+        .as_deref()
+        .and_then(|work_type| work_types.get(work_type))
+        .is_some_and(|config| config.persistent)
+    {
+        return;
+    }
+
     let skill_name = match work_type_candidate(event, input) {
         Some(WorkTypeCandidate::ClaudePrompt(prompt)) => claude_prompt_skill(prompt)
-            .filter(|skill_name| agent_config.work_type(skill_name).is_some())
+            .filter(|skill_name| work_types.contains_key(*skill_name))
             .map(str::to_owned),
-        Some(WorkTypeCandidate::ClaudeSkill(skill_name)) => agent_config
-            .work_type(skill_name)
-            .map(|_| skill_name.to_owned()),
-        Some(WorkTypeCandidate::CodexPrompt(prompt)) => codex_prompt_skill(prompt, agent_config),
-        Some(WorkTypeCandidate::CodexCommand(command)) => {
-            codex_command_skill(command, agent_config)
+        Some(WorkTypeCandidate::ClaudeSkill(skill_name)) => {
+            work_types.get(skill_name).map(|_| skill_name.to_owned())
         }
+        Some(WorkTypeCandidate::CodexPrompt(prompt)) => codex_prompt_skill(prompt, work_types),
+        Some(WorkTypeCandidate::CodexCommand(command)) => codex_command_skill(command, work_types),
         None => None,
     };
 
@@ -84,27 +91,24 @@ fn claude_prompt_skill(prompt: &str) -> Option<&str> {
     prompt_skill::leading_prompt_skill(Engine::Claude, prompt)
 }
 
-fn codex_prompt_skill(prompt: &str, agent_config: &AgentConfig) -> Option<String> {
+fn codex_prompt_skill(prompt: &str, work_types: &WorkTypes) -> Option<String> {
     prompt.match_indices('$').find_map(|(offset, _)| {
         let remaining = &prompt[offset + 1..];
         let skill_name: String = remaining
             .chars()
             .take_while(|character| is_skill_name_character(*character))
             .collect();
-        (!skill_name.is_empty() && agent_config.work_type(&skill_name).is_some())
-            .then_some(skill_name)
+        (!skill_name.is_empty() && work_types.contains_key(&skill_name)).then_some(skill_name)
     })
 }
 
-fn codex_command_skill(command: &str, agent_config: &AgentConfig) -> Option<String> {
+fn codex_command_skill(command: &str, work_types: &WorkTypes) -> Option<String> {
     let words = shlex::split(command)
         .unwrap_or_else(|| command.split_whitespace().map(str::to_owned).collect());
 
     words.iter().find_map(|word| {
         let skill_name = skill_name_from_path(word)?;
-        agent_config
-            .work_type(skill_name)
-            .map(|_| skill_name.to_owned())
+        work_types.get(skill_name).map(|_| skill_name.to_owned())
     })
 }
 
@@ -141,19 +145,20 @@ mod tests {
     use crate::shared::config::{AgentWorkTypeColor, AgentWorkTypeConfig, AgentWorkTypeNamedColor};
 
     #[fixture]
-    fn agent_config() -> AgentConfig {
-        let mut config = AgentConfig::default();
+    fn agent_config() -> WorkTypes {
+        let mut work_types = WorkTypes::new();
         for skill_name in ["flow-one", "flow-two"] {
-            config.work_types.insert(
+            work_types.insert(
                 skill_name.to_owned(),
                 AgentWorkTypeConfig {
                     icon: "*".to_owned(),
                     color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Cyan),
                     nav_label: None,
+                    persistent: false,
                 },
             );
         }
-        config
+        work_types
     }
 
     type HookInputFactory = fn(Value) -> HookInput;
@@ -224,6 +229,7 @@ mod tests {
             engine: Engine::Claude,
             model: None,
             effort: None,
+            persistent_skill: None,
         }
     }
 
@@ -285,7 +291,7 @@ mod tests {
         Some("flow-one"),
     )]
     fn updates_work_type_for_configured_skills(
-        agent_config: AgentConfig,
+        agent_config: WorkTypes,
         hook_input_factory: HookInputFactory,
         session_factory: SessionFactory,
         #[case] event: HookEvent,
@@ -329,7 +335,7 @@ mod tests {
         json!({"engine": "codex", "prompt": "Please use $flow-two for this task."}),
     )]
     fn preserves_pinned_work_type(
-        agent_config: AgentConfig,
+        agent_config: WorkTypes,
         hook_input_factory: HookInputFactory,
         session_factory: SessionFactory,
         #[case] event: HookEvent,
@@ -349,6 +355,81 @@ mod tests {
         update_session_work_type(&mut session, event, &input, &agent_config);
 
         assert_eq!(normalize(&session), expected);
+    }
+
+    #[rstest]
+    fn persistent_work_type_is_sticky_but_non_persistent_work_type_can_transition(
+        mut agent_config: WorkTypes,
+        hook_input_factory: HookInputFactory,
+        session_factory: SessionFactory,
+    ) {
+        agent_config
+            .get_mut("flow-one")
+            .expect("fixture work type should exist")
+            .persistent = true;
+        let mut persistent_session = session_factory(Some("flow-one"));
+        let mut ordinary_session = session_factory(Some("flow-two"));
+        let temporary_skill_input = hook_input_factory(json!({
+            "engine": "claude",
+            "tool_name": "Skill",
+            "tool_input": {"skill": "flow-two"},
+        }));
+        let persistent_skill_input = hook_input_factory(json!({
+            "engine": "claude",
+            "tool_name": "Skill",
+            "tool_input": {"skill": "flow-one"},
+        }));
+
+        update_session_work_type(
+            &mut persistent_session,
+            HookEvent::PostToolUse,
+            &temporary_skill_input,
+            &agent_config,
+        );
+        update_session_work_type(
+            &mut ordinary_session,
+            HookEvent::PostToolUse,
+            &persistent_skill_input,
+            &agent_config,
+        );
+
+        assert_eq!(
+            (persistent_session.work_type, ordinary_session.work_type),
+            (Some("flow-one".to_owned()), Some("flow-one".to_owned())),
+        );
+    }
+
+    #[rstest]
+    fn persistent_repository_work_type_is_sticky_when_resolved_for_session(
+        agent_config: WorkTypes,
+        hook_input_factory: HookInputFactory,
+        session_factory: SessionFactory,
+    ) {
+        let mut effective_work_types = agent_config;
+        effective_work_types.insert(
+            "repo-only-role".to_owned(),
+            AgentWorkTypeConfig {
+                icon: "*".to_owned(),
+                color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Cyan),
+                nav_label: None,
+                persistent: true,
+            },
+        );
+        let mut session = session_factory(Some("repo-only-role"));
+        let temporary_skill_input = hook_input_factory(json!({
+            "engine": "claude",
+            "tool_name": "Skill",
+            "tool_input": {"skill": "flow-two"},
+        }));
+
+        update_session_work_type(
+            &mut session,
+            HookEvent::PostToolUse,
+            &temporary_skill_input,
+            &effective_work_types,
+        );
+
+        assert_eq!(session.work_type, Some("repo-only-role".to_owned()));
     }
 
     #[rstest]
@@ -465,7 +546,7 @@ mod tests {
         }),
     )]
     fn preserves_work_type_without_configured_skill(
-        agent_config: AgentConfig,
+        agent_config: WorkTypes,
         hook_input_factory: HookInputFactory,
         session_factory: SessionFactory,
         #[case] event: HookEvent,

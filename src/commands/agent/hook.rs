@@ -29,20 +29,22 @@ use super::types::{
     SessionPrContext, SessionStatus, TmuxInfo,
 };
 use crate::infra::notification::{Notification, NotificationAction};
+use crate::infra::process::ProcessSnapshot;
 use crate::infra::tmux;
 use crate::shared::cache;
-#[cfg(test)]
-use crate::shared::config::AgentConfig;
-use crate::shared::config::{self, Config};
+use crate::shared::config::Config;
 use crate::shared::env_var::{EnvVars, parse_ancestor_session_ids};
 use crate::shared::log::short_run_id;
 
 mod background_tasks;
+mod config_cache;
 mod delegated_question;
 mod pane_binding;
 pub(super) mod permission_notification;
 mod permission_request;
 mod permission_retry;
+mod persistent_skill;
+mod process;
 mod prompt_skill;
 mod self_check;
 pub(crate) use self_check::process as process_self_check;
@@ -59,6 +61,19 @@ mod unreported_stop;
 mod vibe;
 mod watch_web;
 mod work_type;
+
+use self::config_cache::{
+    HookConfigCache, PersistentSkillSessionHint, cached_hook_config, new_hook_config_cache,
+    persistent_skill_session, remember_persistent_skill_session,
+};
+#[cfg(test)]
+use self::process::{
+    process_hook_event_impl_with_config_cache,
+    process_hook_event_impl_with_instruction_and_config_cache,
+};
+use self::process::{
+    process_hook_event_impl_with_env_and_config_cache, process_hook_event_with_config_cache,
+};
 
 /// Delay between retries when waiting for transcript to be updated.
 const TRANSCRIPT_RETRY_DELAY: Duration = Duration::from_millis(100);
@@ -118,6 +133,13 @@ pub fn run(args: &HookArgs) -> Result<()> {
         return write_stop_response(args.engine, event, None, &mut io::stdout().lock());
     }
 
+    if args.engine == Engine::Codex
+        && ProcessSnapshot::capture_for_codex_exec_hook()
+            .is_some_and(|snapshot| snapshot.has_codex_exec_ancestor(std::process::id()))
+    {
+        return write_stop_response(args.engine, event, None, &mut io::stdout().lock());
+    }
+
     let run_id = short_run_id();
     let span = tracing::info_span!("agent.hook", run_id = %run_id, event = %args.event);
     let _entered = span.enter();
@@ -174,7 +196,8 @@ pub fn run(args: &HookArgs) -> Result<()> {
             error = %error,
         );
     }
-    let result = process_hook_event(event, input)?;
+    let config_cache = new_hook_config_cache();
+    let result = process_hook_event_with_config_cache(event, input.clone(), config_cache.clone())?;
     if delegated_question::handle_pre_tool_use(
         event,
         args.engine,
@@ -219,11 +242,39 @@ pub fn run(args: &HookArgs) -> Result<()> {
     } else {
         None
     };
+    let base_context = if event == HookEvent::SessionStart {
+        session_start::session_start_context(marker.as_deref())
+    } else {
+        String::new()
+    };
+    let persistent_context = match persistent_skill_session(&config_cache) {
+        Some(session_hint)
+            if should_prepare_persistent_skill_context(
+                event,
+                &input,
+                &session_hint,
+                |work_type, cwd| {
+                    super::work_types::resolve_for_session(cached_hook_config(&config_cache), cwd)
+                        .get(work_type)
+                        .is_some_and(|config| config.persistent)
+                },
+            ) =>
+        {
+            persistent_skill::prepare_hook_context(event, &input, &base_context, &config_cache)?
+        }
+        _ => None,
+    };
+    let hook_context = if event == HookEvent::SessionStart {
+        Some(persistent_context.as_deref().unwrap_or(&base_context))
+    } else {
+        persistent_context.as_deref()
+    };
     session_start::write_hook_response(
         event,
         args.engine,
         block_reason.as_deref(),
         marker.as_deref(),
+        hook_context,
         &mut io::stdout().lock(),
     )
 }
@@ -240,6 +291,31 @@ fn codex_receipt_context<'a>(
         return None;
     }
     Some((session_id, tool_use_id?, transcript_path, turn_id?))
+}
+
+fn should_prepare_persistent_skill_context(
+    event: HookEvent,
+    input: &HookInput,
+    session_hint: &PersistentSkillSessionHint,
+    is_persistent_work_type: impl FnOnce(&str, &Path) -> bool,
+) -> bool {
+    if input.engine != Engine::Claude
+        || input.agent_id.is_some()
+        || !matches!(
+            event,
+            HookEvent::SessionStart | HookEvent::UserPromptSubmit | HookEvent::PostToolUse
+        )
+    {
+        return false;
+    }
+    if session_hint.has_persistent_skill_state {
+        return true;
+    }
+    let Some(work_type) = session_hint.work_type.as_deref() else {
+        return false;
+    };
+
+    is_persistent_work_type(work_type, &session_hint.cwd)
 }
 
 fn write_stop_response(
@@ -265,13 +341,6 @@ enum ProcessResult {
     Skipped,
     /// Stop was blocked because the agent must report its reason for stopping.
     StopBlocked(String),
-}
-
-/// Processes a hook event with the given input.
-/// This is the core logic separated from stdin handling for testability.
-fn process_hook_event(event: HookEvent, input: HookInput) -> Result<ProcessResult> {
-    let sessions_dir = store::sessions_dir()?;
-    process_hook_event_impl(event, input, &sessions_dir, &SideEffects::all())
 }
 
 /// Marks a Codex session ended after its CLI process exits.
@@ -434,6 +503,7 @@ fn new_session_record(
         engine: input.engine,
         model: None,
         effort: None,
+        persistent_skill: None,
     }
 }
 
@@ -492,29 +562,32 @@ fn startup_metadata_for_resume(sessions_dir: &Path, input: &HookInput) -> Result
                 && session.tmux_info.is_none()
                 && session.cwd.as_path() == input.cwd.as_path()
                 && session.transcript_path.as_deref() == Some(transcript_path)
-                && (session.model.is_some() || session.effort.is_some())
+                && (session.model.is_some()
+                    || session.effort.is_some()
+                    || session.work_type.is_some()
+                    || session.work_type_pinned)
         }))
 }
 
 /// Internal implementation that returns ProcessResult for testing.
 /// Accepts sessions_dir as a parameter to allow testing with temporary directories.
+#[cfg(test)]
 fn process_hook_event_impl(
     event: HookEvent,
     input: HookInput,
     sessions_dir: &Path,
     side_effects: &SideEffects,
 ) -> Result<ProcessResult> {
-    let agent_config = (event == HookEvent::Stop).then(|| config::load_config_or_default().agent);
-    let stop_hook_instruction = agent_config.as_ref().and_then(stop::configured_instruction);
-    process_hook_event_impl_with_instruction(
+    process_hook_event_impl_with_config_cache(
         event,
         input,
         sessions_dir,
         side_effects,
-        stop_hook_instruction,
+        new_hook_config_cache(),
     )
 }
 
+#[cfg(test)]
 fn process_hook_event_impl_with_instruction(
     event: HookEvent,
     input: HookInput,
@@ -522,13 +595,13 @@ fn process_hook_event_impl_with_instruction(
     side_effects: &SideEffects,
     stop_hook_instruction: Option<&str>,
 ) -> Result<ProcessResult> {
-    process_hook_event_impl_with_env(
+    process_hook_event_impl_with_instruction_and_config_cache(
         event,
         input,
         sessions_dir,
         side_effects,
         stop_hook_instruction,
-        EnvVars::load(),
+        new_hook_config_cache(),
     )
 }
 
@@ -540,51 +613,18 @@ fn process_hook_event_impl_with_env(
     stop_hook_instruction: Option<&str>,
     env: EnvVars,
 ) -> Result<ProcessResult> {
-    #[cfg(not(test))]
-    let session_id = input.session_id.clone();
-
-    process_hook_event_impl_with_env_and_parent_notification(
+    process_hook_event_impl_with_env_and_config_cache(
         event,
         input,
         sessions_dir,
         side_effects,
         stop_hook_instruction,
         env,
-        move |event, session, input, sessions_dir| {
-            #[cfg(test)]
-            let agent_config = AgentConfig::default();
-            #[cfg(not(test))]
-            let agent_config = config::load_config_or_default().agent;
-            let mut send = |recipient: &str, message: &str| {
-                #[cfg(test)]
-                let _ = (recipient, message);
-                #[cfg(not(test))]
-                parent_notification::spawn(&session_id, recipient, message);
-            };
-            if event == HookEvent::StopFailure {
-                let error = failed_stop_notification::error_from_hook_input(input);
-                failed_stop_notification::notify_if_failed(
-                    session,
-                    input.agent_id.as_deref(),
-                    &error,
-                    sessions_dir,
-                    &agent_config,
-                    &mut send,
-                );
-                Ok(())
-            } else {
-                unreported_stop::notify_if_unreported(
-                    session,
-                    input,
-                    sessions_dir,
-                    &agent_config,
-                    send,
-                )
-            }
-        },
+        new_hook_config_cache(),
     )
 }
 
+#[cfg(test)]
 fn process_hook_event_impl_with_env_and_parent_notification(
     event: HookEvent,
     input: HookInput,
@@ -592,8 +632,45 @@ fn process_hook_event_impl_with_env_and_parent_notification(
     side_effects: &SideEffects,
     stop_hook_instruction: Option<&str>,
     env: EnvVars,
+    notify_parent: impl FnMut(HookEvent, &Session, &HookInput, &Path) -> Result<()>,
+) -> Result<ProcessResult> {
+    process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
+        HookEventProcessingContext {
+            event,
+            input,
+            sessions_dir,
+            side_effects,
+            stop_hook_instruction,
+            env,
+            config_cache: new_hook_config_cache(),
+        },
+        notify_parent,
+    )
+}
+
+struct HookEventProcessingContext<'a> {
+    event: HookEvent,
+    input: HookInput,
+    sessions_dir: &'a Path,
+    side_effects: &'a SideEffects,
+    stop_hook_instruction: Option<&'a str>,
+    env: EnvVars,
+    config_cache: HookConfigCache,
+}
+
+fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
+    context: HookEventProcessingContext<'_>,
     mut notify_parent: impl FnMut(HookEvent, &Session, &HookInput, &Path) -> Result<()>,
 ) -> Result<ProcessResult> {
+    let HookEventProcessingContext {
+        event,
+        input,
+        sessions_dir,
+        side_effects,
+        stop_hook_instruction,
+        env,
+        config_cache,
+    } = context;
     session_env::refresh(input.engine, &input.session_id);
 
     // Claude's SessionEnd confirms termination; Codex's hook does not because
@@ -646,12 +723,15 @@ fn process_hook_event_impl_with_env_and_parent_notification(
                 let work_type_config = session
                     .work_type
                     .as_ref()
-                    .map(|_| config::load_config_or_default());
+                    .map(|_| cached_hook_config(&config_cache));
+                let effective_work_types = work_type_config
+                    .as_ref()
+                    .map(|config| super::work_types::resolve_for_session(config, &session.cwd));
                 side_effects.sync_tmux(
                     pane_id.as_deref(),
                     Some(session.status),
                     Some(&session),
-                    work_type_config.as_ref().map(|config| &config.agent),
+                    effective_work_types.as_ref(),
                     sessions_dir,
                 );
             }
@@ -761,6 +841,7 @@ fn process_hook_event_impl_with_env_and_parent_notification(
                     existing_session.updated_at = Utc::now();
                     session_lock.save(&existing_session)?;
                 }
+                remember_persistent_skill_session(&config_cache, &existing_session);
                 drop(session_lock);
                 watch_web::claim_launch_prompt(sessions_dir, &existing_session);
                 return Ok(ProcessResult::Skipped);
@@ -802,6 +883,7 @@ fn process_hook_event_impl_with_env_and_parent_notification(
             session.effort = effort;
             ensure_watch_web_user_marker(&session_lock, event, input.engine)?;
             session_lock.save(&session)?;
+            remember_persistent_skill_session(&config_cache, &session);
             drop(session_lock);
             watch_web::claim_launch_prompt(sessions_dir, &session);
             return Ok(ProcessResult::SessionSaved);
@@ -906,6 +988,10 @@ fn process_hook_event_impl_with_env_and_parent_notification(
         if session.effort.is_none() {
             session.effort.clone_from(&startup_metadata.effort);
         }
+        if session.work_type.is_none() {
+            session.work_type.clone_from(&startup_metadata.work_type);
+            session.work_type_pinned = startup_metadata.work_type_pinned;
+        }
     }
     let was_waiting_for_input = session.status == SessionStatus::WaitingInput;
     let had_pending_permission_requests = session.has_pending_permission_requests();
@@ -913,8 +999,11 @@ fn process_hook_event_impl_with_env_and_parent_notification(
         || (input.engine == Engine::Codex
             && session.is_current_tool_named("request_user_input_async"));
 
-    let work_type_config =
-        (may_contain_work_type || session.work_type.is_some()).then(config::load_config_or_default);
+    let work_type_config = (may_contain_work_type || session.work_type.is_some())
+        .then(|| cached_hook_config(&config_cache));
+    let effective_work_types = work_type_config
+        .as_ref()
+        .map(|config| super::work_types::resolve_for_session(config, &session.cwd));
 
     // Update session fields
     session.updated_at = now;
@@ -1144,8 +1233,8 @@ fn process_hook_event_impl_with_env_and_parent_notification(
         };
     }
 
-    if let Some(config) = &work_type_config {
-        work_type::update_session_work_type(&mut session, event, &input, &config.agent);
+    if let Some(work_types) = &effective_work_types {
+        work_type::update_session_work_type(&mut session, event, &input, work_types);
     }
     let vibe_setting_requested = vibe::enable_on_prompt_submit(event, &input, &mut session);
 
@@ -1214,6 +1303,7 @@ fn process_hook_event_impl_with_env_and_parent_notification(
         }
         session_lock.save(&session)?;
     }
+    remember_persistent_skill_session(&config_cache, &session);
     drop(session_lock);
 
     if event == HookEvent::SessionStart && input.source.as_deref() == Some("resume") {
@@ -1324,7 +1414,7 @@ fn process_hook_event_impl_with_env_and_parent_notification(
         session.tmux_info.as_ref().map(|info| info.pane_id.as_str()),
         Some(session.status),
         Some(&session),
-        work_type_config.as_ref().map(|config| &config.agent),
+        effective_work_types.as_ref(),
         sessions_dir,
     );
 
@@ -1344,8 +1434,8 @@ fn process_hook_event_impl_with_env_and_parent_notification(
 
     // Send notification if applicable (errors are logged but don't fail the hook).
     if stop_block_reason.is_none() && side_effects.notifications {
-        let config = config::load_config_or_default();
-        if should_notify(event, session.has_pending_bg_tasks(), &config) {
+        let config = cached_hook_config(&config_cache);
+        if should_notify(event, session.has_pending_bg_tasks(), config) {
             #[cfg(test)]
             side_effects.send_notification(event);
             #[cfg(not(test))]
@@ -1353,7 +1443,7 @@ fn process_hook_event_impl_with_env_and_parent_notification(
                 let message = permission_notification_message(&input);
                 permission_notification::spawn(&session, &permission_agent_key, &message);
             } else {
-                send_notification(event, &input, &session, &config);
+                send_notification(event, &input, &session, config);
             }
         } else if event == HookEvent::Stop && session.has_pending_bg_tasks() {
             tracing::info!(
@@ -1410,7 +1500,7 @@ fn process_hook_event_impl_with_env_and_parent_notification(
                 pending = session.pending_bg_task_ids.len(),
             );
         } else {
-            let config = config::load_config_or_default();
+            let config = cached_hook_config(&config_cache);
             if config.agent.auto_compact.enabled {
                 side_effects.schedule_auto_compact(&session.session_id);
             } else {
@@ -1921,7 +2011,9 @@ mod tests {
     use super::*;
     use crate::commands::agent::compact_transcript_slim::TRANSCRIPT_SLIM_MIN_BYTES;
     use crate::commands::agent::session_pr_context::fixed_context_capture;
-    use crate::commands::agent::types::{AgentStatus, TMUX_SESSION_OPTION, WebUiRegistration};
+    use crate::commands::agent::types::{
+        AgentStatus, PersistentSkillState, TMUX_SESSION_OPTION, WebUiRegistration,
+    };
     use chrono::TimeZone;
     use indoc::indoc;
     use rstest::{fixture, rstest};
@@ -1943,6 +2035,190 @@ mod tests {
                 Some(Path::new("/fixture/rollout.jsonl")),
                 "fixture-turn",
             )),
+        );
+    }
+
+    struct PersistentSkillContextGateCase {
+        event: HookEvent,
+        engine: Engine,
+        agent_id: Option<&'static str>,
+        work_type: Option<&'static str>,
+        has_persistent_skill_state: bool,
+        resolver_result: bool,
+        expected_should_prepare: bool,
+        expected_resolver_calls: usize,
+    }
+
+    #[rstest]
+    #[case::unconfigured_session(PersistentSkillContextGateCase {
+        event: HookEvent::UserPromptSubmit,
+        engine: Engine::Claude,
+        agent_id: None,
+        work_type: None,
+        has_persistent_skill_state: false,
+        resolver_result: false,
+        expected_should_prepare: false,
+        expected_resolver_calls: 0,
+    })]
+    #[case::non_persistent_work_type(PersistentSkillContextGateCase {
+        event: HookEvent::UserPromptSubmit,
+        engine: Engine::Claude,
+        agent_id: None,
+        work_type: Some("fixture-skill"),
+        has_persistent_skill_state: false,
+        resolver_result: false,
+        expected_should_prepare: false,
+        expected_resolver_calls: 1,
+    })]
+    #[case::persistent_work_type(PersistentSkillContextGateCase {
+        event: HookEvent::UserPromptSubmit,
+        engine: Engine::Claude,
+        agent_id: None,
+        work_type: Some("fixture-skill"),
+        has_persistent_skill_state: false,
+        resolver_result: true,
+        expected_should_prepare: true,
+        expected_resolver_calls: 1,
+    })]
+    #[case::existing_state_needs_cleanup(PersistentSkillContextGateCase {
+        event: HookEvent::UserPromptSubmit,
+        engine: Engine::Claude,
+        agent_id: None,
+        work_type: None,
+        has_persistent_skill_state: true,
+        resolver_result: false,
+        expected_should_prepare: true,
+        expected_resolver_calls: 0,
+    })]
+    #[case::codex_session(PersistentSkillContextGateCase {
+        event: HookEvent::UserPromptSubmit,
+        engine: Engine::Codex,
+        agent_id: None,
+        work_type: Some("fixture-skill"),
+        has_persistent_skill_state: false,
+        resolver_result: false,
+        expected_should_prepare: false,
+        expected_resolver_calls: 0,
+    })]
+    #[case::subagent_event(PersistentSkillContextGateCase {
+        event: HookEvent::PostToolUse,
+        engine: Engine::Claude,
+        agent_id: Some("fixture-agent"),
+        work_type: Some("fixture-skill"),
+        has_persistent_skill_state: false,
+        resolver_result: false,
+        expected_should_prepare: false,
+        expected_resolver_calls: 0,
+    })]
+    fn persistent_skill_context_gate_avoids_unneeded_resolution(
+        #[case] case: PersistentSkillContextGateCase,
+    ) {
+        use std::cell::Cell;
+
+        let PersistentSkillContextGateCase {
+            event,
+            engine,
+            agent_id,
+            work_type,
+            has_persistent_skill_state,
+            resolver_result,
+            expected_should_prepare,
+            expected_resolver_calls,
+        } = case;
+
+        let mut input = create_test_input(None);
+        input.engine = engine;
+        input.agent_id = agent_id.map(str::to_owned);
+        let session_hint = PersistentSkillSessionHint {
+            cwd: PathBuf::from("/fixture/project"),
+            work_type: work_type.map(str::to_owned),
+            has_persistent_skill_state,
+        };
+        let resolver_calls = Cell::new(0);
+        let should_prepare =
+            should_prepare_persistent_skill_context(event, &input, &session_hint, |_, _| {
+                resolver_calls.set(resolver_calls.get() + 1);
+                resolver_result
+            });
+
+        assert_eq!(
+            (should_prepare, resolver_calls.get()),
+            (expected_should_prepare, expected_resolver_calls),
+        );
+    }
+
+    #[rstest]
+    #[case::new_session_startup(ProcessResult::SessionSaved, false)]
+    #[case::existing_session_startup(ProcessResult::Skipped, true)]
+    fn processing_session_start_populates_persistent_skill_hint(
+        #[case] expected_result: ProcessResult,
+        #[case] existing_session: bool,
+    ) {
+        let temp_dir = tempfile::TempDir::new().expect("temporary directory should be created");
+        let sessions_dir = temp_dir.path();
+        let input = create_test_input_with_source(None, Some("startup"));
+        let mut env = EnvVars::default();
+        if existing_session {
+            let mut session = create_test_session(None);
+            session.work_type = Some("fixture-skill".to_owned());
+            session.persistent_skill = Some(PersistentSkillState {
+                skill_name: "fixture-skill".to_owned(),
+                skill_path: None,
+                version_in_context: None,
+                context_skill_name: None,
+                injected_at: None,
+                delivery: None,
+                last_error: None,
+            });
+            store::save_session_to(sessions_dir, &session).expect("session should save");
+        } else {
+            env.session_launch_id = Some("fixture-launch".to_owned());
+            env.session_work_type = Some("fixture-skill".to_owned());
+        }
+        let config_cache = new_hook_config_cache();
+        let claude_env_file = temp_dir.path().join("claude-env");
+        let claude_env_file = claude_env_file
+            .to_str()
+            .expect("temporary env file path should be UTF-8");
+        let claude_config_dir = temp_dir.path().join("claude-config");
+        let claude_config_dir = claude_config_dir
+            .to_str()
+            .expect("temporary Claude config path should be UTF-8");
+        let xdg_config_home = temp_dir.path().join("xdg-config");
+        let xdg_config_home = xdg_config_home
+            .to_str()
+            .expect("temporary XDG config path should be UTF-8");
+
+        let result = temp_env::with_vars(
+            [
+                ("CLAUDE_ENV_FILE", Some(claude_env_file)),
+                ("CLAUDE_CONFIG_DIR", Some(claude_config_dir)),
+                ("XDG_CONFIG_HOME", Some(xdg_config_home)),
+            ],
+            || {
+                process_hook_event_impl_with_env_and_config_cache(
+                    HookEvent::SessionStart,
+                    input,
+                    sessions_dir,
+                    &SideEffects::none(),
+                    None,
+                    env,
+                    config_cache.clone(),
+                )
+            },
+        )
+        .expect("session start should process");
+
+        assert_eq!(
+            (result, persistent_skill_session(&config_cache)),
+            (
+                expected_result,
+                Some(PersistentSkillSessionHint {
+                    cwd: PathBuf::from("/tmp/test"),
+                    work_type: Some("fixture-skill".to_owned()),
+                    has_persistent_skill_state: existing_session,
+                }),
+            ),
         );
     }
 
@@ -4364,6 +4640,7 @@ mod tests {
             engine: Engine::Claude,
             model: None,
             effort: None,
+            persistent_skill: None,
         };
         store::save_session_to(sessions_dir, &session).expect("save");
 
@@ -5022,6 +5299,7 @@ mod tests {
             engine,
             model: None,
             effort: None,
+            persistent_skill: None,
         };
         store::save_session_to(sessions_dir, &session).expect("save");
         session_end_cards.add_to(sessions_dir, &session.session_id);
@@ -5983,6 +6261,7 @@ mod tests {
             engine: Engine::Claude,
             model: None,
             effort: None,
+            persistent_skill: None,
         }
     }
 
@@ -8187,6 +8466,51 @@ mod tests {
             assert_eq!(actual, expected);
         }
 
+        #[rstest]
+        #[case::restores_previous_role(None, "sample-role", true)]
+        #[case::preserves_explicit_role(Some("requested-role"), "requested-role", true)]
+        fn resumed_temporary_session_restores_or_preserves_work_type(
+            #[case] requested_work_type: Option<&str>,
+            #[case] expected_work_type: &str,
+            #[case] expected_pinned: bool,
+        ) {
+            let sessions_dir = create_temp_sessions_dir();
+            let transcript_path = PathBuf::from("/fixture/transcripts/session.jsonl");
+            let mut previous = create_test_session(None);
+            previous.session_id = "previous-session".to_owned();
+            previous.status = SessionStatus::Ended;
+            previous.transcript_path = Some(transcript_path.clone());
+            previous.work_type = Some("sample-role".to_owned());
+            previous.work_type_pinned = true;
+            store::save_session_to(sessions_dir.path(), &previous)
+                .expect("previous session should save");
+
+            let mut input = create_test_input_with_source(None, Some("resume"));
+            input.session_id = "resumed-session".to_owned();
+            input.transcript_path = Some(transcript_path);
+            temp_env::with_vars(
+                [(EnvVars::session_work_type_name(), requested_work_type)],
+                || {
+                    process_hook_event_impl(
+                        HookEvent::SessionStart,
+                        input,
+                        sessions_dir.path(),
+                        &SideEffects::none(),
+                    )
+                },
+            )
+            .expect("resume hook should succeed");
+
+            let resumed = store::load_session_from(sessions_dir.path(), "resumed-session")
+                .expect("resumed session should load")
+                .expect("resumed session should exist");
+
+            assert_eq!(
+                (resumed.work_type, resumed.work_type_pinned),
+                (Some(expected_work_type.to_owned()), expected_pinned),
+            );
+        }
+
         #[test]
         fn session_start_clear_does_not_pin_initial_work_type() {
             let temp_dir = create_temp_sessions_dir();
@@ -8385,6 +8709,7 @@ mod tests {
                 engine: Engine::Claude,
                 model: None,
                 effort: None,
+                persistent_skill: None,
             }
         }
 

@@ -912,7 +912,6 @@ async fn startup_status_uses_the_session_start_marker(
             "interrupt": false,
             "openInTerminal": true,
             "rewind": true,
-            "restart": true,
         }),
         None => json!({
             "message": true,
@@ -921,7 +920,6 @@ async fn startup_status_uses_the_session_start_marker(
             "interrupt": false,
             "openInTerminal": true,
             "rewind": true,
-            "restart": true,
         }),
     };
 

@@ -127,6 +127,9 @@ pub struct Session {
     /// Workflow skill name that identifies this session's work type.
     #[serde(default)]
     pub work_type: Option<String>,
+    /// Delivery state for the current Claude persistent work type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persistent_skill: Option<PersistentSkillState>,
     /// When true, this session explicitly enabled vibe mode.
     #[serde(default, skip_serializing_if = "is_false")]
     pub vibe_enabled: bool,
@@ -221,6 +224,32 @@ pub struct Session {
     /// Runtime effort currently used by the main thread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PersistentSkillState {
+    pub skill_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill_path: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_in_context: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_skill_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub injected_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<PersistentSkillDelivery>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PersistentSkillDelivery {
+    pub version: String,
+    #[serde(default)]
+    pub budget: usize,
+    pub next_part: usize,
+    pub parts: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

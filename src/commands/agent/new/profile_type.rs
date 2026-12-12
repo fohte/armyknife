@@ -34,10 +34,14 @@ pub(super) fn format_dry_run(
     resolved: &ResolvedAgentProfileType,
     launch_options: &super::launch_options::ResolvedProfileTypeLaunchOptions,
 ) -> String {
-    let source = format!(
-        "agent.profiles[{:?}][{:?}]",
-        resolved.profile_name, resolved.type_name
-    );
+    let source = if resolved.override_expires_at.is_some() {
+        format!("agent.profile_overrides[{:?}]", resolved.type_name)
+    } else {
+        format!(
+            "agent.profiles[{:?}][{:?}]",
+            resolved.profile_name, resolved.type_name
+        )
+    };
     let engine_source = source_of(common.engine.map(|_| "--engine"), &source, "engine");
     let model_source = source_of(common.model.as_deref().map(|_| "--model"), &source, "model");
     let reasoning_effort_source = source_of(
@@ -58,4 +62,83 @@ pub(super) fn format_dry_run(
 fn source_of(flag: Option<&str>, profile_source: &str, field: &str) -> String {
     flag.map(str::to_string)
         .unwrap_or_else(|| format!("{profile_source}.{field}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::agent::new::launch_options::ResolvedProfileTypeLaunchOptions;
+    use crate::commands::agent::types::{Engine, ReasoningEffort};
+    use crate::shared::config::{AgentProfileTypeConfig, AgentProfileTypeEngine};
+    use clap::Parser;
+    use indoc::indoc;
+    use rstest::rstest;
+
+    #[derive(Parser)]
+    struct TestCli {
+        #[command(flatten)]
+        common: CommonNewArgs,
+    }
+
+    #[rstest]
+    #[case::profile(
+        None,
+        indoc! {"
+            Resolved agent launch settings:
+              profile: sample-profile
+              type: review-type
+              engine: claude
+                source: agent.profiles[\"sample-profile\"][\"review-type\"].engine
+              model: model-slate
+                source: agent.profiles[\"sample-profile\"][\"review-type\"].model
+              reasoning effort: low
+                source: agent.profiles[\"sample-profile\"][\"review-type\"].reasoning_effort
+        "}
+    )]
+    #[case::override_settings(
+        Some("2100-01-01T00:00:00Z"),
+        indoc! {"
+            Resolved agent launch settings:
+              profile: sample-profile
+              type: review-type
+              engine: claude
+                source: agent.profile_overrides[\"review-type\"].engine
+              model: model-slate
+                source: agent.profile_overrides[\"review-type\"].model
+              reasoning effort: low
+                source: agent.profile_overrides[\"review-type\"].reasoning_effort
+        "}
+    )]
+    fn dry_run_source_names_the_override_when_one_applies(
+        #[case] override_expires_at: Option<&str>,
+        #[case] expected: &str,
+    ) {
+        let common = TestCli::try_parse_from(["a"])
+            .expect("common args should parse")
+            .common;
+        let resolved = ResolvedAgentProfileType {
+            profile_name: "sample-profile".to_string(),
+            type_name: "review-type".to_string(),
+            settings: AgentProfileTypeConfig {
+                engine: AgentProfileTypeEngine::Claude,
+                model: Some("model-slate".to_string()),
+                reasoning_effort: Some(ReasoningEffort::Low),
+            },
+            override_expires_at: override_expires_at.map(|time| {
+                chrono::DateTime::parse_from_rfc3339(time)
+                    .expect("test time should be valid")
+                    .with_timezone(&chrono::Utc)
+            }),
+        };
+        let launch_options = ResolvedProfileTypeLaunchOptions {
+            engine: Engine::Claude,
+            model: "model-slate".to_string(),
+            reasoning_effort: ReasoningEffort::Low,
+        };
+
+        assert_eq!(
+            format_dry_run(&common, &resolved, &launch_options),
+            expected
+        );
+    }
 }

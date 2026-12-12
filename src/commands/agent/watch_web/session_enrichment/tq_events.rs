@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use crate::infra::tq::{TqChangeEvent, TqChangeResource, TqEvent};
 
 use super::task_metadata_fetch::{TqRefreshPlan, task_ids_from_tq_event};
+use super::task_pull_requests::task_pull_request_keys;
 use super::{SessionEnrichmentCache, SessionTaskMetadata};
 
 impl SessionEnrichmentCache {
@@ -53,10 +54,16 @@ impl SessionEnrichmentCache {
                     linked_session_ids,
                     requested_session_ids,
                     cached_session_task_ids,
+                    linked_pull_request_keys,
                 ) = {
                     let state = self.tq.state.lock().await;
                     let (linked_task_ids, linked_session_ids) =
                         cached_task_scope(&state.value, &event_task_ids);
+                    let linked_pull_request_keys = if event.resource == TqChangeResource::Task {
+                        task_pull_request_keys(&event_task_ids, &state.value)
+                    } else {
+                        HashSet::new()
+                    };
                     let requested_session_ids = state.last_requested.keys().cloned().collect();
                     let cached_session_task_ids = event_session_ids
                         .as_ref()
@@ -67,6 +74,7 @@ impl SessionEnrichmentCache {
                         linked_session_ids,
                         requested_session_ids,
                         cached_session_task_ids,
+                        linked_pull_request_keys,
                     )
                 };
                 let mut should_notify = false;
@@ -120,6 +128,11 @@ impl SessionEnrichmentCache {
                 }
                 if event.resource == TqChangeResource::Github {
                     self.pull_requests.invalidate(false).await;
+                    should_notify = true;
+                }
+                if !linked_pull_request_keys.is_empty() {
+                    self.invalidate_pull_request_keys(linked_pull_request_keys)
+                        .await;
                     should_notify = true;
                 }
                 if should_notify {
@@ -230,10 +243,11 @@ fn sessions_linked_to_project(
 #[cfg(test)]
 mod tests {
     use super::super::test_support::{
-        CacheFactory, EventRefreshHarness, blocker, cache_factory, event_refresh_harness,
-        event_refresh_harness_with_unlinked_task, linked_task, metadata,
-        prime_event_refresh_harness, prime_event_refresh_harness_sessions, session,
-        session_with_branch, wait_for_refresh,
+        CacheFactory, EventRefreshHarness, PullRequestFetcherHarness, blocker, cache_factory,
+        event_refresh_harness, event_refresh_harness_with_unlinked_task, linked_task, metadata,
+        prime_event_refresh_harness, prime_event_refresh_harness_sessions,
+        pull_request_fetcher_harness, session, session_pull_request_info, session_with_branch,
+        wait_for_refresh,
     };
     use super::super::{
         BlockerFetcher, CACHE_TTL, CacheRefresh, EnrichmentUpdates, FETCH_TIMEOUT,
@@ -242,8 +256,10 @@ mod tests {
     };
     use crate::commands::agent::types::Session;
     use crate::commands::agent::watch_web::blockers::{SessionBlockerState, blocker_from_target};
+    use crate::infra::github::PrState;
     use crate::infra::tq::{
-        TqChangeEvent, TqChangeResource, TqEvent, TqProviderSessionId, TqSessionProvider,
+        TqChangeEvent, TqChangeResource, TqEvent, TqGithubLink, TqProviderSessionId,
+        TqSessionProvider,
     };
     use rstest::{fixture, rstest};
     use std::collections::{HashMap, HashSet};
@@ -2315,6 +2331,145 @@ mod tests {
             ),
             (empty.clone(), empty.clone(), empty.clone(), empty, 2),
         );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn task_event_refreshes_only_linked_pull_requests(
+        cache_factory: CacheFactory,
+        pull_request_fetcher_harness: PullRequestFetcherHarness,
+    ) {
+        let PullRequestFetcherHarness {
+            fetcher: pull_request_fetcher,
+            calls,
+            fetched_scopes: fetched_queries,
+        } = pull_request_fetcher_harness;
+        let metadata = SessionTaskMetadata {
+            links: HashMap::from([(
+                "session-a".to_string(),
+                vec![linked_task("task-a"), linked_task("task-b")],
+            )]),
+            github_links: HashMap::from([
+                ("task-a".to_string(), vec![github_pull_request_link(11)]),
+                ("task-b".to_string(), vec![github_pull_request_link(12)]),
+            ]),
+            ..SessionTaskMetadata::default()
+        };
+        let initial_metadata = metadata.clone();
+        let task_fetcher: TaskMetadataFetcher = Arc::new(move |_, _, _| {
+            let metadata = initial_metadata.clone();
+            Box::pin(async move { Ok(metadata) })
+        });
+        let super::super::test_support::CacheHarness {
+            cache,
+            mut receiver,
+        } = cache_factory(task_fetcher, Some(pull_request_fetcher));
+        let session = session_with_branch("session-a");
+
+        let _ = cache.task_metadata(std::slice::from_ref(&session)).await;
+        wait_for_refresh(&mut receiver).await;
+        let cached_metadata = cache.task_metadata(std::slice::from_ref(&session)).await;
+        let _ = cache
+            .pull_requests(std::slice::from_ref(&session), &cached_metadata)
+            .await;
+        wait_for_refresh(&mut receiver).await;
+        let initially_open = cache
+            .pull_requests(std::slice::from_ref(&session), &cached_metadata)
+            .await;
+
+        cache
+            .apply_tq_event(&TqEvent::Change(TqChangeEvent {
+                resource: TqChangeResource::Task,
+                id: Some("task-a".to_string()),
+                origin: None,
+                task_ids: Some(vec!["task-a".to_string()]),
+                provider_session_ids: None,
+            }))
+            .await;
+        let _ = receiver.changed().await;
+        let _ = cache
+            .pull_requests(std::slice::from_ref(&session), &cached_metadata)
+            .await;
+        wait_for_refresh(&mut receiver).await;
+        let refreshed = cache
+            .pull_requests(std::slice::from_ref(&session), &cached_metadata)
+            .await;
+
+        let expected = HashMap::from([(
+            "session-a".to_string(),
+            vec![
+                session_pull_request_info(11, PrState::Merged, true),
+                session_pull_request_info(12, PrState::Open, false),
+            ],
+        )]);
+        assert_eq!(
+            (
+                initially_open,
+                refreshed,
+                fetched_queries
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+                calls.load(Ordering::SeqCst),
+            ),
+            (
+                HashMap::from([(
+                    "session-a".to_string(),
+                    vec![
+                        session_pull_request_info(11, PrState::Open, true),
+                        session_pull_request_info(12, PrState::Open, false),
+                    ],
+                )]),
+                expected,
+                vec![
+                    (
+                        HashSet::from([(
+                            "example-owner".to_string(),
+                            "example-repository".to_string(),
+                            "feature/example".to_string(),
+                        )]),
+                        HashSet::from([
+                            (
+                                "example-owner".to_string(),
+                                "example-repository".to_string(),
+                                11,
+                            ),
+                            (
+                                "example-owner".to_string(),
+                                "example-repository".to_string(),
+                                12,
+                            ),
+                        ]),
+                    ),
+                    (
+                        HashSet::from([(
+                            "example-owner".to_string(),
+                            "example-repository".to_string(),
+                            "feature/example".to_string(),
+                        )]),
+                        HashSet::from([(
+                            "example-owner".to_string(),
+                            "example-repository".to_string(),
+                            11,
+                        )]),
+                    ),
+                ],
+                2,
+            ),
+        );
+    }
+
+    fn github_pull_request_link(number: u64) -> TqGithubLink {
+        TqGithubLink {
+            id: format!("link-{number}"),
+            kind: Some("pull_request".to_string()),
+            owner: Some("example-owner".to_string()),
+            repo: Some("example-repository".to_string()),
+            number: Some(number),
+            title: None,
+            url: None,
+            state: Some("open".to_string()),
+        }
     }
 
     #[rstest]

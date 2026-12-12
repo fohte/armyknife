@@ -1,9 +1,8 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::shared::run_journal::{JournalEvent, JournalResult, RunJournalEntry};
 
 pub const FAILURE_LIMIT: u32 = 3;
-pub type PreviousVersionErrors = BTreeSet<(String, String)>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ObservedFailureKind {
@@ -23,7 +22,6 @@ pub struct ObservedFailure {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FailureReason {
     Panic,
-    NewError,
     AbnormalExit,
     Hung,
 }
@@ -67,7 +65,6 @@ struct ActiveRun {
 /// Evaluates release journal records without reading process, clock, or filesystem state.
 pub fn judge_rollback(
     new_version: &str,
-    previous_errors: &PreviousVersionErrors,
     entries: &[RunJournalEntry],
     observed_failures: &[ObservedFailure],
 ) -> RollbackJudgment {
@@ -119,22 +116,7 @@ pub fn judge_rollback(
                             FailureReason::Panic,
                             entry.error_fingerprint.clone(),
                         ),
-                        JournalResult::Error
-                            if entry.is_network_error.unwrap_or(false)
-                                || entry.error_fingerprint.as_ref().is_some_and(
-                                    |fingerprint| {
-                                        previous_errors
-                                            .contains(&(entry.command.clone(), fingerprint.clone()))
-                                    },
-                                ) => {}
-                        JournalResult::Error => record_failure(
-                            &mut judgment,
-                            &mut triggers,
-                            order,
-                            &entry.command,
-                            FailureReason::NewError,
-                            entry.error_fingerprint.clone(),
-                        ),
+                        JournalResult::Error => {}
                         JournalResult::Usage | JournalResult::Exit | JournalResult::Signal => {}
                     }
                 }
@@ -219,8 +201,8 @@ mod tests {
     use rstest::{fixture, rstest};
 
     use super::{
-        FailureReason, ObservedFailure, ObservedFailureKind, PreviousVersionErrors,
-        RollbackJudgment, RollbackTrigger, judge_rollback,
+        FailureReason, ObservedFailure, ObservedFailureKind, RollbackJudgment, RollbackTrigger,
+        judge_rollback,
     };
     use crate::shared::run_journal::{JournalEvent, JournalResult, RunJournalEntry};
 
@@ -233,12 +215,7 @@ mod tests {
         entries: &[RunJournalEntry],
         observed_failures: &[ObservedFailure],
     ) -> RollbackJudgment {
-        judge_rollback(
-            "9.8.7",
-            &PreviousVersionErrors::new(),
-            entries,
-            observed_failures,
-        )
+        judge_rollback("9.8.7", entries, observed_failures)
     }
 
     #[expect(
@@ -280,7 +257,7 @@ mod tests {
                 "9.8.7",
                 "fixture inspect",
                 1,
-                Some(JournalResult::Error),
+                Some(JournalResult::Panic),
                 Some("synthetic failure"),
                 Some(false),
                 1,
@@ -300,7 +277,7 @@ mod tests {
                 "9.8.7",
                 "fixture inspect",
                 3,
-                Some(JournalResult::Error),
+                Some(JournalResult::Panic),
                 Some("synthetic failure"),
                 Some(false),
                 3,
@@ -320,7 +297,7 @@ mod tests {
                 "9.8.7",
                 "fixture inspect",
                 5,
-                Some(JournalResult::Error),
+                Some(JournalResult::Panic),
                 Some("synthetic failure"),
                 Some(false),
                 5,
@@ -330,7 +307,7 @@ mod tests {
                 "9.8.7",
                 "fixture inspect",
                 6,
-                Some(JournalResult::Error),
+                Some(JournalResult::Panic),
                 Some("synthetic failure"),
                 Some(false),
                 6,
@@ -347,14 +324,7 @@ mod tests {
     }
 
     #[rstest]
-    #[case::new_errors(JournalResult::Error, FailureReason::NewError, "synthetic failure")]
-    #[case::panics(JournalResult::Panic, FailureReason::Panic, "panic fingerprint")]
-    fn triggers_after_three_failures_for_one_command(
-        journal: Vec<RunJournalEntry>,
-        #[case] result: JournalResult,
-        #[case] reason: FailureReason,
-        #[case] fingerprint: &str,
-    ) {
+    fn triggers_after_three_panics_for_one_command(journal: Vec<RunJournalEntry>) {
         let mut entries = journal;
         entries.extend((1..=3).map(|timestamp| {
             entry(
@@ -362,8 +332,8 @@ mod tests {
                 "9.8.7",
                 "fixture inspect",
                 timestamp,
-                Some(result),
-                Some(fingerprint),
+                Some(JournalResult::Panic),
+                Some("panic fingerprint"),
                 Some(false),
                 1,
             )
@@ -376,8 +346,8 @@ mod tests {
                 trigger: Some(RollbackTrigger {
                     command: "fixture inspect".to_owned(),
                     consecutive_failures: 3,
-                    reason,
-                    error_fingerprint: Some(fingerprint.to_owned()),
+                    reason: FailureReason::Panic,
+                    error_fingerprint: Some("panic fingerprint".to_owned()),
                 }),
             },
         );
@@ -392,7 +362,7 @@ mod tests {
                 "9.8.7",
                 "fixture inspect",
                 timestamp,
-                Some(JournalResult::Error),
+                Some(JournalResult::Panic),
                 Some("synthetic failure"),
                 Some(false),
                 1,
@@ -421,7 +391,7 @@ mod tests {
                 "9.8.7",
                 "fixture inspect",
                 4,
-                Some(JournalResult::Error),
+                Some(JournalResult::Panic),
                 Some("synthetic failure"),
                 Some(false),
                 4,
@@ -441,7 +411,7 @@ mod tests {
                 "9.8.7",
                 "fixture inspect",
                 2,
-                Some(JournalResult::Error),
+                Some(JournalResult::Panic),
                 Some("synthetic failure"),
                 Some(false),
                 2,
@@ -451,7 +421,7 @@ mod tests {
                 "9.8.7",
                 "fixture inspect",
                 1,
-                Some(JournalResult::Error),
+                Some(JournalResult::Panic),
                 Some("synthetic failure"),
                 Some(false),
                 1,
@@ -476,7 +446,7 @@ mod tests {
                 "9.8.7",
                 "fixture inspect",
                 1,
-                Some(JournalResult::Error),
+                Some(JournalResult::Panic),
                 Some("synthetic failure"),
                 Some(false),
                 40,
@@ -486,7 +456,7 @@ mod tests {
                 "9.8.7",
                 "fixture inspect",
                 2,
-                Some(JournalResult::Error),
+                Some(JournalResult::Panic),
                 Some("synthetic failure"),
                 Some(false),
                 40,
@@ -562,7 +532,7 @@ mod tests {
                     "9.8.7",
                     command,
                     timestamp,
-                    Some(JournalResult::Error),
+                    Some(JournalResult::Panic),
                     Some("synthetic failure"),
                     Some(false),
                     40,
@@ -580,7 +550,7 @@ mod tests {
                 trigger: Some(RollbackTrigger {
                     command: "zeta".to_owned(),
                     consecutive_failures: 3,
-                    reason: FailureReason::NewError,
+                    reason: FailureReason::Panic,
                     error_fingerprint: Some("synthetic failure".to_owned()),
                 }),
             },
@@ -588,9 +558,19 @@ mod tests {
     }
 
     #[rstest]
-    fn baseline_and_network_errors_do_not_count_or_reset(journal: Vec<RunJournalEntry>) {
+    fn repeated_errors_do_not_count_or_reset(journal: Vec<RunJournalEntry>) {
         let mut entries = journal;
         entries.extend([
+            entry(
+                JournalEvent::Finish,
+                "9.8.7",
+                "fixture inspect",
+                1,
+                Some(JournalResult::Panic),
+                Some("panic fingerprint"),
+                Some(false),
+                1,
+            ),
             entry(
                 JournalEvent::Finish,
                 "9.8.7",
@@ -641,19 +621,21 @@ mod tests {
                 Some(false),
                 6,
             ),
+            entry(
+                JournalEvent::Finish,
+                "9.8.7",
+                "fixture inspect",
+                7,
+                Some(JournalResult::Panic),
+                Some("panic fingerprint"),
+                Some(false),
+                7,
+            ),
         ]);
-        let previous_errors = PreviousVersionErrors::from([(
-            "fixture inspect".to_owned(),
-            "baseline failure".to_owned(),
-        )]);
-
         assert_eq!(
-            judge_rollback("9.8.7", &previous_errors, &entries, &[]),
+            judge(&entries, &[]),
             RollbackJudgment {
-                consecutive_failures: BTreeMap::from([
-                    ("fixture inspect".to_owned(), 2),
-                    ("fixture other".to_owned(), 1),
-                ]),
+                consecutive_failures: BTreeMap::from([("fixture inspect".to_owned(), 2)]),
                 trigger: None,
             },
         );
@@ -814,13 +796,7 @@ mod tests {
             ),
         ]);
 
-        assert_eq!(
-            judge(&entries, &[]),
-            RollbackJudgment {
-                consecutive_failures: BTreeMap::from([("fixture inspect".to_owned(), 1)]),
-                trigger: None,
-            },
-        );
+        assert_eq!(judge(&entries, &[]), RollbackJudgment::default(),);
     }
 
     #[rstest]
@@ -832,7 +808,7 @@ mod tests {
                 "9.8.7",
                 "fixture inspect",
                 1,
-                Some(JournalResult::Error),
+                Some(JournalResult::Panic),
                 Some("synthetic failure"),
                 Some(false),
                 1,
@@ -872,7 +848,7 @@ mod tests {
                 "9.8.7",
                 "fixture inspect",
                 5,
-                Some(JournalResult::Error),
+                Some(JournalResult::Panic),
                 Some("synthetic failure"),
                 Some(false),
                 5,

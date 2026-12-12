@@ -460,7 +460,7 @@ it('shows an em dash when a task has no priority', () => {
   ).toBe('P— · 1 session')
 })
 
-it('shows the three designed commands without subtitles or trailing details', () => {
+it('shows the six designed commands without subtitles or trailing details', () => {
   renderPalette()
 
   const getActual = () => ({
@@ -495,6 +495,24 @@ it('shows the three designed commands without subtitles or trailing details', ()
       {
         icon: '›',
         title: 'Close all done',
+        subtitle: undefined,
+        detail: undefined,
+      },
+      {
+        icon: '›',
+        title: 'Restart all sessions now',
+        subtitle: undefined,
+        detail: undefined,
+      },
+      {
+        icon: '›',
+        title: 'Restart all sessions when idle',
+        subtitle: undefined,
+        detail: undefined,
+      },
+      {
+        icon: '›',
+        title: 'Cancel all scheduled restarts',
         subtitle: undefined,
         detail: undefined,
       },

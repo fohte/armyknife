@@ -32,6 +32,7 @@ export type PullRequest = {
   title?: string
   url?: string
   headSha?: string | null
+  mergeable?: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN'
   ciState?: 'Waiting' | 'InProgress' | 'Successful' | 'Failed' | 'Unknown'
   isCurrentBranch?: boolean
 }
@@ -69,6 +70,7 @@ export type Session = {
   launchId?: string | null
   engine?: 'claude' | 'codex'
   workType?: string | null
+  workTypeNavLabel?: string | null
   category: SessionCategory
   isEnded?: boolean
   isArchived?: boolean
@@ -408,6 +410,5 @@ export type OpenInTerminalStatus =
 
 export type SessionsResponse = {
   revision: number
-  workTypeNavLabels?: Record<string, string>
   sessions: Session[]
 }

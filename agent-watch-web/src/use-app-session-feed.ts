@@ -18,7 +18,6 @@ type UseAppSessionFeedOptions = {
     sessionIds: readonly string[],
     sessions: readonly Session[],
   ) => void
-  setWorkTypeNavLabels: Dispatch<SetStateAction<Record<string, string>>>
   setSessions: Dispatch<SetStateAction<Session[]>>
   setSessionsReceivedAt: Dispatch<SetStateAction<number>>
   setLoaded: Dispatch<SetStateAction<boolean>>
@@ -34,7 +33,6 @@ export function useAppSessionFeed({
   sessionElapsedStore,
   recordSessionSnapshot,
   recordSessionChanges,
-  setWorkTypeNavLabels,
   setSessions,
   setSessionsReceivedAt,
   setLoaded,
@@ -68,7 +66,6 @@ export function useAppSessionFeed({
             sessionElapsedStore.remove(sessionId)
           }
           recordSessionSnapshot(response.sessions)
-          setWorkTypeNavLabels(response.workTypeNavLabels ?? {})
           setSessions(
             response.sessions.filter(
               (session) =>
@@ -104,7 +101,6 @@ export function useAppSessionFeed({
       setLoaded,
       setSessions,
       setSessionsReceivedAt,
-      setWorkTypeNavLabels,
     ],
   )
 }

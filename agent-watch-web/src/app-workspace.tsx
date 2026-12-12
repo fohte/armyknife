@@ -11,6 +11,7 @@ import { MobileNavDrawer } from '#components/mobile-nav-drawer'
 import { NewSessionForm } from '#components/new-session-form'
 import { NewSessionPicker } from '#components/new-session-picker'
 import { ResizableColumns } from '#components/resizable-columns'
+import { RestartAllDialog } from '#components/restart-all-dialog'
 import { UpdateNotice } from '#components/update-notice'
 import { useAppWorkspaceSessionCallbacks } from '#use-app-workspace-session-callbacks'
 
@@ -336,7 +337,6 @@ export function AppWorkspace({
             }}
             recentSessionIds={state.recentSessionIds}
             sessions={state.sessions}
-            workTypeNavLabels={state.workTypeNavLabels}
             pendingFocusSessionId={state.pendingFocusSessionId}
             mobile={state.isMobile}
           />
@@ -353,6 +353,19 @@ export function AppWorkspace({
             state={newSession}
           />
         ) : null}
+        {state.restartAllDialogState === null ? null : (
+          <RestartAllDialog
+            mobile={state.isMobile}
+            state={state.restartAllDialogState}
+            onCancel={actions.cancelRestartAllDialog}
+            onEngineChange={(engine) => {
+              void actions.changeRestartAllEngine(engine)
+            }}
+            onConfirm={() => {
+              actions.confirmRestartAll()
+            }}
+          />
+        )}
         <AppWorkspaceSessionConfirmations
           isMobile={state.isMobile}
           closeConfirmationSession={closeConfirmationSession}

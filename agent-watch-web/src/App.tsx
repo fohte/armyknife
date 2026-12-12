@@ -76,9 +76,6 @@ function AppContent() {
     recordSessionSnapshot,
   } = useAppSessionOperations(sessions)
   const { nowMs } = useLaterDeadlineClock(optimisticSessions)
-  const [workTypeNavLabels, setWorkTypeNavLabels] = useState<
-    Record<string, string>
-  >({})
   const { sessionRevisions, recordSessionChanges } =
     useSessionRefreshRevisions()
   const notifyReviewDocumentsChanged = useCallback(() => {
@@ -154,7 +151,6 @@ function AppContent() {
     selectedId,
     setShowAllInProgress,
     setShowAllWaiting,
-    workTypeNavLabels,
     view,
     setError,
   })
@@ -197,6 +193,10 @@ function AppContent() {
     restartSession,
     pendingFocusSessionId,
     closeDoneSessions,
+    restartAllDialogState,
+    cancelRestartAllDialog,
+    changeRestartAllEngine,
+    confirmRestartAll,
     toggleToday,
   } = useCommandPaletteController({
     sessions: sessionsWithElapsedTime,
@@ -287,7 +287,6 @@ function AppContent() {
     sessionElapsedStore,
     recordSessionSnapshot,
     recordSessionChanges,
-    setWorkTypeNavLabels,
     setSessions,
     setSessionsReceivedAt,
     setLoaded,
@@ -414,11 +413,11 @@ function AppContent() {
           laterMutationPending,
           commandPaletteOpen,
           recentSessionIds,
-          workTypeNavLabels,
           pendingFocusSessionId,
           closeConfirmationSession,
           closeConfirmationChildren,
           discardConfirmation,
+          restartAllDialogState,
         }}
         updateNoticeVersion={
           availableVersion === dismissedVersion ? null : availableVersion
@@ -479,6 +478,9 @@ function AppContent() {
           onComposerFocusRequestHandled: handleComposerFocusRequest,
           focusSession,
           runPaletteCommand,
+          cancelRestartAllDialog,
+          changeRestartAllEngine,
+          confirmRestartAll,
           navigate,
           clearLinkedMessage,
           closeMobileNav,

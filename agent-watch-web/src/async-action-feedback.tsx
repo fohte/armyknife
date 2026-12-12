@@ -170,7 +170,9 @@ export function AsyncActionFeedbackProvider({
           outcome.status === 'ranCommand' ||
           outcome.status === 'reviewDocumentActionSucceeded' ||
           outcome.status === 'untilDoneResumed' ||
-          outcome.status === 'launched')
+          outcome.status === 'launched' ||
+          outcome.status === 'restartedAll' ||
+          outcome.status === 'canceledAllRestarts')
       ) {
         const timer = setTimeout(() => {
           dismissToast(id)

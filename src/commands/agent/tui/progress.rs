@@ -557,6 +557,7 @@ mod tests {
             engine: Engine::Claude,
             model: None,
             effort: None,
+            persistent_skill: None,
         }
     }
 
@@ -571,6 +572,7 @@ mod tests {
             },
             ci_state,
             head_sha: None,
+            mergeable: None,
         }
     }
 

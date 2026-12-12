@@ -1,14 +1,8 @@
 import '#components/quota-panel.css'
 
-import {
-  type EngineQuota,
-  formatResetTime,
-  getExpectedUsagePercentage,
-  getUsageLandingDescription,
-  getUsageSeverity,
-  type RateLimitWindow,
-} from '#agent-usage'
-import { UsagePaceIndicator } from '#components/usage-pace-indicator'
+import type { CliproxyApiUsage, EngineQuota } from '#agent-usage'
+import { QuotaProxyClaude } from '#components/quota-proxy-claude'
+import { QuotaWindow } from '#components/quota-window'
 
 type Quotas = {
   claude: EngineQuota | null
@@ -17,110 +11,26 @@ type Quotas = {
 
 type QuotaPanelProps = {
   quotas: Quotas | null
+  cliProxyApi?: CliproxyApiUsage | null
+  proxyDefaultOpen?: boolean
   error?: boolean
   isMobile?: boolean
   nowSeconds?: number
 }
 
-function QuotaWindow({
-  engine,
-  label,
-  window,
-  nowSeconds,
-}: {
-  engine: string
-  label: string
-  window: RateLimitWindow | null
-  nowSeconds: number
-}) {
-  // A stored snapshot cannot tell us how much quota was used after its reset.
-  const currentWindow =
-    window !== null && window.resetsAt !== null && window.resetsAt <= nowSeconds
-      ? null
-      : window
-  const usedPercentage =
-    currentWindow === null ? null : Math.round(currentWindow.usedPercentage)
-  const expectedPercentage =
-    currentWindow === null
-      ? null
-      : getExpectedUsagePercentage(currentWindow, nowSeconds)
-  const severity = getUsageSeverity(usedPercentage)
-  const color =
-    severity === 'danger'
-      ? '#f87171'
-      : severity === 'warning'
-        ? '#fbbf24'
-        : '#d4d4d8'
-  const reset =
-    currentWindow === null
-      ? '--'
-      : formatResetTime(currentWindow.resetsAt, nowSeconds)
-  const landingDescription =
-    currentWindow === null || usedPercentage === null
-      ? null
-      : getUsageLandingDescription(
-          label,
-          usedPercentage,
-          currentWindow,
-          nowSeconds,
-        )
-  return (
-    <div className="quota-window" title={landingDescription ?? undefined}>
-      <span>{label}</span>
-      <span
-        aria-label={`${engine} ${label} quota used`}
-        aria-valuemax={100}
-        aria-valuemin={0}
-        aria-valuenow={usedPercentage ?? 0}
-        aria-valuetext={
-          landingDescription ??
-          (usedPercentage === null
-            ? 'Unavailable'
-            : `${String(usedPercentage)}% used`)
-        }
-        className="quota-meter"
-        role="meter"
-      >
-        {usedPercentage !== null ? (
-          <span
-            className="quota-meter-fill"
-            style={{
-              width: `${String(Math.max(0, Math.min(100, usedPercentage)))}%`,
-              backgroundColor: color,
-            }}
-          />
-        ) : null}
-        {expectedPercentage !== null ? (
-          <span
-            aria-hidden="true"
-            className="quota-meter-pace"
-            style={{ left: `${String(expectedPercentage)}%` }}
-          />
-        ) : null}
-      </span>
-      <span className="quota-window-percentage" style={{ color }}>
-        {usedPercentage === null ? '--' : `${String(usedPercentage)}%`}
-      </span>
-      <span className="quota-window-forecast">
-        <UsagePaceIndicator
-          decorative
-          label={label}
-          nowSeconds={nowSeconds}
-          usedPercentage={usedPercentage ?? 0}
-          window={currentWindow}
-        />
-      </span>
-      <span className="quota-window-reset">{reset}</span>
-    </div>
-  )
-}
-
 export function QuotaPanel({
   quotas,
+  cliProxyApi = null,
+  proxyDefaultOpen = false,
   error = false,
   isMobile = false,
   nowSeconds = Math.floor(Date.now() / 1_000),
 }: QuotaPanelProps) {
+  // With proxy accounts, the claude row is their pool instead of the direct connection.
+  const proxyAccounts =
+    cliProxyApi !== null && cliProxyApi.accounts.length > 0
+      ? cliProxyApi.accounts
+      : null
   const engines = [
     { id: 'claude', title: 'Claude Code', quota: quotas?.claude ?? null },
     { id: 'codex', title: 'Codex', quota: quotas?.codex ?? null },
@@ -131,25 +41,39 @@ export function QuotaPanel({
       className="quota-panel"
       data-mobile={isMobile ? 'true' : 'false'}
     >
-      {engines.map(({ id, title, quota }) => (
-        <div className="quota-engine" key={id}>
-          <span className="quota-engine-name" title={title}>
-            {id}
-          </span>
-          <QuotaWindow
-            engine={id}
-            label="5h"
+      {engines.map(({ id, title, quota }) =>
+        id === 'claude' && proxyAccounts !== null ? (
+          <QuotaProxyClaude
+            accounts={proxyAccounts}
+            defaultOpen={proxyDefaultOpen}
+            key={id}
             nowSeconds={nowSeconds}
-            window={quota?.rateLimits.fiveHour ?? null}
           />
-          <QuotaWindow
-            engine={id}
-            label="7d"
-            nowSeconds={nowSeconds}
-            window={quota?.rateLimits.sevenDay ?? null}
-          />
-        </div>
-      ))}
+        ) : (
+          <div className="quota-engine" key={id}>
+            <span className="quota-engine-name" title={title}>
+              {id}
+            </span>
+            <QuotaWindow
+              engine={id}
+              label="5h"
+              nowSeconds={nowSeconds}
+              window={quota?.rateLimits.fiveHour ?? null}
+            />
+            <QuotaWindow
+              engine={id}
+              label="7d"
+              nowSeconds={nowSeconds}
+              window={quota?.rateLimits.sevenDay ?? null}
+            />
+          </div>
+        ),
+      )}
+      {cliProxyApi !== null && cliProxyApi.error !== null ? (
+        <span className="quota-panel-error" role="status">
+          CLIProxyAPI refresh failed: {cliProxyApi.error}
+        </span>
+      ) : null}
       {error ? (
         <span className="quota-panel-error" role="status">
           {quotas === null

@@ -4,52 +4,52 @@ import type { SessionUsage } from '#agent-usage'
 import { SessionUsageRow } from '#components/session-usage-row'
 
 const claudeUsage: SessionUsage = {
-  sessionId: 'sample-claude-session',
+  sessionId: 'example-claude-session',
   engine: 'claude',
-  model: 'Sonnet 5.5',
+  model: 'Example Model A',
   effort: 'medium',
   context: {
-    usedTokens: 84_300,
+    usedTokens: 12_345,
     windowTokens: 200_000,
-    usedPercentage: 42,
+    usedPercentage: 7,
   },
   rateLimits: {
     fiveHour: {
-      usedPercentage: 41,
-      resetsAt: 1_794_841_200,
+      usedPercentage: 23,
+      resetsAt: 1_900_000_000,
       windowSeconds: 18_000,
     },
     sevenDay: {
-      usedPercentage: 76,
-      resetsAt: 1_795_435_200,
+      usedPercentage: 58,
+      resetsAt: 1_900_500_000,
       windowSeconds: 604_800,
     },
   },
-  version: '2.4.0',
-  observedAt: '2026-11-16T12:00:00Z',
+  version: '0.1.0',
+  observedAt: '2030-01-01T00:00:00Z',
 }
 
 const codexUsage: SessionUsage = {
   ...claudeUsage,
-  sessionId: 'sample-codex-session',
+  sessionId: 'example-codex-session',
   engine: 'codex',
-  model: 'gpt-5-codex',
+  model: 'Example Model B',
   effort: 'high',
   context: {
-    usedTokens: 51_200,
+    usedTokens: 15_200,
     windowTokens: 272_000,
-    usedPercentage: 19,
+    usedPercentage: 8,
   },
   rateLimits: {
     fiveHour: null,
     sevenDay: null,
   },
-  version: '0.60.0',
+  version: '0.2.0',
 }
 
 const meta = {
   component: SessionUsageRow,
-  args: { usage: claudeUsage, nowSeconds: 1_794_832_000 },
+  args: { usage: claudeUsage },
   decorators: [
     (Story) => (
       <div style={{ width: '880px', background: '#0a0a0a' }}>
@@ -62,35 +62,13 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-export const ClaudeShowsAllUsage: Story = {
-  name: 'Claude Code shows model, context, quota, and version',
+export const ClaudeShowsModelContextAndVersion: Story = {
+  name: 'Claude Code shows model, context, and version',
 }
 
-export const CodexShowsContextWithoutSessionQuota: Story = {
-  name: 'Codex shows context and version when session quota is absent',
-  args: { usage: codexUsage, nowSeconds: 1_794_832_000 },
-}
-
-export const QuotaPercentagesShowWarningAndDanger: Story = {
-  name: 'Quota percentages show status while window labels stay muted',
-  args: {
-    usage: {
-      ...claudeUsage,
-      rateLimits: {
-        fiveHour: {
-          usedPercentage: 82,
-          resetsAt: 1_794_841_200,
-          windowSeconds: 18_000,
-        },
-        sevenDay: {
-          usedPercentage: 97,
-          resetsAt: 1_795_435_200,
-          windowSeconds: 604_800,
-        },
-      },
-    },
-    nowSeconds: 1_794_832_000,
-  },
+export const CodexShowsContextAndVersion: Story = {
+  name: 'Codex shows context and version',
+  args: { usage: codexUsage },
 }
 
 export const MissingUsageIsHidden: Story = {
@@ -100,7 +78,7 @@ export const MissingUsageIsHidden: Story = {
 
 export const MobileWrapsTheUsageRow: Story = {
   name: 'The row wraps its values on a narrow screen',
-  args: { usage: claudeUsage, isMobile: true, nowSeconds: 1_794_832_000 },
+  args: { usage: claudeUsage, isMobile: true },
   decorators: [
     (Story) => (
       <div style={{ width: '360px', background: '#0a0a0a' }}>

@@ -130,7 +130,9 @@ export function AsyncActionItem({
         )}
         {form !== 'line' &&
         action.kind !== 'command' &&
-        action.kind !== 'until_done' ? (
+        action.kind !== 'until_done' &&
+        action.kind !== 'restart_all' &&
+        action.kind !== 'cancel_all_restarts' ? (
           action.kind === 'launch' ? null : (
             <span className="async-action-session">{action.sessionTitle}</span>
           )

@@ -10,8 +10,8 @@ mod versions;
 
 pub use install::switch_to_kept;
 pub use judgment::{
-    FailureReason, ObservedFailure, ObservedFailureKind, PreviousVersionErrors, RollbackJudgment,
-    RollbackTrigger, judge_rollback,
+    FailureReason, ObservedFailure, ObservedFailureKind, RollbackJudgment, RollbackTrigger,
+    judge_rollback,
 };
 
 pub async fn auto_update() {

@@ -5,8 +5,9 @@ use serde::{Deserialize, Serialize};
 use crate::commands::agent::types::Engine;
 
 use super::{
-    AgentLaunchProfileConfig, AgentProfileTypeConfig, AgentStatusConfig, AgentWorkTypeConfig,
-    AgentWorkTypeMarkerConfig, AutoCompactConfig, AutoPauseConfig, CodexConfig, WorktreeConfig,
+    AgentLaunchProfileConfig, AgentProfileTypeConfig, AgentProfileTypeOverride, AgentStatusConfig,
+    AgentWorkTypeConfig, AgentWorkTypeMarkerConfig, AutoCompactConfig, AutoPauseConfig,
+    CodexConfig, WorktreeConfig,
 };
 
 /// Configuration for reminders sent when a background task exceeds its timeout.
@@ -72,6 +73,11 @@ pub struct AgentConfig {
     /// Named profiles containing execution settings for each arbitrary type.
     #[serde(default)]
     pub profiles: HashMap<String, HashMap<String, AgentProfileTypeConfig>>,
+
+    /// Temporary replacements for types of the selected profile, keyed by type name.
+    /// Written by `a agent profile override`; an entry past its `expires_at` is ignored.
+    #[serde(default)]
+    pub profile_overrides: HashMap<String, AgentProfileTypeOverride>,
 
     /// Message template sent to the delegator when a delegated branch's PR merges.
     /// Supports `{branch}` and `{pr_url}` placeholders. When unset, no notification is sent.

@@ -4,6 +4,7 @@ import {
   type ConversationMessageRowProps,
   renderConversationMessage,
 } from '#components/conversation-message'
+import { MarkdownCommandContextProvider } from '#components/markdown-command-context'
 
 function areConversationMessagePropsEqual(
   previous: ConversationMessageRowProps,
@@ -89,5 +90,19 @@ function areConversationMessagePropsEqual(
 export const ConversationMessageRow = memo(function ConversationMessageRow(
   props: ConversationMessageRowProps,
 ) {
-  return renderConversationMessage(props)
+  const content = renderConversationMessage(props)
+  const sourceSession =
+    props.message.type === 'proposal' || props.message.type === 'todo'
+      ? props.message.sourceSession
+      : undefined
+  if (sourceSession === undefined) return content
+
+  return (
+    <MarkdownCommandContextProvider
+      sessionId={sourceSession.id}
+      sessionTitle={sourceSession.title}
+    >
+      {content}
+    </MarkdownCommandContextProvider>
+  )
 }, areConversationMessagePropsEqual)

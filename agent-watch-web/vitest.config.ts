@@ -52,6 +52,7 @@ const appTestFiles = [
   'src/command-palette-controller.browser.test.tsx',
   'src/session-history.browser.test.tsx',
   'src/components/confirm-dialog.browser.test.tsx',
+  'src/components/restart-all-dialog.test.tsx',
   'src/components/session-discard-confirmation.browser.test.tsx',
   'src/components/conversation-message-row.browser.test.tsx',
   'src/components/message-actions.browser.test.tsx',
