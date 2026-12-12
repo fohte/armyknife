@@ -75,6 +75,7 @@ mod watch_web;
 mod watch_web_user_marker;
 mod web_ui;
 mod window_status;
+pub(crate) mod work_type_cmd;
 pub(crate) mod work_types;
 
 use clap::{Command as ClapCommand, CommandFactory, Subcommand};
@@ -127,6 +128,7 @@ pub use watch::WatchArgs;
 pub use watch_web::WatchWebArgs;
 pub use web_ui::WebUiCommands;
 pub use window_status::WindowStatusArgs;
+pub use work_type_cmd::WorkTypeCommands;
 
 #[derive(Subcommand, Clone, PartialEq, Eq)]
 pub enum AgentCommands {
@@ -239,6 +241,10 @@ pub enum MoreCommands {
     #[command(hide = true, subcommand)]
     Title(TitleCommands),
 
+    /// Set, clear, or inspect a session's work type
+    #[command(hide = true, name = "work-type", subcommand)]
+    WorkType(WorkTypeCommands),
+
     /// Enable, disable, or check vibe mode for the calling session tree
     #[command(hide = true, subcommand)]
     Vibe(VibeCommands),
@@ -301,6 +307,7 @@ impl MoreCommands {
             Self::Message(command) => message_link::run(command)?,
             Self::Transcript(command) => transcript::run(command)?,
             Self::Title(command) => title::run(command)?,
+            Self::WorkType(command) => work_type_cmd::run(command)?,
             Self::Vibe(command) => vibe::run(command)?,
             Self::Peer(command) => peer::run(command)?,
             Self::Sweep(args) => sweep::run(args).await?,
@@ -408,6 +415,7 @@ mod tests {
           message     Print a link to a message in the calling session
           transcript  Reduce the size of a Claude Code transcript
           title       Set the calling session's title
+          work-type   Set, clear, or inspect a session's work type
           vibe        Enable, disable, or check vibe mode for the calling session tree
           peer        Resolve SendMessage target names for related Claude Code sessions
           sweep       Pause idle sessions and close those with merged pull requests

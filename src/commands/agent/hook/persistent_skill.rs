@@ -1,7 +1,7 @@
 mod render;
 mod resolve;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use chrono::Utc;
@@ -17,6 +17,17 @@ use crate::shared::dirs;
 const ADDITIONAL_CONTEXT_LIMIT: usize = 10_000;
 const CONTEXT_SAFETY_MARGIN: usize = 500;
 const CONTEXT_SEPARATOR_UTF16_LEN: usize = 2;
+
+pub(crate) fn resolve_skill_for_status(
+    cwd: &Path,
+    skill_name: &str,
+    config_dir: Option<&Path>,
+    home_dir: Option<&Path>,
+) -> Result<(PathBuf, String)> {
+    let resolved = resolve::resolve_skill(cwd, skill_name, config_dir, home_dir)?;
+    let version = render::version(&resolved.contents, &resolved.path);
+    Ok((resolved.path, version))
+}
 
 pub(super) fn prepare_hook_context(
     event: HookEvent,
