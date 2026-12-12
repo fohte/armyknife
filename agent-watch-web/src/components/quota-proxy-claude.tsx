@@ -1,3 +1,5 @@
+import '#components/quota-panel.css'
+
 import { useId, useState } from 'react'
 
 import type { CliproxyApiAccount } from '#agent-usage'

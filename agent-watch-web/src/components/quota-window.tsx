@@ -1,3 +1,5 @@
+import '#components/quota-panel.css'
+
 import {
   formatResetTime,
   getExpectedUsagePercentage,
