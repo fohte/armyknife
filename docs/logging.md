@@ -156,7 +156,7 @@ Stop hook (parent process):
 | event                               | meaning                                                                                            |
 | ----------------------------------- | -------------------------------------------------------------------------------------------------- |
 | `agent.peer.notify.delivered`       | Message delivery succeeded; includes the recipient, optional sender, and delivery path             |
-| `agent.peer.notify.failed`          | Message delivery failed; includes the recipient and error                                          |
+| `agent.peer.notify.failed`          | Message delivery failed; includes the recipient, optional sender, and error                        |
 | `agent.peer.notify.record_failed`   | A Watch Web delivery record could not be saved or updated                                          |
 | `agent.peer.notify.saved_for_retry` | Delivery failed in a way a retry could fix; the message was saved for redelivery                   |
 | `agent.peer.notify.save_failed`     | Delivery failed and the message could not be saved; the command exits non-zero and alerts the user |
