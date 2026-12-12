@@ -23,15 +23,25 @@ function account(
 }
 
 const accounts = [
-  account('main@example.com', {
-    observedAt: new Date(nowSeconds * 1_000).toISOString(),
-    fiveHour: { status: null, usedPercentage: null, resetsAt: null },
-    sevenDay: {
-      status: 'allowed',
-      usedPercentage: 62,
-      resetsAt: nowSeconds + 262_800,
-    },
-  }),
+  {
+    ...account('weekly@example.com', {
+      observedAt: new Date(nowSeconds * 1_000).toISOString(),
+      fiveHour: { status: null, usedPercentage: null, resetsAt: null },
+      sevenDay: {
+        status: 'rejected',
+        usedPercentage: 100,
+        resetsAt: nowSeconds + 262_800,
+      },
+    }),
+    status: 'error',
+    unavailable: true,
+    cooldowns: [
+      {
+        reason: 'quota',
+        retry_at: new Date((nowSeconds + 262_800) * 1_000).toISOString(),
+      },
+    ],
+  },
   account('sub@example.com', {
     observedAt: new Date((nowSeconds - 9 * 3_600) * 1_000).toISOString(),
     fiveHour: {
@@ -67,7 +77,7 @@ export const AccountsAreCollapsedIntoOneRow: Story = {
 }
 
 export const AccountsAreListedWhenOpen: Story = {
-  name: 'The opened row lists each account, marking the one with an unknown 5h',
+  name: 'The opened row marks the weekly limit without counting an issue',
   args: { defaultOpen: true },
 }
 

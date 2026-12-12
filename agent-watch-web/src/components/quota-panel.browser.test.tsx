@@ -282,7 +282,7 @@ it('replaces the direct claude row with the pooled proxy accounts, collapsed by 
     toggle: 'claude2 accounts',
     expanded: 'false',
     pool: [
-      ['5h', '51%', '2h10m'],
+      ['5h', '40%', '2h10m'],
       ['7d', '46%', '3d1h'],
     ],
     accounts: [],
@@ -303,7 +303,7 @@ it('lists each account with its own windows when the claude heading is pressed',
     toggle: 'claude2 accounts',
     expanded: 'true',
     pool: [
-      ['5h', '51%', '2h10m'],
+      ['5h', '40%', '2h10m'],
       ['7d', '46%', '3d1h'],
     ],
     accounts: [
@@ -348,7 +348,7 @@ it('shows placeholders in the pooled rows when no account has a value', () => {
   })
 })
 
-it('flags accounts with issues, counts failing ones as used up and leaves out ones with no data', () => {
+it('flags issues, counts failing accounts as used up in 7d, and leaves no-data accounts out', () => {
   const problem = (
     id: string,
     overrides: Partial<CliproxyApiAccount>,
@@ -383,7 +383,7 @@ it('flags accounts with issues, counts failing ones as used up and leaves out on
     toggle: 'claude6 accounts· 4 issues',
     expanded: 'true',
     pool: [
-      ['5h', '80%', '2h10m'],
+      ['5h', '40%', '2h10m'],
       ['7d', '78%', '3d1h'],
     ],
     accounts: [

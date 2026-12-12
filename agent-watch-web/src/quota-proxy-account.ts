@@ -8,6 +8,7 @@ export type AccountIssue = {
 // CLIProxyAPI sets these cooldown reasons when the credential itself is
 // rejected, and it still schedules a retry for them.
 const AUTH_FAILURE_REASONS = ['unauthorized', 'invalid_grant']
+const QUOTA_COOLDOWN_REASONS = ['quota', 'credential_quota']
 
 function cooldownEntries(
   account: CliproxyApiAccount,
@@ -50,6 +51,17 @@ export function accountIssue(
   ) {
     return { kind: 'error', note: 'auth error' }
   }
+  const noData =
+    account.quota.fiveHour.usedPercentage === null &&
+    account.quota.sevenDay.usedPercentage === null
+  if (
+    failing &&
+    cooldownEntries(account).some((cooldown) =>
+      QUOTA_COOLDOWN_REASONS.includes(String(cooldown['reason'])),
+    )
+  ) {
+    return noData ? { kind: 'empty', note: 'no data yet' } : null
+  }
   const retrySeconds = failing ? nextRetrySeconds(account, nowSeconds) : null
   if (retrySeconds !== null) {
     return {
@@ -59,10 +71,7 @@ export function accountIssue(
   }
   if (account.status === 'error') return { kind: 'error', note: 'auth error' }
   if (account.unavailable) return { kind: 'unavailable', note: 'unavailable' }
-  if (
-    account.quota.fiveHour.usedPercentage === null &&
-    account.quota.sevenDay.usedPercentage === null
-  ) {
+  if (noData) {
     return { kind: 'empty', note: 'no data yet' }
   }
   return null
@@ -87,8 +96,14 @@ export function accountFlag(
   nowSeconds: number,
 ) {
   if (issue !== null) return issue.note
+  const fiveHourUnknown = account.quota.fiveHour.usedPercentage === null
+  const sevenDayUsedUp =
+    account.quota.sevenDay.usedPercentage !== null &&
+    account.quota.sevenDay.usedPercentage >= 100 &&
+    (account.quota.sevenDay.resetsAt === null ||
+      account.quota.sevenDay.resetsAt > nowSeconds)
   return [
-    account.quota.fiveHour.usedPercentage === null ? '5h unknown' : null,
+    fiveHourUnknown ? (sevenDayUsedUp ? '7d used up' : '5h unknown') : null,
     formatAge(account.quota.observedAt, nowSeconds),
   ]
     .filter((part) => part !== null)

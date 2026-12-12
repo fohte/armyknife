@@ -118,10 +118,9 @@ function poolRow(
 
 const severityOrder = ['error', 'unavailable', 'disabled', 'empty'] as const
 
-// The 5h row is "what this 5h window still allows": an account's 5h or 7d
-// usage, whichever leaves less. An account without a 5h value counts by 7d.
-// Accounts with an issue count as fully used, except those with no data yet,
-// which are left out instead of guessed.
+// The 5h row shows what the 5h window still allows, so only healthy accounts
+// with a 5h value count. The 7d row counts issue accounts as fully used, except
+// accounts with no data yet, which stay out.
 export function buildProxyPool(
   accounts: CliproxyApiAccount[],
   nowSeconds: number,
@@ -159,15 +158,8 @@ export function buildProxyPool(
     }
   })
   const usedUp: PoolEntry = { used: 100, paced: null }
-  const entryFor = (
-    account: PoolAccount,
-    healthyEntry: (windows: PoolAccount['windows']) => PoolEntry | null,
-  ) => {
-    if (account.issue === null) return healthyEntry(account.windows)
-    return account.issue.kind === 'empty' ? null : usedUp
-  }
-  const fiveHourResets = poolAccounts.flatMap(
-    ({ windows }) => windows.fiveHour?.resetsAt ?? [],
+  const fiveHourResets = poolAccounts.flatMap(({ issue, windows }) =>
+    issue === null ? (windows.fiveHour?.resetsAt ?? []) : [],
   )
   const sevenDayResets = poolAccounts.flatMap(
     ({ windows }) => windows.sevenDay?.resetsAt ?? [],
@@ -192,31 +184,28 @@ export function buildProxyPool(
     },
     fiveHour: poolRow(
       poolAccounts,
-      poolAccounts.map((account) =>
-        entryFor(account, ({ fiveHour, sevenDay }) =>
-          fiveHour === null && sevenDay === null
-            ? null
-            : {
-                used: Math.max(
-                  fiveHour?.usedPercentage ?? 0,
-                  sevenDay?.usedPercentage ?? 0,
-                ),
-                paced: fiveHour ?? sevenDay,
-              },
-        ),
-      ),
-      fiveHourResets.length > 0 ? fiveHourResets : sevenDayResets,
+      poolAccounts.map(({ issue, windows }) => {
+        if (issue !== null || windows.fiveHour === null) return null
+        return {
+          used: Math.max(
+            windows.fiveHour.usedPercentage,
+            windows.sevenDay?.usedPercentage ?? 0,
+          ),
+          paced: windows.fiveHour,
+        }
+      }),
+      fiveHourResets,
       nowSeconds,
     ),
     sevenDay: poolRow(
       poolAccounts,
-      poolAccounts.map((account) =>
-        entryFor(account, ({ sevenDay }) =>
-          sevenDay === null
-            ? null
-            : { used: sevenDay.usedPercentage, paced: sevenDay },
-        ),
-      ),
+      poolAccounts.map(({ issue, windows }) => {
+        if (issue !== null) return issue.kind === 'empty' ? null : usedUp
+        const { sevenDay } = windows
+        return sevenDay === null
+          ? null
+          : { used: sevenDay.usedPercentage, paced: sevenDay }
+      }),
       sevenDayResets,
       nowSeconds,
     ),
