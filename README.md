@@ -31,3 +31,7 @@ Run `a <command> --help` for the current command options. See [agent sessions](d
 - [Human-in-the-loop reviews](docs/human-in-the-loop.md)
 - [GitHub workflows](docs/github/pr-draft.md)
 - [Architecture](docs/architecture.md)
+
+## License
+
+[MIT](LICENSE)
