@@ -26,7 +26,7 @@ use crate::shared::run_journal;
 use crate::shared::update::judgment::judge_rollback;
 use crate::shared::update::versions::{install_location, versions_dir};
 use analysis::{
-    active_runs, failure_for_dead_run, failure_for_run, hung_runs_for_trigger,
+    active_runs, failure_for_alive_run, failure_for_dead_run, hung_runs_for_trigger,
     is_short_lived_command, observations, process_matches_run,
 };
 use rollback::{failure_reason_label, rollback};
@@ -154,11 +154,10 @@ fn run_guard_inner(state_dir: &Path, version_root: &Path) -> Result<()> {
                 && process_matches_run(run, process_start.as_deref())
                 && is_process_alive(run.pid);
             let failure = if is_alive {
-                failure_for_run(
+                failure_for_alive_run(
                     run,
-                    true,
                     current_time_millis(),
-                    Some(expected_process_start_time.to_owned()),
+                    expected_process_start_time.to_owned(),
                 )
             } else {
                 let latest_entries = run_journal::read_rollback_entries(
