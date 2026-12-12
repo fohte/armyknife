@@ -46,6 +46,7 @@ pub(super) mod permission_notification;
 mod permission_request;
 mod permission_retry;
 mod persistent_skill;
+mod process;
 mod prompt_skill;
 mod self_check;
 pub(crate) use self_check::process as process_self_check;
@@ -65,10 +66,12 @@ mod work_type;
 
 pub(super) use self::config_cache::{
     HookConfigCache, PersistentSkillSessionHint, cached_hook_config, new_hook_config_cache,
-    persistent_skill_session, process_hook_event_impl_with_config_cache,
-    process_hook_event_impl_with_env_and_config_cache,
+    persistent_skill_session, remember_persistent_skill_session,
+};
+pub(super) use self::process::{
+    process_hook_event_impl_with_config_cache, process_hook_event_impl_with_env_and_config_cache,
     process_hook_event_impl_with_instruction_and_config_cache,
-    process_hook_event_with_config_cache, remember_persistent_skill_session,
+    process_hook_event_with_config_cache,
 };
 
 /// Delay between retries when waiting for transcript to be updated.
@@ -631,7 +634,7 @@ fn process_hook_event_impl_with_env_and_parent_notification(
     env: EnvVars,
     notify_parent: impl FnMut(HookEvent, &Session, &HookInput, &Path) -> Result<()>,
 ) -> Result<ProcessResult> {
-    process_hook_event_impl_with_env_and_parent_notification_with_cached_config(
+    process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
         event,
         input,
         sessions_dir,
@@ -643,7 +646,7 @@ fn process_hook_event_impl_with_env_and_parent_notification(
     )
 }
 
-fn process_hook_event_impl_with_env_and_parent_notification_with_cached_config(
+fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
     event: HookEvent,
     input: HookInput,
     sessions_dir: &Path,
@@ -1993,7 +1996,9 @@ mod tests {
     use super::*;
     use crate::commands::agent::compact_transcript_slim::TRANSCRIPT_SLIM_MIN_BYTES;
     use crate::commands::agent::session_pr_context::fixed_context_capture;
-    use crate::commands::agent::types::{AgentStatus, TMUX_SESSION_OPTION, WebUiRegistration};
+    use crate::commands::agent::types::{
+        AgentStatus, PersistentSkillState, TMUX_SESSION_OPTION, WebUiRegistration,
+    };
     use chrono::TimeZone;
     use indoc::indoc;
     use rstest::{fixture, rstest};
@@ -2026,6 +2031,7 @@ mod tests {
         None,
         false,
         false,
+        false,
         0
     )]
     #[case::non_persistent_work_type(
@@ -2033,6 +2039,7 @@ mod tests {
         Engine::Claude,
         None,
         Some("fixture-skill"),
+        false,
         false,
         false,
         1
@@ -2044,6 +2051,7 @@ mod tests {
         Some("fixture-skill"),
         false,
         true,
+        true,
         1
     )]
     #[case::existing_state_needs_cleanup(
@@ -2052,6 +2060,7 @@ mod tests {
         None,
         None,
         true,
+        false,
         true,
         0
     )]
@@ -2060,6 +2069,7 @@ mod tests {
         Engine::Codex,
         None,
         Some("fixture-skill"),
+        false,
         false,
         false,
         0
@@ -2071,6 +2081,7 @@ mod tests {
         Some("fixture-skill"),
         false,
         false,
+        false,
         0
     )]
     fn persistent_skill_context_gate_avoids_unneeded_resolution(
@@ -2080,6 +2091,7 @@ mod tests {
         #[case] work_type: Option<&str>,
         #[case] has_persistent_skill_state: bool,
         #[case] resolver_result: bool,
+        #[case] expected_should_prepare: bool,
         #[case] expected_resolver_calls: usize,
     ) {
         use std::cell::Cell;
@@ -2101,9 +2113,81 @@ mod tests {
 
         assert_eq!(
             (should_prepare, resolver_calls.get()),
+            (expected_should_prepare, expected_resolver_calls),
+        );
+    }
+
+    #[rstest]
+    #[case::new_session_startup(ProcessResult::SessionSaved, false)]
+    #[case::existing_session_startup(ProcessResult::Skipped, true)]
+    fn processing_session_start_populates_persistent_skill_hint(
+        #[case] expected_result: ProcessResult,
+        #[case] existing_session: bool,
+    ) {
+        let temp_dir = tempfile::TempDir::new().expect("temporary directory should be created");
+        let sessions_dir = temp_dir.path();
+        let input = create_test_input_with_source(None, Some("startup"));
+        let mut env = EnvVars::default();
+        if existing_session {
+            let mut session = create_test_session(None);
+            session.work_type = Some("fixture-skill".to_owned());
+            session.persistent_skill = Some(PersistentSkillState {
+                skill_name: "fixture-skill".to_owned(),
+                skill_path: None,
+                version_in_context: None,
+                context_skill_name: None,
+                injected_at: None,
+                delivery: None,
+                last_error: None,
+            });
+            store::save_session_to(sessions_dir, &session).expect("session should save");
+        } else {
+            env.session_launch_id = Some("fixture-launch".to_owned());
+            env.session_work_type = Some("fixture-skill".to_owned());
+        }
+        let config_cache = new_hook_config_cache();
+        let claude_env_file = temp_dir.path().join("claude-env");
+        let claude_env_file = claude_env_file
+            .to_str()
+            .expect("temporary env file path should be UTF-8");
+        let claude_config_dir = temp_dir.path().join("claude-config");
+        let claude_config_dir = claude_config_dir
+            .to_str()
+            .expect("temporary Claude config path should be UTF-8");
+        let xdg_config_home = temp_dir.path().join("xdg-config");
+        let xdg_config_home = xdg_config_home
+            .to_str()
+            .expect("temporary XDG config path should be UTF-8");
+
+        let result = temp_env::with_vars(
+            [
+                ("CLAUDE_ENV_FILE", Some(claude_env_file)),
+                ("CLAUDE_CONFIG_DIR", Some(claude_config_dir)),
+                ("XDG_CONFIG_HOME", Some(xdg_config_home)),
+            ],
+            || {
+                process_hook_event_impl_with_env_and_config_cache(
+                    HookEvent::SessionStart,
+                    input,
+                    sessions_dir,
+                    &SideEffects::none(),
+                    None,
+                    env,
+                    config_cache.clone(),
+                )
+            },
+        )
+        .expect("session start should process");
+
+        assert_eq!(
+            (result, persistent_skill_session(&config_cache)),
             (
-                resolver_result || has_persistent_skill_state,
-                expected_resolver_calls
+                expected_result,
+                Some(PersistentSkillSessionHint {
+                    cwd: PathBuf::from("/tmp/test"),
+                    work_type: Some("fixture-skill".to_owned()),
+                    has_persistent_skill_state: existing_session,
+                }),
             ),
         );
     }

@@ -50,6 +50,7 @@ pub(super) fn prepare_hook_context(
     )
 }
 
+#[cfg(test)]
 fn prepare_hook_context_in(
     sessions_dir: &Path,
     event: HookEvent,

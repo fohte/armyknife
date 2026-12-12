@@ -118,7 +118,7 @@ fn main_checkout_root(worktree_root: &Path) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rstest::rstest;
+    use rstest::{fixture, rstest};
     use std::fs;
     use tempfile::TempDir;
 
@@ -130,46 +130,65 @@ mod tests {
         path
     }
 
-    #[derive(Clone, Copy)]
-    enum SearchPriority {
-        PersonalBeforeProject,
-        NearestProjectBeforeParent,
+    #[fixture]
+    fn skill_priority_fixture() -> TempDir {
+        let root = TempDir::new().expect("fixture root should be created");
+        let personal_repo = root.path().join("personal/repo");
+        fs::create_dir_all(&personal_repo).expect("personal repository should be created");
+        fs::write(personal_repo.join(".git"), "").expect("git marker should be written");
+        write_skill(&personal_repo.join(".claude"), "sample-role", "project");
+        write_skill(
+            &root.path().join("personal-config"),
+            "sample-role",
+            "personal",
+        );
+
+        let nearest_repo = root.path().join("nearest/repo");
+        fs::create_dir_all(&nearest_repo).expect("nearest repository should be created");
+        fs::write(nearest_repo.join(".git"), "").expect("git marker should be written");
+        write_skill(&nearest_repo.join(".claude"), "sample-role", "parent");
+        let nearest_cwd = nearest_repo.join("packages/example");
+        fs::create_dir_all(&nearest_cwd).expect("nested cwd should be created");
+        write_skill(&nearest_cwd.join(".claude"), "sample-role", "nearest");
+        fs::create_dir_all(root.path().join("empty-config"))
+            .expect("empty config directory should be created");
+
+        root
     }
 
     #[rstest]
-    #[case::personal_before_project(SearchPriority::PersonalBeforeProject)]
-    #[case::nearest_project_before_parent(SearchPriority::NearestProjectBeforeParent)]
-    fn resolves_the_highest_priority_skill(#[case] search_priority: SearchPriority) {
-        let root = TempDir::new().expect("repository should be created");
-        fs::write(root.path().join(".git"), "").expect("git marker should be written");
-        let config = TempDir::new().expect("config directory should be created");
-        let (cwd, config_dir, expected_path, expected_contents) = match search_priority {
-            SearchPriority::PersonalBeforeProject => {
-                write_skill(&root.path().join(".claude"), "sample-role", "project");
-                let expected_path = write_skill(config.path(), "sample-role", "personal");
-                (
-                    root.path().to_path_buf(),
-                    Some(config.path()),
-                    expected_path,
-                    "personal",
-                )
-            }
-            SearchPriority::NearestProjectBeforeParent => {
-                let nested = root.path().join("packages/example");
-                fs::create_dir_all(&nested).expect("nested cwd should be created");
-                write_skill(root.path(), "sample-role", "parent");
-                let expected_path = write_skill(&nested.join(".claude"), "sample-role", "nearest");
-                (nested, None, expected_path, "nearest")
-            }
-        };
-
-        let actual = resolve_skill(&cwd, "sample-role", config_dir, None)
-            .expect("highest priority skill should resolve");
+    #[case::personal_before_project(
+        "personal/repo",
+        "personal-config",
+        "personal-config/skills/sample-role/SKILL.md",
+        "personal"
+    )]
+    #[case::nearest_project_before_parent(
+        "nearest/repo/packages/example",
+        "empty-config",
+        "nearest/repo/packages/example/.claude/skills/sample-role/SKILL.md",
+        "nearest"
+    )]
+    fn resolves_the_highest_priority_skill(
+        skill_priority_fixture: TempDir,
+        #[case] cwd: &str,
+        #[case] config_dir: &str,
+        #[case] expected_path: &str,
+        #[case] expected_contents: &str,
+    ) {
+        let root = skill_priority_fixture.path();
+        let actual = resolve_skill(
+            &root.join(cwd),
+            "sample-role",
+            Some(&root.join(config_dir)),
+            None,
+        )
+        .expect("highest priority skill should resolve");
 
         assert_eq!(
             actual,
             ResolvedSkill {
-                path: expected_path,
+                path: root.join(expected_path),
                 contents: expected_contents.to_owned(),
             }
         );
