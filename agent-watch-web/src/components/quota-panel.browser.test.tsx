@@ -338,7 +338,7 @@ it('shows placeholders in the pooled rows when no account has a value', () => {
 
   expect(proxyPanelState(container)).toEqual({
     directEngines: ['codex'],
-    toggle: 'claude1 account',
+    toggle: 'claude1 account· 1 issue',
     expanded: 'false',
     pool: [
       ['5h', '--', '--'],
