@@ -230,7 +230,7 @@ mod tests {
         panic_payload_message, parse_command_from, should_auto_update_for_build,
     };
     use armyknife::commands::agent::{AgentCommands, WatchArgs};
-    use clap::{CommandFactory, Parser};
+    use clap::{Command, CommandFactory, Parser};
     use rstest::rstest;
 
     #[tokio::test]
@@ -328,32 +328,79 @@ mod tests {
     }
 
     #[rstest]
-    #[case::help_command_arguments("commands")]
-    fn help_command_completion_candidates_match_agent_subcommands(#[case] argument_id: &str) {
-        let mut command = Cli::command();
+    #[case::agent_help_candidates(
+        Cli::command(),
+        Some(vec![
+            "new",
+            "resume",
+            "r",
+            "close",
+            "c",
+            "list",
+            "ls",
+            "focus",
+            "watch",
+            "watch-web",
+            "clean",
+            "profile",
+            "help",
+            "codex",
+            "current",
+            "crit",
+            "web-ui",
+            "status",
+            "proposal",
+            "todo",
+            "message",
+            "transcript",
+            "title",
+            "work-type",
+            "vibe",
+            "peer",
+            "sweep",
+            "bg",
+            "hook",
+            "tmux",
+            "internal",
+            "codex-subagent-stop",
+            "cleanup-stale-sessions",
+            "attribution",
+            "permission-notification",
+            "usage",
+            "mark-read",
+            "resurrect",
+            "auto-compact",
+            "window-status",
+            "pane-has-paused",
+            "clean-detached",
+            "generate-title-detached",
+            "archive-detached",
+            "archive-tq-session-detached",
+            "parent-notification",
+            "codex-subagent-stop-worker",
+        ])
+    )]
+    #[case::no_agent_command(Command::new("a"), None)]
+    #[case::agent_without_help_command(
+        Command::new("a").subcommand(Command::new("agent")),
+        None
+    )]
+    fn help_command_completion_candidates_match_agent_subcommands(
+        #[case] mut command: Command,
+        #[case] expected: Option<Vec<&str>>,
+    ) {
         add_agent_help_completion_candidates(&mut command);
 
-        let agent = command
+        let actual = command
             .find_subcommand("agent")
-            .expect("agent command should exist");
-        let expected = agent
-            .get_subcommands()
-            .flat_map(|subcommand| subcommand.get_name_and_visible_aliases())
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
-        let actual = agent
-            .find_subcommand("help")
+            .and_then(|agent| agent.find_subcommand("help"))
             .and_then(|help| {
                 help.get_arguments()
-                    .find(|argument| argument.get_id().as_str() == argument_id)
+                    .find(|argument| argument.get_id().as_str() == "commands")
             })
             .and_then(|argument| argument.get_value_parser().possible_values())
-            .map(|values| {
-                values
-                    .map(|value| value.get_name().to_owned())
-                    .collect::<Vec<_>>()
-            });
+            .map(|values| values.map(|value| value.get_name()).collect::<Vec<_>>());
 
-        assert_eq!(actual, Some(expected));
+        assert_eq!(actual, expected);
     }
 }
