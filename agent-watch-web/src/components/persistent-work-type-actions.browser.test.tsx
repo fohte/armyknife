@@ -108,9 +108,10 @@ it('selects a work type from the desktop submenu', async () => {
     await userEvent.click(requireButton('More session actions'))
   })
   await act(async () => {
-    await userEvent.click(
+    await userEvent.hover(
       requireItem('.conversation-actions-menu-item', 'Work type'),
     )
+    await new Promise((resolve) => window.setTimeout(resolve, 150))
   })
   await act(async () => {
     await userEvent.click(

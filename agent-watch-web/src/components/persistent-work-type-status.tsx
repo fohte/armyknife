@@ -13,7 +13,7 @@ type PersistentWorkTypeStatusProps = {
   status: WorkTypeStatus | null
   skillModifiedAt?: string | null
   isMobile?: boolean
-  open?: boolean
+  open?: boolean | undefined
   onOpenChange?: (open: boolean) => void
   presentation?: 'trigger' | 'card'
   workType?: string | null
