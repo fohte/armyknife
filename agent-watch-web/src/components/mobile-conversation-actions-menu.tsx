@@ -260,6 +260,7 @@ export function MobileConversationActionsMenu({
         >
           <div className="mobile-work-type-sheet-content">
             <PersistentWorkTypeStatus
+              cardHeading="Work type"
               presentation="card"
               skillModifiedAt={skillModifiedAt}
               status={workTypeStatus}
@@ -267,6 +268,7 @@ export function MobileConversationActionsMenu({
             />
             {workTypes.length === 0 ? null : (
               <>
+                <div className="mobile-work-type-divider" />
                 <div className="mobile-work-type-heading">
                   Work types in {repository}
                 </div>

@@ -85,6 +85,7 @@ export function DesktopConversationActionsMenu({
                   <Menu.Positioner side="right" align="start" sideOffset={4}>
                     <Menu.Popup className="conversation-actions-menu conversation-work-type-menu">
                       <PersistentWorkTypeStatus
+                        cardHeading="Work type"
                         presentation="card"
                         skillModifiedAt={skillModifiedAt}
                         status={workTypeStatus}
@@ -92,6 +93,7 @@ export function DesktopConversationActionsMenu({
                       />
                       {workTypes.length === 0 ? null : (
                         <>
+                          <div className="conversation-work-type-divider" />
                           <div className="conversation-work-type-heading">
                             Work types in {repository}
                           </div>
