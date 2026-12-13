@@ -1,7 +1,7 @@
 import { requestJson } from '#api-requests'
 import { requestPostJson } from '#session-operation-http'
 
-export type WorkTypeDeliveryStatus =
+type WorkTypeDeliveryStatus =
   | 'not_persistent'
   | 'ending'
   | 'unsupported_engine'

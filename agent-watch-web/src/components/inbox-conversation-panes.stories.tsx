@@ -102,6 +102,28 @@ const meta = {
             rewind: false,
           }),
         ),
+        http.get('/api/sessions/:sessionId/work-type', () =>
+          HttpResponse.json({
+            status: {
+              session_id: 'sample-session',
+              engine: 'claude',
+              work_type: null,
+              pinned: false,
+              persistent: null,
+              current_skill_path: null,
+              current_skill_version: null,
+              version_in_context: null,
+              context_skill_name: null,
+              injected_at: null,
+              delivery_next_part: null,
+              delivery_parts: null,
+              error: null,
+              status: 'not_persistent',
+            },
+            workTypes: [],
+            skillModifiedAt: null,
+          }),
+        ),
         http.get(
           '/api/sessions/:sessionId/messages/events',
           () =>

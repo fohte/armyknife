@@ -114,6 +114,10 @@ const appTestFiles = [
   'src/components/running-tasks-panel.test.tsx',
   'src/components/session-tasks-panel.test.tsx',
   'src/components/agent-usage-context.browser.test.tsx',
+  'src/components/persistent-work-type-actions.browser.test.tsx',
+  'src/components/persistent-work-type-status.browser.test.tsx',
+  'src/components/session-usage-row.browser.test.tsx',
+  'src/components/use-session-work-type.browser.test.tsx',
   'src/components/quota-panel.browser.test.tsx',
 ]
 const unitTestExcludedFiles = [

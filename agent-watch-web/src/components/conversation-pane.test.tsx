@@ -73,6 +73,16 @@ vi.mock('#components/conversation-message', async (importOriginal) => {
   }
 })
 
+vi.mock('#components/use-session-work-type', () => ({
+  useSessionWorkType: () => ({
+    status: null,
+    workTypes: [],
+    skillModifiedAt: null,
+    pending: false,
+    setWorkType: () => undefined,
+  }),
+}))
+
 class FakeTranscriptEventSource {
   private readonly listeners = new Map<string, Set<EventListener>>()
   closed = false

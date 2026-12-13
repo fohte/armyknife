@@ -31,7 +31,7 @@ struct AvailableWorkType {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct SetWorkTypeRequest {
+pub(super) struct SetWorkTypeRequest {
     #[serde(rename = "workType")]
     work_type: Value,
 }

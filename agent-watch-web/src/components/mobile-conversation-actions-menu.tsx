@@ -41,7 +41,7 @@ type MobileConversationActionsMenuProps = {
   onRestart?: () => void
   onRestartWhenIdle?: () => void
   workTypes?: readonly WorkTypeOption[]
-  repository?: string
+  repository?: string | undefined
   currentWorkType?: string | null
   workTypeStatus?: WorkTypeStatus | null
   skillModifiedAt?: string | null

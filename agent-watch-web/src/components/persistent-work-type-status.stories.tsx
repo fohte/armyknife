@@ -42,9 +42,9 @@ const errorStatus: WorkTypeStatus = {
 
 const layoutDecorator: Decorator = (Story, context) => (
   <div
-    data-layout={context.args.isMobile === true ? 'mobile' : 'desktop'}
+    data-layout={context.args['isMobile'] === true ? 'mobile' : 'desktop'}
     style={{
-      width: context.args.isMobile === true ? 390 : 560,
+      width: context.args['isMobile'] === true ? 390 : 560,
       minHeight: 180,
     }}
   >

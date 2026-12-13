@@ -11,7 +11,7 @@ type SessionUsageRowProps = {
   usage: SessionUsage | null
   workTypeStatus?: WorkTypeStatus | null
   skillModifiedAt?: string | null
-  roleOpen?: boolean
+  roleOpen?: boolean | undefined
   isMobile?: boolean
 }
 
