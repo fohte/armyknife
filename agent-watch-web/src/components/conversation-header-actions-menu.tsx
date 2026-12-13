@@ -34,8 +34,6 @@ type ConversationHeaderActionsMenuProps = {
   currentWorkType?: string | null
   workTypeStatus?: WorkTypeStatus | null
   skillModifiedAt?: string | null
-  workTypeSelectorOpen?: boolean
-  onWorkTypeSelectorOpenChange?: (open: boolean) => void
   workTypePending?: boolean
   onSelectWorkType?: (workType: string | null) => void
 }
@@ -57,12 +55,10 @@ export function ConversationHeaderActionsMenu({
   onOpenVibe,
   onRestartSession,
   workTypes = [],
-  repository = '',
+  repository,
   currentWorkType = null,
   workTypeStatus = null,
   skillModifiedAt = null,
-  workTypeSelectorOpen = false,
-  onWorkTypeSelectorOpenChange,
   workTypePending = false,
   onSelectWorkType,
 }: ConversationHeaderActionsMenuProps) {
@@ -111,10 +107,6 @@ export function ConversationHeaderActionsMenu({
       currentWorkType={currentWorkType}
       workTypeStatus={workTypeStatus}
       skillModifiedAt={skillModifiedAt}
-      workTypeSelectorOpen={workTypeSelectorOpen}
-      {...(onWorkTypeSelectorOpenChange === undefined
-        ? {}
-        : { onWorkTypeSelectorOpenChange })}
       workTypePending={workTypePending}
       {...(onSelectWorkType === undefined ? {} : { onSelectWorkType })}
     />

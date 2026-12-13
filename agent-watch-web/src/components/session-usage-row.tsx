@@ -1,7 +1,10 @@
 import '#components/session-usage-row.css'
 
 import { formatTokenCount, type SessionUsage } from '#agent-usage'
-import { PersistentWorkTypeStatus } from '#components/persistent-work-type-status'
+import {
+  isVisiblePersistentWorkTypeStatus,
+  PersistentWorkTypeStatus,
+} from '#components/persistent-work-type-status'
 import type { WorkTypeStatus } from '#work-type-api'
 
 type SessionUsageRowProps = {
@@ -19,15 +22,9 @@ export function SessionUsageRow({
   roleOpen,
   isMobile = false,
 }: SessionUsageRowProps) {
-  const visibleRoleStatus =
-    workTypeStatus !== null &&
-    workTypeStatus.work_type !== null &&
-    (workTypeStatus.status === 'applied' ||
-      workTypeStatus.status === 'pending' ||
-      workTypeStatus.status === 'delivering' ||
-      workTypeStatus.status === 'error')
-      ? workTypeStatus
-      : null
+  const visibleRoleStatus = isVisiblePersistentWorkTypeStatus(workTypeStatus)
+    ? workTypeStatus
+    : null
   if (usage === null && visibleRoleStatus === null) return null
   const context = usage?.context ?? null
   return (
@@ -38,18 +35,18 @@ export function SessionUsageRow({
       role="group"
     >
       {visibleRoleStatus === null ? null : (
-        <>
-          <PersistentWorkTypeStatus
-            isMobile={isMobile}
-            open={roleOpen}
-            skillModifiedAt={skillModifiedAt}
-            status={visibleRoleStatus}
-          />
-          <span aria-hidden="true" className="session-usage-separator">
-            |
-          </span>
-        </>
+        <PersistentWorkTypeStatus
+          isMobile={isMobile}
+          open={roleOpen}
+          skillModifiedAt={skillModifiedAt}
+          status={visibleRoleStatus}
+        />
       )}
+      {visibleRoleStatus !== null && usage !== null ? (
+        <span aria-hidden="true" className="session-usage-separator">
+          |
+        </span>
+      ) : null}
       {usage === null ? null : (
         <>
           <span

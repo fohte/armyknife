@@ -19,8 +19,16 @@ type PersistentWorkTypeStatusProps = {
   workType?: string | null
 }
 
-function isVisibleStatus(status: WorkTypeStatus) {
+type VisiblePersistentWorkTypeStatus = WorkTypeStatus & {
+  work_type: string
+  status: 'applied' | 'pending' | 'delivering' | 'error'
+}
+
+export function isVisiblePersistentWorkTypeStatus(
+  status: WorkTypeStatus | null,
+): status is VisiblePersistentWorkTypeStatus {
   return (
+    status !== null &&
     status.work_type !== null &&
     (status.status === 'applied' ||
       status.status === 'pending' ||
@@ -207,7 +215,7 @@ export function PersistentWorkTypeStatus({
       />
     )
   }
-  if (status === null || !isVisibleStatus(status)) return null
+  if (!isVisiblePersistentWorkTypeStatus(status)) return null
 
   const description = triggerStatusDescription(status)
   const statusClass = description === null ? '' : ` is-${status.status}`

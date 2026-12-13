@@ -77,8 +77,10 @@ export function ConversationPaneHeader({
     if (isMobile && !open && statusPanelOpen) onToggleStatusPanel()
   }
   const [mobileVibeOpen, setMobileVibeOpen] = useState(false)
-  const [mobileWorkTypeSelectorOpen, setMobileWorkTypeSelectorOpen] =
-    useState(false)
+  const currentWorkType =
+    workTypeStatus === null
+      ? (session.workType ?? null)
+      : workTypeStatus.work_type
   const canRestart = actions?.restart === true && onRestartSession !== undefined
   const restartWhenIdlePending = session.restartWhenIdle === true
   const pullRequests = getSessionPullRequests(session)
@@ -330,15 +332,9 @@ export function ConversationPaneHeader({
               onRestartSession={onRestartSession}
               repository={session.repo}
               workTypes={workTypes}
-              currentWorkType={
-                workTypeStatus === null
-                  ? (session.workType ?? null)
-                  : workTypeStatus.work_type
-              }
+              currentWorkType={currentWorkType}
               workTypeStatus={workTypeStatus}
               skillModifiedAt={skillModifiedAt}
-              workTypeSelectorOpen={mobileWorkTypeSelectorOpen}
-              onWorkTypeSelectorOpenChange={setMobileWorkTypeSelectorOpen}
               workTypePending={workTypePending}
               {...(onSelectWorkType === undefined ? {} : { onSelectWorkType })}
             />
@@ -441,11 +437,7 @@ export function ConversationPaneHeader({
                       onRestartSession={onRestartSession}
                       repository={session.repo}
                       workTypes={workTypes}
-                      currentWorkType={
-                        workTypeStatus === null
-                          ? (session.workType ?? null)
-                          : workTypeStatus.work_type
-                      }
+                      currentWorkType={currentWorkType}
                       workTypeStatus={workTypeStatus}
                       skillModifiedAt={skillModifiedAt}
                       workTypePending={workTypePending}

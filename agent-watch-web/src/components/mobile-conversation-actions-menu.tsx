@@ -71,15 +71,25 @@ export function MobileConversationActionsMenu({
   currentWorkType = null,
   workTypeStatus = null,
   skillModifiedAt = null,
-  workTypeSelectorOpen = false,
+  workTypeSelectorOpen,
   onWorkTypeSelectorOpenChange,
   workTypePending = false,
   onSelectWorkType,
 }: MobileConversationActionsMenuProps) {
   const [isMenuOpen, setIsMenuOpen] = useState(false)
+  const [internalWorkTypeSelectorOpen, setInternalWorkTypeSelectorOpen] =
+    useState(false)
   const { status: copySessionIdStatus, copySessionId } =
     useCopySessionId(sessionId)
   const isOpen = open ?? isMenuOpen
+  const isWorkTypeSelectorOpen =
+    workTypeSelectorOpen ?? internalWorkTypeSelectorOpen
+  const setWorkTypeSelectorOpen = (nextOpen: boolean) => {
+    if (workTypeSelectorOpen === undefined) {
+      setInternalWorkTypeSelectorOpen(nextOpen)
+    }
+    onWorkTypeSelectorOpenChange?.(nextOpen)
+  }
 
   return (
     <>
@@ -121,7 +131,7 @@ export function MobileConversationActionsMenu({
                 <Menu.Item
                   className="mobile-conversation-actions-menu-item"
                   onClick={() => {
-                    onWorkTypeSelectorOpenChange?.(true)
+                    setWorkTypeSelectorOpen(true)
                   }}
                 >
                   <Pin aria-hidden="true" size={16} />
@@ -238,12 +248,12 @@ export function MobileConversationActionsMenu({
             : 'Could not copy session ID'}
         </span>
       )}
-      {workTypeSelectorOpen && onSelectWorkType !== undefined ? (
+      {isWorkTypeSelectorOpen && onSelectWorkType !== undefined ? (
         <MobileSheet
           className="mobile-work-type-sheet"
           label="Work type"
           onClose={() => {
-            onWorkTypeSelectorOpenChange?.(false)
+            setWorkTypeSelectorOpen(false)
           }}
           presentation="bottom"
           portal
@@ -275,7 +285,7 @@ export function MobileConversationActionsMenu({
                         type="button"
                         onClick={() => {
                           onSelectWorkType(workType.name)
-                          onWorkTypeSelectorOpenChange?.(false)
+                          setWorkTypeSelectorOpen(false)
                         }}
                       >
                         {currentWorkType === workType.name ? (
@@ -310,7 +320,7 @@ export function MobileConversationActionsMenu({
                     type="button"
                     onClick={() => {
                       onSelectWorkType(null)
-                      onWorkTypeSelectorOpenChange?.(false)
+                      setWorkTypeSelectorOpen(false)
                     }}
                   >
                     <X aria-hidden="true" size={16} />

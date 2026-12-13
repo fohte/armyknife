@@ -93,7 +93,6 @@ function WorkTypeHarness() {
       >
         Refresh session
       </button>
-      {workType.error === null ? null : <p role="alert">{workType.error}</p>}
     </div>
   )
 }
@@ -118,7 +117,7 @@ function workTypeSnapshot() {
     requests: fetchMock.mock.calls,
     status: container.querySelector('[data-testid="work-type-state"]')
       ?.textContent,
-    error: container.querySelector('[role="alert"]')?.textContent ?? null,
+    error: container.querySelector('.async-action-error')?.textContent ?? null,
   }
 }
 
@@ -220,6 +219,29 @@ it('keeps the current status visible while the same conversation reloads', async
   await act(async () => {
     resolveRefresh?.(response(updatedResponse))
     await finishRequest()
+  })
+})
+
+it('clears the role status when a refreshed status request fails', async () => {
+  fetchMock
+    .mockResolvedValueOnce(response(updatedResponse))
+    .mockResolvedValueOnce(response({ error: 'Status unavailable' }, 500))
+  renderHarness()
+  await act(async () => {
+    await finishRequest()
+  })
+  await act(async () => {
+    await userEvent.click(requireButton('refresh-session'))
+    await finishRequest()
+  })
+
+  expect(workTypeSnapshot()).toEqual({
+    requests: [
+      ['/api/sessions/sample-session/work-type'],
+      ['/api/sessions/sample-session/work-type'],
+    ],
+    status: 'loading',
+    error: null,
   })
 })
 
