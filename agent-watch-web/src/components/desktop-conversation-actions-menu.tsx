@@ -86,6 +86,7 @@ export function DesktopConversationActionsMenu({
                     <Menu.Popup className="conversation-actions-menu conversation-work-type-menu">
                       <PersistentWorkTypeStatus
                         cardHeading="Work type"
+                        isWorkTypeMenu
                         presentation="card"
                         skillModifiedAt={skillModifiedAt}
                         status={workTypeStatus}
@@ -94,41 +95,45 @@ export function DesktopConversationActionsMenu({
                       {workTypes.length === 0 ? null : (
                         <>
                           <div className="conversation-work-type-divider" />
-                          <div className="conversation-work-type-heading">
-                            Work types in {repository}
-                          </div>
-                          <div
-                            aria-label="Work type"
-                            className="conversation-work-type-options"
-                            role="group"
-                          >
-                            {workTypes.map((workType) => (
-                              <Menu.Item
-                                aria-checked={currentWorkType === workType.name}
-                                className="conversation-actions-menu-item conversation-work-type-option"
-                                disabled={workTypePending}
-                                key={workType.name}
-                                role="menuitemradio"
-                                onClick={() => {
-                                  onSelectWorkType(workType.name)
-                                }}
-                              >
-                                {currentWorkType === workType.name ? (
-                                  <Check aria-hidden="true" size={14} />
-                                ) : (
-                                  <span className="conversation-work-type-icon-space" />
-                                )}
-                                <span className="conversation-work-type-option-copy">
-                                  {workType.name}
-                                </span>
-                                {workType.persistent ? (
-                                  <span className="conversation-work-type-persistent">
-                                    <Pin aria-hidden="true" size={11} />
-                                    persistent
+                          <div className="conversation-work-type-list">
+                            <div className="conversation-work-type-heading">
+                              Work types in {repository}
+                            </div>
+                            <div
+                              aria-label="Work type"
+                              className="conversation-work-type-options"
+                              role="group"
+                            >
+                              {workTypes.map((workType) => (
+                                <Menu.Item
+                                  aria-checked={
+                                    currentWorkType === workType.name
+                                  }
+                                  className="conversation-actions-menu-item conversation-work-type-option"
+                                  disabled={workTypePending}
+                                  key={workType.name}
+                                  role="menuitemradio"
+                                  onClick={() => {
+                                    onSelectWorkType(workType.name)
+                                  }}
+                                >
+                                  {currentWorkType === workType.name ? (
+                                    <Check aria-hidden="true" size={14} />
+                                  ) : (
+                                    <span className="conversation-work-type-icon-space" />
+                                  )}
+                                  <span className="conversation-work-type-option-copy">
+                                    {workType.name}
                                   </span>
-                                ) : null}
-                              </Menu.Item>
-                            ))}
+                                  {workType.persistent ? (
+                                    <span className="conversation-work-type-persistent">
+                                      <Pin aria-hidden="true" size={11} />
+                                      persistent
+                                    </span>
+                                  ) : null}
+                                </Menu.Item>
+                              ))}
+                            </div>
                           </div>
                         </>
                       )}

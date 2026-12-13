@@ -77,6 +77,12 @@ function renderMobile(onSelectWorkType: (workType: string | null) => void) {
   })
 }
 
+function workTypeCardHeadings() {
+  return Array.from(
+    document.querySelectorAll('.persistent-work-type-card-title'),
+  ).map((heading) => heading.textContent)
+}
+
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   container = document.createElement('div')
@@ -107,6 +113,33 @@ it('selects a work type from the desktop submenu', async () => {
   })
 
   expect(onSelectWorkType.mock.calls).toEqual([['sample-review']])
+})
+
+it('shows the Work type heading in the desktop submenu', async () => {
+  renderDesktop(vi.fn())
+
+  await act(async () => {
+    await userEvent.click(
+      requireItem('.conversation-actions-menu-item', 'Work type'),
+    )
+  })
+
+  expect(workTypeCardHeadings()).toEqual(['Work type'])
+})
+
+it('shows the Work type heading in the mobile selector sheet', async () => {
+  renderMobile(vi.fn())
+
+  await act(async () => {
+    await userEvent.click(requireButton('More actions'))
+  })
+  await act(async () => {
+    await userEvent.click(
+      requireItem('.mobile-conversation-actions-menu-item', 'Work type'),
+    )
+  })
+
+  expect(workTypeCardHeadings()).toEqual(['Work type'])
 })
 
 it('clears the current work type from the mobile selector sheet', async () => {

@@ -265,49 +265,51 @@ export function MobileConversationActionsMenu({
               skillModifiedAt={skillModifiedAt}
               status={workTypeStatus}
               workType={currentWorkType}
-              isMobileSheet
+              isWorkTypeMenu
             />
             {workTypes.length === 0 ? null : (
               <>
                 <div className="mobile-work-type-divider" />
-                <div className="mobile-work-type-heading">
-                  Work types in {repository}
-                </div>
-                <div
-                  aria-label="Work type"
-                  className="mobile-work-type-options"
-                  role="group"
-                >
-                  {workTypes.map((workType) => (
-                    <div key={workType.name}>
-                      <button
-                        aria-checked={currentWorkType === workType.name}
-                        className="mobile-work-type-option"
-                        disabled={workTypePending}
-                        role="radio"
-                        type="button"
-                        onClick={() => {
-                          onSelectWorkType(workType.name)
-                          setWorkTypeSelectorOpen(false)
-                        }}
-                      >
-                        {currentWorkType === workType.name ? (
-                          <Check aria-hidden="true" size={16} />
-                        ) : (
-                          <span className="mobile-work-type-option-icon-space" />
-                        )}
-                        <span className="mobile-work-type-option-copy">
-                          {workType.name}
-                        </span>
-                        {workType.persistent ? (
-                          <span className="mobile-work-type-persistent">
-                            <Pin aria-hidden="true" size={11} />
-                            persistent
+                <div className="mobile-work-type-list">
+                  <div className="mobile-work-type-heading">
+                    Work types in {repository}
+                  </div>
+                  <div
+                    aria-label="Work type"
+                    className="mobile-work-type-options"
+                    role="group"
+                  >
+                    {workTypes.map((workType) => (
+                      <div key={workType.name}>
+                        <button
+                          aria-checked={currentWorkType === workType.name}
+                          className="mobile-work-type-option"
+                          disabled={workTypePending}
+                          role="radio"
+                          type="button"
+                          onClick={() => {
+                            onSelectWorkType(workType.name)
+                            setWorkTypeSelectorOpen(false)
+                          }}
+                        >
+                          {currentWorkType === workType.name ? (
+                            <Check aria-hidden="true" size={16} />
+                          ) : (
+                            <span className="mobile-work-type-option-icon-space" />
+                          )}
+                          <span className="mobile-work-type-option-copy">
+                            {workType.name}
                           </span>
-                        ) : null}
-                      </button>
-                    </div>
-                  ))}
+                          {workType.persistent ? (
+                            <span className="mobile-work-type-persistent">
+                              <Pin aria-hidden="true" size={11} />
+                              persistent
+                            </span>
+                          ) : null}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </>
             )}

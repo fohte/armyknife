@@ -193,3 +193,7 @@
 .persistent-work-type-card-content.is-mobile-sheet {
   padding: 16px 16px 30px;
 }
+
+.persistent-work-type-card-content.is-work-type-menu {
+  padding: 0;
+}

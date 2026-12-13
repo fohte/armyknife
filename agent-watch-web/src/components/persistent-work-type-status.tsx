@@ -19,6 +19,7 @@ type PersistentWorkTypeStatusProps = {
   workType?: string | null
   cardHeading?: string
   isMobileSheet?: boolean
+  isWorkTypeMenu?: boolean
 }
 
 type VisiblePersistentWorkTypeStatus = WorkTypeStatus & {
@@ -112,12 +113,14 @@ function WorkTypeStatusCard({
   workType,
   heading,
   isMobileSheet,
+  isWorkTypeMenu,
 }: {
   status: WorkTypeStatus | null
   skillModifiedAt: string | null
   workType: string | null
   heading: string
   isMobileSheet: boolean
+  isWorkTypeMenu: boolean
 }) {
   const name = status?.work_type ?? workType
   const currentSkillPath = status?.current_skill_path ?? null
@@ -140,7 +143,7 @@ function WorkTypeStatusCard({
     skillModifiedAt === null ? null : formatSessionLocalTime(skillModifiedAt)
   return (
     <div
-      className={`persistent-work-type-card-content${isMobileSheet ? ' is-mobile-sheet' : ''}`}
+      className={`persistent-work-type-card-content${isMobileSheet ? ' is-mobile-sheet' : ''}${isWorkTypeMenu ? ' is-work-type-menu' : ''}`}
     >
       <h2 className="persistent-work-type-card-title">{heading}</h2>
       {name === null ? (
@@ -209,6 +212,7 @@ export function PersistentWorkTypeStatus({
   workType = null,
   cardHeading = 'Role',
   isMobileSheet = false,
+  isWorkTypeMenu = false,
 }: PersistentWorkTypeStatusProps) {
   const [localOpen, setLocalOpen] = useState(false)
   const isOpen = open ?? localOpen
@@ -224,6 +228,7 @@ export function PersistentWorkTypeStatus({
         workType={workType}
         heading={cardHeading}
         isMobileSheet={isMobileSheet}
+        isWorkTypeMenu={isWorkTypeMenu}
       />
     )
   }
