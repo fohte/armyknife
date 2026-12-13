@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1158](https://github.com/fohte/armyknife/compare/v0.1.1157...v0.1.1158) (2026-12-13)
+
+
+### Features
+
+* **agent:** organize agent help into tiers ([#2833](https://github.com/fohte/armyknife/issues/2833)) ([65b5a67](https://github.com/fohte/armyknife/commit/65b5a670dda3516ba15526b49218106f792074e7))
+
 ## [0.1.1157](https://github.com/fohte/armyknife/compare/v0.1.1156...v0.1.1157) (2026-12-12)
 
 
