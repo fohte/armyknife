@@ -43,6 +43,7 @@ function renderDesktop(onSelectWorkType: (workType: string | null) => void) {
     nextRoot.render(
       <DesktopConversationActionsMenu
         open
+        workTypeMenuOpen
         workTypes={options}
         repository="example-org/example-repo"
         currentWorkType="sample-role"
@@ -103,11 +104,6 @@ it('selects a work type from the desktop submenu', async () => {
 
   await act(async () => {
     await userEvent.click(
-      requireItem('.conversation-actions-menu-item', 'Work type'),
-    )
-  })
-  await act(async () => {
-    await userEvent.click(
       requireItem('.conversation-actions-menu-item', 'sample-review'),
     )
   })
@@ -115,14 +111,8 @@ it('selects a work type from the desktop submenu', async () => {
   expect(onSelectWorkType.mock.calls).toEqual([['sample-review']])
 })
 
-it('shows the Work type heading in the desktop submenu', async () => {
+it('shows the Work type heading in the desktop submenu', () => {
   renderDesktop(vi.fn())
-
-  await act(async () => {
-    await userEvent.click(
-      requireItem('.conversation-actions-menu-item', 'Work type'),
-    )
-  })
 
   expect(workTypeCardHeadings()).toEqual(['Work type'])
 })

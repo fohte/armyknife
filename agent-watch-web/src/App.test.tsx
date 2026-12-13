@@ -33,7 +33,7 @@ const capturedFeed = vi.hoisted(() => ({
 
 vi.mock('#components/use-session-work-type', async () => {
   const { createEmptySessionWorkType } =
-    await import('#components/use-session-work-type.test-double')
+    await import('#components/use-session-work-type-fixtures.test')
   return { useSessionWorkType: createEmptySessionWorkType }
 })
 

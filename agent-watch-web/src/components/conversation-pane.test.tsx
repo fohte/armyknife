@@ -75,7 +75,7 @@ vi.mock('#components/conversation-message', async (importOriginal) => {
 
 vi.mock('#components/use-session-work-type', async () => {
   const { createEmptySessionWorkType } =
-    await import('#components/use-session-work-type.test-double')
+    await import('#components/use-session-work-type-fixtures.test')
   return { useSessionWorkType: createEmptySessionWorkType }
 })
 
