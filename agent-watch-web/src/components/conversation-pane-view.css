@@ -335,67 +335,13 @@
   padding: 0 6px;
 }
 
-.conversation-work-type-option-copy {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.conversation-work-type-heading {
-  margin: 0 0 4px;
-  color: var(--aw-text-muted);
-  font-size: 12px;
-}
-
-.conversation-work-type-list {
-  display: flex;
-  flex-direction: column;
-}
-
-.conversation-work-type-divider {
-  height: 1px;
-  flex: none;
-  margin: 0;
-  background: var(--aw-border);
+.conversation-work-type-menu .persistent-work-type-card-content {
+  padding: 0;
 }
 
 .conversation-work-type-icon-space {
   width: 14px;
   flex: 0 0 14px;
-}
-
-.conversation-work-type-options {
-  display: grid;
-  margin: 0;
-  gap: 0;
-}
-
-.conversation-work-type-persistent {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-  color: var(--aw-text-muted);
-  font-size: 11px;
-}
-
-.conversation-work-type-persistent svg {
-  color: var(--aw-text-muted);
-}
-
-.conversation-work-type-footer {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-}
-
-.conversation-work-type-footer > span {
-  flex: 1;
-  color: var(--aw-text-muted);
-  font-size: 11px;
 }
 
 .conversation-work-type-clear {

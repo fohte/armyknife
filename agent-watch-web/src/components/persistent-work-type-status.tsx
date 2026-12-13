@@ -18,8 +18,6 @@ type PersistentWorkTypeStatusProps = {
   presentation?: 'trigger' | 'card'
   workType?: string | null
   cardHeading?: string
-  isMobileSheet?: boolean
-  isWorkTypeMenu?: boolean
 }
 
 type VisiblePersistentWorkTypeStatus = WorkTypeStatus & {
@@ -112,15 +110,11 @@ function WorkTypeStatusCard({
   skillModifiedAt,
   workType,
   heading,
-  isMobileSheet,
-  isWorkTypeMenu,
 }: {
   status: WorkTypeStatus | null
   skillModifiedAt: string | null
   workType: string | null
   heading: string
-  isMobileSheet: boolean
-  isWorkTypeMenu: boolean
 }) {
   const name = status?.work_type ?? workType
   const currentSkillPath = status?.current_skill_path ?? null
@@ -142,9 +136,7 @@ function WorkTypeStatusCard({
   const changedAt =
     skillModifiedAt === null ? null : formatSessionLocalTime(skillModifiedAt)
   return (
-    <div
-      className={`persistent-work-type-card-content${isMobileSheet ? ' is-mobile-sheet' : ''}${isWorkTypeMenu ? ' is-work-type-menu' : ''}`}
-    >
+    <div className="persistent-work-type-card-content">
       <h2 className="persistent-work-type-card-title">{heading}</h2>
       {name === null ? (
         <p className="persistent-work-type-card-empty">
@@ -211,8 +203,6 @@ export function PersistentWorkTypeStatus({
   presentation = 'trigger',
   workType = null,
   cardHeading = 'Role',
-  isMobileSheet = false,
-  isWorkTypeMenu = false,
 }: PersistentWorkTypeStatusProps) {
   const [localOpen, setLocalOpen] = useState(false)
   const isOpen = open ?? localOpen
@@ -227,8 +217,6 @@ export function PersistentWorkTypeStatus({
         skillModifiedAt={skillModifiedAt}
         workType={workType}
         heading={cardHeading}
-        isMobileSheet={isMobileSheet}
-        isWorkTypeMenu={isWorkTypeMenu}
       />
     )
   }
@@ -270,7 +258,6 @@ export function PersistentWorkTypeStatus({
               skillModifiedAt={skillModifiedAt}
               workType={status.work_type}
               heading={cardHeading}
-              isMobileSheet
             />
           </MobileSheet>
         ) : null}
@@ -295,7 +282,6 @@ export function PersistentWorkTypeStatus({
               skillModifiedAt={skillModifiedAt}
               workType={status.work_type}
               heading={cardHeading}
-              isMobileSheet={false}
             />
           </Popover.Popup>
         </Popover.Positioner>

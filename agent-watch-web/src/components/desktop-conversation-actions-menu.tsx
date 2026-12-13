@@ -1,3 +1,5 @@
+import '#components/work-type-menu.css'
+
 import { Menu } from '@base-ui/react/menu'
 import {
   Check,
@@ -86,7 +88,6 @@ export function DesktopConversationActionsMenu({
                     <Menu.Popup className="conversation-actions-menu conversation-work-type-menu">
                       <PersistentWorkTypeStatus
                         cardHeading="Work type"
-                        isWorkTypeMenu
                         presentation="card"
                         skillModifiedAt={skillModifiedAt}
                         status={workTypeStatus}
@@ -94,14 +95,14 @@ export function DesktopConversationActionsMenu({
                       />
                       {workTypes.length === 0 ? null : (
                         <>
-                          <div className="conversation-work-type-divider" />
-                          <div className="conversation-work-type-list">
-                            <div className="conversation-work-type-heading">
+                          <div className="work-type-menu-divider" />
+                          <div className="work-type-menu-list">
+                            <div className="work-type-menu-heading">
                               Work types in {repository}
                             </div>
                             <div
                               aria-label="Work type"
-                              className="conversation-work-type-options"
+                              className="work-type-menu-options"
                               role="group"
                             >
                               {workTypes.map((workType) => (
@@ -122,11 +123,11 @@ export function DesktopConversationActionsMenu({
                                   ) : (
                                     <span className="conversation-work-type-icon-space" />
                                   )}
-                                  <span className="conversation-work-type-option-copy">
+                                  <span className="work-type-menu-option-copy">
                                     {workType.name}
                                   </span>
                                   {workType.persistent ? (
-                                    <span className="conversation-work-type-persistent">
+                                    <span className="work-type-menu-persistent">
                                       <Pin aria-hidden="true" size={11} />
                                       persistent
                                     </span>
@@ -138,7 +139,7 @@ export function DesktopConversationActionsMenu({
                         </>
                       )}
                       {workTypes.length > 0 || currentWorkType !== null ? (
-                        <div className="conversation-work-type-footer">
+                        <div className="work-type-menu-footer">
                           {workTypes.length === 0 ? null : (
                             <span>Applies at the next hook</span>
                           )}

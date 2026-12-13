@@ -1,3 +1,5 @@
+import '#components/work-type-menu.css'
+
 import { Menu } from '@base-ui/react/menu'
 import {
   Check,
@@ -265,18 +267,17 @@ export function MobileConversationActionsMenu({
               skillModifiedAt={skillModifiedAt}
               status={workTypeStatus}
               workType={currentWorkType}
-              isWorkTypeMenu
             />
             {workTypes.length === 0 ? null : (
               <>
-                <div className="mobile-work-type-divider" />
-                <div className="mobile-work-type-list">
-                  <div className="mobile-work-type-heading">
+                <div className="work-type-menu-divider" />
+                <div className="work-type-menu-list">
+                  <div className="work-type-menu-heading">
                     Work types in {repository}
                   </div>
                   <div
                     aria-label="Work type"
-                    className="mobile-work-type-options"
+                    className="work-type-menu-options"
                     role="group"
                   >
                     {workTypes.map((workType) => (
@@ -297,11 +298,11 @@ export function MobileConversationActionsMenu({
                           ) : (
                             <span className="mobile-work-type-option-icon-space" />
                           )}
-                          <span className="mobile-work-type-option-copy">
+                          <span className="work-type-menu-option-copy">
                             {workType.name}
                           </span>
                           {workType.persistent ? (
-                            <span className="mobile-work-type-persistent">
+                            <span className="work-type-menu-persistent">
                               <Pin aria-hidden="true" size={11} />
                               persistent
                             </span>
@@ -314,7 +315,7 @@ export function MobileConversationActionsMenu({
               </>
             )}
             {workTypes.length > 0 || currentWorkType !== null ? (
-              <div className="mobile-work-type-footer">
+              <div className="work-type-menu-footer">
                 {workTypes.length === 0 ? null : (
                   <span>Applies at the next hook</span>
                 )}
