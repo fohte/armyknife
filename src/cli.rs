@@ -39,11 +39,16 @@ pub enum Commands {
     #[command(subcommand)]
     Ai(AiCommands),
 
-    /// AI agent session monitor (Claude Code, etc.)
-    ///
-    /// `cc` is kept as a hidden alias: dotfiles' hook/tmux configs invoke
-    /// `a cc ...` directly and are updated independently of armyknife.
-    #[command(subcommand, alias = "cc", visible_alias = "ag")]
+    /// Manage AI agent sessions
+    // `cc` is kept as a hidden alias: dotfiles' hook/tmux configs invoke
+    // `a cc ...` directly and are updated independently of armyknife.
+    #[command(
+        subcommand,
+        alias = "cc",
+        visible_alias = "ag",
+        subcommand_help_heading = "Common commands",
+        after_help = "Run 'a agent help --all' to list all public commands."
+    )]
     Agent(AgentCommands),
 
     /// GitHub-related tools

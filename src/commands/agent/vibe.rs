@@ -383,7 +383,10 @@ mod tests {
             Cli::try_parse_from(["a", "agent", "vibe", "on"]).expect("vibe command should parse");
 
         assert!(
-            cli.command == Commands::Agent(super::super::AgentCommands::Vibe(VibeCommands::On))
+            cli.command
+                == Commands::Agent(super::super::AgentCommands::More(
+                    super::super::MoreCommands::Vibe(VibeCommands::On),
+                ))
         );
     }
 
@@ -392,9 +395,9 @@ mod tests {
         let cli = Cli::try_parse_from(["a", "agent", "vibe", "grant", "child-session"])
             .expect("vibe grant command should parse");
         let actual_session_id = match cli.command {
-            Commands::Agent(super::super::AgentCommands::Vibe(VibeCommands::Grant {
-                session_id,
-            })) => Some(session_id),
+            Commands::Agent(super::super::AgentCommands::More(
+                super::super::MoreCommands::Vibe(VibeCommands::Grant { session_id }),
+            )) => Some(session_id),
             _ => None,
         };
 

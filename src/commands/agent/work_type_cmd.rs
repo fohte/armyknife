@@ -410,7 +410,7 @@ mod tests {
 
     use super::*;
     use crate::commands::agent::types::{PersistentSkillDelivery, SessionStatus};
-    use crate::commands::agent::{AgentCommands, store};
+    use crate::commands::agent::{AgentCommands, MoreCommands, store};
     use crate::shared::config::{
         AgentWorkTypeColor, AgentWorkTypeNamedColor, RepoAgentConfig, RepoConfig,
     };
@@ -424,21 +424,23 @@ mod tests {
     #[rstest]
     #[case::set(
         &["a", "work-type", "set", "sample-role", "--session", "sample-session"],
-        AgentCommands::WorkType(WorkTypeCommands::Set(SetArgs {
+        AgentCommands::More(MoreCommands::WorkType(WorkTypeCommands::Set(SetArgs {
             name: "sample-role".to_owned(),
             session: Some("sample-session".to_owned()),
-        }))
+        })))
     )]
     #[case::clear(
         &["a", "work-type", "clear"],
-        AgentCommands::WorkType(WorkTypeCommands::Clear(SessionArgs { session: None }))
+        AgentCommands::More(MoreCommands::WorkType(WorkTypeCommands::Clear(SessionArgs {
+            session: None,
+        })))
     )]
     #[case::show(
         &["a", "work-type", "show", "--session", "sample-session", "--json"],
-        AgentCommands::WorkType(WorkTypeCommands::Show(ShowArgs {
+        AgentCommands::More(MoreCommands::WorkType(WorkTypeCommands::Show(ShowArgs {
             session: Some("sample-session".to_owned()),
             json: true,
-        }))
+        })))
     )]
     fn parses_work_type_commands(#[case] argv: &[&str], #[case] expected: AgentCommands) {
         let actual = TestCli::try_parse_from(argv.iter().copied())

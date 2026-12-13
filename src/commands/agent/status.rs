@@ -199,10 +199,12 @@ mod tests {
 
         assert!(
             cli.command
-                == super::super::AgentCommands::Status(StatusCommands::Set(SetArgs {
-                    kind: "awaiting_build".to_string(),
-                    note: "waiting for a build".to_string(),
-                }))
+                == super::super::AgentCommands::More(super::super::MoreCommands::Status(
+                    StatusCommands::Set(SetArgs {
+                        kind: "awaiting_build".to_string(),
+                        note: "waiting for a build".to_string(),
+                    }),
+                ))
         );
     }
 

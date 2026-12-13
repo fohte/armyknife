@@ -2,6 +2,8 @@
 
 Use `a agent new` to start a session in tmux, `a agent resume` to continue a recorded session, and `a agent close` to end one. Session state and provider hook setup are described in [Session tracking](session-tracking.md); launch engine and model selection is described in [Profiles](profiles.md).
 
+Run `a agent help --all` to list all public agent commands.
+
 ## Start a session
 
 Start in the current repository without creating a worktree:

@@ -84,11 +84,13 @@ mod tests {
             .command;
         assert!(
             actual
-                == crate::commands::agent::AgentCommands::Peer(super::super::PeerCommands::Detach(
-                    DetachArgs {
-                        session_id: "session-x".to_string(),
-                    }
-                ))
+                == crate::commands::agent::AgentCommands::More(
+                    crate::commands::agent::MoreCommands::Peer(super::super::PeerCommands::Detach(
+                        DetachArgs {
+                            session_id: "session-x".to_string(),
+                        }
+                    ),),
+                )
         );
     }
 

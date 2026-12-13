@@ -78,7 +78,9 @@ mod window_status;
 pub(crate) mod work_type_cmd;
 pub(crate) mod work_types;
 
-use clap::Subcommand;
+use clap::{Command as ClapCommand, CommandFactory, Subcommand};
+
+use crate::cli::Cli;
 
 pub(crate) use display::{display_label, repo_name};
 pub(crate) use hook::process_self_check;
@@ -129,38 +131,25 @@ pub use window_status::WindowStatusArgs;
 pub use work_type_cmd::WorkTypeCommands;
 
 #[derive(Subcommand, Clone, PartialEq, Eq)]
+#[command(disable_help_subcommand = true)]
 pub enum AgentCommands {
     /// Start a Claude Code session in a new worktree
     New(NewArgs),
 
-    /// Start Codex and bind its thread ID to the current tmux pane
-    Codex(CodexArgs),
-
-    /// Print the current agent engine as JSON
-    Current(current::CurrentArgs),
-
-    /// Delete merged or closed worktrees
-    Clean(CleanArgs),
+    /// Resume a Claude Code session from tmux pane's user option
+    #[command(visible_alias = "r")]
+    Resume(ResumeArgs),
 
     /// Safely close an agent session and its tmux pane
     #[command(visible_alias = "c")]
     Close(CloseArgs),
 
-    /// Associate crit reviews with agent sessions and open them in tmux floating panes
-    #[command(subcommand)]
-    Crit(CritCommands),
-
-    /// Register named local web interfaces with agent sessions
-    #[command(name = "web-ui", subcommand)]
-    WebUi(WebUiCommands),
-
-    /// Provider hook commands and hook event handling
-    #[command(hide = true)]
-    Hook(HookNamespaceArgs),
-
     /// List Claude Code sessions
     #[command(visible_alias = "ls")]
     List(ListArgs),
+
+    /// Focus on a Claude Code session's tmux pane
+    Focus(FocusArgs),
 
     /// Watch Claude Code sessions in real-time (TUI)
     Watch(WatchArgs),
@@ -169,57 +158,23 @@ pub enum AgentCommands {
     #[command(name = "watch-web")]
     WatchWeb(WatchWebArgs),
 
-    /// Focus on a Claude Code session's tmux pane
-    Focus(FocusArgs),
+    /// Delete merged or closed worktrees
+    Clean(CleanArgs),
 
-    /// Set the calling session's reason for stopping
-    #[command(subcommand)]
-    Status(StatusCommands),
-
-    /// Record structured proposals for watch-web
-    #[command(subcommand)]
-    Proposal(ProposalCommands),
-
-    /// Record user tasks for watch-web
-    #[command(subcommand)]
-    Todo(TodoCommands),
-
-    /// Print a link to a message in the calling session
-    #[command(name = "message", subcommand)]
-    Message(message_link::MessageCommands),
-
-    /// Reduce the size of a Claude Code transcript
-    #[command(subcommand)]
-    Transcript(TranscriptCommands),
-
-    /// Set the calling session's title
-    #[command(subcommand)]
-    Title(TitleCommands),
-    /// Set, clear, or inspect a session's work type
-    #[command(name = "work-type", subcommand)]
-    WorkType(WorkTypeCommands),
     /// Select a launch profile and inspect its type settings
     #[command(subcommand)]
     Profile(ProfileCommands),
 
-    /// Enable, disable, or check vibe mode for the calling session tree
-    #[command(subcommand)]
-    Vibe(VibeCommands),
+    /// Print this message or the help of the given subcommand(s)
+    #[command(name = "help")]
+    Help(AgentHelpArgs),
 
-    /// Resume a Claude Code session from tmux pane's user option
-    #[command(visible_alias = "r")]
-    Resume(ResumeArgs),
+    #[command(flatten)]
+    More(MoreCommands),
 
-    /// Resolve SendMessage target names for related Claude Code sessions
-    #[command(subcommand)]
-    Peer(PeerCommands),
-
-    /// Pause idle sessions and close those with merged pull requests
-    Sweep(SweepArgs),
-
-    /// Run a command in the background and notify this session when it finishes
-    #[command(subcommand)]
-    Bg(BgCommands),
+    /// Provider hook commands and hook event handling
+    #[command(hide = true)]
+    Hook(HookNamespaceArgs),
 
     /// Tmux integration commands
     #[command(hide = true, subcommand)]
@@ -233,10 +188,107 @@ pub enum AgentCommands {
     Compatibility(CompatCommands),
 }
 
+#[derive(clap::Args, Clone, PartialEq, Eq)]
+pub struct AgentHelpArgs {
+    /// List all public commands
+    #[arg(short, long)]
+    pub all: bool,
+
+    /// Command whose help to print
+    #[arg(value_name = "COMMAND")]
+    pub commands: Vec<String>,
+}
+
+#[derive(Subcommand, Clone, PartialEq, Eq)]
+// Each flattened variant must be hidden individually; hiding this enum hides `agent`.
+pub enum MoreCommands {
+    /// Start Codex and bind its thread ID to the current tmux pane
+    #[command(hide = true)]
+    Codex(CodexArgs),
+
+    /// Print the current agent engine as JSON
+    #[command(hide = true)]
+    Current(current::CurrentArgs),
+
+    /// Associate crit reviews with agent sessions and open them in tmux floating panes
+    #[command(hide = true, subcommand)]
+    Crit(CritCommands),
+
+    /// Register named local web interfaces with agent sessions
+    #[command(hide = true, name = "web-ui", subcommand)]
+    WebUi(WebUiCommands),
+
+    /// Set the calling session's reason for stopping
+    #[command(hide = true, subcommand)]
+    Status(StatusCommands),
+
+    /// Record structured proposals for watch-web
+    #[command(hide = true, subcommand)]
+    Proposal(ProposalCommands),
+
+    /// Record user tasks for watch-web
+    #[command(hide = true, subcommand)]
+    Todo(TodoCommands),
+
+    /// Print a link to a message in the calling session
+    #[command(hide = true, name = "message", subcommand)]
+    Message(message_link::MessageCommands),
+
+    /// Reduce the size of a Claude Code transcript
+    #[command(hide = true, subcommand)]
+    Transcript(TranscriptCommands),
+
+    /// Set the calling session's title
+    #[command(hide = true, subcommand)]
+    Title(TitleCommands),
+
+    /// Set, clear, or inspect a session's work type
+    #[command(hide = true, name = "work-type", subcommand)]
+    WorkType(WorkTypeCommands),
+
+    /// Enable, disable, or check vibe mode for the calling session tree
+    #[command(hide = true, subcommand)]
+    Vibe(VibeCommands),
+
+    /// Resolve SendMessage target names for related Claude Code sessions
+    #[command(hide = true, subcommand)]
+    Peer(PeerCommands),
+
+    /// Pause idle sessions and close those with merged pull requests
+    #[command(hide = true)]
+    Sweep(SweepArgs),
+
+    /// Run a command in the background and notify this session when it finishes
+    #[command(hide = true, subcommand)]
+    Bg(BgCommands),
+}
+
 impl AgentCommands {
     pub async fn run(&self) -> anyhow::Result<Option<i32>> {
         match self {
             Self::New(args) => new::run(args)?,
+            Self::Resume(args) => resume::run(args)?,
+            Self::Close(args) => close::run(args).await?,
+            Self::List(args) => list::run(args)?,
+            Self::Focus(args) => focus::run(args)?,
+            Self::Watch(args) => watch::run(args)?,
+            Self::WatchWeb(args) => watch_web::run(args).await?,
+            Self::Clean(args) => clean::run(args).await?,
+            Self::Profile(command) => profile::run(command)?,
+            Self::Help(args) => return print_agent_help(args),
+            Self::More(command) => return command.run().await,
+            Self::Hook(args) => namespaces::run_hook(args)?,
+            Self::Tmux(command) => namespaces::run_tmux(command)?,
+            Self::Internal(command) => namespaces::run_internal(command).await?,
+            Self::Compatibility(command) => command.run().await?,
+        }
+        Ok(None)
+    }
+}
+
+impl MoreCommands {
+    async fn run(&self) -> anyhow::Result<Option<i32>> {
+        match self {
             Self::Codex(args) => codex::run(args)?,
             Self::Current(_) => {
                 let output = current::run(&current::ProcessContext);
@@ -245,15 +297,8 @@ impl AgentCommands {
                 }
                 return Ok(Some(output.exit_code));
             }
-            Self::Clean(args) => clean::run(args).await?,
-            Self::Close(args) => close::run(args).await?,
             Self::Crit(command) => crit::run(command)?,
             Self::WebUi(command) => web_ui::run(command)?,
-            Self::Hook(args) => namespaces::run_hook(args)?,
-            Self::List(args) => list::run(args)?,
-            Self::Watch(args) => watch::run(args)?,
-            Self::WatchWeb(args) => watch_web::run(args).await?,
-            Self::Focus(args) => focus::run(args)?,
             Self::Status(command) => status::run(command)?,
             Self::Proposal(command) => {
                 let stdout = std::io::stdout();
@@ -264,25 +309,194 @@ impl AgentCommands {
             Self::Transcript(command) => transcript::run(command)?,
             Self::Title(command) => title::run(command)?,
             Self::WorkType(command) => work_type_cmd::run(command)?,
-            Self::Profile(command) => profile::run(command)?,
             Self::Vibe(command) => vibe::run(command)?,
-            Self::Resume(args) => resume::run(args)?,
-            Self::Peer(cmd) => peer::run(cmd)?,
+            Self::Peer(command) => peer::run(command)?,
             Self::Sweep(args) => sweep::run(args).await?,
-            Self::Bg(cmd) => return bg::run(cmd),
-            Self::Tmux(command) => namespaces::run_tmux(command)?,
-            Self::Internal(command) => namespaces::run_internal(command).await?,
-            Self::Compatibility(command) => command.run().await?,
+            Self::Bg(command) => return bg::run(command),
         }
         Ok(None)
     }
 }
 
+fn agent_help_error(args: &AgentHelpArgs) -> anyhow::Result<clap::Error> {
+    let mut command = agent_help_command(args.all && args.commands.is_empty());
+    let mut arguments = vec!["a".to_owned(), "agent".to_owned()];
+    arguments.extend(args.commands.iter().cloned());
+    arguments.push("--help".to_owned());
+
+    command
+        .try_get_matches_from_mut(arguments)
+        .err()
+        .ok_or_else(|| anyhow::anyhow!("help request did not produce a clap error"))
+}
+
+fn print_agent_help(args: &AgentHelpArgs) -> anyhow::Result<Option<i32>> {
+    let error = agent_help_error(args)?;
+    let exit_code = error.exit_code();
+    error.print()?;
+    Ok(Some(exit_code))
+}
+
+fn agent_help_command(all: bool) -> ClapCommand {
+    let mut command = Cli::command();
+    if all {
+        let more_commands = MoreCommands::augment_subcommands(ClapCommand::new("x"))
+            .get_subcommands()
+            .map(|subcommand| subcommand.get_name().to_owned())
+            .collect::<Vec<_>>();
+        command = command.mut_subcommand("agent", |mut agent| {
+            for name in more_commands {
+                agent = agent.mut_subcommand(name, |subcommand| subcommand.hide(false));
+            }
+            agent
+                .subcommand_help_heading("Commands")
+                .after_help(None::<&'static str>)
+        });
+    }
+    command
+}
+
 #[cfg(test)]
 mod tests {
-    use clap::CommandFactory;
+    use clap::{CommandFactory, Parser};
+    use indoc::indoc;
+    use rstest::rstest;
 
     use crate::cli::Cli;
+
+    use super::{AgentCommands, agent_help_error};
+
+    const COMMON_HELP: &str = indoc! {"
+        Manage AI agent sessions
+
+        Usage: a agent <COMMAND>
+
+        Common commands:
+          new        Start a Claude Code session in a new worktree
+          resume     Resume a Claude Code session from tmux pane's user option [alias: r]
+          close      Safely close an agent session and its tmux pane [alias: c]
+          list       List Claude Code sessions [alias: ls]
+          focus      Focus on a Claude Code session's tmux pane
+          watch      Watch Claude Code sessions in real-time (TUI)
+          watch-web  Start the local web UI for watching agent sessions
+          clean      Delete merged or closed worktrees
+          profile    Select a launch profile and inspect its type settings
+          help       Print this message or the help of the given subcommand(s)
+
+        Options:
+          -h, --help  Print help
+
+        Run 'a agent help --all' to list all public commands.
+    "};
+
+    const ALL_HELP: &str = indoc! {"
+        Manage AI agent sessions
+
+        Usage: a agent <COMMAND>
+
+        Commands:
+          new         Start a Claude Code session in a new worktree
+          resume      Resume a Claude Code session from tmux pane's user option [alias: r]
+          close       Safely close an agent session and its tmux pane [alias: c]
+          list        List Claude Code sessions [alias: ls]
+          focus       Focus on a Claude Code session's tmux pane
+          watch       Watch Claude Code sessions in real-time (TUI)
+          watch-web   Start the local web UI for watching agent sessions
+          clean       Delete merged or closed worktrees
+          profile     Select a launch profile and inspect its type settings
+          help        Print this message or the help of the given subcommand(s)
+          codex       Start Codex and bind its thread ID to the current tmux pane
+          current     Print the current agent engine as JSON
+          crit        Associate crit reviews with agent sessions and open them in tmux floating panes
+          web-ui      Register named local web interfaces with agent sessions
+          status      Set the calling session's reason for stopping
+          proposal    Record structured proposals for watch-web
+          todo        Record user tasks for watch-web
+          message     Print a link to a message in the calling session
+          transcript  Reduce the size of a Claude Code transcript
+          title       Set the calling session's title
+          work-type   Set, clear, or inspect a session's work type
+          vibe        Enable, disable, or check vibe mode for the calling session tree
+          peer        Resolve SendMessage target names for related Claude Code sessions
+          sweep       Pause idle sessions and close those with merged pull requests
+          bg          Run a command in the background and notify this session when it finishes
+
+        Options:
+          -h, --help  Print help
+    "};
+
+    const UNKNOWN_COMMAND: &str = indoc! {"
+        error: unrecognized subcommand 'zzzzzz'
+
+        Usage: a agent <COMMAND>
+
+        For more information, try '--help'.
+    "};
+
+    #[rstest]
+    #[case::direct_agent_help(
+        &["a", "agent", "--help"],
+        COMMON_HELP,
+        0,
+    )]
+    #[case::help_without_arguments(
+        &["a", "agent", "help"],
+        COMMON_HELP,
+        0,
+    )]
+    #[case::help_all_long_flag(
+        &["a", "agent", "help", "--all"],
+        ALL_HELP,
+        0,
+    )]
+    #[case::help_all_short_flag(
+        &["a", "agent", "help", "-a"],
+        ALL_HELP,
+        0,
+    )]
+    #[case::unknown_command(
+        &["a", "agent", "help", "zzzzzz"],
+        UNKNOWN_COMMAND,
+        2,
+    )]
+    fn agent_help_renders_expected_output(
+        #[case] arguments: &'static [&'static str],
+        #[case] expected_output: &'static str,
+        #[case] expected_exit_code: i32,
+    ) {
+        let error = parse_help_error(arguments);
+        assert_eq!(
+            (error.exit_code(), error.render().to_string()),
+            (expected_exit_code, expected_output.to_owned())
+        );
+    }
+
+    #[rstest]
+    #[case::nested_command(&["a", "agent", "help", "peer", "notify"])]
+    #[case::command_takes_precedence_over_all(&[
+        "a", "agent", "help", "--all", "peer", "notify"
+    ])]
+    fn help_command_renders_the_requested_subcommand(#[case] arguments: &'static [&'static str]) {
+        let actual = parse_help_error(arguments);
+        let direct = parse_help_error(&["a", "agent", "peer", "notify", "--help"]);
+
+        assert_eq!(
+            (actual.exit_code(), actual.render().to_string()),
+            (0, direct.render().to_string())
+        );
+    }
+
+    fn parse_help_error(arguments: &[&str]) -> clap::Error {
+        match Cli::try_parse_from(arguments) {
+            Err(error) => error,
+            Ok(cli) => match cli.command {
+                crate::cli::Commands::Agent(AgentCommands::Help(args)) => {
+                    agent_help_error(&args).expect("help should return a clap error")
+                }
+                _ => panic!("the requested arguments should select agent help"),
+            },
+        }
+    }
 
     #[test]
     fn decision_subcommand_is_not_registered() {

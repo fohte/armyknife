@@ -1,7 +1,7 @@
 use anyhow::Result;
 use armyknife::cli::{Cli, Commands};
 use armyknife::commands::agent::{
-    AgentCommands, BgCommands, CompatCommands, HookCommands, InternalCommands,
+    AgentCommands, BgCommands, CompatCommands, HookCommands, InternalCommands, MoreCommands,
     is_caller_target_error,
 };
 use armyknife::shared;
@@ -129,8 +129,11 @@ fn should_auto_update_for_build(command: &Commands, release_build: bool) -> bool
                 | Commands::UpdateGuard
                 | Commands::Completions { .. }
                 | Commands::Doctor(_)
-                | Commands::Agent(AgentCommands::Current(_))
-                | Commands::Agent(AgentCommands::Bg(BgCommands::ReminderHook(_)))
+                | Commands::Agent(AgentCommands::Help(_))
+                | Commands::Agent(AgentCommands::More(MoreCommands::Current(_)))
+                | Commands::Agent(AgentCommands::More(MoreCommands::Bg(
+                    BgCommands::ReminderHook(_),
+                )))
         )
 }
 
@@ -189,6 +192,7 @@ async fn run(command: Commands) -> Result<ExitMode> {
         Commands::UpdateGuard => update::run_update_guard(),
         Commands::Completions { shell } => {
             let mut cmd = Cli::command();
+            add_agent_help_completion_candidates(&mut cmd);
             generate(shell, &mut cmd, "a", &mut std::io::stdout());
         }
     }
@@ -196,14 +200,38 @@ async fn run(command: Commands) -> Result<ExitMode> {
     Ok(exit_mode)
 }
 
+fn add_agent_help_completion_candidates(command: &mut Command) {
+    let Some(agent) = command.find_subcommand("agent") else {
+        return;
+    };
+    if agent.find_subcommand("help").is_none() {
+        return;
+    }
+
+    // AOT completion includes hidden subcommands, so mirror the candidates offered by `agent`.
+    let candidates = agent
+        .get_subcommands()
+        .flat_map(|subcommand| subcommand.get_name_and_visible_aliases())
+        .map(|name| clap::builder::PossibleValue::new(name.to_owned()))
+        .collect::<Vec<_>>();
+
+    *command = command.clone().mut_subcommand("agent", |agent| {
+        agent.mut_subcommand("help", |help| {
+            help.mut_arg("commands", |arg| {
+                arg.value_parser(clap::builder::PossibleValuesParser::new(candidates))
+            })
+        })
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        Cli, Commands, ExitMode, catch_unwind, exit_mode, panic_payload_message,
-        parse_command_from, should_auto_update_for_build,
+        Cli, Commands, ExitMode, add_agent_help_completion_candidates, catch_unwind, exit_mode,
+        panic_payload_message, parse_command_from, should_auto_update_for_build,
     };
     use armyknife::commands::agent::{AgentCommands, WatchArgs};
-    use clap::{CommandFactory, Parser};
+    use clap::{Command, CommandFactory, Parser};
     use rstest::rstest;
 
     #[tokio::test]
@@ -249,6 +277,7 @@ mod tests {
     #[case::release_namespaced_archive(&["a", "agent", "internal", "archive-detached", "--thread-id", "sample-thread", "--parent-pid", "42"], true, false)]
     #[case::release_update_command(&["a", "update"], true, false)]
     #[case::release_update_guard(&["a", "update-guard"], true, false)]
+    #[case::agent_help(&["a", "agent", "help"], true, false)]
     #[case::development_update_command(&["a", "update"], false, false)]
     fn test_should_auto_update(
         #[case] argv: &[&str],
@@ -297,5 +326,88 @@ mod tests {
             .expect("nested command should parse");
 
         assert_eq!(command_kind, expected);
+    }
+
+    #[rstest]
+    #[case::agent_help_candidates(
+        Cli::command(),
+        Some(vec![
+            "new",
+            "resume",
+            "r",
+            "close",
+            "c",
+            "list",
+            "ls",
+            "focus",
+            "watch",
+            "watch-web",
+            "clean",
+            "profile",
+            "help",
+            "codex",
+            "current",
+            "crit",
+            "web-ui",
+            "status",
+            "proposal",
+            "todo",
+            "message",
+            "transcript",
+            "title",
+            "work-type",
+            "vibe",
+            "peer",
+            "sweep",
+            "bg",
+            "hook",
+            "tmux",
+            "internal",
+            "codex-subagent-stop",
+            "cleanup-stale-sessions",
+            "attribution",
+            "permission-notification",
+            "usage",
+            "mark-read",
+            "resurrect",
+            "auto-compact",
+            "window-status",
+            "pane-has-paused",
+            "clean-detached",
+            "generate-title-detached",
+            "archive-detached",
+            "archive-tq-session-detached",
+            "parent-notification",
+            "codex-subagent-stop-worker",
+        ])
+    )]
+    #[case::no_agent_command(Command::new("a"), None)]
+    #[case::agent_without_help_command(
+        Command::new("a").subcommand(Command::new("agent")),
+        None
+    )]
+    fn help_command_completion_candidates_match_agent_subcommands(
+        #[case] mut command: Command,
+        #[case] expected: Option<Vec<&str>>,
+    ) {
+        add_agent_help_completion_candidates(&mut command);
+
+        let actual = command
+            .find_subcommand("agent")
+            .and_then(|agent| agent.find_subcommand("help"))
+            .and_then(|help| {
+                help.get_arguments()
+                    .find(|argument| argument.get_id().as_str() == "commands")
+            })
+            .and_then(|argument| argument.get_value_parser().possible_values())
+            .map(|values| {
+                values
+                    .map(|value| value.get_name().to_owned())
+                    .collect::<Vec<_>>()
+            });
+        let expected =
+            expected.map(|names| names.into_iter().map(str::to_owned).collect::<Vec<_>>());
+
+        assert_eq!(actual, expected);
     }
 }

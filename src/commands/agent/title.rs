@@ -41,7 +41,7 @@ mod tests {
     use tempfile::TempDir;
 
     use crate::commands::agent::types::{Engine, Session, SessionStatus};
-    use crate::commands::agent::{AgentCommands, store};
+    use crate::commands::agent::{AgentCommands, MoreCommands, store};
 
     use super::{SetArgs, TitleCommands, run};
 
@@ -57,7 +57,8 @@ mod tests {
     fn parses_title_set(#[case] title: &str, #[case] expected: &str) {
         let parsed = TestCli::try_parse_from(["a", "title", "set", title])
             .expect("title set command should parse");
-        let AgentCommands::Title(TitleCommands::Set(args)) = parsed.command else {
+        let AgentCommands::More(MoreCommands::Title(TitleCommands::Set(args))) = parsed.command
+        else {
             panic!("title set should select the title command");
         };
 
