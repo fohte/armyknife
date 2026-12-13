@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1159](https://github.com/fohte/armyknife/compare/v0.1.1158...v0.1.1159) (2026-12-13)
+
+
+### Features
+
+* **agent-watch-web:** show role, change work type ([#2835](https://github.com/fohte/armyknife/issues/2835)) ([8927bdc](https://github.com/fohte/armyknife/commit/8927bdcef6840f90ff72b855508655859669b127))
+
 ## [0.1.1158](https://github.com/fohte/armyknife/compare/v0.1.1157...v0.1.1158) (2026-12-13)
 
 
