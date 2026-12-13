@@ -192,6 +192,7 @@ async fn run(command: Commands) -> Result<ExitMode> {
         Commands::UpdateGuard => update::run_update_guard(),
         Commands::Completions { shell } => {
             let mut cmd = Cli::command();
+            add_agent_help_completion_candidates(&mut cmd);
             generate(shell, &mut cmd, "a", &mut std::io::stdout());
         }
     }
@@ -199,11 +200,34 @@ async fn run(command: Commands) -> Result<ExitMode> {
     Ok(exit_mode)
 }
 
+fn add_agent_help_completion_candidates(command: &mut Command) {
+    let Some(agent) = command.find_subcommand("agent") else {
+        return;
+    };
+    if agent.find_subcommand("help").is_none() {
+        return;
+    }
+
+    let candidates = agent
+        .get_subcommands()
+        .flat_map(|subcommand| subcommand.get_name_and_visible_aliases())
+        .map(|name| clap::builder::PossibleValue::new(name.to_owned()))
+        .collect::<Vec<_>>();
+
+    *command = command.clone().mut_subcommand("agent", |agent| {
+        agent.mut_subcommand("help", |help| {
+            help.mut_arg("commands", |arg| {
+                arg.value_parser(clap::builder::PossibleValuesParser::new(candidates))
+            })
+        })
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        Cli, Commands, ExitMode, catch_unwind, exit_mode, panic_payload_message,
-        parse_command_from, should_auto_update_for_build,
+        Cli, Commands, ExitMode, add_agent_help_completion_candidates, catch_unwind, exit_mode,
+        panic_payload_message, parse_command_from, should_auto_update_for_build,
     };
     use armyknife::commands::agent::{AgentCommands, WatchArgs};
     use clap::{CommandFactory, Parser};
@@ -301,5 +325,35 @@ mod tests {
             .expect("nested command should parse");
 
         assert_eq!(command_kind, expected);
+    }
+
+    #[rstest]
+    #[case::help_command_arguments("commands")]
+    fn help_command_completion_candidates_match_agent_subcommands(#[case] argument_id: &str) {
+        let mut command = Cli::command();
+        add_agent_help_completion_candidates(&mut command);
+
+        let agent = command
+            .find_subcommand("agent")
+            .expect("agent command should exist");
+        let expected = agent
+            .get_subcommands()
+            .flat_map(|subcommand| subcommand.get_name_and_visible_aliases())
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let actual = agent
+            .find_subcommand("help")
+            .and_then(|help| {
+                help.get_arguments()
+                    .find(|argument| argument.get_id().as_str() == argument_id)
+            })
+            .and_then(|argument| argument.get_value_parser().possible_values())
+            .map(|values| {
+                values
+                    .map(|value| value.get_name().to_owned())
+                    .collect::<Vec<_>>()
+            });
+
+        assert_eq!(actual, Some(expected));
     }
 }
