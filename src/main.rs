@@ -400,7 +400,13 @@ mod tests {
                     .find(|argument| argument.get_id().as_str() == "commands")
             })
             .and_then(|argument| argument.get_value_parser().possible_values())
-            .map(|values| values.map(|value| value.get_name()).collect::<Vec<_>>());
+            .map(|values| {
+                values
+                    .map(|value| value.get_name().to_owned())
+                    .collect::<Vec<_>>()
+            });
+        let expected =
+            expected.map(|names| names.into_iter().map(str::to_owned).collect::<Vec<_>>());
 
         assert_eq!(actual, expected);
     }
