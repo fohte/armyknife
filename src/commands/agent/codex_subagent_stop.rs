@@ -120,6 +120,7 @@ fn spawn_worker(input: &HookInput) {
         &input.session_id,
         &[
             "agent",
+            "internal",
             "codex-subagent-stop-worker",
             "--session-id",
             &input.session_id,

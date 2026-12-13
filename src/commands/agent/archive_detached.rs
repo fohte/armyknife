@@ -29,6 +29,7 @@ pub fn spawn_after_parent_exit(thread_id: &str) -> Result<()> {
     let parent_pid = std::process::id().to_string();
     let args = [
         "agent",
+        "internal",
         "archive-detached",
         "--thread-id",
         thread_id,

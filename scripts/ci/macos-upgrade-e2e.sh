@@ -238,7 +238,7 @@ send_hook() {
   local event=$2
   local payload=$3
 
-  printf '%s\n' "$payload" | "$binary" agent hook "$event"
+  printf '%s\n' "$payload" | "$binary" agent hook event "$event"
 }
 
 hook_payload() {

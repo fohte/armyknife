@@ -156,8 +156,8 @@ impl CleanProgress {
     }
 }
 
-/// Spawn `a agent clean-detached` as a fully detached process. The child
-/// gets its own session (so `agent watch` exiting cannot send it SIGHUP),
+/// Spawn `a agent internal clean-detached` as a fully detached process. The
+/// child gets its own session (so `agent watch` exiting cannot send it SIGHUP),
 /// its working directory is `/`, and stdio is wired to `/dev/null`.
 /// Returns the `run_id` so the caller can tail the shared log for
 /// matching events.
@@ -184,6 +184,7 @@ pub fn spawn_detached_clean(paths: &[PathBuf]) -> Result<String> {
 
     let args = [
         OsString::from("agent"),
+        OsString::from("internal"),
         OsString::from("clean-detached"),
         OsString::from("--paths-file"),
         file_path.clone().into_os_string(),
