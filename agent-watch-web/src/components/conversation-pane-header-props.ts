@@ -44,6 +44,7 @@ export type ConversationPaneHeaderProps = {
   ) => undefined | Promise<string | null>
   workTypes?: readonly WorkTypeOption[]
   workTypeStatus?: WorkTypeStatus | null
+  skillModifiedAt?: string | null
   workTypePending?: boolean
   onSelectWorkType?: (workType: string | null) => void
 }

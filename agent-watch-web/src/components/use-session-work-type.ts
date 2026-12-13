@@ -43,7 +43,10 @@ export function useSessionWorkType({
         if (current) setResponseState({ sessionId, response: nextResponse })
       },
       (requestError) => {
-        if (current) setErrorState({ sessionId, error: requestError.message })
+        if (current) {
+          setResponseState(null)
+          setErrorState({ sessionId, error: requestError.message })
+        }
       },
     )
     return () => {

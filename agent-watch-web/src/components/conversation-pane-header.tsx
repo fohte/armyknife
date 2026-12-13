@@ -62,6 +62,7 @@ export function ConversationPaneHeader({
   onRestartSession,
   workTypes = [],
   workTypeStatus = null,
+  skillModifiedAt = null,
   workTypePending = false,
   onSelectWorkType,
 }: ConversationPaneHeaderProps) {
@@ -76,6 +77,8 @@ export function ConversationPaneHeader({
     if (isMobile && !open && statusPanelOpen) onToggleStatusPanel()
   }
   const [mobileVibeOpen, setMobileVibeOpen] = useState(false)
+  const [mobileWorkTypeSelectorOpen, setMobileWorkTypeSelectorOpen] =
+    useState(false)
   const canRestart = actions?.restart === true && onRestartSession !== undefined
   const restartWhenIdlePending = session.restartWhenIdle === true
   const pullRequests = getSessionPullRequests(session)
@@ -325,8 +328,17 @@ export function ConversationPaneHeader({
                 setMobileVibeOpen(true)
               }}
               onRestartSession={onRestartSession}
+              repository={session.repo}
               workTypes={workTypes}
-              currentWorkType={workTypeStatus?.work_type ?? null}
+              currentWorkType={
+                workTypeStatus === null
+                  ? (session.workType ?? null)
+                  : workTypeStatus.work_type
+              }
+              workTypeStatus={workTypeStatus}
+              skillModifiedAt={skillModifiedAt}
+              workTypeSelectorOpen={mobileWorkTypeSelectorOpen}
+              onWorkTypeSelectorOpenChange={setMobileWorkTypeSelectorOpen}
               workTypePending={workTypePending}
               {...(onSelectWorkType === undefined ? {} : { onSelectWorkType })}
             />
@@ -427,8 +439,15 @@ export function ConversationPaneHeader({
                         : { onClose })}
                       onEditTitle={editTitle}
                       onRestartSession={onRestartSession}
+                      repository={session.repo}
                       workTypes={workTypes}
-                      currentWorkType={workTypeStatus?.work_type ?? null}
+                      currentWorkType={
+                        workTypeStatus === null
+                          ? (session.workType ?? null)
+                          : workTypeStatus.work_type
+                      }
+                      workTypeStatus={workTypeStatus}
+                      skillModifiedAt={skillModifiedAt}
                       workTypePending={workTypePending}
                       {...(onSelectWorkType === undefined
                         ? {}

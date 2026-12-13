@@ -4,6 +4,8 @@ import { Popover } from '@base-ui/react/popover'
 import { Pin } from 'lucide-react'
 import { useState } from 'react'
 
+import { formatLastUsed } from '#components/format-last-used'
+import { formatSessionLocalTime } from '#components/format-session-time'
 import { MobileSheet } from '#components/mobile-sheet'
 import type { WorkTypeStatus } from '#work-type-api'
 
@@ -13,6 +15,8 @@ type PersistentWorkTypeStatusProps = {
   isMobile?: boolean
   open?: boolean
   onOpenChange?: (open: boolean) => void
+  presentation?: 'trigger' | 'card'
+  workType?: string | null
 }
 
 function isVisibleStatus(status: WorkTypeStatus) {
@@ -29,33 +33,16 @@ function shortVersion(version: string | null) {
   return version?.slice(0, 7) ?? 'Unknown'
 }
 
-function injectedTime(value: string | null) {
-  if (value === null) return 'Not injected yet'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(date)
-}
-
-function changedTime(value: string | null) {
-  if (value === null) return null
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return new Intl.DateTimeFormat(undefined, { timeStyle: 'short' }).format(date)
-}
-
-function statusDescription(status: WorkTypeStatus) {
+function triggerStatusDescription(status: WorkTypeStatus) {
   switch (status.status) {
     case 'applied':
       return null
     case 'pending':
-      return 'Update pending'
+      return '· update pending'
     case 'delivering':
-      return `Delivering ${String(status.delivery_next_part ?? 1)}/${String(status.delivery_parts ?? 1)}`
+      return `· delivering ${String(status.delivery_next_part ?? 1)}/${String(status.delivery_parts ?? 1)}`
     case 'error':
-      return 'Injection failed'
+      return '· injection failed'
     case 'not_persistent':
     case 'ending':
     case 'unsupported_engine':
@@ -63,23 +50,45 @@ function statusDescription(status: WorkTypeStatus) {
   }
 }
 
-function cardStatusDescription(status: WorkTypeStatus) {
-  return status.status === 'applied' ? 'Synced' : statusDescription(status)
+function cardStatus(status: WorkTypeStatus | null) {
+  if (status === null) return null
+  switch (status.status) {
+    case 'applied':
+      return { label: 'Latest injected', className: 'is-applied' }
+    case 'pending':
+      return {
+        label: 'Waiting for the next hook',
+        className: 'is-pending',
+      }
+    case 'delivering':
+      return {
+        label: `Delivering ${String(status.delivery_next_part ?? 1)}/${String(status.delivery_parts ?? 1)}`,
+        className: 'is-delivering',
+      }
+    case 'error':
+      return { label: 'Injection failed', className: 'is-error' }
+    case 'not_persistent':
+    case 'ending':
+    case 'unsupported_engine':
+      return null
+  }
 }
 
 function WorkTypeStatusTriggerContent({
   workType,
   description,
+  statusClass,
 }: {
   workType: string
   description: string | null
+  statusClass: string
 }) {
   return (
     <>
       <Pin aria-hidden="true" size={13} />
       <span>{workType}</span>
       {description === null ? null : (
-        <span className="persistent-work-type-trigger-state">
+        <span className={`persistent-work-type-trigger-state${statusClass}`}>
           {description}
         </span>
       )}
@@ -90,55 +99,85 @@ function WorkTypeStatusTriggerContent({
 function WorkTypeStatusCard({
   status,
   skillModifiedAt,
+  workType,
 }: {
-  status: WorkTypeStatus
+  status: WorkTypeStatus | null
   skillModifiedAt: string | null
+  workType: string | null
 }) {
-  const description = cardStatusDescription(status)
+  const name = status?.work_type ?? workType
+  const currentSkillPath = status?.current_skill_path ?? null
+  const state = cardStatus(status)
+  const injectedTime =
+    status?.injected_at === null || status === null
+      ? null
+      : formatSessionLocalTime(status.injected_at)
+  const injectedRelativeTime =
+    status?.injected_at === null || status === null
+      ? null
+      : formatLastUsed(status.injected_at, new Date())
+  const injectedVersion = status?.version_in_context ?? null
+  const injectedValue =
+    injectedVersion === null && injectedTime === null
+      ? null
+      : `${shortVersion(injectedVersion)} · ${injectedTime ?? 'Unknown'}${injectedRelativeTime === null ? '' : ` (${injectedRelativeTime})`}`
+  const latestVersion = status?.current_skill_version ?? null
+  const changedAt =
+    skillModifiedAt === null ? null : formatSessionLocalTime(skillModifiedAt)
   return (
     <div className="persistent-work-type-card-content">
-      <div className="persistent-work-type-card-heading">
-        <Pin aria-hidden="true" size={15} />
-        <strong>{status.work_type}</strong>
-      </div>
-      <p className="persistent-work-type-card-state">{description}</p>
-      {status.persistent === true ? (
-        <p className="persistent-work-type-card-detail">Persistent role</p>
-      ) : null}
-      {status.current_skill_path === null ? null : (
-        <div className="persistent-work-type-card-field">
-          <span>Skill</span>
-          <code>{status.current_skill_path}</code>
-        </div>
-      )}
-      {status.current_skill_version === null ? null : (
-        <div className="persistent-work-type-card-field">
-          <span>
-            {status.status === 'pending' ? 'Latest version' : 'Version'}
-          </span>
-          <code>{shortVersion(status.current_skill_version)}</code>
-        </div>
-      )}
-      {status.status !== 'pending' || skillModifiedAt === null ? null : (
-        <div className="persistent-work-type-card-field">
-          <span>Changed</span>
-          <span>{changedTime(skillModifiedAt)}</span>
-        </div>
-      )}
-      {status.version_in_context === null ? null : (
-        <div className="persistent-work-type-card-field">
-          <span>Injected version</span>
-          <code>{shortVersion(status.version_in_context)}</code>
-        </div>
-      )}
-      <div className="persistent-work-type-card-field">
-        <span>Last injected</span>
-        <span>{injectedTime(status.injected_at)}</span>
-      </div>
-      {status.error === null ? null : (
-        <p className="persistent-work-type-card-error" role="alert">
-          {status.error}
+      <h2 className="persistent-work-type-card-title">Role</h2>
+      {name === null ? (
+        <p className="persistent-work-type-card-empty">
+          No role. Pick a work type to give this session one.
         </p>
+      ) : (
+        <>
+          <div className="persistent-work-type-card-name-row">
+            <strong>{name}</strong>
+            {status?.persistent === true ? (
+              <span className="persistent-work-type-card-badge">
+                <Pin aria-hidden="true" size={11} />
+                persistent
+              </span>
+            ) : null}
+          </div>
+          {state === null ? null : (
+            <div
+              className={`persistent-work-type-card-state ${state.className}`}
+            >
+              <span aria-hidden="true" />
+              <span>{state.label}</span>
+            </div>
+          )}
+          {status?.error == null ? null : (
+            <p className="persistent-work-type-card-error">{status.error}</p>
+          )}
+          <dl className="persistent-work-type-card-fields">
+            {currentSkillPath === null ? null : (
+              <div className="persistent-work-type-card-field">
+                <dt>Skill</dt>
+                <dd>{currentSkillPath}</dd>
+              </div>
+            )}
+            {injectedValue === null ? null : (
+              <div className="persistent-work-type-card-field">
+                <dt>Injected</dt>
+                <dd>{injectedValue}</dd>
+              </div>
+            )}
+            {status?.status !== 'pending' &&
+            status?.status !== 'delivering' ? null : latestVersion ===
+              null ? null : (
+              <div className="persistent-work-type-card-field">
+                <dt>Latest</dt>
+                <dd>
+                  {`${shortVersion(latestVersion)}${changedAt === null ? '' : ` · changed ${changedAt}`}`}
+                </dd>
+              </div>
+            )}
+          </dl>
+        </>
       )}
     </div>
   )
@@ -150,6 +189,8 @@ export function PersistentWorkTypeStatus({
   isMobile = false,
   open,
   onOpenChange,
+  presentation = 'trigger',
+  workType = null,
 }: PersistentWorkTypeStatusProps) {
   const [localOpen, setLocalOpen] = useState(false)
   const isOpen = open ?? localOpen
@@ -157,15 +198,19 @@ export function PersistentWorkTypeStatus({
     if (open === undefined) setLocalOpen(nextOpen)
     onOpenChange?.(nextOpen)
   }
+  if (presentation === 'card') {
+    return (
+      <WorkTypeStatusCard
+        status={status}
+        skillModifiedAt={skillModifiedAt}
+        workType={workType}
+      />
+    )
+  }
   if (status === null || !isVisibleStatus(status)) return null
 
-  const description = statusDescription(status)
-  const statusClass =
-    status.status === 'pending' || status.status === 'delivering'
-      ? ' is-pending'
-      : status.status === 'error'
-        ? ' is-error'
-        : ''
+  const description = triggerStatusDescription(status)
+  const statusClass = description === null ? '' : ` is-${status.status}`
 
   if (isMobile) {
     return (
@@ -173,7 +218,7 @@ export function PersistentWorkTypeStatus({
         <button
           aria-expanded={isOpen}
           aria-haspopup="dialog"
-          className={`persistent-work-type-trigger${statusClass}`}
+          className="persistent-work-type-trigger"
           type="button"
           onClick={() => {
             setOpen(!isOpen)
@@ -182,6 +227,7 @@ export function PersistentWorkTypeStatus({
           <WorkTypeStatusTriggerContent
             workType={status.work_type}
             description={description}
+            statusClass={statusClass}
           />
         </button>
         {isOpen ? (
@@ -197,6 +243,7 @@ export function PersistentWorkTypeStatus({
             <WorkTypeStatusCard
               status={status}
               skillModifiedAt={skillModifiedAt}
+              workType={status.work_type}
             />
           </MobileSheet>
         ) : null}
@@ -206,13 +253,11 @@ export function PersistentWorkTypeStatus({
 
   return (
     <Popover.Root open={isOpen} onOpenChange={setOpen} modal={false}>
-      <Popover.Trigger
-        className={`persistent-work-type-trigger${statusClass}`}
-        type="button"
-      >
+      <Popover.Trigger className="persistent-work-type-trigger" type="button">
         <WorkTypeStatusTriggerContent
           workType={status.work_type}
           description={description}
+          statusClass={statusClass}
         />
       </Popover.Trigger>
       <Popover.Portal>
@@ -221,6 +266,7 @@ export function PersistentWorkTypeStatus({
             <WorkTypeStatusCard
               status={status}
               skillModifiedAt={skillModifiedAt}
+              workType={status.work_type}
             />
           </Popover.Popup>
         </Popover.Positioner>

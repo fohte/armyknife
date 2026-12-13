@@ -120,7 +120,6 @@ export type ConversationPaneViewProps = {
   workTypes?: readonly WorkTypeOption[]
   workTypeStatus?: WorkTypeStatus | null
   skillModifiedAt?: string | null
-  workTypeError?: string | null
   workTypePending?: boolean
   onSelectWorkType?: (workType: string | null) => void
 }

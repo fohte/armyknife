@@ -5,7 +5,7 @@ import { MobileConversationActionsMenu } from '#components/mobile-conversation-a
 import { RestartSessionConfirmation } from '#components/restart-session-confirmation'
 import type { SessionRowStatusData } from '#session-row-status'
 import type { VibeMode } from '#types'
-import type { WorkTypeOption } from '#work-type-api'
+import type { WorkTypeOption, WorkTypeStatus } from '#work-type-api'
 
 type ConversationHeaderActionsMenuProps = {
   isMobile: boolean
@@ -30,7 +30,12 @@ type ConversationHeaderActionsMenuProps = {
       ) => undefined | Promise<string | null>)
     | undefined
   workTypes?: readonly WorkTypeOption[]
+  repository?: string
   currentWorkType?: string | null
+  workTypeStatus?: WorkTypeStatus | null
+  skillModifiedAt?: string | null
+  workTypeSelectorOpen?: boolean
+  onWorkTypeSelectorOpenChange?: (open: boolean) => void
   workTypePending?: boolean
   onSelectWorkType?: (workType: string | null) => void
 }
@@ -52,7 +57,12 @@ export function ConversationHeaderActionsMenu({
   onOpenVibe,
   onRestartSession,
   workTypes = [],
+  repository = '',
   currentWorkType = null,
+  workTypeStatus = null,
+  skillModifiedAt = null,
+  workTypeSelectorOpen = false,
+  onWorkTypeSelectorOpenChange,
   workTypePending = false,
   onSelectWorkType,
 }: ConversationHeaderActionsMenuProps) {
@@ -96,8 +106,15 @@ export function ConversationHeaderActionsMenu({
       onRestartWhenIdle={() => {
         void restart('whenIdle')
       }}
+      repository={repository}
       workTypes={workTypes}
       currentWorkType={currentWorkType}
+      workTypeStatus={workTypeStatus}
+      skillModifiedAt={skillModifiedAt}
+      workTypeSelectorOpen={workTypeSelectorOpen}
+      {...(onWorkTypeSelectorOpenChange === undefined
+        ? {}
+        : { onWorkTypeSelectorOpenChange })}
       workTypePending={workTypePending}
       {...(onSelectWorkType === undefined ? {} : { onSelectWorkType })}
     />
@@ -119,8 +136,11 @@ export function ConversationHeaderActionsMenu({
       onRestartWhenIdle={() => {
         void restart('whenIdle')
       }}
+      repository={repository}
       workTypes={workTypes}
       currentWorkType={currentWorkType}
+      workTypeStatus={workTypeStatus}
+      skillModifiedAt={skillModifiedAt}
       workTypePending={workTypePending}
       {...(onSelectWorkType === undefined ? {} : { onSelectWorkType })}
     />

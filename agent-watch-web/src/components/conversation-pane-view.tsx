@@ -93,7 +93,6 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     workTypes = [],
     workTypeStatus = null,
     skillModifiedAt = null,
-    workTypeError = null,
     workTypePending = false,
     onSelectWorkType,
   } = props
@@ -337,6 +336,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
         {...(onRestartSession === undefined ? {} : { onRestartSession })}
         workTypes={workTypes}
         workTypeStatus={workTypeStatus}
+        skillModifiedAt={skillModifiedAt}
         workTypePending={workTypePending}
         {...(onSelectWorkType === undefined ? {} : { onSelectWorkType })}
       />
@@ -450,8 +450,6 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
             isMobile={isMobile}
             canInterrupt={actions?.interrupt === true}
             isInterrupting={isInterrupting || interruptPending}
-            workTypeStatus={workTypeStatus}
-            skillModifiedAt={skillModifiedAt}
             attachments={attachments}
             onDraftChange={updateDraft}
             onKeyDown={onComposerKeyDown}
@@ -464,11 +462,6 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
               interrupt()
             }}
           />
-          {workTypeError === null || workTypeError === '' ? null : (
-            <p className="conversation-error" role="alert">
-              {workTypeError}
-            </p>
-          )}
         </>
       )}
       {displayedError != null && displayedError !== '' ? (
@@ -476,7 +469,12 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
           {displayedError}
         </p>
       ) : null}
-      <SessionUsageRow isMobile={isMobile} usage={sessionUsage} />
+      <SessionUsageRow
+        isMobile={isMobile}
+        skillModifiedAt={skillModifiedAt}
+        usage={sessionUsage}
+        workTypeStatus={workTypeStatus}
+      />
       <ConversationSelectionReply
         position={selectionReplyPosition}
         onReply={replyToSelection}

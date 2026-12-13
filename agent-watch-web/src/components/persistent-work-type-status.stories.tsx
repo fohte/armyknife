@@ -85,7 +85,7 @@ export const Error: Story = {
 }
 
 export const NoRole: Story = {
-  name: 'The composer has no role status',
+  name: 'The usage row has no role status',
   args: { status: null, open: false },
 }
 
@@ -110,6 +110,6 @@ export const ErrorOnIPhone: Story = {
 }
 
 export const NoRoleOnIPhone: Story = {
-  name: 'The composer has no role status on iPhone',
+  name: 'The usage row has no role status on iPhone',
   args: { isMobile: true, status: null, open: false },
 }

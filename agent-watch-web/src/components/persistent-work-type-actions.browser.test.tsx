@@ -1,4 +1,4 @@
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
@@ -44,6 +44,7 @@ function renderDesktop(onSelectWorkType: (workType: string | null) => void) {
       <DesktopConversationActionsMenu
         open
         workTypes={options}
+        repository="example-org/example-repo"
         currentWorkType="sample-role"
         onSelectWorkType={onSelectWorkType}
       />,
@@ -54,18 +55,25 @@ function renderDesktop(onSelectWorkType: (workType: string | null) => void) {
 function renderMobile(onSelectWorkType: (workType: string | null) => void) {
   const nextRoot = createRoot(container)
   root = nextRoot
-  act(() => {
-    nextRoot.render(
+  function MobileMenuHarness() {
+    const [workTypeSelectorOpen, setWorkTypeSelectorOpen] = useState(false)
+    return (
       <MobileConversationActionsMenu
         sessionId="sample-session"
         isDone={false}
         isStarred={false}
         onEditTitle={() => undefined}
         workTypes={options}
+        repository="example-org/example-repo"
         currentWorkType="sample-role"
+        workTypeSelectorOpen={workTypeSelectorOpen}
+        onWorkTypeSelectorOpenChange={setWorkTypeSelectorOpen}
         onSelectWorkType={onSelectWorkType}
-      />,
+      />
     )
+  }
+  act(() => {
+    nextRoot.render(<MobileMenuHarness />)
   })
 }
 

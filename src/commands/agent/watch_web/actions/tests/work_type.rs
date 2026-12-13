@@ -197,7 +197,7 @@ async fn post_endpoint_reports_available_work_types_for_an_unknown_name(
     assert_eq!(
         response_snapshot(response, &action_context).await,
         expected_snapshot(
-            StatusCode::BAD_GATEWAY,
+            StatusCode::BAD_REQUEST,
             json!({
                 "error": "unknown work type `unknown-role`; available work types: sample-role, sample-watch",
             }),

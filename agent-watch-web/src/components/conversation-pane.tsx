@@ -455,7 +455,6 @@ export function ConversationPane({
       workTypes={workType.workTypes}
       workTypeStatus={workType.status}
       skillModifiedAt={workType.skillModifiedAt}
-      workTypeError={workType.error}
       workTypePending={workType.pending}
       onSelectWorkType={workType.setWorkType}
     />
