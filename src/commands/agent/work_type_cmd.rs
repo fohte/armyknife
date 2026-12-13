@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use clap::{Args, Subcommand};
 use serde::Serialize;
 
@@ -77,6 +77,13 @@ pub(crate) struct WorkTypeStatus {
     pub delivery_parts: Option<usize>,
     pub error: Option<String>,
     pub status: WorkTypeDeliveryStatus,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("unknown work type `{work_type}`; available work types: {available_work_types}")]
+pub(crate) struct UnknownWorkTypeError {
+    work_type: String,
+    available_work_types: String,
 }
 
 pub fn run(command: &WorkTypeCommands) -> Result<()> {
@@ -159,11 +166,15 @@ fn set_work_type_for_session(
     if !available.contains_key(work_type) {
         let mut names = available.keys().map(String::as_str).collect::<Vec<_>>();
         names.sort_unstable();
-        let names = names.join(", ");
-        bail!(
-            "unknown work type `{work_type}`; available work types: {}",
-            if names.is_empty() { "(none)" } else { &names }
-        );
+        return Err(UnknownWorkTypeError {
+            work_type: work_type.to_owned(),
+            available_work_types: if names.is_empty() {
+                "(none)".to_string()
+            } else {
+                names.join(", ")
+            },
+        }
+        .into());
     }
     session.work_type = Some(work_type.to_owned());
     session.work_type_pinned = true;

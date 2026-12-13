@@ -90,6 +90,11 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     onRetryStuckResume = () => Promise.resolve(false),
     retryPending = false,
     sessionRefreshKey = 0,
+    workTypes = [],
+    workTypeStatus = null,
+    skillModifiedAt = null,
+    workTypePending = false,
+    onSelectWorkType,
   } = props
   const actionFeedback = useOptionalAsyncActionFeedback()
   const { usage } = useAgentUsageContext()
@@ -329,6 +334,11 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
         {...(onLater === undefined ? {} : { onLater })}
         {...(onClose === undefined ? {} : { onClose })}
         {...(onRestartSession === undefined ? {} : { onRestartSession })}
+        workTypes={workTypes}
+        workTypeStatus={workTypeStatus}
+        skillModifiedAt={skillModifiedAt}
+        workTypePending={workTypePending}
+        {...(onSelectWorkType === undefined ? {} : { onSelectWorkType })}
       />
       {isMobile ? mobileUpdateNotice : null}
 
@@ -459,7 +469,12 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
           {displayedError}
         </p>
       ) : null}
-      <SessionUsageRow isMobile={isMobile} usage={sessionUsage} />
+      <SessionUsageRow
+        isMobile={isMobile}
+        skillModifiedAt={skillModifiedAt}
+        usage={sessionUsage}
+        workTypeStatus={workTypeStatus}
+      />
       <ConversationSelectionReply
         position={selectionReplyPosition}
         onReply={replyToSelection}

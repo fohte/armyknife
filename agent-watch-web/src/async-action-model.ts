@@ -45,6 +45,9 @@ export type AsyncActionStatus =
   | 'canceledAllRestarts'
   | 'cancelAllRestartsPartial'
   | 'cancelAllRestartsFailed'
+  | 'settingWorkType'
+  | 'workTypeSet'
+  | 'workTypeFailed'
 
 export type AsyncAction = {
   id: number
@@ -63,6 +66,7 @@ export type AsyncAction = {
     | 'until_done'
     | 'restart_all'
     | 'cancel_all_restarts'
+    | 'work_type'
   status: AsyncActionStatus
   command?: string
   initialMessage?: string
@@ -77,6 +81,7 @@ export type AsyncAction = {
   pullRequestHeadSha?: string
   timelineIndex?: number
   untilDoneTarget?: string
+  workTypeName?: string
   message?: string
   error?: string
   retryable?: boolean
@@ -136,6 +141,8 @@ export type AsyncActionOutcome =
   | { status: 'untilDoneResumed' }
   | { status: 'untilDoneFailed'; error: string }
   | { status: 'restartedAll' | 'canceledAllRestarts'; message: string }
+  | { status: 'workTypeSet' }
+  | { status: 'workTypeFailed'; error: string }
   | {
       status: 'restartAllPartial' | 'cancelAllRestartsPartial'
       message: string
@@ -173,6 +180,7 @@ type StartAsyncActionBaseOptions = {
   pullRequestHeadSha?: string
   timelineIndex?: number
   untilDoneTarget?: string
+  workTypeName?: string
   createdAt?: number
   showToast?: boolean
   run: () => Promise<AsyncActionOutcome>
@@ -215,7 +223,8 @@ export function isAsyncActionFailureStatus(status: AsyncActionStatus) {
     status === 'restartAllPartial' ||
     status === 'restartAllFailed' ||
     status === 'cancelAllRestartsPartial' ||
-    status === 'cancelAllRestartsFailed'
+    status === 'cancelAllRestartsFailed' ||
+    status === 'workTypeFailed'
   )
 }
 
@@ -232,7 +241,8 @@ export function isAsyncActionRunningStatus(status: AsyncActionStatus) {
     status === 'launching' ||
     status === 'untilDoneNotifying' ||
     status === 'restartingAll' ||
-    status === 'cancelingAllRestarts'
+    status === 'cancelingAllRestarts' ||
+    status === 'settingWorkType'
   )
 }
 
@@ -267,5 +277,7 @@ export function runningStatusFor(kind: AsyncAction['kind']): AsyncActionStatus {
       return 'restartingAll'
     case 'cancel_all_restarts':
       return 'cancelingAllRestarts'
+    case 'work_type':
+      return 'settingWorkType'
   }
 }

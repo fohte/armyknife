@@ -5,6 +5,7 @@ import { MobileConversationActionsMenu } from '#components/mobile-conversation-a
 import { RestartSessionConfirmation } from '#components/restart-session-confirmation'
 import type { SessionRowStatusData } from '#session-row-status'
 import type { VibeMode } from '#types'
+import type { WorkTypeOption, WorkTypeStatus } from '#work-type-api'
 
 type ConversationHeaderActionsMenuProps = {
   isMobile: boolean
@@ -28,6 +29,13 @@ type ConversationHeaderActionsMenuProps = {
         reportErrorGlobally?: boolean,
       ) => undefined | Promise<string | null>)
     | undefined
+  workTypes?: readonly WorkTypeOption[]
+  repository?: string
+  currentWorkType?: string | null
+  workTypeStatus?: WorkTypeStatus | null
+  skillModifiedAt?: string | null
+  workTypePending?: boolean
+  onSelectWorkType?: (workType: string | null) => void
 }
 
 export function ConversationHeaderActionsMenu({
@@ -46,6 +54,13 @@ export function ConversationHeaderActionsMenu({
   onEditTitle,
   onOpenVibe,
   onRestartSession,
+  workTypes = [],
+  repository,
+  currentWorkType = null,
+  workTypeStatus = null,
+  skillModifiedAt = null,
+  workTypePending = false,
+  onSelectWorkType,
 }: ConversationHeaderActionsMenuProps) {
   const [restartConfirmationOpen, setRestartConfirmationOpen] = useState(false)
   const [restartError, setRestartError] = useState<string | null>(null)
@@ -87,8 +102,18 @@ export function ConversationHeaderActionsMenu({
       onRestartWhenIdle={() => {
         void restart('whenIdle')
       }}
+      repository={repository}
+      workTypes={workTypes}
+      currentWorkType={currentWorkType}
+      workTypeStatus={workTypeStatus}
+      skillModifiedAt={skillModifiedAt}
+      workTypePending={workTypePending}
+      {...(onSelectWorkType === undefined ? {} : { onSelectWorkType })}
     />
-  ) : canRestart || onLater !== undefined || onClose !== undefined ? (
+  ) : canRestart ||
+    onLater !== undefined ||
+    onClose !== undefined ||
+    onSelectWorkType !== undefined ? (
     <DesktopConversationActionsMenu
       canRestart={canRestart}
       restartWhenIdlePending={restartWhenIdlePending}
@@ -103,6 +128,13 @@ export function ConversationHeaderActionsMenu({
       onRestartWhenIdle={() => {
         void restart('whenIdle')
       }}
+      repository={repository}
+      workTypes={workTypes}
+      currentWorkType={currentWorkType}
+      workTypeStatus={workTypeStatus}
+      skillModifiedAt={skillModifiedAt}
+      workTypePending={workTypePending}
+      {...(onSelectWorkType === undefined ? {} : { onSelectWorkType })}
     />
   ) : null
 

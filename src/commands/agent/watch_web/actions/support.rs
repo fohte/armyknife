@@ -125,11 +125,16 @@ where
     tokio::task::spawn_blocking(operation)
         .await
         .map_err(ApiError::internal)?
-        .map_err(ApiError::operation)
+        .map_err(ApiError::from)
 }
 
 impl From<anyhow::Error> for ApiError {
     fn from(error: anyhow::Error) -> Self {
+        if let Some(error) =
+            error.downcast_ref::<crate::commands::agent::work_type_cmd::UnknownWorkTypeError>()
+        {
+            return Self::bad_request(error.to_string());
+        }
         Self::operation(error)
     }
 }
