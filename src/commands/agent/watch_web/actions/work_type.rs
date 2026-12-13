@@ -10,7 +10,7 @@ use crate::commands::agent::work_type_cmd::{
     self, WorkTypeStatus, clear_work_type_in, set_work_type_in,
 };
 use crate::commands::agent::work_types;
-use crate::shared::config::{AgentWorkTypeConfig, Config};
+use crate::shared::config::Config;
 use crate::shared::dirs;
 
 use super::{ActionState, ApiError, load_session, resolve_sessions_dir, run_blocking};
@@ -41,12 +41,7 @@ pub(super) async fn get_work_type(
     RoutePath(id): RoutePath<String>,
 ) -> Result<Json<WorkTypeResponse>, ApiError> {
     let session = load_session(state.clone(), id).await?;
-    let config_loader = state.vibe_config;
-    let response = run_blocking(move || {
-        let config = config_loader();
-        Ok(build_response(&session, &config))
-    })
-    .await?;
+    let response = response_for_session(state, session).await?;
     Ok(Json(response))
 }
 
@@ -56,40 +51,41 @@ pub(super) async fn set_work_type(
     Json(request): Json<SetWorkTypeRequest>,
 ) -> Result<Json<WorkTypeResponse>, ApiError> {
     let session = load_session(state.clone(), id).await?;
+    let work_type = match request.work_type {
+        Value::String(name) => Some(name),
+        Value::Null => None,
+        _ => return Err(ApiError::bad_request("workType must be a string or null")),
+    };
     let sessions_dir =
         resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
-    let session_id = session.session_id.clone();
+    let session_id = session.session_id;
+    let response_session_id = session_id.clone();
     let config_loader = state.vibe_config.clone();
 
-    match request.work_type {
-        Value::String(name) => {
-            let sessions_dir = sessions_dir.clone();
-            let session_id = session_id.clone();
-            let config_loader = config_loader.clone();
-            run_blocking(move || {
-                let config = config_loader();
-                set_work_type_in(&sessions_dir, &session_id, &config, &name)
-            })
-            .await?;
+    run_blocking(move || match work_type {
+        Some(name) => {
+            let config = config_loader();
+            set_work_type_in(&sessions_dir, &session_id, &config, &name)
         }
-        Value::Null => {
-            let sessions_dir = sessions_dir.clone();
-            let session_id = session_id.clone();
-            run_blocking(move || clear_work_type_in(&sessions_dir, &session_id)).await?;
-        }
-        _ => {
-            return Err(ApiError::bad_request("workType must be a string or null"));
-        }
-    }
-
-    let updated_session = load_session(state.clone(), session_id).await?;
-    let config_loader = state.vibe_config;
-    let response = run_blocking(move || {
-        let config = config_loader();
-        Ok(build_response(&updated_session, &config))
+        None => clear_work_type_in(&sessions_dir, &session_id),
     })
     .await?;
+
+    let updated_session = load_session(state.clone(), response_session_id).await?;
+    let response = response_for_session(state, updated_session).await?;
     Ok(Json(response))
+}
+
+async fn response_for_session(
+    state: ActionState,
+    session: Session,
+) -> Result<WorkTypeResponse, ApiError> {
+    let config_loader = state.vibe_config;
+    run_blocking(move || {
+        let config = config_loader();
+        Ok(build_response(&session, &config))
+    })
+    .await
 }
 
 fn build_response(session: &Session, config: &Config) -> WorkTypeResponse {
@@ -107,12 +103,10 @@ fn build_response(session: &Session, config: &Config) -> WorkTypeResponse {
     let skill_modified_at = skill_modified_at(status.current_skill_path.as_deref());
     let mut available_work_types = work_types
         .into_iter()
-        .map(
-            |(name, entry): (String, AgentWorkTypeConfig)| AvailableWorkType {
-                name,
-                persistent: entry.persistent,
-            },
-        )
+        .map(|(name, entry)| AvailableWorkType {
+            name,
+            persistent: entry.persistent,
+        })
         .collect::<Vec<_>>();
     available_work_types.sort_by(|left, right| left.name.cmp(&right.name));
 

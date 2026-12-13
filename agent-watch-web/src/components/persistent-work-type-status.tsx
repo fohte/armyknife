@@ -67,6 +67,26 @@ function cardStatusDescription(status: WorkTypeStatus) {
   return status.status === 'applied' ? 'Synced' : statusDescription(status)
 }
 
+function WorkTypeStatusTriggerContent({
+  workType,
+  description,
+}: {
+  workType: string
+  description: string | null
+}) {
+  return (
+    <>
+      <Pin aria-hidden="true" size={13} />
+      <span>{workType}</span>
+      {description === null ? null : (
+        <span className="persistent-work-type-trigger-state">
+          {description}
+        </span>
+      )}
+    </>
+  )
+}
+
 function WorkTypeStatusCard({
   status,
   skillModifiedAt,
@@ -146,30 +166,24 @@ export function PersistentWorkTypeStatus({
       : status.status === 'error'
         ? ' is-error'
         : ''
-  const trigger = (
-    <button
-      aria-expanded={isOpen}
-      aria-haspopup="dialog"
-      className={`persistent-work-type-trigger${statusClass}`}
-      type="button"
-      onClick={() => {
-        setOpen(!isOpen)
-      }}
-    >
-      <Pin aria-hidden="true" size={13} />
-      <span>{status.work_type}</span>
-      {description === null ? null : (
-        <span className="persistent-work-type-trigger-state">
-          {description}
-        </span>
-      )}
-    </button>
-  )
 
   if (isMobile) {
     return (
       <>
-        {trigger}
+        <button
+          aria-expanded={isOpen}
+          aria-haspopup="dialog"
+          className={`persistent-work-type-trigger${statusClass}`}
+          type="button"
+          onClick={() => {
+            setOpen(!isOpen)
+          }}
+        >
+          <WorkTypeStatusTriggerContent
+            workType={status.work_type}
+            description={description}
+          />
+        </button>
         {isOpen ? (
           <MobileSheet
             className="persistent-work-type-mobile-sheet"
@@ -196,13 +210,10 @@ export function PersistentWorkTypeStatus({
         className={`persistent-work-type-trigger${statusClass}`}
         type="button"
       >
-        <Pin aria-hidden="true" size={13} />
-        <span>{status.work_type}</span>
-        {description === 'Up to date' ? null : (
-          <span className="persistent-work-type-trigger-state">
-            {description}
-          </span>
-        )}
+        <WorkTypeStatusTriggerContent
+          workType={status.work_type}
+          description={description}
+        />
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner side="top" align="start" sideOffset={8}>

@@ -16,23 +16,34 @@ export function useSessionWorkType({
   sessionTitle: string
   refreshKey: number
 }) {
-  const [response, setResponse] = useState<WorkTypeResponse | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [responseState, setResponseState] = useState<{
+    sessionId: string
+    response: WorkTypeResponse
+  } | null>(null)
+  const [errorState, setErrorState] = useState<{
+    sessionId: string
+    error: string
+  } | null>(null)
   const [pending, setPending] = useState(false)
+  const response =
+    responseState?.sessionId === sessionId ? responseState.response : null
+  const error = errorState?.sessionId === sessionId ? errorState.error : null
   const startAsyncAction = useAsyncActionStarter((providerError) => {
-    setError(providerError.message)
+    setErrorState({ sessionId, error: providerError.message })
   })
 
   useEffect(() => {
     let current = true
-    setResponse(null)
-    setError(null)
+    setResponseState((currentResponse) =>
+      currentResponse?.sessionId === sessionId ? currentResponse : null,
+    )
+    setErrorState(null)
     void loadSessionWorkType(sessionId).match(
       (nextResponse) => {
-        if (current) setResponse(nextResponse)
+        if (current) setResponseState({ sessionId, response: nextResponse })
       },
       (requestError) => {
-        if (current) setError(requestError.message)
+        if (current) setErrorState({ sessionId, error: requestError.message })
       },
     )
     return () => {
@@ -43,7 +54,7 @@ export function useSessionWorkType({
   const setWorkType = useCallback(
     (workType: string | null) => {
       if (pending) return
-      setError(null)
+      setErrorState(null)
       startAsyncAction({
         kind: 'work_type',
         sessionId,
@@ -55,12 +66,12 @@ export function useSessionWorkType({
           setPending(false)
           return result.match(
             (nextResponse) => {
-              setResponse(nextResponse)
-              setError(null)
+              setResponseState({ sessionId, response: nextResponse })
+              setErrorState(null)
               return { status: 'workTypeSet' as const }
             },
             (requestError) => {
-              setError(requestError.message)
+              setErrorState({ sessionId, error: requestError.message })
               return {
                 status: 'workTypeFailed' as const,
                 error: requestError.message,

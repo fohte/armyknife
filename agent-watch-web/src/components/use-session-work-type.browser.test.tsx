@@ -190,6 +190,39 @@ it('reloads work type status when the selected session revision changes', async 
   })
 })
 
+it('keeps the current status visible while the same conversation reloads', async () => {
+  let resolveRefresh: ((value: Response) => void) | undefined
+  fetchMock
+    .mockResolvedValueOnce(response(updatedResponse))
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRefresh = resolve
+        }),
+    )
+  renderHarness()
+  await act(async () => {
+    await finishRequest()
+  })
+  await act(async () => {
+    await userEvent.click(requireButton('refresh-session'))
+  })
+
+  expect(workTypeSnapshot()).toEqual({
+    requests: [
+      ['/api/sessions/sample-session/work-type'],
+      ['/api/sessions/sample-session/work-type'],
+    ],
+    status: 'sample-role:pending',
+    error: null,
+  })
+
+  await act(async () => {
+    resolveRefresh?.(response(updatedResponse))
+    await finishRequest()
+  })
+})
+
 it('shows the server reason when a work type update is rejected', async () => {
   fetchMock
     .mockResolvedValueOnce(response(initialResponse))
