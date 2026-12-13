@@ -21,6 +21,7 @@ pub(super) fn spawn(session_id: &str, recipient_session_id: &str, message: &str)
         session_id,
         &[
             "agent",
+            "internal",
             "parent-notification",
             "--session-id",
             session_id,

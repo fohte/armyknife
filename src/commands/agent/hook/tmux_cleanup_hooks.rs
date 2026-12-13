@@ -72,8 +72,12 @@ fn spawn_startup_cleanup_with(
     spawn: impl FnOnce(&Path, &[&str], Option<&Path>) -> std::io::Result<()>,
 ) -> anyhow::Result<()> {
     let executable = executable()?;
-    spawn(&executable, &["agent", "cleanup-stale-sessions"], cwd)
-        .context("failed to start stale session cleanup")
+    spawn(
+        &executable,
+        &["agent", "tmux", "cleanup-stale-sessions"],
+        cwd,
+    )
+    .context("failed to start stale session cleanup")
 }
 
 fn configure_tmux_hooks_for_session_start(session_id: &str) {
@@ -180,9 +184,9 @@ fn cleanup_command(executable: &str, environment: &[(&str, &str)]) -> String {
         .join(" ");
     let executable = shell_quote(executable);
     let shell_command = if assignments.is_empty() {
-        format!("{executable} agent cleanup-stale-sessions")
+        format!("{executable} agent tmux cleanup-stale-sessions")
     } else {
-        format!("{assignments} {executable} agent cleanup-stale-sessions")
+        format!("{assignments} {executable} agent tmux cleanup-stale-sessions")
     };
 
     format!(
@@ -272,7 +276,11 @@ mod tests {
             actual,
             Some((
                 std::path::PathBuf::from("/fixture/bin/a"),
-                vec!["agent".to_owned(), "cleanup-stale-sessions".to_owned()],
+                vec![
+                    "agent".to_owned(),
+                    "tmux".to_owned(),
+                    "cleanup-stale-sessions".to_owned(),
+                ],
                 Some(std::path::PathBuf::from("/fixture/home")),
             )),
         );
@@ -336,32 +344,32 @@ mod tests {
             "set-hook",
             "-g",
             "pane-exited[1000]",
-            "run-shell -b \"PATH=/fixture/bin:/usr/bin XDG_CACHE_HOME=/fixture/cache /fixture/bin/a agent cleanup-stale-sessions >/dev/null 2>&1\"",
+            "run-shell -b \"PATH=/fixture/bin:/usr/bin XDG_CACHE_HOME=/fixture/cache /fixture/bin/a agent tmux cleanup-stale-sessions >/dev/null 2>&1\"",
             ";",
             "set-hook",
             "-g",
             "pane-died[1000]",
-            "run-shell -b \"PATH=/fixture/bin:/usr/bin XDG_CACHE_HOME=/fixture/cache /fixture/bin/a agent cleanup-stale-sessions >/dev/null 2>&1\"",
+            "run-shell -b \"PATH=/fixture/bin:/usr/bin XDG_CACHE_HOME=/fixture/cache /fixture/bin/a agent tmux cleanup-stale-sessions >/dev/null 2>&1\"",
             ";",
             "set-hook",
             "-g",
             "after-kill-pane[1000]",
-            "run-shell -b \"PATH=/fixture/bin:/usr/bin XDG_CACHE_HOME=/fixture/cache /fixture/bin/a agent cleanup-stale-sessions >/dev/null 2>&1\"",
+            "run-shell -b \"PATH=/fixture/bin:/usr/bin XDG_CACHE_HOME=/fixture/cache /fixture/bin/a agent tmux cleanup-stale-sessions >/dev/null 2>&1\"",
             ";",
             "set-hook",
             "-g",
             "window-unlinked[1000]",
-            "run-shell -b \"PATH=/fixture/bin:/usr/bin XDG_CACHE_HOME=/fixture/cache /fixture/bin/a agent cleanup-stale-sessions >/dev/null 2>&1\"",
+            "run-shell -b \"PATH=/fixture/bin:/usr/bin XDG_CACHE_HOME=/fixture/cache /fixture/bin/a agent tmux cleanup-stale-sessions >/dev/null 2>&1\"",
             ";",
             "set-hook",
             "-g",
             "after-kill-window[1000]",
-            "run-shell -b \"PATH=/fixture/bin:/usr/bin XDG_CACHE_HOME=/fixture/cache /fixture/bin/a agent cleanup-stale-sessions >/dev/null 2>&1\"",
+            "run-shell -b \"PATH=/fixture/bin:/usr/bin XDG_CACHE_HOME=/fixture/cache /fixture/bin/a agent tmux cleanup-stale-sessions >/dev/null 2>&1\"",
             ";",
             "set-hook",
             "-g",
             "session-closed[1000]",
-            "run-shell -b \"PATH=/fixture/bin:/usr/bin XDG_CACHE_HOME=/fixture/cache /fixture/bin/a agent cleanup-stale-sessions >/dev/null 2>&1\"",
+            "run-shell -b \"PATH=/fixture/bin:/usr/bin XDG_CACHE_HOME=/fixture/cache /fixture/bin/a agent tmux cleanup-stale-sessions >/dev/null 2>&1\"",
         ]
         .map(str::to_owned)
         .to_vec();
@@ -385,7 +393,7 @@ mod tests {
                     ("XDG_CACHE_HOME", "/fixture/cache/#$data"),
                 ],
             ),
-            "run-shell -b \"HOME='/fixture/home with space' XDG_CACHE_HOME='/fixture/cache/##\\$data' '/fixture/bin/a path' agent cleanup-stale-sessions >/dev/null 2>&1\"",
+            "run-shell -b \"HOME='/fixture/home with space' XDG_CACHE_HOME='/fixture/cache/##\\$data' '/fixture/bin/a path' agent tmux cleanup-stale-sessions >/dev/null 2>&1\"",
         );
     }
 }
