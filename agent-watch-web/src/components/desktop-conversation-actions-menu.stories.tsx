@@ -1,6 +1,12 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { DesktopConversationActionsMenu } from '#components/desktop-conversation-actions-menu'
+import type { WorkTypeOption } from '#work-type-api'
+
+const workTypes: WorkTypeOption[] = [
+  { name: 'sample-role', persistent: true },
+  { name: 'sample-review', persistent: false },
+]
 
 const meta = {
   component: DesktopConversationActionsMenu,
@@ -10,6 +16,9 @@ const meta = {
     onLater: () => undefined,
     onRestart: () => undefined,
     onRestartWhenIdle: () => undefined,
+    workTypes,
+    currentWorkType: 'sample-role',
+    onSelectWorkType: () => undefined,
   },
 } satisfies Meta<typeof DesktopConversationActionsMenu>
 
@@ -21,6 +30,6 @@ export const Closed: Story = {
 }
 
 export const Open: Story = {
-  name: 'The open header menu offers Later, restart, and close actions',
+  name: 'The open header menu offers work type, Later, restart, and close actions',
   args: { open: true },
 }

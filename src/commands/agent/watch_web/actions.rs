@@ -53,6 +53,7 @@ mod title;
 mod todos;
 mod until_done;
 mod vibe;
+mod work_type;
 
 pub(super) use api_error::ApiError;
 use interrupt_locks::InterruptLocks;
@@ -128,6 +129,10 @@ fn router_with_state(state: ActionState) -> Router {
         )
         .merge(restart_all::router())
         .route("/sessions/{id}/vibe", post(vibe::set_vibe))
+        .route(
+            "/sessions/{id}/work-type",
+            get(work_type::get_work_type).post(work_type::set_work_type),
+        )
         .route(
             "/sessions/{id}/messages",
             post(messages::send_message)
@@ -340,6 +345,9 @@ mod tests {
 
     #[path = "title.rs"]
     mod title;
+
+    #[path = "work_type.rs"]
+    mod work_type;
 
     #[path = "pane.rs"]
     mod pane;

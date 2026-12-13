@@ -25,6 +25,7 @@ export type ComposerProps = {
   isBusy?: boolean
   addDisabled?: boolean
   trailingAction?: ReactNode
+  leadingAction?: ReactNode
 }
 
 export function Composer({
@@ -42,6 +43,7 @@ export function Composer({
   isBusy = false,
   addDisabled = false,
   trailingAction,
+  leadingAction,
 }: ComposerProps) {
   return (
     <div className="composer-shell" data-mobile={isMobile ? 'true' : undefined}>
@@ -93,6 +95,7 @@ export function Composer({
         ) : null}
         <div className="composer-input-slot">{children}</div>
         <div className="composer-footer">
+          {leadingAction}
           {onAddAttachments === undefined ? null : (
             <Button
               className="composer-add-button"

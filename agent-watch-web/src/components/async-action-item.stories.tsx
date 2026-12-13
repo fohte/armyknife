@@ -1313,3 +1313,53 @@ export const CancelAllRestartsRequestFailed: Story = {
     form: 'row',
   },
 }
+
+const workTypeAction: AsyncAction = {
+  id: 94,
+  kind: 'work_type',
+  sessionId: 'sample-session',
+  sessionTitle: 'Example session',
+  workTypeName: 'sample-role',
+  status: 'settingWorkType',
+  createdAt: 1_800_000_000_000,
+}
+
+export const WorkTypeUpdateInProgress: Story = {
+  name: 'Activity shows a work type update in progress.',
+  args: { action: workTypeAction, form: 'row' },
+}
+
+export const WorkTypeUpdateSucceeded: Story = {
+  name: 'Activity confirms the work type was updated.',
+  args: {
+    action: { ...workTypeAction, status: 'workTypeSet' },
+    form: 'row',
+  },
+}
+
+export const WorkTypeUpdateFailed: Story = {
+  name: 'Activity shows why the work type update failed.',
+  args: {
+    action: {
+      ...workTypeAction,
+      status: 'workTypeFailed',
+      error: 'The selected work type is no longer available.',
+    },
+    form: 'row',
+  },
+}
+
+export const WorkTypeClearInProgress: Story = {
+  name: 'Activity shows a work type being cleared.',
+  args: {
+    action: {
+      id: 95,
+      kind: 'work_type',
+      sessionId: 'sample-session',
+      sessionTitle: 'Example session',
+      status: 'settingWorkType',
+      createdAt: 1_800_000_000_000,
+    },
+    form: 'row',
+  },
+}

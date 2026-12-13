@@ -21,6 +21,7 @@ import type {
   SkillSuggestion,
   VibeMode,
 } from '#types'
+import type { WorkTypeOption, WorkTypeStatus } from '#work-type-api'
 
 export type ConversationPaneViewProps = {
   session: Session
@@ -116,4 +117,10 @@ export type ConversationPaneViewProps = {
   onRetryStuckResume?: () => Promise<boolean>
   retryPending?: boolean
   sessionRefreshKey?: number
+  workTypes?: readonly WorkTypeOption[]
+  workTypeStatus?: WorkTypeStatus | null
+  skillModifiedAt?: string | null
+  workTypeError?: string | null
+  workTypePending?: boolean
+  onSelectWorkType?: (workType: string | null) => void
 }

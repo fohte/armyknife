@@ -60,6 +60,10 @@ export function ConversationPaneHeader({
   onLater,
   onClose,
   onRestartSession,
+  workTypes = [],
+  workTypeStatus = null,
+  workTypePending = false,
+  onSelectWorkType,
 }: ConversationPaneHeaderProps) {
   const [isEditingTitle, setIsEditingTitle] = useState(titleEditing)
   const [titleDraft, setTitleDraft] = useState(session.title)
@@ -321,6 +325,10 @@ export function ConversationPaneHeader({
                 setMobileVibeOpen(true)
               }}
               onRestartSession={onRestartSession}
+              workTypes={workTypes}
+              currentWorkType={workTypeStatus?.work_type ?? null}
+              workTypePending={workTypePending}
+              {...(onSelectWorkType === undefined ? {} : { onSelectWorkType })}
             />
             {vibeMode === undefined ? null : (
               <VibeModeControl
@@ -401,11 +409,10 @@ export function ConversationPaneHeader({
                       Close
                     </Button>
                   ) : null}
-                  {(
-                    session.category === 'done'
-                      ? canRestart
-                      : onClose !== undefined || canRestart
-                  ) ? (
+                  {(session.category === 'done'
+                    ? canRestart
+                    : onClose !== undefined || canRestart) ||
+                  onSelectWorkType !== undefined ? (
                     <ConversationHeaderActionsMenu
                       isMobile={false}
                       sessionId={session.id}
@@ -420,6 +427,12 @@ export function ConversationPaneHeader({
                         : { onClose })}
                       onEditTitle={editTitle}
                       onRestartSession={onRestartSession}
+                      workTypes={workTypes}
+                      currentWorkType={workTypeStatus?.work_type ?? null}
+                      workTypePending={workTypePending}
+                      {...(onSelectWorkType === undefined
+                        ? {}
+                        : { onSelectWorkType })}
                     />
                   ) : null}
                   {actions?.openInTerminal === true ? (

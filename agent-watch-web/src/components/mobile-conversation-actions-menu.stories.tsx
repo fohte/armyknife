@@ -1,6 +1,12 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { MobileConversationActionsMenu } from '#components/mobile-conversation-actions-menu'
+import type { WorkTypeOption } from '#work-type-api'
+
+const workTypes: WorkTypeOption[] = [
+  { name: 'sample-role', persistent: true },
+  { name: 'sample-review', persistent: false },
+]
 
 const meta = {
   component: MobileConversationActionsMenu,
@@ -18,6 +24,9 @@ const meta = {
     onClose: () => undefined,
     onRestart: () => undefined,
     onRestartWhenIdle: () => undefined,
+    workTypes,
+    currentWorkType: 'sample-role',
+    onSelectWorkType: () => undefined,
   },
 } satisfies Meta<typeof MobileConversationActionsMenu>
 

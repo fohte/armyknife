@@ -5,6 +5,7 @@ import { MobileConversationActionsMenu } from '#components/mobile-conversation-a
 import { RestartSessionConfirmation } from '#components/restart-session-confirmation'
 import type { SessionRowStatusData } from '#session-row-status'
 import type { VibeMode } from '#types'
+import type { WorkTypeOption } from '#work-type-api'
 
 type ConversationHeaderActionsMenuProps = {
   isMobile: boolean
@@ -28,6 +29,10 @@ type ConversationHeaderActionsMenuProps = {
         reportErrorGlobally?: boolean,
       ) => undefined | Promise<string | null>)
     | undefined
+  workTypes?: readonly WorkTypeOption[]
+  currentWorkType?: string | null
+  workTypePending?: boolean
+  onSelectWorkType?: (workType: string | null) => void
 }
 
 export function ConversationHeaderActionsMenu({
@@ -46,6 +51,10 @@ export function ConversationHeaderActionsMenu({
   onEditTitle,
   onOpenVibe,
   onRestartSession,
+  workTypes = [],
+  currentWorkType = null,
+  workTypePending = false,
+  onSelectWorkType,
 }: ConversationHeaderActionsMenuProps) {
   const [restartConfirmationOpen, setRestartConfirmationOpen] = useState(false)
   const [restartError, setRestartError] = useState<string | null>(null)
@@ -87,8 +96,15 @@ export function ConversationHeaderActionsMenu({
       onRestartWhenIdle={() => {
         void restart('whenIdle')
       }}
+      workTypes={workTypes}
+      currentWorkType={currentWorkType}
+      workTypePending={workTypePending}
+      {...(onSelectWorkType === undefined ? {} : { onSelectWorkType })}
     />
-  ) : canRestart || onLater !== undefined || onClose !== undefined ? (
+  ) : canRestart ||
+    onLater !== undefined ||
+    onClose !== undefined ||
+    onSelectWorkType !== undefined ? (
     <DesktopConversationActionsMenu
       canRestart={canRestart}
       restartWhenIdlePending={restartWhenIdlePending}
@@ -103,6 +119,10 @@ export function ConversationHeaderActionsMenu({
       onRestartWhenIdle={() => {
         void restart('whenIdle')
       }}
+      workTypes={workTypes}
+      currentWorkType={currentWorkType}
+      workTypePending={workTypePending}
+      {...(onSelectWorkType === undefined ? {} : { onSelectWorkType })}
     />
   ) : null
 

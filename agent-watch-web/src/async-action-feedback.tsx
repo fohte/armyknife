@@ -172,7 +172,8 @@ export function AsyncActionFeedbackProvider({
           outcome.status === 'untilDoneResumed' ||
           outcome.status === 'launched' ||
           outcome.status === 'restartedAll' ||
-          outcome.status === 'canceledAllRestarts')
+          outcome.status === 'canceledAllRestarts' ||
+          outcome.status === 'workTypeSet')
       ) {
         const timer = setTimeout(() => {
           dismissToast(id)
@@ -238,6 +239,9 @@ export function AsyncActionFeedbackProvider({
           ...(options.untilDoneTarget === undefined
             ? {}
             : { untilDoneTarget: options.untilDoneTarget }),
+          ...(options.workTypeName === undefined
+            ? {}
+            : { workTypeName: options.workTypeName }),
           createdAt: options.createdAt ?? Date.now(),
         },
         ...current.filter((action) => action.id !== replacedActionId),

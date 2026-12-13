@@ -6,16 +6,19 @@ import {
   Ellipsis,
   Hourglass,
   Pencil,
+  Pin,
   RotateCcw,
   Star,
   X,
 } from 'lucide-react'
 import { type Ref, useState } from 'react'
 
+import { MobileSheet } from '#components/mobile-sheet'
 import { useCopySessionId } from '#components/use-copy-session-id'
 import { VibeIndicator } from '#components/vibe-indicator'
 import type { VibeMode } from '#types'
 import { vibeModeShortLabel } from '#vibe-mode'
+import type { WorkTypeOption } from '#work-type-api'
 
 type MobileConversationActionsMenuProps = {
   sessionId: string
@@ -34,6 +37,10 @@ type MobileConversationActionsMenuProps = {
   onOpenVibe?: (() => void) | undefined
   onRestart?: () => void
   onRestartWhenIdle?: () => void
+  workTypes?: readonly WorkTypeOption[]
+  currentWorkType?: string | null
+  workTypePending?: boolean
+  onSelectWorkType?: (workType: string | null) => void
 }
 
 export function MobileConversationActionsMenu({
@@ -53,8 +60,13 @@ export function MobileConversationActionsMenu({
   onOpenVibe,
   onRestart,
   onRestartWhenIdle,
+  workTypes = [],
+  currentWorkType = null,
+  workTypePending = false,
+  onSelectWorkType,
 }: MobileConversationActionsMenuProps) {
   const [isMenuOpen, setIsMenuOpen] = useState(false)
+  const [workTypeSelectorOpen, setWorkTypeSelectorOpen] = useState(false)
   const { status: copySessionIdStatus, copySessionId } =
     useCopySessionId(sessionId)
   const isOpen = open ?? isMenuOpen
@@ -95,9 +107,25 @@ export function MobileConversationActionsMenu({
                   </span>
                 </Menu.Item>
               )}
+              {onSelectWorkType === undefined ? null : (
+                <Menu.Item
+                  className="mobile-conversation-actions-menu-item"
+                  onClick={() => {
+                    setWorkTypeSelectorOpen(true)
+                  }}
+                >
+                  <Pin aria-hidden="true" size={16} />
+                  <span>Work type</span>
+                  <span className="mobile-conversation-actions-menu-state">
+                    {currentWorkType ?? ''}
+                  </span>
+                </Menu.Item>
+              )}
               <Menu.Item
                 className="mobile-conversation-actions-menu-item"
-                onClick={() => onLater?.()}
+                onClick={() => {
+                  onLater?.()
+                }}
               >
                 <Clock3 aria-hidden="true" size={16} />
                 <span>Later</span>
@@ -115,7 +143,9 @@ export function MobileConversationActionsMenu({
               ) : null}
               <Menu.Item
                 className="mobile-conversation-actions-menu-item"
-                onClick={() => onToggleStarred?.(!isStarred)}
+                onClick={() => {
+                  onToggleStarred?.(!isStarred)
+                }}
               >
                 <Star
                   aria-hidden="true"
@@ -198,6 +228,68 @@ export function MobileConversationActionsMenu({
             : 'Could not copy session ID'}
         </span>
       )}
+      {workTypeSelectorOpen && onSelectWorkType !== undefined ? (
+        <MobileSheet
+          className="mobile-work-type-sheet"
+          label="Work type"
+          onClose={() => {
+            setWorkTypeSelectorOpen(false)
+          }}
+          presentation="bottom"
+          portal
+        >
+          <div className="mobile-work-type-sheet-content">
+            <h2>Work type</h2>
+            {workTypes.length === 0 ? (
+              <p className="mobile-work-type-empty">No work types available</p>
+            ) : (
+              <ul className="mobile-work-type-options">
+                {workTypes.map((workType) => (
+                  <li key={workType.name}>
+                    <button
+                      className="mobile-work-type-option"
+                      disabled={workTypePending}
+                      type="button"
+                      onClick={() => {
+                        onSelectWorkType(workType.name)
+                        setWorkTypeSelectorOpen(false)
+                      }}
+                    >
+                      {currentWorkType === workType.name ? (
+                        <Check aria-hidden="true" size={16} />
+                      ) : workType.persistent ? (
+                        <Pin aria-hidden="true" size={16} />
+                      ) : (
+                        <span className="mobile-work-type-option-icon-space" />
+                      )}
+                      <span className="mobile-work-type-option-copy">
+                        <span>{workType.name}</span>
+                        {workType.persistent ? (
+                          <small>Applies at the next hook</small>
+                        ) : null}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {currentWorkType === null ? null : (
+              <button
+                className="mobile-work-type-clear"
+                disabled={workTypePending}
+                type="button"
+                onClick={() => {
+                  onSelectWorkType(null)
+                  setWorkTypeSelectorOpen(false)
+                }}
+              >
+                <X aria-hidden="true" size={16} />
+                Clear role
+              </button>
+            )}
+          </div>
+        </MobileSheet>
+      ) : null}
     </>
   )
 }

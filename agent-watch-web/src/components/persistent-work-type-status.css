@@ -1,0 +1,116 @@
+.persistent-work-type-trigger {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 5px;
+  overflow: hidden;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--aw-radius);
+  background: transparent;
+  color: var(--aw-text-body);
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.4;
+  text-align: left;
+}
+
+.persistent-work-type-trigger > span:first-of-type {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.persistent-work-type-trigger svg {
+  flex: none;
+}
+
+.persistent-work-type-trigger:hover,
+.persistent-work-type-trigger[aria-expanded='true'] {
+  background: var(--aw-bg-pressed);
+}
+
+.persistent-work-type-trigger.is-pending {
+  color: var(--aw-color-warning);
+}
+
+.persistent-work-type-trigger.is-error {
+  color: var(--aw-color-error);
+}
+
+.persistent-work-type-trigger-state {
+  flex: none;
+  font-size: 10px;
+}
+
+.persistent-work-type-card {
+  width: min(320px, calc(100vw - 32px));
+  overflow: hidden;
+  border: 1px solid var(--aw-border-control);
+  border-radius: var(--aw-radius);
+  background: var(--aw-bg-surface);
+  box-shadow: var(--aw-shadow);
+  color: var(--aw-text-body);
+}
+
+.persistent-work-type-card-content {
+  display: grid;
+  gap: 9px;
+  padding: 14px;
+  font-size: 12px;
+}
+
+.persistent-work-type-card-heading {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--aw-text-primary);
+  font-size: 14px;
+}
+
+.persistent-work-type-card-state,
+.persistent-work-type-card-detail,
+.persistent-work-type-card-error {
+  margin: 0;
+}
+
+.persistent-work-type-card-state {
+  color: var(--aw-text-primary);
+  font-weight: 600;
+}
+
+.persistent-work-type-card-detail,
+.persistent-work-type-card-field > span:first-child {
+  color: var(--aw-text-muted);
+}
+
+.persistent-work-type-card-field {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.persistent-work-type-card-field code {
+  overflow-wrap: anywhere;
+  color: var(--aw-text-body);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+}
+
+.persistent-work-type-card-error {
+  overflow-wrap: anywhere;
+  color: var(--aw-color-error);
+}
+
+.persistent-work-type-mobile-sheet {
+  padding: 0;
+  border: 1px solid var(--aw-border-control);
+  border-radius: var(--aw-radius) var(--aw-radius) 0 0;
+  background: var(--aw-bg-surface);
+  color: var(--aw-text-body);
+}
+
+.persistent-work-type-mobile-sheet .persistent-work-type-card-content {
+  padding: 20px 18px calc(20px + env(safe-area-inset-bottom));
+}

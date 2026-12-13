@@ -11,6 +11,7 @@ import {
   handleAttachmentPaste,
 } from '#components/attachment-preview-list'
 import { Composer } from '#components/composer'
+import { PersistentWorkTypeStatus } from '#components/persistent-work-type-status'
 import {
   skillCompletionTextareaAttributes,
   SkillSuggestionList,
@@ -18,6 +19,7 @@ import {
 } from '#components/skill-completion'
 import { useDismissableLayer } from '#components/use-dismissable-layer'
 import type { Session, SkillSuggestion } from '#types'
+import type { WorkTypeStatus } from '#work-type-api'
 
 type MessageComposerProps = {
   draft: string
@@ -41,6 +43,8 @@ type MessageComposerProps = {
   onRemoveAttachment: (id: string) => void
   onSend: () => void
   onInterrupt: () => void
+  workTypeStatus?: WorkTypeStatus | null
+  skillModifiedAt?: string | null
 }
 
 type ComposerAttachment = AttachmentPreview
@@ -67,6 +71,8 @@ export function MessageComposer({
   onRemoveAttachment,
   onSend,
   onInterrupt,
+  workTypeStatus = null,
+  skillModifiedAt = null,
 }: MessageComposerProps) {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const isComposingRef = useRef(false)
@@ -177,6 +183,13 @@ export function MessageComposer({
         statusText={statusText ?? ''}
         isMobile={isMobile}
         isBusy={isProcessingAttachments}
+        leadingAction={
+          <PersistentWorkTypeStatus
+            status={workTypeStatus}
+            skillModifiedAt={skillModifiedAt}
+            isMobile={isMobile}
+          />
+        }
         trailingAction={
           isMobile && canInterrupt ? (
             <Button

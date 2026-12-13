@@ -315,6 +315,34 @@
   opacity: 0.5;
 }
 
+.conversation-actions-menu-chevron {
+  margin-left: auto;
+}
+
+.conversation-work-type-menu {
+  min-width: 230px;
+}
+
+.conversation-work-type-option {
+  min-height: 46px;
+}
+
+.conversation-work-type-option-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.conversation-work-type-option-copy small {
+  color: var(--aw-text-muted);
+  font-size: 10px;
+}
+
+.conversation-work-type-icon-space {
+  width: 14px;
+  flex: 0 0 14px;
+}
+
 .conversation-actions-menu-close {
   display: flex;
   min-height: 36px;

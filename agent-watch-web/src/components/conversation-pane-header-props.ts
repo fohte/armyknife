@@ -5,6 +5,7 @@ import type {
   SessionActions,
   VibeMode,
 } from '#types'
+import type { WorkTypeOption, WorkTypeStatus } from '#work-type-api'
 
 export type ConversationPaneHeaderProps = {
   session: Session
@@ -41,4 +42,8 @@ export type ConversationPaneHeaderProps = {
     sessionId: string,
     mode?: 'immediate' | 'whenIdle',
   ) => undefined | Promise<string | null>
+  workTypes?: readonly WorkTypeOption[]
+  workTypeStatus?: WorkTypeStatus | null
+  workTypePending?: boolean
+  onSelectWorkType?: (workType: string | null) => void
 }

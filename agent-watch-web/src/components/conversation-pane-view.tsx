@@ -90,6 +90,12 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     onRetryStuckResume = () => Promise.resolve(false),
     retryPending = false,
     sessionRefreshKey = 0,
+    workTypes = [],
+    workTypeStatus = null,
+    skillModifiedAt = null,
+    workTypeError = null,
+    workTypePending = false,
+    onSelectWorkType,
   } = props
   const actionFeedback = useOptionalAsyncActionFeedback()
   const { usage } = useAgentUsageContext()
@@ -329,6 +335,10 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
         {...(onLater === undefined ? {} : { onLater })}
         {...(onClose === undefined ? {} : { onClose })}
         {...(onRestartSession === undefined ? {} : { onRestartSession })}
+        workTypes={workTypes}
+        workTypeStatus={workTypeStatus}
+        workTypePending={workTypePending}
+        {...(onSelectWorkType === undefined ? {} : { onSelectWorkType })}
       />
       {isMobile ? mobileUpdateNotice : null}
 
@@ -440,6 +450,8 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
             isMobile={isMobile}
             canInterrupt={actions?.interrupt === true}
             isInterrupting={isInterrupting || interruptPending}
+            workTypeStatus={workTypeStatus}
+            skillModifiedAt={skillModifiedAt}
             attachments={attachments}
             onDraftChange={updateDraft}
             onKeyDown={onComposerKeyDown}
@@ -452,6 +464,11 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
               interrupt()
             }}
           />
+          {workTypeError === null || workTypeError === '' ? null : (
+            <p className="conversation-error" role="alert">
+              {workTypeError}
+            </p>
+          )}
         </>
       )}
       {displayedError != null && displayedError !== '' ? (
