@@ -208,6 +208,7 @@ fn add_agent_help_completion_candidates(command: &mut Command) {
         return;
     }
 
+    // AOT completion includes hidden subcommands, so mirror the candidates offered by `agent`.
     let candidates = agent
         .get_subcommands()
         .flat_map(|subcommand| subcommand.get_name_and_visible_aliases())
