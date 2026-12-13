@@ -31,15 +31,11 @@ const capturedFeed = vi.hoisted(() => ({
   onUsageError: null as (() => void) | null,
 }))
 
-vi.mock('#components/use-session-work-type', () => ({
-  useSessionWorkType: () => ({
-    status: null,
-    workTypes: [],
-    skillModifiedAt: null,
-    pending: false,
-    setWorkType: () => undefined,
-  }),
-}))
+vi.mock('#components/use-session-work-type', async () => {
+  const { createEmptySessionWorkType } =
+    await import('#components/use-session-work-type.test-double')
+  return { useSessionWorkType: createEmptySessionWorkType }
+})
 
 vi.mock('#session-feed', () => ({
   startSessionFeed: (
