@@ -111,7 +111,9 @@ it('selects a work type from the desktop submenu', async () => {
     await userEvent.hover(
       requireItem('.conversation-actions-menu-item', 'Work type'),
     )
-    await new Promise((resolve) => window.setTimeout(resolve, 150))
+    await vi.waitFor(() =>
+      requireItem('.conversation-actions-menu-item', 'sample-review'),
+    )
   })
   await act(async () => {
     await userEvent.click(
