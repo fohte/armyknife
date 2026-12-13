@@ -36,14 +36,16 @@ function requireItem(selector: string, label: string) {
   return item
 }
 
-function renderDesktop(onSelectWorkType: (workType: string | null) => void) {
+function renderDesktop(
+  onSelectWorkType: (workType: string | null) => void,
+  openWorkTypeMenu = false,
+) {
   const nextRoot = createRoot(container)
   root = nextRoot
   act(() => {
     nextRoot.render(
       <DesktopConversationActionsMenu
-        open
-        workTypeMenuOpen
+        {...(openWorkTypeMenu ? { open: true, workTypeMenuOpen: true } : {})}
         workTypes={options}
         repository="example-org/example-repo"
         currentWorkType="sample-role"
@@ -103,6 +105,14 @@ it('selects a work type from the desktop submenu', async () => {
   renderDesktop(onSelectWorkType)
 
   await act(async () => {
+    await userEvent.click(requireButton('More session actions'))
+  })
+  await act(async () => {
+    await userEvent.click(
+      requireItem('.conversation-actions-menu-item', 'Work type'),
+    )
+  })
+  await act(async () => {
     await userEvent.click(
       requireItem('.conversation-actions-menu-item', 'sample-review'),
     )
@@ -112,7 +122,7 @@ it('selects a work type from the desktop submenu', async () => {
 })
 
 it('shows the Work type heading in the desktop submenu', () => {
-  renderDesktop(vi.fn())
+  renderDesktop(vi.fn(), true)
 
   expect(workTypeCardHeadings()).toEqual(['Work type'])
 })
