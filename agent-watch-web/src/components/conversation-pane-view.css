@@ -353,7 +353,7 @@
   height: 1px;
   flex: none;
   margin: 0 16px;
-  background: #2a2a2a;
+  background: var(--aw-border);
 }
 
 .conversation-work-type-icon-space {
@@ -396,9 +396,9 @@
 .conversation-work-type-clear {
   min-height: 26px;
   padding: 0 10px;
-  border: 1px solid #2a2a2a;
+  border: 1px solid var(--aw-border);
   background: transparent;
-  color: #d4d4d8;
+  color: var(--aw-text-body);
   white-space: nowrap;
 }
 

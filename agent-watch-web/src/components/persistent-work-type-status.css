@@ -190,10 +190,6 @@
   color: #d4d4d8;
 }
 
-.persistent-work-type-mobile-sheet .persistent-work-type-card-content {
-  padding: 16px 16px 30px;
-}
-
-.mobile-work-type-sheet .persistent-work-type-card-content {
+.persistent-work-type-card-content.is-mobile-sheet {
   padding: 16px 16px 30px;
 }

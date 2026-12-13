@@ -265,6 +265,7 @@ export function MobileConversationActionsMenu({
               skillModifiedAt={skillModifiedAt}
               status={workTypeStatus}
               workType={currentWorkType}
+              isMobileSheet
             />
             {workTypes.length === 0 ? null : (
               <>
