@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1161](https://github.com/fohte/armyknife/compare/v0.1.1160...v0.1.1161) (2026-12-16)
+
+
+### Bug Fixes
+
+* **agent:** skip notifications for done agents ([#2839](https://github.com/fohte/armyknife/issues/2839)) ([a62b91d](https://github.com/fohte/armyknife/commit/a62b91d47b2858d07025eb8381d1a6653e185360))
+
 ## [0.1.1160](https://github.com/fohte/armyknife/compare/v0.1.1159...v0.1.1160) (2026-12-16)
 
 
