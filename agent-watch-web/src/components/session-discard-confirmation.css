@@ -62,6 +62,24 @@
   border-top: 1px solid var(--aw-border, #2a2a2a);
 }
 
+.session-discard-confirmation__worktree > header {
+  display: grid;
+  gap: 2px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--aw-border, #2a2a2a);
+}
+
+.session-discard-confirmation__worktree > header strong {
+  overflow: hidden;
+  color: var(--aw-text-primary, #fafafa);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-discard-confirmation__worktree > header code {
+  overflow-wrap: anywhere;
+}
+
 .session-discard-confirmation__section-heading {
   display: flex;
   align-items: baseline;

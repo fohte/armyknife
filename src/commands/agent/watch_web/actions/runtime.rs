@@ -46,7 +46,7 @@ pub(in crate::commands::agent::watch_web) trait ActionRuntime:
         keep_worktree: bool,
         stop_and_close: bool,
         close_children: Option<bool>,
-        discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscard>,
+        discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscards>,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
     fn merge_pull_request<'a>(
         &'a self,
@@ -277,7 +277,7 @@ impl ActionRuntime for LiveActionRuntime {
         keep_worktree: bool,
         stop_and_close: bool,
         close_children: Option<bool>,
-        discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscard>,
+        discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscards>,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
         let session = session.clone();
         Box::pin(super::close::run_on_blocking_worker(move || async move {

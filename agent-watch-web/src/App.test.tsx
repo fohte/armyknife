@@ -6393,6 +6393,7 @@ it.each([
       processes: [],
       commitInspectionUnavailable: false,
       processInspectionUnavailable: false,
+      worktrees: [],
     },
     summary: 'Left in the worktree: branch not merged',
   },
@@ -6413,6 +6414,7 @@ it.each([
       processes: [],
       commitInspectionUnavailable: false,
       processInspectionUnavailable: false,
+      worktrees: [],
     },
     summary: 'Left in the worktree: 1 uncommitted file',
   },
@@ -6433,6 +6435,7 @@ it.each([
       processes: [{ pid: 12345, name: 'example-server' }],
       commitInspectionUnavailable: false,
       processInspectionUnavailable: false,
+      worktrees: [],
     },
     summary: 'Left in the worktree: 1 running process',
   },
@@ -6453,12 +6456,26 @@ it.each([
       processes: [],
       commitInspectionUnavailable: false,
       processInspectionUnavailable: true,
+      worktrees: [],
     },
     summary: 'Left in the worktree: process inspection unavailable',
   },
 ])(
   'offers to keep a $caseName and retries Close with that choice',
   async ({ code, message, sessionId, checks, summary }) => {
+    const failureChecks = {
+      ...checks,
+      worktrees: [
+        {
+          sessionId,
+          path: checks.path,
+          changes: checks.changes,
+          commits: checks.commits,
+          commitInspectionUnavailable: checks.commitInspectionUnavailable,
+          branch: checks.branch,
+        },
+      ],
+    }
     const closeBodies: string[] = []
     const fetchMock = vi
       .fn<typeof fetch>()
@@ -6473,7 +6490,7 @@ it.each([
                 JSON.stringify({
                   error: message,
                   code,
-                  checks,
+                  checks: failureChecks,
                 }),
                 { status: 409 },
               )
@@ -6582,6 +6599,7 @@ it('shows every close check in Activity and opens the failed worktree in a termi
     ],
     commitInspectionUnavailable: false,
     processInspectionUnavailable: false,
+    worktrees: [],
   }
   const closeBodies: unknown[] = []
   const requestUrls: string[] = []
@@ -6700,6 +6718,19 @@ it('shows every close check in Activity and opens the failed worktree in a termi
 })
 
 it('requires a new review when the worktree changes during discard confirmation', async () => {
+  const confirmedWorktree = {
+    sessionId: 'session-sample-discard',
+    path: '/worktrees/sample-discard',
+    changes: [{ status: 'M', path: 'src/sample.ts' }],
+    commits: [
+      {
+        sha: '1111111111111111111111111111111111111111',
+        subject: 'add sample behavior',
+      },
+    ],
+    branch: 'feature/sample-discard',
+    commitInspectionUnavailable: false,
+  }
   const confirmedChecks = {
     path: '/worktrees/sample-discard',
     files: ['src/sample.ts'],
@@ -6716,6 +6747,7 @@ it('requires a new review when the worktree changes during discard confirmation'
     processes: [],
     commitInspectionUnavailable: false,
     processInspectionUnavailable: false,
+    worktrees: [confirmedWorktree],
   }
   const changedChecks = {
     ...confirmedChecks,
@@ -6729,6 +6761,22 @@ it('requires a new review when the worktree changes during discard confirmation'
       {
         sha: '2222222222222222222222222222222222222222',
         subject: 'add another sample behavior',
+      },
+    ],
+    worktrees: [
+      {
+        ...confirmedWorktree,
+        changes: [
+          { status: 'M', path: 'src/sample.ts' },
+          { status: '??', path: 'tmp/new-output.log' },
+        ],
+        commits: [
+          ...confirmedWorktree.commits,
+          {
+            sha: '2222222222222222222222222222222222222222',
+            subject: 'add another sample behavior',
+          },
+        ],
       },
     ],
   }
@@ -6886,10 +6934,12 @@ it('requires a new review when the worktree changes during discard confirmation'
       stopAndClose: true,
       closeChildren: true,
       discard: {
-        path: '/worktrees/sample-discard',
-        branch: 'feature/sample-discard',
-        changes: [{ status: 'M', path: 'src/sample.ts' }],
-        commits: ['1111111111111111111111111111111111111111'],
+        'session-sample-discard': {
+          path: '/worktrees/sample-discard',
+          branch: 'feature/sample-discard',
+          changes: [{ status: 'M', path: 'src/sample.ts' }],
+          commits: ['1111111111111111111111111111111111111111'],
+        },
       },
     },
     {
@@ -6897,16 +6947,167 @@ it('requires a new review when the worktree changes during discard confirmation'
       stopAndClose: true,
       closeChildren: true,
       discard: {
-        path: '/worktrees/sample-discard',
-        branch: 'feature/sample-discard',
-        changes: [
-          { status: 'M', path: 'src/sample.ts' },
-          { status: '??', path: 'tmp/new-output.log' },
-        ],
+        'session-sample-discard': {
+          path: '/worktrees/sample-discard',
+          branch: 'feature/sample-discard',
+          changes: [
+            { status: 'M', path: 'src/sample.ts' },
+            { status: '??', path: 'tmp/new-output.log' },
+          ],
+          commits: [
+            '1111111111111111111111111111111111111111',
+            '2222222222222222222222222222222222222222',
+          ],
+        },
+      },
+    },
+  ])
+})
+
+it('discards a descendant worktree when the parent uses the main checkout', async () => {
+  const childSessionId = 'child-with-worktree'
+  const checks = {
+    path: '/checkout/main',
+    files: [],
+    changes: [],
+    commits: [],
+    branch: 'main',
+    merged: true,
+    reason: null,
+    processes: [],
+    commitInspectionUnavailable: false,
+    processInspectionUnavailable: false,
+    worktrees: [
+      {
+        sessionId: childSessionId,
+        path: '/worktrees/child-feature',
+        changes: [],
         commits: [
-          '1111111111111111111111111111111111111111',
-          '2222222222222222222222222222222222222222',
+          {
+            sha: '3333333333333333333333333333333333333333',
+            subject: 'Add the sample export format',
+          },
         ],
+        commitInspectionUnavailable: false,
+        branch: 'feature/sample-export',
+      },
+    ],
+  }
+  const closeBodies: unknown[] = []
+  const fetchMock = vi.fn<typeof fetch>().mockImplementation((input, init) => {
+    if (!requestUrl(input).endsWith('/close')) {
+      return mockSessionActionFetch(input)
+    }
+    closeBodies.push(
+      typeof init?.body === 'string' ? JSON.parse(init.body) : null,
+    )
+    return Promise.resolve(
+      closeBodies.length === 1
+        ? Response.json(
+            {
+              error: 'The child branch has not merged.',
+              code: 'unmerged_worktree',
+              checks,
+            },
+            { status: 409 },
+          )
+        : new Response(null, { status: 204 }),
+    )
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      session('main-checkout-parent', 'Parent session'),
+      session(
+        childSessionId,
+        'Child exporter session',
+        'in_progress',
+        8,
+        'sample project',
+        null,
+        ['main-checkout-parent'],
+      ),
+    ],
+  })
+  act(() => {
+    const parentRow = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('[data-session-row]'),
+    ).find((row) => row.textContent.includes('Parent session'))
+    parentRow?.click()
+    dispatchKey(window, 'e')
+  })
+  await act(async () => {
+    document
+      .querySelector<HTMLInputElement>('input[name="session-close-children"]')
+      ?.click()
+    document
+      .querySelector<HTMLButtonElement>('.confirm-dialog-confirm')
+      ?.click()
+    await flushAsyncState()
+  })
+
+  const discardButton = Array.from(
+    container.querySelectorAll<HTMLButtonElement>(
+      '.async-action-toast-stack button',
+    ),
+  ).find((button) => button.textContent === 'Discard changes…')
+  if (discardButton === undefined) {
+    throw new Error('The close failure did not offer descendant discard')
+  }
+  await act(async () => {
+    discardButton.click()
+    await flushAsyncState()
+  })
+  const confirmation = document.querySelector<HTMLElement>(
+    '.session-discard-confirmation',
+  )
+  const confirmationSnapshot = () => ({
+    sessions: Array.from(
+      confirmation?.querySelectorAll(
+        '.session-discard-confirmation__worktree > header strong',
+      ) ?? [],
+      (element) => element.textContent,
+    ),
+    branches: Array.from(
+      confirmation?.querySelectorAll(
+        '.session-discard-confirmation__worktree > header code',
+      ) ?? [],
+      (element) => element.textContent,
+    ),
+    commits: Array.from(
+      confirmation?.querySelectorAll(
+        '.session-discard-confirmation__subject',
+      ) ?? [],
+      (element) => element.textContent,
+    ),
+  })
+  expect(confirmationSnapshot()).toEqual({
+    sessions: ['Child exporter session'],
+    branches: ['feature/sample-export', '/worktrees/child-feature'],
+    commits: ['Add the sample export format'],
+  })
+  await act(async () => {
+    confirmation
+      ?.querySelector<HTMLButtonElement>('.confirm-dialog-confirm')
+      ?.click()
+    await flushAsyncState()
+  })
+
+  expect(closeBodies).toEqual([
+    { keepWorktree: false, stopAndClose: true, closeChildren: true },
+    {
+      keepWorktree: false,
+      stopAndClose: true,
+      closeChildren: true,
+      discard: {
+        [childSessionId]: {
+          path: '/worktrees/child-feature',
+          branch: 'feature/sample-export',
+          changes: [],
+          commits: ['3333333333333333333333333333333333333333'],
+        },
       },
     },
   ])
@@ -6924,6 +7125,16 @@ it('offers retry and terminal access when a process blocks discard', async () =>
     processes: [],
     commitInspectionUnavailable: false,
     processInspectionUnavailable: false,
+    worktrees: [
+      {
+        sessionId: 'session-process-guard',
+        path: '/worktrees/sample-process-guard',
+        changes: [{ status: 'M', path: 'src/sample.ts' }],
+        commits: [],
+        branch: 'feature/sample-process-guard',
+        commitInspectionUnavailable: false,
+      },
+    ],
   }
   const blockedChecks = {
     ...clearChecks,
@@ -7021,10 +7232,12 @@ it('offers retry and terminal access when a process blocks discard', async () =>
         stopAndClose: true,
         closeChildren: false,
         discard: {
-          path: '/worktrees/sample-process-guard',
-          branch: 'feature/sample-process-guard',
-          changes: [{ status: 'M', path: 'src/sample.ts' }],
-          commits: [],
+          'session-process-guard': {
+            path: '/worktrees/sample-process-guard',
+            branch: 'feature/sample-process-guard',
+            changes: [{ status: 'M', path: 'src/sample.ts' }],
+            commits: [],
+          },
         },
       },
     ],
@@ -7064,6 +7277,21 @@ it('offers a keep-worktree retry after a non-Done session close fails', async ()
                 processes: [],
                 commitInspectionUnavailable: false,
                 processInspectionUnavailable: false,
+                worktrees: [
+                  {
+                    sessionId: 'session-question',
+                    path: '/worktrees/example-session',
+                    changes: [],
+                    commits: [
+                      {
+                        sha: '1111111111111111111111111111111111111111',
+                        subject: 'add example implementation',
+                      },
+                    ],
+                    commitInspectionUnavailable: false,
+                    branch: 'feature/example-session',
+                  },
+                ],
               },
             }),
             {

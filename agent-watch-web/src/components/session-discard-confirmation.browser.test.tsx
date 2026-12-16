@@ -31,11 +31,17 @@ function renderConfirmation(props: {
   act(() => {
     root?.render(
       <SessionDiscardConfirmation
-        sessionName="Update the sample workflow"
-        branchName="feature/sample-update"
-        worktreePath="/workspace/sample"
-        changes={props.changes}
-        commits={props.commits ?? []}
+        sessionName="Close the selected session"
+        worktrees={[
+          {
+            sessionId: 'sample-session',
+            sessionName: 'Update the sample workflow',
+            branchName: 'feature/sample-update',
+            worktreePath: '/workspace/sample',
+            changes: props.changes,
+            commits: props.commits ?? [],
+          },
+        ]}
         onCancel={props.onCancel ?? (() => undefined)}
         onDiscard={props.onDiscard ?? (() => undefined)}
       />,
@@ -175,7 +181,11 @@ it('shows the first seven characters of a commit SHA', () => {
       ),
       (element) => element.textContent,
     )
-  expect(snapshot()).toEqual(['1234567'])
+  expect(snapshot()).toEqual([
+    'feature/sample-update',
+    '/workspace/sample',
+    '1234567',
+  ])
 })
 
 it('calls the matching action callback for each dialog button', async () => {

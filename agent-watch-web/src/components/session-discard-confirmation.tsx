@@ -18,10 +18,14 @@ type DiscardCommit = {
 
 type SessionDiscardConfirmationProps = {
   sessionName: string
-  branchName: string | null
-  worktreePath: string
-  changes: readonly DiscardFileChange[]
-  commits: readonly DiscardCommit[]
+  worktrees: readonly {
+    sessionId: string
+    sessionName: string
+    branchName: string | null
+    worktreePath: string
+    changes: readonly DiscardFileChange[]
+    commits: readonly DiscardCommit[]
+  }[]
   defaultExpandedChanges?: boolean
   defaultExpandedCommits?: boolean
   reviewAgain?: boolean
@@ -56,10 +60,7 @@ function ordered<T extends { isNew?: boolean }>(items: readonly T[]) {
 
 export function SessionDiscardConfirmation({
   sessionName,
-  branchName,
-  worktreePath,
-  changes,
-  commits,
+  worktrees,
   defaultExpandedChanges = false,
   defaultExpandedCommits = false,
   reviewAgain = false,
@@ -67,12 +68,28 @@ export function SessionDiscardConfirmation({
   onCancel,
   onDiscard,
 }: SessionDiscardConfirmationProps) {
-  const [showAllChanges, setShowAllChanges] = useState(defaultExpandedChanges)
-  const [showAllCommits, setShowAllCommits] = useState(defaultExpandedCommits)
+  const [expandedChanges, setExpandedChanges] = useState<ReadonlySet<string>>(
+    () =>
+      new Set(
+        defaultExpandedChanges
+          ? worktrees.map(({ sessionId }) => sessionId)
+          : [],
+      ),
+  )
+  const [expandedCommits, setExpandedCommits] = useState<ReadonlySet<string>>(
+    () =>
+      new Set(
+        defaultExpandedCommits
+          ? worktrees.map(({ sessionId }) => sessionId)
+          : [],
+      ),
+  )
   const changesHeadingId = useId()
   const changesListId = useId()
   const commitsHeadingId = useId()
   const commitsListId = useId()
+  const changes = worktrees.flatMap(({ changes }) => changes)
+  const commits = worktrees.flatMap(({ commits }) => commits)
   const newFileCount = changes.filter(({ isNew }) => isNew === true).length
   const newCommitCount = commits.filter(({ isNew }) => isNew === true).length
   const title = reviewAgain
@@ -83,9 +100,7 @@ export function SessionDiscardConfirmation({
     ? newItems.length > 0
       ? `Nothing was deleted: ${newItems} appeared after you confirmed. Discarding deletes these too.`
       : 'Nothing was deleted. Review the current changes before discarding them.'
-    : `Deletes the worktree${
-        branchName === null ? '' : ` and the local branch ${branchName}`
-      }. Changes that are not saved elsewhere will be lost.`
+    : `Deletes ${formatCount(worktrees.length, 'worktree', 'worktrees')} and closes this session with its selected descendants. Changes that are not saved elsewhere will be lost.`
 
   return (
     <ConfirmDialog
@@ -112,104 +127,141 @@ export function SessionDiscardConfirmation({
       onConfirm={onDiscard}
     >
       <div className="session-discard-confirmation__items">
-        {changes.length > 0 ? (
-          <section aria-labelledby={changesHeadingId}>
-            <div className="session-discard-confirmation__section-heading">
-              <h3 id={changesHeadingId}>Uncommitted changes</h3>
-              <span>{formatCount(changes.length, 'file', 'files')}</span>
-            </div>
-            <ul id={changesListId}>
-              {ordered(changes)
-                .slice(0, showAllChanges ? undefined : ITEMS_PER_SECTION)
-                .map(({ status, path, isNew = false }) => (
-                  <li
-                    className={
-                      isNew
-                        ? 'session-discard-confirmation__new-item'
-                        : undefined
-                    }
-                    key={`${status}:${path}`}
-                  >
-                    <code
-                      className={`session-discard-confirmation__status session-discard-confirmation__status--${status === '??' ? 'untracked' : status.toLowerCase()}`}
-                    >
-                      {status}
-                    </code>
-                    <code className="session-discard-confirmation__path">
-                      {path}
-                    </code>
-                    {isNew ? (
-                      <span className="session-discard-confirmation__new-badge">
-                        New
-                      </span>
-                    ) : null}
-                  </li>
-                ))}
-            </ul>
-            {changes.length > ITEMS_PER_SECTION && !showAllChanges ? (
-              <button
-                aria-controls={changesListId}
-                aria-expanded={showAllChanges}
-                className="session-discard-confirmation__show-more"
-                onClick={() => {
-                  setShowAllChanges(true)
-                }}
-                type="button"
-              >
-                {`Show ${String(changes.length - ITEMS_PER_SECTION)} more`}
-              </button>
-            ) : null}
-          </section>
-        ) : null}
-        {commits.length > 0 ? (
-          <section aria-labelledby={commitsHeadingId}>
-            <div className="session-discard-confirmation__section-heading">
-              <h3 id={commitsHeadingId}>Commits not on main</h3>
-              <span>{formatCount(commits.length, 'commit', 'commits')}</span>
-            </div>
-            <ul id={commitsListId}>
-              {ordered(commits)
-                .slice(0, showAllCommits ? undefined : ITEMS_PER_SECTION)
-                .map(({ sha, subject, isNew = false }) => (
-                  <li
-                    className={
-                      isNew
-                        ? 'session-discard-confirmation__new-item'
-                        : undefined
-                    }
-                    key={sha}
-                  >
-                    <code>{sha.slice(0, 7)}</code>
-                    <span className="session-discard-confirmation__subject">
-                      {subject}
+        {worktrees.map((worktree, index) => {
+          const showAllChanges = expandedChanges.has(worktree.sessionId)
+          const showAllCommits = expandedCommits.has(worktree.sessionId)
+          const worktreeChangesHeadingId = `${changesHeadingId}-${String(index)}`
+          const worktreeChangesListId = `${changesListId}-${String(index)}`
+          const worktreeCommitsHeadingId = `${commitsHeadingId}-${String(index)}`
+          const worktreeCommitsListId = `${commitsListId}-${String(index)}`
+          return (
+            <section
+              className="session-discard-confirmation__worktree"
+              key={worktree.sessionId}
+            >
+              <header>
+                <strong title={worktree.sessionName}>
+                  {worktree.sessionName}
+                </strong>
+                {worktree.branchName === null ? null : (
+                  <code>{worktree.branchName}</code>
+                )}
+                <code className="session-discard-confirmation__worktree-path">
+                  {worktree.worktreePath}
+                </code>
+              </header>
+              {worktree.changes.length > 0 ? (
+                <section aria-labelledby={worktreeChangesHeadingId}>
+                  <div className="session-discard-confirmation__section-heading">
+                    <h3 id={worktreeChangesHeadingId}>Uncommitted changes</h3>
+                    <span>
+                      {formatCount(worktree.changes.length, 'file', 'files')}
                     </span>
-                    {isNew ? (
-                      <span className="session-discard-confirmation__new-badge">
-                        New
-                      </span>
-                    ) : null}
-                  </li>
-                ))}
-            </ul>
-            {commits.length > ITEMS_PER_SECTION && !showAllCommits ? (
-              <button
-                aria-controls={commitsListId}
-                aria-expanded={showAllCommits}
-                className="session-discard-confirmation__show-more"
-                onClick={() => {
-                  setShowAllCommits(true)
-                }}
-                type="button"
-              >
-                {`Show ${String(commits.length - ITEMS_PER_SECTION)} more`}
-              </button>
-            ) : null}
-          </section>
-        ) : null}
+                  </div>
+                  <ul id={worktreeChangesListId}>
+                    {ordered(worktree.changes)
+                      .slice(0, showAllChanges ? undefined : ITEMS_PER_SECTION)
+                      .map(({ status, path, isNew = false }) => (
+                        <li
+                          className={
+                            isNew
+                              ? 'session-discard-confirmation__new-item'
+                              : undefined
+                          }
+                          key={`${status}:${path}`}
+                        >
+                          <code
+                            className={`session-discard-confirmation__status session-discard-confirmation__status--${status === '??' ? 'untracked' : status.toLowerCase()}`}
+                          >
+                            {status}
+                          </code>
+                          <code className="session-discard-confirmation__path">
+                            {path}
+                          </code>
+                          {isNew ? (
+                            <span className="session-discard-confirmation__new-badge">
+                              New
+                            </span>
+                          ) : null}
+                        </li>
+                      ))}
+                  </ul>
+                  {worktree.changes.length > ITEMS_PER_SECTION &&
+                  !showAllChanges ? (
+                    <button
+                      aria-controls={worktreeChangesListId}
+                      aria-expanded={showAllChanges}
+                      className="session-discard-confirmation__show-more"
+                      onClick={() => {
+                        setExpandedChanges((current) =>
+                          new Set(current).add(worktree.sessionId),
+                        )
+                      }}
+                      type="button"
+                    >
+                      {`Show ${String(worktree.changes.length - ITEMS_PER_SECTION)} more`}
+                    </button>
+                  ) : null}
+                </section>
+              ) : null}
+              {worktree.commits.length > 0 ? (
+                <section aria-labelledby={worktreeCommitsHeadingId}>
+                  <div className="session-discard-confirmation__section-heading">
+                    <h3 id={worktreeCommitsHeadingId}>Commits not on main</h3>
+                    <span>
+                      {formatCount(
+                        worktree.commits.length,
+                        'commit',
+                        'commits',
+                      )}
+                    </span>
+                  </div>
+                  <ul id={worktreeCommitsListId}>
+                    {ordered(worktree.commits)
+                      .slice(0, showAllCommits ? undefined : ITEMS_PER_SECTION)
+                      .map(({ sha, subject, isNew = false }) => (
+                        <li
+                          className={
+                            isNew
+                              ? 'session-discard-confirmation__new-item'
+                              : undefined
+                          }
+                          key={sha}
+                        >
+                          <code>{sha.slice(0, 7)}</code>
+                          <span className="session-discard-confirmation__subject">
+                            {subject}
+                          </span>
+                          {isNew ? (
+                            <span className="session-discard-confirmation__new-badge">
+                              New
+                            </span>
+                          ) : null}
+                        </li>
+                      ))}
+                  </ul>
+                  {worktree.commits.length > ITEMS_PER_SECTION &&
+                  !showAllCommits ? (
+                    <button
+                      aria-controls={worktreeCommitsListId}
+                      aria-expanded={showAllCommits}
+                      className="session-discard-confirmation__show-more"
+                      onClick={() => {
+                        setExpandedCommits((current) =>
+                          new Set(current).add(worktree.sessionId),
+                        )
+                      }}
+                      type="button"
+                    >
+                      {`Show ${String(worktree.commits.length - ITEMS_PER_SECTION)} more`}
+                    </button>
+                  ) : null}
+                </section>
+              ) : null}
+            </section>
+          )
+        })}
       </div>
-      <code className="session-discard-confirmation__worktree-path">
-        {worktreePath}
-      </code>
     </ConfirmDialog>
   )
 }

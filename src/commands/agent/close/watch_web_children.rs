@@ -6,7 +6,7 @@ use anyhow::Result;
 use super::Session;
 use super::children::{living_descendants, plan_children_to_close};
 
-pub(super) fn plan_watch_web_children_to_close(
+pub(crate) fn plan_watch_web_children_to_close(
     session: &Session,
     close_children: Option<bool>,
     load_sessions: impl FnOnce() -> Result<Vec<Session>>,

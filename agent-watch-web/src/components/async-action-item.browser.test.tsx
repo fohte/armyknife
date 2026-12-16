@@ -34,6 +34,16 @@ const failedCloseAction: AsyncAction = {
     ],
     commitInspectionUnavailable: false,
     processInspectionUnavailable: false,
+    worktrees: [
+      {
+        sessionId: 'example-close-session',
+        path: '~/work/example-service',
+        changes: [],
+        commits: [],
+        commitInspectionUnavailable: false,
+        branch: 'feature/example-route',
+      },
+    ],
   },
   createdAt: 1_799_000_000_000,
 }
@@ -292,6 +302,30 @@ it('opens the discard confirmation from a close failure', async () => {
     detailsLabel: 'Details in Activity',
     calls: [[]],
   })
+})
+
+it('does not offer discard when no linked worktree will be removed', () => {
+  const checks = failedCloseAction.checks
+  if (checks === undefined) throw new Error('Expected close checks')
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <AsyncActionItem
+        action={{
+          ...failedCloseAction,
+          checks: { ...checks, worktrees: [] },
+        }}
+        form="toast"
+        onDiscardChanges={() => undefined}
+      />,
+    )
+  })
+
+  expect(
+    Array.from(container.querySelectorAll('button')).find(
+      (button) => button.textContent === 'Discard changes…',
+    ) ?? null,
+  ).toBe(null)
 })
 
 it('shows merge failure detail and Retry as the desktop design does', async () => {
