@@ -74,7 +74,7 @@ impl ApiError {
             .downcast_ref::<crate::commands::agent::close::CloseChildrenChoiceRequired>()
             .is_some()
         {
-            return Self::bad_request(error.to_string());
+            return Self::bad_request(format!("{error:#}"));
         }
 
         if error
@@ -90,7 +90,7 @@ impl ApiError {
         {
             return Self {
                 status: StatusCode::CONFLICT,
-                message: error.to_string(),
+                message: format!("{error:#}"),
                 code: Some("close_checks_changed"),
                 checks: None,
             };
@@ -142,7 +142,7 @@ impl ApiError {
             .map(|_| "unmerged_worktree");
         Self {
             status: StatusCode::CONFLICT,
-            message: error.to_string(),
+            message: format!("{error:#}"),
             code,
             checks: None,
         }
@@ -166,6 +166,8 @@ impl IntoResponse for ApiError {
 
 #[cfg(test)]
 mod tests {
+    use anyhow::Context;
+
     use super::*;
 
     #[test]
@@ -180,6 +182,27 @@ mod tests {
                 StatusCode::BAD_REQUEST,
                 "Choose whether to close these sessions with `--children close` or leave them running with `--children keep`".to_string(),
                 None,
+            ),
+        );
+    }
+
+    #[test]
+    fn close_errors_include_the_full_context_chain() {
+        let error = anyhow::Error::new(crate::shared::worktree_delete::UnmergedWorktreeError::new(
+            "fixture-branch",
+            "no pull request",
+        ))
+        .context("checking the child worktree")
+        .context("Failed to close child session `fixture-session`");
+
+        let api_error = ApiError::close(error);
+
+        assert_eq!(
+            (api_error.status, api_error.message, api_error.code),
+            (
+                StatusCode::CONFLICT,
+                "Failed to close child session `fixture-session`: checking the child worktree: Branch `fixture-branch` is not merged (no pull request); close the session while keeping its worktree to continue".to_string(),
+                Some("unmerged_worktree"),
             ),
         );
     }
