@@ -142,9 +142,13 @@ mod tests {
             worktree_root: Path::new("/tmp/worktrees/feature"),
         };
 
-        let actual =
-            collect_shared_worktree_session_ids(&context, &[target], |_| Ok(None), |_| None)
-                .map_err(|error| error.to_string());
+        let actual = collect_shared_worktree_session_ids(
+            &context,
+            &[target.clone()],
+            |_| Ok(None),
+            |_| None,
+        )
+        .map_err(|error| error.to_string());
 
         assert_eq!(actual, Ok(vec!["parent-session".to_string()]));
     }

@@ -181,7 +181,11 @@ it('shows the first seven characters of a commit SHA', () => {
       ),
       (element) => element.textContent,
     )
-  expect(snapshot()).toEqual(['1234567'])
+  expect(snapshot()).toEqual([
+    'feature/sample-update',
+    '/workspace/sample',
+    '1234567',
+  ])
 })
 
 it('calls the matching action callback for each dialog button', async () => {

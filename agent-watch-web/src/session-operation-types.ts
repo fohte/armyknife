@@ -158,7 +158,7 @@ type ConfirmedDiscard = {
   commits: string[]
 }
 
-export type CloseDiscardWorktree = {
+type CloseDiscardWorktree = {
   sessionId: string
   path: string
   changes: { status: CloseChangeStatus; path: string }[]

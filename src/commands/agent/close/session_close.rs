@@ -468,6 +468,7 @@ mod tests {
     use chrono::Utc;
     use rstest::{fixture, rstest};
 
+    use super::super::session_worktree::collect_shared_worktree_session_ids;
     use super::super::test_support::{
         FakeRuntime, kill_pane_call, pane_exists_call, pane_session_call, resolve_pid_call, session,
     };

@@ -50,7 +50,7 @@ pub(super) async fn close(
     let id = session_locks.session_id.clone();
     let _delivery_lock = session_locks.delivery_lock;
     let _session_action_guard = session_locks.session_action_guard;
-    let session = load_session(state.clone(), id).await?;
+    let session = load_session(state.clone(), id.clone()).await?;
     let request = request.map(|Json(request)| request).unwrap_or_default();
     if target_discard_conflicts_with_kept_worktree(
         request.keep_worktree,
