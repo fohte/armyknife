@@ -88,12 +88,8 @@ impl CloseChecks {
     ) -> Self {
         let (mut checks, target_worktree) =
             Self::inspect_single(session, filter_stopped_agent).await;
-        let inspected_descendants = join_all(
-            descendants
-                .iter()
-                .map(|descendant| Self::inspect_discard_worktree(descendant)),
-        )
-        .await;
+        let inspected_descendants =
+            join_all(descendants.iter().map(Self::inspect_discard_worktree)).await;
         let mut worktrees = Vec::with_capacity(descendants.len() + 1);
         if !keep_worktree {
             worktrees.extend(target_worktree);

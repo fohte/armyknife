@@ -3112,6 +3112,7 @@ mod tests {
                             { "pid": 23456, "name": "fictional-worker" },
                         ],
                         "processInspectionUnavailable": false,
+                        "worktrees": [],
                     },
                 },
                 "calls": [{
@@ -3213,6 +3214,7 @@ mod tests {
                             ])
                         },
                         "processInspectionUnavailable": false,
+                        "worktrees": [],
                     },
                 },
                 "calls": [{

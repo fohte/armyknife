@@ -6718,6 +6718,19 @@ it('shows every close check in Activity and opens the failed worktree in a termi
 })
 
 it('requires a new review when the worktree changes during discard confirmation', async () => {
+  const confirmedWorktree = {
+    sessionId: 'session-sample-discard',
+    path: '/worktrees/sample-discard',
+    changes: [{ status: 'M', path: 'src/sample.ts' }],
+    commits: [
+      {
+        sha: '1111111111111111111111111111111111111111',
+        subject: 'add sample behavior',
+      },
+    ],
+    branch: 'feature/sample-discard',
+    commitInspectionUnavailable: false,
+  }
   const confirmedChecks = {
     path: '/worktrees/sample-discard',
     files: ['src/sample.ts'],
@@ -6734,21 +6747,7 @@ it('requires a new review when the worktree changes during discard confirmation'
     processes: [],
     commitInspectionUnavailable: false,
     processInspectionUnavailable: false,
-    worktrees: [
-      {
-        sessionId: 'session-sample-discard',
-        path: '/worktrees/sample-discard',
-        changes: [{ status: 'M', path: 'src/sample.ts' }],
-        commits: [
-          {
-            sha: '1111111111111111111111111111111111111111',
-            subject: 'add sample behavior',
-          },
-        ],
-        branch: 'feature/sample-discard',
-        commitInspectionUnavailable: false,
-      },
-    ],
+    worktrees: [confirmedWorktree],
   }
   const changedChecks = {
     ...confirmedChecks,
@@ -6766,13 +6765,13 @@ it('requires a new review when the worktree changes during discard confirmation'
     ],
     worktrees: [
       {
-        ...confirmedChecks.worktrees[0],
+        ...confirmedWorktree,
         changes: [
           { status: 'M', path: 'src/sample.ts' },
           { status: '??', path: 'tmp/new-output.log' },
         ],
         commits: [
-          ...confirmedChecks.worktrees[0].commits,
+          ...confirmedWorktree.commits,
           {
             sha: '2222222222222222222222222222222222222222',
             subject: 'add another sample behavior',

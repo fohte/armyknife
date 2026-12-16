@@ -2,27 +2,27 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { SessionDiscardConfirmation } from '#components/session-discard-confirmation'
 
-const args = {
-  sessionName: 'Close the selected session',
-  worktrees: [
+const primaryWorktree = {
+  sessionId: 'sample-session',
+  sessionName: 'Revise the notification retry flow',
+  branchName: 'feature/retry-limit',
+  worktreePath: '~/src/example/service/.worktrees/retry-limit',
+  changes: [
+    { status: 'M' as const, path: 'src/retry.ts' },
+    { status: '??' as const, path: 'tmp/retry-debug.log' },
+  ],
+  commits: [
+    { sha: 'a1b2c3d', subject: 'Expose the retry limit as a setting' },
     {
-      sessionId: 'sample-session',
-      sessionName: 'Revise the notification retry flow',
-      branchName: 'feature/retry-limit',
-      worktreePath: '~/src/example/service/.worktrees/retry-limit',
-      changes: [
-        { status: 'M' as const, path: 'src/retry.ts' },
-        { status: '??' as const, path: 'tmp/retry-debug.log' },
-      ],
-      commits: [
-        { sha: 'a1b2c3d', subject: 'Expose the retry limit as a setting' },
-        {
-          sha: 'e4f5a6b',
-          subject: 'Show a warning after the limit is reached',
-        },
-      ],
+      sha: 'e4f5a6b',
+      subject: 'Show a warning after the limit is reached',
     },
   ],
+}
+
+const args = {
+  sessionName: 'Close the selected session',
+  worktrees: [primaryWorktree],
   onCancel: () => undefined,
   onDiscard: () => undefined,
 }
@@ -53,7 +53,7 @@ export const ParentAndChildWorktrees: Story = {
   name: 'The dialog lists changes from the parent and child worktrees',
   args: {
     worktrees: [
-      args.worktrees[0],
+      primaryWorktree,
       {
         sessionId: 'child-session',
         sessionName: 'Update the data exporter',
@@ -70,7 +70,7 @@ export const MoreThanFiveItems: Story = {
   name: 'The dialog offers to show the remaining items',
   args: {
     worktrees: [
-      { ...args.worktrees[0], changes: manyChanges, commits: manyCommits },
+      { ...primaryWorktree, changes: manyChanges, commits: manyCommits },
     ],
   },
 }
@@ -78,7 +78,7 @@ export const MoreThanFiveItems: Story = {
 export const AllUncommittedChangesAreShown: Story = {
   name: 'The expanded file list shows all uncommitted changes.',
   args: {
-    worktrees: [{ ...args.worktrees[0], changes: manyChanges }],
+    worktrees: [{ ...primaryWorktree, changes: manyChanges }],
     defaultExpandedChanges: true,
   },
 }
@@ -86,7 +86,7 @@ export const AllUncommittedChangesAreShown: Story = {
 export const AllCommitsAreShown: Story = {
   name: 'The expanded commit list shows all commits.',
   args: {
-    worktrees: [{ ...args.worktrees[0], commits: manyCommits }],
+    worktrees: [{ ...primaryWorktree, commits: manyCommits }],
     defaultExpandedCommits: true,
   },
 }
@@ -97,7 +97,7 @@ export const ReviewAgainWithNewItems: Story = {
     reviewAgain: true,
     worktrees: [
       {
-        ...args.worktrees[0],
+        ...primaryWorktree,
         changes: [
           { status: '??', path: 'tmp/new-output.log', isNew: true },
           { status: 'M', path: 'src/retry.ts' },
@@ -116,7 +116,7 @@ export const CommitsWithoutFileChanges: Story = {
   args: {
     worktrees: [
       {
-        ...args.worktrees[0],
+        ...primaryWorktree,
         changes: [],
         commits: [
           { sha: 'b2c3d4e', subject: 'Adjust the retry interval' },
@@ -140,7 +140,7 @@ export const IPhoneReviewAgainWithNewItems: Story = {
     reviewAgain: true,
     worktrees: [
       {
-        ...args.worktrees[0],
+        ...primaryWorktree,
         changes: [{ status: '??', path: 'tmp/retry-output.log', isNew: true }],
         commits: [
           { sha: 'd4e5f6a', subject: 'Add a retry timeout', isNew: true },
@@ -155,6 +155,6 @@ export const IPhoneReviewAgainWithNewItems: Story = {
 export const WorktreeWithoutABranch: Story = {
   name: 'The worktree header omits the branch when there is none.',
   args: {
-    worktrees: [{ ...args.worktrees[0], branchName: null }],
+    worktrees: [{ ...primaryWorktree, branchName: null }],
   },
 }
