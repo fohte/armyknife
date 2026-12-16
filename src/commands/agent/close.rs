@@ -14,7 +14,7 @@ mod process_helpers;
 mod safety;
 mod session_close;
 mod target;
-mod watch_web_children;
+pub(crate) mod watch_web_children;
 mod worktree;
 pub(crate) use process_helpers::resolve_agent_pid_for_session;
 use target::{close_default_target, close_target, resolve_default_target};
@@ -42,7 +42,7 @@ pub(crate) async fn close_from_watch_web(
     keep_worktree: bool,
     stop_and_close: bool,
     close_children: Option<bool>,
-    discard: Option<worktree_delete::discard::ConfirmedDiscard>,
+    discard: Option<worktree_delete::discard::ConfirmedDiscards>,
 ) -> Result<()> {
     session_close::close_session_value_from_watch_web(
         session,

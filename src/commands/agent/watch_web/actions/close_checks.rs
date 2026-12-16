@@ -27,6 +27,18 @@ pub(super) struct CloseChecks {
     reason: Option<String>,
     processes: Vec<CloseProcess>,
     process_inspection_unavailable: bool,
+    worktrees: Vec<CloseDiscardWorktree>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CloseDiscardWorktree {
+    session_id: String,
+    path: String,
+    changes: Vec<CloseChange>,
+    commits: Vec<CloseCommit>,
+    commit_inspection_unavailable: bool,
+    branch: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -54,7 +66,31 @@ async fn inspect_close_merge_status(
 }
 
 impl CloseChecks {
-    pub(super) async fn inspect(session: &Session, filter_stopped_agent: bool) -> Self {
+    pub(super) async fn inspect(
+        session: &Session,
+        descendants: &[Session],
+        filter_stopped_agent: bool,
+        keep_worktree: bool,
+    ) -> Self {
+        let mut checks = Self::inspect_single(session, filter_stopped_agent).await;
+        let mut closing_sessions = Vec::with_capacity(descendants.len() + 1);
+        if !keep_worktree {
+            closing_sessions.push(session);
+        }
+        closing_sessions.extend(descendants.iter());
+        let mut worktrees = Vec::new();
+        for closing_session in closing_sessions {
+            if let Some(worktree) =
+                Self::inspect_discard_worktree(closing_session, filter_stopped_agent).await
+            {
+                worktrees.push(worktree);
+            }
+        }
+        checks.worktrees = worktrees;
+        checks
+    }
+
+    async fn inspect_single(session: &Session, filter_stopped_agent: bool) -> Self {
         let session_path = session.cwd.clone();
         let target_path = session_path.clone();
         let target = tokio::task::spawn_blocking(move || {
@@ -80,6 +116,37 @@ impl CloseChecks {
                     .await
             }
         }
+    }
+
+    async fn inspect_discard_worktree(
+        session: &Session,
+        filter_stopped_agent: bool,
+    ) -> Option<CloseDiscardWorktree> {
+        let session_path = session.cwd.clone();
+        let (target, branch) = tokio::task::spawn_blocking(move || {
+            let target = worktree_delete::resolve_target(&session_path).ok()?;
+            if target.worktree_path == target.main_repo.workdir() {
+                return None;
+            }
+            let branch = worktree_delete::resolve_merge_guard_branch(
+                &target.main_repo,
+                target.branch_name.as_deref(),
+            );
+            Some((target, branch))
+        })
+        .await
+        .ok()
+        .flatten()?;
+        let checks =
+            Self::inspect_target(target, branch, session.clone(), filter_stopped_agent).await;
+        Some(CloseDiscardWorktree {
+            session_id: session.session_id.clone(),
+            path: checks.path,
+            changes: checks.changes,
+            commits: checks.commits,
+            commit_inspection_unavailable: checks.commit_inspection_unavailable,
+            branch: checks.branch,
+        })
     }
 
     async fn inspect_target(
@@ -295,6 +362,7 @@ impl CloseChecks {
             reason,
             processes,
             process_inspection_unavailable,
+            worktrees: Vec::new(),
         }
     }
 }
@@ -368,6 +436,61 @@ mod tests {
                 "reason": "pull request is open",
                 "processes": [{ "pid": 12345, "name": "fictional-worker" }],
                 "processInspectionUnavailable": false,
+                "worktrees": [],
+            }),
+        );
+    }
+
+    #[test]
+    fn serializes_descendant_worktrees_for_discard_confirmation() {
+        let mut checks = CloseChecks::from_observations(
+            PathBuf::from("/fictional/main-checkout"),
+            Vec::new(),
+            Vec::new(),
+            false,
+            Some("main".to_string()),
+            None,
+            Some(Ok(Vec::new())),
+        );
+        checks.worktrees.push(CloseDiscardWorktree {
+            session_id: "fictional-child-session".to_string(),
+            path: "/fictional/child-worktree".to_string(),
+            changes: vec![CloseChange {
+                status: "M".to_string(),
+                path: "src/fictional_child.rs".to_string(),
+            }],
+            commits: vec![commit(
+                "1111111111111111111111111111111111111111",
+                "preserve fictional child work",
+            )],
+            commit_inspection_unavailable: false,
+            branch: Some("feature/fictional-child".to_string()),
+        });
+
+        assert_eq!(
+            serde_json::to_value(checks).unwrap(),
+            json!({
+                "path": "/fictional/main-checkout",
+                "files": [],
+                "changes": [],
+                "commits": [],
+                "commitInspectionUnavailable": false,
+                "branch": "main",
+                "merged": null,
+                "reason": null,
+                "processes": [],
+                "processInspectionUnavailable": false,
+                "worktrees": [{
+                    "sessionId": "fictional-child-session",
+                    "path": "/fictional/child-worktree",
+                    "changes": [{ "status": "M", "path": "src/fictional_child.rs" }],
+                    "commits": [{
+                        "sha": "1111111111111111111111111111111111111111",
+                        "subject": "preserve fictional child work",
+                    }],
+                    "commitInspectionUnavailable": false,
+                    "branch": "feature/fictional-child",
+                }],
             }),
         );
     }
@@ -408,6 +531,7 @@ mod tests {
                 "reason": expected_reason,
                 "processes": [],
                 "processInspectionUnavailable": false,
+                "worktrees": [],
             }),
         );
     }
@@ -451,6 +575,7 @@ mod tests {
                 "reason": null,
                 "processes": [],
                 "processInspectionUnavailable": false,
+                "worktrees": [],
             }),
         );
     }
@@ -497,6 +622,7 @@ mod tests {
                 "reason": "pull request is closed without merging",
                 "processes": [],
                 "processInspectionUnavailable": false,
+                "worktrees": [],
             }),
         );
     }
@@ -528,6 +654,7 @@ mod tests {
                 "reason": null,
                 "processes": [],
                 "processInspectionUnavailable": true,
+                "worktrees": [],
             }),
         );
     }
@@ -557,6 +684,7 @@ mod tests {
                 "reason": null,
                 "processes": [],
                 "processInspectionUnavailable": false,
+                "worktrees": [],
             }),
         );
     }
@@ -603,6 +731,7 @@ mod tests {
                     "reason": null,
                     "processes": [],
                     "processInspectionUnavailable": false,
+                    "worktrees": [],
                 }),
             ),
         );
@@ -768,6 +897,7 @@ mod tests {
                     "reason": "pull request is open",
                     "processes": [{ "pid": 12345, "name": "fictional-worker" }],
                     "processInspectionUnavailable": false,
+                    "worktrees": [],
                 }),
             ),
         );
@@ -808,6 +938,7 @@ mod tests {
                 "reason": null,
                 "processes": [],
                 "processInspectionUnavailable": false,
+                "worktrees": [],
             }),
         );
     }

@@ -108,11 +108,25 @@ pub(in crate::commands::agent::watch_web) fn router_with_restart_dependencies(
         restart_all_liveness: restart_all::default_inspector(),
         restart_all_when_idle_lock: Arc::new(tokio::sync::Mutex::new(())),
         message_loaders,
-        close_checks_inspector: Arc::new(|session, stop_and_close| {
-            Box::pin(
-                async move { close_checks::CloseChecks::inspect(&session, stop_and_close).await },
-            )
-        }),
+        close_checks_inspector: Arc::new(
+            |session, stop_and_close, close_children, keep_worktree| {
+                Box::pin(async move {
+                    let descendants = crate::commands::agent::close::watch_web_children::plan_watch_web_children_to_close(
+                        &session,
+                        close_children,
+                        crate::commands::agent::store::list_all_sessions,
+                    )
+                    .unwrap_or_default();
+                    close_checks::CloseChecks::inspect(
+                        &session,
+                        &descendants,
+                        stop_and_close,
+                        keep_worktree,
+                    )
+                    .await
+                })
+            },
+        ),
     })
 }
 
@@ -239,7 +253,12 @@ type CurrentPeerPidResolver = Arc<dyn Fn(&str) -> Option<u32> + Send + Sync>;
 type RepoIdentityResolver = Arc<dyn Fn(&Path) -> Option<(String, String)> + Send + Sync>;
 type VibeConfigLoader = Arc<dyn Fn() -> Config + Send + Sync>;
 type CloseChecksInspector = Arc<
-    dyn Fn(Session, bool) -> Pin<Box<dyn Future<Output = close_checks::CloseChecks> + Send>>
+    dyn Fn(
+            Session,
+            bool,
+            Option<bool>,
+            bool,
+        ) -> Pin<Box<dyn Future<Output = close_checks::CloseChecks> + Send>>
         + Send
         + Sync,
 >;
@@ -271,46 +290,48 @@ mod tests {
     use crate::commands::agent::types::{MAIN_THREAD_AGENT_KEY, TmuxInfo};
 
     fn test_close_checks_inspector() -> CloseChecksInspector {
-        Arc::new(|session, filter_stopped_agent| {
-            Box::pin(async move {
-                let worktree_path = PathBuf::from("/fictional/worktree");
-                let process_inspection = close_checks::check_process_guard_for_close(
-                    &worktree_path,
-                    &session,
-                    filter_stopped_agent,
-                    |session| (session.session_id == "sample-session").then_some(12345),
-                    |_| {
-                        Some(vec![
-                            crate::infra::process::ProcessInPath {
-                                pid: 12345,
-                                comm: "fictional-agent".to_string(),
-                            },
-                            crate::infra::process::ProcessInPath {
-                                pid: 23456,
-                                comm: "fictional-worker".to_string(),
-                            },
-                        ])
-                    },
-                );
-                CloseChecks::from_observations(
-                    worktree_path,
-                    vec![crate::shared::worktree::UncommittedChange {
-                        status: "M".to_string(),
-                        path: "src/fictional.rs".to_string(),
-                    }],
-                    Vec::new(),
-                    false,
-                    Some("feature/fictional".to_string()),
-                    Some(crate::shared::worktree_delete::classify_merge_guard_status(
-                        "feature/fictional".to_string(),
-                        crate::infra::git::MergeStatus::NotMerged {
-                            reason: "pull request is open".to_string(),
+        Arc::new(
+            |session, filter_stopped_agent, _close_children, _keep_worktree| {
+                Box::pin(async move {
+                    let worktree_path = PathBuf::from("/fictional/worktree");
+                    let process_inspection = close_checks::check_process_guard_for_close(
+                        &worktree_path,
+                        &session,
+                        filter_stopped_agent,
+                        |session| (session.session_id == "sample-session").then_some(12345),
+                        |_| {
+                            Some(vec![
+                                crate::infra::process::ProcessInPath {
+                                    pid: 12345,
+                                    comm: "fictional-agent".to_string(),
+                                },
+                                crate::infra::process::ProcessInPath {
+                                    pid: 23456,
+                                    comm: "fictional-worker".to_string(),
+                                },
+                            ])
                         },
-                    )),
-                    Some(process_inspection),
-                )
-            })
-        })
+                    );
+                    CloseChecks::from_observations(
+                        worktree_path,
+                        vec![crate::shared::worktree::UncommittedChange {
+                            status: "M".to_string(),
+                            path: "src/fictional.rs".to_string(),
+                        }],
+                        Vec::new(),
+                        false,
+                        Some("feature/fictional".to_string()),
+                        Some(crate::shared::worktree_delete::classify_merge_guard_status(
+                            "feature/fictional".to_string(),
+                            crate::infra::git::MergeStatus::NotMerged {
+                                reason: "pull request is open".to_string(),
+                            },
+                        )),
+                        Some(process_inspection),
+                    )
+                })
+            },
+        )
     }
 
     #[path = "send_message.rs"]
@@ -697,7 +718,7 @@ mod tests {
             keep_worktree: bool,
             stop_and_close: bool,
             close_children: Option<bool>,
-            discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscard>,
+            discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscards>,
         ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
             let close_error = self.close_error.lock().unwrap().clone();
             let sessions_dir = self.sessions_dir.lock().unwrap().clone();
@@ -2981,10 +3002,12 @@ mod tests {
     async fn close_forwards_confirmed_discard_to_common_close(action_context: ActionContext) {
         action_context.save_session(&session("sample-session"));
         let discard = json!({
-            "path": "/fictional/worktree",
-            "branch": "feature/fictional",
-            "changes": [{ "status": "M", "path": "src/fictional.rs" }],
-            "commits": ["sha-a"],
+            "sample-session": {
+                "path": "/fictional/worktree",
+                "branch": "feature/fictional",
+                "changes": [{ "status": "M", "path": "src/fictional.rs" }],
+                "commits": ["sha-a"],
+            },
         });
         let response = action_context
             .router()
@@ -3006,10 +3029,12 @@ mod tests {
                     "keepWorktree": false,
                     "stopAndClose": false,
                     "discard": {
-                        "path": "/fictional/worktree",
-                        "branch": "feature/fictional",
-                        "changes": [{ "status": "M", "path": "src/fictional.rs" }],
-                        "commits": ["sha-a"],
+                        "sample-session": {
+                            "path": "/fictional/worktree",
+                            "branch": "feature/fictional",
+                            "changes": [{ "status": "M", "path": "src/fictional.rs" }],
+                            "commits": ["sha-a"],
+                        },
                     },
                 }],
             }),
@@ -3027,10 +3052,12 @@ mod tests {
                 json!({
                     "keepWorktree": true,
                     "discard": {
-                        "path": "/fictional/worktree",
-                        "branch": "feature/fictional",
-                        "changes": [],
-                        "commits": [],
+                        "sample-session": {
+                            "path": "/fictional/worktree",
+                            "branch": "feature/fictional",
+                            "changes": [],
+                            "commits": [],
+                        },
                     },
                 }),
             ))
@@ -3041,7 +3068,7 @@ mod tests {
             response_snapshot(response, &action_context).await,
             json!({
                 "status": StatusCode::BAD_REQUEST.as_u16(),
-                "body": { "error": "keepWorktree cannot be combined with discard" },
+                "body": { "error": "keepWorktree cannot be combined with discarding the target worktree" },
                 "calls": [],
             }),
         );

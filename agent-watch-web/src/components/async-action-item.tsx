@@ -74,10 +74,14 @@ export function AsyncActionItem({
     action.checks !== undefined
   const closeFailedWithChecks =
     action.kind === 'close' && action.status === 'closeFailed' && hasCloseChecks
+  const discardWorktrees = action.checks?.worktrees ?? []
   const canDiscard =
     closeFailedWithChecks &&
     action.discardable === true &&
-    action.checks?.commitInspectionUnavailable === false
+    discardWorktrees.length > 0 &&
+    discardWorktrees.every(
+      ({ commitInspectionUnavailable }) => !commitInspectionUnavailable,
+    )
   const showDiscardControls = closeFailedWithChecks && canDiscard
   const discardChanged =
     action.kind === 'discard' && action.status === 'deleteChanged'

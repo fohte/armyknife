@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -19,6 +19,8 @@ pub(crate) struct ConfirmedDiscard {
     pub(crate) changes: Vec<ConfirmedChange>,
     pub(crate) commits: Vec<String>,
 }
+
+pub(crate) type ConfirmedDiscards = HashMap<String, ConfirmedDiscard>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]

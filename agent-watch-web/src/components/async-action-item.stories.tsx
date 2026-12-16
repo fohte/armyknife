@@ -409,6 +409,16 @@ const failedCloseWithDiscard = {
     processes: [],
     commitInspectionUnavailable: false,
     processInspectionUnavailable: false,
+    worktrees: [
+      {
+        sessionId: 'example-session',
+        path: '/worktrees/example-project',
+        changes: [{ status: 'M' as const, path: 'src/example.ts' }],
+        commits: [],
+        commitInspectionUnavailable: false,
+        branch: 'feature/example-work',
+      },
+    ],
   },
 }
 
@@ -468,6 +478,19 @@ export const UncommittedFilesAreListed: Story = {
         processes: [],
         commitInspectionUnavailable: false,
         processInspectionUnavailable: false,
+        worktrees: [
+          {
+            sessionId: 'example-session',
+            path: '/worktrees/example-project',
+            changes: [
+              { status: 'M' as const, path: 'src/example.ts' },
+              { status: '??' as const, path: 'src/example.test.ts' },
+            ],
+            commits: [],
+            commitInspectionUnavailable: false,
+            branch: 'feature/example-work',
+          },
+        ],
       },
     },
   },

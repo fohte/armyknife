@@ -31,11 +31,17 @@ function renderConfirmation(props: {
   act(() => {
     root?.render(
       <SessionDiscardConfirmation
-        sessionName="Update the sample workflow"
-        branchName="feature/sample-update"
-        worktreePath="/workspace/sample"
-        changes={props.changes}
-        commits={props.commits ?? []}
+        sessionName="Close the selected session"
+        worktrees={[
+          {
+            sessionId: 'sample-session',
+            sessionName: 'Update the sample workflow',
+            branchName: 'feature/sample-update',
+            worktreePath: '/workspace/sample',
+            changes: props.changes,
+            commits: props.commits ?? [],
+          },
+        ]}
         onCancel={props.onCancel ?? (() => undefined)}
         onDiscard={props.onDiscard ?? (() => undefined)}
       />,

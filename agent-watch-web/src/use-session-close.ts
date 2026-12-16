@@ -37,8 +37,11 @@ type ComparedItems = {
 }
 
 function comparedItems(
-  current: CloseWorktreeChecks,
-  previous?: CloseWorktreeChecks,
+  current: Pick<CloseWorktreeChecks, 'path' | 'branch' | 'changes' | 'commits'>,
+  previous?: Pick<
+    CloseWorktreeChecks,
+    'path' | 'branch' | 'changes' | 'commits'
+  >,
 ): ComparedItems {
   const targetChanged =
     previous !== undefined &&
@@ -65,62 +68,89 @@ function comparedItems(
 }
 
 export type SessionDiscardConfirmationState = {
-  sessionId: string
   sessionName: string
-  branchName: string | null
-  worktreePath: string
-  changes: {
-    status: CloseWorktreeChecks['changes'][number]['status']
-    path: string
-    isNew?: boolean
-  }[]
-  commits: {
-    sha: string
-    subject: string
-    isNew?: boolean
+  worktrees: {
+    sessionId: string
+    sessionName: string
+    branchName: string | null
+    worktreePath: string
+    changes: {
+      status: CloseWorktreeChecks['changes'][number]['status']
+      path: string
+      isNew?: boolean
+    }[]
+    commits: {
+      sha: string
+      subject: string
+      isNew?: boolean
+    }[]
   }[]
   reviewAgain: boolean
 }
 
 function confirmationView(
   snapshot: DiscardConfirmationSnapshot,
+  sessions: readonly Session[],
 ): SessionDiscardConfirmationState {
-  const { changes, commits } = comparedItems(
-    snapshot.checks,
-    snapshot.previousChecks,
-  )
-
   return {
-    sessionId: snapshot.sessionId,
     sessionName: snapshot.sessionName,
-    branchName: snapshot.checks.branch,
-    worktreePath: snapshot.checks.path,
-    changes,
-    commits,
+    worktrees: (snapshot.checks.worktrees ?? []).map((worktree) => {
+      const previous = snapshot.previousChecks?.worktrees?.find(
+        (candidate) => candidate.sessionId === worktree.sessionId,
+      )
+      const { changes, commits } = comparedItems(worktree, previous)
+      const session = sessions.find(
+        (candidate) => candidate.id === worktree.sessionId,
+      )
+      return {
+        sessionId: worktree.sessionId,
+        sessionName: session?.title ?? worktree.sessionId,
+        branchName: worktree.branch,
+        worktreePath: worktree.path,
+        changes,
+        commits,
+      }
+    }),
     reviewAgain: snapshot.previousChecks !== undefined,
   }
 }
 
 function discardPayload(checks: CloseWorktreeChecks) {
-  return {
-    path: checks.path,
-    branch: checks.branch,
-    changes: checks.changes,
-    commits: checks.commits.map(({ sha }) => sha),
-  }
+  return Object.fromEntries(
+    (checks.worktrees ?? []).map((worktree) => [
+      worktree.sessionId,
+      {
+        path: worktree.path,
+        branch: worktree.branch,
+        changes: worktree.changes,
+        commits: worktree.commits.map(({ sha }) => sha),
+      },
+    ]),
+  )
 }
 
 function newItemSummary(
   confirmed: CloseWorktreeChecks,
   current: CloseWorktreeChecks,
 ) {
-  const changed = comparedItems(current, confirmed)
-  const newFileCount = changed.changes.filter(
-    ({ isNew }) => isNew === true,
-  ).length
-  const newCommitCount = changed.commits.filter(
-    ({ isNew }) => isNew === true,
-  ).length
+  const changed = (current.worktrees ?? []).map((worktree) =>
+    comparedItems(
+      worktree,
+      confirmed.worktrees?.find(
+        (candidate) => candidate.sessionId === worktree.sessionId,
+      ),
+    ),
+  )
+  const newFileCount = changed.reduce(
+    (count, items) =>
+      count + items.changes.filter(({ isNew }) => isNew === true).length,
+    0,
+  )
+  const newCommitCount = changed.reduce(
+    (count, items) =>
+      count + items.commits.filter(({ isNew }) => isNew === true).length,
+    0,
+  )
   const items = [
     newFileCount > 0
       ? `${String(newFileCount)} new ${newFileCount === 1 ? 'file' : 'files'}`
@@ -176,7 +206,7 @@ export function useSessionClose({
       if (session === undefined) return
       startAsyncAction({
         kind: 'close',
-        discardable: !keepWorktree,
+        discardable: !keepWorktree || closeChildren !== false,
         sessionId,
         sessionTitle: session.title,
         run: async () =>
@@ -212,7 +242,10 @@ export function useSessionClose({
           if (
             action.kind !== 'close' ||
             action.checks === undefined ||
-            action.checks.commitInspectionUnavailable
+            (action.checks.worktrees ?? []).length === 0 ||
+            (action.checks.worktrees ?? []).some(
+              ({ commitInspectionUnavailable }) => commitInspectionUnavailable,
+            )
           ) {
             return
           }
@@ -307,7 +340,11 @@ export function useSessionClose({
               if (
                 operationError.code === 'close_checks_changed' &&
                 checks !== undefined &&
-                !checks.commitInspectionUnavailable
+                (checks.worktrees ?? []).length > 0 &&
+                (checks.worktrees ?? []).every(
+                  ({ commitInspectionUnavailable }) =>
+                    !commitInspectionUnavailable,
+                )
               ) {
                 return {
                   status: 'deleteChanged' as const,
@@ -343,7 +380,10 @@ export function useSessionClose({
         if (
           action.kind !== 'discard' ||
           action.checks === undefined ||
-          action.checks.commitInspectionUnavailable
+          (action.checks.worktrees ?? []).length === 0 ||
+          (action.checks.worktrees ?? []).some(
+            ({ commitInspectionUnavailable }) => commitInspectionUnavailable,
+          )
         ) {
           return
         }
@@ -368,7 +408,9 @@ export function useSessionClose({
   ])
 
   const discardConfirmation =
-    discardSnapshot === null ? undefined : confirmationView(discardSnapshot)
+    discardSnapshot === null
+      ? undefined
+      : confirmationView(discardSnapshot, sessionsRef.current)
 
   return {
     confirmationSession,

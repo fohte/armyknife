@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::future::Future;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -91,7 +92,7 @@ pub(crate) async fn close_session_value_from_watch_web(
     keep_worktree: bool,
     stop_and_close: bool,
     close_children: Option<bool>,
-    discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscard>,
+    discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscards>,
 ) -> Result<()> {
     let mut closed_children = Vec::new();
     let result = close_session_value_from_watch_web_with_children(
@@ -111,7 +112,7 @@ async fn close_session_value_from_watch_web_with_children(
     keep_worktree: bool,
     stop_and_close: bool,
     close_children: Option<bool>,
-    discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscard>,
+    mut discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscards>,
     closed_children: &mut Vec<String>,
 ) -> Result<()> {
     let descendants = super::watch_web_children::plan_watch_web_children_to_close(
@@ -119,6 +120,24 @@ async fn close_session_value_from_watch_web_with_children(
         close_children,
         super::super::store::list_all_sessions,
     )?;
+    if let Some(discards) = &discard {
+        let mut closing_session_ids = descendants
+            .iter()
+            .map(|descendant| descendant.session_id.as_str())
+            .collect::<HashSet<_>>();
+        closing_session_ids.insert(session.session_id.as_str());
+        if discards
+            .keys()
+            .any(|session_id| !closing_session_ids.contains(session_id.as_str()))
+        {
+            return Err(
+                crate::shared::worktree_delete::discard::DiscardMismatchError::new(
+                    crate::shared::worktree_delete::discard::DiscardVerificationError::TargetChanged,
+                )
+                .into(),
+            );
+        }
+    }
     if !descendants.is_empty() {
         super::validate_close_session(session, false, stop_and_close)?;
         close_descendants(
@@ -128,13 +147,20 @@ async fn close_session_value_from_watch_web_with_children(
             super::super::store::list_all_sessions,
             |sessions| validate_close_sessions(sessions, false, stop_and_close),
             |child| {
+                let child_discard =
+                    take_confirmed_discard(&mut discard, &child.session_id).map(|discard| {
+                        crate::shared::worktree_delete::discard::ConfirmedDiscards::from([(
+                            child.session_id.clone(),
+                            discard,
+                        )])
+                    });
                 Box::pin(async move {
                     close_session_value_from_watch_web(
                         &child,
                         false,
                         stop_and_close,
                         Some(false),
-                        None,
+                        child_discard,
                     )
                     .await
                 })
@@ -142,15 +168,12 @@ async fn close_session_value_from_watch_web_with_children(
         )
         .await?;
     }
+    let discard = take_confirmed_discard(&mut discard, &session.session_id);
     let linked_worktree_root = super::worktree::linked_worktree_root(&session.cwd);
-    if discard.is_some() && linked_worktree_root.is_none() {
-        return Err(
-            crate::shared::worktree_delete::discard::DiscardMismatchError::new(
-                crate::shared::worktree_delete::discard::DiscardVerificationError::TargetChanged,
-            )
-            .into(),
-        );
-    }
+    ensure_confirmed_discard_matches_target(
+        discard.as_ref(),
+        linked_worktree_root.is_some() && !keep_worktree,
+    )?;
     let runtime = super::LiveCloseRuntime;
     let runtime_ref = &runtime;
 
@@ -217,6 +240,30 @@ async fn close_session_value_from_watch_web_with_children(
         closed_children.push(session.session_id.clone());
     }
     result
+}
+
+fn take_confirmed_discard(
+    discards: &mut Option<crate::shared::worktree_delete::discard::ConfirmedDiscards>,
+    session_id: &str,
+) -> Option<crate::shared::worktree_delete::discard::ConfirmedDiscard> {
+    discards
+        .as_mut()
+        .and_then(|discards| discards.remove(session_id))
+}
+
+fn ensure_confirmed_discard_matches_target(
+    discard: Option<&crate::shared::worktree_delete::discard::ConfirmedDiscard>,
+    has_linked_worktree: bool,
+) -> Result<()> {
+    if discard.is_some() && !has_linked_worktree {
+        return Err(
+            crate::shared::worktree_delete::discard::DiscardMismatchError::new(
+                crate::shared::worktree_delete::discard::DiscardVerificationError::TargetChanged,
+            )
+            .into(),
+        );
+    }
+    Ok(())
 }
 
 async fn close_session_value_from_watch_web_with_dependencies<R, Fut>(
@@ -526,6 +573,56 @@ mod tests {
             session.tmux_info = None;
         }
         session
+    }
+
+    #[test]
+    fn confirmed_discards_are_matched_to_their_session_ids() {
+        let child_discard = crate::shared::worktree_delete::discard::ConfirmedDiscard {
+            path: "/worktrees/child".to_string(),
+            branch: Some("feature/child".to_string()),
+            changes: Vec::new(),
+            commits: vec!["child-commit".to_string()],
+        };
+        let mut discards = Some(
+            crate::shared::worktree_delete::discard::ConfirmedDiscards::from([(
+                "child-session".to_string(),
+                child_discard.clone(),
+            )]),
+        );
+
+        let parent_discard = take_confirmed_discard(&mut discards, "parent-session");
+        let parent_is_valid_without_a_worktree =
+            ensure_confirmed_discard_matches_target(parent_discard.as_ref(), false).is_ok();
+        let matched_child_discard = take_confirmed_discard(&mut discards, "child-session");
+        let no_discard_entries_remain = discards.is_some_and(|discards| discards.is_empty());
+
+        assert_eq!(
+            (
+                parent_discard,
+                parent_is_valid_without_a_worktree,
+                matched_child_discard,
+                no_discard_entries_remain,
+            ),
+            (None, true, Some(child_discard), true),
+        );
+    }
+
+    #[test]
+    fn confirmed_discard_still_requires_a_linked_worktree_for_its_session() {
+        let discard = crate::shared::worktree_delete::discard::ConfirmedDiscard {
+            path: "/worktrees/child".to_string(),
+            branch: Some("feature/child".to_string()),
+            changes: Vec::new(),
+            commits: Vec::new(),
+        };
+
+        assert_eq!(
+            (
+                ensure_confirmed_discard_matches_target(Some(&discard), false).is_ok(),
+                ensure_confirmed_discard_matches_target(Some(&discard), true).is_ok(),
+            ),
+            (false, true),
+        );
     }
 
     fn context<'a>(

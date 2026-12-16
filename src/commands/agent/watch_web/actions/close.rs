@@ -24,7 +24,7 @@ pub(super) struct CloseRequest {
     keep_worktree: bool,
     stop_and_close: bool,
     close_children: Option<bool>,
-    discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscard>,
+    discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscards>,
 }
 
 pub(super) async fn close(
@@ -52,9 +52,14 @@ pub(super) async fn close(
     let _session_action_guard = session_locks.session_action_guard;
     let session = load_session(state.clone(), id).await?;
     let request = request.map(|Json(request)| request).unwrap_or_default();
-    if request.keep_worktree && request.discard.is_some() {
+    if request.keep_worktree
+        && request
+            .discard
+            .as_ref()
+            .is_some_and(|discards| discards.contains_key(&id))
+    {
         return Err(ApiError::bad_request(
-            "keepWorktree cannot be combined with discard",
+            "keepWorktree cannot be combined with discarding the target worktree",
         ));
     }
     if let Err(error) = state
@@ -75,8 +80,13 @@ pub(super) async fn close(
         log_close_failure(&session.session_id, &error);
         let mut api_error = ApiError::close(error);
         if api_error.needs_close_checks() {
-            let checks =
-                (state.close_checks_inspector)(session.clone(), filter_stopped_agent).await;
+            let checks = (state.close_checks_inspector)(
+                session.clone(),
+                filter_stopped_agent,
+                request.close_children,
+                request.keep_worktree,
+            )
+            .await;
             api_error.set_close_checks(checks);
         }
         return Err(api_error);
