@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1162](https://github.com/fohte/armyknife/compare/v0.1.1161...v0.1.1162) (2026-12-16)
+
+
+### Bug Fixes
+
+* **agent:** preserve status on notification turns ([#2841](https://github.com/fohte/armyknife/issues/2841)) ([831450e](https://github.com/fohte/armyknife/commit/831450ef8da2817865c129bce6e3e6a5481e6be6))
+
 ## [0.1.1161](https://github.com/fohte/armyknife/compare/v0.1.1160...v0.1.1161) (2026-12-16)
 
 
