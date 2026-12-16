@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1163](https://github.com/fohte/armyknife/compare/v0.1.1162...v0.1.1163) (2026-12-16)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** discard descendant worktrees ([#2842](https://github.com/fohte/armyknife/issues/2842)) ([84cb1b4](https://github.com/fohte/armyknife/commit/84cb1b47beea1df7382c49d02ce1baf6971caf05))
+
 ## [0.1.1162](https://github.com/fohte/armyknife/compare/v0.1.1161...v0.1.1162) (2026-12-16)
 
 
