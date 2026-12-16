@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1160](https://github.com/fohte/armyknife/compare/v0.1.1159...v0.1.1160) (2026-12-16)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** show close failure causes ([#2837](https://github.com/fohte/armyknife/issues/2837)) ([0107c76](https://github.com/fohte/armyknife/commit/0107c761b35f9ba620696706203e7f362315af82))
+
 ## [0.1.1159](https://github.com/fohte/armyknife/compare/v0.1.1158...v0.1.1159) (2026-12-13)
 
 
