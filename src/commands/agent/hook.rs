@@ -1026,14 +1026,16 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
         session.stop_blocked_by_armyknife = false;
     }
 
-    // Status belongs to the main thread. Notifications, subagent hooks, and
-    // SessionStart(resume) can update session state without resuming its work.
+    // Status belongs to the main thread. Peer messages, task notifications,
+    // Notification hooks, subagent hooks, and SessionStart(resume) can update
+    // state without resuming its work.
     if matches!(event, HookEvent::Stop | HookEvent::StopFailure) {
         session.agent_status_clear_pending = session.agent_status.is_some();
     } else if input.agent_id.is_none()
         && ((event == HookEvent::UserPromptSubmit && !is_notification_turn)
             || (session.agent_status_clear_pending
                 && event != HookEvent::Notification
+                && !is_notification_turn
                 && !(event == HookEvent::SessionStart
                     && input.source.as_deref() == Some("resume"))))
     {
