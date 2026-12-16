@@ -186,8 +186,6 @@ impl IntoResponse for ApiError {
 
 #[cfg(test)]
 mod tests {
-    use anyhow::Context;
-
     use super::*;
 
     #[test]
