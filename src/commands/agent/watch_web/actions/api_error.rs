@@ -74,14 +74,14 @@ impl ApiError {
             .downcast_ref::<crate::commands::agent::close::CloseChildrenChoiceRequired>()
             .is_some()
         {
-            return Self::bad_request(error.to_string());
+            return Self::bad_request(format!("{error:#}"));
         }
 
         if error
             .downcast_ref::<crate::commands::agent::SessionLifecyclePersistenceError>()
             .is_some()
         {
-            return Self::internal(error);
+            return Self::internal(format_session_lifecycle_error_chain(&error));
         }
 
         if error
@@ -90,7 +90,7 @@ impl ApiError {
         {
             return Self {
                 status: StatusCode::CONFLICT,
-                message: error.to_string(),
+                message: format!("{error:#}"),
                 code: Some("close_checks_changed"),
                 checks: None,
             };
@@ -142,11 +142,31 @@ impl ApiError {
             .map(|_| "unmerged_worktree");
         Self {
             status: StatusCode::CONFLICT,
-            message: error.to_string(),
+            message: format!("{error:#}"),
             code,
             checks: None,
         }
     }
+}
+
+fn format_session_lifecycle_error_chain(error: &anyhow::Error) -> String {
+    let Some(lifecycle_error) =
+        error.downcast_ref::<crate::commands::agent::SessionLifecyclePersistenceError>()
+    else {
+        return format!("{error:#}");
+    };
+
+    let mut messages = error
+        .chain()
+        .take_while(|cause| {
+            cause
+                .downcast_ref::<crate::commands::agent::SessionLifecyclePersistenceError>()
+                .is_none()
+        })
+        .map(ToString::to_string)
+        .collect::<Vec<_>>();
+    messages.push(lifecycle_error.to_string());
+    messages.join(": ")
 }
 
 impl IntoResponse for ApiError {
@@ -185,6 +205,27 @@ mod tests {
     }
 
     #[test]
+    fn close_errors_include_the_full_context_chain() {
+        let error = anyhow::Error::new(crate::shared::worktree_delete::UnmergedWorktreeError::new(
+            "fixture-branch",
+            "no pull request",
+        ))
+        .context("checking the child worktree")
+        .context("Failed to close child session `fixture-session`");
+
+        let api_error = ApiError::close(error);
+
+        assert_eq!(
+            (api_error.status, api_error.message, api_error.code),
+            (
+                StatusCode::CONFLICT,
+                "Failed to close child session `fixture-session`: checking the child worktree: Branch `fixture-branch` is not merged (no pull request); close the session while keeping its worktree to continue".to_string(),
+                Some("unmerged_worktree"),
+            ),
+        );
+    }
+
+    #[test]
     fn close_lifecycle_persistence_errors_are_internal_server_errors() {
         let error = ApiError::close(anyhow::Error::new(
             crate::commands::agent::SessionLifecyclePersistenceError::new(anyhow::anyhow!(
@@ -197,6 +238,27 @@ mod tests {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "the session closed, but its lifecycle storage cleanup failed; retry Close when storage is available: database unavailable".to_string(),
+                None,
+            ),
+        );
+    }
+
+    #[test]
+    fn close_lifecycle_persistence_errors_include_outer_context_without_repeating_the_cause() {
+        let error = anyhow::Error::new(
+            crate::commands::agent::SessionLifecyclePersistenceError::new(anyhow::anyhow!(
+                "database unavailable"
+            )),
+        )
+        .context("Failed to close child session `fixture-session`");
+
+        let api_error = ApiError::close(error);
+
+        assert_eq!(
+            (api_error.status, api_error.message, api_error.code),
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to close child session `fixture-session`: the session closed, but its lifecycle storage cleanup failed; retry Close when storage is available: database unavailable".to_string(),
                 None,
             ),
         );
