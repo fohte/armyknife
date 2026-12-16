@@ -4,7 +4,7 @@ use anyhow::Result;
 
 use super::super::store;
 use super::super::types::{ChildLaunchPermission, HookEvent, HookInput, Session};
-use crate::shared::config::AgentConfig;
+use crate::shared::config::{AgentConfig, AgentStatusState};
 
 pub(super) fn can_check_stop(event: HookEvent, blocked_by_armyknife: bool) -> bool {
     event == HookEvent::Stop && !blocked_by_armyknife
@@ -17,6 +17,15 @@ pub(super) fn notify_if_unreported(
     agent_config: &AgentConfig,
     mut notify: impl FnMut(&str, &str),
 ) -> Result<()> {
+    if session
+        .agent_status
+        .as_ref()
+        .is_some_and(|status| agent_config.status_state(&status.kind) == AgentStatusState::Done)
+    {
+        store::clear_deferred_stop(sessions_dir, &session.session_id)?;
+        return Ok(());
+    }
+
     let Some(parent_session_id) = session.ancestor_session_ids.last() else {
         return Ok(());
     };
@@ -106,7 +115,10 @@ mod tests {
         mark_watch_web_peer_out_message_delivered_from, record_deferred_stop,
         take_mature_deferred_stops,
     };
-    use crate::commands::agent::types::{ChildLaunchPermission, Engine, SessionStatus};
+    use crate::commands::agent::types::{
+        AgentStatus, ChildLaunchPermission, Engine, SessionStatus,
+    };
+    use crate::shared::config::{AgentStatusConfig, AgentStatusState};
 
     const TEMPLATE: &str = indoc! {"
         <delegation-update>
@@ -169,6 +181,59 @@ mod tests {
                 }
                 .to_string(),
             )],
+        );
+    }
+
+    #[rstest]
+    #[case::done_without_pending_work(false, false)]
+    #[case::done_with_pending_work_and_existing_deferred_stop(true, true)]
+    fn does_not_notify_or_keep_a_deferred_stop_for_done_status(
+        #[case] has_pending_work: bool,
+        #[case] has_existing_deferred_stop: bool,
+        sessions_dir: TempDir,
+    ) {
+        let mut session = delegate_session(Engine::Codex, "fixture-delegate", "fixture-parent");
+        session.agent_status = Some(AgentStatus {
+            kind: "finished_work".to_string(),
+            note: "The sample work is complete.".to_string(),
+            set_at: None,
+        });
+        if has_pending_work {
+            session
+                .pending_bg_task_ids
+                .insert("fixture-bg-task".to_string());
+        }
+        if has_existing_deferred_stop {
+            record_deferred_stop(sessions_dir.path(), &session, "fixture-parent", at(9, 0))
+                .unwrap();
+        }
+
+        let mut agent_config = config(Some(TEMPLATE));
+        agent_config.statuses.insert(
+            "finished_work".to_string(),
+            AgentStatusConfig {
+                state: AgentStatusState::Done,
+            },
+        );
+        let mut notifications = Vec::new();
+        notify_if_unreported(
+            &session,
+            &stop_input(Engine::Codex),
+            sessions_dir.path(),
+            &agent_config,
+            |recipient, message| notifications.push((recipient.to_string(), message.to_string())),
+        )
+        .unwrap();
+        let deferred = take_mature_deferred_stops(
+            sessions_dir.path(),
+            at(10, 0),
+            Duration::from_secs(30 * 60),
+        )
+        .unwrap();
+
+        assert_eq!(
+            (notifications, deferred),
+            (Vec::<(String, String)>::new(), Vec::new()),
         );
     }
 
