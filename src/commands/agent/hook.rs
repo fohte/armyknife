@@ -972,13 +972,12 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
         )
     });
     session.restore_from_archive();
+    let is_notification_turn = event == HookEvent::UserPromptSubmit
+        && input.agent_id.is_none()
+        && super::peer_message::is_notification_prompt(input.prompt.as_deref());
     if event == HookEvent::UserPromptSubmit
         && input.agent_id.is_none()
-        && !super::peer_message::is_peer_message(input.prompt.as_deref())
-        && !input
-            .prompt
-            .as_deref()
-            .is_some_and(|prompt| super::peer_message::task_notification_envelope(prompt).is_some())
+        && !is_notification_turn
         && !session_lock.consume_pending_initial_prompt()?
     {
         session.last_prompted_at = Some(now);
@@ -1032,7 +1031,7 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
     if matches!(event, HookEvent::Stop | HookEvent::StopFailure) {
         session.agent_status_clear_pending = session.agent_status.is_some();
     } else if input.agent_id.is_none()
-        && (event == HookEvent::UserPromptSubmit
+        && ((event == HookEvent::UserPromptSubmit && !is_notification_turn)
             || (session.agent_status_clear_pending
                 && event != HookEvent::Notification
                 && !(event == HookEvent::SessionStart
@@ -8097,6 +8096,7 @@ mod tests {
                 note: "waiting for CI".to_string(),
                 set_at: None,
             });
+            existing.agent_status_clear_pending = true;
             store::save_session_to(temp_dir.path(), &existing).expect("session should save");
             let mut input = create_test_input(None);
             input.engine = engine;
@@ -8111,12 +8111,80 @@ mod tests {
                 .expect("user-prompt-submit should succeed");
             });
 
-            let actual = store::load_session_from(temp_dir.path(), "test-123")
-                .expect("session should load")
-                .expect("session should exist")
-                .agent_status;
+            assert_eq!(
+                load_agent_status_state(temp_dir.path()),
+                (None, false, SessionStatus::Running)
+            );
+        }
 
-            assert_eq!(actual, None);
+        #[rstest]
+        #[case::peer_message("Another Claude session sent a message:")]
+        #[case::task_notification(
+            "<task-notification>background work finished</task-notification>"
+        )]
+        fn notification_prompt_keeps_status_until_main_thread_tool_use(#[case] prompt: &str) {
+            let temp_dir = create_temp_sessions_dir();
+            let expected_status = AgentStatus {
+                kind: "external_wait".to_string(),
+                note: "waiting for CI".to_string(),
+                set_at: None,
+            };
+            let mut existing = create_test_session(None);
+            existing.agent_status = Some(expected_status.clone());
+            store::save_session_to(temp_dir.path(), &existing).expect("session should save");
+
+            process_hook_event_impl(
+                HookEvent::Stop,
+                create_test_input(None),
+                temp_dir.path(),
+                &SideEffects::none(),
+            )
+            .expect("stop hook should succeed");
+            let after_stop = load_agent_status_state(temp_dir.path());
+
+            let mut input = create_test_input(None);
+            input.prompt = Some(prompt.to_string());
+            process_hook_event_impl(
+                HookEvent::UserPromptSubmit,
+                input,
+                temp_dir.path(),
+                &SideEffects::none(),
+            )
+            .expect("notification prompt should succeed");
+            let after_notification = load_agent_status_state(temp_dir.path());
+
+            process_hook_event_impl(
+                HookEvent::Stop,
+                create_test_input(None),
+                temp_dir.path(),
+                &SideEffects::none(),
+            )
+            .expect("stop after notification should succeed");
+            let after_idle_stop = load_agent_status_state(temp_dir.path());
+
+            process_hook_event_impl(
+                HookEvent::PostToolUse,
+                create_test_input_with_tool("Bash", None),
+                temp_dir.path(),
+                &SideEffects::none(),
+            )
+            .expect("main-thread tool use should succeed");
+            let after_tool_use = load_agent_status_state(temp_dir.path());
+
+            assert_eq!(
+                [
+                    after_stop,
+                    after_notification,
+                    after_idle_stop,
+                    after_tool_use
+                ],
+                [
+                    (Some(expected_status.clone()), true, SessionStatus::Stopped),
+                    (Some(expected_status.clone()), true, SessionStatus::Running),
+                    (Some(expected_status), true, SessionStatus::Stopped),
+                    (None, false, SessionStatus::Running),
+                ]
+            );
         }
 
         #[rstest]
