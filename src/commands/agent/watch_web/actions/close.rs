@@ -52,12 +52,11 @@ pub(super) async fn close(
     let _session_action_guard = session_locks.session_action_guard;
     let session = load_session(state.clone(), id).await?;
     let request = request.map(|Json(request)| request).unwrap_or_default();
-    if request.keep_worktree
-        && request
-            .discard
-            .as_ref()
-            .is_some_and(|discards| discards.contains_key(&id))
-    {
+    if target_discard_conflicts_with_kept_worktree(
+        request.keep_worktree,
+        &id,
+        request.discard.as_ref(),
+    ) {
         return Err(ApiError::bad_request(
             "keepWorktree cannot be combined with discarding the target worktree",
         ));
@@ -80,12 +79,12 @@ pub(super) async fn close(
         log_close_failure(&session.session_id, &error);
         let mut api_error = ApiError::close(error);
         if api_error.needs_close_checks() {
-            let checks = (state.close_checks_inspector)(
-                session.clone(),
+            let checks = (state.close_checks_inspector)(CloseChecksRequest {
+                session: session.clone(),
                 filter_stopped_agent,
-                request.close_children,
-                request.keep_worktree,
-            )
+                close_children: request.close_children,
+                keep_worktree: request.keep_worktree,
+            })
             .await;
             api_error.set_close_checks(checks);
         }
@@ -105,9 +104,46 @@ fn log_close_failure(session_id: &str, error: &anyhow::Error) {
     );
 }
 
+fn target_discard_conflicts_with_kept_worktree(
+    keep_worktree: bool,
+    session_id: &str,
+    discards: Option<&crate::shared::worktree_delete::discard::ConfirmedDiscards>,
+) -> bool {
+    keep_worktree && discards.is_some_and(|discards| discards.contains_key(session_id))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[rstest::rstest]
+    #[case::discarding_kept_target(true, &["target"], true)]
+    #[case::discarding_only_descendant(true, &["child"], false)]
+    #[case::discarding_removed_target(false, &["target"], false)]
+    fn only_target_discards_conflict_with_keep_worktree(
+        #[case] keep_worktree: bool,
+        #[case] discard_ids: &[&str],
+        #[case] expected: bool,
+    ) {
+        let discards = crate::shared::worktree_delete::discard::ConfirmedDiscards::from_iter(
+            discard_ids.iter().map(|session_id| {
+                (
+                    session_id.to_string(),
+                    crate::shared::worktree_delete::discard::ConfirmedDiscard {
+                        path: "/worktrees/example".to_string(),
+                        branch: Some("feature/example".to_string()),
+                        changes: Vec::new(),
+                        commits: Vec::new(),
+                    },
+                )
+            }),
+        );
+
+        assert_eq!(
+            target_discard_conflicts_with_kept_worktree(keep_worktree, "target", Some(&discards)),
+            expected,
+        );
+    }
 
     #[test]
     fn close_failures_are_logged_with_the_session_id_and_error() {

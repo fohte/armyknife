@@ -9,10 +9,12 @@ use process_helpers::resolve_agent_pid_for_pane;
 
 mod child;
 mod children;
+mod confirmed_discard;
 mod orphan;
 mod process_helpers;
 mod safety;
 mod session_close;
+mod session_worktree;
 mod target;
 pub(crate) mod watch_web_children;
 mod worktree;

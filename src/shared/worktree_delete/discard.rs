@@ -29,7 +29,7 @@ pub(crate) struct ConfirmedChange {
     pub(crate) path: String,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct CloseCommit {
     pub(crate) sha: String,

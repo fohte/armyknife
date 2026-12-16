@@ -108,25 +108,30 @@ pub(in crate::commands::agent::watch_web) fn router_with_restart_dependencies(
         restart_all_liveness: restart_all::default_inspector(),
         restart_all_when_idle_lock: Arc::new(tokio::sync::Mutex::new(())),
         message_loaders,
-        close_checks_inspector: Arc::new(
-            |session, stop_and_close, close_children, keep_worktree| {
-                Box::pin(async move {
-                    let descendants = crate::commands::agent::close::watch_web_children::plan_watch_web_children_to_close(
-                        &session,
-                        close_children,
+        close_checks_inspector: Arc::new(|request| {
+            Box::pin(async move {
+                let descendants = crate::commands::agent::close::watch_web_children::plan_watch_web_children_to_close(
+                        &request.session,
+                        request.close_children,
                         crate::commands::agent::store::list_all_sessions,
                     )
-                    .unwrap_or_default();
-                    close_checks::CloseChecks::inspect(
-                        &session,
-                        &descendants,
-                        stop_and_close,
-                        keep_worktree,
-                    )
-                    .await
-                })
-            },
-        ),
+                    .unwrap_or_else(|error| {
+                        tracing::warn!(
+                            event = "agent.watch_web.close_checks_descendant_plan_failed",
+                            session = %request.session.session_id,
+                            error = %error,
+                        );
+                        Vec::new()
+                    });
+                close_checks::CloseChecks::inspect(
+                    &request.session,
+                    &descendants,
+                    request.filter_stopped_agent,
+                    request.keep_worktree,
+                )
+                .await
+            })
+        }),
     })
 }
 
@@ -253,15 +258,17 @@ type CurrentPeerPidResolver = Arc<dyn Fn(&str) -> Option<u32> + Send + Sync>;
 type RepoIdentityResolver = Arc<dyn Fn(&Path) -> Option<(String, String)> + Send + Sync>;
 type VibeConfigLoader = Arc<dyn Fn() -> Config + Send + Sync>;
 type CloseChecksInspector = Arc<
-    dyn Fn(
-            Session,
-            bool,
-            Option<bool>,
-            bool,
-        ) -> Pin<Box<dyn Future<Output = close_checks::CloseChecks> + Send>>
+    dyn Fn(CloseChecksRequest) -> Pin<Box<dyn Future<Output = close_checks::CloseChecks> + Send>>
         + Send
         + Sync,
 >;
+
+struct CloseChecksRequest {
+    session: Session,
+    filter_stopped_agent: bool,
+    close_children: Option<bool>,
+    keep_worktree: bool,
+}
 
 #[derive(Clone)]
 pub(super) struct CommandResult {
@@ -290,48 +297,46 @@ mod tests {
     use crate::commands::agent::types::{MAIN_THREAD_AGENT_KEY, TmuxInfo};
 
     fn test_close_checks_inspector() -> CloseChecksInspector {
-        Arc::new(
-            |session, filter_stopped_agent, _close_children, _keep_worktree| {
-                Box::pin(async move {
-                    let worktree_path = PathBuf::from("/fictional/worktree");
-                    let process_inspection = close_checks::check_process_guard_for_close(
-                        &worktree_path,
-                        &session,
-                        filter_stopped_agent,
-                        |session| (session.session_id == "sample-session").then_some(12345),
-                        |_| {
-                            Some(vec![
-                                crate::infra::process::ProcessInPath {
-                                    pid: 12345,
-                                    comm: "fictional-agent".to_string(),
-                                },
-                                crate::infra::process::ProcessInPath {
-                                    pid: 23456,
-                                    comm: "fictional-worker".to_string(),
-                                },
-                            ])
-                        },
-                    );
-                    CloseChecks::from_observations(
-                        worktree_path,
-                        vec![crate::shared::worktree::UncommittedChange {
-                            status: "M".to_string(),
-                            path: "src/fictional.rs".to_string(),
-                        }],
-                        Vec::new(),
-                        false,
-                        Some("feature/fictional".to_string()),
-                        Some(crate::shared::worktree_delete::classify_merge_guard_status(
-                            "feature/fictional".to_string(),
-                            crate::infra::git::MergeStatus::NotMerged {
-                                reason: "pull request is open".to_string(),
+        Arc::new(|request| {
+            Box::pin(async move {
+                let worktree_path = PathBuf::from("/fictional/worktree");
+                let process_inspection = close_checks::check_process_guard_for_close(
+                    &worktree_path,
+                    &request.session,
+                    request.filter_stopped_agent,
+                    |session| (session.session_id == "sample-session").then_some(12345),
+                    |_| {
+                        Some(vec![
+                            crate::infra::process::ProcessInPath {
+                                pid: 12345,
+                                comm: "fictional-agent".to_string(),
                             },
-                        )),
-                        Some(process_inspection),
-                    )
-                })
-            },
-        )
+                            crate::infra::process::ProcessInPath {
+                                pid: 23456,
+                                comm: "fictional-worker".to_string(),
+                            },
+                        ])
+                    },
+                );
+                CloseChecks::from_observations(
+                    worktree_path,
+                    vec![crate::shared::worktree::UncommittedChange {
+                        status: "M".to_string(),
+                        path: "src/fictional.rs".to_string(),
+                    }],
+                    Vec::new(),
+                    false,
+                    Some("feature/fictional".to_string()),
+                    Some(crate::shared::worktree_delete::classify_merge_guard_status(
+                        "feature/fictional".to_string(),
+                        crate::infra::git::MergeStatus::NotMerged {
+                            reason: "pull request is open".to_string(),
+                        },
+                    )),
+                    Some(process_inspection),
+                )
+            })
+        })
     }
 
     #[path = "send_message.rs"]

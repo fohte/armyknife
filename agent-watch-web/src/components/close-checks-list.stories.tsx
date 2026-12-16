@@ -25,6 +25,7 @@ const exampleChecks: CloseWorktreeChecks = {
   ],
   commitInspectionUnavailable: false,
   processInspectionUnavailable: false,
+  worktrees: [],
 }
 
 const meta = {

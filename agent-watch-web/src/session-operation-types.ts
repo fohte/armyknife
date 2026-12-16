@@ -178,7 +178,18 @@ export type CloseWorktreeChecks = {
   reason: string | null
   processes: { pid: number; name: string }[]
   processInspectionUnavailable: boolean
-  worktrees?: CloseDiscardWorktree[]
+  worktrees: CloseDiscardWorktree[]
+}
+
+export function canDiscardWorktrees(
+  checks: Pick<CloseWorktreeChecks, 'worktrees'>,
+): boolean {
+  return (
+    checks.worktrees.length > 0 &&
+    checks.worktrees.every(
+      ({ commitInspectionUnavailable }) => !commitInspectionUnavailable,
+    )
+  )
 }
 
 export type SessionOperationError = Error & {

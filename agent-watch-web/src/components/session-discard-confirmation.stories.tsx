@@ -153,7 +153,7 @@ export const IPhoneReviewAgainWithNewItems: Story = {
 }
 
 export const WorktreeWithoutABranch: Story = {
-  name: 'The dialog explains that only the worktree will be deleted.',
+  name: 'The worktree header omits the branch when there is none.',
   args: {
     worktrees: [{ ...args.worktrees[0], branchName: null }],
   },

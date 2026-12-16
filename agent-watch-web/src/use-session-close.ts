@@ -5,7 +5,10 @@ import { type AsyncAction, useAsyncActionStarter } from '#async-action-feedback'
 import { useSessionConversationCache } from '#components/session-conversation-cache'
 import { clearSessionAttachments } from '#components/use-composer-message'
 import { isLivingDirectChildOf } from '#session-child-state'
-import type { CloseWorktreeChecks } from '#session-operation-types'
+import {
+  canDiscardWorktrees,
+  type CloseWorktreeChecks,
+} from '#session-operation-types'
 import {
   type SessionOperation,
   type SessionOperationError,
@@ -94,8 +97,8 @@ function confirmationView(
 ): SessionDiscardConfirmationState {
   return {
     sessionName: snapshot.sessionName,
-    worktrees: (snapshot.checks.worktrees ?? []).map((worktree) => {
-      const previous = snapshot.previousChecks?.worktrees?.find(
+    worktrees: snapshot.checks.worktrees.map((worktree) => {
+      const previous = snapshot.previousChecks?.worktrees.find(
         (candidate) => candidate.sessionId === worktree.sessionId,
       )
       const { changes, commits } = comparedItems(worktree, previous)
@@ -117,7 +120,7 @@ function confirmationView(
 
 function discardPayload(checks: CloseWorktreeChecks) {
   return Object.fromEntries(
-    (checks.worktrees ?? []).map((worktree) => [
+    checks.worktrees.map((worktree) => [
       worktree.sessionId,
       {
         path: worktree.path,
@@ -133,10 +136,10 @@ function newItemSummary(
   confirmed: CloseWorktreeChecks,
   current: CloseWorktreeChecks,
 ) {
-  const changed = (current.worktrees ?? []).map((worktree) =>
+  const changed = current.worktrees.map((worktree) =>
     comparedItems(
       worktree,
-      confirmed.worktrees?.find(
+      confirmed.worktrees.find(
         (candidate) => candidate.sessionId === worktree.sessionId,
       ),
     ),
@@ -242,10 +245,7 @@ export function useSessionClose({
           if (
             action.kind !== 'close' ||
             action.checks === undefined ||
-            (action.checks.worktrees ?? []).length === 0 ||
-            (action.checks.worktrees ?? []).some(
-              ({ commitInspectionUnavailable }) => commitInspectionUnavailable,
-            )
+            !canDiscardWorktrees(action.checks)
           ) {
             return
           }
@@ -340,11 +340,7 @@ export function useSessionClose({
               if (
                 operationError.code === 'close_checks_changed' &&
                 checks !== undefined &&
-                (checks.worktrees ?? []).length > 0 &&
-                (checks.worktrees ?? []).every(
-                  ({ commitInspectionUnavailable }) =>
-                    !commitInspectionUnavailable,
-                )
+                canDiscardWorktrees(checks)
               ) {
                 return {
                   status: 'deleteChanged' as const,
@@ -380,10 +376,7 @@ export function useSessionClose({
         if (
           action.kind !== 'discard' ||
           action.checks === undefined ||
-          (action.checks.worktrees ?? []).length === 0 ||
-          (action.checks.worktrees ?? []).some(
-            ({ commitInspectionUnavailable }) => commitInspectionUnavailable,
-          )
+          !canDiscardWorktrees(action.checks)
         ) {
           return
         }
