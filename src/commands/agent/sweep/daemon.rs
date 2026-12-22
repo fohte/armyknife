@@ -38,8 +38,9 @@ enum Event {
     ExitWatchFailed(u32),
     /// The pull request at this URL may have changed.
     CheckPullRequest(String),
-    /// GitHub ended the subscription to the pull request at this URL.
-    SubscriptionEnded(String),
+    /// GitHub ended the subscription to the pull request at this URL, which the
+    /// watch of this generation followed.
+    SubscriptionEnded(String, u64),
 }
 
 struct Daemon {
@@ -213,7 +214,9 @@ impl Daemon {
                         self.followups.stop_awaiting(pid, after(now, RETRY_AFTER));
                     }
                     Event::CheckPullRequest(url) => self.followups.check_pull_request(url, now),
-                    Event::SubscriptionEnded(url) => self.followups.subscription_ended(url, now),
+                    &Event::SubscriptionEnded(ref url, generation) => {
+                        self.followups.subscription_ended(url, generation, now);
+                    }
                 }
             }
             let mut read_again_at = None;

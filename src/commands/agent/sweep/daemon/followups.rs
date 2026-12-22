@@ -175,8 +175,8 @@ impl Followups {
 
     /// Looks again at the sessions whose subscription GitHub ended, which
     /// subscribes anew if the pull request is still open.
-    pub(super) fn subscription_ended(&mut self, url: &str, now: DateTime<Utc>) {
-        for id in self.subscriptions.end(url) {
+    pub(super) fn subscription_ended(&mut self, url: &str, generation: u64, now: DateTime<Utc>) {
+        for id in self.subscriptions.end(url, generation) {
             self.jobs.run_at(Pass::MergedClose, &id, Some(now));
         }
     }
@@ -731,7 +731,10 @@ mod tests {
 
     #[rstest]
     #[case::changed(Followups::check_pull_request, vec![SESSION_ID.to_string()])]
-    #[case::subscription_ended(Followups::subscription_ended, vec![])]
+    #[case::subscription_ended(
+        |followups: &mut Followups, url: &str, now| followups.subscription_ended(url, 1, now),
+        vec![]
+    )]
     #[tokio::test]
     async fn pull_request_event_checks_the_sessions_waiting_on_it(
         #[case] report: fn(&mut Followups, &str, DateTime<Utc>),
