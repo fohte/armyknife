@@ -2212,6 +2212,47 @@ Sample body.
   })
 })
 
+it('commits a parent issue value when opening the draft full width', async () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <IssueMetadataHarness
+        initialFrontmatter={{
+          title: 'Sample issue',
+          labels: [],
+          assignees: [],
+          parentIssue: 'sample-owner/sample-repo#41',
+          subIssues: [],
+        }}
+      />,
+    ),
+  )
+
+  await act(async () => {
+    await userEvent.click(
+      queryRequiredElement('button[aria-label="Set parent issue"]'),
+    )
+    await userEvent.fill(
+      queryRequiredElement('input[aria-label="Set parent issue"]'),
+      'sample-owner/sample-repo#42',
+    )
+    await userEvent.click(
+      queryRequiredElement('button[aria-label="Open draft full width"]'),
+    )
+  })
+
+  const parentReference = container.querySelector(
+    '.review-document-issue-parent a',
+  )?.textContent
+  const parentInputOpen =
+    container.querySelector('input[aria-label="Set parent issue"]') !== null
+  const snapshot = () => ({ parentReference, parentInputOpen })
+  expect(snapshot()).toEqual({
+    parentReference: 'sample-owner/sample-repo#42',
+    parentInputOpen: false,
+  })
+})
+
 it('shows an issue comment body without its file metadata', () => {
   const summary = {
     id: 'fixture-issue-comment',
