@@ -92,6 +92,18 @@ trait RestartBackend {
     fn continue_thread(&mut self, session_id: &str, message: &str) -> anyhow::Result<()>;
 }
 
+fn wait_for_process_exit_with_fallback(
+    process_matches: impl Fn() -> bool,
+    wait_for_event: impl FnOnce() -> std::io::Result<bool>,
+    wait_for_process: impl FnOnce() -> bool,
+) -> bool {
+    match wait_for_event() {
+        Ok(exited) => exited,
+        Err(_) if !process_matches() => true,
+        Err(_) => wait_for_process() || !process_matches(),
+    }
+}
+
 pub fn run(args: &RestartCodexAppServerArgs) -> anyhow::Result<()> {
     let target = format!("gui/{}/{}", unsafe { libc::getuid() }, args.label);
     let output = launchd::print(&target)?;
@@ -148,6 +160,10 @@ fn restart(backend: &mut impl RestartBackend) -> anyhow::Result<()> {
 
     let mut continued = 0;
     let mut failures = recording.failures;
+    println!(
+        "Codex app-server forced termination {}",
+        if forced { "used" } else { "not used" }
+    );
     if !recording.turns.is_empty() {
         match backend.wait_for_control_socket(CONTROL_SOCKET_WAIT) {
             Ok(()) => {
@@ -185,8 +201,7 @@ fn restart(backend: &mut impl RestartBackend) -> anyhow::Result<()> {
     }
 
     println!(
-        "Codex app-server restart finished: forced termination {}, continued {} turn(s){}",
-        if forced { "used" } else { "not used" },
+        "Codex app-server restart finished: continued {} turn(s){}",
         continued,
         recovery_skip_reason
             .map(|reason| format!(", turn recovery skipped: {reason}"))
@@ -217,18 +232,17 @@ impl RestartBackend for SystemRestartBackend {
     }
 
     fn wait_for_exit(&mut self, timeout: Duration) -> anyhow::Result<bool> {
-        match process::wait_for_process_exit_event(self.pid, Some(&self.start_time), Some(timeout))
-        {
-            Ok(exited) => Ok(exited),
-            Err(error) if process::process_exit_event_unavailable(&error) => {
-                if !process::process_start_time_matches(self.pid, &self.start_time) {
-                    return Ok(true);
-                }
-                Ok(process::wait_for_process_exit(self.pid, timeout)
-                    || !process::process_start_time_matches(self.pid, &self.start_time))
-            }
-            Err(error) => Err(error.into()),
-        }
+        Ok(wait_for_process_exit_with_fallback(
+            || process::process_start_time_matches(self.pid, &self.start_time),
+            || {
+                process::wait_for_process_exit_event(
+                    self.pid,
+                    Some(&self.start_time),
+                    Some(timeout),
+                )
+            },
+            || process::wait_for_process_exit(self.pid, timeout),
+        ))
     }
 
     fn loaded_threads_exist(&self) -> anyhow::Result<bool> {
@@ -586,6 +600,50 @@ mod tests {
                 vec!["signal:15"],
             )
         );
+    }
+
+    #[test]
+    fn unresponsive_request_exits_after_second_sigterm_and_continues_its_turn_once() {
+        let mut backend = FakeBackend {
+            second_wait_exits: true,
+            recording: active_turn(),
+            control_socket_ready: true,
+            latest: Some(("turn-a".to_owned(), "inProgress".to_owned())),
+            ..FakeBackend::default()
+        };
+        assert_eq!(
+            (
+                restart(&mut backend).map_err(|error| format!("{error:#}")),
+                backend.events,
+            ),
+            (
+                Ok(()),
+                vec![
+                    "signal:15",
+                    "wait:60",
+                    "record:10",
+                    "signal:15",
+                    "wait:10",
+                    "socket:60",
+                    "latest:session-a",
+                    "continue:session-a:The server restarted and interrupted the previous turn. Continue the unfinished work from the saved conversation. Check the current state before repeating actions that may already have completed.",
+                ],
+            )
+        );
+    }
+
+    #[test]
+    fn process_exit_event_errors_fall_back_to_process_waiting() {
+        let fallback_called = std::cell::Cell::new(false);
+        let exited = wait_for_process_exit_with_fallback(
+            || true,
+            || Err(std::io::Error::other("event wait unavailable")),
+            || {
+                fallback_called.set(true);
+                true
+            },
+        );
+        assert_eq!((exited, fallback_called.get()), (true, true));
     }
 
     #[test]
