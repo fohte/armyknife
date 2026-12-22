@@ -610,7 +610,7 @@ mod tests {
                                 state: "OPEN".to_string(),
                                 author: "testuser".to_string(),
                                 created_at: "2024-01-01T00:00:00+00:00".to_string(),
-                                updated_at: "2024-01-01T00:00:00+00:00".to_string(),
+                                updated_at: "2024-01-02T00:00:00+00:00".to_string(),
                                 last_edited_at: None,
                             },
                         },
@@ -1196,14 +1196,20 @@ mod tests {
                 submit: true
                 ---
             "},
-            "Failed to parse issue.md: Title cannot be empty"
+            "Failed to parse issue.md: Title cannot be empty",
+            &["issue.md"]
         )]
         // No create endpoint is mounted, so GitHub answers with an error.
-        #[case::rejected_by_github(REVIEWED_DRAFT, "GitHub API error: Unknown error (HTTP 404)")]
+        #[case::rejected_by_github(
+            REVIEWED_DRAFT,
+            "GitHub API error: Unknown error (HTTP 404)",
+            &["issue.md", "issue.md.create-attempt"]
+        )]
         #[tokio::test]
         async fn test_create_review_document_issue_fails_when_nothing_was_created(
             #[case] draft: &str,
             #[case] expected_error: &str,
+            #[case] expected_files: &[&str],
         ) {
             let temp = TempDir::new().unwrap();
             let new_dir = setup_new_issue_dir(temp.path());
@@ -1225,7 +1231,10 @@ mod tests {
                 ),
                 (
                     Err(expected_error.to_string()),
-                    vec!["issue.md".to_string()],
+                    expected_files
+                        .iter()
+                        .map(|file| (*file).to_string())
+                        .collect(),
                     true
                 )
             );
