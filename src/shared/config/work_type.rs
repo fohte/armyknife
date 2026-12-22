@@ -97,6 +97,7 @@ pub(super) fn log_unknown_icon_names(config: &Config) {
     if !unknown_icons.is_empty() {
         unknown_icons.sort_unstable();
         tracing::warn!(
+            event = "config.codicon.unknown",
             unknown_icons = %unknown_icons.join(", "),
             "Ignoring unknown Codicon names"
         );

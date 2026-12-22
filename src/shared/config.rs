@@ -2188,6 +2188,7 @@ mod tests {
             (
                 true,
                 vec![serde_json::json!({
+                    "event": "config.codicon.unknown",
                     "message": "Ignoring unknown Codicon names",
                     "unknown_icons": "agent.vibe_marker.icon: \"symbol_color\", agent.work_type_fallback.icon: \"◇\", agent.work_types.sample-missing.icon: \"sample-icon\", repos.sample-org/sample-repo.agent.work_types.sample-role.icon: \"R\"",
                 })],
