@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import type { ComponentProps } from 'react'
 
-import { ItemLink, type ItemLinkProps } from '#components/item-link'
+import { ItemLink } from '#components/item-link'
 import type { ReferenceEntry } from '#reference-store'
 import {
   createReferencedItemStores,
@@ -35,7 +36,7 @@ function githubArgs({ reference }: ReferencedGithubItem) {
   return {
     reference: { kind: 'github', text: reference },
     children: reference,
-  } satisfies Partial<ItemLinkProps>
+  } satisfies Partial<ComponentProps<typeof ItemLink>>
 }
 
 // Stands in for what the stores know about the item.

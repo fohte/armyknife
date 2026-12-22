@@ -21,7 +21,7 @@ import {
   type ReferencedTask,
 } from '#referenced-items'
 
-export type ItemLinkProps = {
+type ItemLinkProps = {
   reference: Exclude<Reference, { kind: 'session' }>
   children: ReactNode
   // 'written' keeps the characters, as in code. 'number' puts the state icon
@@ -31,7 +31,6 @@ export type ItemLinkProps = {
   open?: boolean | undefined
 }
 
-// What a link shows of an item, with its details or without them.
 type ItemView = {
   state: ReferenceState
   card: Pick<ReferenceCardContent, 'icon' | 'side' | 'title' | 'meta' | 'body'>
