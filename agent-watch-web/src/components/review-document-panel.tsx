@@ -272,7 +272,6 @@ export function ReviewDocumentPanel({
   const isIssueBody = summary?.kind === 'issue_body'
   const isApprovalDocument = isIssueBody || summary?.kind === 'review_replies'
   const isIssueDocument = isIssueBody || isIssueDraft
-  const showIssueDraftEditor = isIssueDraft && view === 'edit'
   const showFrontmatterEntries =
     visibleFrontmatterEntries === null || visibleFrontmatterEntries.length > 0
   const showFrontmatter =
@@ -297,7 +296,10 @@ export function ReviewDocumentPanel({
             ? frontmatter['title']
             : ''
         }
-        hideTitle={conflict === 'compare' && summary?.kind === 'pr_draft'}
+        hideTitle={
+          isIssueDraft ||
+          (conflict === 'compare' && summary?.kind === 'pr_draft')
+        }
         canSave={canSave}
         busy={busy}
         notices={
@@ -352,7 +354,7 @@ export function ReviewDocumentPanel({
           />
         ) : (
           <>
-            {isIssueDocument && (!isIssueDraft || showIssueDraftEditor) ? (
+            {isIssueDocument ? (
               <ReviewDocumentPreview
                 mode="frontmatter"
                 {...(summary === undefined ? {} : { summary })}

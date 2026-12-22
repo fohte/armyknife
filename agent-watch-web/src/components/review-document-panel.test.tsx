@@ -595,7 +595,7 @@ it.each([
     expected: {
       kind: 'New issue',
       target: 'example/web-app',
-      title: 'Limit delivery retries',
+      title: undefined,
       description: undefined,
     },
   },
@@ -893,17 +893,27 @@ it('keeps malformed issue references visible as plain text', () => {
 
 it.each([
   {
-    name: 'Preview keeps the title in the heading without frontmatter',
+    name: 'Preview shows editable metadata without a heading title',
     view: 'preview' as const,
     expected: {
       title: 'Sample issue title',
-      issueFrontmatter: null,
-      frontmatterHeading: undefined,
-      body: 'Sample issue body.',
+      labels: ['bug'],
+      assignees: ['sample-maintainer'],
+      parentIssue: 'sample-owner/sample-repo#42',
+      subIssues: ['sample-owner/sample-repo#43'],
+      editableControls: {
+        title: true,
+        labels: true,
+        assignees: true,
+        parentIssue: true,
+        subIssues: true,
+      },
+      extraFrontmatter: undefined,
+      submit: false,
     },
   },
   {
-    name: 'Edit keeps issue metadata editable without a submit field',
+    name: 'Edit shows editable metadata without a submit field',
     view: 'edit' as const,
     expected: {
       title: 'Sample issue title',
@@ -918,6 +928,7 @@ it.each([
         parentIssue: true,
         subIssues: true,
       },
+      extraFrontmatter: 'Frontmatter',
       submit: false,
     },
   },
@@ -942,6 +953,7 @@ it.each([
       assignees: ['sample-maintainer'],
       parentIssue: 'sample-owner/sample-repo#42',
       subIssues: ['sample-owner/sample-repo#43'],
+      internalNote: 'Keep this on Edit only.',
       submit: false,
     },
     body: 'Sample issue body.',
@@ -949,74 +961,154 @@ it.each([
   root = createRoot(container)
   act(() => root?.render(<ReviewDocumentPanel {...panelProps} view={view} />))
 
-  const snapshot = () => {
-    if (view === 'edit') {
-      const fields = container.querySelector('.review-document-issue-fields')
-      const issueField = (name: string) => {
-        const label = [...(fields?.querySelectorAll('dt') ?? [])].find(
-          (item) => item.textContent === name,
-        )
-        return label?.nextElementSibling
-      }
-      return {
-        title: container.querySelector<HTMLTextAreaElement>(
-          'textarea[aria-label="Issue title"]',
-        )?.value,
-        labels: [
-          ...(fields?.querySelectorAll(
-            '.review-document-issue-chip:not(.review-document-issue-chip--assignee)',
-          ) ?? []),
-        ].map((chip) => chip.textContent.replace('×', '').trim()),
-        assignees: [
-          ...(fields?.querySelectorAll(
-            '.review-document-issue-chip--assignee',
-          ) ?? []),
-        ].map((chip) =>
-          chip.textContent
-            .replace(chip.querySelector('span')?.textContent ?? '', '')
-            .replace('×', '')
-            .trim(),
-        ),
-        parentIssue:
-          issueField('Parent issue')?.querySelector('a')?.textContent,
-        subIssues: [
-          ...(issueField('Sub-issues')?.querySelectorAll(
-            '.review-document-issue-reference',
-          ) ?? []),
-        ].map((reference) => reference.querySelector('a')?.textContent),
-        editableControls: {
-          title:
-            container.querySelector<HTMLTextAreaElement>(
-              'textarea[aria-label="Issue title"]',
-            )?.disabled === false,
-          labels:
-            fields?.querySelector('input[aria-label="Add label"]') !== null,
-          assignees:
-            fields?.querySelector('button[aria-label="Add assignee"]') !== null,
-          parentIssue:
-            fields?.querySelector('button[aria-label="Set parent issue"]') !==
-            null,
-          subIssues:
-            fields?.querySelector('button[aria-label="Add sub-issue"]') !==
-            null,
-        },
-        submit: container.querySelector('input[aria-label="submit"]') !== null,
-      }
-    }
-
-    return {
-      title: container.querySelector('.review-document-title')?.textContent,
-      issueFrontmatter: container.querySelector(
-        '.review-document-issue-frontmatter',
-      ),
-      frontmatterHeading: container.querySelector(
-        '.review-document-frontmatter h2',
-      )?.textContent,
-      body: container.querySelector('.review-document-body')?.textContent,
-    }
+  const fields = container.querySelector('.review-document-issue-fields')
+  const issueField = (name: string) => {
+    const label = [...(fields?.querySelectorAll('dt') ?? [])].find(
+      (item) => item.textContent === name,
+    )
+    return label?.nextElementSibling
   }
+  const snapshot = () => ({
+    title: container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Issue title"]',
+    )?.value,
+    labels: [
+      ...(fields?.querySelectorAll(
+        '.review-document-issue-chip:not(.review-document-issue-chip--assignee)',
+      ) ?? []),
+    ].map((chip) => chip.textContent.replace('×', '').trim()),
+    assignees: [
+      ...(fields?.querySelectorAll('.review-document-issue-chip--assignee') ??
+        []),
+    ].map((chip) =>
+      chip.textContent
+        .replace(chip.querySelector('span')?.textContent ?? '', '')
+        .replace('×', '')
+        .trim(),
+    ),
+    parentIssue: issueField('Parent issue')?.querySelector('a')?.textContent,
+    subIssues: [
+      ...(issueField('Sub-issues')?.querySelectorAll(
+        '.review-document-issue-reference',
+      ) ?? []),
+    ].map((reference) => reference.querySelector('a')?.textContent),
+    editableControls: {
+      title:
+        container.querySelector<HTMLTextAreaElement>(
+          'textarea[aria-label="Issue title"]',
+        )?.disabled === false,
+      labels:
+        fields?.querySelector<HTMLInputElement>('input[aria-label="Add label"]')
+          ?.disabled === false,
+      assignees:
+        fields?.querySelector<HTMLButtonElement>(
+          'button[aria-label="Add assignee"]',
+        )?.disabled === false,
+      parentIssue:
+        fields?.querySelector<HTMLButtonElement>(
+          'button[aria-label="Set parent issue"]',
+        )?.disabled === false,
+      subIssues:
+        fields?.querySelector<HTMLButtonElement>(
+          'button[aria-label="Add sub-issue"]',
+        )?.disabled === false,
+    },
+    extraFrontmatter: container.querySelector('.review-document-frontmatter h2')
+      ?.textContent,
+    submit: container.querySelector('input[aria-label="submit"]') !== null,
+  })
 
   expect(snapshot()).toEqual(expected)
+})
+
+it('hides a new issue title and metadata in Compare', () => {
+  const summary = {
+    id: 'fixture-new-issue-compare',
+    kind: 'draft' as const,
+    target: { repository: 'sample-owner/sample-repo' },
+    isEditor: true,
+    canSave: true,
+    canFinish: true,
+  }
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={summary}
+        frontmatter={{ title: 'Sample issue title', labels: ['bug'] }}
+        body="Sample issue body."
+        conflict="compare"
+        baseDocument={{
+          id: 'fixture-base',
+          revision: 'fixture-base-revision',
+          body: 'Previous body.',
+          frontmatter: {},
+        }}
+        latestDocument={{
+          id: 'fixture-latest',
+          revision: 'fixture-latest-revision',
+          body: 'Latest body.',
+          frontmatter: {},
+        }}
+      />,
+    ),
+  )
+
+  const snapshot = () => ({
+    kind: container.querySelector('.review-document-kind')?.textContent,
+    target: container.querySelector('.review-document-target')?.textContent,
+    title: container.querySelector('.review-document-title'),
+    metadata: container.querySelector('.review-document-issue-frontmatter'),
+  })
+
+  expect(snapshot()).toEqual({
+    kind: 'New issue',
+    target: 'sample-owner/sample-repo',
+    title: null,
+    metadata: null,
+  })
+})
+
+it('shows an empty title field when a new issue draft has no title', () => {
+  const summary = {
+    id: 'fixture-new-issue-empty-title',
+    kind: 'draft' as const,
+    target: { repository: 'sample-owner/sample-repo' },
+    isEditor: true,
+    canSave: true,
+    canFinish: true,
+  }
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={summary}
+        frontmatter={{
+          labels: [],
+          assignees: [],
+          parentIssue: '',
+          subIssues: [],
+        }}
+        body="Sample issue body."
+      />,
+    ),
+  )
+
+  const snapshot = () => ({
+    kind: container.querySelector('.review-document-kind')?.textContent,
+    target: container.querySelector('.review-document-target')?.textContent,
+    heading: container.querySelector('.review-document-title'),
+    titleValue: container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Issue title"]',
+    )?.value,
+  })
+
+  expect(snapshot()).toEqual({
+    kind: 'New issue',
+    target: 'sample-owner/sample-repo',
+    heading: null,
+    titleValue: '',
+  })
 })
 
 it('saves pending issue metadata when Save is clicked', async () => {
