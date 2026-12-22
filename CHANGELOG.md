@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1171](https://github.com/fohte/armyknife/compare/v0.1.1170...v0.1.1171) (2026-12-22)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** place action results by time ([#2884](https://github.com/fohte/armyknife/issues/2884)) ([57f87bd](https://github.com/fohte/armyknife/commit/57f87bddd8b9c9f87a526f2a41cd0f9dd8bebc58))
+* **agent:** mark dead sessions as Paused in sweep ([#2886](https://github.com/fohte/armyknife/issues/2886)) ([837a6f6](https://github.com/fohte/armyknife/commit/837a6f6540a13ba9ad00afe5442deca51e0f6e8f))
+
 ## [0.1.1170](https://github.com/fohte/armyknife/compare/v0.1.1169...v0.1.1170) (2026-12-22)
 
 
