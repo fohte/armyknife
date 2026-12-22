@@ -213,8 +213,6 @@ export function ReviewDocumentPanelContainer({
             frontmatter: frontmatterForReviewFinish(
               document.frontmatter,
               false,
-              summary.kind === 'draft' &&
-                summary.target.repository !== undefined,
             ),
             timelineIndex: actionTimelineIndex,
             invalidateReads,

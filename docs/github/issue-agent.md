@@ -28,7 +28,7 @@ When a saved snapshot exists, push preserves remote-only field changes and stops
 
 ## Create an Issue or comment
 
-Use `a gh issue-agent init issue` to create an Issue draft, optionally based on a repository template. Review its `issue.md`, then push the containing directory to create the Issue. Use `a gh issue-agent init comment <issue-number>` to create a local comment draft; review the file and run `a gh issue-agent push <issue-number>` to post it.
+Use `a gh issue-agent init issue` to create an Issue draft, optionally based on a repository template. Review its `issue.md`, then push the containing directory to create the Issue. Alternatively, `Create issue` in watch-web creates it during the review, with no separate push. Use `a gh issue-agent init comment <issue-number>` to create a local comment draft; review the file and run `a gh issue-agent push <issue-number>` to post it.
 
 The `init issue` frontmatter accepts `parentIssue` and `subIssues`. One push can create the Issue and link it to a parent and sub-issues:
 

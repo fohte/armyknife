@@ -18,5 +18,7 @@ export function reviewDocumentActionLabel(
       return 'Post replies'
     case 'update_issue':
       return 'Update issue'
+    case 'create_issue':
+      return 'Create issue'
   }
 }

@@ -38,9 +38,6 @@ export function getReviewDocumentFrontmatterEntries(
     ) {
       return false
     }
-    if (name === 'submit') {
-      return isIssueDraft
-    }
-    return true
+    return name !== 'submit'
   })
 }
