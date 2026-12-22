@@ -243,7 +243,7 @@ export const EditingTheReviewDocument: Story = {
 }
 
 export const IssueBodyShowsTypedMetadata: Story = {
-  name: 'An issue draft shows its title and fields above the body',
+  name: 'An issue body shows its fields below the title-free heading',
   args: {
     summary: issueBody,
     frontmatter: {
@@ -316,7 +316,7 @@ export const IssueBodyEditShowsMilestone: Story = {
 }
 
 export const MobileIssueBodyShowsTypedMetadata: Story = {
-  name: 'The mobile issue preview shows its title and fields above the body',
+  name: 'The mobile issue body shows its fields below the title-free heading',
   args: {
     ...IssueBodyShowsTypedMetadata.args,
     isMobile: true,

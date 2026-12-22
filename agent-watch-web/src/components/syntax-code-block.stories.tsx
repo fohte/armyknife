@@ -2,6 +2,12 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { SyntaxCodeBlock } from '#components/syntax-code-block'
 
+type SyntaxCodeBlockStoryArgs = {
+  code: string
+  language: string
+  copyable?: boolean
+}
+
 const meta = {
   component: SyntaxCodeBlock,
   args: {
@@ -25,10 +31,10 @@ EOF
       </div>
     ),
   ],
-} satisfies Meta<typeof SyntaxCodeBlock>
+} satisfies Meta<SyntaxCodeBlockStoryArgs>
 
 export default meta
-type Story = StoryObj<typeof meta>
+type Story = StoryObj<SyntaxCodeBlockStoryArgs>
 
 export const BashHighlightsACommand: Story = {
   name: 'A Bash block keeps heredocs and line breaks visible',

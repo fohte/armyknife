@@ -3,6 +3,7 @@ use axum::extract::{Path as RoutePath, State};
 use serde::Deserialize;
 
 use super::{ActionState, ApiError, close::run_on_blocking_worker, load_session};
+use crate::commands::agent::watch_web::repository_component::is_repository_component;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -55,13 +56,4 @@ pub(super) async fn merge_pull_request(
             .await;
     }
     Ok(Json(result))
-}
-
-fn is_repository_component(value: &str) -> bool {
-    !value.is_empty()
-        && value != "."
-        && value != ".."
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
 }
