@@ -58,28 +58,26 @@ version_after_latest_update() {
   fi
 }
 
-wait_for_latest_release_asset() {
-  local deadline
+# The updater downloads the latest release only when it is newer than the build, so only then
+# does a missing asset block an update lookup. Waiting for the asset would hold the macOS runner
+# that the release build needs to upload it.
+# Do not call this in a condition: bash would then ignore a failed API call.
+prepare_update_lookup() {
+  local lookup_name=$1
   local release_data
+  local tag
+  local has_asset
 
-  deadline=$(($(date +%s) + 30 * 60))
-  while :; do
-    release_data=$(run_with_timeout 15 gh api "repos/fohte/armyknife/releases/latest")
-    latest_tag=$(jq -r '.tag_name' <<< "$release_data")
-    latest_version=${latest_tag#v}
+  release_data=$(run_with_timeout 15 gh api "repos/fohte/armyknife/releases/latest")
+  tag=$(jq -r '.tag_name' <<< "$release_data")
+  has_asset=$(jq --arg asset_name "$asset_name" 'any(.assets[]; .name == $asset_name)' <<< "$release_data")
+  expected_update_version=$(version_after_latest_update "$build_version" "${tag#v}")
 
-    if jq -e --arg asset_name "$asset_name" \
-      'any(.assets[]; .name == $asset_name)' <<< "$release_data" > /dev/null; then
-      return
-    fi
-    if (($(date +%s) >= deadline)); then
-      echo "The latest release $latest_tag did not publish $asset_name within 30 minutes" >&2
-      return 1
-    fi
-
-    echo "Waiting for $asset_name on the latest release $latest_tag"
-    sleep 30
-  done
+  can_run_lookup=true
+  if [[ "$expected_update_version" != "$build_version" && "$has_asset" != true ]]; then
+    can_run_lookup=false
+    echo "::warning::Skipping the $lookup_name update lookup: the latest release $tag has not published $asset_name"
+  fi
 }
 
 restore_build_binary() {
@@ -116,6 +114,7 @@ assert_binary_version() {
 
 build_version=$(binary_version "$installed_binary")
 
+latest_tag=
 previous_tag=
 previous_version=
 release_page_number=1
@@ -129,6 +128,8 @@ while :; do
 
   while IFS= read -r release_tag; do
     [[ -n "$release_tag" ]] || continue
+    # The newest release with the asset, which lags releases/latest while its build is uploading.
+    latest_tag=${latest_tag:-$release_tag}
     release_version=${release_tag#v}
     if ! version_is_less "$release_version" "$build_version"; then
       continue
@@ -149,8 +150,7 @@ if [[ -z "$previous_tag" ]]; then
   exit 1
 fi
 
-# The updater waits for a newly published release's assets; wait for the same asset before testing it.
-wait_for_latest_release_asset
+latest_version=${latest_tag#v}
 echo "Using previous release $previous_tag (version $previous_version)"
 gh release download "$latest_tag" \
   --repo fohte/armyknife \
@@ -176,31 +176,39 @@ fi
 assert_binary_version "$latest_binary" "$latest_version"
 assert_binary_version "$previous_binary" "$previous_version"
 
-echo "Checking latest-release update lookup"
-run_with_timeout 180 "$installed_binary" update
-expected_update_version=$(version_after_latest_update "$build_version" "$latest_version")
-assert_binary_version "$installed_binary" "$expected_update_version"
-restore_build_binary
+prepare_update_lookup latest-release
+if [[ "$can_run_lookup" == true ]]; then
+  echo "Checking latest-release update lookup"
+  run_with_timeout 180 "$installed_binary" update
+  assert_binary_version "$installed_binary" "$expected_update_version"
+  restore_build_binary
+fi
 
-echo "Checking automatic update lookup"
 last_update_check="$XDG_CACHE_HOME/armyknife/last_update_check"
-printf '0\n' > "$last_update_check"
-if ! auto_update_output=$(run_with_timeout 300 "$installed_binary" agent peer list 2>&1); then
-  printf '%s\n' "$auto_update_output" >&2
-  exit 1
+prepare_update_lookup automatic
+if [[ "$can_run_lookup" == true ]]; then
+  echo "Checking automatic update lookup"
+  printf '0\n' > "$last_update_check"
+  if ! auto_update_output=$(run_with_timeout 300 "$installed_binary" agent peer list 2>&1); then
+    printf '%s\n' "$auto_update_output" >&2
+    exit 1
+  fi
+  printf '%s\n' "$auto_update_output"
+  if [[ "$auto_update_output" == *"Auto-update failed:"* || "$auto_update_output" == *"Auto-update task failed:"* ]]; then
+    echo "Automatic update reported a failure" >&2
+    exit 1
+  fi
+  last_update_check_time=$(cat "$last_update_check")
+  if [[ ! "$last_update_check_time" =~ ^[0-9]+$ ]] || ((last_update_check_time == 0)); then
+    echo "Automatic update did not refresh $last_update_check" >&2
+    exit 1
+  fi
+  assert_binary_version "$installed_binary" "$expected_update_version"
+  restore_build_binary
+else
+  # Without a recent check time, later commands would auto-update the binaries under test.
+  date +%s > "$last_update_check"
 fi
-printf '%s\n' "$auto_update_output"
-if [[ "$auto_update_output" == *"Auto-update failed:"* || "$auto_update_output" == *"Auto-update task failed:"* ]]; then
-  echo "Automatic update reported a failure" >&2
-  exit 1
-fi
-last_update_check_time=$(cat "$last_update_check")
-if [[ ! "$last_update_check_time" =~ ^[0-9]+$ ]] || ((last_update_check_time == 0)); then
-  echo "Automatic update did not refresh $last_update_check" >&2
-  exit 1
-fi
-assert_binary_version "$installed_binary" "$expected_update_version"
-restore_build_binary
 
 echo "Downgrading the installed binary to $previous_version"
 run_with_timeout 300 "$installed_binary" update --to "$previous_version"
