@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use thiserror::Error;
 
 #[derive(Error, Debug)]
@@ -70,6 +72,22 @@ pub enum CcError {
         "Session '{0}' has no messaging socket (its Claude Code process predates peer messaging support); cannot notify"
     )]
     NoMessagingSocket(String),
+
+    #[error(
+        "Worktree '{}' is in use by agent session(s): {}. Use a different branch name, or close the session(s) with `a agent close <session-id>`",
+        .path.display(),
+        .session_ids.join(", ")
+    )]
+    WorktreeInUse {
+        path: PathBuf,
+        session_ids: Vec<String>,
+    },
+
+    #[error(
+        "Another agent session is starting, or has just started, in worktree '{}'. Use a different branch name, or retry in a minute",
+        .0.display()
+    )]
+    WorktreeLaunchInProgress(PathBuf),
 }
 
 pub fn is_caller_target_error(error: &anyhow::Error) -> bool {
