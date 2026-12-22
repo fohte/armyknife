@@ -6,8 +6,9 @@ use futures_util::StreamExt;
 use futures_util::stream::BoxStream;
 use serde::Deserialize;
 
-/// GitHub sends a heartbeat within this interval, so a connection silent for longer is dead.
-const IDLE_TIMEOUT: Duration = Duration::from_secs(15);
+/// GitHub sends a heartbeat at least every 15 seconds. The margin keeps a slightly late one from
+/// looking like a lost connection.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(20);
 /// Bounds memory use if a line never ends; real lines are a few hundred bytes.
 const MAX_LINE_BYTES: usize = 64 * 1024;
 
@@ -170,7 +171,7 @@ mod tests {
             : heartbeat
         "}.to_string(),
         vec![Frame::Heartbeat],
-        15,
+        20,
     )]
     #[case::sending_a_line_that_never_ends("a".repeat(MAX_LINE_BYTES + 1), vec![], 0)]
     #[tokio::test(start_paused = true)]
