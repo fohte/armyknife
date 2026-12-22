@@ -28,7 +28,6 @@ import {
 import { InboxConversationPanes } from '#components/inbox-conversation-panes'
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { formatMessageTime } from '#components/message-time'
-import { renderConversationAsyncActionItems } from '#components/render-conversation-async-action-items'
 import { SessionConversationCacheProvider } from '#components/session-conversation-cache'
 import { UNTITLED_SESSION_TITLE } from '#components/session-heading'
 import { SessionStatusPanel } from '#components/session-status-panel'
@@ -270,7 +269,6 @@ it('refreshes actions when the retry request fails', async () => {
     const { retryResume } = useConversationPaneResumeRetry({
       sessionId: 'sample-session',
       sessionTitle: 'Choose a retry policy',
-      timelineIndex: 0,
       refreshActions,
       setError: () => {},
       run,
@@ -786,7 +784,7 @@ function renderView(
     messageId: string,
     mode: RewindMode,
     draft: string,
-    timelineIndex?: number,
+    messageTimestamp?: string,
   ) => Promise<boolean>,
 ) {
   renderedSessionIds.add(viewSession.id)
@@ -5029,7 +5027,8 @@ it.each([
     let commandOutputAvailable = false
     const commandResult: ChatItem = {
       type: 'user',
-      timestamp: '2026-06-01T12:00:01Z',
+      // Recorded after the command starts, so it has to be later than the click.
+      timestamp: '2099-01-01T00:00:00Z',
       text: `${response.timedOut ? 'Command timed out after 30 seconds' : `Command exited with code ${String(response.exitCode)}`} in /workspace/example.
 
 Command:
@@ -8717,7 +8716,6 @@ it('keeps descendant cards after async actions without counting them as messages
             sessionId: session.id,
             sessionTitle: session.title,
             pullRequestNumber: 12345,
-            timelineIndex: 0,
             run: () => Promise.resolve({ status: 'merged' as const }),
           })
         }}
@@ -11028,11 +11026,13 @@ it('keeps a review action result at the conversation boundary where it started',
   const firstMessage: ChatItem = {
     type: 'assistant',
     text: 'The draft is ready for review.',
+    timestamp: '2000-01-01T00:00:00Z',
   }
   const existingToolSummary: ChatItem = {
     type: 'tool_summary',
     summary: 'Shell ×1',
     operations: [{ tool: 'exec', target: 'node fixture.js', failed: false }],
+    timestamp: '2000-01-01T00:00:01Z',
   }
   const initialMessages: ChatItem[] = [
     firstMessage,
@@ -11052,11 +11052,13 @@ it('keeps a review action result at the conversation boundary where it started',
         { tool: 'exec', target: 'node fixture.js', failed: false },
         { tool: 'exec', target: 'node fixture.js', failed: false },
       ],
+      timestamp: '2000-01-01T00:00:01Z',
     },
   ]
   const laterMessage: ChatItem = {
     type: 'assistant',
     text: 'The issue check is complete.',
+    timestamp: '2099-01-01T00:00:00Z',
   }
   let showLaterMessage = false
   let completeReviewAction: ((response: Response) => void) | undefined
@@ -11934,15 +11936,18 @@ it('shows rewind request errors without switching sessions or offering Retry', a
   const earlierMessage: ChatItem = {
     type: 'assistant',
     text: 'The request context is ready.',
+    timestamp: '2000-01-01T00:00:00Z',
   }
   const selectedMessage: ChatItem = {
     type: 'user',
     text: 'Revisit this request.',
     rewindId: 'fixture-user-message',
+    timestamp: '2000-01-01T00:00:01Z',
   }
   const laterMessage: ChatItem = {
     type: 'assistant',
     text: 'I will continue with the follow-up.',
+    timestamp: '2000-01-01T00:00:02Z',
   }
   const fetcher = vi.fn<typeof fetch>((input) => {
     const url = requestUrl(input)
@@ -16637,14 +16642,23 @@ it('loads older messages from a tail cursor and anchors when the epoch changes',
   })
 })
 
-it('keeps a merge result after the messages present when an older page is prepended', async () => {
+it('shows a merge result older than the loaded messages only after their page is loaded', async () => {
   const initialMessages: ChatItem[] = [
-    { type: 'assistant', text: 'First visible message.' },
-    { type: 'assistant', text: 'Latest visible message.' },
+    {
+      type: 'assistant',
+      text: 'First visible message.',
+      timestamp: '2099-01-01T00:00:00Z',
+    },
+    {
+      type: 'assistant',
+      text: 'Latest visible message.',
+      timestamp: '2099-01-01T00:00:01Z',
+    },
   ]
   const olderMessage: ChatItem = {
     type: 'assistant',
     text: 'Older message.',
+    timestamp: '2000-01-01T00:00:00Z',
   }
   const fetcher = vi.fn<typeof fetch>((input) => {
     const url = requestUrl(input)
@@ -16652,7 +16666,7 @@ it('keeps a merge result after the messages present when an older page is prepen
       return Promise.resolve(
         jsonResponse(
           messagesResponse(initialMessages, [], {
-            start: 0,
+            start: 1,
             total: 3,
             epoch: 'fixture-epoch-amber',
             olderCursor: 'fixture-older-page',
@@ -16668,9 +16682,9 @@ it('keeps a merge result after the messages present when an older page is prepen
       return Promise.resolve(
         jsonResponse(
           messagesResponse([olderMessage], [], {
-            start: 1,
+            start: 0,
             total: 3,
-            epoch: 'fixture-epoch-cobalt',
+            epoch: 'fixture-epoch-amber',
           }),
         ),
       )
@@ -16694,28 +16708,13 @@ it('keeps a merge result after the messages present when an older page is prepen
               sessionId: session.id,
               sessionTitle: session.title,
               pullRequestNumber: 9061,
-              timelineIndex: 2,
-              run: () => Promise.resolve({ status: 'merged' as const }),
-            })
-            feedback?.start({
-              kind: 'merge',
-              sessionId: 'fixture-other-session',
-              sessionTitle: 'Another session',
-              pullRequestNumber: 9062,
-              timelineIndex: 2,
               run: () => Promise.resolve({ status: 'merged' as const }),
             })
           }}
         >
           Start merge action
         </button>
-        <output
-          data-other-session-timeline-index={String(
-            feedback?.actions.find(
-              (action) => action.sessionId === 'fixture-other-session',
-            )?.timelineIndex ?? '',
-          )}
-        />
+        <output data-merge-status={feedback?.actions[0]?.status ?? ''} />
       </>
     )
   }
@@ -16749,10 +16748,16 @@ it('keeps a merge result after the messages present when an older page is prepen
     )
   })
   await waitForState(
-    () =>
-      container.querySelector('.async-action-item--line')?.textContent ===
-      'Merged PR #9061',
+    () => container.querySelector('[data-merge-status="merged"]') !== null,
   )
+  const timeline = () =>
+    Array.from(
+      container.querySelectorAll(
+        '.conversation-scroll .chat-assistant-message, .conversation-scroll .async-action-item--line',
+      ),
+      (element) => normalizeAsyncActionLineTime(element.textContent),
+    )
+  const beforeOlderPage = timeline()
   await act(async () => {
     await userEvent.click(
       requireElement(
@@ -16765,95 +16770,146 @@ it('keeps a merge result after the messages present when an older page is prepen
   )
 
   const snapshot = () => ({
-    timeline: Array.from(
-      container.querySelectorAll(
-        '.conversation-scroll .chat-assistant-message, .conversation-scroll .async-action-item--line',
-      ),
-      (element) => normalizeAsyncActionLineTime(element.textContent),
-    ),
-    otherSessionTimelineIndex: container
-      .querySelector('[data-other-session-timeline-index]')
-      ?.getAttribute('data-other-session-timeline-index'),
+    beforeOlderPage,
+    afterOlderPage: timeline(),
   })
   expect(snapshot()).toEqual({
-    timeline: [
+    beforeOlderPage: ['First visible message.', 'Latest visible message.'],
+    afterOlderPage: [
       'Older message.',
+      'Merged PR #9061 · <time>',
       'First visible message.',
       'Latest visible message.',
-      'Merged PR #9061 · <time>',
     ],
-    otherSessionTimelineIndex: '2',
   })
 })
 
-it('omits until-done outcomes from the conversation line list', async () => {
-  function UntilDoneResultStarter() {
+it('keeps results between the same messages after an epoch reset renumbers them', async () => {
+  const initialMessages: ChatItem[] = [
+    {
+      type: 'assistant',
+      text: 'First visible message.',
+      timestamp: '2000-01-01T00:00:00Z',
+    },
+    {
+      type: 'assistant',
+      text: 'Latest visible message.',
+      timestamp: '2000-01-01T00:00:01Z',
+    },
+  ]
+  const laterMessage: ChatItem = {
+    type: 'assistant',
+    text: 'Later message.',
+    timestamp: '2099-01-01T00:00:00+00:00',
+  }
+  let refreshKey = 0
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.endsWith('/messages?limit=100')) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse(initialMessages, [], {
+            start: 40,
+            total: 42,
+            epoch: 'fixture-epoch-amber',
+          }),
+        ),
+      )
+    }
+    if (url.includes('/messages?from=')) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse([...initialMessages, laterMessage], [], {
+            start: 0,
+            total: 3,
+            epoch: 'fixture-epoch-cobalt',
+            epochReset: true,
+          }),
+        ),
+      )
+    }
+    if (url.endsWith('/actions')) {
+      return Promise.resolve(jsonResponse(actions))
+    }
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+
+  function ResultStarter() {
     const feedback = useOptionalAsyncActionFeedback()
-    const resultAction = feedback?.actions.find(
-      (action) => action.kind === 'until_done',
-    )
     return (
-      <>
-        <button
-          type="button"
-          onClick={() => {
-            feedback?.start({
-              kind: 'until_done',
-              sessionId: session.id,
-              sessionTitle: session.title,
-              untilDoneTarget: 'PR #42 was merged',
-              onOpenSession: () => undefined,
-              run: () =>
-                Promise.resolve({ status: 'untilDoneResumed' as const }),
-            })
-          }}
-        >
-          Start until-done result
-        </button>
-        <output data-action-status={resultAction?.status ?? ''} />
-        <div>
-          {renderConversationAsyncActionItems({
-            feedback,
+      <button
+        type="button"
+        onClick={() => {
+          feedback?.start({
+            kind: 'close',
             sessionId: session.id,
-          })}
-        </div>
-      </>
+            sessionTitle: session.title,
+            run: () => Promise.resolve({ status: 'closed' as const }),
+          })
+          feedback?.start({
+            kind: 'merge',
+            sessionId: session.id,
+            sessionTitle: session.title,
+            pullRequestNumber: 9061,
+            run: () => Promise.resolve({ status: 'merged' as const }),
+          })
+        }}
+      >
+        Start results
+      </button>
     )
   }
 
   root = createRoot(container)
-  act(() => {
+  const renderConversation = () => {
     root?.render(
       <AsyncActionFeedbackProvider>
-        <UntilDoneResultStarter />
+        <ResultStarter />
+        <ConversationPane
+          session={session}
+          shouldSkipSessionTreeFetch
+          initialSessionTree={[]}
+          refreshKey={refreshKey}
+          sessionTreeRefreshKey={0}
+          onSelectSession={() => undefined}
+        />
       </AsyncActionFeedbackProvider>,
     )
-  })
+  }
+  act(renderConversation)
+  await waitForState(
+    () => container.querySelectorAll('.chat-assistant-message').length === 2,
+  )
   await act(async () => {
     await userEvent.click(
       requireElement(
         [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-          (button) => button.textContent === 'Start until-done result',
+          (button) => button.textContent === 'Start results',
         ) ?? null,
       ),
     )
   })
+  refreshKey = 1
+  act(renderConversation)
   await waitForState(
-    () =>
-      container.querySelector('output')?.getAttribute('data-action-status') ===
-      'untilDoneResumed',
+    () => container.querySelectorAll('.chat-assistant-message').length === 3,
   )
 
-  const snapshot = () => ({
-    status: container
-      .querySelector('output')
-      ?.getAttribute('data-action-status'),
-    lineItems: Array.from(
-      container.querySelectorAll('.async-action-item--line'),
-      (element) => element.textContent,
-    ),
-  })
-  expect(snapshot()).toEqual({ status: 'untilDoneResumed', lineItems: [] })
+  const snapshot = () =>
+    Array.from(
+      container.querySelectorAll(
+        '.conversation-scroll .chat-assistant-message, .conversation-scroll .async-action-item--line',
+      ),
+      (element) => normalizeAsyncActionLineTime(element.textContent),
+    )
+  expect(snapshot()).toEqual([
+    'First visible message.',
+    'Latest visible message.',
+    'Closed session · <time>',
+    'Merged PR #9061 · <time>',
+    'Later message.',
+  ])
 })
 
 it('coalesces refresh-key changes while keeping the in-flight response', async () => {

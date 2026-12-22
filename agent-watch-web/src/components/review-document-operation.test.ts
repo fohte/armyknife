@@ -1,6 +1,6 @@
 import { err, ok } from 'neverthrow'
 import type { Dispatch, SetStateAction } from 'react'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 
 import {
   type AsyncAction,
@@ -484,7 +484,6 @@ it.each([
       recordUntilDoneActions: () => undefined,
       retry: () => undefined,
       retryWith: () => undefined,
-      shiftActionTimelineIndices: () => undefined,
       requestMergeRetryConfirmation: () => undefined,
       consumeMergeRetryConfirmation: () => undefined,
       finishMergeRetryConfirmation: () => undefined,
@@ -512,6 +511,9 @@ it.each([
       )
     const refreshCalls: string[] = []
     const conflictOpener = () => undefined
+    // The conflict is detected later than the request, so a fixed request time
+    // shows which of the two places the toast's line.
+    const requestClock = vi.spyOn(Date, 'now').mockReturnValue(1_000)
 
     requestReviewDocumentAction(
       'fixture-session',
@@ -523,7 +525,6 @@ it.each([
       'Fixture session',
       feedback,
       {
-        timelineIndex: 2,
         invalidateReads: (documentId) =>
           refreshCalls.push(`invalidate:${documentId}`),
         refreshDocument: () => refreshCalls.push('refresh'),
@@ -531,6 +532,7 @@ it.each([
         ...(conflictActionLabel === undefined ? {} : { conflictActionLabel }),
       },
     )
+    requestClock.mockRestore()
     await conflictHandled
     const toastRun = feedbackRuns[0]
     if (toastRun === undefined) throw new Error('Expected a conflict toast')
@@ -576,7 +578,7 @@ it.each([
         ),
         hasCompareCallback:
           toastOptions?.onOpenDraftConflict === conflictOpener,
-        timelineIndex: toastOptions?.timelineIndex ?? null,
+        positionedAt: toastOptions?.positionedAt ?? null,
         copy: toastCopy,
       },
     })
@@ -600,7 +602,8 @@ it.each([
         status: expectedStatus,
         message: `The agent rewrote this draft at <time>, after you opened it. Your edits are still in the panel. Compare them with the latest, pick one, then ${expectedNextStep}.`,
         hasCompareCallback: true,
-        timelineIndex: 2,
+        // Only save and finish start their toast after the response.
+        positionedAt: action === 'save' || action === 'finish' ? 1_000 : null,
         copy: {
           title: expectedTitle,
           line: expectedTitle,

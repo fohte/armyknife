@@ -113,20 +113,19 @@ export function requestReviewDocumentAction(
   feedback: ReturnType<typeof useOptionalAsyncActionFeedback>,
   {
     frontmatter = document.frontmatter,
-    timelineIndex,
     invalidateReads,
     refreshDocument,
     onOpenDraftConflict,
     conflictActionLabel,
   }: {
     frontmatter?: JsonValue
-    timelineIndex?: number | undefined
     invalidateReads?: ((documentId: string) => void) | undefined
     refreshDocument?: (() => void) | undefined
     onOpenDraftConflict?: (() => void) | undefined
     conflictActionLabel?: string | undefined
   } = {},
 ) {
+  const requestedAt = Date.now()
   const savedRevision = (value: unknown) =>
     typeof value === 'object' &&
     value !== null &&
@@ -332,7 +331,6 @@ export function requestReviewDocumentAction(
     reviewDocumentAction: directActionLabel(action, summary),
     sessionId,
     sessionTitle,
-    ...(timelineIndex === undefined ? {} : { timelineIndex }),
     ...(onOpenDraftConflict !== undefined ? { onOpenDraftConflict } : {}),
     run: runAction,
   })
@@ -347,7 +345,9 @@ export function requestReviewDocumentAction(
       reviewDocumentAction: actionFeedbackLabel(action, summary, actionLabel),
       sessionId,
       sessionTitle,
-      ...(timelineIndex === undefined ? {} : { timelineIndex }),
+      // This starts after the response, but the line belongs where the user
+      // made the request.
+      positionedAt: requestedAt,
       ...(onOpenDraftConflict === undefined ? {} : { onOpenDraftConflict }),
       run: () => Promise.resolve(outcome),
     })
