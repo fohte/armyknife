@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::thread;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use tokio::sync::mpsc;
 use tracing::Instrument;
@@ -22,9 +22,13 @@ use super::pause::{self, PauseContext, RETRY_AFTER, SweepReport, after};
 use super::schedule::Schedule;
 use super::{SweepArgs, codex_turn_status, deferred_stop, lock, recover_sweep_pass};
 use crate::infra::github::GitHubClient;
-use crate::infra::process::{process_start_time, wait_for_process_exit_event};
+use crate::infra::process::{exec_replace, process_start_time, wait_for_process_exit_event};
 use crate::shared::config::{self, Config};
+use crate::shared::executable_replacement::{
+    ExecutableIdentity, ExecutableWatcher, create_watcher_or_warn, wait_for_replacement,
+};
 use crate::shared::log::short_run_id;
+use crate::shared::run_journal;
 use followups::{Dirs, Followups};
 
 mod followups;
@@ -41,6 +45,7 @@ enum Event {
     /// GitHub ended the subscription to the pull request at this URL, which the
     /// watch of this generation followed.
     SubscriptionEnded(String, u64),
+    ExecutableReplaced,
 }
 
 struct Daemon {
@@ -64,6 +69,9 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
     let sessions_dir = store::sessions_dir()?;
     let _daemon_lock = lock::lock_daemon(&sessions_dir)?;
     let (events, mut received) = mpsc::unbounded_channel();
+    // Before the startup pass, so that a replacement during it is noticed.
+    let executable = std::env::current_exe()?;
+    report_replacement(executable.clone(), events.clone())?;
     // Watching and reading the revision both precede the startup pass, so that
     // nothing written while it runs is missed.
     let store_events = events.clone();
@@ -139,7 +147,8 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
 
     let mut woken_by = Vec::new();
     loop {
-        // No failure here may end the daemon: nothing would restart it.
+        // No failure here may end the daemon: a restart would lose its
+        // schedule and retry counts.
         let wake_at = match lock::lock_pass(&daemon.sessions_dir).await {
             Ok(_pass_lock) => {
                 let wake_at = daemon.wake(&woken_by).await;
@@ -173,7 +182,34 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
         };
         woken_by.extend(first);
         woken_by.extend(std::iter::from_fn(|| received.try_recv().ok()));
+        // Here, between passes, so that none is cut off.
+        if woken_by.contains(&Event::ExecutableReplaced) {
+            run_journal::record_exec_handoff();
+            let error = exec_replace(&executable, std::env::args_os().skip(1));
+            return Err(error).context("restarting as the replaced executable");
+        }
     }
+}
+
+/// Sends `Event::ExecutableReplaced` once the file at `executable` is replaced,
+/// unless it cannot be watched.
+fn report_replacement(executable: PathBuf, events: mpsc::UnboundedSender<Event>) -> Result<()> {
+    let identity = ExecutableIdentity::read(&executable)?;
+    let mut watcher = create_watcher_or_warn(|| ExecutableWatcher::new(&executable));
+    // A replacement before the watch was in place raised no event.
+    let mut startup_replacement_pending =
+        watcher.is_some() && ExecutableIdentity::read(&executable)? != identity;
+    tokio::spawn(async move {
+        wait_for_replacement(
+            &executable,
+            identity,
+            &mut startup_replacement_pending,
+            watcher.as_mut().map(|watcher| &mut watcher.events),
+        )
+        .await;
+        let _ = events.send(Event::ExecutableReplaced);
+    });
+    Ok(())
 }
 
 /// Marks the Codex sessions among `ids` whose turn failed or was interrupted.
@@ -219,6 +255,8 @@ impl Daemon {
                     &Event::SubscriptionEnded(ref url, generation) => {
                         self.followups.subscription_ended(url, generation, now);
                     }
+                    // `run` acts on it before it gets here.
+                    Event::ExecutableReplaced => {}
                 }
             }
             let mut read_again_at = None;
@@ -445,6 +483,7 @@ mod tests {
     use crate::commands::agent::sweep::pause::{Evaluation, Wait};
     use crate::commands::agent::test_support::deferred_stop_delegate;
     use crate::commands::agent::types::{Session, SessionStatus};
+    use crate::shared::testing::{ExecutableReplacement, executable_replacement};
 
     fn stopped(session_id: &str) -> Session {
         Session {
@@ -497,6 +536,26 @@ mod tests {
     /// Whole minutes from `start`, to compare times taken from the clock.
     fn minutes_from(start: DateTime<Utc>, at: Option<DateTime<Utc>>) -> Option<i64> {
         at.map(|at| (at - start).num_minutes())
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn reports_the_replacement_of_its_executable(
+        executable_replacement: ExecutableReplacement,
+    ) {
+        let ExecutableReplacement {
+            directory: _directory,
+            executable,
+            replacement,
+            ..
+        } = executable_replacement;
+        let (events, mut received) = mpsc::unbounded_channel();
+
+        report_replacement(executable.clone(), events).expect("watch the executable");
+        fs::rename(&replacement, &executable).expect("replace the executable");
+        let event = tokio::time::timeout(Duration::from_secs(10), received.recv()).await;
+
+        assert_eq!(event.ok().flatten(), Some(Event::ExecutableReplaced));
     }
 
     #[rstest]

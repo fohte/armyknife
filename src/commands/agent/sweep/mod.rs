@@ -2,8 +2,8 @@
 //!
 //! Scans session records to mark terminal Codex turns and pause sessions that
 //! have been `Stopped` for longer than the configured timeout. Runs as a
-//! one-shot pass, which a launchd agent starts periodically, or as a resident
-//! process (see `daemon`) that acts on session changes and deadlines. Neither
+//! one-shot pass, or as a resident process (see `daemon`), which a launchd
+//! agent keeps running, that acts on session changes and deadlines. Neither
 //! is spawned on demand from the Stop hook.
 //!
 //! Claude Code (Node.js) can keep running for a long time after receiving
@@ -79,6 +79,12 @@ pub struct SweepArgs {
     pub dry_run: bool,
 }
 
+impl SweepArgs {
+    pub fn is_daemon(&self) -> bool {
+        matches!(self.command, Some(SweepCommands::Daemon))
+    }
+}
+
 #[derive(Subcommand, Clone, PartialEq, Eq)]
 pub enum SweepCommands {
     /// Run a single sweep pass (default when no subcommand is given).
@@ -88,13 +94,13 @@ pub enum SweepCommands {
     /// deadlines instead of on an interval.
     Daemon,
 
-    /// Install the launchd agent that runs sweep periodically (macOS).
+    /// Install the launchd agent that keeps `daemon` running (macOS).
     Install,
 
     /// Remove the launchd agent installed by `install`.
     Uninstall,
 
-    /// Print the launchd agent status (plist path, bootstrapped state).
+    /// Print the launchd agent status (plist path, bootstrapped state, pid).
     Status,
 }
 

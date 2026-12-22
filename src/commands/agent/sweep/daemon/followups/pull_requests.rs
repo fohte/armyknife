@@ -64,7 +64,7 @@ impl Followups {
     /// Follows the pull requests a check of `due` found, or has them checked
     /// again, a limited number of times, if it could not look.
     fn take_in_check(&mut self, checked: Result<MergedCheck>, due: &[String], now: DateTime<Utc>) {
-        // Unlike `sweep run`, nothing else would come back to these sessions.
+        // Nothing else would come back to these sessions.
         let checked = checked.and_then(|checked| {
             anyhow::ensure!(!checked.unreached, "pull requests could not be fetched");
             Ok(checked)

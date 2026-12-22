@@ -1,10 +1,10 @@
 //! launchd agent lifecycle for `a agent sweep`.
 //!
 //! On macOS, `a agent sweep install` writes a per-user LaunchAgent plist to
-//! `~/Library/LaunchAgents/fohte.armyknife.cc-sweep.plist` that runs
-//! `a agent sweep run` on a `StartInterval` of 60 seconds, then bootstraps it
-//! into the current GUI domain. `uninstall` reverses both steps. `status`
-//! prints whether the service is currently bootstrapped.
+//! `~/Library/LaunchAgents/fohte.armyknife.cc-sweep.plist` that keeps
+//! `a agent sweep daemon` running, then bootstraps it into the current GUI
+//! domain. `uninstall` reverses both steps. `status` prints whether the service
+//! is bootstrapped, and the pid of the daemon.
 //!
 //! Mirrors the install/uninstall pattern used by skhd and yabai so that it
 //! behaves predictably for users already familiar with those tools.
@@ -17,10 +17,19 @@ use anyhow::{Context, Result, bail};
 use crate::infra::launchd;
 
 const SERVICE_LABEL: &str = "fohte.armyknife.cc-sweep";
-/// How often launchd should invoke `a agent sweep run`. Five minutes keeps
-/// the overhead negligible while a 30-minute idle timeout remains responsive
-/// (worst-case pause delay is timeout + 5 min).
-const START_INTERVAL_SECS: u32 = 300;
+/// Taken from the environment of `install`, as launchd gives a service little
+/// more than a minimal `PATH`. A list, so that no secret ends up in the plist.
+const INHERITED_ENV_VARS: &[&str] = &[
+    "PATH",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TMUX_TMPDIR",
+    "XDG_CONFIG_HOME",
+    "XDG_CACHE_HOME",
+    "CLAUDE_CONFIG_DIR",
+    "CODEX_HOME",
+];
 
 /// Install the LaunchAgent plist and bootstrap it.
 pub fn install() -> Result<()> {
@@ -31,22 +40,25 @@ pub fn install() -> Result<()> {
         fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
     }
 
-    let plist = render_plist();
+    let executable = std::env::current_exe()
+        .and_then(std::path::absolute)
+        .context("resolving the path of the running executable")?;
+    let plist = render_plist(&executable.to_string_lossy(), &log_path_string(), |name| {
+        std::env::var(name).ok()
+    });
     fs::write(&plist_path, plist).with_context(|| format!("writing {}", plist_path.display()))?;
 
-    // Bootstrap into the current GUI domain so it starts running now and at
-    // next login. If it is already bootstrapped we intentionally continue --
-    // the install command is idempotent for the file write, and launchctl
-    // will return a non-zero exit which we surface as a warning.
+    // Bootstrapped into the current GUI domain, so it starts running now and at
+    // next login.
     let uid = unsafe { libc::getuid() };
     let domain = format!("gui/{uid}");
     let target = format!("{domain}/{SERVICE_LABEL}");
 
-    // If the service is already bootstrapped, bootout first so we pick up
-    // any changes to the plist (e.g., updated executable path after an
-    // `a update`).
+    // If the service is already bootstrapped, bootout first so we pick up any
+    // changes to the plist. Without `--wait`, `bootout` can return while the
+    // service is still there, which makes `bootstrap` fail.
     if launchd::is_bootstrapped(&target) {
-        launchd::run(&["bootout", &target]).ok();
+        launchd::run(&["bootout", "--wait", &target]).ok();
     }
 
     launchd::run(&["bootstrap", &domain, plist_path.to_string_lossy().as_ref()])
@@ -93,15 +105,17 @@ pub fn status() -> Result<()> {
         "plist exists: {}",
         if plist_path.exists() { "yes" } else { "no" }
     );
+    // Printing fails for a service that is not bootstrapped.
+    let service = launchd::print(&target).ok();
     println!(
         "bootstrapped: {}",
-        if launchd::is_bootstrapped(&target) {
-            "yes"
-        } else {
-            "no"
-        }
+        if service.is_some() { "yes" } else { "no" }
     );
-    println!("interval:     {START_INTERVAL_SECS}s");
+    let pid = service.as_deref().and_then(launchd::parse_job_pid);
+    println!(
+        "pid:          {}",
+        pid.map_or_else(|| "-".to_string(), |pid| pid.to_string())
+    );
     Ok(())
 }
 
@@ -131,12 +145,24 @@ fn escape_xml(s: &str) -> String {
         .replace('\'', "&apos;")
 }
 
-fn render_plist() -> String {
-    let log_path = log_path_string();
-    let log_path = escape_xml(&log_path);
-    // Launch via login shell so PATH from .zprofile/.zshenv is available,
-    // ensuring Homebrew-installed `a` and `tmux` are found regardless of
-    // launchd's minimal default PATH.
+fn render_plist(
+    executable: &str,
+    log_path: &str,
+    env_var: impl Fn(&str) -> Option<String>,
+) -> String {
+    let executable = escape_xml(executable);
+    let log_path = escape_xml(log_path);
+    let environment: String = INHERITED_ENV_VARS
+        .iter()
+        .filter_map(|name| {
+            let value = escape_xml(&env_var(name)?);
+            Some(format!(
+                "        <key>{name}</key>\n        <string>{value}</string>\n"
+            ))
+        })
+        .collect();
+    // launchd lets a service open 256 files, and the daemon holds one for each
+    // process and pull request it waits on.
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -146,13 +172,22 @@ fn render_plist() -> String {
     <string>{SERVICE_LABEL}</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/bin/zsh</string>
-        <string>-lc</string>
-        <string>a agent sweep run</string>
+        <string>{executable}</string>
+        <string>agent</string>
+        <string>sweep</string>
+        <string>daemon</string>
     </array>
-    <key>StartInterval</key>
-    <integer>{START_INTERVAL_SECS}</integer>
+    <key>EnvironmentVariables</key>
+    <dict>
+{environment}    </dict>
+    <key>SoftResourceLimits</key>
+    <dict>
+        <key>NumberOfFiles</key>
+        <integer>4096</integer>
+    </dict>
     <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
     <true/>
     <key>StandardErrorPath</key>
     <string>{log_path}</string>
@@ -180,12 +215,24 @@ fn log_path_string() -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use indoc::formatdoc;
 
     use super::*;
 
     #[test]
-    fn render_plist_matches_expected_layout() {
+    fn render_plist_keeps_the_daemon_running_with_only_the_listed_environment() {
+        let environment = HashMap::from([
+            ("PATH", "/opt/example/bin:/usr/bin"),
+            ("CODEX_HOME", "/home/a&b/.codex"),
+            ("GH_TOKEN", "example-token"),
+        ]);
+
+        let plist = render_plist("/opt/a<b/a", "/tmp/sweep.log", |name| {
+            environment.get(name).map(|value| value.to_string())
+        });
+
         let expected = formatdoc! {r#"
             <?xml version="1.0" encoding="UTF-8"?>
             <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -195,26 +242,37 @@ mod tests {
                 <string>{label}</string>
                 <key>ProgramArguments</key>
                 <array>
-                    <string>/bin/zsh</string>
-                    <string>-lc</string>
-                    <string>a agent sweep run</string>
+                    <string>/opt/a&lt;b/a</string>
+                    <string>agent</string>
+                    <string>sweep</string>
+                    <string>daemon</string>
                 </array>
-                <key>StartInterval</key>
-                <integer>{interval}</integer>
+                <key>EnvironmentVariables</key>
+                <dict>
+                    <key>PATH</key>
+                    <string>/opt/example/bin:/usr/bin</string>
+                    <key>CODEX_HOME</key>
+                    <string>/home/a&amp;b/.codex</string>
+                </dict>
+                <key>SoftResourceLimits</key>
+                <dict>
+                    <key>NumberOfFiles</key>
+                    <integer>4096</integer>
+                </dict>
                 <key>RunAtLoad</key>
                 <true/>
+                <key>KeepAlive</key>
+                <true/>
                 <key>StandardErrorPath</key>
-                <string>{log}</string>
+                <string>/tmp/sweep.log</string>
                 <key>ProcessType</key>
                 <string>Background</string>
             </dict>
             </plist>
             "#,
             label = SERVICE_LABEL,
-            interval = START_INTERVAL_SECS,
-            log = log_path_string(),
         };
-        assert_eq!(render_plist(), expected);
+        assert_eq!(plist, expected);
     }
 
     #[test]
