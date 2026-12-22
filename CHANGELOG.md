@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.1169](https://github.com/fohte/armyknife/compare/v0.1.1168...v0.1.1169) (2026-12-22)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** allow actions on drafts hidden in tmux ([#2862](https://github.com/fohte/armyknife/issues/2862)) ([0d86de6](https://github.com/fohte/armyknife/commit/0d86de665c384adde1dbed532a56e46d380f367d))
+* **agent-watch-web:** stop showing Claude's own retry as a user approval ([#2866](https://github.com/fohte/armyknife/issues/2866)) ([89fbb79](https://github.com/fohte/armyknife/commit/89fbb7908948d301b91753fd9abd45d8e1f79ab8))
+* **agent:** keep sessions on watch list reload ([#2865](https://github.com/fohte/armyknife/issues/2865)) ([2ea7bd1](https://github.com/fohte/armyknife/commit/2ea7bd1e4e1fca542b00fcd36f85082feb2f9c14))
+* **agent:** stop Codex hooks from spawning ps ([#2864](https://github.com/fohte/armyknife/issues/2864)) ([fc2c889](https://github.com/fohte/armyknife/commit/fc2c889bb78318730b7e5d3680c226ad34b7d2f8))
+
 ## [0.1.1168](https://github.com/fohte/armyknife/compare/v0.1.1167...v0.1.1168) (2026-12-22)
 
 
