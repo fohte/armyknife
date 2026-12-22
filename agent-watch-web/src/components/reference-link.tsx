@@ -32,6 +32,8 @@ export type ReferenceLinkProps = ReferenceLinkText & {
   // Replaces navigation on a plain click.
   onOpen?: (() => void) | undefined
   card: ReferenceCardContent
+  // Called when the card is brought up, by hover or by opening the sheet.
+  onShowCard?: (() => void) | undefined
   // Phones have no hover, so a tap shows the card in a bottom sheet.
   sheet?: boolean | undefined
   open?: boolean | undefined
@@ -40,8 +42,12 @@ export type ReferenceLinkProps = ReferenceLinkText & {
 
 export function ReferenceLink(props: ReferenceLinkProps) {
   const { href, newTab = false, onOpen, card, sheet = false, open } = props
-  const [internalOpen, setOpen] = useState(false)
+  const [internalOpen, setInternalOpen] = useState(false)
   const isOpen = open ?? internalOpen
+  const setOpen = (next: boolean) => {
+    setInternalOpen(next)
+    if (next) props.onShowCard?.()
+  }
   const target = newTab
     ? { rel: 'noopener noreferrer', target: '_blank' }
     : undefined

@@ -7,6 +7,10 @@ import {
 } from 'react'
 
 import { reuseEqualValue } from '#components/conversation-message-sharing'
+import {
+  ReferencedSessionsContext,
+  useReferencedSessionIds,
+} from '#referenced-sessions'
 import type { SessionLinkTarget } from '#types'
 
 type MarkdownSessionLinksValue = {
@@ -16,6 +20,8 @@ type MarkdownSessionLinksValue = {
   onSelectMessage?: (sessionId: string, messageId: string) => void
   webUis?: readonly WebUiLinkTarget[]
   onOpenWebUi?: (webUi: WebUiLinkTarget, url: string) => void
+  // Looks up the IDs in a message that the list does not show.
+  requestReferences?: (ids: readonly string[]) => void
 }
 
 export type WebUiLinkTarget = {
@@ -40,7 +46,7 @@ export function MarkdownSessionLinksProvider({
   onSelectMessage,
   webUis = [],
   onOpenWebUi,
-}: Omit<MarkdownSessionLinksValue, 'sessionIds'> & {
+}: Omit<MarkdownSessionLinksValue, 'sessionIds' | 'requestReferences'> & {
   children: ReactNode
   sessions: readonly SessionLinkTarget[]
 }) {
@@ -57,7 +63,25 @@ export function MarkdownSessionLinksProvider({
     }
     sessionsRef.current = sessions
   }
-  const sessionIds = sessionIdsRef.current
+  const listedIds = sessionIdsRef.current
+  const references = useContext(ReferencedSessionsContext)
+  const referencedIds = useReferencedSessionIds(references?.store)
+  const sessionIds = useMemo(
+    () =>
+      referencedIds.size === 0
+        ? listedIds
+        : new Set([...listedIds, ...referencedIds]),
+    [listedIds, referencedIds],
+  )
+  const requestReferences = useMemo(
+    () =>
+      references === null
+        ? undefined
+        : (ids: readonly string[]) => {
+            references.store.request(ids.filter((id) => !listedIds.has(id)))
+          },
+    [listedIds, references],
+  )
   const currentTargets = useMemo(
     () =>
       new Map(sessions.map((session) => [session.id.toLowerCase(), session])),
@@ -88,6 +112,7 @@ export function MarkdownSessionLinksProvider({
       sessionIds,
       isMobile,
       webUis: stableWebUis,
+      ...(requestReferences === undefined ? {} : { requestReferences }),
       ...(onSelectSession === undefined
         ? {}
         : { onSelectSession: stableCallbacks.onSelectSession }),
@@ -103,6 +128,7 @@ export function MarkdownSessionLinksProvider({
       onSelectMessage !== undefined,
       isMobile,
       onSelectSession !== undefined,
+      requestReferences,
       sessionIds,
       stableCallbacks,
       stableWebUis,

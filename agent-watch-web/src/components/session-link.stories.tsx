@@ -1,7 +1,12 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { SessionLink } from '#components/session-link'
-import type { SessionLinkTarget } from '#types'
+import {
+  createReferencedSessionStore,
+  type ReferencedSession,
+  ReferencedSessionsContext,
+} from '#referenced-sessions'
+import type { Session, SessionLinkTarget } from '#types'
 
 const session: SessionLinkTarget = {
   id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
@@ -13,6 +18,53 @@ const session: SessionLinkTarget = {
   task: { number: 2051, priority: 3 },
   repo: 'sample-org/example-service',
 }
+
+const closedSession: Session = {
+  id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+  category: 'done',
+  isEnded: true,
+  isClosed: true,
+  isPaused: false,
+  kind: null,
+  title: 'Rotate the delivery log bucket',
+  preview: null,
+  elapsedSeconds: 0,
+  updatedAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
+  unread: false,
+  task: { id: 'sample-task', number: 2051, title: 'Rotate logs', priority: 3 },
+  repo: 'sample-org/example-service',
+  project: 'example-service',
+  parent: null,
+  ancestorSessionIds: [],
+  pullRequest: null,
+}
+
+// A reference in text to a session the list does not show.
+function textReference(
+  lookup: ReferencedSession,
+): NonNullable<Story['render']> {
+  return ({ titled, open, sheet }) => (
+    <ReferencedSessionsContext.Provider
+      value={{
+        store: { ...createReferencedSessionStore(), get: () => lookup },
+        open: () => undefined,
+      }}
+    >
+      <SessionLink
+        sessionId={closedSession.id}
+        titled={titled}
+        open={open}
+        sheet={sheet}
+      >
+        {closedSession.id}
+      </SessionLink>
+    </ReferencedSessionsContext.Provider>
+  )
+}
+
+const closed = textReference({ status: 'found', session: closedSession })
+const loading = textReference({ status: 'loading' })
+const failed = textReference({ status: 'failed' })
 
 const meta = {
   component: SessionLink,
@@ -82,4 +134,39 @@ export const SessionHasNoTask: Story = {
     session: { ...session, task: null, repo: '' },
   },
   name: 'The card of a session without a task starts with its ID',
+}
+
+export const Closed: Story = {
+  render: closed,
+  name: 'A closed session has a gray bubble with a cross',
+}
+
+export const ClosedCardIsOpen: Story = {
+  render: closed,
+  args: { open: true },
+  name: 'The card of a closed session shows how long ago it ran',
+}
+
+export const ClosedSheetIsOpen: Story = {
+  render: closed,
+  args: { open: true, sheet: true },
+  name: 'On a phone a closed session offers to read its conversation',
+}
+
+export const LookingUp: Story = {
+  render: loading,
+  args: { open: true },
+  name: 'A session being looked up shows the start of its ID and a loading card',
+}
+
+export const LookupFailed: Story = {
+  render: failed,
+  args: { open: true },
+  name: 'A failed lookup says so in the card and keeps the link',
+}
+
+export const LookingUpInsideCode: Story = {
+  render: loading,
+  args: { titled: false },
+  name: 'Inside code a session being looked up keeps its ID',
 }

@@ -7,6 +7,7 @@ import {
   getCommandPaletteShortcut,
 } from '#command-palette-shortcut'
 import { formatElapsedTime } from '#components/format-elapsed-time'
+import { formatLastUsed } from '#components/format-last-used'
 import { useCurrentSessionLinkTarget } from '#components/markdown-session-links'
 import type { ReferenceCardContent } from '#components/reference-card'
 import { ReferenceLink } from '#components/reference-link'
@@ -14,9 +15,16 @@ import { RepositoryLabel } from '#components/repository-label'
 import { useSessionElapsedStartedAt } from '#components/session-elapsed-context'
 import { SessionLinkElapsedSecondsContext } from '#components/session-link-elapsed-seconds'
 import {
+  closedSessionState,
   sessionBubbleIcon,
   sessionReferenceState,
+  unknownSessionState,
 } from '#components/session-reference-state'
+import {
+  ReferencedSessionsContext,
+  useReferencedSession,
+} from '#referenced-sessions'
+import { toSessionLinkTarget } from '#session-link-targets'
 import type { SessionLinkTarget } from '#types'
 import { useLiveElapsedOffsetSeconds } from '#use-live-elapsed-offset-seconds'
 
@@ -87,48 +95,98 @@ function LiveElapsedLabel({
   return formatElapsedTime(elapsedSeconds + elapsedOffsetSeconds)
 }
 
+// Rendered with the card, so the age is current.
+function EndedAgo({ endedAt }: { endedAt: string }) {
+  return formatLastUsed(endedAt, new Date())
+}
+
+function cardMeta(
+  session: SessionLinkTarget,
+  endedAt: string | null | undefined,
+) {
+  if (endedAt === undefined) return <SessionDetail session={session} />
+  return endedAt === null ? undefined : <EndedAgo endedAt={endedAt} />
+}
+
 export function SessionLink(props: SessionLinkProps) {
   const { id: sessionId, fallback } = getSessionLinkTarget(props)
   const { children, onSelectSession, open, title, titled, sheet } = props
   const currentSession = useCurrentSessionLinkTarget(sessionId)
-  const session = currentSession ?? fallback
-  if (session === undefined) return <>{children}</>
+  const references = useContext(ReferencedSessionsContext)
+  // The heading of a peer message passes its session, and only a reference in
+  // text changes with the session being closed or missing from the list.
+  const isTextReference = props.sessionId !== undefined
+  const lookup = useReferencedSession(
+    references?.store,
+    isTextReference && currentSession === undefined ? sessionId : null,
+  )
+  const session =
+    currentSession ??
+    fallback ??
+    (lookup?.status === 'found'
+      ? toSessionLinkTarget(lookup.session)
+      : undefined)
+  const pending =
+    lookup?.status === 'loading' || lookup?.status === 'failed'
+      ? lookup.status
+      : undefined
+  if (session === undefined && pending === undefined) return <>{children}</>
 
-  const state = sessionReferenceState(session)
-  const sessionTitle = session.title === '' ? undefined : session.title
+  const targetId = session?.id ?? sessionId
+  const endedAt = isTextReference ? session?.endedAt : undefined
+  const closed = endedAt !== undefined
+  const state = closed
+    ? closedSessionState
+    : session === undefined
+      ? unknownSessionState
+      : sessionReferenceState(session)
+  const sessionTitle =
+    session === undefined || session.title === '' ? undefined : session.title
+  const openSession =
+    isTextReference && references !== null ? references.open : onSelectSession
   const openBesideModifier = getCommandPaletteModifierLabel(
     getCommandPaletteShortcut(navigator.platform),
   )
   const card: ReferenceCardContent = {
     icon: sessionBubbleIcon,
     reference:
-      session.task === null
-        ? shortSessionId(session.id)
+      session === undefined || session.task === null
+        ? shortSessionId(targetId)
         : taskReference(session.task),
     side:
-      session.repo.length > 0 ? (
+      session !== undefined && session.repo.length > 0 ? (
         <RepositoryLabel
           className="session-link-repository"
           repository={session.repo}
         />
       ) : undefined,
+    status: pending,
     title: sessionTitle,
-    state,
-    meta: <SessionDetail session={session} />,
-    hint: `Click to open · ${openBesideModifier}-click to open beside`,
-    actionLabel: 'Open session',
+    state: session === undefined ? undefined : state,
+    meta: session === undefined ? undefined : cardMeta(session, endedAt),
+    hint: closed
+      ? 'Click to read the conversation'
+      : `Click to open · ${openBesideModifier}-click to open beside`,
+    actionLabel: closed ? 'Read the conversation' : 'Open session',
   }
 
   return (
     <ReferenceLink
-      href={`?session=${encodeURIComponent(session.id)}`}
-      newTab={onSelectSession !== undefined}
+      href={`?session=${encodeURIComponent(targetId)}`}
+      newTab={openSession !== undefined}
       onOpen={
-        onSelectSession === undefined
+        openSession === undefined
           ? undefined
           : () => {
-              onSelectSession(session.id)
+              openSession(targetId)
             }
+      }
+      onShowCard={
+        pending === 'failed'
+          ? () => {
+              references?.store.retry(sessionId)
+            }
+          : undefined
       }
       card={card}
       open={open}
@@ -139,7 +197,7 @@ export function SessionLink(props: SessionLinkProps) {
             state,
             // A session without a title is told apart by its ID.
             ...(sessionTitle === undefined
-              ? { identifier: shortSessionId(session.id) }
+              ? { identifier: shortSessionId(targetId) }
               : { title: sessionTitle }),
           }
         : { children })}

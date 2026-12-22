@@ -37,7 +37,8 @@ vi.mock('#components/use-session-work-type', async () => {
   return { useSessionWorkType: createEmptySessionWorkType }
 })
 
-vi.mock('#session-feed', () => ({
+vi.mock('#session-feed', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('#session-feed')>()),
   startSessionFeed: (
     onSessions: (
       response: unknown,
@@ -11461,5 +11462,147 @@ it('answers an Inbox question with its request ID and selected answer', async ()
         body: null,
       },
     ],
+  })
+})
+
+const closedSessionId = '44444444-4444-4444-8444-444444444444'
+
+function closedSession(): Session {
+  return {
+    ...session(closedSessionId, 'Closed session', 'done'),
+    isEnded: true,
+    isClosed: true,
+  }
+}
+
+// The current session mentions the closed one in its conversation.
+function mockReferencedSessionFetch(referenced: Session[]) {
+  vi.stubGlobal('fetch', (input: RequestInfo | URL) => {
+    const path = requestPath(input)
+    const closed = path.startsWith(`/api/sessions/${closedSessionId}/`)
+    if (path === '/api/references') {
+      return Promise.resolve(mockJsonResponse({ sessions: referenced }))
+    }
+    if (path.endsWith('/messages')) {
+      return Promise.resolve(
+        mockJsonResponse({
+          messages: [
+            {
+              type: 'assistant',
+              text: closed ? 'Rotated the logs.' : `Ask ${closedSessionId}`,
+            },
+          ],
+          backgroundTasks: [],
+          start: 0,
+          total: 1,
+          hasUnansweredProposal: false,
+          activeQuestionIndex: null,
+        }),
+      )
+    }
+    if (path.endsWith('/actions')) {
+      return Promise.resolve(
+        mockJsonResponse({
+          message: !closed,
+          answerQuestion: false,
+          interrupt: !closed,
+          openInTerminal: !closed,
+          rewind: false,
+        }),
+      )
+    }
+    return new Promise(() => undefined)
+  })
+}
+
+async function settleReferencedSession() {
+  for (let index = 0; index < 3; index += 1) await flushAppUpdates()
+}
+
+function readOpenConversation() {
+  return {
+    title: container.querySelector('.conversation-pane h1')?.textContent,
+    ended:
+      container.querySelector('.conversation-ended-title')?.textContent ?? null,
+    listedTitles: readSessionTitles(),
+    url: window.location.search,
+  }
+}
+
+const currentSessions = () => ({
+  revision: 1,
+  sessions: [session('session-a', 'Current session')],
+})
+
+it('opens a closed session named in the URL without listing it', async () => {
+  window.history.replaceState(null, '', `?session=${closedSessionId}`)
+  mockReferencedSessionFetch([closedSession()])
+  renderApp()
+  publishSessions(currentSessions())
+  await settleReferencedSession()
+
+  expect(readOpenConversation()).toEqual({
+    title: 'Closed session',
+    ended: 'This session has ended',
+    listedTitles: ['Current session'],
+    url: `?session=${closedSessionId}`,
+  })
+})
+
+it('selects the first session when the ID in the URL has no record', async () => {
+  window.history.replaceState(null, '', `?session=${closedSessionId}`)
+  mockReferencedSessionFetch([])
+  renderApp()
+  publishSessions(currentSessions())
+  await settleReferencedSession()
+
+  expect(readOpenConversation()).toEqual({
+    title: 'Current session',
+    ended: null,
+    listedTitles: ['Current session'],
+    url: '?session=session-a',
+  })
+})
+
+it('opens a closed session from a link in a conversation', async () => {
+  mockReferencedSessionFetch([closedSession()])
+  renderApp()
+  publishSessions(currentSessions())
+  await settleReferencedSession()
+  const link = container.querySelector<HTMLAnchorElement>(
+    '.chat-assistant-message a',
+  )
+  if (link === null) throw new Error('Expected a link to the closed session')
+  act(() => {
+    link.click()
+  })
+  await settleReferencedSession()
+
+  expect(readOpenConversation()).toEqual({
+    title: 'Closed session',
+    ended: 'This session has ended',
+    listedTitles: ['Current session'],
+    url: `?session=${closedSessionId}`,
+  })
+})
+
+it('opens the conversation of a closed session named in the URL on a phone', async () => {
+  window.history.replaceState(null, '', `?session=${closedSessionId}`)
+  mockReferencedSessionFetch([closedSession()])
+  renderMobileApp()
+  publishSessions(currentSessions())
+  await settleReferencedSession()
+
+  const readPhoneScreen = () => ({
+    screen: container
+      .querySelector('.agent-watch-shell')
+      ?.getAttribute('data-mobile-screen'),
+    title: container.querySelector('.conversation-pane h1')?.textContent,
+    url: window.location.search,
+  })
+  expect(readPhoneScreen()).toEqual({
+    screen: 'conversation',
+    title: 'Closed session',
+    url: `?session=${closedSessionId}&screen=conversation`,
   })
 })

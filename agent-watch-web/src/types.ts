@@ -154,6 +154,8 @@ export type SessionLinkTarget = Pick<Session, 'id' | 'repo'> & {
   kind?: Session['kind'] | undefined
   preview?: Session['preview'] | undefined
   elapsedSeconds?: Session['elapsedSeconds'] | undefined
+  // Set only for a closed or finished session, to its last update.
+  endedAt?: string | null | undefined
 }
 
 export type ChatItem =
