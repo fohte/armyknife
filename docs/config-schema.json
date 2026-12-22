@@ -233,7 +233,7 @@
           "default": null
         },
         "work_type_fallback": {
-          "description": "Display configuration used in `a agent watch` when a session has no recorded work type.",
+          "description": "Marker for a session without a work type, or whose work type is not configured or has an icon that cannot be drawn.",
           "anyOf": [
             {
               "$ref": "#/$defs/AgentWorkTypeMarkerConfig"
@@ -524,7 +524,7 @@
       ]
     },
     "AgentWorkTypeMarkerConfig": {
-      "description": "Display settings for an agent watch marker without a named work type.",
+      "description": "Display settings for a marker that does not belong to a work type.",
       "type": "object",
       "properties": {
         "color": {

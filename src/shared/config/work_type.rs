@@ -28,7 +28,7 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
-/// Display settings for an agent watch marker without a named work type.
+/// Display settings for a marker that does not belong to a work type.
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema-gen", schemars(extend("additionalProperties" = false)))]
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
