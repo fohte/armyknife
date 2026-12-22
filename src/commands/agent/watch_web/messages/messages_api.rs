@@ -358,8 +358,6 @@ mod tests {
                     "seq": 1,
                     "title": "Review a sample result",
                     "detail": null,
-                    "folded": false,
-                    "addedFolded": false,
                     "completed": false,
                     "resolution": null,
                     "comment": null,
