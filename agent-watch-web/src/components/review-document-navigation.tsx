@@ -2,7 +2,10 @@ import '#components/review-document-navigation.css'
 
 import type { ReactNode } from 'react'
 
-import type { ReviewDocumentSummary } from '#components/review-document-summary'
+import {
+  isNewIssueDraft,
+  type ReviewDocumentSummary,
+} from '#components/review-document-summary'
 import { usePageClockTime } from '#use-page-clock-time'
 
 type ReviewDocumentNavigationProps = {
@@ -17,8 +20,9 @@ type ReviewDocumentNavigationProps = {
   onSelectDocument?: (id: string) => void
 }
 
-function kindLabel(kind: ReviewDocumentSummary['kind']) {
-  switch (kind) {
+function kindLabel(summary: ReviewDocumentSummary) {
+  if (isNewIssueDraft(summary)) return 'New issue'
+  switch (summary.kind) {
     case 'pr_draft':
       return 'PR draft'
     case 'issue_comment':
@@ -167,7 +171,7 @@ export function ReviewDocumentNavigation({
             <button
               key={item.id}
               aria-label={[
-                `${kindLabel(item.kind)} ${targetLabel(item)}`.trim(),
+                `${kindLabel(item)} ${targetLabel(item)}`.trim(),
                 item.target.title,
               ]
                 .filter(Boolean)
@@ -185,7 +189,7 @@ export function ReviewDocumentNavigation({
                 className={`review-document-dot${item.isEditor ? ' review-document-dot--editor' : ''}`}
               />
               <span className="review-document-tab-kind">
-                {kindLabel(item.kind)}
+                {kindLabel(item)}
               </span>
               <span className="review-document-tab-target">
                 {shortTargetLabel(item)}
@@ -197,9 +201,7 @@ export function ReviewDocumentNavigation({
       {summary === undefined ? null : (
         <header className="review-document-header">
           <div className="review-document-heading-context">
-            <span className="review-document-kind">
-              {kindLabel(summary.kind)}
-            </span>
+            <span className="review-document-kind">{kindLabel(summary)}</span>
             <span className="review-document-target">
               {targetLabel(summary)}
             </span>

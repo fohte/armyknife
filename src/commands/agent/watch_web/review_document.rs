@@ -1304,6 +1304,9 @@ mod tests {
         let new_issue_path = roots
             .issue_agent
             .join("sample-owner/sample-repo/new/issue.md");
+        let second_new_issue_path = roots
+            .issue_agent
+            .join("sample-owner/sample-repo/new-retry-limit/issue.md");
         let replies_path = roots
             .pr_review
             .join("sample-owner/sample-repo/8462/threads.md");
@@ -1359,6 +1362,15 @@ mod tests {
                 "},
             ),
             (
+                second_new_issue_path.as_path(),
+                indoc! {"
+                    ---
+                    title: Second new issue
+                    ---
+                    Body.
+                "},
+            ),
+            (
                 replies_path.as_path(),
                 indoc! {r#"
                     ---
@@ -1398,6 +1410,7 @@ mod tests {
             &legacy_issue_path,
             &legacy_comment_path,
             &new_issue_path,
+            &second_new_issue_path,
             &replies_path,
             &generic_path,
         ]
@@ -1416,7 +1429,8 @@ mod tests {
             ("legacy-issue-body", &legacy_issue_path, 5),
             ("legacy-issue-comment", &legacy_comment_path, 6),
             ("new-issue", &new_issue_path, 7),
-            ("review-replies", &replies_path, 8),
+            ("second-new-issue", &second_new_issue_path, 8),
+            ("review-replies", &replies_path, 9),
             ("generic", &generic_path, 1_800_000_123_456_000_000),
         ] {
             session
@@ -1542,6 +1556,17 @@ mod tests {
                         "target": {
                             "repository": "sample-owner/sample-repo",
                             "title": "New issue",
+                        },
+                        "isEditor": false,
+                        "canSave": false,
+                        "canFinish": false,
+                    },
+                    {
+                        "id": "second-new-issue",
+                        "kind": "draft",
+                        "target": {
+                            "repository": "sample-owner/sample-repo",
+                            "title": "Second new issue",
                         },
                         "isEditor": false,
                         "canSave": false,

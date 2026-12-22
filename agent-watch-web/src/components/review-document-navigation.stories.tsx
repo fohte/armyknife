@@ -26,6 +26,16 @@ const prDraft = {
   canFinish: true,
 } as const
 
+const newIssueDraft = {
+  id: 'fixture-new-issue',
+  kind: 'draft',
+  target: { repository: 'example/web-app' },
+  startedAt: Date.now() - 60_000,
+  isEditor: true,
+  canSave: true,
+  canFinish: true,
+} as const
+
 const meta = {
   component: ReviewDocumentNavigation,
   args: {
@@ -71,6 +81,23 @@ export const SeveralDraftsAreVisible: Story = {
         kind: 'draft',
         target: { path: 'docs/retry-plan.md' },
         startedAt: Date.now() - 60_000,
+        isEditor: false,
+        canSave: false,
+        canFinish: false,
+      },
+    ],
+  },
+}
+
+export const NewIssueDraftsAreVisible: Story = {
+  name: 'Two new issue drafts of one repository each get a New issue tab',
+  args: {
+    summary: newIssueDraft,
+    summaries: [
+      newIssueDraft,
+      {
+        ...newIssueDraft,
+        id: 'fixture-second-new-issue',
         isEditor: false,
         canSave: false,
         canFinish: false,
