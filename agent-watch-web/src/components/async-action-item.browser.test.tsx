@@ -433,6 +433,47 @@ it('hides retry for PR actions that require a new review', () => {
   expect(snapshot()).toEqual(expected)
 })
 
+it('offers neither Retry nor Compare when the editor has unsaved input', () => {
+  root = createRoot(container)
+  const action = {
+    id: 4,
+    kind: 'review_document',
+    sessionId: 'example-review-session',
+    sessionTitle: 'Review the notification route',
+    status: 'editorUnsaved',
+    reviewDocumentAction: 'Create PR',
+    createdAt: 1_799_000_000_007,
+  } satisfies AsyncAction
+
+  act(() => {
+    root?.render(
+      <AsyncActionItem
+        action={action}
+        form="toast"
+        onRetry={() => undefined}
+        onCompareDraftConflict={() => undefined}
+      />,
+    )
+  })
+
+  const snapshot = () => ({
+    buttons: Array.from(
+      container.querySelectorAll('.async-action-controls button'),
+    ).map((button) => button.textContent),
+    content: Array.from(
+      container.querySelectorAll('.async-action-item-content > *'),
+      (child) => child.textContent,
+    ),
+  })
+  expect(snapshot()).toEqual({
+    buttons: [],
+    content: [
+      'Did not create PR · editor has unsaved input',
+      'Review the notification route',
+    ],
+  })
+})
+
 it('shows restart-all success, partial failure, and request error in Activity', () => {
   const actions: AsyncAction[] = [
     {

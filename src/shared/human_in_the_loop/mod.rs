@@ -10,6 +10,7 @@ mod action_result;
 mod approval;
 mod document;
 mod editor;
+mod editor_unsaved;
 mod error;
 pub mod exit_code;
 mod launch;
@@ -46,6 +47,8 @@ pub(crate) use approval::canonical_document_path;
 pub use approval::{ApprovalManager, TEST_APPROVAL_DIR_OVERRIDE};
 pub use document::{Document, DocumentSchema};
 pub use editor::{LaunchOptions, launch_terminal, run_editor};
+use editor_unsaved::editor_address_path;
+pub(crate) use editor_unsaved::editor_has_unsaved_input;
 pub use error::{HumanInTheLoopError, Result};
 pub use lock::{CleanupGuard, LockGuard};
 pub use tmux::get_tmux_target;
@@ -316,6 +319,11 @@ where
     // re-reading the whole file, which keeps token usage proportional to the
     // edit size rather than the file size.
     let pre_edit = std::fs::read_to_string(document_path)?;
+
+    // The address a previous review left must not be queried during this one.
+    let address_path = editor_address_path(document_path);
+    let _ = std::fs::remove_file(&address_path);
+    let _address_cleanup = tempfile::TempPath::try_from_path(address_path)?;
 
     // Create a FIFO for the review-complete process to signal completion.
     // The FifoCleanupGuard ensures the FIFO is removed on early return.
@@ -1082,6 +1090,31 @@ mod tests {
                 false,
                 4,
             ),
+        );
+    }
+
+    #[rstest]
+    fn start_review_keeps_no_editor_address_across_reviews(review_document: ReviewDocumentFixture) {
+        let document_path = review_document.path;
+        let address_path = editor_address_path(&document_path);
+        std::fs::write(&address_path, "previous review").expect("write stale address");
+        let mut stale_address_was_present = None;
+
+        start_review_with_launcher::<ReviewTestSchema, _, _>(
+            &document_path,
+            |_, done_fifo_path, _lock_id| {
+                stale_address_was_present = Some(address_path.exists());
+                std::fs::write(&address_path, "this review")?;
+                signal_fifo_with_byte(done_fifo_path, b'0');
+                Ok(None)
+            },
+            |_| Ok(Some(std::process::id())),
+        )
+        .expect("start review");
+
+        assert_eq!(
+            (stale_address_was_present, address_path.exists()),
+            (Some(false), false)
         );
     }
 

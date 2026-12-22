@@ -444,45 +444,11 @@ it.each([
         resolveConflict()
       }
     }
-    const feedbackStarts: StartAsyncActionOptions[] = []
-    const feedbackRuns: Promise<AsyncActionOutcome>[] = []
-    const feedback: NonNullable<
-      ReturnType<typeof useOptionalAsyncActionFeedback>
-    > = {
-      actions: [],
-      toastIds: [],
-      toastRef: { current: null },
-      activityOpen: false,
-      activityPosition: null,
-      toastBottomOffset: null,
-      setToastBottomOffset: () => undefined,
-      pendingMergeRetryActionIds: [],
-      pendingCommandOutputActionIds: [],
-      activeMergeRetryConfirmationActionId: null,
-      start: (options: StartAsyncActionOptions) => {
-        feedbackStarts.push(options)
-        feedbackRuns.push(options.run())
-        return feedbackStarts.length
-      },
-      recordUntilDoneActions: () => undefined,
-      retry: () => undefined,
-      retryWith: () => undefined,
-      requestMergeRetryConfirmation: () => undefined,
-      consumeMergeRetryConfirmation: () => undefined,
-      finishMergeRetryConfirmation: () => undefined,
-      requestCommandOutput: () => undefined,
-      consumeCommandOutput: () => undefined,
-      dismissToast: () => undefined,
-      clearFinished: () => undefined,
-      openActivity: () => undefined,
-      closeActivity: () => undefined,
-      closeWithWorktree: () => undefined,
-      discardChanges: () => undefined,
-      reviewDiscardAgain: () => undefined,
-      openInTerminal: () => undefined,
-      openSession: () => undefined,
-      openDraftConflict: () => undefined,
-    }
+    const {
+      feedback,
+      starts: feedbackStarts,
+      runs: feedbackRuns,
+    } = recordingFeedback()
     const run: ReturnType<typeof useSessionOperations>['run'] = () =>
       Promise.resolve(
         err(
@@ -601,4 +567,247 @@ function normalizeConflictMessage(value: unknown) {
   return typeof value === 'string'
     ? value.replace(/at \d{2}:\d{2}/u, 'at <time>')
     : ''
+}
+
+it.each([
+  {
+    name: 'PR creation',
+    action: 'create_pr' as const,
+    summary: {
+      id: 'fixture-review',
+      kind: 'pr_draft' as const,
+      target: {},
+      canSave: true,
+      canFinish: true,
+    },
+    expectedLabel: 'Create PR',
+    expectedTitle: 'Did not create PR · editor has unsaved input',
+  },
+  {
+    name: 'PR update',
+    action: 'create_pr' as const,
+    summary: {
+      id: 'fixture-review',
+      kind: 'pr_draft' as const,
+      target: { pullRequestNumber: 73 },
+      canSave: true,
+      canFinish: true,
+    },
+    expectedLabel: 'Update PR #73',
+    expectedTitle: 'Did not update PR #73 · editor has unsaved input',
+  },
+  {
+    name: 'send back',
+    action: 'finish' as const,
+    summary: {
+      id: 'fixture-review',
+      kind: 'pr_draft' as const,
+      target: {},
+      canSave: true,
+      canFinish: true,
+    },
+    buttonLabel: 'Send back',
+    expectedLabel: 'Send back',
+    expectedTitle: 'Did not send back · editor has unsaved input',
+  },
+  {
+    name: 'finishing a plain draft',
+    action: 'finish' as const,
+    summary: {
+      id: 'fixture-review',
+      kind: 'draft' as const,
+      target: { path: 'docs/example.md' },
+      canSave: true,
+      canFinish: true,
+    },
+    buttonLabel: 'Finish',
+    expectedLabel: 'Finish',
+    expectedTitle: 'Did not finish · editor has unsaved input',
+  },
+] satisfies {
+  name: string
+  action: 'finish' | ReviewDocumentAction
+  summary: ReviewDocumentSummary
+  buttonLabel?: string
+  expectedLabel: string
+  expectedTitle: string
+}[])(
+  'refuses $name while the editor has unsaved input, until the next action',
+  async ({ action, summary, buttonLabel, expectedLabel, expectedTitle }) => {
+    const loadedDocument = {
+      id: 'fixture-review',
+      revision: 'fixture-revision',
+      frontmatter: { title: 'Original title' },
+      body: 'Original body',
+    }
+    const editedDocument = { ...loadedDocument, body: 'User-edited body' }
+    let states: ReviewDocumentStates = {
+      [loadedDocument.id]: {
+        sessionId: 'fixture-session',
+        reviewDocumentId: loadedDocument.id,
+        document: editedDocument,
+        loadedDocument,
+        error: null,
+        loading: false,
+        refreshError: null,
+        refreshAfterAction: false,
+        saveStatus: 'idle',
+        saveError: null,
+        newerVersionAvailable: false,
+        view: 'edit',
+      },
+    }
+    let resolveRefusal: () => void = () => undefined
+    const refused = new Promise<void>((resolve) => {
+      resolveRefusal = resolve
+    })
+    const setState: Dispatch<SetStateAction<ReviewDocumentStates>> = (
+      update,
+    ) => {
+      states = typeof update === 'function' ? update(states) : update
+      if (states[loadedDocument.id]?.refusedButtonLabel !== undefined) {
+        resolveRefusal()
+      }
+    }
+    const { feedback, starts, runs } = recordingFeedback()
+    const refreshCalls: string[] = []
+    const requestClock = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+
+    requestReviewDocumentAction(
+      'fixture-session',
+      editedDocument,
+      summary,
+      action,
+      setState,
+      () =>
+        Promise.resolve(
+          err(
+            Object.assign(new Error('The editor has unsaved input.'), {
+              code: 'review_editor_unsaved',
+            }),
+          ),
+        ),
+      'Fixture session',
+      feedback,
+      {
+        refreshDocument: () => refreshCalls.push('refresh'),
+        ...(buttonLabel === undefined
+          ? {}
+          : { buttonLabel, conflictActionLabel: 'Send back' }),
+      },
+    )
+    requestClock.mockRestore()
+    await refused
+    const refusedState = states[loadedDocument.id]
+    const outcome = await runs[0]
+    const label = starts[0]?.reviewDocumentAction
+
+    requestReviewDocumentAction(
+      'fixture-session',
+      editedDocument,
+      summary,
+      'save',
+      setState,
+      () => new Promise(() => undefined),
+      'Fixture session',
+      null,
+    )
+
+    const snapshot = () => ({
+      state: {
+        body: refusedState?.document?.body,
+        status: refusedState?.saveStatus,
+        error: refusedState?.saveError,
+        refusedButtonLabel: refusedState?.refusedButtonLabel,
+        pendingAction: refusedState?.pendingAction,
+      },
+      refusedButtonLabelAfterNextAction:
+        states[loadedDocument.id]?.refusedButtonLabel,
+      refreshCalls,
+      lines: starts.length,
+      line: {
+        label,
+        outcome,
+        positionedAt: starts[0]?.positionedAt,
+        copy:
+          label === undefined || outcome === undefined
+            ? null
+            : copyAsyncAction({
+                id: 1,
+                kind: 'review_document',
+                sessionId: 'fixture-session',
+                sessionTitle: 'Fixture session',
+                status: outcome.status,
+                reviewDocumentAction: label,
+                createdAt: 1,
+              }),
+      },
+    })
+    expect(snapshot()).toEqual({
+      state: {
+        body: 'User-edited body',
+        status: 'idle',
+        error: null,
+        refusedButtonLabel: expectedLabel,
+        pendingAction: undefined,
+      },
+      refusedButtonLabelAfterNextAction: undefined,
+      refreshCalls: [],
+      lines: 1,
+      line: {
+        label: expectedLabel,
+        outcome: { status: 'editorUnsaved' },
+        // Only finish starts its line after the response.
+        positionedAt: action === 'finish' ? 1_000 : undefined,
+        copy: {
+          title: expectedTitle,
+          line: expectedTitle,
+          icon: 'failure',
+        },
+      },
+    })
+  },
+)
+
+function recordingFeedback() {
+  const starts: StartAsyncActionOptions[] = []
+  const runs: Promise<AsyncActionOutcome>[] = []
+  const feedback: NonNullable<
+    ReturnType<typeof useOptionalAsyncActionFeedback>
+  > = {
+    actions: [],
+    toastIds: [],
+    toastRef: { current: null },
+    activityOpen: false,
+    activityPosition: null,
+    toastBottomOffset: null,
+    setToastBottomOffset: () => undefined,
+    pendingMergeRetryActionIds: [],
+    pendingCommandOutputActionIds: [],
+    activeMergeRetryConfirmationActionId: null,
+    start: (options: StartAsyncActionOptions) => {
+      starts.push(options)
+      runs.push(options.run())
+      return starts.length
+    },
+    recordUntilDoneActions: () => undefined,
+    retry: () => undefined,
+    retryWith: () => undefined,
+    requestMergeRetryConfirmation: () => undefined,
+    consumeMergeRetryConfirmation: () => undefined,
+    finishMergeRetryConfirmation: () => undefined,
+    requestCommandOutput: () => undefined,
+    consumeCommandOutput: () => undefined,
+    dismissToast: () => undefined,
+    clearFinished: () => undefined,
+    openActivity: () => undefined,
+    closeActivity: () => undefined,
+    closeWithWorktree: () => undefined,
+    discardChanges: () => undefined,
+    reviewDiscardAgain: () => undefined,
+    openInTerminal: () => undefined,
+    openSession: () => undefined,
+    openDraftConflict: () => undefined,
+  }
+  return { feedback, starts, runs }
 }

@@ -1,11 +1,11 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use axum::Json;
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Path as RoutePath, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
+use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -15,8 +15,8 @@ use crate::commands::agent::types::Session;
 #[cfg(test)]
 use crate::shared::human_in_the_loop::ReviewDocumentOperationLock;
 use crate::shared::human_in_the_loop::{
-    LockGuard, ReviewDocumentMarker, finish_ack_fifo_path, finish_request_fifo_path,
-    review_document_marker,
+    LockGuard, ReviewDocumentMarker, editor_has_unsaved_input, finish_ack_fifo_path,
+    finish_request_fifo_path, review_document_marker,
 };
 
 mod displayable;
@@ -39,6 +39,7 @@ type SessionLoader = Arc<dyn Fn(&str) -> anyhow::Result<Option<Session>> + Send 
 type ReviewQueueLoader = Arc<dyn Fn(&Session) -> ReviewDocumentQueue + Send + Sync>;
 type ReviewDocumentEditLock = Arc<tokio::sync::Mutex<()>>;
 type ReviewDocumentActionRegistry = Arc<tokio::sync::Mutex<ReviewDocumentActionRegistryState>>;
+type UnsavedInputCheck = Arc<dyn Fn(&std::path::Path) -> bool + Send + Sync>;
 
 struct ReviewDocumentActionRegistryState {
     records: HashMap<(String, String), execute::ActionRecord>,
@@ -138,6 +139,7 @@ fn router_with_dependencies(
         Arc::new(|record| Box::pin(async move { execute::run_action(&record).await })),
         issue_title_lookup,
         pull_request_number_lookup,
+        Arc::new(editor_has_unsaved_input),
     )
 }
 
@@ -155,6 +157,7 @@ fn router_with_injected_action_executor(
         executor,
         no_issue_title_lookup(),
         pull_request_number::no_pull_request_number_lookup(),
+        Arc::new(editor_has_unsaved_input),
     )
 }
 
@@ -165,6 +168,7 @@ fn router_with_action_executor(
     executor: execute::ActionExecutor,
     issue_title_lookup: IssueTitleLookup,
     pull_request_number_lookup: PullRequestNumberLookup,
+    has_unsaved_input: UnsavedInputCheck,
 ) -> Router {
     Router::new()
         .route("/sessions/{id}/review-document", get(get_review_document))
@@ -194,6 +198,7 @@ fn router_with_action_executor(
             post(execute::execute_review_document),
         )
         .layer(DefaultBodyLimit::max(10 * 1024 * 1024))
+        .layer(Extension(has_unsaved_input))
         .with_state((
             Arc::new(load_session) as SessionLoader,
             Arc::new(load_review_queue) as ReviewQueueLoader,
@@ -371,12 +376,17 @@ async fn finish_review_document(
         IssueTitleLookup,
         PullRequestNumberLookup,
     )>,
+    Extension(has_unsaved_input): Extension<UnsavedInputCheck>,
     RoutePath(session_id): RoutePath<String>,
     axum::Json(request): axum::Json<ReviewDocumentEditRequest>,
 ) -> Result<axum::Json<ReviewDocumentSaved>, save::ReviewDocumentSaveError> {
     let _edit_guard = edit_lock.lock().await;
+    let finish = save::FinishReview {
+        signal: b'0',
+        has_unsaved_input,
+    };
     let revision =
-        save::save_document_for_session(load_session, session_id, request, Some(b'0')).await?;
+        save::save_document_for_session(load_session, session_id, request, Some(finish)).await?;
     Ok(axum::Json(ReviewDocumentSaved {
         success: true,
         revision,
@@ -417,6 +427,7 @@ async fn finish_review_document_by_id(
         IssueTitleLookup,
         PullRequestNumberLookup,
     )>,
+    Extension(has_unsaved_input): Extension<UnsavedInputCheck>,
     RoutePath((session_id, document_id)): RoutePath<(String, String)>,
     axum::Json(request): axum::Json<ReviewDocumentEditRequest>,
 ) -> Result<axum::Json<ReviewDocumentSaved>, save::ReviewDocumentSaveError> {
@@ -426,7 +437,10 @@ async fn finish_review_document_by_id(
         session_id,
         document_id,
         request,
-        Some(b'0'),
+        Some(save::FinishReview {
+            signal: b'0',
+            has_unsaved_input,
+        }),
     )
     .await
 }
@@ -437,14 +451,14 @@ async fn save_review_document_for_id(
     session_id: String,
     document_id: String,
     request: ReviewDocumentEditRequest,
-    finish_signal: Option<u8>,
+    finish: Option<save::FinishReview>,
 ) -> Result<axum::Json<ReviewDocumentSaved>, save::ReviewDocumentSaveError> {
     if request.id != document_id {
         return Err(StatusCode::CONFLICT.into());
     }
     let _edit_guard = edit_lock.lock().await;
     let revision =
-        save::save_document_for_session(load_session, session_id, request, finish_signal).await?;
+        save::save_document_for_session(load_session, session_id, request, finish).await?;
     Ok(axum::Json(ReviewDocumentSaved {
         success: true,
         revision,
@@ -601,7 +615,8 @@ mod tests {
     use super::{
         ReviewDocumentOperationLock, ReviewDocumentResponse, ReviewDocumentRoots,
         ReviewDocumentSummary, finish_ack_fifo_path, finish_request_fifo_path,
-        open_review_document_ids, review_document_revision, router_with_dependencies,
+        no_issue_title_lookup, open_review_document_ids, review_document_revision,
+        router_with_action_executor, router_with_dependencies,
         router_with_injected_action_executor, router_with_loaders,
         router_with_path_roots_and_pr_number_lookup, router_with_session_loader,
     };
@@ -3379,6 +3394,139 @@ mod tests {
         assert_eq!(
             send(&app, request).await,
             (StatusCode::CONFLICT, expected_body),
+        );
+    }
+
+    fn router_with_unsaved_editor(session: Session, roots: ReviewDocumentRoots) -> axum::Router {
+        router_with_action_executor(
+            move |_| Ok(Some(session.clone())),
+            |_| ReviewDocumentQueue::Unmanaged,
+            roots,
+            Arc::new(|_| Box::pin(async { anyhow::bail!("no action should run") })),
+            no_issue_title_lookup(),
+            no_pull_request_number_lookup(),
+            Arc::new(|_: &Path| true),
+        )
+    }
+
+    fn unsaved_input_body() -> serde_json::Value {
+        serde_json::json!({
+            "code": "review_editor_unsaved",
+            "error": "The editor in tmux has unsaved input. Save or discard it in tmux, then try the action again.",
+        })
+    }
+
+    fn draft_changed_body() -> serde_json::Value {
+        serde_json::json!({
+            "code": "review_document_changed",
+            "error": "This draft changed after it was opened. Refresh the draft and try the action again.",
+        })
+    }
+
+    #[cfg(unix)]
+    #[rstest]
+    #[case::finish("review-document/finish", None, unsaved_input_body())]
+    #[case::finish_by_id("review-documents/fixture-review/finish", None, unsaved_input_body())]
+    #[case::direct_action("review-document/action", None, unsaved_input_body())]
+    #[case::stale_finish("review-document/finish", Some("Saved in tmux."), draft_changed_body())]
+    #[case::stale_direct_action(
+        "review-document/action",
+        Some("Saved in tmux."),
+        draft_changed_body()
+    )]
+    #[tokio::test]
+    async fn refuses_to_end_a_review_whose_editor_has_unsaved_input(
+        #[case] route: &str,
+        #[case] saved_after_opening: Option<&str>,
+        #[case] expected_body: serde_json::Value,
+        running_pr_draft: (TempDir, ReviewDocumentRoots, PathBuf, Session, LockGuard),
+    ) {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let (_temp_dir, roots, document_path, session, _review_lock) = running_pr_draft;
+        let revision = current_revision(&document_path);
+        if let Some(saved) = saved_after_opening {
+            std::fs::write(&document_path, saved).expect("document should be saved");
+        }
+        let mut finish_reader = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(finish_request_fifo_path(&document_path))
+            .expect("finish request FIFO reader should be opened");
+        let request = Request::post(format!("/sessions/fixture-session/{route}"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "id": "fixture-review",
+                    "revision": revision,
+                    "frontmatter": {"steps": {"submit": false}},
+                    "body": "Edited in watch-web.",
+                    "action": "create_pr",
+                })
+                .to_string(),
+            ))
+            .expect("request should be valid");
+
+        let response = send(&router_with_unsaved_editor(session, roots), request).await;
+        let signaled_bytes = read_fifo_signal_or_pending(&mut finish_reader, &mut [0_u8; 1])
+            .expect("finish request FIFO read should succeed");
+
+        assert_eq!(
+            (
+                response,
+                signaled_bytes,
+                std::fs::read_to_string(&document_path)
+                    .expect("fixture document should be readable"),
+            ),
+            (
+                (StatusCode::CONFLICT, expected_body),
+                0,
+                saved_after_opening.unwrap_or("Fixture draft.").to_string(),
+            ),
+        );
+    }
+
+    #[cfg(unix)]
+    #[rstest]
+    #[case::save("review-document/save")]
+    #[case::save_by_id("review-documents/fixture-review/save")]
+    #[tokio::test]
+    async fn saves_while_the_editor_has_unsaved_input(
+        #[case] route: &str,
+        running_pr_draft: (TempDir, ReviewDocumentRoots, PathBuf, Session, LockGuard),
+    ) {
+        let (_temp_dir, roots, document_path, session, _review_lock) = running_pr_draft;
+        let request = Request::post(format!("/sessions/fixture-session/{route}"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "id": "fixture-review",
+                    "revision": current_revision(&document_path),
+                    "frontmatter": null,
+                    "body": "Edited in watch-web.",
+                })
+                .to_string(),
+            ))
+            .expect("request should be valid");
+
+        let response = send(&router_with_unsaved_editor(session, roots), request).await;
+
+        assert_eq!(
+            (
+                response,
+                std::fs::read_to_string(&document_path)
+                    .expect("fixture document should be readable"),
+            ),
+            (
+                (
+                    StatusCode::OK,
+                    serde_json::json!({
+                        "success": true,
+                        "revision": review_document_revision(b"Edited in watch-web."),
+                    }),
+                ),
+                "Edited in watch-web.".to_string(),
+            ),
         );
     }
 }

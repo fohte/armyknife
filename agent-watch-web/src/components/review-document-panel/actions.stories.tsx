@@ -171,6 +171,22 @@ export const NewerDraftVersionIsAvailable: Story = {
   },
 }
 
+export const EditorUnsavedRefusesPrimaryButton: Story = {
+  name: 'An alert above the buttons says Create PR was refused for unsaved input in tmux',
+  args: {
+    summary: prDraft,
+    refusedButtonLabel: 'Create PR',
+  },
+}
+
+export const EditorUnsavedRefusesSendBack: Story = {
+  name: 'An alert above the buttons says Send back was refused for unsaved input in tmux',
+  args: {
+    summary: prDraft,
+    refusedButtonLabel: 'Send back',
+  },
+}
+
 export const CommentPostingFailed: Story = {
   name: 'The action row keeps the draft after a posting error',
   args: {
