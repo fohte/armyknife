@@ -919,7 +919,7 @@ it('opens a tq link from a sheet that leaves the phone list open', async () => {
   }
   const items = createReferencedItemStores()
   root = createRoot(container)
-  await act(async () => {
+  act(() => {
     root?.render(
       <ReferencedItemsContext.Provider value={items}>
         <MarkdownSessionLinksProvider sessions={[]} isMobile>
@@ -929,7 +929,10 @@ it('opens a tq link from a sheet that leaves the phone list open', async () => {
         </MarkdownSessionLinksProvider>
       </ReferencedItemsContext.Provider>,
     )
-    // Lets the lookup answer.
+  })
+  // Lets the lookup answer. The link is renamed when it does, so clicking it
+  // before that loses it.
+  await act(async () => {
     await new Promise((resolve) => window.setTimeout(resolve, 50))
   })
 
