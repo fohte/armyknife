@@ -73,6 +73,7 @@ function renderQuestion(cardProps: Props) {
     root?.render(
       <MarkdownSessionLinksProvider
         sessions={[linkedSession]}
+        isMobile={cardProps.isMobile}
         onSelectSession={onSelectSession}
       >
         <QuestionCard {...cardProps} />
@@ -1274,6 +1275,45 @@ it('closes a question image lightbox with Escape without skipping the question',
     skipCalls: [],
     lightboxOpen: false,
     questionPresent: true,
+  })
+})
+
+it('closes a reference sheet with Escape without skipping the question', async () => {
+  const onSkip = vi.fn(() => Promise.resolve(true))
+  renderQuestion(
+    props({
+      onSkip,
+      isMobile: true,
+      questions: [
+        {
+          header: 'Session',
+          question: `Should this follow ${linkedSessionId}?`,
+          choices: [{ label: 'Continue' }, { label: 'Stop' }],
+          multi_select: false,
+          answer: null,
+        },
+      ],
+    }),
+  )
+  const link = requireElement(
+    container.querySelector<HTMLAnchorElement>(
+      '.chat-question-text a.reference-link',
+    ),
+  )
+  await act(async () => userEvent.click(link))
+  const sheetOpened = document.querySelector('.reference-sheet') !== null
+
+  await act(async () => userEvent.keyboard('{Escape}'))
+
+  const getReferenceEscapeState = () => ({
+    sheetOpened,
+    sheetOpen: document.querySelector('.reference-sheet') !== null,
+    skipCalls: onSkip.mock.calls,
+  })
+  expect(getReferenceEscapeState()).toEqual({
+    sheetOpened: true,
+    sheetOpen: false,
+    skipCalls: [],
   })
 })
 

@@ -263,8 +263,10 @@ export function QuestionCard({
     if (
       event.key !== 'Escape' ||
       event.target instanceof HTMLTextAreaElement ||
-      (event.target instanceof Element &&
-        event.target.closest('dialog[open]') !== null) ||
+      // A portaled dialog (image lightbox, reference sheet) closes itself, but
+      // React still bubbles its keys to the card.
+      (event.target instanceof Node &&
+        !event.currentTarget.contains(event.target)) ||
       !canAnswer ||
       resolved ||
       isSending
