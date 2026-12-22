@@ -572,52 +572,75 @@ it('shows the unsaved state before the review actions', () => {
   )
 })
 
-it('shows the issue heading without a draft tab row when one draft is open', () => {
-  const summary = {
-    id: 'fixture-issue-comment',
+it.each([
+  {
+    name: 'an issue comment',
     kind: 'issue_comment' as const,
     target: {
       repository: 'example/web-app',
       issueNumber: 412,
       title: 'Delivery checks fail on the fourth attempt',
     },
-    startedAt: Date.now() - 180_000,
-    isEditor: true,
-    canSave: true,
-    canFinish: true,
-  }
-  root = createRoot(container)
-  act(() =>
-    root?.render(
-      <ReviewDocumentPanel
-        summary={summary}
-        summaries={[summary]}
-        frontmatter={{}}
-        body="Fixture body."
-      />,
-    ),
-  )
+    expected: {
+      kind: 'Issue comment',
+      target: 'example/web-app #412',
+      title: '#412 Delivery checks fail on the fourth attempt',
+      description: 'New comment on this issue',
+    },
+  },
+  {
+    name: 'a new issue draft',
+    kind: 'draft' as const,
+    target: { repository: 'example/web-app' },
+    expected: {
+      kind: 'New issue',
+      target: 'example/web-app',
+      title: 'Limit delivery retries',
+      description: undefined,
+    },
+  },
+])(
+  'shows the heading of $name without a draft tab row when one draft is open',
+  ({ kind, target, expected }) => {
+    const summary = {
+      id: 'fixture-heading',
+      kind,
+      target,
+      startedAt: Date.now() - 180_000,
+      isEditor: true,
+      canSave: true,
+      canFinish: true,
+    }
+    root = createRoot(container)
+    act(() =>
+      root?.render(
+        <ReviewDocumentPanel
+          summary={summary}
+          summaries={[summary]}
+          frontmatter={{ title: 'Limit delivery retries' }}
+          body="Fixture body."
+        />,
+      ),
+    )
 
-  const snapshot = () => ({
-    tabs: container.querySelectorAll('.review-document-tabs').length,
-    kind: container.querySelector('.review-document-kind')?.textContent,
-    target: container.querySelector('.review-document-target')?.textContent,
-    title: container.querySelector('.review-document-title')?.textContent,
-    description: container.querySelector('.review-document-description')
-      ?.textContent,
-    status: container.querySelector('.review-document-editor-status')
-      ?.textContent,
-  })
+    const snapshot = () => ({
+      tabs: container.querySelectorAll('.review-document-tabs').length,
+      kind: container.querySelector('.review-document-kind')?.textContent,
+      target: container.querySelector('.review-document-target')?.textContent,
+      title: container.querySelector('.review-document-title')?.textContent,
+      description: container.querySelector('.review-document-description')
+        ?.textContent,
+      status: container.querySelector('.review-document-editor-status')
+        ?.textContent,
+    })
 
-  expect(snapshot()).toEqual({
-    tabs: 0,
-    kind: 'Issue comment',
-    target: 'example/web-app #412',
-    title: '#412 Delivery checks fail on the fourth attempt',
-    description: 'New comment on this issue',
-    status: 'In the editor · 3m',
-  })
-})
+    expect(snapshot()).toEqual({
+      tabs: 0,
+      ...expected,
+      status: 'In the editor · 3m',
+    })
+  },
+)
 
 it('updates the editor elapsed label from the shared minute clock', async () => {
   vi.useFakeTimers()
@@ -1814,6 +1837,14 @@ it('shows flat tabs with square editor and queued markers for multiple drafts', 
       canSave: false,
       canFinish: false,
     },
+    {
+      id: 'fixture-new-issue',
+      kind: 'draft' as const,
+      target: { repository: 'example/web-app' },
+      isEditor: false,
+      canSave: false,
+      canFinish: false,
+    },
   ]
   const firstSummary = summaries[0]
   if (firstSummary === undefined) {
@@ -1881,6 +1912,12 @@ it('shows flat tabs with square editor and queued markers for multiple drafts', 
         selected: 'false',
         kind: 'Draft',
         target: 'retry-plan.md',
+        marker: 'review-document-dot',
+      },
+      {
+        selected: 'false',
+        kind: 'New issue',
+        target: 'example/web-app',
         marker: 'review-document-dot',
       },
     ],
