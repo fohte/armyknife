@@ -38,7 +38,7 @@ pub async fn run(args: &SyncArgs) -> Result<()> {
         resolve_created_pull_requests(&plan, &checklists, &task.github_links)?;
     if created_pull_requests.is_empty() {
         println!(
-            "No pull requests are linked to the plan for tq task {}.",
+            "No pull requests are linked to the plan for tq-{}.",
             task.number
         );
         return Ok(());
