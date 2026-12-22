@@ -99,6 +99,7 @@ impl PendingReviewGuard {
                     .unwrap_or_default()
                     .as_nanos();
                 let path = path.to_string_lossy();
+                // Older binaries still running against the same session DB read the queue key.
                 let queue_key = queue_key.unwrap_or_default();
                 match crate::infra::process::process_start_time(std::process::id()) {
                     Some(process_started_at) => format!(
@@ -153,8 +154,7 @@ fn review_document_marker_with(
     let (started_at, path) = if first == "v3" {
         let started_at = fields.next().and_then(|value| value.parse::<u128>().ok())?;
         let path = fields.next()?;
-        // Skips the tmux review queue key.
-        fields.next()?;
+        let _queue_key = fields.next()?;
         let pid = fields.next().and_then(|value| value.parse::<u32>().ok())?;
         let process_started_at = fields.next()?;
         if !process_start_time_matches(pid, process_started_at)
