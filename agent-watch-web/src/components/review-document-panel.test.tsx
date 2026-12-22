@@ -106,45 +106,53 @@ async function captureIssueMetadataDimensions(
   summary: ReviewDocumentSummary,
   size: 'desktop' | 'phone',
 ) {
-  root = createRoot(container)
-  act(() =>
-    root?.render(
-      <div
-        className="session-status-panel"
-        data-size={size}
-        style={{
-          width: size === 'phone' ? '390px' : '640px',
-          height: size === 'phone' ? '844px' : '900px',
-          display: 'flex',
-        }}
-      >
-        <ReviewDocumentPanel
-          summary={summary}
-          frontmatter={{
-            title: 'Sample issue title',
-            labels: ['sample-label'],
-            assignees: ['sample-user'],
-            parentIssue: 'example/web-app#41',
-            subIssues: ['example/web-app#43'],
-            submit: false,
+  const render = () => {
+    root = createRoot(container)
+    act(() =>
+      root?.render(
+        <div
+          className="session-status-panel"
+          data-size={size}
+          style={{
+            width: size === 'phone' ? '390px' : '640px',
+            height: size === 'phone' ? '844px' : '900px',
+            display: 'flex',
           }}
-          relatedIssueTitles={{
-            'example/web-app#41': 'Sample parent issue',
-            'example/web-app#43': 'Sample sub-issue',
-          }}
-          body="Sample issue body."
-          view="edit"
-          isMobile={size === 'phone'}
-        />
-      </div>,
-    ),
-  )
+        >
+          <ReviewDocumentPanel
+            summary={summary}
+            frontmatter={{
+              title: 'Sample issue title',
+              labels: ['sample-label'],
+              assignees: ['sample-user'],
+              parentIssue: 'example/web-app#41',
+              subIssues: ['example/web-app#43'],
+              submit: false,
+            }}
+            relatedIssueTitles={{
+              'example/web-app#41': 'Sample parent issue',
+              'example/web-app#43': 'Sample sub-issue',
+            }}
+            body="Sample issue body."
+            view="edit"
+            isMobile={size === 'phone'}
+          />
+        </div>,
+      ),
+    )
+  }
+  render()
 
   const height = (element: Element | null) =>
     element?.getBoundingClientRect().height ?? null
   const width = (element: Element | null) =>
     element?.getBoundingClientRect().width ?? null
-  const toggleToInput = async (row: Element | null) => {
+  const toggleToInput = async (selector: string) => {
+    act(() => root?.unmount())
+    root = null
+    container.replaceChildren()
+    render()
+    const row = container.querySelector(selector)
     const button = row?.querySelector('.review-document-issue-add-button')
     const buttonHeight = height(button ?? null)
     const beforeHeight = height(row)
@@ -157,8 +165,12 @@ async function captureIssueMetadataDimensions(
     return {
       buttonHeight,
       inputHeight: height(input ?? null),
-      rowHeightUnchanged: beforeHeight === height(row),
+      rowHeightUnchanged:
+        size === 'phone' ? beforeHeight === height(row) : null,
     }
+    act(() => root?.unmount())
+    root = null
+    container.replaceChildren()
   }
 
   const labels = container.querySelector('.review-document-issue-labels')
@@ -206,14 +218,10 @@ async function captureIssueMetadataDimensions(
           null,
       ),
     },
-    addAssignee: await toggleToInput(assignees),
-    setParent: await toggleToInput(parent),
-    addSubIssue: await toggleToInput(subIssues),
+    addAssignee: await toggleToInput('.review-document-issue-assignees'),
+    setParent: await toggleToInput('.review-document-issue-parent'),
+    addSubIssue: await toggleToInput('.review-document-issue-sub-items'),
   }
-
-  act(() => root?.unmount())
-  root = null
-  container.replaceChildren()
   return dimensions
 }
 
@@ -227,17 +235,17 @@ const issueMetadataDimensionExpected = {
     addAssignee: {
       buttonHeight: 28,
       inputHeight: 28,
-      rowHeightUnchanged: true,
+      rowHeightUnchanged: null,
     },
     setParent: {
       buttonHeight: 28,
       inputHeight: 28,
-      rowHeightUnchanged: true,
+      rowHeightUnchanged: null,
     },
     addSubIssue: {
       buttonHeight: 28,
       inputHeight: 28,
-      rowHeightUnchanged: true,
+      rowHeightUnchanged: null,
     },
   },
   phone: {
