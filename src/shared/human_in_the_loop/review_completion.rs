@@ -368,6 +368,10 @@ mod tests {
         saved_document: String,
     }
 
+    struct SignalExitedReviewEditorRunner {
+        saved_document: String,
+    }
+
     impl ReviewEditorRunner for ExitedReviewEditorRunner {
         fn run(
             &self,
@@ -379,6 +383,21 @@ mod tests {
             use std::os::unix::process::ExitStatusExt;
             Ok(ReviewEditorOutcome::Exited(
                 std::process::ExitStatus::from_raw(0),
+            ))
+        }
+    }
+
+    impl ReviewEditorRunner for SignalExitedReviewEditorRunner {
+        fn run(
+            &self,
+            document_path: &Path,
+            _window_title: Option<&str>,
+            _finish_fifo_path: Option<&Path>,
+        ) -> Result<ReviewEditorOutcome> {
+            std::fs::write(document_path, &self.saved_document)?;
+            use std::os::unix::process::ExitStatusExt;
+            Ok(ReviewEditorOutcome::Exited(
+                std::process::ExitStatus::from_raw(libc::SIGTERM),
             ))
         }
     }
@@ -622,6 +641,78 @@ mod tests {
                 vec![(document_path, true, saved_document.to_string())],
                 Vec::new(),
             ),
+        );
+    }
+
+    #[rstest]
+    fn editor_signal_exit_skips_review_handler_and_signals_done_fifo(
+        review_document: ReviewDocumentFixture,
+    ) {
+        let document_path = review_document.path;
+        let saved_document = indoc! {"
+            ---
+            approved: true
+            ---
+            Saved before the editor was terminated.
+        "};
+        let lock = LockGuard::acquire(&document_path).expect("review lock should be acquired");
+        let cleanup_guard = CleanupGuard::new(&document_path, lock.lock_id(), None)
+            .expect("review process should be registered");
+        let done_fifo_path = document_path.with_extension("done");
+        create_fifo_at_path(&done_fifo_path).expect("done FIFO should be created");
+        let mut done_reader = open_fifo_reader(&done_fifo_path).expect("done reader should open");
+        let mut done_signal = FifoSignalGuard::new(&done_fifo_path);
+        let runner = SignalExitedReviewEditorRunner {
+            saved_document: saved_document.to_string(),
+        };
+        let completed_documents = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let watch_web_documents = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let finished_documents = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let handler = FinishTestHandler {
+            completed_documents: completed_documents.clone(),
+            watch_web_documents: watch_web_documents.clone(),
+            finished_documents: finished_documents.clone(),
+            fail_watch_web: false,
+        };
+
+        let result = complete_review::<FinishTestSchema, _, _>(
+            &document_path,
+            None,
+            &handler,
+            &runner,
+            None,
+            &cleanup_guard,
+            Some(&mut done_signal),
+        )
+        .map_err(|error| error.to_string());
+        drop(done_signal);
+        let mut done_signal_byte = [0_u8; 1];
+        let done_bytes_read = done_reader
+            .read(&mut done_signal_byte)
+            .expect("review process should signal completion");
+        let completed_documents = completed_documents
+            .lock()
+            .expect("completed document observations should be readable")
+            .clone();
+        let watch_web_documents = watch_web_documents
+            .lock()
+            .expect("watch-web document observations should be readable")
+            .clone();
+        let finished_documents = finished_documents
+            .lock()
+            .expect("finished document observations should be readable")
+            .clone();
+
+        assert_eq!(
+            (
+                result,
+                completed_documents,
+                watch_web_documents,
+                finished_documents,
+                done_bytes_read,
+                done_signal_byte,
+            ),
+            (Ok(()), Vec::new(), Vec::new(), Vec::new(), 1, [b'0']),
         );
     }
 }

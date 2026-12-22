@@ -1071,59 +1071,111 @@ mod tests {
         use std::process::Stdio;
 
         let document_path = review_document.path;
+        let cache_home = TempDir::new().expect("cache home should be created");
+        let xdg_cache_home = cache_home
+            .path()
+            .to_str()
+            .expect("cache home path should be valid UTF-8");
+        let session_id = "review-parent-session";
+        let sessions_dir = cache_home.path().join("armyknife/cc/sessions");
+        let session: crate::commands::agent::types::Session =
+            serde_json::from_value(serde_json::json!({
+                "session_id": session_id,
+                "cwd": "/tmp/example",
+                "transcript_path": null,
+                "tmux_info": null,
+                "status": "stopped",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-01T00:00:00Z",
+                "last_message": null,
+            }))
+            .expect("session fixture should deserialize");
+        crate::commands::agent::store::save_session_to(&sessions_dir, &session)
+            .expect("session fixture should save");
         let ready_file = document_path.with_extension("review-child-ready");
         let mut child_reaper = None;
         let mut launched_at = None;
 
-        let result = start_review_with_marker::<ReviewTestSchema, _, _>(
-            &document_path,
-            None,
-            |document_path, _done_fifo_path, _finish_fifo_path, lock_id| {
-                let mut command = crate::infra::process::new_command(std::env::current_exe()?);
-                command
-                    .args([
-                        "--exact",
-                        "shared::human_in_the_loop::tests::killed_review_child_worker",
-                        "--ignored",
-                        "--nocapture",
-                    ])
-                    .env("ARMYKNIFE_REVIEW_TEST_DOCUMENT", document_path)
-                    .env("ARMYKNIFE_REVIEW_TEST_LOCK_ID", lock_id)
-                    .env("ARMYKNIFE_REVIEW_TEST_READY_FILE", &ready_file)
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null());
-                let mut child = crate::infra::process::spawn(command)?;
+        let result = temp_env::with_vars(
+            [
+                ("XDG_CACHE_HOME", Some(xdg_cache_home)),
+                ("ARMYKNIFE_SESSION_ID", Some(session_id)),
+            ],
+            || {
+                start_review_with_marker::<ReviewTestSchema, _, _>(
+                    &document_path,
+                    None,
+                    |document_path, _done_fifo_path, _finish_fifo_path, lock_id| {
+                        let mut command =
+                            crate::infra::process::new_command(std::env::current_exe()?);
+                        command
+                            .args([
+                                "--exact",
+                                "shared::human_in_the_loop::tests::killed_review_child_worker",
+                                "--ignored",
+                                "--nocapture",
+                            ])
+                            .env("ARMYKNIFE_REVIEW_TEST_DOCUMENT", document_path)
+                            .env("ARMYKNIFE_REVIEW_TEST_LOCK_ID", lock_id)
+                            .env("ARMYKNIFE_REVIEW_TEST_READY_FILE", &ready_file)
+                            .stdin(Stdio::null())
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null());
+                        let mut child = crate::infra::process::spawn(command)?;
 
-                let started_at = std::time::Instant::now();
-                while !ready_file.exists() && started_at.elapsed() < Duration::from_secs(5) {
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                if !ready_file.exists() {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(HumanInTheLoopError::CommandFailed(
-                        "review child did not register its lock PID".into(),
-                    ));
-                }
+                        let started_at = std::time::Instant::now();
+                        while !ready_file.exists() && started_at.elapsed() < Duration::from_secs(5)
+                        {
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                        if !ready_file.exists() {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            return Err(HumanInTheLoopError::CommandFailed(
+                                "review child did not register its lock PID".into(),
+                            ));
+                        }
 
-                if let Err(error) = child.kill() {
-                    let _ = child.wait();
-                    return Err(error.into());
-                }
-                child_reaper = Some(std::thread::spawn(move || child.wait()));
-                launched_at = Some(std::time::Instant::now());
-                Ok(ReviewLaunch::without_queue(None))
+                        let session_id = session_id.to_string();
+                        let sessions_dir = sessions_dir.clone();
+                        child_reaper = Some(std::thread::spawn(move || {
+                            let started_at = std::time::Instant::now();
+                            let pending_review_was_recorded = loop {
+                                let session = crate::commands::agent::store::load_session_from(
+                                    &sessions_dir,
+                                    &session_id,
+                                )
+                                .expect("session should load")
+                                .expect("session should exist");
+                                if !session.pending_human_review_ids.is_empty() {
+                                    break true;
+                                }
+                                if started_at.elapsed() >= Duration::from_secs(5) {
+                                    break false;
+                                }
+                                std::thread::sleep(Duration::from_millis(10));
+                            };
+                            child.kill().expect("review child should be killed");
+                            let status = child.wait().expect("review child should exit");
+                            (pending_review_was_recorded, status)
+                        }));
+                        launched_at = Some(std::time::Instant::now());
+                        Ok(ReviewLaunch::without_queue(None))
+                    },
+                    |_| Ok(None),
+                )
             },
-            |_| Ok(None),
         )
         .map(|review| review.is_some())
         .map_err(|error| error.to_string());
-        let child_status = child_reaper
+        let (pending_review_was_recorded, child_status) = child_reaper
             .expect("review child should be launched")
             .join()
-            .expect("review child reaper should finish")
-            .expect("review child should exit");
+            .expect("review child reaper should finish");
+        let session_after_review =
+            crate::commands::agent::store::load_session_from(&sessions_dir, session_id)
+                .expect("session should load after review")
+                .expect("session should exist after review");
         let done_fifo_path = path_with_suffix(&document_path, ".done");
         let finish_fifo_path = finish_request_fifo_path(&document_path);
         let finish_ack_fifo_path = finish_ack_fifo_path(&document_path);
@@ -1132,6 +1184,8 @@ mod tests {
             (
                 result,
                 child_status.signal(),
+                pending_review_was_recorded,
+                session_after_review.pending_human_review_ids.is_empty(),
                 launched_at.is_some_and(|started_at| started_at.elapsed() < Duration::from_secs(8)),
                 LockGuard::is_locked(&document_path),
                 done_fifo_path.exists(),
@@ -1142,6 +1196,8 @@ mod tests {
             (
                 Err("Review editor session ended before the review completed".into()),
                 Some(libc::SIGKILL),
+                true,
+                true,
                 true,
                 false,
                 false,
