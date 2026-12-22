@@ -1,3 +1,4 @@
+use std::ffi::c_int;
 use std::fs;
 use std::io::{self, ErrorKind, Write};
 use std::path::Path;
@@ -79,8 +80,9 @@ fn prepare_session_copy(source_dir: &Path, target_dir: &Path) -> Result<()> {
         )
     })?;
     let backup = Backup::new(&source, &mut target).context("starting session database backup")?;
+    // One step for all pages: SQLite restarts the copy if the source is written between steps.
     backup
-        .run_to_completion(128, Duration::from_millis(10), None)
+        .run_to_completion(c_int::MAX, Duration::from_millis(10), None)
         .context("copying session database")?;
     Ok(())
 }
