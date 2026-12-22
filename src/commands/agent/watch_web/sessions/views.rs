@@ -1,38 +1,41 @@
 use super::*;
 
-/// Builds the list-shaped views of `response_sessions`. The pull requests come as a future so
-/// that a slow fetch runs beside the reading of question previews.
-pub(super) async fn session_views<S: SessionSource>(
-    source: &S,
-    snapshot: &SessionSnapshot,
-    response_sessions: &[Session],
-    repo_by_id: &HashMap<String, String>,
-    task_metadata: &SessionTaskMetadata,
-    pull_requests: impl Future<Output = HashMap<String, Vec<SessionPullRequestInfo>>> + Send,
-) -> Result<Vec<SessionView>, StatusCode> {
-    let until_done_state = until_done::load_state_or_default(source, response_sessions).await;
+/// What the views take from beyond the snapshot.
+pub(super) struct SessionViewDetails {
+    pub(super) until_done_state: until_done::UntilDoneState,
+    pub(super) interrupted_session_ids: HashSet<String>,
+    pub(super) task_metadata: SessionTaskMetadata,
+    pub(super) pull_requests: HashMap<String, Vec<SessionPullRequestInfo>>,
+    pub(super) question_previews: HashMap<String, String>,
+}
 
-    let sessions_to_check = response_sessions
+/// Starts looking for user interrupts in transcripts, so that callers can fetch meanwhile.
+pub(super) fn check_interrupts(sessions: &[Session]) -> tokio::task::JoinHandle<HashSet<String>> {
+    let sessions = sessions
         .iter()
         .filter(|session| {
             session.engine == Engine::Claude && session.status == SessionStatus::Running
         })
         .cloned()
         .collect::<Vec<_>>();
-    let interrupted_sessions =
-        tokio::task::spawn_blocking(move || interrupted_session_ids(sessions_to_check));
-    let (pull_requests, question_previews) =
-        tokio::join!(pull_requests, source.question_previews(response_sessions));
-    let interrupted_session_ids = interrupted_sessions
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    let question_previews = match question_previews {
-        Ok(previews) => previews,
-        Err(error) => {
-            tracing::warn!(%error, "failed to load session question previews");
-            HashMap::new()
-        }
-    };
+    tokio::task::spawn_blocking(move || interrupted_session_ids(sessions))
+}
+
+/// Builds the list-shaped views of `response_sessions`.
+pub(super) async fn session_views<S: SessionSource>(
+    source: &S,
+    snapshot: &SessionSnapshot,
+    response_sessions: &[Session],
+    repo_by_id: &HashMap<String, String>,
+    details: SessionViewDetails,
+) -> Result<Vec<SessionView>, StatusCode> {
+    let SessionViewDetails {
+        until_done_state,
+        interrupted_session_ids,
+        task_metadata,
+        pull_requests,
+        question_previews,
+    } = details;
     let turn_kinds = user_turns(response_sessions.iter(), &snapshot.agent_config)
         .into_iter()
         .map(|turn| (turn.session.session_id.as_str(), turn.kind))
@@ -102,7 +105,7 @@ pub(super) async fn session_views<S: SessionSource>(
                 .cloned()
                 .unwrap_or_default();
             let parent_project =
-                resolve_parent_project(&session.ancestor_session_ids, task_metadata, repo_by_id);
+                resolve_parent_project(&session.ancestor_session_ids, &task_metadata, repo_by_id);
             let task_project = task
                 .as_ref()
                 .and_then(|task| task_metadata.task_projects.get(&task.id));

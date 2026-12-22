@@ -76,7 +76,7 @@ use self::until_done::{SessionUntilDoneView, UntilDoneState};
 mod todo_summary;
 use self::todo_summary::{FoldedTodoSummary, summarize as summarize_todos};
 mod views;
-use self::views::session_views;
+use self::views::{SessionViewDetails, check_interrupts, session_views};
 mod referenced;
 pub(super) use self::referenced::ReferencedSessions;
 
@@ -627,17 +627,35 @@ async fn list_sessions<S: SessionSource>(
             .filter(|session| response_session_ids.insert(session.session_id.clone()))
             .cloned(),
     );
+    let until_done_state = until_done::load_state_or_default(&source, &response_sessions).await;
+    let interrupted_sessions = check_interrupts(&response_sessions);
     let (task_metadata, _fresh_blocker_task_ids) = source
         .fetch_task_metadata_with_fresh_blocker_ids(&response_sessions)
         .await;
     source.retain_session_pr_snapshots(&response_sessions).await;
+    let (pull_requests, question_previews) = tokio::join!(
+        source.fetch_pull_requests(&response_sessions, &task_metadata),
+        source.question_previews(&response_sessions),
+    );
+    let interrupted_session_ids = interrupted_sessions
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let question_previews = question_previews.unwrap_or_else(|error| {
+        tracing::warn!(%error, "failed to load session question previews");
+        HashMap::new()
+    });
     let mut sessions = session_views(
         &source,
         &snapshot,
         &response_sessions,
         &snapshot.repo_by_id,
-        &task_metadata,
-        source.fetch_pull_requests(&response_sessions, &task_metadata),
+        SessionViewDetails {
+            until_done_state,
+            interrupted_session_ids,
+            task_metadata,
+            pull_requests,
+            question_previews,
+        },
     )
     .await?;
 

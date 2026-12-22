@@ -55,14 +55,31 @@ pub(super) async fn lookup<S: SessionSource>(
     let repo_by_id = source
         .resolve_referenced_repos(&snapshot, &sessions)
         .await?;
+    let until_done_state = until_done::load_state_or_default(source, &sessions).await;
+    let interrupted_sessions = check_interrupts(&sessions);
     let (task_metadata, pull_requests) = source.fetch_referenced_enrichment(&sessions).await;
+    let question_previews = source
+        .question_previews(&sessions)
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "failed to load session question previews");
+            HashMap::new()
+        });
+    let interrupted_session_ids = interrupted_sessions
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     session_views(
         source,
         &snapshot,
         &sessions,
         &repo_by_id,
-        &task_metadata,
-        std::future::ready(pull_requests),
+        SessionViewDetails {
+            until_done_state,
+            interrupted_session_ids,
+            task_metadata,
+            pull_requests,
+            question_previews,
+        },
     )
     .await
 }
