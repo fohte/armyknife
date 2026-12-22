@@ -159,24 +159,11 @@ mod tests {
     #[case::bare_hook(&["a", "agent", "hook"], ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand)]
     #[case::hook_event_name(&["a", "agent", "hook", "stop"], ErrorKind::InvalidSubcommand)]
     #[case::hook_engine_option(&["a", "agent", "hook", "--engine", "codex", "stop"], ErrorKind::UnknownArgument)]
-    #[case::codex_subagent_stop(&["a", "agent", "codex-subagent-stop"], ErrorKind::InvalidSubcommand)]
-    #[case::cleanup_stale_sessions(&["a", "agent", "cleanup-stale-sessions"], ErrorKind::InvalidSubcommand)]
-    #[case::attribution(&["a", "agent", "attribution"], ErrorKind::InvalidSubcommand)]
-    #[case::permission_notification(&["a", "agent", "permission-notification"], ErrorKind::InvalidSubcommand)]
-    #[case::usage(&["a", "agent", "usage"], ErrorKind::InvalidSubcommand)]
-    #[case::mark_read(&["a", "cc", "mark-read"], ErrorKind::InvalidSubcommand)]
-    #[case::resurrect(&["a", "agent", "resurrect"], ErrorKind::InvalidSubcommand)]
-    #[case::auto_compact(&["a", "agent", "auto-compact"], ErrorKind::InvalidSubcommand)]
-    #[case::window_status(&["a", "agent", "window-status"], ErrorKind::InvalidSubcommand)]
-    #[case::pane_has_paused(&["a", "agent", "pane-has-paused"], ErrorKind::InvalidSubcommand)]
-    #[case::clean_detached(&["a", "agent", "clean-detached"], ErrorKind::InvalidSubcommand)]
-    #[case::generate_title_detached(&["a", "agent", "generate-title-detached"], ErrorKind::InvalidSubcommand)]
-    #[case::archive_detached(&["a", "agent", "archive-detached"], ErrorKind::InvalidSubcommand)]
-    #[case::archive_tq_session_detached(&["a", "agent", "archive-tq-session-detached"], ErrorKind::InvalidSubcommand)]
-    #[case::parent_notification(&["a", "agent", "parent-notification"], ErrorKind::InvalidSubcommand)]
-    #[case::unreported_stop_notification(&["a", "agent", "unreported-stop-notification"], ErrorKind::InvalidSubcommand)]
-    #[case::codex_subagent_stop_worker(&["a", "agent", "codex-subagent-stop-worker"], ErrorKind::InvalidSubcommand)]
-    fn rejects_commands_outside_their_namespace(
+    // The completion candidates test in main.rs pins every name directly under
+    // `agent`, but it does not list hidden aliases.
+    #[case::root_level_command(&["a", "cc", "mark-read"], ErrorKind::InvalidSubcommand)]
+    #[case::hidden_alias(&["a", "agent", "unreported-stop-notification"], ErrorKind::InvalidSubcommand)]
+    fn rejects_incomplete_and_unnamespaced_commands(
         #[case] argv: &[&str],
         #[case] expected: ErrorKind,
     ) {
