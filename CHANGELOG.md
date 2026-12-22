@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1182](https://github.com/fohte/armyknife/compare/v0.1.1181...v0.1.1182) (2026-12-22)
+
+
+### Features
+
+* **agent-watch-web:** link tq and GitHub references in conversations ([#2932](https://github.com/fohte/armyknife/issues/2932)) ([0161dda](https://github.com/fohte/armyknife/commit/0161dda9d26bbeb98558f53b8115efd06f8fcd92))
+
 ## [0.1.1181](https://github.com/fohte/armyknife/compare/v0.1.1180...v0.1.1181) (2026-12-22)
 
 
