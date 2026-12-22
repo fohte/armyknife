@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1186](https://github.com/fohte/armyknife/compare/v0.1.1185...v0.1.1186) (2026-12-22)
+
+
+### Bug Fixes
+
+* **gh:** fetch all issue comments ([#2943](https://github.com/fohte/armyknife/issues/2943)) ([5e7c083](https://github.com/fohte/armyknife/commit/5e7c083c87067c1f4f7c2e996cd2389c8b7e22fa))
+
 ## [0.1.1185](https://github.com/fohte/armyknife/compare/v0.1.1184...v0.1.1185) (2026-12-22)
 
 
