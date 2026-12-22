@@ -123,6 +123,14 @@ pub(crate) struct ReviewDocumentMarker {
     pub(crate) started_at: u128,
 }
 
+impl ReviewDocumentMarker {
+    /// Only a lookup that finds nothing counts, so that an unreadable path does
+    /// not hide an open review.
+    pub(crate) fn is_document_missing(&self) -> bool {
+        matches!(self.path.try_exists(), Ok(false))
+    }
+}
+
 /// Returns document metadata for a recognized review marker, including legacy formats.
 pub(crate) fn review_document_marker(review_id: &str) -> Option<ReviewDocumentMarker> {
     review_document_marker_with(review_id, crate::infra::process::process_start_time_matches)
@@ -171,6 +179,16 @@ pub(crate) fn is_live_review_marker(review_id: &str) -> bool {
     !review_id.contains('\0') || review_document_marker(review_id).is_some()
 }
 
+/// `is_live_review_marker` for what the user sees, which also leaves out a
+/// review whose document is gone. Cleanup must not use this: an editor can move
+/// the file aside while saving it, and a removed marker does not come back.
+pub(crate) fn is_displayable_review_marker(review_id: &str) -> bool {
+    match review_document_marker(review_id) {
+        Some(marker) => !marker.is_document_missing(),
+        None => !review_id.contains('\0'),
+    }
+}
+
 pub(crate) fn is_active_pr_draft_review_marker(review_id: &str) -> bool {
     review_id.starts_with(PR_DRAFT_REVIEW_MARKER) && is_live_review_marker(review_id)
 }
@@ -210,9 +228,10 @@ mod tests {
     use crate::shared::human_in_the_loop::{LockGuard, ReviewDocumentOperationLock};
 
     use super::{
-        PendingReviewGuard, ReviewDocumentMarker, review_document_marker,
-        review_document_marker_with,
+        PendingReviewGuard, ReviewDocumentMarker, is_displayable_review_marker,
+        review_document_marker, review_document_marker_with,
     };
+    use crate::infra::process::process_start_time;
 
     fn session(session_id: &str) -> Session {
         Session {
@@ -480,6 +499,41 @@ mod tests {
             (completed_while_locked, final_result),
             (true, expected_marker)
         );
+    }
+
+    enum Draft {
+        Written,
+        Deleted,
+        UnderAFile,
+    }
+
+    #[rstest]
+    #[case::written(Draft::Written, true)]
+    #[case::deleted(Draft::Deleted, false)]
+    // The lookup fails with ENOTDIR, which does not show that the draft is gone.
+    #[case::lookup_failed(Draft::UnderAFile, true)]
+    fn only_a_missing_document_hides_a_live_review(#[case] draft: Draft, #[case] expected: bool) {
+        let temp_dir = TempDir::new().expect("temp dir creation should succeed");
+        let file_path = temp_dir.path().join("fixture-draft.md");
+        std::fs::write(&file_path, "Fixture draft.").expect("draft should be written");
+        let draft_path = match draft {
+            Draft::Written => file_path,
+            Draft::Deleted => temp_dir.path().join("deleted-draft.md"),
+            Draft::UnderAFile => file_path.join("draft.md"),
+        };
+        let pid = std::process::id();
+        let marker = [
+            "review-id",
+            "v3",
+            "123",
+            &draft_path.display().to_string(),
+            "",
+            &pid.to_string(),
+            &process_start_time(pid).expect("own process start time should be readable"),
+        ]
+        .join("\0");
+
+        assert_eq!(is_displayable_review_marker(&marker), expected);
     }
 
     #[rstest]

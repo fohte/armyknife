@@ -19,11 +19,13 @@ use crate::shared::human_in_the_loop::{
     review_document_marker,
 };
 
+mod displayable;
 mod execute;
 mod metadata;
 mod pull_request_number;
 mod related_issue_titles;
 mod save;
+use displayable::{displayable_editor_document, displayable_markers, load_error_status};
 use metadata::{ReviewDocumentRoots, ReviewDocumentSummary, summarize};
 use pull_request_number::{
     PullRequestNumberLookup, github_open_pull_request_number_lookup,
@@ -231,7 +233,7 @@ async fn get_review_document(
             return Ok(None);
         }
         let queue = load_review_queue(&session);
-        let Some(marker) = active_review_document(&session, queue.clone()) else {
+        let Some(marker) = displayable_editor_document(&session, queue.clone()) else {
             return Ok(None);
         };
         let summary = summary_for_marker(&session, &marker, queue.clone(), &roots);
@@ -239,7 +241,7 @@ async fn get_review_document(
             Ok(response) => Ok(Some(response)),
             Err(error) => {
                 tracing::warn!(%error, "failed to read active review document");
-                Err(StatusCode::INTERNAL_SERVER_ERROR)
+                Err(load_error_status(&error))
             }
         }
     })
@@ -277,8 +279,9 @@ async fn get_review_documents(
             }
         };
         let queue = load_review_queue(&session);
-        let markers = review_document_markers(&session);
-        let editor_id = active_review_document(&session, queue.clone()).map(|marker| marker.id);
+        let markers = displayable_markers(&session);
+        let editor_id =
+            displayable_editor_document(&session, queue.clone()).map(|marker| marker.id);
         let mut summaries = markers
             .iter()
             .map(|marker| summary_for_editor(marker, editor_id.as_deref(), &roots, &session.cwd))
@@ -327,7 +330,7 @@ async fn get_review_document_by_id(
         let summary = summary_for_marker(&session, &marker, queue.clone(), &roots);
         load_review_document(&marker, summary).map_err(|error| {
             tracing::warn!(%error, "failed to read review document");
-            StatusCode::INTERNAL_SERVER_ERROR
+            load_error_status(&error)
         })
     })
     .await
@@ -480,7 +483,7 @@ pub(super) fn active_review_document_id(
     if !has_review_document_marker(session) {
         return None;
     }
-    active_review_document(session, queue).map(|marker| marker.id)
+    displayable_editor_document(session, queue).map(|marker| marker.id)
 }
 
 pub(super) fn has_review_document_marker(session: &Session) -> bool {
@@ -503,7 +506,7 @@ pub(super) fn review_document_session_states(
     sessions
         .iter()
         .filter_map(|session| {
-            let markers = review_document_markers(session);
+            let markers = displayable_markers(session);
             if markers.is_empty() {
                 return None;
             }
@@ -540,7 +543,7 @@ fn summary_for_marker(
     roots: &ReviewDocumentRoots,
 ) -> ReviewDocumentSummary {
     let is_editor =
-        active_review_document(session, queue).is_some_and(|active| active.id == marker.id);
+        displayable_editor_document(session, queue).is_some_and(|active| active.id == marker.id);
     summary_for_editor(
         marker,
         is_editor.then_some(marker.id.as_str()),
@@ -574,8 +577,13 @@ fn select_review_document(
     session: &Session,
     queue: ReviewDocumentQueue,
 ) -> Option<ReviewDocumentMarker> {
-    let markers = review_document_markers(session);
+    select_from_markers(review_document_markers(session), queue)
+}
 
+fn select_from_markers(
+    markers: Vec<ReviewDocumentMarker>,
+    queue: ReviewDocumentQueue,
+) -> Option<ReviewDocumentMarker> {
     match queue {
         ReviewDocumentQueue::Managed(Some(shown_key)) => markers
             .into_iter()
@@ -640,10 +648,10 @@ mod tests {
     use super::related_issue_titles::IssueTitleLookup;
     use super::{
         ReviewDocumentOperationLock, ReviewDocumentResponse, ReviewDocumentRoots,
-        ReviewDocumentSummary, finish_ack_fifo_path, finish_request_fifo_path,
-        review_document_revision, router_with_dependencies, router_with_injected_action_executor,
-        router_with_loaders, router_with_path_roots_and_pr_number_lookup,
-        router_with_session_loader,
+        ReviewDocumentSessionState, ReviewDocumentSummary, finish_ack_fifo_path,
+        finish_request_fifo_path, review_document_revision, review_document_session_states,
+        router_with_dependencies, router_with_injected_action_executor, router_with_loaders,
+        router_with_path_roots_and_pr_number_lookup, router_with_session_loader,
     };
 
     #[test]
@@ -2784,6 +2792,237 @@ mod tests {
                     .expect("fixture document should be readable"),
             ),
             (StatusCode::CONFLICT, "Original body.".to_string()),
+        );
+    }
+
+    /// The status and JSON body of a response, with null for an empty body.
+    async fn send(app: &axum::Router, request: Request<Body>) -> (StatusCode, serde_json::Value) {
+        let response = app
+            .clone()
+            .oneshot(request)
+            .await
+            .expect("request should complete");
+        let status = response.status();
+        let body = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("response body should be read");
+        let body = if body.is_empty() {
+            serde_json::Value::Null
+        } else {
+            serde_json::from_slice(&body).expect("response should be JSON")
+        };
+        (status, body)
+    }
+
+    fn get_request(route: &str) -> Request<Body> {
+        Request::get(route)
+            .body(Body::empty())
+            .expect("request should be valid")
+    }
+
+    #[rstest]
+    #[case::editor_document_deleted(
+        "fixture-review",
+        "queued-review",
+        "Queued body.",
+        serde_json::json!({
+            "id": "queued-review",
+            "kind": "draft",
+            "target": { "path": "queued-document.md" },
+            "isEditor": true,
+            "canSave": false,
+            "canFinish": false,
+        })
+    )]
+    #[case::queued_document_deleted(
+        "queued-review",
+        "fixture-review",
+        "Original body.",
+        serde_json::json!({
+            "id": "fixture-review",
+            "kind": "draft",
+            "target": { "path": "fixture-document.md" },
+            "isEditor": true,
+            "canSave": true,
+            "canFinish": true,
+        })
+    )]
+    #[tokio::test]
+    async fn shows_only_the_reviews_whose_document_exists(
+        #[case] deleted_id: &str,
+        #[case] remaining_id: &str,
+        #[case] remaining_body: &str,
+        #[case] remaining_summary: serde_json::Value,
+        active_review_document: ActiveReviewDocument,
+    ) {
+        let queued_path = active_review_document
+            .temp_dir
+            .path()
+            .join("queued-document.md");
+        std::fs::write(&queued_path, "Queued body.").expect("queued document should be written");
+        let _queued_lock =
+            LockGuard::acquire(&queued_path).expect("queued review lock should be acquired");
+        let mut session = active_review_document.session;
+        session.pending_human_review_ids.insert(review_marker(
+            "queued-review",
+            &queued_path,
+            2,
+            None,
+        ));
+        let document_paths = HashMap::from([
+            ("fixture-review", active_review_document.document_path),
+            ("queued-review", queued_path),
+        ]);
+        std::fs::remove_file(&document_paths[deleted_id]).expect("document should be removed");
+        let states = review_document_session_states(std::slice::from_ref(&session), |_| {
+            ReviewDocumentQueue::Unmanaged
+        });
+        let app = router_with_session_loader(move |_| Ok(Some(session.clone())));
+        let mut remaining_document = remaining_summary.clone();
+        remaining_document["revision"] =
+            serde_json::json!(review_document_revision(remaining_body.as_bytes()));
+        remaining_document["frontmatter"] = serde_json::Value::Null;
+        remaining_document["body"] = serde_json::json!(remaining_body);
+
+        let routes = [
+            "/sessions/fixture-session/review-documents".to_string(),
+            "/sessions/fixture-session/review-document".to_string(),
+            format!("/sessions/fixture-session/review-documents/{remaining_id}"),
+            format!("/sessions/fixture-session/review-documents/{deleted_id}"),
+        ];
+        let mut actual = Vec::new();
+        for route in routes {
+            actual.push(send(&app, get_request(&route)).await);
+        }
+
+        assert_eq!(
+            (states, actual),
+            (
+                HashMap::from([(
+                    "fixture-session".to_string(),
+                    ReviewDocumentSessionState {
+                        count: 1,
+                        editor_id: Some(remaining_id.to_string()),
+                    },
+                )]),
+                vec![
+                    (StatusCode::OK, serde_json::json!([remaining_summary])),
+                    (StatusCode::OK, remaining_document.clone()),
+                    (StatusCode::OK, remaining_document),
+                    (StatusCode::NOT_FOUND, serde_json::Value::Null),
+                ],
+            ),
+        );
+    }
+
+    enum Unloadable {
+        Deleted,
+        Directory,
+        InvalidFrontmatter,
+    }
+
+    #[rstest]
+    #[case::deleted(Unloadable::Deleted, StatusCode::NOT_FOUND)]
+    #[case::directory(Unloadable::Directory, StatusCode::INTERNAL_SERVER_ERROR)]
+    #[case::invalid_frontmatter(Unloadable::InvalidFrontmatter, StatusCode::INTERNAL_SERVER_ERROR)]
+    #[tokio::test]
+    async fn answers_not_found_only_for_a_missing_document(
+        #[case] document: Unloadable,
+        #[case] expected: StatusCode,
+        #[values(
+            "/sessions/fixture-session/review-document",
+            "/sessions/fixture-session/review-documents/fixture-review"
+        )]
+        route: &str,
+        active_review_document: ActiveReviewDocument,
+    ) {
+        let path = &active_review_document.document_path;
+        match document {
+            Unloadable::Deleted => std::fs::remove_file(path),
+            Unloadable::Directory => {
+                std::fs::remove_file(path).and_then(|()| std::fs::create_dir(path))
+            }
+            Unloadable::InvalidFrontmatter => std::fs::write(
+                path,
+                indoc! {"
+                    ---
+                    title: [unclosed
+                    ---
+                "},
+            ),
+        }
+        .expect("fixture document should be replaced");
+        let session = active_review_document.session;
+        let app = router_with_session_loader(move |_| Ok(Some(session.clone())));
+
+        assert_eq!(
+            send(&app, get_request(route)).await,
+            (expected, serde_json::Value::Null),
+        );
+    }
+
+    #[rstest]
+    #[case::save("review-documents/fixture-review/save", serde_json::Value::Null)]
+    #[case::finish("review-documents/fixture-review/finish", serde_json::Value::Null)]
+    #[case::action(
+        "review-document/action",
+        serde_json::json!({
+            "code": "review_action_conflict",
+            "error": "This review action conflicts with the current action state. Wait for it to finish, then retry.",
+        })
+    )]
+    #[tokio::test]
+    async fn keeps_editing_a_deleted_document_a_conflict(
+        #[case] route: &str,
+        #[case] expected_body: serde_json::Value,
+    ) {
+        let temp_dir = TempDir::new().expect("fixture directory should be created");
+        // A deleted path cannot be canonicalized, so its kind is only recognized
+        // under a root that is already canonical.
+        let root = temp_dir
+            .path()
+            .canonicalize()
+            .expect("fixture directory should resolve");
+        let roots = ReviewDocumentRoots {
+            pr_draft: root.join("pr-body-draft"),
+            issue_agent: root.join("gh-issue-agent"),
+            pr_review: root.join("gh-pr-review"),
+        };
+        let document_path = roots
+            .issue_agent
+            .join("sample-owner/sample-repo/7319/comments/new_example.md");
+        std::fs::create_dir_all(document_path.parent().expect("comment has a parent"))
+            .expect("comment directory should be created");
+        std::fs::write(&document_path, "Example comment.")
+            .expect("comment document should be written");
+        let _review_lock =
+            LockGuard::acquire(&document_path).expect("review lock should be acquired");
+        let revision = current_revision(&document_path);
+        std::fs::remove_file(&document_path).expect("comment document should be removed");
+        let session = session_with_review(&document_path);
+        let app = router_with_path_roots_and_pr_number_lookup(
+            move |_| Ok(Some(session.clone())),
+            |_| ReviewDocumentQueue::Unmanaged,
+            roots,
+            no_pull_request_number_lookup(),
+        );
+        let request = Request::post(format!("/sessions/fixture-session/{route}"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "id": "fixture-review",
+                    "revision": revision,
+                    "frontmatter": {"submit": false},
+                    "body": "Example comment.",
+                    "action": "post_comment",
+                })
+                .to_string(),
+            ))
+            .expect("request should be valid");
+
+        assert_eq!(
+            send(&app, request).await,
+            (StatusCode::CONFLICT, expected_body),
         );
     }
 }
