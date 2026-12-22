@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.1178](https://github.com/fohte/armyknife/compare/v0.1.1177...v0.1.1178) (2026-12-22)
+
+
+### Features
+
+* **agent/sweep:** replace periodic runs with a resident daemon ([#2926](https://github.com/fohte/armyknife/issues/2926)) ([ea1582d](https://github.com/fohte/armyknife/commit/ea1582dcd983c7e29e269f299a0b1bd2b0a59129))
+
+
+### Bug Fixes
+
+* **agent-watch-web:** enlarge phone issue controls ([#2923](https://github.com/fohte/armyknife/issues/2923)) ([caa08bc](https://github.com/fohte/armyknife/commit/caa08bc554c26f554db1bcdc49f83bea7129005c))
+
 ## [0.1.1177](https://github.com/fohte/armyknife/compare/v0.1.1176...v0.1.1177) (2026-12-22)
 
 
