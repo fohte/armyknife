@@ -166,11 +166,12 @@ it.each([
   expect(snapshot().row).toEqual(row)
 })
 
-it('keeps the recorded choice checked and shows a typed answer', async () => {
+it('keeps the recorded choices checked and shows a typed answer', async () => {
   render([
     prompt('First prompt?', '90 days'),
     prompt('Second prompt?', 'Until the next release'),
     prompt('Third prompt?'),
+    { ...prompt('Fourth prompt?', '30 days, 90 days'), multi_select: true },
   ])
 
   await pressRow()
@@ -197,6 +198,14 @@ it('keeps the recorded choice checked and shows a typed answer', async () => {
       choices: [
         { text: '30 days', selected: false },
         { text: '90 days', selected: false },
+      ],
+      answer: undefined,
+    },
+    {
+      question: 'Fourth prompt?',
+      choices: [
+        { text: '30 days✓', selected: true },
+        { text: '90 days✓', selected: true },
       ],
       answer: undefined,
     },
