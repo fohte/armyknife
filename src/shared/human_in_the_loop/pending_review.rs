@@ -99,6 +99,7 @@ impl PendingReviewGuard {
                     .unwrap_or_default()
                     .as_nanos();
                 let path = path.to_string_lossy();
+                // Older binaries still running against the same session DB read the queue key.
                 let queue_key = queue_key.unwrap_or_default();
                 match crate::infra::process::process_start_time(std::process::id()) {
                     Some(process_started_at) => format!(
@@ -127,7 +128,6 @@ impl PendingReviewGuard {
 pub(crate) struct ReviewDocumentMarker {
     pub(crate) id: String,
     pub(crate) path: PathBuf,
-    pub(crate) queue_key: Option<String>,
     pub(crate) started_at: u128,
 }
 
@@ -160,23 +160,18 @@ fn parse_review_marker(review_id: &str) -> Option<(ReviewDocumentMarker, Option<
     let (id, metadata) = review_id.split_once('\0')?;
     let mut fields = metadata.split('\0');
     let first = fields.next()?;
-    let (started_at, path, queue_key, owner) = if first == "v3" {
+    let (started_at, path, owner) = if first == "v3" {
         let started_at = fields.next().and_then(|value| value.parse::<u128>().ok())?;
         let path = fields.next()?;
-        let queue_key = fields.next()?;
+        let _queue_key = fields.next()?;
         let pid = fields.next().and_then(|value| value.parse::<u32>().ok())?;
-        (
-            started_at,
-            path,
-            Some(queue_key),
-            Some((pid, fields.next()?)),
-        )
+        (started_at, path, Some((pid, fields.next()?)))
     } else if first == "v2" {
         let started_at = fields.next().and_then(|value| value.parse::<u128>().ok())?;
         let path = fields.next()?;
-        (started_at, path, fields.next(), None)
+        (started_at, path, None)
     } else {
-        (0, first, None, None)
+        (0, first, None)
     };
     if path.is_empty() {
         return None;
@@ -184,7 +179,6 @@ fn parse_review_marker(review_id: &str) -> Option<(ReviewDocumentMarker, Option<
     let marker = ReviewDocumentMarker {
         id: id.to_string(),
         path: PathBuf::from(path),
-        queue_key: queue_key.filter(|key| !key.is_empty()).map(str::to_string),
         started_at,
     };
     Some((marker, owner))
@@ -340,7 +334,6 @@ mod tests {
             expected_marker: super::ReviewDocumentMarker {
                 id: "review-id".to_string(),
                 path: draft_path,
-                queue_key: Some("queue".to_string()),
                 started_at: 123,
             },
         }
@@ -455,6 +448,13 @@ mod tests {
         let stored_marker = stored_markers
             .iter()
             .find_map(|review_id| review_document_marker(review_id));
+        // The ID (field 0) and the start time (field 2) differ on every run.
+        let stored_fields = stored_markers
+            .iter()
+            .flat_map(|review_id| review_id.split('\0').enumerate())
+            .filter(|(index, _)| !matches!(index, 0 | 2))
+            .map(|(_, field)| field.to_string())
+            .collect::<Vec<_>>();
 
         drop(guard);
         let remaining_markers = store::load_session_from(&sessions_dir, "session-a")
@@ -464,23 +464,21 @@ mod tests {
 
         assert_eq!(
             (
-                stored_marker.map(|marker| {
-                    (
-                        marker.id.is_empty(),
-                        marker.path,
-                        marker.queue_key,
-                        marker.started_at > 0,
-                    )
-                }),
+                stored_marker
+                    .map(|marker| { (marker.id.is_empty(), marker.path, marker.started_at > 0) }),
+                stored_fields,
                 remaining_markers,
             ),
             (
-                Some((
-                    false,
-                    draft_path,
-                    Some("fixture-review-session".to_string()),
-                    true,
-                )),
+                Some((false, draft_path.clone(), true)),
+                vec![
+                    "v3".to_string(),
+                    draft_path.display().to_string(),
+                    "fixture-review-session".to_string(),
+                    std::process::id().to_string(),
+                    process_start_time(std::process::id())
+                        .expect("own process start time should be readable"),
+                ],
                 BTreeSet::new()
             )
         );
@@ -661,7 +659,6 @@ mod tests {
         let expected = lock_active.then(|| ReviewDocumentMarker {
             id: "legacy-id".to_string(),
             path: review_marker_fixture.draft_path,
-            queue_key: (format == "v2").then(|| "queue".to_string()),
             started_at: if format == "v2" { 123 } else { 0 },
         });
 
