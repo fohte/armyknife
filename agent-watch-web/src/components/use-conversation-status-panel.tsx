@@ -75,7 +75,6 @@ export function useConversationStatusPanel({
     string | null
   >(null)
   const [isReviewFocusOpen, setReviewFocusOpen] = useState(false)
-  const reviewDocumentId = session.reviewDocumentId
   const reviewDocuments =
     reviewDocumentSummaries?.status === 'ready'
       ? reviewDocumentSummaries.summaries
@@ -84,12 +83,11 @@ export function useConversationStatusPanel({
     reviewDocuments.find(
       (summary) => summary.id === selectedReviewDocumentId,
     ) ??
-    reviewDocuments.find((summary) => summary.id === reviewDocumentId) ??
     reviewDocuments[0] ??
     null
   const selectedDocumentId = selectedSummary?.id ?? null
   const reviewTabCount = Math.max(
-    session.reviewDocumentCount ?? Number(reviewDocumentId != null),
+    session.reviewDocumentIds?.length ?? 0,
     reviewDocuments.length,
   )
   const pendingCritReviewUrl = getPendingCritReviewUrl(session)

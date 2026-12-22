@@ -6,9 +6,7 @@ mod live;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
-pub(crate) use live::{
-    LiveQueueRuntime, review_document_queue, review_document_queue_with_state_reader,
-};
+pub(crate) use live::{LiveQueueRuntime, review_document_queue};
 
 pub(crate) const CRIT_KEY: &str = "crit";
 

@@ -1,13 +1,13 @@
 import { expect, it } from 'vitest'
 
-import type {
-  EditorReviewDocumentState,
-  ReviewDocumentSummary,
-} from '#components/conversation-pane-response'
 import {
   type ConversationStatusBandState,
   getConversationStatusBandState,
 } from '#components/conversation-status-band-state'
+import type {
+  ReviewDocumentSummariesState,
+  ReviewDocumentSummary,
+} from '#components/review-document-summary'
 import type { BackgroundTask, ChatItem, Session } from '#types'
 
 const session: Session = {
@@ -63,18 +63,33 @@ const permission: ChatItem = {
   command: 'cargo test --package sample',
 }
 
-const editorIssueComment: ReviewDocumentSummary = {
-  id: 'fixture-review-document',
-  kind: 'issue_comment',
-  target: { issueNumber: 1234 },
-  isEditor: true,
-  canSave: true,
-  canFinish: true,
+function draft(
+  id: string,
+  kind: ReviewDocumentSummary['kind'],
+  target: ReviewDocumentSummary['target'],
+): ReviewDocumentSummary {
+  return { id, kind, target, canSave: true, canFinish: true }
 }
-const editorIssueCommentState: EditorReviewDocumentState = {
-  status: 'ready',
-  summary: editorIssueComment,
+
+function newIssue(id: string, repository: string) {
+  return draft(id, 'draft', { repository })
 }
+
+const issueComment = draft('fixture-review-document', 'issue_comment', {
+  issueNumber: 1234,
+})
+const prDraft = draft('fixture-pr-draft', 'pr_draft', {
+  repository: 'example/web-app',
+  branch: 'feature/retry-limit',
+})
+const reviewReplies = draft('fixture-review-replies', 'review_replies', {
+  repository: 'example/web-app',
+  pullRequestNumber: 77,
+})
+const fileDraft = draft('fixture-file-draft', 'draft', {
+  path: 'docs/notes.md',
+})
+const fourDrafts = [issueComment, prDraft, reviewReplies, fileDraft]
 
 type StatusCase = {
   name: string
@@ -82,7 +97,7 @@ type StatusCase = {
     session: Session
     messages?: readonly ChatItem[]
     backgroundTasks?: readonly BackgroundTask[]
-    editorReviewDocument?: EditorReviewDocumentState | null
+    reviewDocumentSummaries?: ReviewDocumentSummariesState | null
   }
   expected: ConversationStatusBandState | null
 }
@@ -169,17 +184,38 @@ const statusCases: StatusCase[] = [
   {
     name: 'one draft review',
     input: {
+      session: { ...session, reviewDocumentIds: [issueComment.id] },
+      reviewDocumentSummaries: { status: 'ready', summaries: [issueComment] },
+    },
+    expected: { kind: 'draft-review', detail: 'Issue comment · #1234' },
+  },
+  {
+    name: 'one draft while the list loads',
+    input: {
+      session: { ...session, reviewDocumentIds: [issueComment.id] },
+    },
+    expected: { kind: 'draft-review', detail: '1 draft' },
+  },
+  {
+    name: 'four drafts while the list loads',
+    input: {
       session: {
         ...session,
-        reviewDocumentId: editorIssueComment.id,
-        reviewDocumentCount: 1,
+        reviewDocumentIds: fourDrafts.map((summary) => summary.id),
       },
-      editorReviewDocument: editorIssueCommentState,
     },
-    expected: {
-      kind: 'draft-review',
-      detail: '1 draft · Issue comment #1234 is in the editor',
+    expected: { kind: 'draft-review', detail: '4 drafts' },
+  },
+  {
+    name: 'a draft opened after the list was loaded',
+    input: {
+      session: {
+        ...session,
+        reviewDocumentIds: [issueComment.id, prDraft.id],
+      },
+      reviewDocumentSummaries: { status: 'ready', summaries: [issueComment] },
     },
+    expected: { kind: 'draft-review', detail: '2 drafts' },
   },
   {
     name: 'multiple drafts and Crit review',
@@ -192,15 +228,14 @@ const statusCases: StatusCase[] = [
         kind: 'Review',
         pullRequest: { number: 742, state: 'Open' },
         critUrl: 'https://crit.example.test/review/fixture',
-        reviewDocumentId: editorIssueComment.id,
-        reviewDocumentCount: 4,
+        reviewDocumentIds: fourDrafts.map((summary) => summary.id),
       },
-      editorReviewDocument: editorIssueCommentState,
+      reviewDocumentSummaries: { status: 'ready', summaries: fourDrafts },
     },
     expected: {
       kind: 'draft-review',
       detail:
-        '4 drafts · Issue comment #1234 is in the editor · crit · PR #742',
+        '4 drafts · Issue comment, PR draft, Review replies, Draft · crit · PR #742',
     },
   },
   {
@@ -208,14 +243,16 @@ const statusCases: StatusCase[] = [
     input: {
       session: {
         ...session,
-        reviewDocumentId: editorIssueComment.id,
-        reviewDocumentCount: 1,
+        reviewDocumentIds: fourDrafts.map((summary) => summary.id),
       },
-      editorReviewDocument: { status: 'unavailable' },
+      reviewDocumentSummaries: {
+        status: 'unavailable',
+        error: 'fixture error',
+      },
     },
     expected: {
       kind: 'draft-review',
-      detail: '1 draft · Draft details are unavailable',
+      detail: '4 drafts · Draft details are unavailable',
     },
   },
   {
@@ -315,8 +352,7 @@ const statusCases: StatusCase[] = [
         ...session,
         category: 'needs_action',
         kind: 'Question',
-        reviewDocumentId: editorIssueComment.id,
-        reviewDocumentCount: 1,
+        reviewDocumentIds: [issueComment.id],
       },
       messages: [question],
     },
@@ -343,8 +379,7 @@ const statusCases: StatusCase[] = [
         ...session,
         category: 'needs_action',
         kind: 'Approve',
-        reviewDocumentId: editorIssueComment.id,
-        reviewDocumentCount: 1,
+        reviewDocumentIds: [issueComment.id],
       },
       messages: [permission],
     },
@@ -381,11 +416,87 @@ it.each(statusCases)(
         session: input.session,
         messages: input.messages ?? [],
         backgroundTasks: input.backgroundTasks ?? [],
-        editorReviewDocument: input.editorReviewDocument ?? null,
+        reviewDocumentSummaries: input.reviewDocumentSummaries ?? null,
       }),
     ).toEqual(expected)
   },
 )
+
+it.each([
+  {
+    name: 'a PR draft',
+    drafts: [prDraft],
+    detail: 'PR draft · feature/retry-limit',
+  },
+  {
+    name: 'review replies',
+    drafts: [reviewReplies],
+    detail: 'Review replies · PR #77',
+  },
+  {
+    name: 'a new issue',
+    drafts: [newIssue('fixture-new-issue', 'example/web-app')],
+    detail: 'New issue · example/web-app',
+  },
+  { name: 'a file draft', drafts: [fileDraft], detail: 'Draft · notes.md' },
+  {
+    name: 'a PR draft without a target',
+    drafts: [draft('fixture-pr-draft', 'pr_draft', {})],
+    detail: 'PR draft',
+  },
+  {
+    name: 'review replies without a PR number',
+    drafts: [draft('fixture-review-replies', 'review_replies', {})],
+    detail: 'Review replies',
+  },
+  {
+    name: 'a file draft without a path',
+    drafts: [draft('fixture-file-draft', 'draft', {})],
+    detail: 'Draft',
+  },
+  {
+    name: 'drafts of a repeated kind',
+    drafts: [
+      issueComment,
+      prDraft,
+      draft('fixture-second-comment', 'issue_comment', { issueNumber: 5 }),
+    ],
+    detail: '3 drafts · Issue comment, PR draft',
+  },
+  {
+    name: 'new issues of one repository',
+    drafts: [
+      newIssue('fixture-new-issue-a', 'example/web-app'),
+      newIssue('fixture-new-issue-b', 'example/web-app'),
+    ],
+    detail: '2 new issues · example/web-app',
+  },
+  {
+    name: 'new issues of different repositories',
+    drafts: [
+      newIssue('fixture-new-issue-a', 'example/web-app'),
+      newIssue('fixture-new-issue-b', 'example/api'),
+    ],
+    detail: '2 drafts · New issue',
+  },
+  {
+    name: 'a new issue next to a PR draft of its repository',
+    drafts: [newIssue('fixture-new-issue', 'example/web-app'), prDraft],
+    detail: '2 drafts · New issue, PR draft',
+  },
+])('describes $name in the draft review band', ({ drafts, detail }) => {
+  expect(
+    getConversationStatusBandState({
+      session: {
+        ...session,
+        reviewDocumentIds: drafts.map((summary) => summary.id),
+      },
+      messages: [],
+      backgroundTasks: [],
+      reviewDocumentSummaries: { status: 'ready', summaries: drafts },
+    }),
+  ).toEqual({ kind: 'draft-review', detail })
+})
 
 it('shows an active tool while the session is working and marked as compacting', () => {
   expect(
@@ -409,18 +520,14 @@ it('keeps draft review primary while an active tool is marked as compacting', ()
         ...session,
         activityStatus: 'working',
         isCompacting: true,
-        reviewDocumentId: editorIssueComment.id,
-        reviewDocumentCount: 1,
+        reviewDocumentIds: [issueComment.id],
       },
       messages: [],
       backgroundTasks: [],
       activeTool: { tool: 'Bash', target: 'cargo test --package sample' },
-      editorReviewDocument: editorIssueCommentState,
+      reviewDocumentSummaries: { status: 'ready', summaries: [issueComment] },
     }),
-  ).toEqual({
-    kind: 'draft-review',
-    detail: '1 draft · Issue comment #1234 is in the editor',
-  })
+  ).toEqual({ kind: 'draft-review', detail: 'Issue comment · #1234' })
 })
 
 it('keeps Crit review primary while background tasks continue', () => {

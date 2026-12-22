@@ -22,8 +22,8 @@ import { useConversationPanePendingPermissionActions } from '#components/use-con
 import { useConversationPaneResumeRetry } from '#components/use-conversation-pane-resume-retry'
 import { useConversationPaneTerminalAction } from '#components/use-conversation-pane-terminal-action'
 import { useConversationStatusPanel } from '#components/use-conversation-status-panel'
-import { useEditorReviewDocument } from '#components/use-editor-review-document'
 import { useLinkedMessageMissingNotice } from '#components/use-linked-message-missing-notice'
+import { useReviewDocumentSummaries } from '#components/use-review-document-summaries'
 import {
   type SessionTreeCallbacks,
   useSessionTree,
@@ -300,7 +300,10 @@ export function ConversationPane({
       operation.sessionId === session.id && operation.type === 'interrupt',
   )
   const { messages, backgroundTasks } = displayedConversation
-  const editorReviewDocument = useEditorReviewDocument(session)
+  const {
+    summaries: reviewDocumentSummaries,
+    retrySummaries: retryReviewDocumentSummaries,
+  } = useReviewDocumentSummaries(session)
   const {
     activeTabId,
     isReviewFocusOpen,
@@ -315,12 +318,8 @@ export function ConversationPane({
   } = useConversationStatusPanel({
     session,
     sessionRefreshRevision: refreshKey,
-    reviewDocumentSummaries: editorReviewDocument?.summaries ?? null,
-    ...(editorReviewDocument?.retrySummaries === undefined
-      ? {}
-      : {
-          onRetryReviewDocumentSummaries: editorReviewDocument.retrySummaries,
-        }),
+    reviewDocumentSummaries,
+    onRetryReviewDocumentSummaries: retryReviewDocumentSummaries,
     backgroundTasks,
     sessionTree,
     sessionTreeError,
@@ -416,7 +415,7 @@ export function ConversationPane({
         onOpenCritInFullscreen()
         if (!statusPanelOpen) onToggleStatusPanel()
       }}
-      editorReviewDocument={editorReviewDocument?.state ?? null}
+      reviewDocumentSummaries={reviewDocumentSummaries}
       onOpenDrafts={() => {
         onTabChange('review-document')
         if (!statusPanelOpen) onToggleStatusPanel()

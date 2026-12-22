@@ -4,11 +4,11 @@ import type {
   CommandOutputRefresh,
   CommandOutputStart,
 } from '#components/command-result-message'
-import type { EditorReviewDocumentState } from '#components/conversation-pane-response'
 import type {
   PendingPermissionActions,
   PermissionRequestIdentity,
 } from '#components/permission-card'
+import type { ReviewDocumentSummariesState } from '#components/review-document-summary'
 import type { LinkedConversationMessage } from '#components/use-conversation-message-highlight'
 import type {
   BackgroundTask,
@@ -90,7 +90,7 @@ export type ConversationPaneViewProps = {
   onSelectSession: (id: string) => void
   onReviewInCrit?: () => void
   onOpenDrafts?: () => void
-  editorReviewDocument?: EditorReviewDocumentState | null
+  reviewDocumentSummaries?: ReviewDocumentSummariesState | null
   isMobile?: boolean
   statusPanelOpen?: boolean
   mobileStatusPanel?: ReactNode
