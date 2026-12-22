@@ -128,7 +128,9 @@ async fn create_from_draft(
 
     // Consume approval before local sync can fail, or another approved retry could duplicate the issue.
     let _ = approval.remove();
-    attempt::remove_attempt(&attempt_path)?;
+    if let Err(error) = attempt::remove_attempt(&attempt_path) {
+        tracing::warn!(%error, "issue exists but failed to remove create attempt record");
+    }
 
     let number = created.number;
     let mut move_started = false;
@@ -139,8 +141,10 @@ async fn create_from_draft(
         repo_name,
         new_issue,
         created,
-        base_issue.as_ref(),
-        &mut move_started,
+        SyncDraftOptions {
+            base_issue: base_issue.as_ref(),
+            move_started: &mut move_started,
+        },
     )
     .await
     .map_err(|error| {
@@ -158,6 +162,11 @@ async fn create_from_draft(
     })
 }
 
+struct SyncDraftOptions<'a> {
+    base_issue: Option<&'a IssueContent>,
+    move_started: &'a mut bool,
+}
+
 /// Apply what the create API could not and move the draft to its issue directory.
 async fn sync_draft(
     client: &GitHubClient,
@@ -166,9 +175,12 @@ async fn sync_draft(
     repo_name: &str,
     new_issue: &NewIssue,
     created: Issue,
-    base_issue: Option<&IssueContent>,
-    move_started: &mut bool,
+    options: SyncDraftOptions<'_>,
 ) -> anyhow::Result<PathBuf> {
+    let SyncDraftOptions {
+        base_issue,
+        move_started,
+    } = options;
     let issue_number = u64::try_from(created.number).context("invalid issue number returned")?;
 
     // Reuse the edit path to apply the fields the create API does not accept
@@ -548,7 +560,14 @@ mod tests {
             let args = make_args(None, false);
             let first_result = run_create_with_client(&args, new_dir.clone(), &client).await;
             let attempt_path = attempt::attempt_path(&issue_md_path);
-            let recent_issue = matching_recent_issue(&chrono::Utc::now().to_rfc3339());
+            let attempt: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&attempt_path).unwrap()).unwrap();
+            let started_at =
+                chrono::DateTime::parse_from_rfc3339(attempt["started_at"].as_str().unwrap())
+                    .unwrap();
+            let created_at = (started_at - chrono::Duration::seconds(30))
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+            let recent_issue = matching_recent_issue(&created_at);
             mock.graphql_recent_created_issues(&recent_issue).await;
             let retry_result = run_create_with_client(&args, new_dir.clone(), &client).await;
 
@@ -616,10 +635,12 @@ mod tests {
             let client = mock.client();
             let first_result =
                 create_review_document_issue(&client, &issue_md_path, "owner/repo").await;
-            let recent_issue = matching_recent_issue(&chrono::Utc::now().to_rfc3339());
+            let created_at = chrono::Utc::now().to_rfc3339();
+            let recent_issue = matching_recent_issue(&created_at);
             mock.graphql_recent_created_issues(&recent_issue).await;
-            let retry_result =
-                create_review_document_issue(&client, &issue_md_path, "owner/repo").await;
+            let retry_result = create_review_document_issue(&client, &issue_md_path, "owner/repo")
+                .await
+                .map_err(|error| error.to_string());
 
             let requests = mock.received_requests().await;
             assert_eq!(
@@ -784,7 +805,8 @@ mod tests {
             let client = mock.client();
             let args = make_args(None, false);
             let first_result = run_create_with_client(&args, new_dir.clone(), &client).await;
-            let recent_issue = matching_recent_issue(&chrono::Utc::now().to_rfc3339());
+            let created_at = chrono::Utc::now().to_rfc3339();
+            let recent_issue = matching_recent_issue(&created_at);
             mock.graphql_recent_created_issues(&recent_issue).await;
             mock.repo("owner", "repo").get_issue_id(42, 99999).await;
             mock.repo("owner", "repo").get_issue_id(10, 11111).await;
@@ -842,7 +864,8 @@ mod tests {
                 "},
             );
             approve_file(&issue_md_path);
-            let recent_issue = matching_recent_issue(&chrono::Utc::now().to_rfc3339());
+            let created_at = chrono::Utc::now().to_rfc3339();
+            let recent_issue = matching_recent_issue(&created_at);
             mock.graphql_recent_created_issues(&recent_issue).await;
             let retry_result = run_create_with_client(&args, new_dir.clone(), &client).await;
             let attempt_exists_after_conflict = attempt::attempt_path(&issue_md_path).exists();
@@ -857,10 +880,66 @@ mod tests {
                     requests.iter().filter(|request| request.url.path() == "/repos/owner/repo/issues").count(),
                 ),
                 (
-                    "Found matching issue #42 (https://github.com/owner/repo/issues/42), but the draft title or body has changed. Use 'a gh issue-agent pull 42 -R owner/repo' to continue editing it, or run this command again to create a separate issue.".to_string(),
+                    "Found matching issue #42 (https://github.com/owner/repo/issues/42), but the draft title, body, labels, or assignees have changed. Use 'a gh issue-agent pull 42 -R owner/repo' to continue editing it, or run this command again to create a separate issue.".to_string(),
                     false,
                     true,
                     2,
+                )
+            );
+        }
+
+        #[rstest]
+        #[tokio::test]
+        async fn test_create_issue_retry_stops_when_labels_changed() {
+            let temp = TempDir::new().unwrap();
+            let new_dir = setup_new_issue_dir(temp.path());
+            write_issue_md(&new_dir, REVIEWED_DRAFT);
+            let issue_md_path = new_dir.join("issue.md");
+            approve_file(&issue_md_path);
+
+            let mock = mock_lost_create_response().await;
+            let client = mock.client();
+            let args = make_args(None, false);
+            let first_result = run_create_with_client(&args, new_dir.clone(), &client).await;
+            write_issue_md(
+                &new_dir,
+                indoc! {"
+                    ---
+                    title: Review Screen Issue
+                    labels: [urgent]
+                    submit: true
+                    ---
+
+                    Body.
+                "},
+            );
+            approve_file(&issue_md_path);
+            let created_at = chrono::Utc::now().to_rfc3339();
+            let recent_issue = matching_recent_issue(&created_at);
+            mock.graphql_recent_created_issues(&recent_issue).await;
+            let retry_result = run_create_with_client(&args, new_dir, &client).await;
+            let requests = mock.received_requests().await;
+
+            assert_eq!(
+                (
+                    first_result.is_err(),
+                    retry_result.unwrap_err().to_string(),
+                    attempt::attempt_path(&issue_md_path).exists(),
+                    requests
+                        .iter()
+                        .filter(|request| request.url.path() == "/repos/owner/repo/issues")
+                        .count(),
+                    requests
+                        .iter()
+                        .filter(|request| request.url.path().contains("/labels"))
+                        .count(),
+                ),
+                (
+                    true,
+                    "Found matching issue #42 (https://github.com/owner/repo/issues/42), but the draft title, body, labels, or assignees have changed. Use 'a gh issue-agent pull 42 -R owner/repo' to continue editing it, or run this command again to create a separate issue.".to_string(),
+                    false,
+                    1,
+                    0,
                 )
             );
         }

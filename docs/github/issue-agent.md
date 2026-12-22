@@ -30,7 +30,7 @@ When a saved snapshot exists, push preserves remote-only field changes and stops
 
 Use `a gh issue-agent init issue` to create an Issue draft, optionally based on a repository template. Review its `issue.md`, then push the containing directory to create the Issue. Alternatively, `Create issue` in watch-web creates it during the review, with no separate push. Use `a gh issue-agent init comment <issue-number>` to create a local comment draft; review the file and run `a gh issue-agent push <issue-number>` to post it.
 
-If issue creation returns an error after GitHub may have created the Issue, rerunning the create action checks for a recent Issue by you with the same title and body. It adopts a match when the draft title and body are unchanged. If they changed, pull the matched Issue to continue editing it, or rerun after the error to create a separate Issue.
+If issue creation returns an error after GitHub may have created the Issue, rerunning checks for a recent Issue by you with the recorded title and body. It adopts a match only when the draft's title, body, labels, and assignees are unchanged. If any of those fields changed, the command stops without creating or updating the Issue and tells you how to pull it; run the create command again to create a separate Issue.
 
 The `init issue` frontmatter accepts `parentIssue` and `subIssues`. One push can create the Issue and link it to a parent and sub-issues:
 

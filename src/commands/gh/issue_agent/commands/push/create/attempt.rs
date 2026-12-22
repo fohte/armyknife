@@ -70,11 +70,13 @@ pub(super) async fn create_or_recover(
         if let Some(matched) = matched {
             if new_issue.title() != attempt.fields.title
                 || !bodies_equal(&new_issue.body, &attempt.body)
+                || new_issue.labels() != attempt.fields.labels
+                || new_issue.assignees() != attempt.fields.assignees
             {
                 remove_attempt(&path)?;
                 let number = matched.number;
                 anyhow::bail!(
-                    "Found matching issue #{number} (https://github.com/{owner}/{repo_name}/issues/{number}), but the draft title or body has changed. Use 'a gh issue-agent pull {number} -R {owner}/{repo_name}' to continue editing it, or run this command again to create a separate issue."
+                    "Found matching issue #{number} (https://github.com/{owner}/{repo_name}/issues/{number}), but the draft title, body, labels, or assignees have changed. Use 'a gh issue-agent pull {number} -R {owner}/{repo_name}' to continue editing it, or run this command again to create a separate issue."
                 );
             }
 

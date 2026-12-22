@@ -9,8 +9,7 @@ use indoc::indoc;
 use serde::Deserialize;
 
 mod partial_graphql;
-mod recent_issues;
-pub(crate) use recent_issues::RecentCreatedIssue;
+pub(crate) mod recent_issues;
 
 use super::error::{GitHubError, Result, api_error_from_response};
 #[cfg(not(test))]
