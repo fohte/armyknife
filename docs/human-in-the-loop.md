@@ -20,7 +20,7 @@ The floating pane is detachable: closing it hides the editor but does not end th
 
 Editor-backed review commands print a unified diff of the document to stdout after the editor exits, or `(no edits)` when the document did not change. This lets an agent inspect the reviewer's edits without reading the whole document again.
 
-Review commands that use the shared editor flow return 0 when that command's completion condition is met, 1 when not approved, 2 when another editor is already open for the document, 3 when the terminal cannot be launched, and 4 when the review editor ends before signaling completion. Each workflow documents its success condition. `a ai draft <path>` is a plain editing command and does not require approval.
+Review commands that use the shared editor flow return 0 when that command's completion condition is met, 1 when not approved, 2 when another editor is already open for the document, 3 when the terminal cannot be launched, 4 when the review editor ends before signaling completion, and 5 when the review is over and nothing is left to submit or push. Each workflow documents its success condition. `a ai draft <path>` is a plain editing command and does not require approval.
 
 Approval is specific to the document's current contents. If a document changes after approval, the command that submits it requires another review.
 
@@ -44,4 +44,4 @@ If another agent's Crit pane already uses the same port, `a agent crit add` exit
 
 ## Completing a review from watch-web
 
-watch-web can save, finish, or act on any review whose editor is still running, including one that tmux is not showing because it is queued or the floating pane is closed. A successful matching review action in watch-web can complete the waiting review without an editor gesture. For a PR draft, watch-web's `CreatePr` action creates the PR; after PR creation completes, `a ai pr-draft submit` reuses it. A failed action does not count as approval.
+watch-web can save, finish, or act on any review whose editor is still running, including one that tmux is not showing because it is queued or the floating pane is closed. A successful matching review action in watch-web can complete the waiting review without an editor gesture, and the review command returns 5. For a PR draft, watch-web's `CreatePr` action creates the PR; after PR creation completes, `a ai pr-draft submit` reuses it. A failed action does not count as approval: the review command returns 1.

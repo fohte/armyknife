@@ -28,8 +28,8 @@ pub(crate) use action_result::{
     take_action_document_snapshot,
 };
 pub(crate) use pending_review::{
-    ReviewDocumentMarker, is_active_pr_draft_review_marker, review_document_marker,
-    review_document_path,
+    ReviewDocumentMarker, is_active_pr_draft_review_marker, is_live_review_marker,
+    review_document_marker, review_document_path,
 };
 pub(crate) use review_completion::complete_review;
 pub use review_finish::ReviewFinishReason;

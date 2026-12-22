@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1164](https://github.com/fohte/armyknife/compare/v0.1.1163...v0.1.1164) (2026-12-22)
+
+
+### Bug Fixes
+
+* **agent:** preserve declared status on compaction ([#2845](https://github.com/fohte/armyknife/issues/2845)) ([d0e90df](https://github.com/fohte/armyknife/commit/d0e90dfa370912bf521d6e7a376651cfa7fdd6bc))
+
 ## [0.1.1163](https://github.com/fohte/armyknife/compare/v0.1.1162...v0.1.1163) (2026-12-16)
 
 

@@ -165,13 +165,14 @@ fn review_document_marker_with(
     })
 }
 
+/// False only for a marker whose review is known to be over. A marker without a
+/// path has nothing to check and counts as live.
+pub(crate) fn is_live_review_marker(review_id: &str) -> bool {
+    !review_id.contains('\0') || review_document_marker(review_id).is_some()
+}
+
 pub(crate) fn is_active_pr_draft_review_marker(review_id: &str) -> bool {
-    review_id.starts_with(PR_DRAFT_REVIEW_MARKER)
-        && if review_id.contains('\0') {
-            review_document_marker(review_id).is_some()
-        } else {
-            true
-        }
+    review_id.starts_with(PR_DRAFT_REVIEW_MARKER) && is_live_review_marker(review_id)
 }
 
 /// Returns the document path stored in a recognized review marker.

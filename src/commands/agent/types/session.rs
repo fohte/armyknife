@@ -91,8 +91,9 @@ pub struct Session {
     /// IDs of Human-in-the-Loop reviews currently waiting for the user.
     /// New review IDs carry their document path; legacy PR-draft review IDs
     /// may be pathless. watch-web reads documents only from path-bearing IDs.
-    /// A process killed before cleanup can leave a marker. Claude Code status
-    /// considers it only while a background task is pending; Codex uses it to
+    /// A process killed before cleanup can leave a dead marker, which status
+    /// ignores and `a agent sweep` removes. Claude Code status considers a
+    /// marker only while a background task is pending; Codex uses it to
     /// identify a review wait that its hooks do not report as a task.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub pending_human_review_ids: BTreeSet<String>,
