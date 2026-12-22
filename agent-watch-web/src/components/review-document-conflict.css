@@ -1,3 +1,21 @@
+.review-document-synced {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding-inline: 18px;
+  color: #8b8b94;
+  font-size: 12px;
+}
+
+.review-document-refresh-error {
+  margin: 0;
+  padding: 8px 18px;
+  color: var(--aw-color-error);
+  font-size: 12px;
+}
+
 .review-document-conflict-band {
   box-sizing: border-box;
   display: flex;
@@ -86,6 +104,11 @@
   padding: 0;
   color: var(--aw-color-error);
   font-size: 12px;
+}
+
+.session-status-panel[data-size='phone'] .review-document-synced {
+  padding-inline: 16px;
+  font-size: 12.5px;
 }
 
 .review-document-conflict-version-label--yours {

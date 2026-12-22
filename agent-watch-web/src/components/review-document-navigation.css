@@ -72,34 +72,13 @@
   overflow-wrap: anywhere;
 }
 
-.review-document-header .review-document-synced {
-  flex: 0 0 auto;
-  margin: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding-inline: 18px;
-  color: #8b8b94;
-  font-size: 12px;
-}
-
-.session-status-panel[data-size='phone'] .review-document-header {
-  padding-inline: 0;
-}
-
 .session-status-panel[data-size='phone'] .review-document-heading,
-.session-status-panel[data-size='phone'] .review-document-heading-context,
-.session-status-panel[data-size='phone']
-  .review-document-header
-  .review-document-synced {
+.session-status-panel[data-size='phone'] .review-document-heading-context {
   padding-inline: 16px;
 }
 
 .session-status-panel[data-size='phone'] .review-document-heading-context,
-.session-status-panel[data-size='phone'] .review-document-description,
-.session-status-panel[data-size='phone']
-  .review-document-header
-  .review-document-synced {
+.session-status-panel[data-size='phone'] .review-document-description {
   font-size: 12.5px;
 }
 

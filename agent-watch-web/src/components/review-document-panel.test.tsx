@@ -393,6 +393,8 @@ function captureReviewDocumentHeadingLayout(size: 'desktop' | 'phone') {
       description === null ? null : getComputedStyle(description).overflowWrap,
     synced: {
       insideHeader: synced?.parentElement === header,
+      lastInHeader:
+        synced?.parentElement === header && header?.lastElementChild === synced,
       insideContent: content?.contains(synced) ?? false,
       fontSize: synced === null ? null : getComputedStyle(synced).fontSize,
       paddingInline:
@@ -472,6 +474,7 @@ it.each([
       descriptionOverflowWrap: 'anywhere',
       synced: {
         insideHeader: true,
+        lastInHeader: true,
         insideContent: false,
         fontSize,
         paddingInline: horizontalPadding,
