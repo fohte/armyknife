@@ -225,6 +225,8 @@ jobs:
           steps.release-commit.outputs.is_release_commit == 'true') ||
           (steps.test.outputs.test_workflow_succeeded != 'true' &&
           steps.release-recovery.outputs.can_run_release_please == 'true')
+        # A failed lookup on a release commit run must not block the release itself.
+        continue-on-error: ${{ steps.test.outputs.test_workflow_succeeded == 'true' }}
         env:
           GH_TOKEN: ${{ steps.octo-sts.outputs.token }}
           TARGET_BRANCH: ${{ github.event.repository.default_branch }}
