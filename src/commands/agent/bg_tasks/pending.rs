@@ -612,7 +612,7 @@ mod tests {
     #[case::empty_directory_is_removed(false, true, false)]
     #[case::directory_with_other_data_is_preserved(true, true, true)]
     #[case::dry_run_keeps_empty_directory(false, false, true)]
-    fn stale_marker_cleanup_removes_empty_directory_only_when_enabled(
+    fn clearing_a_stale_marker_removes_its_session_directory_only_when_empty(
         #[case] has_other_file: bool,
         #[case] remove_empty_directory: bool,
         #[case] expected_directory_exists: bool,
