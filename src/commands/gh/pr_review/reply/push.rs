@@ -550,6 +550,9 @@ mod tests {
         let post_attempt_path = storage
             .threads_path()
             .with_file_name("threads.md.post-attempt");
+        let resolved_reply = indoc! {"
+            Resolved reply
+        "};
         post_attempt::write(
             &post_attempt_path,
             &HashMap::from([
@@ -568,7 +571,7 @@ mod tests {
                         started_at: chrono::DateTime::parse_from_rfc3339("2024-01-15T10:00:00Z")
                             .expect("fixture timestamp should parse")
                             .with_timezone(&chrono::Utc),
-                        body: "Resolved reply".to_string(),
+                        body: resolved_reply.to_string(),
                     },
                 ),
             ]),
@@ -639,7 +642,7 @@ mod tests {
                         {
                             "databaseId": 4,
                             "author": { "login": "testuser" },
-                            "body": "Resolved reply",
+                            "body": resolved_reply,
                             "createdAt": "2024-01-15T10:01:00Z",
                             "path": "src/other.rs",
                             "line": 3,
@@ -893,10 +896,13 @@ mod tests {
             "replyTo": null,
             "pullRequestReview": { "databaseId": 1 }
         });
+        let posted_reply_body = indoc! {"
+            Draft reply
+        "};
         let posted_reply = serde_json::json!({
             "databaseId": 2,
             "author": { "login": "testuser" },
-            "body": "Draft reply",
+            "body": posted_reply_body,
             "createdAt": "2099-01-15T10:01:00Z",
             "path": "src/example.rs",
             "line": 9,
