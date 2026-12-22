@@ -55,6 +55,7 @@ mod tests {
 
     use super::super::super::types::Session;
     use super::*;
+    use crate::infra::process::process_start_time;
     use crate::shared::human_in_the_loop::LockGuard;
 
     fn session(session_id: &str, archived_at: Option<&str>, markers: &[&str]) -> Session {
@@ -93,9 +94,21 @@ mod tests {
         let dead_v3 = ["dead-v3", "v3", "123", &closed, "", "41", "exited"].join("\0");
         let dead_v2 = ["dead-v2", "v2", "123", &closed, ""].join("\0");
         let dead_legacy = ["dead-legacy", &closed].join("\0");
-        let live = ["live", "v2", "123", &open, ""].join("\0");
+        let locked = ["locked", "v2", "123", &open, ""].join("\0");
+        // No lock file, so only the owner process shows that this review is open.
+        let pid = std::process::id();
+        let owned = [
+            "owned",
+            "v3",
+            "123",
+            &temp_dir.path().join("owned.md").display().to_string(),
+            "",
+            &pid.to_string(),
+            &process_start_time(pid).expect("own process start time should be readable"),
+        ]
+        .join("\0");
         let pathless = "pr-draft-review:pathless";
-        let ended = session("ended", None, &[&dead_v3, &live, pathless]);
+        let ended = session("ended", None, &[&dead_v3, &locked, &owned, pathless]);
         let archived = session(
             "archived",
             Some("2026-01-02T00:00:00Z"),
@@ -110,7 +123,7 @@ mod tests {
         let expected_ended = if dry_run {
             ended.pending_human_review_ids
         } else {
-            BTreeSet::from([live, pathless.to_string()])
+            BTreeSet::from([locked, owned, pathless.to_string()])
         };
         let expected_archived = if dry_run {
             archived.pending_human_review_ids
