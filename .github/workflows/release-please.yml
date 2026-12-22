@@ -220,8 +220,11 @@ jobs:
       - name: Verify current default branch HEAD passed Test
         id: current-head
         if: >-
-          steps.test.outputs.test_workflow_succeeded != 'true' &&
-          steps.release-recovery.outputs.can_run_release_please == 'true'
+          (steps.test.outputs.test_workflow_succeeded == 'true' &&
+          steps.test.outputs.test_job_succeeded == 'true' &&
+          steps.release-commit.outputs.is_release_commit == 'true') ||
+          (steps.test.outputs.test_workflow_succeeded != 'true' &&
+          steps.release-recovery.outputs.can_run_release_please == 'true')
         env:
           GH_TOKEN: ${{ steps.octo-sts.outputs.token }}
           TARGET_BRANCH: ${{ github.event.repository.default_branch }}
@@ -235,14 +238,13 @@ jobs:
             JOBS=$(gh api "repos/${{ github.repository }}/actions/runs/$RUN_ID/jobs?per_page=100")
             if [[ $(echo "$JOBS" | jq --arg job "$TEST_JOB_NAME" \
               '[.jobs[] | select(.name == $job and .conclusion == "success")] | length') -gt 0 ]]; then
-              echo "current_head_test_succeeded=true" >> "$GITHUB_OUTPUT"
+              echo "verified_head_sha=$CURRENT_HEAD_SHA" >> "$GITHUB_OUTPUT"
               echo "Current default branch HEAD $CURRENT_HEAD_SHA passed Test in run $RUN_ID"
               exit 0
             fi
           done < <(echo "$TEST_RUNS" | jq -r --arg sha "$CURRENT_HEAD_SHA" \
             '[.[].workflow_runs[] | select(.head_sha == $sha and .status == "completed" and .conclusion == "success")] | sort_by(.created_at) | reverse | .[].id')
 
-          echo "current_head_test_succeeded=false" >> "$GITHUB_OUTPUT"
           echo "No successful Test job was found for current default branch HEAD $CURRENT_HEAD_SHA"
 
       - name: Verify tested commit is current default branch HEAD
@@ -276,13 +278,17 @@ jobs:
           steps.base.outputs.tested_head_is_current == 'true'))) ||
           (steps.test.outputs.test_workflow_succeeded != 'true' &&
           steps.release-recovery.outputs.can_run_release_please == 'true' &&
-          steps.current-head.outputs.current_head_test_succeeded == 'true')
+          steps.current-head.outputs.verified_head_sha != '')
         with:
           token: ${{ steps.octo-sts.outputs.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
-          # Release-please tags the merged release PR commit, so skipping PR creation keeps untested HEAD changes out.
-          skip-github-pull-request: ${{ steps.test.outputs.test_workflow_succeeded == 'true' && steps.release-commit.outputs.is_release_commit == 'true' }}
+          # Runs for later commits skip while a release is pending, so the release commit run
+          # also opens the PR when HEAD has moved past that commit and passed Test.
+          skip-github-pull-request: >-
+            ${{ steps.test.outputs.test_workflow_succeeded == 'true' &&
+            steps.release-commit.outputs.is_release_commit == 'true' &&
+            (steps.current-head.outputs.verified_head_sha || github.event.workflow_run.head_sha) == github.event.workflow_run.head_sha }}
 
       - name: Close stale release PR
         id: stale
@@ -291,7 +297,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.octo-sts.outputs.token }}
           PR_JSON: ${{ steps.release.outputs.pr }}
-          TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
+          TESTED_SHA: ${{ steps.current-head.outputs.verified_head_sha || github.event.workflow_run.head_sha }}
           TARGET_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           PR_NUMBER=$(echo "$PR_JSON" | jq -r '.number')
