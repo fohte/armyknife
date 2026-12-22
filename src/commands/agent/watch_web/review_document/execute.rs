@@ -224,7 +224,8 @@ pub(super) async fn execute_review_document(
                 ) {
                     (record.clone(), record.revision.clone(), retrying)
                 } else {
-                    // The first attempt normally closes the editor, leaving nothing to save into.
+                    // The first attempt normally closes the editor and removes its marker, and
+                    // saving alone would answer 409 for that instead of 404.
                     load_live_review_document(&load_session, &session_id, &request.id)?;
                     let saved_revision = save::save_document_for_session(
                         load_session.clone(),
