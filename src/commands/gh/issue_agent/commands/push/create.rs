@@ -457,6 +457,7 @@ mod tests {
                     .issue(42)
                     .title("Named Cache Draft")
                     .body("Body.\n")
+                    .labels(vec![])
                     .create_matching_body(serde_json::json!({
                         "title": "Named Cache Draft",
                         "body": "Body.",
