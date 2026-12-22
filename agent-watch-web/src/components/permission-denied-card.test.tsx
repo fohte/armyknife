@@ -202,20 +202,122 @@ it('sends no retry action for denials without a classifier verdict', () => {
   })
 })
 
-it('hides the no-verdict retry guidance after the call is resolved', () => {
+it.each<{
+  variant: string
+  fields: Partial<typeof operation>
+  target: string
+  input: string
+  reasonLines: string[]
+}>([
+  {
+    variant: 'a command and a reason',
+    fields: { command: 'printf done', reason: 'Classifier unavailable' },
+    target: 'printf done',
+    input: 'printf done',
+    reasonLines: ['Reason: Classifier unavailable'],
+  },
+  {
+    variant: 'neither a command nor a reason',
+    fields: { reason: null },
+    target: 'Bash',
+    input: 'A shell operation was denied.',
+    reasonLines: [],
+  },
+])(
+  'collapses a denial that Claude retried with $variant',
+  ({ fields, target, input, reasonLines }) => {
+    renderCard({
+      message: {
+        ...operation,
+        ...fields,
+        retryable: false,
+        resolved: true,
+        resolution: 'approved',
+      },
+    })
+
+    const details = requireElement(container.querySelector('details'))
+    const snapshot = () => ({
+      summary: container.querySelector('summary')?.textContent,
+      expanded: details.open,
+      heading: container.querySelector('h2')?.textContent,
+      paragraphs: Array.from(
+        container.querySelectorAll('p'),
+        (paragraph) => paragraph.textContent,
+      ),
+      input: container.querySelector('pre')?.textContent,
+      buttons: Array.from(
+        container.querySelectorAll('button'),
+        (button) => button.textContent,
+      ),
+    })
+    const content = {
+      summary: `Not reviewed · Retried by Claude ${target} ▸`,
+      heading: 'Claude retried this call and it succeeded',
+      paragraphs: [
+        'Auto mode did not review the first call, so it did not run. It was not judged unsafe. No action is needed.',
+        'Bash',
+        ...reasonLines,
+      ],
+      input,
+      buttons: [],
+    }
+    expect(snapshot()).toEqual({ ...content, expanded: false })
+
+    act(() => {
+      requireElement(container.querySelector('summary')).click()
+    })
+
+    expect(snapshot()).toEqual({ ...content, expanded: true })
+  },
+)
+
+it.each([
+  { layout: 'desktop', mobile: false, height: 32 },
+  { layout: 'phone', mobile: true, height: 44 },
+])(
+  'keeps a long retried command on one $height px row on $layout',
+  async ({ mobile, height }) => {
+    await page.viewport(390, 800)
+    container.style.width = '390px'
+    if (mobile) {
+      container.className = 'conversation-pane'
+      container.dataset['mobile'] = 'true'
+    }
+    renderCard({
+      message: {
+        ...operation,
+        command: `printf '%s' '${'sample/'.repeat(60)}'`,
+        retryable: false,
+        resolved: true,
+        resolution: 'approved',
+      },
+    })
+
+    const summary = requireElement(container.querySelector('summary'))
+    const command = requireElement(summary.querySelector('code'))
+    const snapshot = () => ({
+      height: summary.getBoundingClientRect().height,
+      summaryFits: summary.scrollWidth <= summary.clientWidth,
+      commandTruncated: command.scrollWidth > command.clientWidth,
+    })
+
+    expect(snapshot()).toEqual({
+      height,
+      summaryFits: true,
+      commandTruncated: true,
+    })
+  },
+)
+
+it('reports the sent retry for a denial that the user approved', () => {
   renderCard({
-    message: {
-      ...operation,
-      reason: 'Classifier unavailable',
-      retryable: false,
-      resolved: true,
-      resolution: 'approved',
-    },
+    message: { ...operation, resolved: true, resolution: 'approved' },
   })
 
   const snapshot = () => ({
     heading: container.querySelector('h2')?.textContent,
-    unavailable: container.querySelector('.permission-denied-unavailable')
+    complete: container.querySelector('.permission-denied-complete')
       ?.textContent,
     buttons: Array.from(
       container.querySelectorAll('button'),
@@ -225,7 +327,7 @@ it('hides the no-verdict retry guidance after the call is resolved', () => {
 
   expect(snapshot()).toEqual({
     heading: 'Retry approved',
-    unavailable: undefined,
+    complete: 'The one-time retry instruction was sent.',
     buttons: [],
   })
 })
@@ -265,33 +367,44 @@ it('disables dismissal while the retry action is pending', () => {
   ])
 })
 
-it('shows dismissed denials as a collapsed command row that can expand', () => {
-  renderCard({
-    message: { ...operation, resolved: true, resolution: 'dismissed' },
-  })
+it.each([
+  { verdict: 'with', retryable: true },
+  { verdict: 'without', retryable: false },
+])(
+  'shows a dismissed denial $verdict a verdict as a collapsed command row that can expand',
+  ({ retryable }) => {
+    renderCard({
+      message: {
+        ...operation,
+        retryable,
+        resolved: true,
+        resolution: 'dismissed',
+      },
+    })
 
-  const details = requireElement(container.querySelector('details'))
-  const snapshot = () => ({
-    summary: container.querySelector('summary')?.textContent,
-    expanded: details.open,
-    heading: container.querySelector('h2')?.textContent,
-  })
-  expect(snapshot()).toEqual({
-    summary: 'Operation denied · Dismissed Bash ▸',
-    expanded: false,
-    heading: 'Operation denied',
-  })
+    const details = requireElement(container.querySelector('details'))
+    const snapshot = () => ({
+      summary: container.querySelector('summary')?.textContent,
+      expanded: details.open,
+      heading: container.querySelector('h2')?.textContent,
+    })
+    expect(snapshot()).toEqual({
+      summary: 'Operation denied · Dismissed Bash ▸',
+      expanded: false,
+      heading: 'Operation denied',
+    })
 
-  act(() => {
-    requireElement(container.querySelector('summary')).click()
-  })
+    act(() => {
+      requireElement(container.querySelector('summary')).click()
+    })
 
-  expect(snapshot()).toEqual({
-    summary: 'Operation denied · Dismissed Bash ▸',
-    expanded: true,
-    heading: 'Operation denied',
-  })
-})
+    expect(snapshot()).toEqual({
+      summary: 'Operation denied · Dismissed Bash ▸',
+      expanded: true,
+      heading: 'Operation denied',
+    })
+  },
+)
 
 it('keeps a long dismissed command summary within a narrow viewport', async () => {
   await page.viewport(320, 800)

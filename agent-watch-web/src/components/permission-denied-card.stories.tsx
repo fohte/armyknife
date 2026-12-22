@@ -120,6 +120,48 @@ export const DismissedExpanded: Story = {
   },
 }
 
+const retriedByAgent = {
+  ...deniedOperation,
+  reason: 'Classifier unavailable',
+  retryable: false,
+  resolved: true,
+  resolution: 'approved',
+} satisfies ChatItem
+
+const onIPhone: NonNullable<Story['decorators']> = [
+  (Story) => (
+    <div
+      className="conversation-pane"
+      data-mobile="true"
+      style={{ boxSizing: 'border-box', width: 390, padding: 16 }}
+    >
+      <Story />
+    </div>
+  ),
+]
+
+export const RetriedByAgent: Story = {
+  name: 'A denial that Claude retried stays on a single row',
+  args: { message: retriedByAgent },
+}
+
+export const RetriedByAgentExpanded: Story = {
+  name: 'A retried denial says that no action is needed when expanded',
+  args: { message: retriedByAgent, defaultOpen: true },
+}
+
+export const RetriedByAgentOnIPhone: Story = {
+  name: 'A retried denial fits a single row on an iPhone',
+  args: { message: retriedByAgent },
+  decorators: onIPhone,
+}
+
+export const RetriedByAgentExpandedOnIPhone: Story = {
+  name: 'The details of a retried denial wrap on an iPhone',
+  args: { message: retriedByAgent, defaultOpen: true },
+  decorators: onIPhone,
+}
+
 export const DismissIsSending: Story = {
   name: 'The dismiss action shows while the request is sending',
   args: {
