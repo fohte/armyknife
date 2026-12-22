@@ -148,53 +148,59 @@ fn review_document_marker_with(
     review_id: &str,
     process_start_time_matches: impl Fn(u32, &str) -> bool,
 ) -> Option<ReviewDocumentMarker> {
+    let (marker, owner) = parse_review_marker(review_id)?;
+    let owner_runs =
+        owner.is_some_and(|(pid, started_at)| process_start_time_matches(pid, started_at));
+    (owner_runs || LockGuard::is_locked(&marker.path)).then_some(marker)
+}
+
+/// Reads a marker that names a document, whether or not its review is still
+/// going. A `v3` one also names the process that left it, by pid and start time.
+fn parse_review_marker(review_id: &str) -> Option<(ReviewDocumentMarker, Option<(u32, &str)>)> {
     let (id, metadata) = review_id.split_once('\0')?;
     let mut fields = metadata.split('\0');
     let first = fields.next()?;
-    let (started_at, path, queue_key) = if first == "v3" {
+    let (started_at, path, queue_key, owner) = if first == "v3" {
         let started_at = fields.next().and_then(|value| value.parse::<u128>().ok())?;
         let path = fields.next()?;
         let queue_key = fields.next()?;
         let pid = fields.next().and_then(|value| value.parse::<u32>().ok())?;
-        let process_started_at = fields.next()?;
-        if !process_start_time_matches(pid, process_started_at)
-            && !LockGuard::is_locked(Path::new(path))
-        {
-            return None;
-        }
-        (started_at, path, Some(queue_key))
+        (
+            started_at,
+            path,
+            Some(queue_key),
+            Some((pid, fields.next()?)),
+        )
     } else if first == "v2" {
         let started_at = fields.next().and_then(|value| value.parse::<u128>().ok())?;
         let path = fields.next()?;
-        (started_at, path, fields.next())
+        (started_at, path, fields.next(), None)
     } else {
-        (0, first, None)
+        (0, first, None, None)
     };
-    if path.is_empty() || (first != "v3" && !LockGuard::is_locked(Path::new(path))) {
+    if path.is_empty() {
         return None;
     }
-    Some(ReviewDocumentMarker {
+    let marker = ReviewDocumentMarker {
         id: id.to_string(),
         path: PathBuf::from(path),
         queue_key: queue_key.filter(|key| !key.is_empty()).map(str::to_string),
         started_at,
-    })
+    };
+    Some((marker, owner))
 }
 
-/// Running processes whose exit can end the review behind a live marker: the
-/// one that left it, and those holding its document lock.
+/// Running processes whose exit can end the review behind a marker: the one that
+/// left it, and those holding its document lock.
 pub(crate) fn review_marker_holders(review_id: &str) -> Vec<u32> {
-    let Some(marker) = review_document_marker(review_id) else {
+    let Some((marker, owner)) = parse_review_marker(review_id) else {
         return Vec::new();
     };
-    let owner = match review_id.split('\0').collect::<Vec<_>>().as_slice() {
-        [_, "v3", _, _, _, pid, started_at] => pid
-            .parse()
-            .ok()
-            .filter(|&pid| crate::infra::process::process_start_time_matches(pid, started_at)),
-        _ => None,
-    };
     owner
+        .filter(|&(pid, started_at)| {
+            crate::infra::process::process_start_time_matches(pid, started_at)
+        })
+        .map(|(pid, _)| pid)
         .into_iter()
         .chain(LockGuard::live_holders(&marker.path))
         .collect()
