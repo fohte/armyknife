@@ -17,20 +17,6 @@ use anyhow::{Context, Result, bail};
 use crate::infra::launchd;
 
 const SERVICE_LABEL: &str = "fohte.armyknife.cc-sweep";
-/// Taken from the environment of `install`, as launchd gives a service little
-/// more than a minimal `PATH`. A list, so that no secret ends up in the plist.
-const INHERITED_ENV_VARS: &[&str] = &[
-    "PATH",
-    "LANG",
-    "LC_ALL",
-    "LC_CTYPE",
-    "TMUX_TMPDIR",
-    "XDG_CONFIG_HOME",
-    "XDG_CACHE_HOME",
-    "CLAUDE_CONFIG_DIR",
-    "CODEX_HOME",
-    "GH_CONFIG_DIR",
-];
 
 /// Install the LaunchAgent plist and bootstrap it.
 pub fn install() -> Result<()> {
@@ -44,9 +30,7 @@ pub fn install() -> Result<()> {
     let executable = std::env::current_exe()
         .and_then(std::path::absolute)
         .context("resolving the path of the running executable")?;
-    let plist = render_plist(&executable.to_string_lossy(), &log_path_string(), |name| {
-        std::env::var(name).ok()
-    });
+    let plist = render_plist(&executable.to_string_lossy(), &log_path_string())?;
     fs::write(&plist_path, plist).with_context(|| format!("writing {}", plist_path.display()))?;
 
     let uid = unsafe { libc::getuid() };
@@ -144,25 +128,15 @@ fn escape_xml(s: &str) -> String {
         .replace('\'', "&apos;")
 }
 
-fn render_plist(
-    executable: &str,
-    log_path: &str,
-    env_var: impl Fn(&str) -> Option<String>,
-) -> String {
-    let executable = escape_xml(executable);
+fn render_plist(executable: &str, log_path: &str) -> Result<String> {
+    // The login shell sets up the environment, of which launchd passes little
+    // on, and `exec` leaves the daemon as the process launchd watches.
+    let command = format!("exec {} agent sweep daemon", shlex::try_quote(executable)?);
+    let command = escape_xml(&command);
     let log_path = escape_xml(log_path);
-    let environment: String = INHERITED_ENV_VARS
-        .iter()
-        .filter_map(|name| {
-            let value = escape_xml(&env_var(name)?);
-            Some(format!(
-                "        <key>{name}</key>\n        <string>{value}</string>\n"
-            ))
-        })
-        .collect();
     // launchd lets a service open 256 files, and the daemon holds one for each
     // process and pull request it waits on.
-    format!(
+    Ok(format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -171,14 +145,10 @@ fn render_plist(
     <string>{SERVICE_LABEL}</string>
     <key>ProgramArguments</key>
     <array>
-        <string>{executable}</string>
-        <string>agent</string>
-        <string>sweep</string>
-        <string>daemon</string>
+        <string>/bin/zsh</string>
+        <string>-lc</string>
+        <string>{command}</string>
     </array>
-    <key>EnvironmentVariables</key>
-    <dict>
-{environment}    </dict>
     <key>SoftResourceLimits</key>
     <dict>
         <key>NumberOfFiles</key>
@@ -195,7 +165,7 @@ fn render_plist(
 </dict>
 </plist>
 "#
-    )
+    ))
 }
 
 fn log_path_string() -> String {
@@ -214,24 +184,13 @@ fn log_path_string() -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use indoc::formatdoc;
 
     use super::*;
 
     #[test]
-    fn render_plist_keeps_the_daemon_running_with_only_the_listed_environment() {
-        let environment = HashMap::from([
-            ("PATH", "/opt/example/bin:/usr/bin"),
-            ("CODEX_HOME", "/home/a&b/.codex"),
-            ("GH_CONFIG_DIR", "/home/example/gh"),
-            ("GH_TOKEN", "example-token"),
-        ]);
-
-        let plist = render_plist("/opt/a<b/a", "/tmp/sweep.log", |name| {
-            environment.get(name).map(|value| value.to_string())
-        });
+    fn render_plist_keeps_the_daemon_running_through_a_login_shell() {
+        let plist = render_plist("/opt/a<b/a", "/tmp/sweep.log").unwrap();
 
         let expected = formatdoc! {r#"
             <?xml version="1.0" encoding="UTF-8"?>
@@ -242,20 +201,10 @@ mod tests {
                 <string>{label}</string>
                 <key>ProgramArguments</key>
                 <array>
-                    <string>/opt/a&lt;b/a</string>
-                    <string>agent</string>
-                    <string>sweep</string>
-                    <string>daemon</string>
+                    <string>/bin/zsh</string>
+                    <string>-lc</string>
+                    <string>exec &apos;/opt/a&lt;b/a&apos; agent sweep daemon</string>
                 </array>
-                <key>EnvironmentVariables</key>
-                <dict>
-                    <key>PATH</key>
-                    <string>/opt/example/bin:/usr/bin</string>
-                    <key>CODEX_HOME</key>
-                    <string>/home/a&amp;b/.codex</string>
-                    <key>GH_CONFIG_DIR</key>
-                    <string>/home/example/gh</string>
-                </dict>
                 <key>SoftResourceLimits</key>
                 <dict>
                     <key>NumberOfFiles</key>
