@@ -4,7 +4,7 @@ use crate::infra::tq::TqGithubLink;
 use std::collections::{HashMap, HashSet};
 
 use super::{
-    CacheOperations, PullRequestKey, SessionEnrichmentCache, SessionPullRequestInfo,
+    CacheOperations, FETCH_TIMEOUT, PullRequestKey, SessionEnrichmentCache, SessionPullRequestInfo,
     SessionTaskMetadata,
     cache::{merge_pull_request_results, prune_pull_request_results},
     pull_request_can_refresh,
@@ -126,50 +126,79 @@ impl SessionEnrichmentCache {
             )
             .await;
 
-        sessions
-            .iter()
-            .filter(|session| {
-                session.pr_context.is_some()
-                    || !session.created_pr_urls.is_empty()
-                    || !linked_task_pr_queries_for_session(session, task_metadata).is_empty()
-            })
-            .map(|session| {
-                let mut seen_pull_requests = HashSet::new();
-                let mut pull_requests = Vec::new();
-                if let Some(context) = &session.pr_context {
-                    let key = PullRequestKey::Branch(branch_query(context).key());
-                    if let Some(pull_request) = cached.get(&key).cloned().flatten() {
-                        let pull_request_key = normalized_pull_request_key(
-                            &context.owner,
-                            &context.repo,
-                            pull_request.pull_request.number,
-                        );
-                        if seen_pull_requests.insert(pull_request_key) {
-                            pull_requests.push(SessionPullRequestInfo {
-                                owner: context.owner.clone(),
-                                repo: context.repo.clone(),
-                                progress: pull_request,
-                                from_cwd_branch: true,
-                            });
-                        }
+        pull_requests_by_session(sessions, task_metadata, &cached)
+    }
+
+    /// Like [`Self::pull_requests`], but fetches before returning and keeps the cached values
+    /// only as a fallback. The cache itself is left alone.
+    pub(in crate::commands::agent::watch_web) async fn pull_requests_now(
+        &self,
+        sessions: &[Session],
+        task_metadata: &SessionTaskMetadata,
+    ) -> HashMap<String, Vec<SessionPullRequestInfo>> {
+        let task_queries = linked_task_pr_queries(sessions, task_metadata);
+        let number_queries = number_pr_queries(sessions, &task_queries);
+        let mut known = self.pull_requests.state.lock().await.value.clone();
+        let fetch = (self.pull_request_fetcher)(sessions.to_vec(), number_queries);
+        match tokio::time::timeout(FETCH_TIMEOUT, fetch).await {
+            Ok(Ok(fetched)) => known.extend(fetched),
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "failed to fetch pull requests of referenced sessions")
+            }
+            Err(_) => tracing::warn!("timed out fetching pull requests of referenced sessions"),
+        }
+        pull_requests_by_session(sessions, task_metadata, &known)
+    }
+}
+
+fn pull_requests_by_session(
+    sessions: &[Session],
+    task_metadata: &SessionTaskMetadata,
+    known: &HashMap<PullRequestKey, Option<PrProgressInfo>>,
+) -> HashMap<String, Vec<SessionPullRequestInfo>> {
+    sessions
+        .iter()
+        .filter(|session| {
+            session.pr_context.is_some()
+                || !session.created_pr_urls.is_empty()
+                || !linked_task_pr_queries_for_session(session, task_metadata).is_empty()
+        })
+        .map(|session| {
+            let mut seen_pull_requests = HashSet::new();
+            let mut pull_requests = Vec::new();
+            if let Some(context) = &session.pr_context {
+                let key = PullRequestKey::Branch(branch_query(context).key());
+                if let Some(pull_request) = known.get(&key).cloned().flatten() {
+                    let pull_request_key = normalized_pull_request_key(
+                        &context.owner,
+                        &context.repo,
+                        pull_request.pull_request.number,
+                    );
+                    if seen_pull_requests.insert(pull_request_key) {
+                        pull_requests.push(SessionPullRequestInfo {
+                            owner: context.owner.clone(),
+                            repo: context.repo.clone(),
+                            progress: pull_request,
+                            from_cwd_branch: true,
+                        });
                     }
                 }
-                append_numbered_pull_requests(
-                    submitted_pr_queries(&session.created_pr_urls),
-                    &cached,
-                    &mut seen_pull_requests,
-                    &mut pull_requests,
-                );
-                append_numbered_pull_requests(
-                    linked_task_pr_queries_for_session(session, task_metadata),
-                    &cached,
-                    &mut seen_pull_requests,
-                    &mut pull_requests,
-                );
-                (session.session_id.clone(), pull_requests)
-            })
-            .collect()
-    }
+            }
+            append_numbered_pull_requests(
+                submitted_pr_queries(&session.created_pr_urls),
+                known,
+                &mut seen_pull_requests,
+                &mut pull_requests,
+            );
+            append_numbered_pull_requests(
+                linked_task_pr_queries_for_session(session, task_metadata),
+                known,
+                &mut seen_pull_requests,
+                &mut pull_requests,
+            );
+            (session.session_id.clone(), pull_requests)
+        })
+        .collect()
 }
 
 fn append_numbered_pull_requests(
@@ -416,7 +445,7 @@ pub(super) async fn fetch_pull_requests(
 #[cfg(test)]
 mod tests {
     use super::super::test_support::{
-        PullRequestFetcherHarness, cache_with_fetchers, pull_request_fetcher_harness,
+        PullRequestFetcherHarness, cache_with_fetchers, metadata, pull_request_fetcher_harness,
         session_pull_request_info, session_with_branch, wait_for_refresh_with_timeout,
     };
     use super::super::{
@@ -428,6 +457,36 @@ mod tests {
     use std::collections::{HashMap, HashSet};
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
+
+    #[rstest]
+    #[tokio::test]
+    async fn an_uncached_session_gets_tasks_and_pull_requests_without_waiting_for_a_refresh(
+        pull_request_fetcher_harness: PullRequestFetcherHarness,
+    ) {
+        let task_fetcher: TaskMetadataFetcher =
+            Arc::new(|session_ids, _, _| Box::pin(async move { Ok(metadata(session_ids)) }));
+        let cache = cache_with_fetchers(
+            EnrichmentUpdates::new(),
+            FETCH_TIMEOUT,
+            task_fetcher,
+            pull_request_fetcher_harness.fetcher,
+        );
+        let sessions = [session_with_branch("session-a")];
+
+        let task_metadata = cache.task_metadata_now(&sessions).await;
+        let pull_requests = cache.pull_requests_now(&sessions, &task_metadata).await;
+
+        assert_eq!(
+            (task_metadata, pull_requests),
+            (
+                metadata(HashSet::from(["session-a".to_string()])),
+                HashMap::from([(
+                    "session-a".to_string(),
+                    vec![session_pull_request_info(11, PrState::Open, true)],
+                )]),
+            ),
+        );
+    }
 
     #[rstest]
     #[tokio::test]
