@@ -130,7 +130,6 @@ fn editor_command_with_args(
     cmd
 }
 
-/// The editor command of a review, which other processes can end.
 fn review_editor_command(
     editor_command: &str,
     file_path: &Path,

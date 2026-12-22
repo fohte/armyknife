@@ -3397,7 +3397,6 @@ mod tests {
         );
     }
 
-    /// A router whose review editor always reports unsaved input.
     fn router_with_unsaved_editor(session: Session, roots: ReviewDocumentRoots) -> axum::Router {
         router_with_action_executor(
             move |_| Ok(Some(session.clone())),
