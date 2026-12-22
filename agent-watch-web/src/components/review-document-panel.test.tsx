@@ -1003,7 +1003,7 @@ it.each([
         parentIssue: true,
         subIssues: true,
       },
-      extraFrontmatter: 'Frontmatter',
+      extraFrontmatter: 'FRONTMATTER',
       submit: false,
     },
   },
@@ -2001,7 +2001,55 @@ it('places the Full width action before Preview and Edit without framing the pre
   })
 })
 
-it('omits the frontmatter section when a PR draft has only its title', () => {
+it.each(['preview', 'edit'] as const)(
+  'shows a PR title at the start of frontmatter in %s mode when it has no other fields',
+  (view) => {
+    root = createRoot(container)
+    act(() =>
+      root?.render(
+        <ReviewDocumentPanel
+          summary={{
+            id: 'fixture-pr-draft',
+            kind: 'pr_draft',
+            target: { repository: 'example/service', branch: 'retry-policy' },
+            canSave: true,
+            canFinish: true,
+          }}
+          frontmatter={{ title: 'Fixture title' }}
+          body="Fixture body."
+          view={view}
+        />,
+      ),
+    )
+
+    const snapshot = () => ({
+      frontmatterHeading: container.querySelector(
+        '.review-document-frontmatter h2',
+      )?.textContent,
+      title: container.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="Draft title"]',
+      )?.value,
+      titleIsInFrontmatter: (() => {
+        const frontmatter = container.querySelector(
+          '.review-document-frontmatter',
+        )
+        const title = container.querySelector(
+          'textarea[aria-label="Draft title"]',
+        )
+        return (
+          frontmatter !== null && title !== null && frontmatter.contains(title)
+        )
+      })(),
+    })
+    expect(snapshot()).toEqual({
+      frontmatterHeading: 'FRONTMATTER',
+      title: 'Fixture title',
+      titleIsInFrontmatter: true,
+    })
+  },
+)
+
+it('places additional PR frontmatter fields after the title', () => {
   root = createRoot(container)
   act(() =>
     root?.render(
@@ -2013,6 +2061,48 @@ it('omits the frontmatter section when a PR draft has only its title', () => {
           canSave: true,
           canFinish: true,
         }}
+        frontmatter={{ title: 'Fixture title', summary: 'Fixture summary' }}
+        body="Fixture body."
+      />,
+    ),
+  )
+
+  const frontmatter = container.querySelector('.review-document-frontmatter')
+  const snapshot = () => ({
+    children: Array.from(frontmatter?.children ?? [], (child) => child.tagName),
+    title: frontmatter?.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Draft title"]',
+    )?.value,
+    summary: frontmatter?.querySelector<HTMLInputElement>(
+      'input[aria-label="summary"]',
+    )?.value,
+  })
+  expect(snapshot()).toEqual({
+    children: ['H2', 'LABEL', 'DL'],
+    title: 'Fixture title',
+    summary: 'Fixture summary',
+  })
+})
+
+it.each([
+  { name: 'cannot be saved', canSave: false, status: 'idle' as const },
+  { name: 'is being saved', canSave: true, status: 'saving' as const },
+  { name: 'is being finished', canSave: true, status: 'finishing' as const },
+  { name: 'is being submitted', canSave: true, status: 'submitting' as const },
+])('disables a PR title while it $name', ({ canSave, status }) => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={{
+          id: 'fixture-pr-draft',
+          kind: 'pr_draft',
+          target: { repository: 'example/service', branch: 'retry-policy' },
+          canSave: true,
+          canFinish: true,
+        }}
+        canSave={canSave}
+        status={status}
         frontmatter={{ title: 'Fixture title' }}
         body="Fixture body."
       />,
@@ -2020,17 +2110,11 @@ it('omits the frontmatter section when a PR draft has only its title', () => {
   )
 
   const snapshot = () => ({
-    frontmatterHeading: container.querySelector(
-      '.review-document-frontmatter h2',
-    )?.textContent,
-    title: container.querySelector<HTMLInputElement>(
-      'input[aria-label="Draft title"]',
-    )?.value,
+    disabled: container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Draft title"]',
+    )?.disabled,
   })
-  expect(snapshot()).toEqual({
-    frontmatterHeading: undefined,
-    title: 'Fixture title',
-  })
+  expect(snapshot()).toEqual({ disabled: true })
 })
 
 it('starts the comparison below the draft status row without the title input', () => {
@@ -2071,7 +2155,7 @@ it('starts the comparison below the draft status row without the title input', (
     )
     const comparison = container.querySelector('.review-document-conflict')
     return {
-      draftTitle: container.querySelector('input[aria-label="Draft title"]'),
+      draftTitle: container.querySelector('textarea[aria-label="Draft title"]'),
       comparisonFollowsStatusRow:
         statusRow !== null &&
         comparison !== null &&

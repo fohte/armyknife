@@ -17,6 +17,7 @@ import {
   isNewIssueDraft,
   type ReviewDocumentSummary,
 } from '#components/review-document-summary'
+import { ReviewDocumentTitleField } from '#components/review-document-title-field'
 import type { JsonValue } from '#types'
 
 type ReviewDocumentPreviewProps = {
@@ -141,21 +142,19 @@ function IssueFrontmatter({
 
   return (
     <section
-      aria-label="Document metadata"
+      aria-label="Frontmatter"
       className="review-document-frontmatter review-document-issue-frontmatter"
     >
       <h2>FRONTMATTER</h2>
-      <label className="review-document-issue-title">
-        <span>Title</span>
-        <textarea
-          aria-label="Issue title"
-          disabled={disabled}
-          value={title}
-          onChange={(event) => {
-            update('title', event.currentTarget.value)
-          }}
-        />
-      </label>
+      <ReviewDocumentTitleField
+        label="Title"
+        ariaLabel="Issue title"
+        disabled={disabled}
+        value={title}
+        onChange={(value) => {
+          update('title', value)
+        }}
+      />
       <dl className="review-document-issue-fields">
         <dt>Labels</dt>
         <dd className="review-document-issue-labels">

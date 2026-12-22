@@ -48,6 +48,14 @@
   font-size: 14px;
 }
 
+.review-document-frontmatter--pr-draft {
+  gap: 0;
+}
+
+.review-document-frontmatter--pr-draft > .review-document-fields {
+  margin-top: 10px;
+}
+
 .review-document-frontmatter h2,
 .review-document-body-heading h2 {
   box-sizing: border-box;
