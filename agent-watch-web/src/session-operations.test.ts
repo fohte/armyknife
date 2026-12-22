@@ -2696,7 +2696,7 @@ const conversationConfirmationCases: [
     {
       ...conversation,
       messages: [
-        ...conversation.messages.slice(0, 3),
+        ...conversation.messages.slice(0, 2),
         completedTodo,
         deniedMessage,
       ],
@@ -2747,7 +2747,7 @@ const conversationConfirmationCases: [
     {
       ...conversation,
       messages: [
-        ...conversation.messages.slice(0, 3),
+        ...conversation.messages.slice(0, 2),
         rejectedTodo,
         deniedMessage,
       ],

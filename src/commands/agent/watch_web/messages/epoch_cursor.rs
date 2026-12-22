@@ -429,12 +429,24 @@ mod tests {
             comment: None,
         };
         let resolved_proposal = ChatItem::Proposal {
+            seq: 1,
+            title: "Choose a fixture option".to_owned(),
+            summary: None,
+            options: vec![ProposalOption {
+                label: "Fixture option".to_owned(),
+                description: None,
+                pros: Vec::new(),
+                cons: Vec::new(),
+                recommended: false,
+            }],
             answer: Some(ProposalAnswer {
                 choice: Some(0),
                 comment: None,
             }),
             resolved: true,
-            ..pending_proposal.clone()
+            resolution: None,
+            session_ended_at: None,
+            comment: None,
         };
         let pending_todo = ChatItem::Todo {
             seq: 1,
@@ -448,9 +460,15 @@ mod tests {
             comment: None,
         };
         let resolved_todo = ChatItem::Todo {
+            seq: 1,
+            title: "Complete a fixture task".to_owned(),
+            detail: None,
+            folded: false,
+            added_folded: false,
             completed: true,
             resolution: Some(TodoResolution::Completed),
-            ..pending_todo.clone()
+            session_ended_at: None,
+            comment: None,
         };
         let mut previous_messages = vec![stored_attachment()];
         previous_messages.extend(assistants[20..].iter().cloned());

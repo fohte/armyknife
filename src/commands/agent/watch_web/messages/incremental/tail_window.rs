@@ -7,9 +7,7 @@ use super::super::log_tail_window_fallback;
 use super::super::parser;
 use super::super::parser::cards::filter_additional_cards_after_tail_window;
 use super::super::proposals::ProposalItem;
-use super::super::{
-    ChatItem, ConversationResponse, Engine, TranscriptInput, open_seekable_transcript,
-};
+use super::super::{ConversationResponse, Engine, TranscriptInput, open_seekable_transcript};
 use super::{TranscriptRangeContext, cached_tail_window_message_limit, render_claude_parser};
 use crate::commands::agent::store::AgentTodo;
 

@@ -951,9 +951,15 @@ mod tests {
             comment: None,
         };
         let resolved_todo_item = ChatItem::Todo {
+            seq: 52,
+            title: "Complete a fixture task".to_string(),
+            detail: None,
+            folded: true,
+            added_folded: true,
             completed: true,
             resolution: Some(TodoResolution::Completed),
-            ..pending_todo_item.clone()
+            session_ended_at: None,
+            comment: None,
         };
         let claude_summaries = vec![
             summary("Bash", "2026-06-01T12:00:00Z", &["fixture command one"]),

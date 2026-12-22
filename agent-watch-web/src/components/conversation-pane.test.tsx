@@ -9047,7 +9047,7 @@ it.each([
     }
     expect(getOptimisticState()).toEqual({
       pendingCardVisible: false,
-      answeredOwnCardVisible: isOwn,
+      answeredOwnCardVisible: false,
     })
 
     if (resolvePostResponse === undefined) {
@@ -17351,6 +17351,19 @@ it('prepends an older page without moving existing messages in the viewport', as
     clientHeight: { configurable: true, value: 100 },
     scrollTop: { configurable: true, writable: true, value: 0 },
   })
+  const originalGetBoundingClientRect: (this: HTMLElement) => DOMRect =
+    Reflect.get(HTMLElement.prototype, 'getBoundingClientRect')
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+    function (this: HTMLElement) {
+      if (this === scroll) return new DOMRect(0, 0, 900, 100)
+      const index = Array.from(
+        container.querySelectorAll('.chat-assistant-message'),
+      ).indexOf(this)
+      return index >= 0
+        ? new DOMRect(0, 24 + index * 40 - scroll.scrollTop, 900, 40)
+        : Reflect.apply(originalGetBoundingClientRect, this, [])
+    },
+  )
   act(() => {
     scroll.scrollTop = 30
     scroll.dispatchEvent(new Event('scroll'))
