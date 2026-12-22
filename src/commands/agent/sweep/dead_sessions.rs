@@ -187,7 +187,6 @@ mod tests {
     const PANE_ID: &str = "%7";
     const SESSION_ID: &str = "session-a";
 
-    /// Answers `resolve_pid` with the wrapped closure.
     struct FakeProbe<F: Fn(&Session) -> Result<Option<u32>>>(F);
 
     impl<F: Fn(&Session) -> Result<Option<u32>>> DraftProbe for FakeProbe<F> {

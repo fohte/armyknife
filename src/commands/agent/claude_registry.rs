@@ -48,9 +48,9 @@ fn parse_registry_file<'de, T: Deserialize<'de>>(content: &'de str) -> serde_jso
 /// Reads every `~/.claude/sessions/*.json` file into a `session_id ->
 /// RegistryEntry` map, keeping only the most recently started entry per
 /// `session_id` (see `RegistryEntry::started_at`) among those `is_running`
-/// accepts. Files that don't parse (unrelated `.lock`/`.key` companions, a
-/// corrupted or future/incompatible format) are silently skipped rather than
-/// failing the whole scan -- callers treat a missing entry as "unresolvable".
+/// accepts. Files that can't be read or parsed (unrelated `.lock`/`.key`
+/// companions, a corrupted or future/incompatible format) are skipped, so their
+/// sessions look unregistered; only a failure to list the directory is an error.
 fn load_registry_entries_in(
     home: &Path,
     is_running: impl Fn(&RegistryEntry) -> bool,
