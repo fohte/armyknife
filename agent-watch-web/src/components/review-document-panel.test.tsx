@@ -162,7 +162,7 @@ async function captureIssueMetadataDimensions(
       })
     }
     const input = row?.querySelector('input.review-document-issue-add-field')
-    return {
+    const dimensions = {
       buttonHeight,
       inputHeight: height(input ?? null),
       rowHeightUnchanged:
@@ -171,6 +171,7 @@ async function captureIssueMetadataDimensions(
     act(() => root?.unmount())
     root = null
     container.replaceChildren()
+    return dimensions
   }
 
   const labels = container.querySelector('.review-document-issue-labels')
