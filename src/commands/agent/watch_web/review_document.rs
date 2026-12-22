@@ -887,7 +887,22 @@ mod tests {
         let temp_dir = TempDir::new().expect("fixture directory should be created");
         let document_path = temp_dir.path().join("fixture-document.md");
         create_review_files(&document_path, "Original body.");
-        let session = session_with_review(&document_path);
+        // A marker without a lock stays listed only while the process that added it runs.
+        let process_id = std::process::id().to_string();
+        let process_started_at = crate::infra::process::process_start_time(std::process::id())
+            .expect("test process start time should be available");
+        let review_id = [
+            "fixture-review",
+            "v3",
+            "1",
+            &document_path.display().to_string(),
+            "",
+            process_id.as_str(),
+            process_started_at.as_str(),
+        ]
+        .join("\0");
+        let mut session = session_with_review(&document_path);
+        session.pending_human_review_ids = BTreeSet::from([review_id]);
         (temp_dir, document_path, session)
     }
 
