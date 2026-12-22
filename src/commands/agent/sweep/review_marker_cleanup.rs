@@ -5,12 +5,20 @@ use anyhow::Result;
 use super::super::store;
 use crate::shared::human_in_the_loop::is_live_review_marker;
 
-/// A killed review process cannot remove its own marker.
-pub(super) fn clear_dead_markers(sessions_dir: &Path, dry_run: bool) -> Result<usize> {
+/// A killed review process cannot remove its own marker. `only` limits which
+/// sessions are looked at.
+pub(super) fn clear_dead_markers(
+    sessions_dir: &Path,
+    dry_run: bool,
+    only: Option<&[String]>,
+) -> Result<usize> {
     let mut cleared = 0;
 
     // Archived sessions keep their markers too, so this reads every row.
     for listed_session in store::all_session_rows_from(sessions_dir)? {
+        if only.is_some_and(|only| !only.contains(&listed_session.session_id)) {
+            continue;
+        }
         let dead_count = listed_session
             .pending_human_review_ids
             .iter()
@@ -117,8 +125,8 @@ mod tests {
         store::save_session_to(&sessions_dir, &ended).expect("ended session should be saved");
         store::save_session_to(&sessions_dir, &archived).expect("archived session should be saved");
 
-        let cleared =
-            clear_dead_markers(&sessions_dir, dry_run).expect("marker cleanup should succeed");
+        let cleared = clear_dead_markers(&sessions_dir, dry_run, None)
+            .expect("marker cleanup should succeed");
 
         let expected_ended = if dry_run {
             ended.pending_human_review_ids

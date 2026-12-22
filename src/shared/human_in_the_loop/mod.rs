@@ -29,7 +29,7 @@ pub(crate) use action_result::{
 };
 pub(crate) use pending_review::{
     ReviewDocumentMarker, is_active_pr_draft_review_marker, is_displayable_review_marker,
-    is_live_review_marker, review_document_marker, review_document_path,
+    is_live_review_marker, review_document_marker, review_document_path, review_marker_holders,
 };
 pub(crate) use review_completion::complete_review;
 pub use review_finish::ReviewFinishReason;

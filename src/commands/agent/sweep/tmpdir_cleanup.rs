@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
@@ -21,18 +22,9 @@ pub(super) fn remove_stale_agent_tmpdirs(
     sessions_dir: &Path,
     dry_run: bool,
 ) -> Result<Report> {
-    let session_statuses = store::all_session_statuses_from(sessions_dir)
-        .context("failed to read agent session statuses")?;
-    if session_statuses.is_empty() {
-        tracing::warn!(
-            event = "agent.sweep.agent_tmpdir_cleanup_skipped_empty_store",
-            "session store is empty; preserving agent temporary directories"
-        );
+    let Some(session_statuses) = statuses_unless_empty(sessions_dir)? else {
         return Ok(Report::default());
-    }
-    let cutoff = SystemTime::now()
-        .checked_sub(ORPHAN_AGE)
-        .unwrap_or(SystemTime::UNIX_EPOCH);
+    };
     let mut report = Report::default();
 
     for entry in fs::read_dir(root).with_context(|| {
@@ -59,76 +51,143 @@ pub(super) fn remove_stale_agent_tmpdirs(
         else {
             continue;
         };
-        let path = entry.path();
-        let metadata = match fs::symlink_metadata(&path) {
-            Ok(metadata) => metadata,
-            Err(error) => {
-                tracing::warn!(
-                    event = "agent.sweep.agent_tmpdir_metadata_failed",
-                    path = %path.display(),
-                    error = %error,
-                );
-                continue;
-            }
-        };
-        if !metadata.is_dir() || metadata.file_type().is_symlink() {
-            continue;
-        }
-
-        let status = session_statuses.get(session_id);
-        if matches!(status, Some(None)) {
-            tracing::info!(
-                event = "agent.sweep.agent_tmpdir_kept_undecodable_session",
-                session = session_id,
-            );
-        }
-        let modified_at = if status.is_none() {
-            match metadata.modified() {
-                Ok(modified) => Some(modified),
-                Err(error) => {
-                    tracing::warn!(
-                        event = "agent.sweep.agent_tmpdir_mtime_read_failed",
-                        path = %path.display(),
-                        error = %error,
-                    );
-                    None
-                }
-            }
-        } else {
-            None
-        };
-        let reason = removal_reason(status, modified_at, cutoff);
-        let Some(reason) = reason else {
-            continue;
-        };
-
-        tracing::info!(
-            event = "agent.sweep.agent_tmpdir_cleanup_candidate",
-            session = session_id,
-            path = %path.display(),
-            reason,
+        remove_if_stale(
+            &entry.path(),
+            session_id,
+            session_statuses.get(session_id),
             dry_run,
+            &mut report,
         );
-        if dry_run {
-            eprintln!(
-                "[armyknife] agent sweep: would remove {} ({reason})",
-                path.display(),
-            );
-            report.would_remove += 1;
-            continue;
-        }
-
-        match fs::remove_dir_all(&path) {
-            Ok(()) => report.removed += 1,
-            Err(error) => tracing::warn!(
-                event = "agent.sweep.agent_tmpdir_remove_failed",
-                path = %path.display(),
-                error = %error,
-            ),
-        }
     }
 
     Ok(report)
+}
+
+/// Applies the same rules to the directories of `session_ids` only. Returns the
+/// sessions whose directory is still too young to remove, with when it stops
+/// being so.
+pub(super) fn remove_agent_tmpdirs_of(
+    root: &Path,
+    sessions_dir: &Path,
+    session_ids: &[String],
+    dry_run: bool,
+) -> Result<Vec<(String, SystemTime)>> {
+    let Some(session_statuses) = statuses_unless_empty(sessions_dir)? else {
+        return Ok(Vec::new());
+    };
+    let mut too_young = Vec::new();
+    for session_id in session_ids {
+        // A separator would make the path name something outside `root`.
+        if session_id.contains(std::path::MAIN_SEPARATOR) {
+            continue;
+        }
+        let removable_at = remove_if_stale(
+            &root.join(format!("{AGENT_TMPDIR_PREFIX}{session_id}")),
+            session_id,
+            session_statuses.get(session_id),
+            dry_run,
+            &mut Report::default(),
+        );
+        too_young.extend(removable_at.map(|at| (session_id.clone(), at)));
+    }
+    Ok(too_young)
+}
+
+/// `None` when the store is empty, which says nothing about which directories
+/// are orphaned.
+fn statuses_unless_empty(
+    sessions_dir: &Path,
+) -> Result<Option<HashMap<String, Option<SessionStatus>>>> {
+    let session_statuses = store::all_session_statuses_from(sessions_dir)
+        .context("failed to read agent session statuses")?;
+    if session_statuses.is_empty() {
+        tracing::warn!(
+            event = "agent.sweep.agent_tmpdir_cleanup_skipped_empty_store",
+            "session store is empty; preserving agent temporary directories"
+        );
+        return Ok(None);
+    }
+    Ok(Some(session_statuses))
+}
+
+/// Removes `path` if its session's state calls for it. Returns when it will, for
+/// a directory that only age still protects.
+fn remove_if_stale(
+    path: &Path,
+    session_id: &str,
+    status: Option<&Option<SessionStatus>>,
+    dry_run: bool,
+    report: &mut Report,
+) -> Option<SystemTime> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(error) => {
+            tracing::warn!(
+                event = "agent.sweep.agent_tmpdir_metadata_failed",
+                path = %path.display(),
+                error = %error,
+            );
+            return None;
+        }
+    };
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return None;
+    }
+
+    if matches!(status, Some(None)) {
+        tracing::info!(
+            event = "agent.sweep.agent_tmpdir_kept_undecodable_session",
+            session = session_id,
+        );
+    }
+    let modified_at = if status.is_none() {
+        match metadata.modified() {
+            Ok(modified) => Some(modified),
+            Err(error) => {
+                tracing::warn!(
+                    event = "agent.sweep.agent_tmpdir_mtime_read_failed",
+                    path = %path.display(),
+                    error = %error,
+                );
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let cutoff = SystemTime::now()
+        .checked_sub(ORPHAN_AGE)
+        .unwrap_or(SystemTime::UNIX_EPOCH);
+    let Some(reason) = removal_reason(status, modified_at, cutoff) else {
+        return modified_at.and_then(|modified| modified.checked_add(ORPHAN_AGE));
+    };
+
+    tracing::info!(
+        event = "agent.sweep.agent_tmpdir_cleanup_candidate",
+        session = session_id,
+        path = %path.display(),
+        reason,
+        dry_run,
+    );
+    if dry_run {
+        eprintln!(
+            "[armyknife] agent sweep: would remove {} ({reason})",
+            path.display(),
+        );
+        report.would_remove += 1;
+        return None;
+    }
+
+    match fs::remove_dir_all(path) {
+        Ok(()) => report.removed += 1,
+        Err(error) => tracing::warn!(
+            event = "agent.sweep.agent_tmpdir_remove_failed",
+            path = %path.display(),
+            error = %error,
+        ),
+    }
+    None
 }
 
 fn removal_reason(
@@ -155,7 +214,7 @@ mod tests {
     use rstest::{fixture, rstest};
     use tempfile::TempDir;
 
-    use super::{Report, remove_stale_agent_tmpdirs};
+    use super::{Report, remove_agent_tmpdirs_of, remove_stale_agent_tmpdirs};
     use crate::commands::agent::store::{self, save_session_to};
     use crate::commands::agent::types::{Engine, Session, SessionStatus};
 
@@ -396,6 +455,42 @@ mod tests {
         assert_eq!(
             (cleanup_at(&root, &store_path, false), tmpdir.exists()),
             (Report::default(), true),
+        );
+    }
+
+    #[rstest]
+    fn applies_the_same_rules_to_the_named_sessions_only(dirs: (TempDir, TempDir)) {
+        let (root, sessions_dir) = dirs;
+        let ended = create_agent_tmpdir(&root, "session-ended");
+        let unnamed = create_agent_tmpdir(&root, "session-unnamed");
+        let recent = create_agent_tmpdir(&root, "session-deleted");
+        for session_id in ["session-ended", "session-unnamed"] {
+            save_session_to(
+                sessions_dir.path(),
+                &make_session(session_id, SessionStatus::Ended),
+            )
+            .expect("save session");
+        }
+        let modified = fs::metadata(&recent)
+            .and_then(|metadata| metadata.modified())
+            .expect("directory mtime");
+        let named =
+            ["session-ended", "session-deleted", "session-without-tmpdir"].map(str::to_string);
+
+        let too_young = remove_agent_tmpdirs_of(root.path(), sessions_dir.path(), &named, false)
+            .expect("cleanup");
+
+        assert_eq!(
+            (too_young, ended.exists(), unnamed.exists(), recent.exists()),
+            (
+                vec![(
+                    "session-deleted".to_string(),
+                    modified + Duration::from_secs(24 * 60 * 60),
+                )],
+                false,
+                true,
+                true,
+            ),
         );
     }
 

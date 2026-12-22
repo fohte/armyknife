@@ -181,6 +181,25 @@ fn review_document_marker_with(
     })
 }
 
+/// Running processes whose exit can end the review behind a live marker: the
+/// one that left it, and those holding its document lock.
+pub(crate) fn review_marker_holders(review_id: &str) -> Vec<u32> {
+    let Some(marker) = review_document_marker(review_id) else {
+        return Vec::new();
+    };
+    let owner = match review_id.split('\0').collect::<Vec<_>>().as_slice() {
+        [_, "v3", _, _, _, pid, started_at] => pid
+            .parse()
+            .ok()
+            .filter(|&pid| crate::infra::process::process_start_time_matches(pid, started_at)),
+        _ => None,
+    };
+    owner
+        .into_iter()
+        .chain(LockGuard::live_holders(&marker.path))
+        .collect()
+}
+
 /// False only for a marker whose review is known to be over. A marker without a
 /// path has nothing to check and counts as live.
 pub(crate) fn is_live_review_marker(review_id: &str) -> bool {
@@ -237,7 +256,7 @@ mod tests {
 
     use super::{
         PendingReviewGuard, ReviewDocumentMarker, is_displayable_review_marker,
-        review_document_marker, review_document_marker_with,
+        review_document_marker, review_document_marker_with, review_marker_holders,
     };
     use crate::infra::process::process_start_time;
 
@@ -538,6 +557,37 @@ mod tests {
         assert_eq!(
             (completed_while_locked, final_result),
             (true, expected_marker)
+        );
+    }
+
+    #[rstest]
+    #[case::owner_is_running("v3", false, true)]
+    #[case::lock_is_held("v2", true, true)]
+    #[case::review_is_over("v2", false, false)]
+    #[case::no_document("pathless", false, false)]
+    fn names_the_processes_that_can_end_a_review(
+        #[case] format: &str,
+        #[case] lock_active: bool,
+        #[case] expected: bool,
+        review_marker_fixture: ReviewMarkerFixture,
+    ) {
+        let _lock = lock_active.then(|| {
+            LockGuard::acquire(&review_marker_fixture.draft_path)
+                .expect("review lock should be active")
+        });
+        let path = review_marker_fixture.draft_path.display().to_string();
+        let pid = std::process::id();
+        let started_at =
+            process_start_time(pid).expect("own process start time should be readable");
+        let review_id = match format {
+            "v3" => ["id", "v3", "123", &path, "", &pid.to_string(), &started_at].join("\0"),
+            "v2" => ["id", "v2", "123", &path, ""].join("\0"),
+            _ => "pr-draft-review:fixture".to_string(),
+        };
+
+        assert_eq!(
+            review_marker_holders(&review_id),
+            expected.then_some(pid).into_iter().collect::<Vec<_>>(),
         );
     }
 
