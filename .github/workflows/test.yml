@@ -120,6 +120,11 @@ jobs:
         if: steps.lefthook.outcome == 'failure'
         run: exit 1
 
+      - name: Check generated Codicon table
+        run: |
+          scripts/generate-codicons
+          git diff --exit-code src/shared/config/codicons.rs
+
       - name: Check config schema
         run: |
           generated_schema="$(mktemp)"

@@ -10,6 +10,7 @@ use crate::commands::ai::review::reviewer::Reviewer;
 mod agent;
 mod agent_status;
 mod codex;
+mod codicons;
 mod editor_focus;
 mod env_overlay;
 mod launch_profile;
@@ -67,6 +68,7 @@ pub use profile_override::AgentProfileTypeOverride;
 pub use schema::generate_schema;
 pub use work_type::{
     AgentWorkTypeColor, AgentWorkTypeConfig, AgentWorkTypeMarkerConfig, AgentWorkTypeNamedColor,
+    codicon_glyph,
 };
 pub(crate) fn format_sorted_names<'a>(names: impl Iterator<Item = &'a String>) -> String {
     let mut names = names.map(String::as_str).collect::<Vec<_>>();
@@ -2146,6 +2148,54 @@ mod tests {
     }
 
     #[test]
+    fn load_config_from_dir_warns_about_icon_names_that_cannot_be_drawn() {
+        let dir = TempDir::new().unwrap();
+        fs::write(
+            dir.path().join("config.yaml"),
+            indoc! {"
+                agent:
+                  work_types:
+                    sample-known:
+                      icon: code
+                      color: cyan
+                    sample-missing:
+                      icon: sample-icon
+                      color: cyan
+                  work_type_fallback:
+                    icon: ◇
+                    color: cyan
+                  vibe_marker:
+                    icon: symbol_color
+                    color: cyan
+                repos:
+                  sample-org/sample-repo:
+                    agent:
+                      work_types:
+                        sample-role:
+                          icon: R
+                          color: red
+            "},
+        )
+        .unwrap();
+
+        let (config, warnings) =
+            crate::shared::testing::capture_json_events(tracing::Level::WARN, || {
+                load_config_from_dir(dir.path())
+            });
+
+        assert_eq!(
+            (config.is_ok(), warnings),
+            (
+                true,
+                vec![serde_json::json!({
+                    "message": "Ignoring unknown Codicon names",
+                    "unknown_icons": "agent.vibe_marker.icon: \"symbol_color\", agent.work_type_fallback.icon: \"◇\", agent.work_types.sample-missing.icon: \"sample-icon\", repos.sample-org/sample-repo.agent.work_types.sample-role.icon: \"R\"",
+                })],
+            )
+        );
+    }
+
+    #[test]
     fn load_config_from_dir_ignores_unknown_keys_and_preserves_known_settings() {
         let dir = TempDir::new().unwrap();
         fs::write(
@@ -2162,7 +2212,7 @@ mod tests {
                       extra_status: true
                   work_types:
                     sample-skill:
-                      icon: S
+                      icon: search
                       color: cyan
                       extra_work_type: true
                   worktree:
@@ -2191,7 +2241,7 @@ mod tests {
                     agent:
                       work_types:
                         sample-role:
-                          icon: R
+                          icon: bug
                           color: red
                           extra_work_type: true
                     extra: true
@@ -2226,7 +2276,7 @@ mod tests {
                         work_types: HashMap::from([(
                             "sample-skill".to_string(),
                             AgentWorkTypeConfig {
-                                icon: "S".to_string(),
+                                icon: "search".to_string(),
                                 color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Cyan),
                                 nav_label: None,
                                 persistent: false,
@@ -2267,7 +2317,7 @@ mod tests {
                                 work_types: HashMap::from([(
                                     "sample-role".to_string(),
                                     AgentWorkTypeConfig {
-                                        icon: "R".to_string(),
+                                        icon: "bug".to_string(),
                                         color: AgentWorkTypeColor::Named(
                                             AgentWorkTypeNamedColor::Red,
                                         ),

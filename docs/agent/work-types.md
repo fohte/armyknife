@@ -18,14 +18,19 @@ Configure display metadata under the exact skill name. For example:
 agent:
   work_types:
     sample-workflow:
-      icon: '◇'
-      color: cyan
+      icon: book
+      color: [200, 180, 120]
       nav_label: Sample workflows
+  work_type_fallback:
+    icon: ellipsis
+    color: dark_gray
 ```
 
-A matching entry controls the work type marker in [`a agent watch`](watch.md) and the pane marker in [tmux integration](tmux.md). In watch, `work_type_fallback` can provide a marker only for sessions with no recorded work type. An unconfigured recorded name remains blank and does not use the fallback.
+A matching entry controls the work type marker in [`a agent watch`](watch.md), the pane marker in [tmux integration](tmux.md), and the icon on [`a agent watch-web`](watch-web.md) session rows. `agent.work_type_fallback` provides the marker for a session without a work type, or whose work type is not configured or has an invalid icon name. Without a usable fallback, no marker is shown.
 
-In [`a agent watch-web`](watch-web.md), each session's `nav_label` comes from the work type effective for its repository. Non-ended sessions with the same resolved label share a navigation section, including sessions from different repositories. Entries without a label do not add a section. The accepted icon and color formats are defined in [`docs/config-schema.json`](../config-schema.json); use that schema as the source of truth rather than copying its value list here.
+`icon` is a [Codicon](https://microsoft.github.io/vscode-codicons/dist/codicon.html) name. The TUI and tmux draw the matching [Nerd Fonts](https://www.nerdfonts.com/) glyph, so the terminal needs a Nerd Font; watch-web draws the Codicons web font. Only the names listed in [`docs/config-schema.json`](../config-schema.json) can be drawn, and loading the configuration logs a warning about any other name. Watch-web applies `color` when it is an RGB value and shows other colors in gray.
+
+In [`a agent watch-web`](watch-web.md), each session's `nav_label` comes from the work type effective for its repository. Non-ended sessions with the same resolved label share a navigation section, including sessions from different repositories. Entries without a label do not add a section. The accepted color formats are also defined in the schema.
 
 ## Repository-specific work types
 
@@ -37,7 +42,7 @@ repos:
     agent:
       work_types:
         sample-role:
-          icon: 'R'
+          icon: organization
           color: cyan
           nav_label: Example roles
 ```
@@ -54,7 +59,7 @@ For example:
 agent:
   work_types:
     sample-role:
-      icon: '◇'
+      icon: book
       color: cyan
       persistent: true
 ```

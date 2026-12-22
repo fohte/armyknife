@@ -107,14 +107,13 @@ mod tests {
     use unicode_width::UnicodeWidthStr;
 
     use super::super::items::{
-        MIN_WORK_TYPE_COLUMN_WIDTH, TASK_NUMBER_COLUMN_WIDTH, WAITING_QUESTION_BASE_INDENT,
+        TASK_NUMBER_COLUMN_WIDTH, WAITING_QUESTION_BASE_INDENT, WORK_TYPE_COLUMN_WIDTH,
         tree_branch_text,
     };
 
-    const WAITING_QUESTION_INDENT: usize =
-        WAITING_QUESTION_BASE_INDENT + MIN_WORK_TYPE_COLUMN_WIDTH;
+    const WAITING_QUESTION_INDENT: usize = WAITING_QUESTION_BASE_INDENT + WORK_TYPE_COLUMN_WIDTH;
     const TASK_NUMBER_COLUMN_START: usize =
-        WAITING_QUESTION_INDENT - TASK_NUMBER_COLUMN_WIDTH - MIN_WORK_TYPE_COLUMN_WIDTH;
+        WAITING_QUESTION_INDENT - TASK_NUMBER_COLUMN_WIDTH - WORK_TYPE_COLUMN_WIDTH;
     #[test]
     fn test_time_column_dims_after_one_hour_independent_of_status() {
         let now = Utc::now();
@@ -186,7 +185,7 @@ mod tests {
         agent_config.work_types.insert(
             "demo-skill".to_string(),
             AgentWorkTypeConfig {
-                icon: "\u{e0b1}".to_string(),
+                icon: "code".to_string(),
                 color: AgentWorkTypeColor::Named(
                     crate::shared::config::AgentWorkTypeNamedColor::LightBlue,
                 ),
@@ -200,7 +199,7 @@ mod tests {
         let expected = indoc! {"
              agent watch                                    0 needs you · 3 running · 0 idle
              ── TASKS ──────────────────────────────────────────────────────────────────────
-            >● project               \u{e0b1} Configured                                   just now
+            >● project               \u{eac4} Configured                                   just now
              ● project                 Unconfigured                                 just now
              ● project                 Unknown                                      just now
 
@@ -243,7 +242,7 @@ mod tests {
 
         let sessions = vec![explicit.clone(), inherited, plain, persisted_ancestor_child];
         let marker_config = AgentWorkTypeMarkerConfig {
-            icon: "◆".to_string(),
+            icon: "zap".to_string(),
             color: AgentWorkTypeColor::Named(
                 crate::shared::config::AgentWorkTypeNamedColor::LightBlue,
             ),
@@ -267,26 +266,26 @@ mod tests {
                 .map(|row| rendered_row(&configured_buffer, row))
                 .collect::<Vec<_>>(),
             (2..6)
-                .map(|row| marker_style_on_row(&configured_buffer, row, "◆"))
+                .map(|row| marker_style_on_row(&configured_buffer, row, "\u{ea86}"))
                 .collect::<Vec<_>>(),
-            marker_style_on_row(&no_config_buffer, 2, "◆"),
+            marker_style_on_row(&no_config_buffer, 2, "\u{ea86}"),
         );
         let expected = (
             vec![
-                ">● project                 Explicit◆ ◐ 0/1                              just now"
+                ">● project                 Explicit\u{ea86} ◐ 0/1                              just now"
                     .to_string(),
-                " ● project               └─   Inherited◆                                just now"
+                " ● project               └─   Inherited\u{ea86}                                just now"
                     .to_string(),
                 " ● project                 Plain                                        just now"
                     .to_string(),
-                " ● project                 Persisted◆                                   just now"
+                " ● project                 Persisted\u{ea86}                                   just now"
                     .to_string(),
             ],
             vec![
-                Some(("◆".to_string(), Color::LightBlue, Modifier::empty())),
-                Some(("◆".to_string(), Color::LightBlue, Modifier::DIM)),
+                Some(("\u{ea86}".to_string(), Color::LightBlue, Modifier::empty())),
+                Some(("\u{ea86}".to_string(), Color::LightBlue, Modifier::DIM)),
                 None,
-                Some(("◆".to_string(), Color::LightBlue, Modifier::DIM)),
+                Some(("\u{ea86}".to_string(), Color::LightBlue, Modifier::DIM)),
             ],
             None,
         );
@@ -315,75 +314,21 @@ mod tests {
         })
     }
 
-    #[test]
-    fn test_render_task_turn_label_is_independent_of_work_type_icon_width() {
-        let now = Utc::now();
-
-        let mut waiting = create_test_session("wide");
-        waiting.updated_at = now;
-        waiting.status = SessionStatus::WaitingInput;
-        waiting
-            .crit_urls
-            .push("https://example.com/review".to_string());
-        waiting.work_type = Some("wide-skill".to_string());
-        waiting.label = Some("Wide".to_string());
-
-        let mut unknown = create_test_session("unknown");
-        unknown.updated_at = now;
-        unknown.status = SessionStatus::Running;
-        unknown.work_type = Some("missing-skill".to_string());
-        unknown.label = Some("Blank".to_string());
-
-        let sessions = vec![waiting, unknown];
-        let agent_config = AgentConfig {
-            work_types: WorkTypes::from([(
-                "wide-skill".to_string(),
-                AgentWorkTypeConfig {
-                    icon: "界".to_string(),
-                    color: AgentWorkTypeColor::Named(
-                        crate::shared::config::AgentWorkTypeNamedColor::Red,
-                    ),
-                    nav_label: None,
-                    persistent: false,
-                },
-            )]),
-            ..AgentConfig::default()
-        };
-        let output =
-            render_to_string_with_agent_config(&sessions, Some(1), now, 80, 12, agent_config);
-
-        let waiting_row = format!(
-            ">◐ project               界  Wide crit{}just now",
-            " ".repeat(35)
-        );
-        let expected = [
-            " agent watch                                    1 needs you · 1 running · 0 idle",
-            " ── TASKS ──────────────────────────────────────────────────────────────────────",
-            waiting_row.as_str(),
-            " ● project                  Blank                                       just now",
-            "",
-            "",
-            "",
-            "",
-            "",
-            "",
-            "",
-            " ?: keys   Tab: pane   Esc: quit",
-        ]
-        .join("\n");
-
-        assert_eq!(output, expected);
-    }
-
     #[rstest]
     #[case::configured_work_type(
         Some("sample-flow"),
         Some("sample-flow"),
-        "\u{e0b1}",
+        "\u{eac4}",
         Color::LightBlue
     )]
-    #[case::fallback_for_missing_work_type(None, None, "\u{e0b1}", Color::LightBlue)]
-    #[case::unknown_work_type_keeps_blank(Some("unknown-flow"), None, " ", Color::Reset)]
+    #[case::fallback_for_missing_work_type(None, None, "\u{eac4}", Color::LightBlue)]
+    #[case::fallback_for_unknown_work_type(
+        Some("unknown-flow"),
+        None,
+        "\u{eac4}",
+        Color::LightBlue
+    )]
+    #[case::blank_without_fallback(Some("unknown-flow"), Some("sample-flow"), " ", Color::Reset)]
     fn test_render_work_type_icon_uses_configured_color(
         #[case] work_type: Option<&str>,
         #[case] configured_work_type: Option<&str>,
@@ -398,7 +343,7 @@ mod tests {
 
         let buffer = render_buffer_with(&[session], Some(1), now, 80, 9, |app| {
             let config = AgentWorkTypeConfig {
-                icon: "\u{e0b1}".to_string(),
+                icon: "code".to_string(),
                 color: AgentWorkTypeColor::Named(
                     crate::shared::config::AgentWorkTypeNamedColor::LightBlue,
                 ),
@@ -417,7 +362,7 @@ mod tests {
             }
         });
 
-        let icon_column = (WAITING_QUESTION_INDENT - MIN_WORK_TYPE_COLUMN_WIDTH) as u16;
+        let icon_column = (WAITING_QUESTION_INDENT - WORK_TYPE_COLUMN_WIDTH) as u16;
         assert_eq!(
             (
                 buffer[(icon_column, 2)].symbol(),
@@ -439,7 +384,7 @@ mod tests {
             app.agent_config.work_types.insert(
                 "sample-flow".to_string(),
                 AgentWorkTypeConfig {
-                    icon: "G".to_string(),
+                    icon: "code".to_string(),
                     color: AgentWorkTypeColor::Named(
                         crate::shared::config::AgentWorkTypeNamedColor::Cyan,
                     ),
@@ -452,7 +397,7 @@ mod tests {
                 WorkTypes::from([(
                     "sample-flow".to_string(),
                     AgentWorkTypeConfig {
-                        icon: "R".to_string(),
+                        icon: "bug".to_string(),
                         color: AgentWorkTypeColor::Named(
                             crate::shared::config::AgentWorkTypeNamedColor::Red,
                         ),
@@ -463,13 +408,13 @@ mod tests {
             );
         });
 
-        let icon_column = (WAITING_QUESTION_INDENT - MIN_WORK_TYPE_COLUMN_WIDTH) as u16;
+        let icon_column = (WAITING_QUESTION_INDENT - WORK_TYPE_COLUMN_WIDTH) as u16;
         assert_eq!(
             (
                 buffer[(icon_column, 2)].symbol(),
                 buffer[(icon_column, 2)].fg
             ),
-            ("R", Color::Red)
+            ("\u{eaaf}", Color::Red)
         );
     }
 

@@ -1311,11 +1311,20 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
     // `@armyknife-cc-window-status` tmux option. The write and the status-bar refresh
     // are skipped when the rendered value is unchanged, so an event that does
     // not alter the visible status (e.g. running → running) costs no redraw.
+    let no_work_types = super::work_types::WorkTypes::default();
+    // A session without a work type has nothing to resolve but still needs the fallback marker.
+    let tmux_work_types = effective_work_types
+        .as_ref()
+        .or_else(|| session.work_type.is_none().then_some(&no_work_types))
+        .map(|work_types| {
+            let config = cached_hook_config(&config_cache);
+            (work_types, config.agent.work_type_fallback.as_ref())
+        });
     side_effects.sync_tmux(
         session.tmux_info.as_ref().map(|info| info.pane_id.as_str()),
         Some(session.status),
         Some(&session),
-        effective_work_types.as_ref(),
+        tmux_work_types,
         sessions_dir,
     );
 

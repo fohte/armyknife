@@ -76,3 +76,5 @@ Run `a <command> --help` for current command options.
 ## License
 
 [MIT](LICENSE)
+
+The watch-web work type icons are [Codicons](https://github.com/microsoft/vscode-codicons) by Microsoft, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

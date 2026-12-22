@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use super::super::tmux_sync::{LiveTmuxStatusSyncer, TmuxStatusSyncer};
+use super::super::tmux_sync::{LiveTmuxStatusSyncer, ResolvedWorkTypes, TmuxStatusSyncer};
 #[cfg(test)]
 use super::super::types::HookEvent;
 use super::super::types::{
@@ -10,7 +10,6 @@ use super::super::types::{
 };
 #[cfg(not(test))]
 use super::super::{archive_tq_session_detached, bg};
-use crate::commands::agent::work_types::WorkTypes;
 use crate::infra::tmux;
 
 pub(super) type PrContextCapture = Arc<dyn Fn(&Path) -> Option<SessionPrContext> + Send + Sync>;
@@ -356,7 +355,7 @@ impl SideEffects {
         pane_id: Option<&str>,
         status: Option<SessionStatus>,
         session: Option<&Session>,
-        work_types: Option<&WorkTypes>,
+        work_types: Option<ResolvedWorkTypes<'_>>,
         sessions_dir: &Path,
     ) {
         #[cfg(test)]
