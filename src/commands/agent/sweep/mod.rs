@@ -150,8 +150,7 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
         &mut |warning| eprintln!("{warning}"),
     );
     // Runs before the dead-session pass, which would otherwise pause a session
-    // whose failed turn has to reach its parent, or whose missing thread has to
-    // end it.
+    // whose failed turn has to reach its parent.
     let codex_result = codex_turn_status::mark_finished_codex_sessions(
         &sessions_dir,
         &LiveTmuxStatusSyncer,
