@@ -961,7 +961,7 @@ mod tests {
             session_ended_at: None,
             comment: None,
         };
-        let claude_summaries = vec![
+        let claude_summaries = [
             summary("Bash", "2026-06-01T12:00:00Z", &["fixture command one"]),
             summary(
                 "Bash",
@@ -978,7 +978,7 @@ mod tests {
                 ],
             ),
         ];
-        let codex_summaries = vec![
+        let codex_summaries = [
             summary("exec", "2026-06-01T12:00:00Z", &["fixture command one"]),
             summary(
                 "exec",
