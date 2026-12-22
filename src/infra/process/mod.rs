@@ -230,9 +230,10 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    detached_command(program, args, cwd, extra_env, removed_env)
-        .spawn()
-        .map(|_| ())
+    let mut child = detached_command(program, args, cwd, extra_env, removed_env).spawn()?;
+    // A long-lived caller would otherwise keep every exited child as a zombie.
+    thread::spawn(move || child.wait());
+    Ok(())
 }
 
 /// Like [`spawn_detached`], but returns the detached child PID so callers can
@@ -529,22 +530,7 @@ mod tests {
         )
         .expect("child should spawn");
 
-        let deadline = Instant::now() + Duration::from_secs(2);
-        let child_pid = loop {
-            let contents =
-                std::fs::read_to_string(pid_file.path()).expect("pid file should be readable");
-            if let Ok(pid) = contents.parse::<libc::pid_t>() {
-                break Ok(pid);
-            }
-            if Instant::now() >= deadline {
-                break Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "child did not write its pid promptly",
-                ));
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-        .expect("child should write its pid promptly");
+        let child_pid = wait_for_written_pid(pid_file.path());
 
         // SAFETY: both calls only query process membership.
         let (child_pgid, child_sid) =
@@ -555,6 +541,45 @@ mod tests {
         }
 
         assert_eq!((child_pgid, child_sid), (child_pid, child_pid));
+    }
+
+    // A zombie still answers signal 0, so the pid disappears only once the
+    // exited child is reaped.
+    #[test]
+    fn spawn_detached_reaps_the_exited_child() {
+        let pid_file = tempfile::NamedTempFile::new().expect("pid file should be created");
+
+        spawn_detached(
+            "sh",
+            [
+                "-c".as_ref(),
+                "printf %s \"$$\" > \"$1\"".as_ref(),
+                "sh".as_ref(),
+                pid_file.path().as_os_str(),
+            ],
+            None,
+            &[],
+        )
+        .expect("child should spawn");
+        let child_pid = wait_for_written_pid(pid_file.path());
+        let child_pid = u32::try_from(child_pid).expect("child pid should fit in u32");
+
+        assert!(wait_for_process_exit(child_pid, Duration::from_secs(5)));
+    }
+
+    fn wait_for_written_pid(pid_file: &Path) -> libc::pid_t {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let contents = std::fs::read_to_string(pid_file).expect("pid file should be readable");
+            if let Ok(pid) = contents.parse::<libc::pid_t>() {
+                return pid;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "child did not write its pid promptly"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 
     // These `run_with_timeout` tests spawn a real `sh` process rather than mocking

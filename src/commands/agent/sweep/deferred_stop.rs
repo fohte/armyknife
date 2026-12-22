@@ -2,11 +2,16 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::Result;
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 
 use super::super::{parent_notification, store, unreported_stop_notification};
 
 const QUIET_PERIOD: Duration = Duration::from_secs(30 * 60);
+
+/// Returns when the next pending notification matures.
+pub(super) fn next_due(sessions_dir: &Path) -> Result<Option<DateTime<Utc>>> {
+    store::next_deferred_stop_due(sessions_dir, QUIET_PERIOD)
+}
 
 pub(super) fn notify_ready(
     sessions_dir: &Path,
