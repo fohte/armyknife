@@ -617,7 +617,7 @@ mod tests {
                     "completed": false,
                     "resolution": null,
                     "comment": null,
-                    "createdAt": created_at.to_rfc3339(),
+                    "createdAt": created_at.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),
                 },
             }),
         );

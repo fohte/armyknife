@@ -2067,7 +2067,7 @@ mod tests {
                     Some("application/json".to_string()),
                     json!({
                         "messages":[{"type":"proposal","seq":1,"title":"Sample proposal","summary":null,"options":[{"label":"Option A","description":null,"pros":[],"cons":[],"recommended":false},{"label":"Option B","description":null,"pros":[],"cons":[],"recommended":false}],"answer":null,"resolved":false,"resolution":null,"comment":null}],
-                        "pendingDescendantCards":[{"sessionId":"fixture-session","sessionTitle":"Sample session","own":true,"item":{"type":"proposal","seq":1,"title":"Sample proposal","summary":null,"options":[{"label":"Option A","description":null,"pros":[],"cons":[],"recommended":false},{"label":"Option B","description":null,"pros":[],"cons":[],"recommended":false}],"answer":null,"resolved":false,"resolution":null,"comment":null,"createdAt":created_at.to_rfc3339()}}],
+                        "pendingDescendantCards":[{"sessionId":"fixture-session","sessionTitle":"Sample session","own":true,"item":{"type":"proposal","seq":1,"title":"Sample proposal","summary":null,"options":[{"label":"Option A","description":null,"pros":[],"cons":[],"recommended":false},{"label":"Option B","description":null,"pros":[],"cons":[],"recommended":false}],"answer":null,"resolved":false,"resolution":null,"comment":null,"createdAt":created_at.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)}}],
                         "backgroundTasks":[],"start":0,"total":1,"hasUnansweredProposal":true,"activeQuestionIndex":null
                     })
                 ),
@@ -2076,7 +2076,7 @@ mod tests {
                     Some("application/json".to_string()),
                     json!({
                         "messages":[{"type":"proposal","seq":1,"title":"Updated proposal","summary":null,"options":[{"label":"Updated A","description":null,"pros":[],"cons":[],"recommended":false},{"label":"Updated B","description":null,"pros":[],"cons":[],"recommended":false}],"answer":null,"resolved":false,"resolution":null,"comment":null}],
-                        "pendingDescendantCards":[{"sessionId":"fixture-session","sessionTitle":"Sample session","own":true,"item":{"type":"proposal","seq":1,"title":"Updated proposal","summary":null,"options":[{"label":"Updated A","description":null,"pros":[],"cons":[],"recommended":false},{"label":"Updated B","description":null,"pros":[],"cons":[],"recommended":false}],"answer":null,"resolved":false,"resolution":null,"comment":null,"createdAt":created_at.to_rfc3339()}}],
+                        "pendingDescendantCards":[{"sessionId":"fixture-session","sessionTitle":"Sample session","own":true,"item":{"type":"proposal","seq":1,"title":"Updated proposal","summary":null,"options":[{"label":"Updated A","description":null,"pros":[],"cons":[],"recommended":false},{"label":"Updated B","description":null,"pros":[],"cons":[],"recommended":false}],"answer":null,"resolved":false,"resolution":null,"comment":null,"createdAt":created_at.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)}}],
                         "backgroundTasks":[],"start":0,"total":1,"hasUnansweredProposal":true,"activeQuestionIndex":null
                     })
                 ),
@@ -2197,7 +2197,7 @@ mod tests {
                                 "resolved": false,
                                 "resolution": null,
                                 "comment": null,
-                                "createdAt": created_at.to_rfc3339()
+                                "createdAt": created_at.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
                             }
                         }, {
                             "sessionId": "child-session",
@@ -2210,7 +2210,7 @@ mod tests {
                                 "completed": false,
                                 "resolution": null,
                                 "comment": null,
-                                "createdAt": created_at.to_rfc3339()
+                                "createdAt": created_at.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
                             }
                         }],
                         "backgroundTasks": [],
@@ -2236,7 +2236,7 @@ mod tests {
                                 "completed": false,
                                 "resolution": null,
                                 "comment": null,
-                                "createdAt": created_at.to_rfc3339()
+                                "createdAt": created_at.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
                             }
                         }],
                         "backgroundTasks": [],
@@ -2262,7 +2262,7 @@ mod tests {
                                 "completed": false,
                                 "resolution": null,
                                 "comment": null,
-                                "createdAt": created_at.to_rfc3339()
+                                "createdAt": created_at.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
                             }
                         }],
                         "backgroundTasks": [],
@@ -2424,7 +2424,7 @@ mod tests {
                                 "resolved": false,
                                 "resolution": null,
                                 "comment": null,
-                                "createdAt": created_at.to_rfc3339()
+                                "createdAt": created_at.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
                             }
                         }, {
                         "sessionId": "ended-child-session",
@@ -2437,7 +2437,7 @@ mod tests {
                             "completed": false,
                             "resolution": null,
                             "comment": null,
-                            "createdAt": created_at.to_rfc3339()
+                            "createdAt": created_at.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
                         }
                     }],
                     "backgroundTasks": [],
@@ -2673,7 +2673,7 @@ mod tests {
                                 "completed": false,
                                 "resolution": null,
                                 "comment": null,
-                                "createdAt": epoch.to_rfc3339(),
+                                "createdAt": epoch.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),
                             },
                         }],
                         "backgroundTasks": [],
@@ -2719,7 +2719,7 @@ mod tests {
                                 "completed": false,
                                 "resolution": null,
                                 "comment": null,
-                                "createdAt": epoch.to_rfc3339(),
+                                "createdAt": epoch.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),
                             },
                         }],
                         "backgroundTasks": [],
