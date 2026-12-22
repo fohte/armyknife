@@ -659,7 +659,7 @@ mod tests {
                 Vec::new(),
                 Vec::new(),
                 1,
-                [b'0'],
+                *b"0",
                 false,
             ),
         );
