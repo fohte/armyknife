@@ -367,7 +367,7 @@ export type SkillSuggestion = {
 
 export type ConversationResponse = {
   messages: ChatItem[]
-  pendingDescendantCards?: PendingDescendantCard[]
+  pendingDescendantCards?: PendingCard[]
   messageImageSources?: Record<string, Record<string, string | null>>
   confirmedQueuedPromptIds?: string[]
   backgroundTasks: BackgroundTask[]
@@ -386,11 +386,13 @@ export type ConversationResponse = {
   activeQuestionIndex: number | null
 }
 
-export type PendingDescendantCard = {
+export type PendingCard = {
   sessionId: string
   sessionTitle: string
   own?: boolean
-  item: Extract<ChatItem, { type: 'proposal' | 'todo' }>
+  item: Extract<ChatItem, { type: 'proposal' | 'todo' }> & {
+    createdAt: string
+  }
   imageSources?: Record<string, string | null>
 }
 
