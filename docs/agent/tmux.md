@@ -1,6 +1,6 @@
 # Agent sessions in tmux
 
-Armyknife associates tracked sessions with tmux panes so that session actions, window indicators, and restore hooks can find the same conversation after pane changes. Configure the agent hooks described in [session tracking setup](session-tracking.md#setup) before relying on these integrations. Previous root-level tmux command forms remain accepted during migration.
+Armyknife associates tracked sessions with tmux panes so that session actions, window indicators, and restore hooks can find the same conversation after pane changes. Configure the agent hooks described in [session tracking setup](session-tracking.md#setup) before relying on these integrations.
 
 ## Window status and title
 
@@ -16,13 +16,13 @@ The status option is updated when session state changes, and the status bar is r
 
 ## Pane borders
 
-Agent hooks write pane-scoped options for session status, the configured agent status kind, and the work-type icon and color resolved for the session's repository. `a agent watch` also refreshes the linked tq task options after task data is fetched. Reference them from `pane-border-format`:
+Agent hooks write pane-scoped options for session status, the configured agent status kind, and the icon and color of the session's [work type](work-types.md#display-settings) or of the fallback marker. The panes of ended sessions do not get the fallback marker. `a agent watch` also refreshes the linked tq task options after task data is fetched. Reference them from `pane-border-format`:
 
 ```tmux
 set -g pane-border-format '#{@armyknife-cc-pane-status}#{@armyknife-agent-status-kind}#{@armyknife-cc-pane-work-type} #{@armyknife-tq-task}'
 ```
 
-`@armyknife-tq-task` contains `##<number> <title>` for a linked task. The doubled `##` escapes tmux format parsing so the task number's `#` renders literally. `@armyknife-tq-closed` is set to `1` only when tq reports the task as closed. Both options are refreshed when `a agent watch` fetches task data. Work-type icons and colors come from [work-type configuration](work-types.md).
+`@armyknife-tq-task` contains `##<number> <title>` for a linked task. The doubled `##` escapes tmux format parsing so the task number's `#` renders literally. `@armyknife-tq-closed` is set to `1` only when tq reports the task as closed. Both options are refreshed when `a agent watch` fetches task data.
 
 ## Unread stopped sessions
 

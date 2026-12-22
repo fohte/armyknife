@@ -96,17 +96,12 @@ pub(super) fn process_matches_run(run: &ActiveRun, current_start_time: Option<&s
 pub(super) fn is_short_lived_command(command: &str) -> bool {
     matches!(
         command,
-        "agent attribution commit-msg"
-            | "agent attribution pre-tool-use"
-            | "agent attribution prepare-commit-msg"
-            | "agent attribution reference-transaction"
-            | "agent hook attribution commit-msg"
+        "agent hook attribution commit-msg"
             | "agent hook attribution pre-tool-use"
             | "agent hook attribution prepare-commit-msg"
             | "agent hook attribution reference-transaction"
             | "agent bg reminder-hook"
             | "agent current"
-            | "agent hook"
             | "agent hook event"
             | "completions"
     )
@@ -218,13 +213,8 @@ mod tests {
     }
 
     #[rstest]
-    #[case::hook("agent hook", true)]
     #[case::reminder_hook("agent bg reminder-hook", true)]
     #[case::current_session("agent current", true)]
-    #[case::attribution_pre_tool_use("agent attribution pre-tool-use", true)]
-    #[case::attribution_commit_msg("agent attribution commit-msg", true)]
-    #[case::attribution_prepare_commit_msg("agent attribution prepare-commit-msg", true)]
-    #[case::attribution_reference_transaction("agent attribution reference-transaction", true)]
     #[case::namespaced_hook_event("agent hook event", true)]
     #[case::namespaced_attribution_pre_tool_use("agent hook attribution pre-tool-use", true)]
     #[case::namespaced_attribution_commit_msg("agent hook attribution commit-msg", true)]
@@ -236,7 +226,6 @@ mod tests {
         "agent hook attribution reference-transaction",
         true
     )]
-    #[case::attribution_group("agent attribution", false)]
     #[case::completions("completions", true)]
     #[case::codex_session("agent codex", false)]
     #[case::interactive_review("ai pr-draft review", false)]
@@ -254,10 +243,10 @@ mod tests {
 
     #[rstest]
     #[case::short_command_hung(
-        "agent hook",
+        "agent hook event",
         Some(ObservedFailureRecord {
             pid: 19,
-            command: "agent hook".to_owned(),
+            command: "agent hook event".to_owned(),
             started_at_ms: 1_000,
             timestamp_ms: 1_000 + 30 * 60 * 1_000,
             kind: ObservedFailureRecordKind::Hung,
@@ -378,7 +367,7 @@ mod tests {
         FailureReason::Hung,
         vec![ObservedFailureRecord {
             pid: 17,
-            command: "agent hook".to_owned(),
+            command: "agent hook event".to_owned(),
             started_at_ms: 100,
             timestamp_ms: 31 * 60 * 1_000,
             kind: ObservedFailureRecordKind::Hung,
@@ -389,7 +378,7 @@ mod tests {
         FailureReason::Panic,
         vec![ObservedFailureRecord {
             pid: 17,
-            command: "agent hook".to_owned(),
+            command: "agent hook event".to_owned(),
             started_at_ms: 100,
             timestamp_ms: 31 * 60 * 1_000,
             kind: ObservedFailureRecordKind::Hung,
@@ -403,7 +392,7 @@ mod tests {
         let records = vec![
             ObservedFailureRecord {
                 pid: 17,
-                command: "agent hook".to_owned(),
+                command: "agent hook event".to_owned(),
                 started_at_ms: 100,
                 timestamp_ms: 31 * 60 * 1_000,
                 kind: ObservedFailureRecordKind::Hung,
@@ -419,7 +408,7 @@ mod tests {
             },
             ObservedFailureRecord {
                 pid: 19,
-                command: "agent hook".to_owned(),
+                command: "agent hook event".to_owned(),
                 started_at_ms: 200,
                 timestamp_ms: 31 * 60 * 1_000,
                 kind: ObservedFailureRecordKind::AbnormalExit,
@@ -427,7 +416,7 @@ mod tests {
             },
         ];
         let trigger = RollbackTrigger {
-            command: "agent hook".to_owned(),
+            command: "agent hook event".to_owned(),
             consecutive_failures: 3,
             reason,
             error_fingerprint: None,

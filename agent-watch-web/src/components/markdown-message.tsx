@@ -37,23 +37,15 @@ import type {
   MarkdownNode,
   MarkdownRoot,
 } from '#components/markdown-message-types'
+import { useReferenceLinks } from '#components/markdown-reference-links'
 import { useMarkdownSessionLinks } from '#components/markdown-session-links'
 import { remarkMarkdownDetails } from '#components/remark-markdown-details'
-import { SessionLink } from '#components/session-link'
-import {
-  SyntaxCodeBlock,
-  type SyntaxCodeBlockLink,
-} from '#components/syntax-code-block'
+import { SyntaxCodeBlock } from '#components/syntax-code-block'
 import { unwrapTaggedMessage } from '#components/unwrap-tagged-message'
 
 export { MarkdownSessionLinksProvider } from '#components/markdown-session-links'
 
 const CodeBlockContext = createContext(false)
-
-type SessionLinkTextPart = {
-  sessionId: string | null
-  text: string
-}
 
 function remarkHtmlBreaks() {
   return (tree: MarkdownRoot) => {
@@ -68,87 +60,6 @@ function remarkHtmlBreaks() {
       }
 
       node.children?.forEach(visit)
-    }
-
-    visit(tree)
-  }
-}
-
-const sessionIdPattern =
-  /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi
-
-function splitSessionIds(
-  value: string,
-  sessionIds: ReadonlySet<string>,
-): SessionLinkTextPart[] {
-  const parts: SessionLinkTextPart[] = []
-  let previousEnd = 0
-
-  for (const match of value.matchAll(sessionIdPattern)) {
-    const matchedId = match[0]
-    const start = match.index
-    const end = start + matchedId.length
-    const hasHexBefore = /[0-9a-f]/i.test(value[start - 1] ?? '')
-    const hasHexAfter = /[0-9a-f]/i.test(value[end] ?? '')
-    const normalizedSessionId = matchedId.toLowerCase()
-
-    if (hasHexBefore || hasHexAfter || !sessionIds.has(normalizedSessionId)) {
-      continue
-    }
-
-    if (start > previousEnd) {
-      parts.push({ sessionId: null, text: value.slice(previousEnd, start) })
-    }
-    parts.push({ sessionId: matchedId, text: matchedId })
-    previousEnd = end
-  }
-
-  if (previousEnd < value.length) {
-    parts.push({ sessionId: null, text: value.slice(previousEnd) })
-  }
-
-  return parts.length > 0 ? parts : [{ sessionId: null, text: value }]
-}
-
-function remarkLinkSessionIds(sessionIds: ReadonlySet<string>) {
-  return (tree: MarkdownRoot) => {
-    function visit(node: MarkdownNode) {
-      const children = node.children
-      if (
-        children === undefined ||
-        node.type === 'link' ||
-        node.type === 'linkReference'
-      ) {
-        return
-      }
-
-      const nextChildren: MarkdownNode[] = []
-      for (const child of children) {
-        if (child.type !== 'text' || child.value === undefined) {
-          visit(child)
-          nextChildren.push(child)
-          continue
-        }
-
-        const parts = splitSessionIds(child.value, sessionIds)
-        if (!parts.some((part) => part.sessionId !== null)) {
-          nextChildren.push(child)
-          continue
-        }
-
-        for (const part of parts) {
-          nextChildren.push(
-            part.sessionId === null
-              ? { type: 'text', value: part.text }
-              : {
-                  type: 'link',
-                  url: `https://watch-session.invalid/${part.sessionId}`,
-                  children: [{ type: 'text', value: part.text }],
-                },
-          )
-        }
-      }
-      node.children = nextChildren
     }
 
     visit(tree)
@@ -244,65 +155,23 @@ function blockBangCommands(code: string): string[] {
 
 const MarkdownCode: NonNullable<Components['code']> = ({ node, ...props }) => {
   const isCodeBlock = useContext(CodeBlockContext)
-  const { sessionIds, onSelectSession, commandContext, mobile } = useContext(
-    MarkdownComponentContext,
-  )
+  const { commandContext, mobile } = useContext(MarkdownComponentContext)
+  const { linkInlineCode, linkCodeBlock } = useReferenceLinks()
   if (node?.tagName !== 'code') return props.children
   const { className, children, ...codeProps } = props
   const text = typeof children === 'string' ? children : null
   const language = className?.match(/(?:^|\s)language-([\w-]+)/)?.[1]
-  const parts = text === null ? [] : splitSessionIds(text, sessionIds)
-  const codeChildren =
-    parts.length === 0
-      ? children
-      : parts.map((part, index) =>
-          part.sessionId === null ? (
-            part.text
-          ) : (
-            <SessionLink
-              key={String(index)}
-              onSelectSession={onSelectSession}
-              sessionId={part.sessionId}
-            >
-              {part.text}
-            </SessionLink>
-          ),
-        )
-  let offset = 0
-  const links = parts.flatMap((part, index): SyntaxCodeBlockLink[] => {
-    const start = offset
-    offset += part.text.length
-    if (part.sessionId === null) return []
-    const sessionId = part.sessionId
-    return [
-      {
-        start,
-        end: offset,
-        render: (linkChildren) => (
-          <SessionLink
-            key={String(index)}
-            onSelectSession={onSelectSession}
-            sessionId={sessionId}
-          >
-            {linkChildren}
-          </SessionLink>
-        ),
-      },
-    ]
-  })
   const code =
     isCodeBlock && text !== null ? (
       <SyntaxCodeBlock
         code={text}
         language={language ?? 'text'}
-        links={links}
+        {...linkCodeBlock(text)}
         copyable
-      >
-        <>{codeChildren}</>
-      </SyntaxCodeBlock>
+      />
     ) : (
       <code className={className} {...codeProps}>
-        {codeChildren}
+        {text === null ? children : linkInlineCode(text)}
       </code>
     )
   if (commandContext === undefined || text === null || isCodeBlock) return code
@@ -420,6 +289,7 @@ export const MarkdownMessage = memo(function MarkdownMessage({
   onCommandStarted,
 }: MarkdownMessageProps) {
   const sessionLinks = useMarkdownSessionLinks()
+  const { remarkReferenceLinks } = useReferenceLinks()
   const inheritedMarkdownContext = useContext(MarkdownComponentContext)
   const inheritedCommandContext = useMarkdownCommandContext()
   const commandSessionId = sessionId ?? inheritedCommandContext?.sessionId
@@ -433,10 +303,8 @@ export const MarkdownMessage = memo(function MarkdownMessage({
       ? 'markdown-message'
       : `markdown-message ${className}`
 
-  const sessionIds = sessionLinks.sessionIds
   const markdownSource = inline ? children : unwrapTaggedMessage(children)
   const componentContext: MarkdownComponentContextValue = {
-    sessionIds,
     webUis: sessionLinks.webUis ?? [],
     ...(imageSources === undefined ? {} : { imageSources }),
     unmappedImagePathsAreLocal:
@@ -444,9 +312,6 @@ export const MarkdownMessage = memo(function MarkdownMessage({
       inheritedMarkdownContext.unmappedImagePathsAreLocal ??
       true,
     mobile,
-    ...(sessionLinks.onSelectSession === undefined
-      ? {}
-      : { onSelectSession: sessionLinks.onSelectSession }),
     ...(sessionLinks.onSelectMessage === undefined
       ? {}
       : { onSelectMessage: sessionLinks.onSelectMessage }),
@@ -477,7 +342,7 @@ export const MarkdownMessage = memo(function MarkdownMessage({
           remarkGfm,
           remarkMarkdownDetails,
           remarkHtmlBreaks,
-          () => remarkLinkSessionIds(sessionIds),
+          remarkReferenceLinks,
           remarkTrimNonAsciiAutolinks,
         ]}
       >

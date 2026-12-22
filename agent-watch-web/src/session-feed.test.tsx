@@ -492,6 +492,7 @@ it('delivers session metadata and enriched pull request status', async () => {
           hasSessionTree: true,
           workType: 'release-guide',
           workTypeNavLabel: 'Guides',
+          workTypeDisplay: { icon: 'book', color: '#0c2238' },
           category: 'in_progress',
           activityStatus: 'waiting',
           waitingReason: 'waiting for a synthetic check',
@@ -537,6 +538,7 @@ it('delivers session metadata and enriched pull request status', async () => {
             hasSessionTree: true,
             workType: 'release-guide',
             workTypeNavLabel: 'Guides',
+            workTypeDisplay: { icon: 'book', color: '#0c2238' },
             category: 'in_progress',
             activityStatus: 'waiting',
             waitingReason: 'waiting for a synthetic check',
@@ -578,6 +580,10 @@ const invalidSessionCases: {
   { name: 'a non-boolean paused state', overrides: { isPaused: 'true' } },
   { name: 'a non-boolean ended state', overrides: { isEnded: 'true' } },
   { name: 'a non-boolean closed state', overrides: { isClosed: 'true' } },
+  {
+    name: 'a work type display without a color',
+    overrides: { workTypeDisplay: { icon: 'book' } },
+  },
   {
     name: 'a non-boolean sweep-signaled state',
     overrides: { isSweepSignaled: 'true' },

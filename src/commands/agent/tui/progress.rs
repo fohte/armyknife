@@ -478,7 +478,7 @@ mod tests {
     use crate::commands::agent::types::{AgentStatus, Engine};
     use crate::infra::github::{PrCiState, PrState};
     use crate::shared::config::{AgentStatusConfig, AgentStatusState};
-    use crate::shared::human_in_the_loop::PR_DRAFT_REVIEW_MARKER;
+    use crate::shared::human_in_the_loop::{LockGuard, PR_DRAFT_REVIEW_MARKER};
 
     #[fixture]
     fn selected_session() -> Session {
@@ -973,8 +973,20 @@ mod tests {
         );
     }
 
-    #[test]
-    fn stale_pr_draft_marker_does_not_mark_progress_as_a_review() {
+    #[rstest]
+    #[case::editor_exited(false, true)]
+    #[case::draft_deleted(true, false)]
+    fn stale_pr_draft_marker_does_not_mark_progress_as_a_review(
+        #[case] editor_open: bool,
+        #[case] draft_exists: bool,
+    ) {
+        let temp_dir = tempfile::TempDir::new().expect("fixture directory should be created");
+        let draft_path = temp_dir.path().join("draft.md");
+        if draft_exists {
+            std::fs::write(&draft_path, "Fixture draft.").expect("draft should be written");
+        }
+        let _lock = editor_open
+            .then(|| LockGuard::acquire(&draft_path).expect("review lock should be acquired"));
         let mut session = session("delegate");
         session.status = SessionStatus::Stopped;
         session.pending_human_review_ids.insert(
@@ -982,7 +994,7 @@ mod tests {
                 "pr-draft-review:example-review",
                 "v3",
                 "123",
-                "/fixture/draft.md",
+                &draft_path.display().to_string(),
                 "",
                 "4294967295",
                 "missing-process-start",

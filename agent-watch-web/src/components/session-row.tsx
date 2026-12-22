@@ -1,15 +1,7 @@
+import '@vscode/codicons/dist/codicon.css'
 import '#components/session-row.css'
 
-import {
-  Bug,
-  Code2,
-  Ellipsis,
-  Hourglass,
-  Palette,
-  Search,
-  UsersRound,
-  Workflow,
-} from 'lucide-react'
+import { Hourglass } from 'lucide-react'
 import { memo } from 'react'
 
 import { BranchLabel, RepositoryLabel } from '#components/repository-label'
@@ -47,6 +39,7 @@ export type SessionRowData = Pick<
       Session,
       | 'engine'
       | 'workType'
+      | 'workTypeDisplay'
       | 'unread'
       | 'tasks'
       | 'pullRequest'
@@ -115,29 +108,6 @@ function LiveSessionAge({
   )
 }
 
-function rolePresentation(workType: string | null | undefined) {
-  const role = workType?.trim() ?? ''
-  const normalized = role.toLowerCase().replaceAll('_', '-')
-  switch (normalized) {
-    case 'development':
-      return { label: role, Icon: Code2 }
-    case 'design':
-      return { label: role, Icon: Workflow }
-    case 'designer':
-      return { label: role, Icon: Palette }
-    case 'research':
-      return { label: role, Icon: Search }
-    case 'debug-flow':
-      return { label: role, Icon: Bug }
-    case 'pm':
-      return { label: role, Icon: UsersRound }
-    default:
-      return role.length === 0
-        ? { label: 'No role', Icon: Ellipsis }
-        : { label: role, Icon: Ellipsis }
-  }
-}
-
 function taskReference(task: SessionTask) {
   return `${task.priority === null ? '—' : `P${String(task.priority)}`} #${String(task.number)}`
 }
@@ -174,8 +144,9 @@ export const SessionRow = memo(function SessionRow({
   showEmptyRepo = true,
   metaSuffix,
 }: SessionRowProps) {
-  const role = rolePresentation(session.workType)
-  const RoleIcon = role.Icon
+  const roleName = session.workType?.trim() ?? ''
+  const roleLabel = roleName.length === 0 ? 'No role' : roleName
+  const roleDisplay = session.workTypeDisplay ?? null
   const task = session.task
   const repo = session.repo.trim() || '—'
   const showTask = task !== null || showEmptyTask
@@ -298,14 +269,23 @@ export const SessionRow = memo(function SessionRow({
         {showMetaLine ? (
           <span className="session-meta-line">
             {showRole ? (
-              <span
-                className="session-role-icon"
-                role="img"
-                aria-label={role.label}
-                title={role.label}
-              >
-                <RoleIcon aria-hidden="true" size={13} />
-              </span>
+              roleDisplay === null ? (
+                // Keeps the engine and task aligned with rows that have an icon.
+                <span className="session-role-icon" aria-hidden="true" />
+              ) : (
+                <span
+                  className="session-role-icon"
+                  role="img"
+                  aria-label={roleLabel}
+                  title={roleLabel}
+                  style={{ color: roleDisplay.color ?? undefined }}
+                >
+                  <span
+                    className={`codicon codicon-${roleDisplay.icon}`}
+                    aria-hidden="true"
+                  />
+                </span>
+              )
             ) : null}
             {session.engine ? (
               <>

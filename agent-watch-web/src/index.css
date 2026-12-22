@@ -102,7 +102,9 @@ html[data-agent-watch-desktop='true']
     .confirm-dialog-backdrop,
     .confirm-dialog-backdrop *,
     .image-lightbox-dialog,
-    .image-lightbox-dialog *
+    .image-lightbox-dialog *,
+    .web-ui-pane.is-fullscreen,
+    .web-ui-pane.is-fullscreen *
   ) {
   -webkit-app-region: no-drag;
 }

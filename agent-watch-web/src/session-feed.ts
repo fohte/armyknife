@@ -6,7 +6,11 @@ import {
   isUntilDoneResult,
 } from '#components/conversation-pane-response'
 import { createEventSourceReconnectScheduler } from '#session-feed/reconnect'
-import { isPullRequest, isSessionTask } from '#session-record-validation'
+import {
+  isPullRequest,
+  isSessionTask,
+  isWorkTypeDisplay,
+} from '#session-record-validation'
 import {
   isPageVisible,
   type PageVisibilityTarget,
@@ -131,6 +135,9 @@ function isSession(value: unknown): value is Session {
     (value['workTypeNavLabel'] === undefined ||
       value['workTypeNavLabel'] === null ||
       typeof value['workTypeNavLabel'] === 'string') &&
+    (value['workTypeDisplay'] === undefined ||
+      value['workTypeDisplay'] === null ||
+      isWorkTypeDisplay(value['workTypeDisplay'])) &&
     typeof category === 'string' &&
     (kind === null || typeof kind === 'string') &&
     typeof value['title'] === 'string' &&

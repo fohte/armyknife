@@ -21,6 +21,7 @@ mod session_start_hook;
 mod tmux;
 mod worktree;
 mod worktree_creation;
+mod worktree_reuse_guard;
 
 use child_launch_guard::ensure_caller_may_launch_children;
 use launch_inputs::build_env_vars;

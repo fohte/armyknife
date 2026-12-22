@@ -21,6 +21,7 @@ const baseTodaySession: Session = {
   id: 'today-session',
   engine: 'claude',
   workType: 'development',
+  workTypeDisplay: { icon: 'code', color: null },
   category: 'needs_action',
   isPaused: false,
   kind: 'Question',

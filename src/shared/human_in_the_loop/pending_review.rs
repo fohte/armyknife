@@ -37,6 +37,7 @@ impl PendingReviewGuard {
             marker,
             review_path,
             queue_key,
+            std::env::current_dir,
         ) {
             Ok(guard) => Some(guard),
             Err(error) => {
@@ -64,12 +65,19 @@ impl PendingReviewGuard {
         marker: Option<&str>,
         review_path: &Path,
         queue_key: Option<&str>,
+        current_dir: impl FnOnce() -> std::io::Result<PathBuf>,
     ) -> anyhow::Result<Self> {
+        // Readers of the marker do not share the editor's working directory.
+        let review_path = if review_path.is_absolute() {
+            review_path.to_path_buf()
+        } else {
+            current_dir()?.join(review_path)
+        };
         Self::for_session_inner(
             sessions_dir,
             session_id,
             marker,
-            Some((review_path, queue_key)),
+            Some((review_path.as_path(), queue_key)),
         )
     }
 
@@ -123,6 +131,14 @@ pub(crate) struct ReviewDocumentMarker {
     pub(crate) started_at: u128,
 }
 
+impl ReviewDocumentMarker {
+    /// Only a lookup that finds nothing counts, so that an unreadable path does
+    /// not hide an open review.
+    pub(crate) fn is_document_missing(&self) -> bool {
+        matches!(self.path.try_exists(), Ok(false))
+    }
+}
+
 /// Returns document metadata for a recognized review marker, including legacy formats.
 pub(crate) fn review_document_marker(review_id: &str) -> Option<ReviewDocumentMarker> {
     review_document_marker_with(review_id, crate::infra::process::process_start_time_matches)
@@ -171,6 +187,16 @@ pub(crate) fn is_live_review_marker(review_id: &str) -> bool {
     !review_id.contains('\0') || review_document_marker(review_id).is_some()
 }
 
+/// `is_live_review_marker` for what the user sees, which also leaves out a
+/// review whose document is gone. Cleanup must not use this: an editor can move
+/// the file aside while saving it, and a removed marker does not come back.
+pub(crate) fn is_displayable_review_marker(review_id: &str) -> bool {
+    match review_document_marker(review_id) {
+        Some(marker) => !marker.is_document_missing(),
+        None => !review_id.contains('\0'),
+    }
+}
+
 pub(crate) fn is_active_pr_draft_review_marker(review_id: &str) -> bool {
     review_id.starts_with(PR_DRAFT_REVIEW_MARKER) && is_live_review_marker(review_id)
 }
@@ -199,7 +225,7 @@ impl Drop for PendingReviewGuard {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use chrono::Utc;
     use rstest::{fixture, rstest};
@@ -210,9 +236,10 @@ mod tests {
     use crate::shared::human_in_the_loop::{LockGuard, ReviewDocumentOperationLock};
 
     use super::{
-        PendingReviewGuard, ReviewDocumentMarker, review_document_marker,
-        review_document_marker_with,
+        PendingReviewGuard, ReviewDocumentMarker, is_displayable_review_marker,
+        review_document_marker, review_document_marker_with,
     };
+    use crate::infra::process::process_start_time;
 
     fn session(session_id: &str) -> Session {
         Session {
@@ -348,6 +375,37 @@ mod tests {
         );
     }
 
+    #[rstest]
+    fn a_relative_review_path_is_recorded_as_absolute() {
+        let temp_dir = TempDir::new().expect("temp dir creation should succeed");
+        let sessions_dir = temp_dir.path().join("sessions");
+        store::save_session_to(&sessions_dir, &session("session-a"))
+            .expect("session should be saved");
+
+        let _guard = PendingReviewGuard::for_session_with_path(
+            &sessions_dir,
+            "session-a",
+            None,
+            Path::new("fixture-draft.md"),
+            None,
+            || Ok(PathBuf::from("/editor-directory")),
+        )
+        .expect("review document marker should be added");
+        let recorded = store::load_session_from(&sessions_dir, "session-a")
+            .expect("session should load")
+            .expect("session should exist")
+            .pending_human_review_ids
+            .iter()
+            .filter_map(|review_id| review_document_marker(review_id))
+            .map(|marker| marker.path)
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            recorded,
+            vec![PathBuf::from("/editor-directory/fixture-draft.md")]
+        );
+    }
+
     #[test]
     fn review_document_metadata_is_stored_and_removed_with_its_marker() {
         let temp_dir = TempDir::new().expect("temp dir creation should succeed");
@@ -362,6 +420,7 @@ mod tests {
             None,
             &draft_path,
             Some("fixture-review-session"),
+            std::env::current_dir,
         )
         .expect("review document marker should be added");
         let stored_markers = store::load_session_from(&sessions_dir, "session-a")
@@ -480,6 +539,41 @@ mod tests {
             (completed_while_locked, final_result),
             (true, expected_marker)
         );
+    }
+
+    enum Draft {
+        Written,
+        Deleted,
+        UnderAFile,
+    }
+
+    #[rstest]
+    #[case::written(Draft::Written, true)]
+    #[case::deleted(Draft::Deleted, false)]
+    // The lookup fails with ENOTDIR, which does not show that the draft is gone.
+    #[case::lookup_failed(Draft::UnderAFile, true)]
+    fn only_a_missing_document_hides_a_live_review(#[case] draft: Draft, #[case] expected: bool) {
+        let temp_dir = TempDir::new().expect("temp dir creation should succeed");
+        let file_path = temp_dir.path().join("fixture-draft.md");
+        std::fs::write(&file_path, "Fixture draft.").expect("draft should be written");
+        let draft_path = match draft {
+            Draft::Written => file_path,
+            Draft::Deleted => temp_dir.path().join("deleted-draft.md"),
+            Draft::UnderAFile => file_path.join("draft.md"),
+        };
+        let pid = std::process::id();
+        let marker = [
+            "review-id",
+            "v3",
+            "123",
+            &draft_path.display().to_string(),
+            "",
+            &pid.to_string(),
+            &process_start_time(pid).expect("own process start time should be readable"),
+        ]
+        .join("\0");
+
+        assert_eq!(is_displayable_review_marker(&marker), expected);
     }
 
     #[rstest]

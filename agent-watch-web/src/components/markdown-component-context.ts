@@ -7,8 +7,6 @@ import type {
 import type { WebUiLinkTarget } from '#components/markdown-session-links'
 
 export type MarkdownComponentContextValue = {
-  sessionIds: ReadonlySet<string>
-  onSelectSession?: (id: string) => void
   onSelectMessage?: (sessionId: string, messageId: string) => void
   webUis: readonly WebUiLinkTarget[]
   imageSources?: Readonly<Record<string, string | null>>
@@ -26,6 +24,5 @@ export type MarkdownComponentContextValue = {
 
 export const MarkdownComponentContext =
   createContext<MarkdownComponentContextValue>({
-    sessionIds: new Set(),
     webUis: [],
   })

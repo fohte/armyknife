@@ -8,8 +8,6 @@
 
 Register provider hooks once. Keep existing entries in each file and add these commands under its top-level `hooks` object.
 
-Existing hook registrations using `a agent hook <event> [--engine <engine>]` remain accepted during migration.
-
 ### Claude Code
 
 Add the following entries to `~/.claude/settings.json`:
@@ -177,7 +175,7 @@ Codex may fire `SessionEnd` during app-server shutdown, so that event records `S
 
 On `SessionStart`, armyknife starts stale-session cleanup in the background and configures tmux pane lifecycle hooks when it can identify the tmux server. Cleanup archives sessions whose pane or working directory is gone. A pane on a stopped tmux server counts as unknown, not gone, because restoring tmux brings it back. A `Paused` session untouched for seven days is archived too, unless its pane may still belong to it.
 
-Archiving keeps unanswered proposals and todos, which can be answered once the session is restored. Seven days after archiving, cleanup deletes the record along with its cards, unless it is a `Paused` record whose pane may still belong to it or an ancestor of a session that is still kept. See [`cleanup.rs`](../../src/commands/agent/store/cleanup.rs).
+Archiving keeps unanswered proposals and todos, which can be answered once the session is restored, and until-done waits, which do not resume the session before then. Seven days after archiving, cleanup deletes the record along with its cards, unless it is a `Paused` record whose pane may still belong to it or an ancestor of a session that is still kept. See [`cleanup.rs`](../../src/commands/agent/store/cleanup.rs).
 
 ## Inspecting the current context
 

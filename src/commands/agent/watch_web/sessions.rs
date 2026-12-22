@@ -27,7 +27,9 @@ use crate::commands::agent::types::{
 };
 use crate::commands::agent::user_turn::{UserTurnKind, user_turns};
 use crate::commands::agent::vibe::VibeState;
-use crate::commands::agent::work_types::SessionWorkType;
+use crate::commands::agent::work_types::{
+    SessionWorkType, SessionWorkTypeView, WorkTypeDisplayView, work_type_views_by_session_id,
+};
 use crate::infra::github::{PrCiState, PrState};
 use crate::infra::tq::{TqClient, TqTaskDetails, TqTaskSearchResult, TqTaskSummary};
 use crate::shared::config::Config;
@@ -129,6 +131,7 @@ struct SessionRowView {
     engine: Engine,
     work_type: Option<String>,
     work_type_nav_label: Option<String>,
+    work_type_display: Option<WorkTypeDisplayView>,
     category: SessionCategory,
     kind: Option<SessionKind>,
     title: String,
@@ -142,7 +145,7 @@ struct SessionRowView {
 struct SessionRowDetails {
     category: SessionCategory,
     kind: Option<SessionKind>,
-    work_type_nav_label: Option<String>,
+    work_type_view: SessionWorkTypeView,
     title: String,
     preview: Option<String>,
     elapsed_seconds: u64,
@@ -157,7 +160,8 @@ impl SessionRowView {
             id: session.session_id.clone(),
             engine: session.engine,
             work_type: session.work_type.clone(),
-            work_type_nav_label: details.work_type_nav_label,
+            work_type_nav_label: details.work_type_view.nav_label,
+            work_type_display: details.work_type_view.display,
             category: details.category,
             kind: details.kind,
             title: details.title,
@@ -293,7 +297,7 @@ pub(super) struct SessionSnapshot {
     web_states: Vec<store::WatchWebSessionState>,
     title_by_id: HashMap<String, String>,
     repo_by_id: HashMap<String, String>,
-    work_type_nav_labels_by_id: HashMap<String, Option<String>>,
+    work_type_views_by_id: HashMap<String, SessionWorkTypeView>,
     session_revisions: HashMap<String, i64>,
     agent_response_timestamps: HashMap<String, DateTime<Utc>>,
     unanswered_proposal_titles: HashMap<String, String>,
@@ -794,18 +798,18 @@ async fn list_sessions<S: SessionSource>(
                 .signed_duration_since(last_conversation_activity_at)
                 .num_seconds()
                 .max(0) as u64;
-            let work_type_nav_label = snapshot
-                .work_type_nav_labels_by_id
+            let work_type_view = snapshot
+                .work_type_views_by_id
                 .get(&session.session_id)
                 .cloned()
-                .flatten();
+                .unwrap_or_default();
             SessionView {
                 row: SessionRowView::new(
                     session,
                     SessionRowDetails {
                         category,
                         kind,
-                        work_type_nav_label,
+                        work_type_view,
                         title,
                         preview,
                         elapsed_seconds,
@@ -969,8 +973,9 @@ fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<Sessio
     let closed_session_ids = read_store.closed_session_ids()?;
 
     let mut config = config::load_config_or_default();
-    let work_type_nav_labels_by_id = crate::commands::agent::work_types::nav_labels_by_session_id(
-        &config,
+    let work_type_views_by_id = work_type_views_by_session_id(
+        &config.agent,
+        &config.repos,
         sessions.iter().map(|session| SessionWorkType {
             session_id: &session.session_id,
             cwd: &session.cwd,
@@ -988,7 +993,7 @@ fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<Sessio
         web_states: read_store.watch_web_session_states()?,
         title_by_id,
         repo_by_id,
-        work_type_nav_labels_by_id,
+        work_type_views_by_id,
         session_revisions,
         agent_response_timestamps,
         unanswered_proposal_titles,
@@ -1099,7 +1104,7 @@ mod tests {
     };
     use crate::shared::config::{
         AgentStatusConfig, AgentStatusState, AgentWorkTypeColor, AgentWorkTypeConfig,
-        AgentWorkTypeNamedColor,
+        AgentWorkTypeMarkerConfig, AgentWorkTypeNamedColor,
     };
     use axum::body::{Body, to_bytes};
     use axum::http::{Request, StatusCode};
@@ -1236,7 +1241,8 @@ mod tests {
         session_revisions: HashMap<String, i64>,
         session_store_dir: Option<PathBuf>,
         agent_response_timestamps: HashMap<String, DateTime<Utc>>,
-        work_type_nav_labels: HashMap<String, String>,
+        work_types: HashMap<String, AgentWorkTypeConfig>,
+        work_type_fallback: Option<AgentWorkTypeMarkerConfig>,
         agent_statuses: HashMap<String, AgentStatusConfig>,
         message_loaders: super::super::messages::RouteLoaders,
         vibe_config: Arc<Config>,
@@ -1270,6 +1276,22 @@ mod tests {
                         self.pending_card_revisions.clone(),
                     ),
                 };
+            let agent_config = AgentConfig {
+                work_types: self.work_types.clone(),
+                work_type_fallback: self.work_type_fallback.clone(),
+                statuses: self.agent_statuses.clone(),
+                ..AgentConfig::default()
+            };
+            let work_type_views_by_id = work_type_views_by_session_id(
+                &agent_config,
+                &HashMap::new(),
+                self.all_sessions.iter().map(|session| SessionWorkType {
+                    session_id: &session.session_id,
+                    cwd: &session.cwd,
+                    work_type: session.work_type.as_deref(),
+                }),
+                &self.repo_by_id,
+            );
             Ok(SessionSnapshot {
                 revision,
                 sessions: self.sessions.clone(),
@@ -1278,41 +1300,14 @@ mod tests {
                 web_states: self.web_states.clone(),
                 title_by_id: self.title_by_id.clone(),
                 repo_by_id: self.repo_by_id.clone(),
-                work_type_nav_labels_by_id: self
-                    .all_sessions
-                    .iter()
-                    .filter_map(|session| {
-                        let work_type = session.work_type.as_deref()?;
-                        self.work_type_nav_labels
-                            .get(work_type)
-                            .map(|label| (session.session_id.clone(), Some(label.clone())))
-                    })
-                    .collect(),
+                work_type_views_by_id,
                 session_revisions,
                 agent_response_timestamps: self.agent_response_timestamps.clone(),
                 unanswered_proposal_titles: self.unanswered_proposal_titles.clone(),
                 unanswered_todo_titles: self.unanswered_todo_titles.clone(),
                 folded_todo_summaries: self.folded_todo_summaries.clone(),
                 pending_card_revisions,
-                agent_config: AgentConfig {
-                    work_types: self
-                        .work_type_nav_labels
-                        .iter()
-                        .map(|(work_type, nav_label)| {
-                            (
-                                work_type.clone(),
-                                AgentWorkTypeConfig {
-                                    icon: "◇".to_string(),
-                                    color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Cyan),
-                                    nav_label: Some(nav_label.clone()),
-                                    persistent: false,
-                                },
-                            )
-                        })
-                        .collect(),
-                    statuses: self.agent_statuses.clone(),
-                    ..AgentConfig::default()
-                },
+                agent_config,
                 vibe_config: self.vibe_config.clone(),
                 vibe_ancestor_loader: {
                     let archived_ancestors = self.archived_ancestors.clone();
@@ -1453,15 +1448,21 @@ mod tests {
                 snapshot.agent_config.work_types.insert(
                     "fixture-work-type".to_string(),
                     AgentWorkTypeConfig {
-                        icon: "◇".to_string(),
+                        icon: "code".to_string(),
                         color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Cyan),
                         nav_label: Some("Synthetic label".to_string()),
                         persistent: false,
                     },
                 );
-                snapshot.work_type_nav_labels_by_id.insert(
+                snapshot.work_type_views_by_id.insert(
                     "child-session".to_string(),
-                    Some("Synthetic label".to_string()),
+                    SessionWorkTypeView {
+                        nav_label: Some("Synthetic label".to_string()),
+                        display: Some(WorkTypeDisplayView {
+                            icon: "code".to_string(),
+                            color: None,
+                        }),
+                    },
                 );
                 snapshot
                     .sessions
@@ -1678,7 +1679,8 @@ mod tests {
             session_revisions: HashMap::new(),
             session_store_dir: None,
             agent_response_timestamps: HashMap::new(),
-            work_type_nav_labels: HashMap::new(),
+            work_types: HashMap::new(),
+            work_type_fallback: None,
             agent_statuses: HashMap::new(),
             message_loaders: super::super::messages::RouteLoaders::new(
                 |_| Ok(Vec::new()),
@@ -2631,6 +2633,7 @@ mod tests {
                 "engine": "claude",
                 "workType": null,
                 "workTypeNavLabel": null,
+                "workTypeDisplay": null,
                 "category": "later",
                 "isActive": true,
                 "kind": "Stopped",
@@ -2668,32 +2671,46 @@ mod tests {
         );
     }
 
+    #[rstest]
+    #[case::configured_work_type(
+        Some("sample-role"),
+        serde_json::json!("Sample roles"),
+        serde_json::json!({ "icon": "code", "color": "#0c2238" })
+    )]
+    #[case::fallback_without_work_type(
+        None,
+        serde_json::Value::Null,
+        serde_json::json!({ "icon": "ellipsis", "color": null })
+    )]
     #[tokio::test]
-    async fn session_tree_route_resolves_work_type_nav_label() {
+    async fn session_tree_route_resolves_work_type_label_and_display(
+        #[case] work_type: Option<&str>,
+        #[case] expected_nav_label: serde_json::Value,
+        #[case] expected_display: serde_json::Value,
+    ) {
         let mut source = source();
-        source.sessions[0].work_type = Some("sample-role".to_string());
+        source.sessions[0].work_type = work_type.map(str::to_string);
         source.all_sessions[0] = source.sessions[0].clone();
-        source.vibe_config = Arc::new(Config {
-            agent: AgentConfig {
-                work_types: HashMap::from([(
-                    "sample-role".to_string(),
-                    AgentWorkTypeConfig {
-                        icon: "◇".to_string(),
-                        color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Cyan),
-                        nav_label: Some("Sample roles".to_string()),
-                        persistent: false,
-                    },
-                )]),
-                ..AgentConfig::default()
+        source.work_types = HashMap::from([(
+            "sample-role".to_string(),
+            AgentWorkTypeConfig {
+                icon: "code".to_string(),
+                color: AgentWorkTypeColor::Rgb([12, 34, 56]),
+                nav_label: Some("Sample roles".to_string()),
+                persistent: false,
             },
-            ..Config::default()
+        )]);
+        source.work_type_fallback = Some(AgentWorkTypeMarkerConfig {
+            icon: "ellipsis".to_string(),
+            color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Gray),
         });
 
         let (status, tree) = session_tree_response(source, "child-session").await;
 
         let mut expected = expected_child_tree(serde_json::json!({ "mode": "repo_disabled" }));
-        expected["sessions"][0]["workType"] = serde_json::json!("sample-role");
-        expected["sessions"][0]["workTypeNavLabel"] = serde_json::json!("Sample roles");
+        expected["sessions"][0]["workType"] = serde_json::json!(work_type);
+        expected["sessions"][0]["workTypeNavLabel"] = expected_nav_label;
+        expected["sessions"][0]["workTypeDisplay"] = expected_display;
 
         assert_eq!((status, tree), (StatusCode::OK, expected));
     }
@@ -2782,6 +2799,7 @@ mod tests {
                         "engine": "claude",
                         "workType": null,
                         "workTypeNavLabel": null,
+                        "workTypeDisplay": null,
                         "category": "in_progress",
                         "isActive": true,
                         "kind": null,
@@ -2857,6 +2875,7 @@ mod tests {
                         "engine": "codex",
                         "workType": "development",
                         "workTypeNavLabel": null,
+                        "workTypeDisplay": null,
                         "category": "later",
                         "isActive": true,
                         "kind": "Stopped",
@@ -2884,6 +2903,7 @@ mod tests {
                         "engine": "claude",
                         "workType": null,
                         "workTypeNavLabel": null,
+                        "workTypeDisplay": null,
                         "category": "needs_action",
                         "isActive": true,
                         "kind": "Stopped",
@@ -3044,6 +3064,10 @@ mod tests {
                     .and_then(|work_type| response.work_type_nav_labels.get(work_type))
                     .cloned()
                     .unwrap_or(serde_json::Value::Null),
+                "workTypeDisplay": response
+                    .work_type
+                    .and_then(|work_type| response.work_type_nav_labels.get(work_type))
+                    .map(|_| serde_json::json!({ "icon": "code", "color": null })),
                 "category": category,
                 "isPaused": details.is_paused,
                 "activityStatus": if category == "in_progress" { "working" } else { "stopped" },
@@ -3426,9 +3450,15 @@ mod tests {
         ));
         source.sessions[0].work_type = Some("release-guide".to_string());
         source.all_sessions[0].work_type = Some("release-guide".to_string());
-        source
-            .work_type_nav_labels
-            .insert("release-guide".to_string(), "Guides".to_string());
+        source.work_types.insert(
+            "release-guide".to_string(),
+            AgentWorkTypeConfig {
+                icon: "code".to_string(),
+                color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Cyan),
+                nav_label: Some("Guides".to_string()),
+                persistent: false,
+            },
+        );
         let mut expected = expected_response(
             "needs_action",
             None,
@@ -3607,6 +3637,7 @@ mod tests {
             .clone();
         updated_child["elapsedSeconds"] = serde_json::json!(102);
         updated_child["workTypeNavLabel"] = serde_json::json!("Synthetic label");
+        updated_child["workTypeDisplay"] = serde_json::json!({ "icon": "code", "color": null });
         let mut fallback_child = updated_child.clone();
         fallback_child["elapsedSeconds"] = serde_json::json!(104);
         let mut full_without_token = full.clone();
