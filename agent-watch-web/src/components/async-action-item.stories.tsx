@@ -1143,6 +1143,22 @@ export const TimedOutCommandOutputIsHighlightedOnIPhone: Story = {
   ...commandSceneStory('timedOut', true, true),
 }
 
+export const UnsavedEditorInputRefusesCreatePr: Story = {
+  name: 'The toast says the PR was not created because the editor has unsaved input.',
+  args: {
+    action: {
+      id: 8,
+      kind: 'review_document',
+      reviewDocumentAction: 'Create PR',
+      sessionId: 'example-session',
+      sessionTitle: 'Review the example draft',
+      status: 'editorUnsaved',
+      createdAt: 1_800_000_000_000,
+    },
+    form: 'toast',
+  },
+}
+
 export const PrDraftConflictShowsCompare: Story = {
   name: 'The toast explains that the draft changed and offers Compare.',
   args: {

@@ -5,10 +5,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 
 import { ConversationMessageRow } from '#components/conversation-message-row'
+import { FileContentPreview } from '#components/file-content-preview'
 import {
   MarkdownMessage,
   MarkdownSessionLinksProvider,
 } from '#components/markdown-message'
+import { ReferencesAsWritten } from '#components/markdown-reference-links'
 import type { WebUiLinkTarget } from '#components/markdown-session-links'
 import { PeerMessage } from '#components/peer-message'
 import { getImageLightboxState } from '#image-lightbox-state.test'
@@ -157,7 +159,7 @@ function getPreviewUpdateResult(markdownRenderCount: number) {
   return {
     markdownRenderCount,
     sessionCardPreview:
-      document.querySelector('.session-link-card-status')?.textContent ?? null,
+      document.querySelector('.reference-card-meta')?.textContent ?? null,
   }
 }
 
@@ -182,7 +184,7 @@ it('does not reparse existing Markdown when session previews and link callbacks 
   markdownRenderMock.mockClear()
 
   const updateButton = container.querySelector('button')
-  const sessionLink = container.querySelector('a.session-link-trigger')
+  const sessionLink = container.querySelector('a.reference-link')
   if (updateButton === null || sessionLink === null) {
     throw new Error('Expected a preview update button and linked session')
   }
@@ -209,16 +211,14 @@ it('links an existing UUID when its session enters the provider', async () => {
   })
 
   const initialLinkHref =
-    container.querySelector('a.session-link-trigger')?.getAttribute('href') ??
-    null
+    container.querySelector('a.reference-link')?.getAttribute('href') ?? null
   const addSessionButton = container.querySelector('button')
   if (addSessionButton === null) {
     throw new Error('Expected a session membership update button')
   }
   await userEvent.click(addSessionButton)
-  const sessionLink = container.querySelector<HTMLAnchorElement>(
-    'a.session-link-trigger',
-  )
+  const sessionLink =
+    container.querySelector<HTMLAnchorElement>('a.reference-link')
   if (sessionLink === null) {
     throw new Error('Expected the known UUID to become a session link')
   }
@@ -229,7 +229,7 @@ it('links an existing UUID when its session enters the provider', async () => {
   ).toEqual({
     initialLinkHref: null,
     href: `?session=${membershipTarget.id}`,
-    text: membershipTarget.id.toLowerCase(),
+    text: previewTarget.title,
     selectedIds: [membershipTarget.id],
   })
 })
@@ -840,6 +840,7 @@ ${fencedCode}~~~`}</MarkdownMessage>
       text: link.textContent,
       title: link.title,
       underlineStyle: getComputedStyle(link).textDecorationStyle,
+      state: link.querySelector('svg')?.getAttribute('aria-label') ?? null,
       href: link.getAttribute('href'),
       insideCode: link.closest('code') !== null,
       insidePre: link.closest('pre') !== null,
@@ -847,13 +848,14 @@ ${fencedCode}~~~`}</MarkdownMessage>
     selectedIds: onSelectSession.mock.calls.map(([id]) => id),
   })
   const expected = {
-    text: `The session ${linkedId} is active, while ${unknownId} is unknown.\nUse ${linkedId} to open it.\nrustCopylet sessionId = "${linkedId}";\nlet unknownId = "${unknownId}";\n`,
+    text: `The session Inspect the retry path is active, while ${unknownId} is unknown.\nUse ${linkedId} to open it.\nrustCopylet sessionId = "${linkedId}";\nlet unknownId = "${unknownId}";\n`,
     highlightedCode: true,
     links: [
       {
-        text: linkedId,
+        text: 'Inspect the retry path',
         title: '',
         underlineStyle: 'dotted',
+        state: 'Working',
         href: `?session=${linkedId}`,
         insideCode: false,
         insidePre: false,
@@ -862,6 +864,7 @@ ${fencedCode}~~~`}</MarkdownMessage>
         text: linkedId,
         title: '',
         underlineStyle: 'dotted',
+        state: null,
         href: `?session=${linkedId}`,
         insideCode: true,
         insidePre: false,
@@ -870,6 +873,7 @@ ${fencedCode}~~~`}</MarkdownMessage>
         text: linkedId,
         title: '',
         underlineStyle: 'dotted',
+        state: null,
         href: `?session=${linkedId}`,
         insideCode: true,
         insidePre: true,
@@ -878,6 +882,77 @@ ${fencedCode}~~~`}</MarkdownMessage>
     selectedIds: [linkedId, linkedId],
   }
   expect(getActual()).toEqual(expected)
+})
+
+it.each([
+  ['a message', false, previewTarget.title],
+  ['a document under review', true, previewTarget.id],
+])('labels a session link in %s', (_, asWritten, text) => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <MarkdownSessionLinksProvider sessions={[previewTarget]}>
+        <ReferencesAsWritten value={asWritten}>
+          <MarkdownMessage>{previewMessage.text}</MarkdownMessage>
+        </ReferencesAsWritten>
+      </MarkdownSessionLinksProvider>,
+    )
+  })
+
+  expect(container.querySelector('a.reference-link')?.textContent).toBe(text)
+})
+
+it('keeps a session ID as written in an attached markdown file', () => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <MarkdownSessionLinksProvider sessions={[previewTarget]}>
+        <FileContentPreview
+          file={{
+            name: 'notes.md',
+            source: '/api/files/fixture-notes',
+            size: 64,
+            isImage: false,
+            previewType: 'markdown',
+            available: true,
+          }}
+          textContent={previewMessage.text}
+        />
+      </MarkdownSessionLinksProvider>,
+    )
+  })
+
+  expect(container.querySelector('a.reference-link')?.textContent).toBe(
+    previewTarget.id,
+  )
+})
+
+it('opens a sheet when a phone reader taps a session in a message', async () => {
+  const onSelectSession = vi.fn<(id: string) => void>()
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <MarkdownSessionLinksProvider
+        isMobile
+        onSelectSession={onSelectSession}
+        sessions={[previewTarget]}
+      >
+        <MarkdownMessage>{previewMessage.text}</MarkdownMessage>
+      </MarkdownSessionLinksProvider>,
+    )
+  })
+
+  const link = container.querySelector('a.reference-link')
+  if (link === null) throw new Error('Expected a session link')
+  await act(async () => userEvent.click(link))
+
+  const getActual = () => ({
+    sheet:
+      document.querySelector('[role="dialog"]')?.getAttribute('aria-label') ??
+      null,
+    selectedIds: onSelectSession.mock.calls.map(([id]) => id),
+  })
+  expect(getActual()).toEqual({ sheet: 'Reference', selectedIds: [] })
 })
 
 it('confirms the cwd before execution and shows the returned status', async () => {

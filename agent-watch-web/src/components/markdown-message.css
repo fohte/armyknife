@@ -150,15 +150,11 @@
   font-size: 0.9em;
 }
 
-.markdown-message a,
+.markdown-message a:not(.reference-link),
 .markdown-message .markdown-link-text {
   color: var(--aw-color-brand);
   text-decoration: underline;
   text-underline-offset: 2px;
-}
-
-.markdown-message a.session-link-trigger {
-  text-decoration-style: dotted;
 }
 
 .markdown-web-ui-link {

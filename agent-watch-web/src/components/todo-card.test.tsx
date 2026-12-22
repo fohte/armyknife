@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
+import { sessionBubbleIcon } from '#components/session-reference-state'
 import { TodoCard } from '#components/todo-card'
 import type { SessionLinkTarget } from '#types'
 
@@ -25,6 +26,7 @@ const linkedSession: SessionLinkTarget = {
   task: null,
   title: 'Inspect the retry path',
 }
+const linkedSessionMarkup = `<a class="reference-link" href="?session=${linkedSessionId}" rel="noopener noreferrer" target="_blank" id="[generated]"><svg role="img" aria-label="Stopped" class="reference-link-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--aw-color-neutral);"><path d="${sessionBubbleIcon}"></path></svg><span class="reference-link-title">Inspect the retry path</span></a>`
 const onSelectSession = vi.fn<(id: string) => void>()
 
 let container: HTMLDivElement
@@ -363,8 +365,8 @@ it('renders task detail and completion comments as markdown', () => {
   })
 
   expect(snapshot()).toEqual({
-    detail: `<p>Review <a class="session-link-trigger" href="?session=${linkedSessionId}" rel="noopener noreferrer" target="_blank" id="[generated]">${linkedSessionId}</a>, <strong>the preview</strong>, and <a href="https://example.test" target="_blank" rel="noopener noreferrer">read the guide</a>.</p>`,
-    completionComment: `<p>The <a class="session-link-trigger" href="?session=${linkedSessionId}" rel="noopener noreferrer" target="_blank" id="[generated]">${linkedSessionId}</a> <a href="https://example.test" target="_blank" rel="noopener noreferrer">preview</a> is <strong>ready</strong>.</p>`,
+    detail: `<p>Review ${linkedSessionMarkup}, <strong>the preview</strong>, and <a href="https://example.test" target="_blank" rel="noopener noreferrer">read the guide</a>.</p>`,
+    completionComment: `<p>The ${linkedSessionMarkup} <a href="https://example.test" target="_blank" rel="noopener noreferrer">preview</a> is <strong>ready</strong>.</p>`,
     selectedSessions: [linkedSessionId, linkedSessionId],
   })
 })

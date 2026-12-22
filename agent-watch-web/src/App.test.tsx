@@ -6673,7 +6673,10 @@ it('shows every close check in Activity and opens the failed worktree in a termi
       text: normalizedActivity?.textContent,
       time: normalizedTime,
       buttons,
-      conversationLine: conversationLine?.textContent,
+      conversationLine: conversationLine?.textContent.replace(
+        / · \d{2}:\d{2}$/,
+        ' · <time>',
+      ),
     }
   }
   expect(activitySnapshot()).toEqual({
@@ -6681,7 +6684,7 @@ it('shows every close check in Activity and opens the failed worktree in a termi
     time: '<time>',
     buttons: ['Close and keep worktree', 'Retry', 'Open in terminal'],
     conversationLine:
-      'Close failedLeft in the worktree: 2 uncommitted files, branch not merged, 2 running processesClose and keep worktreeRetry',
+      'Close failedLeft in the worktree: 2 uncommitted files, branch not merged, 2 running processesClose and keep worktreeRetry · <time>',
   })
 
   await act(async () => {
@@ -11341,7 +11344,7 @@ it('opens a known session ID from a conversation message', async () => {
     replyEnabled: true,
     actionsSettled: 'true',
     linkTitle: '',
-    linkClass: 'session-link-trigger',
+    linkClass: 'reference-link',
     underlineStyle: 'dotted',
   })
 })

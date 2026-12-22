@@ -72,7 +72,7 @@
   color: var(--aw-color-error);
 }
 
-.chat-peer-label .session-link-trigger,
+.chat-peer-label .reference-link,
 .chat-peer-label .chat-peer-session-name {
   min-width: 0;
   overflow: hidden;
@@ -81,13 +81,11 @@
   white-space: nowrap;
 }
 
-.chat-peer-label .session-link-trigger {
-  padding: 0;
-  background: transparent;
-  color: var(--aw-text-primary);
+.chat-peer-label .reference-link {
   font-size: inherit;
   font-weight: 700;
   text-decoration-color: var(--aw-border-dashed);
+  text-underline-offset: 3px;
 }
 
 .chat-peer-content {

@@ -1,8 +1,10 @@
 import { getPendingCritReviewUrl } from '#components/conversation-crit-url'
-import type {
-  EditorReviewDocumentState,
-  ReviewDocumentSummary,
-} from '#components/conversation-pane-response'
+import {
+  isNewIssueDraft,
+  kindLabel,
+  type ReviewDocumentSummariesState,
+  shortTargetLabel,
+} from '#components/review-document-summary'
 import { getSessionPullRequests } from '#components/session-pull-request-utils'
 import type { BackgroundTask, ChatItem, Session, ToolOperation } from '#types'
 
@@ -44,28 +46,34 @@ function critReviewDetail(session: Session) {
     : `crit · PR #${String(pullRequest.number)}`
 }
 
-function editorDocumentDetail(document: ReviewDocumentSummary | null) {
-  if (document === null) return 'Draft'
-  switch (document.kind) {
-    case 'pr_draft':
-      return `PR draft${document.target.branch === undefined ? '' : ` · ${document.target.branch}`}`
-    case 'issue_comment':
-      return document.target.issueNumber === undefined
-        ? 'Issue comment'
-        : `Issue comment #${String(document.target.issueNumber)}`
-    case 'issue_body':
-      return document.target.issueNumber === undefined
-        ? 'Issue body'
-        : `Issue body #${String(document.target.issueNumber)}`
-    case 'review_replies':
-      return document.target.pullRequestNumber === undefined
-        ? 'Review replies'
-        : `Review replies on PR #${String(document.target.pullRequestNumber)}`
-    case 'draft':
-      return document.target.title === undefined
-        ? 'Draft'
-        : `Draft: ${document.target.title}`
+function draftReviewDetail(
+  count: number,
+  state: ReviewDocumentSummariesState | null,
+) {
+  const countLabel = `${String(count)} ${count === 1 ? 'draft' : 'drafts'}`
+  if (state?.status === 'unavailable') {
+    return `${countLabel} · Draft details are unavailable`
   }
+  const summaries = state?.summaries ?? []
+  const [first] = summaries
+  // A list that is still reloading lacks the drafts opened after it was loaded.
+  if (first === undefined || summaries.length !== count) return countLabel
+  if (count === 1) {
+    const kind = kindLabel(first)
+    const target = shortTargetLabel(first)
+    return target === '' || target === kind ? kind : `${kind} · ${target}`
+  }
+  const { repository } = first.target
+  if (
+    repository !== undefined &&
+    summaries.every(
+      (summary) =>
+        isNewIssueDraft(summary) && summary.target.repository === repository,
+    )
+  ) {
+    return `${String(count)} new issues · ${repository}`
+  }
+  return `${countLabel} · ${[...new Set(summaries.map(kindLabel))].join(', ')}`
 }
 
 export function getConversationStatusBandState({
@@ -73,13 +81,13 @@ export function getConversationStatusBandState({
   messages,
   backgroundTasks,
   activeTool,
-  editorReviewDocument = null,
+  reviewDocumentSummaries = null,
 }: {
   session: Session
   messages: readonly ChatItem[]
   backgroundTasks: readonly BackgroundTask[]
   activeTool?: ToolOperation
-  editorReviewDocument?: EditorReviewDocumentState | null
+  reviewDocumentSummaries?: ReviewDocumentSummariesState | null
 }): ConversationStatusBandState | null {
   const isCompacting = session.isCompacting === true
   const isWaitingForBackgroundTasks = session.waitingForBackgroundTasks === true
@@ -113,24 +121,15 @@ export function getConversationStatusBandState({
       }
     }
   }
-  if (session.reviewDocumentId != null) {
-    const documentCount = Math.max(1, session.reviewDocumentCount ?? 1)
-    const draftLabel = `${String(documentCount)} ${documentCount === 1 ? 'draft' : 'drafts'}`
-    const editorDetail =
-      editorReviewDocument?.status === 'unavailable'
-        ? 'Draft details are unavailable'
-        : `${editorDocumentDetail(
-            editorReviewDocument?.status === 'ready'
-              ? editorReviewDocument.summary
-              : null,
-          )} is in the editor`
+  const draftCount = session.reviewDocumentIds?.length ?? 0
+  if (draftCount > 0) {
     const critDetail =
       isWaitingForUser && getPendingCritReviewUrl(session) !== null
         ? ` · ${critReviewDetail(session)}`
         : ''
     return {
       kind: 'draft-review',
-      detail: `${draftLabel} · ${editorDetail}${critDetail}`,
+      detail: `${draftReviewDetail(draftCount, reviewDocumentSummaries)}${critDetail}`,
     }
   }
   if (isWorking) return { kind: 'working', detail: null }

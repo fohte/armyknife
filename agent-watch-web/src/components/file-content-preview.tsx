@@ -4,6 +4,7 @@ import { useState } from 'react'
 
 import { ImageLightbox } from '#components/image-lightbox'
 import { MarkdownMessage } from '#components/markdown-message'
+import { ReferencesAsWritten } from '#components/markdown-reference-links'
 import { SyntaxCodeBlock } from '#components/syntax-code-block'
 import type { ChatItem } from '#types'
 
@@ -66,12 +67,14 @@ function TextPreview({
         <span className="chat-file-preview-loading">Loading preview…</span>
       ) : null
     ) : file.previewType === 'markdown' ? (
-      <MarkdownMessage
-        className="chat-file-markdown-preview"
-        unmappedImagePathsAreLocal={false}
-      >
-        {content}
-      </MarkdownMessage>
+      <ReferencesAsWritten value>
+        <MarkdownMessage
+          className="chat-file-markdown-preview"
+          unmappedImagePathsAreLocal={false}
+        >
+          {content}
+        </MarkdownMessage>
+      </ReferencesAsWritten>
     ) : (
       <SyntaxCodeBlock
         className="chat-file-text-preview"

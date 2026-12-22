@@ -141,7 +141,7 @@ it.each([
 
     const label = container.querySelector<HTMLElement>('.chat-peer-label')
     const name = label?.querySelector<HTMLElement>(
-      '.session-link-trigger, .chat-peer-session-name',
+      '.reference-link, .chat-peer-session-name',
     )
     const time = label?.querySelector('time')
     const labelBounds = label?.getBoundingClientRect()
@@ -367,8 +367,8 @@ it.each([
 
     const getActual = () => ({
       label: container.querySelector('.chat-peer-label')?.textContent ?? null,
-      linkCount: container.querySelectorAll('.session-link-trigger').length,
-      card: document.querySelector('.session-link-card')?.textContent ?? null,
+      linkCount: container.querySelectorAll('.reference-link').length,
+      card: document.querySelector('.reference-card')?.textContent ?? null,
       contentRole:
         container.querySelector('.chat-peer-content')?.getAttribute('role') ??
         null,
@@ -435,4 +435,74 @@ it('keeps Markdown block spacing inside peer messages', () => {
     markdownWhiteSpace: 'normal',
     paragraphWhiteSpace: 'pre-line',
   })
+})
+
+const mentionedSession: SessionLinkTarget = {
+  id: '44444444-4444-4444-8444-444444444444',
+  title: 'Inspect an example workflow',
+  task: null,
+  repo: 'example/project',
+}
+
+function renderPeerMentioningSession({ isMobile }: { isMobile: boolean }) {
+  const onSelectPeer = vi.fn<(id: string) => void>()
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <MarkdownSessionLinksProvider
+        sessions={[linkedLongSession, mentionedSession]}
+        isMobile={isMobile}
+      >
+        <PeerMessage
+          message={{
+            type: 'peer',
+            direction: 'from',
+            session_id: linkedLongSession.id,
+            content: [{ type: 'text', text: `See ${mentionedSession.id}.` }],
+          }}
+          onSelectSession={onSelectPeer}
+        />
+      </MarkdownSessionLinksProvider>,
+    )
+  })
+  const link = container.querySelector('.chat-peer-content a.reference-link')
+  if (link === null) throw new Error('Expected a session link in the message')
+  return { link, onSelectPeer }
+}
+
+it.each([
+  { name: 'Enter', key: '{Enter}' },
+  { name: 'Space', key: ' ' },
+])(
+  'does not open the peer when $name is pressed in a sheet from its message',
+  async ({ key }) => {
+    const { link, onSelectPeer } = renderPeerMentioningSession({
+      isMobile: true,
+    })
+    await act(async () => userEvent.click(link))
+
+    await act(async () => userEvent.keyboard(key))
+
+    const getActual = () => ({
+      opened: onSelectPeer.mock.calls,
+      sheetOpen: document.querySelector('.reference-sheet') !== null,
+    })
+    expect(getActual()).toEqual({ opened: [], sheetOpen: true })
+  },
+)
+
+it('does not open the peer when a hover card from its message is clicked', async () => {
+  const { link, onSelectPeer } = renderPeerMentioningSession({
+    isMobile: false,
+  })
+  await act(async () => {
+    await userEvent.hover(link)
+    await new Promise((resolve) => setTimeout(resolve, 250))
+  })
+  const card = document.querySelector('.reference-card')
+  if (card === null) throw new Error('Expected the hover card')
+
+  await act(async () => userEvent.click(card))
+
+  expect(onSelectPeer.mock.calls).toEqual([])
 })

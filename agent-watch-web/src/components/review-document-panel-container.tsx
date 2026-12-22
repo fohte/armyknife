@@ -23,7 +23,6 @@ type ReviewDocumentPanelContainerProps = {
   sessionId: string
   sessionTitle: string
   summary: ReviewDocumentSummary
-  summaries: readonly ReviewDocumentSummary[]
   state: ReviewDocumentState
   setStates: Dispatch<SetStateAction<ReviewDocumentStates>>
   updateState: (
@@ -33,7 +32,6 @@ type ReviewDocumentPanelContainerProps = {
   refreshDocument: () => void
   run: ReturnType<typeof useSessionOperations>['run']
   feedback: ReturnType<typeof useOptionalAsyncActionFeedback>
-  actionTimelineIndex?: number
   isMobile: boolean
   onSelectDocument: (id: string) => void
   onOpenConflict: () => void
@@ -44,7 +42,6 @@ export function ReviewDocumentPanelContainer({
   sessionId,
   sessionTitle,
   summary,
-  summaries,
   state,
   setStates,
   updateState,
@@ -52,7 +49,6 @@ export function ReviewDocumentPanelContainer({
   refreshDocument,
   run,
   feedback,
-  actionTimelineIndex,
   isMobile,
   onSelectDocument,
   onOpenConflict,
@@ -76,7 +72,6 @@ export function ReviewDocumentPanelContainer({
       sessionTitle,
       feedback,
       {
-        timelineIndex: actionTimelineIndex,
         invalidateReads,
         refreshDocument,
         onOpenDraftConflict: openDraftConflict,
@@ -95,7 +90,6 @@ export function ReviewDocumentPanelContainer({
   return (
     <ReviewDocumentPanel
       summary={summary}
-      summaries={summaries}
       isMobile={isMobile}
       canSave={summary.canSave}
       canFinish={summary.canFinish}
@@ -116,8 +110,8 @@ export function ReviewDocumentPanelContainer({
       reeditLoadedAt={state.reeditLoadedAt ?? null}
       reeditBannerDismissed={state.reeditBannerDismissed ?? false}
       error={state.saveError}
+      refusedButtonLabel={state.refusedButtonLabel}
       view={state.view}
-      onSelectDocument={onSelectDocument}
       onCompare={() => {
         updateState((current) => ({ ...current, conflictView: 'compare' }))
       }}
@@ -199,7 +193,7 @@ export function ReviewDocumentPanelContainer({
       onSave={() => {
         onAction('save')
       }}
-      onFinish={() => {
+      onFinish={(buttonLabel) => {
         requestReviewDocumentAction(
           sessionId,
           document,
@@ -214,11 +208,11 @@ export function ReviewDocumentPanelContainer({
               document.frontmatter,
               false,
             ),
-            timelineIndex: actionTimelineIndex,
             invalidateReads,
             refreshDocument,
             onOpenDraftConflict: openDraftConflict,
             conflictActionLabel: 'Send back',
+            buttonLabel,
           },
         )
       }}
@@ -234,11 +228,11 @@ export function ReviewDocumentPanelContainer({
           feedback,
           {
             frontmatter: frontmatterForReviewFinish(document.frontmatter, true),
-            timelineIndex: actionTimelineIndex,
             invalidateReads,
             refreshDocument,
             onOpenDraftConflict: openDraftConflict,
             conflictActionLabel: 'Approve for translation',
+            buttonLabel: 'Approve for translation',
           },
         )
       }}
