@@ -517,7 +517,6 @@ mod tests {
             ProposalItem {
                 seq: 1,
                 created_at: timestamp("2026-06-01T11:59:56Z"),
-                resolved_at: Some(timestamp("2026-06-01T11:59:59Z")),
                 item: ChatItem::Proposal {
                     seq: 1,
                     title: "An old resolved proposal".to_string(),
@@ -533,7 +532,6 @@ mod tests {
             ProposalItem {
                 seq: 2,
                 created_at: timestamp("2026-06-01T11:59:56Z"),
-                resolved_at: Some(timestamp("2026-06-01T12:00:01Z")),
                 item: ChatItem::Proposal {
                     seq: 2,
                     title: "A recently resolved proposal".to_string(),
@@ -552,7 +550,6 @@ mod tests {
             ProposalItem {
                 seq: 4,
                 created_at: timestamp("2026-06-01T12:00:01Z"),
-                resolved_at: Some(timestamp("2026-06-01T12:00:02Z")),
                 item: ChatItem::Proposal {
                     seq: 4,
                     title: "A recent proposal".to_string(),
@@ -571,7 +568,6 @@ mod tests {
             ProposalItem {
                 seq: 3,
                 created_at: timestamp("2026-06-01T11:59:57Z"),
-                resolved_at: None,
                 item: ChatItem::Proposal {
                     seq: 3,
                     title: "A pending proposal".to_string(),

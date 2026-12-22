@@ -435,7 +435,6 @@ mod tests {
             ProposalItem {
                 seq: 1,
                 created_at: timestamp("2026-06-01T12:01:00Z"),
-                resolved_at: Some(timestamp("2026-06-01T12:07:00Z")),
                 item: ChatItem::Proposal {
                     seq: 1,
                     title: "A resolved proposal".to_string(),
@@ -460,7 +459,6 @@ mod tests {
             ProposalItem {
                 seq: 4,
                 created_at: timestamp("2026-06-01T12:00:30Z"),
-                resolved_at: Some(timestamp("2026-06-01T12:08:00Z")),
                 item: ChatItem::Proposal {
                     seq: 4,
                     title: "A withdrawn proposal".to_string(),
@@ -476,7 +474,6 @@ mod tests {
             ProposalItem {
                 seq: 2,
                 created_at: timestamp("2026-06-01T12:00:10Z"),
-                resolved_at: None,
                 item: ChatItem::Proposal {
                     seq: 2,
                     title: "A pending proposal".to_string(),
@@ -498,7 +495,6 @@ mod tests {
             ProposalItem {
                 seq: 3,
                 created_at: timestamp("2026-06-01T12:00:30Z"),
-                resolved_at: None,
                 item: ChatItem::Proposal {
                     seq: 3,
                     title: "A later pending proposal".to_string(),
@@ -701,7 +697,7 @@ mod tests {
                 text: "after".to_string(),
                 timestamp: Some("2026-06-01T12:05:00+00:00".to_string()),
             },
-            proposals[1].item.clone(),
+            proposals[2].item.clone(),
             ChatItem::Todo {
                 seq: 2,
                 title: "A pending todo".to_string(),

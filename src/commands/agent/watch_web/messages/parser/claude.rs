@@ -1104,7 +1104,6 @@ mod tests {
                     created_at: DateTime::parse_from_rfc3339("2026-06-01T12:30:00Z")
                         .unwrap()
                         .with_timezone(&Utc),
-                    resolved_at: None,
                     item: proposal.clone(),
                 }],
             )
@@ -1246,13 +1245,11 @@ mod tests {
                     ProposalItem {
                         seq: 1,
                         created_at: created_at("2026-06-01T12:01:00Z"),
-                        resolved_at: Some(created_at("2026-06-01T12:06:00Z")),
                         item: unplaced_proposal.clone(),
                     },
                     ProposalItem {
                         seq: 2,
                         created_at: created_at("2026-06-01T12:03:30Z"),
-                        resolved_at: None,
                         item: recorded_proposal.clone(),
                     },
                 ],
@@ -1328,7 +1325,6 @@ mod tests {
             created_at: DateTime::parse_from_rfc3339("2026-06-01T12:01:00Z")
                 .unwrap()
                 .with_timezone(&Utc),
-            resolved_at: None,
             item: proposal.clone(),
         };
 

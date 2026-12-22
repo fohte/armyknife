@@ -9,7 +9,6 @@ use crate::commands::agent::store::AgentProposal;
 pub(super) struct ProposalItem {
     pub(super) seq: i64,
     pub(super) created_at: DateTime<Utc>,
-    pub(super) resolved_at: Option<DateTime<Utc>>,
     pub(super) item: ChatItem,
 }
 
@@ -25,7 +24,6 @@ pub(super) fn proposal_chat_item(proposal: &AgentProposal) -> Result<ProposalIte
     Ok(ProposalItem {
         seq: proposal.seq,
         created_at: proposal.created_at,
-        resolved_at: proposal.resolved_at,
         item: ChatItem::Proposal {
             seq: proposal.seq,
             title: body.title,
@@ -146,7 +144,6 @@ mod tests {
             ProposalItem {
                 seq: 1,
                 created_at: timestamp("2026-06-01T12:01:00Z"),
-                resolved_at: Some(timestamp("2026-06-01T12:06:00Z")),
                 item: ChatItem::Proposal {
                     seq: 1,
                     title: "Choose a response".to_string(),
