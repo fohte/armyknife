@@ -1405,12 +1405,20 @@ async fn retry_after_a_lost_comment_response_adopts_the_post_without_reposting(
     test_dir: TempDir,
     #[case] use_watch_web_scope: bool,
 ) {
-    let posted_comments = vec![make_remote_comment(
+    let filler_ids: Vec<_> = (0..100)
+        .map(|index| format!("IC_earlier_{index}"))
+        .collect();
+    let mut posted_comments: Vec<_> = filler_ids
+        .iter()
+        .enumerate()
+        .map(|(index, id)| make_remote_comment("otheruser", id, index as i64, "Earlier comment"))
+        .collect();
+    posted_comments.push(make_remote_comment(
         "testuser",
         "IC_posted",
         99999,
         "New comment",
-    )];
+    ));
     let (mock, storage) = TestSetup::new(test_dir.path())
         .comments_after_initial_fetch(Some((posted_comments, "2024-01-01T12:00:01Z")))
         .comments_after_initial_fetch_created_at(Some("2099-01-01T12:00:00Z"))
@@ -1472,6 +1480,24 @@ async fn retry_after_a_lost_comment_response_adopts_the_post_without_reposting(
                 && request.url.path() == "/repos/owner/repo/issues/123/comments"
         })
         .count();
+    let expected_base_comments = if use_watch_web_scope {
+        vec![CommentSnapshot {
+            id: "IC_posted".to_owned(),
+            body: "New comment".to_owned(),
+        }]
+    } else {
+        filler_ids
+            .iter()
+            .map(|id| CommentSnapshot {
+                id: id.clone(),
+                body: "Earlier comment".to_owned(),
+            })
+            .chain([CommentSnapshot {
+                id: "IC_posted".to_owned(),
+                body: "New comment".to_owned(),
+            }])
+            .collect()
+    };
 
     assert_eq!(
         (
@@ -1495,10 +1521,7 @@ async fn retry_after_a_lost_comment_response_adopts_the_post_without_reposting(
             1,
             false,
             false,
-            Some(vec![CommentSnapshot {
-                id: "IC_posted".to_owned(),
-                body: "New comment".to_owned(),
-            }]),
+            Some(expected_base_comments),
         ),
     );
 }
