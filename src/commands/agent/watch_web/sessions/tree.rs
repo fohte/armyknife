@@ -165,7 +165,8 @@ pub(super) async fn session_tree<S: SessionSource>(
             .filter(|(session_id, _)| missing_repo_ids.contains(session_id)),
     );
     let work_type_views_by_id = work_type_views_by_session_id(
-        &snapshot.vibe_config,
+        &snapshot.agent_config,
+        &snapshot.vibe_config.repos,
         tree_sessions.iter().map(|session| SessionWorkType {
             session_id: &session.session_id,
             cwd: &session.cwd,

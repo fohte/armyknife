@@ -995,7 +995,8 @@ fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<Sessio
 
     let mut config = config::load_config_or_default();
     let work_type_views_by_id = work_type_views_by_session_id(
-        &config,
+        &config.agent,
+        &config.repos,
         sessions.iter().map(|session| SessionWorkType {
             session_id: &session.session_id,
             cwd: &session.cwd,
@@ -1004,9 +1005,6 @@ fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<Sessio
         &repo_by_id,
     );
     let agent_config = std::mem::take(&mut config.agent);
-    // The session tree resolves work types from `vibe_config`.
-    config.agent.work_types = agent_config.work_types.clone();
-    config.agent.work_type_fallback = agent_config.work_type_fallback.clone();
 
     Ok(SessionSnapshot {
         revision,
@@ -1264,7 +1262,8 @@ mod tests {
         session_revisions: HashMap<String, i64>,
         session_store_dir: Option<PathBuf>,
         agent_response_timestamps: HashMap<String, DateTime<Utc>>,
-        work_type_nav_labels: HashMap<String, String>,
+        work_types: HashMap<String, AgentWorkTypeConfig>,
+        work_type_fallback: Option<AgentWorkTypeMarkerConfig>,
         agent_statuses: HashMap<String, AgentStatusConfig>,
         message_loaders: super::super::messages::RouteLoaders,
         vibe_config: Arc<Config>,
@@ -1301,32 +1300,14 @@ mod tests {
                     ),
                 };
             let agent_config = AgentConfig {
-                work_types: self
-                    .work_type_nav_labels
-                    .iter()
-                    .map(|(work_type, nav_label)| {
-                        (
-                            work_type.clone(),
-                            AgentWorkTypeConfig {
-                                icon: "code".to_string(),
-                                color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Cyan),
-                                nav_label: Some(nav_label.clone()),
-                                persistent: false,
-                            },
-                        )
-                    })
-                    .collect(),
+                work_types: self.work_types.clone(),
+                work_type_fallback: self.work_type_fallback.clone(),
                 statuses: self.agent_statuses.clone(),
                 ..AgentConfig::default()
             };
             let work_type_views_by_id = work_type_views_by_session_id(
-                &Config {
-                    agent: AgentConfig {
-                        work_types: agent_config.work_types.clone(),
-                        ..AgentConfig::default()
-                    },
-                    ..Config::default()
-                },
+                &agent_config,
+                &HashMap::new(),
                 self.all_sessions.iter().map(|session| SessionWorkType {
                     session_id: &session.session_id,
                     cwd: &session.cwd,
@@ -1732,7 +1713,8 @@ mod tests {
             session_revisions: HashMap::new(),
             session_store_dir: None,
             agent_response_timestamps: HashMap::new(),
-            work_type_nav_labels: HashMap::new(),
+            work_types: HashMap::new(),
+            work_type_fallback: None,
             agent_statuses: HashMap::new(),
             message_loaders: super::super::messages::RouteLoaders::new(
                 |_| Ok(Vec::new()),
@@ -2745,24 +2727,18 @@ mod tests {
         let mut source = source();
         source.sessions[0].work_type = work_type.map(str::to_string);
         source.all_sessions[0] = source.sessions[0].clone();
-        source.vibe_config = Arc::new(Config {
-            agent: AgentConfig {
-                work_types: HashMap::from([(
-                    "sample-role".to_string(),
-                    AgentWorkTypeConfig {
-                        icon: "code".to_string(),
-                        color: AgentWorkTypeColor::Rgb([12, 34, 56]),
-                        nav_label: Some("Sample roles".to_string()),
-                        persistent: false,
-                    },
-                )]),
-                work_type_fallback: Some(AgentWorkTypeMarkerConfig {
-                    icon: "ellipsis".to_string(),
-                    color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Gray),
-                }),
-                ..AgentConfig::default()
+        source.work_types = HashMap::from([(
+            "sample-role".to_string(),
+            AgentWorkTypeConfig {
+                icon: "code".to_string(),
+                color: AgentWorkTypeColor::Rgb([12, 34, 56]),
+                nav_label: Some("Sample roles".to_string()),
+                persistent: false,
             },
-            ..Config::default()
+        )]);
+        source.work_type_fallback = Some(AgentWorkTypeMarkerConfig {
+            icon: "ellipsis".to_string(),
+            color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Gray),
         });
 
         let (status, tree) = session_tree_response(source, "child-session").await;
@@ -3510,9 +3486,15 @@ mod tests {
         ));
         source.sessions[0].work_type = Some("release-guide".to_string());
         source.all_sessions[0].work_type = Some("release-guide".to_string());
-        source
-            .work_type_nav_labels
-            .insert("release-guide".to_string(), "Guides".to_string());
+        source.work_types.insert(
+            "release-guide".to_string(),
+            AgentWorkTypeConfig {
+                icon: "code".to_string(),
+                color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Cyan),
+                nav_label: Some("Guides".to_string()),
+                persistent: false,
+            },
+        );
         let mut expected = expected_response(
             "needs_action",
             None,

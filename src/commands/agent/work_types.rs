@@ -4,7 +4,8 @@ use std::path::Path;
 use serde::Serialize;
 
 use crate::shared::config::{
-    AgentWorkTypeColor, AgentWorkTypeConfig, AgentWorkTypeMarkerConfig, Config, codicon_glyph,
+    AgentConfig, AgentWorkTypeColor, AgentWorkTypeConfig, AgentWorkTypeMarkerConfig, Config,
+    RepoConfig, codicon_glyph,
 };
 
 pub(crate) type WorkTypes = HashMap<String, AgentWorkTypeConfig>;
@@ -68,10 +69,13 @@ pub(crate) struct WorkTypeResolver {
 
 impl WorkTypeResolver {
     pub(crate) fn from_config(config: &Config) -> Self {
+        Self::from_parts(&config.agent, &config.repos)
+    }
+
+    fn from_parts(agent: &AgentConfig, repos: &HashMap<String, RepoConfig>) -> Self {
         Self {
-            global_work_types: config.agent.work_types.clone(),
-            repository_work_types: config
-                .repos
+            global_work_types: agent.work_types.clone(),
+            repository_work_types: repos
                 .iter()
                 .filter(|(_, repo)| !repo.agent.work_types.is_empty())
                 .map(|(repo_id, repo)| (repo_id.clone(), repo.agent.work_types.clone()))
@@ -147,14 +151,15 @@ pub(crate) struct SessionWorkTypeView {
 }
 
 pub(crate) fn work_type_views_by_session_id<'a>(
-    config: &Config,
+    agent: &AgentConfig,
+    repos: &HashMap<String, RepoConfig>,
     sessions: impl IntoIterator<Item = SessionWorkType<'a>>,
     repo_by_id: &HashMap<String, String>,
 ) -> HashMap<String, SessionWorkTypeView> {
-    let resolver = WorkTypeResolver::from_config(config);
+    let resolver = WorkTypeResolver::from_parts(agent, repos);
     let mut effective_work_types_by_repo = HashMap::<String, WorkTypes>::new();
     let no_work_types = WorkTypes::default();
-    let fallback = config.agent.work_type_fallback.as_ref();
+    let fallback = agent.work_type_fallback.as_ref();
 
     sessions
         .into_iter()
@@ -411,7 +416,7 @@ mod tests {
             }),
         };
         assert_eq!(
-            work_type_views_by_session_id(&config, sessions, &repo_by_id),
+            work_type_views_by_session_id(&config.agent, &config.repos, sessions, &repo_by_id),
             HashMap::from([
                 (
                     "repo-session".to_owned(),
