@@ -642,7 +642,7 @@ mod tests {
                         {
                             "databaseId": 4,
                             "author": { "login": "testuser" },
-                            "body": resolved_reply,
+                            "body": "Resolved reply",
                             "createdAt": "2024-01-15T10:01:00Z",
                             "path": "src/other.rs",
                             "line": 3,
@@ -896,13 +896,10 @@ mod tests {
             "replyTo": null,
             "pullRequestReview": { "databaseId": 1 }
         });
-        let posted_reply_body = indoc! {"
-            Draft reply
-        "};
         let posted_reply = serde_json::json!({
             "databaseId": 2,
             "author": { "login": "testuser" },
-            "body": posted_reply_body,
+            "body": "Draft reply",
             "createdAt": "2099-01-15T10:01:00Z",
             "path": "src/example.rs",
             "line": 9,
@@ -982,6 +979,224 @@ mod tests {
                 post_attempt_path.exists(),
             ),
             (true, true, Ok(()), 1, vec![None], false),
+        );
+    }
+
+    #[tokio::test]
+    async fn retry_after_a_partial_reply_push_posts_only_the_remaining_reply() {
+        let directory = TempDir::new().expect("fixture directory should be created");
+        let storage = ThreadStorage::with_dir(directory.path().join("owner/repository/42"));
+        storage
+            .write_threads(indoc! {"
+                ---
+                pr: 42
+                repo: owner/repository
+                pulled_at: 2024-01-15T10:00:00Z
+                submit: true
+                ---
+
+                <!-- thread: RT_first path: src/first.rs:4 -->
+                - [ ] resolve
+                <!-- comment: @reviewer 2024-01-15T09:00:00Z -->
+                First review comment
+                <!-- /comment -->
+                First reply
+
+                <!-- thread: RT_second path: src/second.rs:8 -->
+                - [ ] resolve
+                <!-- comment: @reviewer 2024-01-15T09:00:00Z -->
+                Second review comment
+                <!-- /comment -->
+                Second reply
+
+            "})
+            .expect("fixture threads should be written");
+        let second_draft = indoc! {"
+            Second reply
+        "};
+        let post_attempt_path = storage
+            .threads_path()
+            .with_file_name("threads.md.post-attempt");
+        let comment = |database_id, author, body, created_at, reply_to, path, line| {
+            serde_json::json!({
+                "databaseId": database_id,
+                "author": { "login": author },
+                "body": body,
+                "createdAt": created_at,
+                "path": path,
+                "line": line,
+                "startLine": null,
+                "originalLine": line,
+                "originalStartLine": null,
+                "diffHunk": "@@ example @@",
+                "replyTo": reply_to.map(|database_id| serde_json::json!({
+                    "databaseId": database_id
+                })),
+                "pullRequestReview": { "databaseId": 1 }
+            })
+        };
+        let thread = |thread_id, path, line, root_id, root_body, reply| {
+            let root_comment = comment(
+                root_id,
+                "reviewer",
+                root_body,
+                "2024-01-15T09:00:00Z",
+                None,
+                path,
+                line,
+            );
+            let mut comments = vec![root_comment];
+            if let Some(reply) = reply {
+                comments.push(reply);
+            }
+            serde_json::json!({
+                "id": thread_id,
+                "isResolved": false,
+                "diffSide": "RIGHT",
+                "startDiffSide": null,
+                "comments": { "nodes": comments }
+            })
+        };
+        let first_root = thread(
+            "RT_first",
+            "src/first.rs",
+            4,
+            1,
+            "First review comment",
+            None,
+        );
+        let second_root = thread(
+            "RT_second",
+            "src/second.rs",
+            8,
+            2,
+            "Second review comment",
+            None,
+        );
+        let first_reply = comment(
+            3,
+            "testuser",
+            "First reply",
+            "2099-01-15T10:01:00Z",
+            Some(1),
+            "src/first.rs",
+            4,
+        );
+        let second_reply = comment(
+            4,
+            "testuser",
+            "Second reply",
+            "2099-01-15T10:01:00Z",
+            Some(2),
+            "src/second.rs",
+            8,
+        );
+        let mock = GitHubMockServer::start().await;
+        mock.current_user("testuser").await;
+        mock.graphql_pr_review_data_sequence(vec![
+            vec![first_root.clone(), second_root.clone()],
+            vec![
+                thread(
+                    "RT_first",
+                    "src/first.rs",
+                    4,
+                    1,
+                    "First review comment",
+                    Some(first_reply.clone()),
+                ),
+                second_root,
+            ],
+            vec![
+                thread(
+                    "RT_first",
+                    "src/first.rs",
+                    4,
+                    1,
+                    "First review comment",
+                    Some(first_reply),
+                ),
+                thread(
+                    "RT_second",
+                    "src/second.rs",
+                    8,
+                    2,
+                    "Second review comment",
+                    Some(second_reply),
+                ),
+            ],
+        ])
+        .await;
+        mock.repo("owner", "repository")
+            .pull_request(42)
+            .reply_comment_status_sequence(vec![201, 500, 201])
+            .await;
+        let client = mock.client();
+        let args = ReplyPushArgs {
+            pr_number: 42,
+            repo: None,
+            dry_run: false,
+            force: false,
+            no_review: true,
+        };
+
+        let first_result =
+            run_push_after_access_with_storage(&args, "owner", "repository", &storage, &client)
+                .await
+                .map_err(|error| error.to_string());
+        let attempt_saved_after_error = post_attempt_path.exists();
+        let second_result =
+            run_push_after_access_with_storage(&args, "owner", "repository", &storage, &client)
+                .await
+                .map_err(|error| error.to_string());
+        let refreshed = MarkdownParser::parse(
+            &storage
+                .read_threads()
+                .expect("refreshed threads should be readable"),
+        )
+        .expect("refreshed threads should parse");
+        let draft_replies = refreshed
+            .threads
+            .into_iter()
+            .map(|thread| thread.draft_reply)
+            .collect::<Vec<_>>();
+        let posted_bodies = mock
+            .received_requests()
+            .await
+            .into_iter()
+            .filter(|request| {
+                request.method.as_str() == "POST"
+                    && request.url.path() == "/repos/owner/repository/pulls/42/comments"
+            })
+            .map(|request| {
+                serde_json::from_slice::<serde_json::Value>(&request.body)
+                    .expect("reply request should be valid JSON")["body"]
+                    .as_str()
+                    .expect("reply request should include a body")
+                    .to_owned()
+            })
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            (
+                first_result.is_err(),
+                attempt_saved_after_error,
+                second_result,
+                posted_bodies,
+                draft_replies,
+                post_attempt_path.exists(),
+            ),
+            (
+                true,
+                true,
+                Ok(()),
+                vec![
+                    "First reply".to_string(),
+                    second_draft.to_owned(),
+                    second_draft.to_owned(),
+                ],
+                vec![None, None],
+                false,
+            ),
         );
     }
 

@@ -37,6 +37,10 @@
 //! ```
 
 use serde_json::json;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 use wiremock::matchers::{body_json, body_string_contains, method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -1420,6 +1424,35 @@ impl<'a> MockPullRequestBuilder<'a> {
             .respond_with(ResponseTemplate::new(status).set_body_json(json!({
                 "message": "reply response was lost"
             })))
+            .mount(self.server)
+            .await;
+    }
+
+    /// Mount reply endpoint responses in request order, repeating the last status if needed.
+    pub async fn reply_comment_status_sequence(self, statuses: Vec<u16>) {
+        let owner = self.owner;
+        let repo = self.repo;
+        let statuses = Arc::new(statuses);
+        let calls = Arc::new(AtomicUsize::new(0));
+        Mock::given(method("POST"))
+            .and(path(format!(
+                "/repos/{owner}/{repo}/pulls/{}/comments",
+                self.number
+            )))
+            .respond_with(move |_request: &wiremock::Request| {
+                let index = calls.fetch_add(1, Ordering::SeqCst);
+                let status = statuses
+                    .get(index)
+                    .or_else(|| statuses.last())
+                    .copied()
+                    .unwrap_or(500);
+                let body = if status < 300 {
+                    json!({})
+                } else {
+                    json!({ "message": "reply response was lost" })
+                };
+                ResponseTemplate::new(status).set_body_json(body)
+            })
             .mount(self.server)
             .await;
     }

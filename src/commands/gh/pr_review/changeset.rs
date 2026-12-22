@@ -1,3 +1,4 @@
+use crate::commands::gh::body_compare::comment_bodies_equal;
 use crate::commands::gh::pr_review::error::PrReviewError;
 use crate::commands::gh::pr_review::markdown::ParsedThreadsFile;
 use crate::commands::gh::pr_review::models::{Comment, PrData, ReviewThread};
@@ -149,7 +150,7 @@ impl ReplyChangeSet {
                 ) else {
                     return false;
                 };
-                draft == attempt.body
+                comment_bodies_equal(draft, &attempt.body)
                     && remote
                         .threads
                         .iter()
@@ -281,10 +282,10 @@ fn is_retry_reply(
     attempt: Option<&PostAttempt>,
 ) -> bool {
     reply.reply_to.is_some()
-        && reply.body == draft
+        && comment_bodies_equal(&reply.body, draft)
         && reply.author_login() == current_user
         && attempt.is_some_and(|attempt| {
-            reply.body == attempt.body && {
+            comment_bodies_equal(&reply.body, &attempt.body) && {
                 chrono::DateTime::parse_from_rfc3339(&reply.created_at).is_ok_and(|created_at| {
                     created_at_is_at_or_after_attempt(
                         &created_at.with_timezone(&chrono::Utc),

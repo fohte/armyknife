@@ -10,7 +10,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::infra::github::post_attempt::PostAttempt;
 
-use crate::commands::gh::issue_agent::body_compare::{bodies_equal, comment_bodies_equal};
+use crate::commands::gh::body_compare::comment_bodies_equal;
+use crate::commands::gh::issue_agent::body_compare::bodies_equal;
 use crate::commands::gh::issue_agent::models::{Comment, Issue, IssueMetadata};
 use crate::commands::gh::issue_agent::storage::{CommentSnapshot, LocalComment};
 

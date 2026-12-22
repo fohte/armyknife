@@ -3,7 +3,7 @@ use std::path::Path;
 
 use super::super::common::{self, IssueContext};
 use super::changeset::ChangeSet;
-use crate::commands::gh::issue_agent::body_compare::comment_bodies_equal;
+use crate::commands::gh::body_compare::comment_bodies_equal;
 use crate::commands::gh::issue_agent::models::Comment;
 use crate::commands::gh::issue_agent::storage::LocalComment;
 use crate::infra::github::GitHubClient;

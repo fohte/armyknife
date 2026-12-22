@@ -53,3 +53,38 @@ pub(crate) fn remove(path: &Path) -> anyhow::Result<()> {
             .with_context(|| format!("Failed to remove post attempt record at {}", path.display())),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::PostAttempt;
+    use chrono::{DateTime, Utc};
+    use rstest::rstest;
+
+    #[rstest]
+    #[case::same_body_reuses_the_attempt("reply", "reply", true)]
+    #[case::changed_body_starts_a_new_attempt("old reply", "edited reply", false)]
+    fn reuse_or_start_preserves_the_original_start_only_for_the_same_body(
+        #[case] existing_body: &str,
+        #[case] body: &str,
+        #[case] reuses_existing: bool,
+    ) {
+        let existing = PostAttempt {
+            started_at: DateTime::parse_from_rfc3339("2024-01-15T10:00:00Z")
+                .expect("fixture timestamp should parse")
+                .with_timezone(&Utc),
+            body: existing_body.to_owned(),
+        };
+        let before = Utc::now();
+        let attempt = PostAttempt::reuse_or_start(Some(&existing), body);
+        let after = Utc::now();
+
+        assert_eq!(
+            (
+                attempt.started_at == existing.started_at,
+                attempt.started_at >= before && attempt.started_at <= after,
+                attempt.body,
+            ),
+            (reuses_existing, !reuses_existing, body.to_owned()),
+        );
+    }
+}

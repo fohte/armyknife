@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::commands::gh::issue_agent::body_compare::comment_bodies_equal;
+use crate::commands::gh::body_compare::comment_bodies_equal;
 use crate::commands::gh::issue_agent::storage::CommentSnapshot;
 
 pub(in crate::commands::gh::issue_agent::commands::push) type BaseCommentMap<'a> =
