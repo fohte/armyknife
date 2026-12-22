@@ -28,3 +28,13 @@ pub fn run(args: &[&str]) -> Result<()> {
     }
     Ok(())
 }
+
+/// Prints a launchd service target and returns its diagnostic output.
+pub(crate) fn print(target: &str) -> Result<String> {
+    let output = command::new("launchctl").args(["print", target]).output()?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        bail!("launchctl print {target:?} failed: {}", stderr.trim());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
