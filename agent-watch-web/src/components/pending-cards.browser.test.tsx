@@ -6,7 +6,18 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
 import { PendingCards } from '#components/pending-cards'
-import type { PendingDescendantCard, Session, SessionActions } from '#types'
+import { sessionWaitingForCritReview } from '#components/pending-cards-fixtures.test'
+import type { PendingCard, Session, SessionActions } from '#types'
+
+const viewedFrom = vi.hoisted(() => ({ hostname: null as string | null }))
+
+vi.mock('#components/web-ui-target-url', async (importOriginal) => {
+  const original =
+    await importOriginal<typeof import('#components/web-ui-target-url')>()
+  const webUiTargetUrl: typeof original.webUiTargetUrl = (target, hostname) =>
+    original.webUiTargetUrl(target, viewedFrom.hostname ?? hostname)
+  return { ...original, webUiTargetUrl }
+})
 
 const session: Session = {
   id: 'sample-parent',
@@ -33,7 +44,7 @@ const actions: SessionActions = {
   rewind: false,
 }
 
-const proposal: PendingDescendantCard = {
+const proposal: PendingCard = {
   sessionId: session.id,
   sessionTitle: session.title,
   own: true,
@@ -66,7 +77,7 @@ const proposal: PendingDescendantCard = {
   },
 }
 
-const todo: PendingDescendantCard = {
+const todo: PendingCard = {
   sessionId: session.id,
   sessionTitle: session.title,
   own: true,
@@ -84,6 +95,11 @@ const todo: PendingDescendantCard = {
   },
 }
 
+const childReview = sessionWaitingForCritReview('sample-child', {
+  ancestorSessionIds: [session.id],
+  title: 'Review the sample output',
+})
+
 let container: HTMLDivElement
 let root: Root | null = null
 
@@ -97,6 +113,7 @@ function props(
     isMobile: false,
     actions,
     actionsReady: true,
+    onOpenChange: vi.fn(),
     onAction: vi.fn(() => Promise.resolve(true)),
     onSelectSession: vi.fn(),
     onCardEditingChange: vi.fn(),
@@ -135,6 +152,7 @@ afterEach(() => {
   })
   root = null
   container.remove()
+  viewedFrom.hostname = null
 })
 
 it('counts mixed cards in one line and opens the oldest item first', async () => {
@@ -202,12 +220,12 @@ it('removes an answered proposal and opens the next waiting card', async () => {
 })
 
 it('keeps proposal drafts when another row opens and the list closes', async () => {
-  const draftProposal: PendingDescendantCard = {
+  const draftProposal: PendingCard = {
     ...proposal,
     sessionId: 'draft-session',
     item: { ...proposal.item, seq: 41 },
   }
-  const draftTodo: PendingDescendantCard = {
+  const draftTodo: PendingCard = {
     ...todo,
     sessionId: 'draft-session',
     item: { ...todo.item, seq: 42, createdAt: '2026-01-01T00:02:00Z' },
@@ -301,7 +319,7 @@ it('closes the phone sheet after a failed answer and restores its draft', async 
 })
 
 it('marks the line and a session-deferred to-do as later', () => {
-  const laterTodo: PendingDescendantCard = {
+  const laterTodo: PendingCard = {
     ...todo,
     item: { ...todo.item, folded: true, addedFolded: true },
   }
@@ -326,3 +344,110 @@ it('marks the line and a session-deferred to-do as later', () => {
     foldedLabel: 'To-do · later · set by the session',
   })
 })
+
+it('orders a pending review with cards by its waiting time', () => {
+  const oldestTodo: PendingCard = {
+    ...todo,
+    item: { ...todo.item, createdAt: '2001-01-01T00:00:00Z' },
+  }
+  render(
+    props({ sessions: [childReview], cards: [oldestTodo], defaultOpen: true }),
+  )
+
+  expect(
+    Array.from(
+      document.querySelectorAll('.pending-card-row-trigger strong'),
+      (item) => item.textContent,
+    ),
+  ).toEqual(['Check the sample result', 'crit のレビュー'])
+})
+
+it('opens the child crit review from its pending row', async () => {
+  render(props({ sessions: [childReview], cards: [], defaultOpen: true }))
+  await click('.pending-card-review-open')
+
+  expect(
+    document
+      .querySelector('.web-ui-pane.is-fullscreen iframe')
+      ?.getAttribute('src'),
+  ).toBe(`http://${location.hostname}:4100/${childReview.id}`)
+})
+
+it('keeps an opened crit pane mounted when its review leaves the list', async () => {
+  render(props({ sessions: [childReview], cards: [], defaultOpen: true }))
+  await click('.pending-card-review-open')
+  render(props({ sessions: [], cards: [] }))
+
+  expect(
+    document
+      .querySelector('.web-ui-pane.is-fullscreen iframe')
+      ?.getAttribute('src'),
+  ).toBe(`http://${location.hostname}:4100/${childReview.id}`)
+})
+
+it('opens the child conversation from the review From link', async () => {
+  const onSelectSession = vi.fn()
+  render(
+    props({
+      sessions: [childReview],
+      cards: [],
+      defaultOpen: true,
+      onSelectSession,
+    }),
+  )
+  await click('.pending-card-from')
+
+  expect(onSelectSession.mock.calls).toEqual([[childReview.id]])
+})
+
+it('closes the desktop list with Escape and returns focus to the line', async () => {
+  render(props({ defaultOpen: true }))
+  await act(async () => {
+    await userEvent.click(
+      requireElement(document.querySelector('.chat-proposal-comment')),
+    )
+  })
+  await act(async () => {
+    await userEvent.keyboard('{Escape}')
+  })
+
+  function getEscapeState() {
+    return {
+      listOpen: document.querySelector('.pending-cards-list') !== null,
+      lineExpanded: document
+        .querySelector('.pending-cards-line')
+        ?.getAttribute('aria-expanded'),
+      focusReturned: document.activeElement?.matches('.pending-cards-line'),
+    }
+  }
+
+  expect(getEscapeState()).toEqual({
+    listOpen: false,
+    lineExpanded: 'false',
+    focusReturned: true,
+  })
+})
+
+it.each([
+  { name: 'an IME composition', isComposing: true, role: null },
+  { name: 'a menu', isComposing: false, role: 'menu' },
+])(
+  'leaves the desktop list open while Escape belongs to $name',
+  ({ isComposing, role }) => {
+    render(props({ defaultOpen: true }))
+    const boundary = document.createElement('div')
+    if (role !== null) boundary.setAttribute('role', role)
+    document.body.append(boundary)
+    const event = new KeyboardEvent('keydown', {
+      key: 'Escape',
+      bubbles: true,
+      isComposing,
+    })
+    act(() => {
+      boundary.dispatchEvent(event)
+    })
+
+    expect(document.querySelector('.pending-cards-list') !== null).toBe(true)
+    boundary.remove()
+  },
+)

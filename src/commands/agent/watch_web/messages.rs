@@ -25,6 +25,7 @@ mod incremental;
 mod items;
 mod messages_api;
 mod parser;
+mod pending_cards;
 mod pending_permissions;
 mod proposals;
 mod question_preview;

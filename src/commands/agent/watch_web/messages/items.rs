@@ -293,6 +293,8 @@ pub(super) struct ConversationResponse {
     pub(super) skill_suggestions_from_transcript: bool,
     #[serde(skip)]
     pub(super) skill_suggestions_are_fallback: bool,
+    #[serde(skip)]
+    pub(super) pending_cards: Vec<super::pending_cards::PendingCard>,
     pub(super) start: usize,
     pub(super) total: usize,
     pub(super) has_unanswered_proposal: bool,

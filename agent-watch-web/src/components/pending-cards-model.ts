@@ -1,7 +1,7 @@
 import { getPendingCritReviewUrl } from '#components/conversation-crit-url'
 import type { SessionElapsedStore } from '#components/session-elapsed-context'
 import { UNTITLED_SESSION_TITLE } from '#components/session-heading'
-import type { PendingDescendantCard, Session } from '#types'
+import type { PendingCard, Session } from '#types'
 
 export type PendingReview = {
   id: string
@@ -16,7 +16,7 @@ export type PendingItem =
   | {
       kind: 'card'
       key: string
-      card: PendingDescendantCard
+      card: PendingCard
       waitingSince: number
     }
   | {
@@ -63,7 +63,7 @@ export function pendingReviews(
   })
 }
 
-export function itemKey(card: PendingDescendantCard) {
+export function itemKey(card: PendingCard) {
   return `${card.sessionId}:${card.item.type}:${String(card.item.seq)}`
 }
 

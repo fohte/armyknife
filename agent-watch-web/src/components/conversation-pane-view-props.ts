@@ -14,7 +14,7 @@ import type {
   BackgroundTask,
   ChatItem,
   OpenInTerminalStatus,
-  PendingDescendantCard,
+  PendingCard,
   RewindMode,
   Session,
   SessionActions,
@@ -28,7 +28,7 @@ export type ConversationPaneViewProps = {
   vibeMode?: VibeMode | undefined
   sessions?: readonly Session[]
   messages: readonly ChatItem[]
-  pendingDescendantCards?: readonly PendingDescendantCard[]
+  pendingDescendantCards?: readonly PendingCard[]
   newerMessages?: readonly ChatItem[]
   newerMessageImageSources?:
     Record<string, Record<string, string | null>> | undefined
@@ -54,7 +54,6 @@ export type ConversationPaneViewProps = {
   start?: number
   epoch?: string | undefined
   olderCursor?: string | undefined
-  hasUnansweredProposal?: boolean
   loadingOlder?: boolean
   onLoadOlder?: () => void
   onPruneOldMessages?: () => void

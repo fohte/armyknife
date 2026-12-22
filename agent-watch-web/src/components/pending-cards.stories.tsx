@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { PendingCards } from '#components/pending-cards'
-import type { PendingDescendantCard, Session, SessionActions } from '#types'
+import type { PendingCard, Session, SessionActions } from '#types'
 
 const parentSession = {
   id: 'sample-parent',
@@ -30,7 +30,7 @@ const childSession = {
   webUis: [{ name: 'crit', url: 'http://127.0.0.1:4400/sample' }],
 } satisfies Session
 
-const descendantTodo: PendingDescendantCard = {
+const descendantTodo: PendingCard = {
   sessionId: 'sample-child-two',
   sessionTitle: 'Verify the sample notification',
   item: {
@@ -47,7 +47,7 @@ const descendantTodo: PendingDescendantCard = {
   },
 }
 
-const cards: PendingDescendantCard[] = [
+const cards: PendingCard[] = [
   {
     sessionId: parentSession.id,
     sessionTitle: parentSession.title,
@@ -100,7 +100,7 @@ const cards: PendingDescendantCard[] = [
   },
 ]
 
-const laterOnlyCards: PendingDescendantCard[] = cards.slice(2, 3)
+const laterOnlyCards: PendingCard[] = cards.slice(2, 3)
 
 const actions: SessionActions = {
   message: true,
@@ -119,6 +119,7 @@ const meta = {
     isMobile: false,
     actions,
     actionsReady: true,
+    onOpenChange: () => undefined,
     onAction: () => Promise.resolve(true),
     onSelectSession: () => undefined,
     onCardEditingChange: () => undefined,

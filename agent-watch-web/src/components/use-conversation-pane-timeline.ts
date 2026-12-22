@@ -15,6 +15,7 @@ type UseConversationPaneTimelineOptions = {
   mobileMessageActionsIndex: number | null
   onMobileMessageTap: (index: number | null) => void
   onRewind: NonNullable<ConversationPaneViewProps['onRewind']>
+  questionKeyboardActive: boolean
 }
 
 export function useConversationPaneTimeline({
@@ -27,6 +28,7 @@ export function useConversationPaneTimeline({
   mobileMessageActionsIndex,
   onMobileMessageTap,
   onRewind,
+  questionKeyboardActive,
 }: UseConversationPaneTimelineOptions) {
   const {
     session,
@@ -41,7 +43,6 @@ export function useConversationPaneTimeline({
     linkedWindow = false,
     messageImageSources,
     start = 0,
-    hasUnansweredProposal,
     backgroundTasks = [],
     reviewDocumentSummaries,
     actions: sessionActions,
@@ -68,7 +69,7 @@ export function useConversationPaneTimeline({
     sessionTitle: session.title,
     onResume: resume,
     onRefresh,
-    ...(hasUnansweredProposal === undefined ? {} : { hasUnansweredProposal }),
+    questionKeyboardActive,
     sessionCategory: session.category,
     isCompacting: session.isCompacting === true,
     sessionEngine: session.engine,
@@ -92,7 +93,6 @@ export function useConversationPaneTimeline({
       start,
       ...(messageImageSources === undefined ? {} : { messageImageSources }),
     },
-    trailing: { messages: [], start: 0 },
     newer: {
       messages: newerMessages,
       start: newerStart,
@@ -110,11 +110,7 @@ export function useConversationPaneTimeline({
     messageActionsOpenAt: mobileMessageActionsIndex,
     onMobileMessageTap,
   })
-  const {
-    activeTool,
-    conversationMessageCount,
-    hasUnansweredProposal: hasPendingProposal,
-  } = messagePages.conversation
+  const { activeTool, conversationMessageCount } = messagePages.conversation
   const timelineGroups = createConversationTimelineGroups({
     conversation: messagePages.conversation,
     newer: messagePages.newer,
@@ -141,10 +137,8 @@ export function useConversationPaneTimeline({
     activeTool,
     conversationMessageCount: visibleMessageCount,
     conversationTimelineMessages: timelineGroups.conversation,
-    hasUnansweredProposal: hasPendingProposal,
     newerGapCount: timelineGroups.gapCount,
     newerTimelineMessages: timelineGroups.newer,
     statusBandState,
-    descendantTimelineMessages: messagePages.trailing.elements,
   }
 }

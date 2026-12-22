@@ -26,7 +26,7 @@ export type UseConversationMessageElementsOptions = {
     Record<string, Readonly<Record<string, string | null>>>
   >
   start: number
-  hasUnansweredProposal?: boolean
+  questionKeyboardActive?: boolean
   sessionCategory: Session['category']
   sessionId?: string
   isCompacting: boolean
@@ -77,14 +77,6 @@ function contentIdentity(content: readonly UserContentPart[]): string[] {
         return ['file', part.name]
     }
   })
-}
-
-function isPendingProposal(
-  message: Extract<ChatItem, { type: 'proposal' }>,
-): boolean {
-  return (
-    message.answer === null && !message.resolved && message.resolution === null
-  )
 }
 
 function getConversationMessageIdentity(message: ChatItem): string {
@@ -179,7 +171,7 @@ export function useConversationMessageElements({
   messages,
   messageImageSources,
   start,
-  hasUnansweredProposal: proposalPending,
+  questionKeyboardActive = true,
   sessionCategory,
   sessionId,
   isCompacting,
@@ -212,11 +204,6 @@ export function useConversationMessageElements({
       sessionCategory,
       isCompacting,
     )
-    const hasUnansweredProposal =
-      proposalPending ??
-      messages.some(
-        (message) => message.type === 'proposal' && isPendingProposal(message),
-      )
     const keyOccurrences = new Map<string, number>()
     const hiddenPendingCardKeySet = new Set(hiddenPendingCardKeys)
     const undeliveredStateByIndex = new Map<number, UndeliveredMessageProps>()
@@ -311,6 +298,9 @@ export function useConversationMessageElements({
                 actions,
                 actionsReady,
                 isMobile,
+                ...(message.type === 'question'
+                  ? { questionKeyboardActive }
+                  : {}),
                 message,
                 ...(supportsMessageActions && isMobile
                   ? {
@@ -359,7 +349,6 @@ export function useConversationMessageElements({
         'timestamp' in message ? message.timestamp : undefined,
       ),
       elements: rows.map(({ element }) => element),
-      hasUnansweredProposal,
     }
   }, [
     actions,
@@ -383,7 +372,7 @@ export function useConversationMessageElements({
     openInTerminalStatus,
     onMobileMessageTap,
     pendingActions,
-    proposalPending,
+    questionKeyboardActive,
     sessionCategory,
     sessionEngine,
     sessionId,

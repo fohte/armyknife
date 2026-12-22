@@ -55,14 +55,12 @@ function renderRows({
   newerMessages = [],
   gapCount = 0,
   hasOlderMessages = false,
-  trailingLabels = [],
 }: {
   actions: readonly AsyncAction[]
   messages?: readonly MessageFixture[]
   newerMessages?: readonly MessageFixture[]
   gapCount?: number
   hasOlderMessages?: boolean
-  trailingLabels?: readonly string[]
 }) {
   const gapStart = 100
   const toRows = (fixtures: readonly MessageFixture[], start: number) =>
@@ -89,9 +87,6 @@ function renderRows({
         scrollRef={null}
         sessionId="parent-session"
         sessionTitle="Review the sample change"
-        trailingMessages={trailingLabels.map((label) => (
-          <div key={label}>{label}</div>
-        ))}
       />,
     )
   })
@@ -212,15 +207,6 @@ it('leaves out until-done results and results of other sessions', () => {
       messages: [first],
     }),
   ).toEqual(['First'])
-})
-
-it('renders descendant cards after the async actions', () => {
-  expect(
-    renderRows({
-      actions: [action(1, at('10:20'))],
-      trailingLabels: ['Child proposal'],
-    }),
-  ).toEqual(['No messages yet.', 'Merged PR #1', 'Child proposal'])
 })
 
 it.each([

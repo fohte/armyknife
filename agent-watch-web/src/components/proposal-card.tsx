@@ -36,7 +36,6 @@ type ProposalCardProps = {
   isMobile: boolean
   defaultChoice?: number | null
   defaultComment?: string
-  keyboardActive?: boolean
   onAnswer: (
     answer: ProposalAnswer,
     attachments?: readonly EncodedAttachment[],
@@ -66,7 +65,6 @@ export function ProposalCard({
   isMobile,
   defaultChoice = null,
   defaultComment = '',
-  keyboardActive = true,
   onAnswer,
 }: ProposalCardProps) {
   const [draftSessionId] = useState(() => sessionId ?? crypto.randomUUID())
@@ -178,7 +176,6 @@ export function ProposalCard({
       const targetElement = target instanceof HTMLElement ? target : null
       const targetCard = targetElement?.closest('.chat-proposal-card') ?? null
       if (
-        !keyboardActive ||
         isDisabled ||
         event.defaultPrevented ||
         (targetCard !== null && targetCard !== cardRef.current)
@@ -223,7 +220,6 @@ export function ProposalCard({
     }
   }, [
     isDisabled,
-    keyboardActive,
     options.length,
     selectedChoice,
     setSelectedChoice,

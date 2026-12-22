@@ -23,7 +23,7 @@ import {
   useSessionElapsedStore,
 } from '#components/session-elapsed-context'
 import { WebUiPane } from '#components/web-ui-pane'
-import type { PendingDescendantCard, Session, SessionActions } from '#types'
+import type { PendingCard, Session, SessionActions } from '#types'
 import { useLiveElapsedOffsetSeconds } from '#use-live-elapsed-offset-seconds'
 
 const ESCAPE_OWNERS =
@@ -32,10 +32,11 @@ const ESCAPE_OWNERS =
 type PendingCardsProps = {
   session: Session
   sessions: readonly Session[]
-  cards: readonly PendingDescendantCard[]
+  cards: readonly PendingCard[]
   isMobile: boolean
   hiddenReviews?: boolean
   defaultOpen?: boolean
+  onOpenChange: (open: boolean) => void
   actions: SessionActions | null
   actionsReady: boolean
   onAction: (
@@ -101,6 +102,7 @@ export function PendingCards({
   isMobile,
   hiddenReviews = false,
   defaultOpen = false,
+  onOpenChange,
   actions,
   actionsReady,
   onAction,
@@ -125,13 +127,14 @@ export function PendingCards({
   } | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const lineRef = useRef<HTMLButtonElement>(null)
+  const [editingKey, setEditingKey] = useState<string | null>(null)
   const visibleCards = cards.filter((card) => !dismissed.has(itemKey(card)))
   const items: PendingItem[] = [
     ...visibleCards.map((card) => ({
       kind: 'card' as const,
       key: itemKey(card),
       card,
-      waitingSince: Date.parse(card.item.createdAt ?? '') || 0,
+      waitingSince: Date.parse(card.item.createdAt) || 0,
     })),
     ...reviews.map((review) => ({
       kind: 'review' as const,
@@ -150,6 +153,7 @@ export function PendingCards({
     selectedIndex < 0
       ? Math.min(selection?.index ?? 0, items.length - 1)
       : selectedIndex
+  const expandedKey = items[openIndex]?.key
   const active = items.filter((item) => !isLater(item))
   const later = items.filter(isLater)
   const isOnlyLater = active.length === 0 && later.length > 0
@@ -178,6 +182,17 @@ export function PendingCards({
   }, [items.length, open])
 
   useEffect(() => {
+    onOpenChange(open)
+  }, [onOpenChange, open])
+
+  useEffect(() => {
+    if (editingKey !== null && (!open || expandedKey !== editingKey)) {
+      setEditingKey(null)
+      onCardEditingChange(false)
+    }
+  }, [editingKey, expandedKey, onCardEditingChange, open])
+
+  useEffect(() => {
     if (!open || isMobile || crit !== null) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (
@@ -194,6 +209,7 @@ export function PendingCards({
         lineRef.current?.focus()
       }
       setOpen(false)
+      setEditingKey(null)
       onCardEditingChange(false)
     }
     document.addEventListener('keydown', onKeyDown, true)
@@ -201,8 +217,6 @@ export function PendingCards({
       document.removeEventListener('keydown', onKeyDown, true)
     }
   }, [crit, isMobile, onCardEditingChange, open])
-
-  if (items.length === 0) return null
 
   const renderedRows = items.map((item, index) => {
     const expanded = index === openIndex
@@ -251,6 +265,7 @@ export function PendingCards({
                   event.target instanceof HTMLElement &&
                   event.target.matches('textarea, [contenteditable="true"]')
                 ) {
+                  setEditingKey(item.key)
                   onCardEditingChange(true)
                 }
               }}
@@ -266,6 +281,7 @@ export function PendingCards({
                     )
                   )
                 ) {
+                  setEditingKey(null)
                   onCardEditingChange(false)
                 }
               }}
@@ -292,6 +308,7 @@ export function PendingCards({
                   )
                   if (!succeeded && isMobile) {
                     setOpen(false)
+                    setEditingKey(null)
                     onCardEditingChange(false)
                   }
                   if (
@@ -300,6 +317,7 @@ export function PendingCards({
                       action.endsWith('/resolve'))
                   ) {
                     setDismissed((current) => new Set([...current, item.key]))
+                    setEditingKey(null)
                     onCardEditingChange(false)
                   }
                   return succeeded
@@ -309,7 +327,6 @@ export function PendingCards({
                 sessionEngine={session.engine}
                 sessionId={item.card.sessionId}
                 now={new Date()}
-                keyboardActive
               />
             </div>
           )
@@ -320,80 +337,89 @@ export function PendingCards({
 
   return (
     <>
-      <div
-        className="pending-cards"
-        data-session-id={session.id}
-        data-mobile={isMobile ? 'true' : undefined}
-        data-open={open ? 'true' : undefined}
-        data-later-only={isOnlyLater ? 'true' : undefined}
-        data-counts={!single && !isOnlyLater ? 'true' : undefined}
-        ref={rootRef}
-      >
-        <Button
-          ref={lineRef}
-          type="button"
-          variant="plain"
-          className="pending-cards-line"
-          aria-expanded={open}
-          onClick={() => {
-            setSelection(null)
-            setOpen(!open)
-            onCardEditingChange(false)
-          }}
-        >
-          <span className="pending-cards-dot" aria-hidden="true" />
-          <span className="pending-cards-label">{lineLabel}</span>
-          <span className="pending-cards-detail">{detail}</span>
-          {later.length > 0 && !isOnlyLater ? (
-            <span className="pending-cards-later-count">
-              · {String(later.length)} later
-            </span>
-          ) : null}
-          <span className="pending-cards-chevron" aria-hidden="true">
-            {open ? '▾' : '▴'}
-          </span>
-        </Button>
-        {open && !isMobile ? (
-          <div className="pending-cards-list" role="region" aria-label={head}>
-            <div className="pending-cards-header">
-              <h2>{head}</h2>
-            </div>
-            {renderedRows}
-          </div>
-        ) : null}
-      </div>
-      {open && isMobile && crit === null ? (
-        <MobileSheet
-          label={head}
-          className="pending-cards-sheet"
-          focusContainer
-          onClose={() => {
-            setOpen(false)
-            onCardEditingChange(false)
-          }}
-        >
-          <div className="pending-cards-header">
-            <h2>{head}</h2>
+      {items.length === 0 ? null : (
+        <>
+          <div
+            className="pending-cards"
+            data-mobile={isMobile ? 'true' : undefined}
+            data-later-only={isOnlyLater ? 'true' : undefined}
+            data-counts={!single && !isOnlyLater ? 'true' : undefined}
+            ref={rootRef}
+          >
             <Button
+              ref={lineRef}
               type="button"
               variant="plain"
-              className="pending-cards-close"
-              aria-label="Close"
+              className="pending-cards-line"
+              aria-expanded={open}
               onClick={() => {
-                setOpen(false)
+                setSelection(null)
+                setOpen(!open)
+                setEditingKey(null)
                 onCardEditingChange(false)
               }}
             >
-              <X className="size-5" aria-hidden="true" />
+              <span className="pending-cards-dot" aria-hidden="true" />
+              <span className="pending-cards-label">{lineLabel}</span>
+              <span className="pending-cards-detail">{detail}</span>
+              {later.length > 0 && !isOnlyLater ? (
+                <span className="pending-cards-later-count">
+                  · {String(later.length)} later
+                </span>
+              ) : null}
+              <span className="pending-cards-chevron" aria-hidden="true">
+                {open ? '▾' : '▴'}
+              </span>
             </Button>
+            {open && !isMobile ? (
+              <div
+                className="pending-cards-list"
+                role="region"
+                aria-label={head}
+              >
+                <div className="pending-cards-header">
+                  <h2>{head}</h2>
+                </div>
+                {renderedRows}
+              </div>
+            ) : null}
           </div>
-          {renderedRows}
-        </MobileSheet>
-      ) : null}
+          {open && isMobile && crit === null ? (
+            <MobileSheet
+              label={head}
+              className="pending-cards-sheet"
+              focusContainer
+              onClose={() => {
+                setOpen(false)
+                setEditingKey(null)
+                onCardEditingChange(false)
+              }}
+            >
+              <div className="pending-cards-header">
+                <h2>{head}</h2>
+                <Button
+                  type="button"
+                  variant="plain"
+                  className="pending-cards-close"
+                  aria-label="Close"
+                  onClick={() => {
+                    setOpen(false)
+                    setEditingKey(null)
+                    onCardEditingChange(false)
+                  }}
+                >
+                  <X className="size-5" aria-hidden="true" />
+                </Button>
+              </div>
+              {renderedRows}
+            </MobileSheet>
+          ) : null}
+        </>
+      )}
       {crit === null
         ? null
         : createPortal(
-            <WebUiPanePlaceholder
+            <CritFullscreenPane
               url={crit.url}
               exposedUrl={crit.exposedUrl}
               isMobile={isMobile}
@@ -407,7 +433,7 @@ export function PendingCards({
   )
 }
 
-function cardMessage(card: PendingDescendantCard) {
+function cardMessage(card: PendingCard) {
   const item = card.item
   return card.own === true
     ? item
@@ -417,7 +443,7 @@ function cardMessage(card: PendingDescendantCard) {
       }
 }
 
-function WebUiPanePlaceholder({
+function CritFullscreenPane({
   url,
   exposedUrl,
   isMobile,

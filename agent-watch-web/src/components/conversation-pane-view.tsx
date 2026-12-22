@@ -103,6 +103,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     null,
   )
   const [pendingCardEditing, setPendingCardEditing] = useState(false)
+  const [pendingCardsOpen, setPendingCardsOpen] = useState(false)
   const {
     activeIndex: mobileMessageActionsIndex,
     toggle: toggleMobileMessageActions,
@@ -209,7 +210,6 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     activeTool,
     conversationMessageCount,
     conversationTimelineMessages,
-    descendantTimelineMessages,
     newerGapCount,
     newerTimelineMessages,
     statusBandState,
@@ -223,6 +223,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     mobileMessageActionsIndex,
     onMobileMessageTap: toggleMobileMessageActions,
     onRewind: rewindMessage,
+    questionKeyboardActive: !pendingCardsOpen,
   })
   const returnToRequestCard = () => {
     scrollToConversationStatusCard(
@@ -335,7 +336,6 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
           isMobile={isMobile}
           messageCount={conversationMessageCount}
           messages={conversationTimelineMessages}
-          trailingMessages={descendantTimelineMessages}
           newerMessages={newerTimelineMessages}
           gapCount={newerGapCount}
           gapStart={linkedWindow ? latestStart : 0}
@@ -379,6 +379,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
         cards={props.pendingDescendantCards ?? []}
         isMobile={isMobile}
         hiddenReviews={isEnded || actions?.startup === 'stuck'}
+        onOpenChange={setPendingCardsOpen}
         actions={actions}
         actionsReady={actionsReady}
         onAction={onAction}

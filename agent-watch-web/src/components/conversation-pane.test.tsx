@@ -43,7 +43,7 @@ import {
 import type {
   BackgroundTask,
   ChatItem,
-  PendingDescendantCard,
+  PendingCard,
   RewindMode,
   Session,
   SessionActions,
@@ -413,7 +413,7 @@ function messagesResponse(
     hasUnansweredProposal?: boolean
     activeQuestionIndex?: number | null
     messageImageSources?: Record<string, Record<string, string | null>>
-    pendingDescendantCards?: PendingDescendantCard[]
+    pendingDescendantCards?: PendingCard[]
   } = { start: 0, total: messages.length },
 ) {
   const activeQuestionIndex = messages.findLastIndex(
@@ -8506,7 +8506,7 @@ it('moves the parent pending proposal above the composer without duplicating it'
     resolution: null,
     comment: null,
   }
-  const pendingCard: PendingDescendantCard = {
+  const pendingCard: PendingCard = {
     sessionId: session.id,
     sessionTitle: session.title,
     own: true,
@@ -8567,10 +8567,10 @@ it('moves the parent pending proposal above the composer without duplicating it'
 })
 
 it('answers a descendant proposal through its owning session and removes it after refresh', async () => {
-  const childProposal: PendingDescendantCard = {
+  const childProposal: PendingCard = {
     sessionId: 'child-session',
     sessionTitle: 'Update retry strategy',
-    item: proposal,
+    item: { ...proposal, createdAt: '2026-01-01T00:00:00Z' },
   }
   let proposalAnswered = false
   let selectedSessionId: string | null = null
@@ -8667,7 +8667,7 @@ it('answers a descendant proposal through its owning session and removes it afte
 })
 
 it('resolves a descendant to-do through its owning session and removes it after refresh', async () => {
-  const childTodo: PendingDescendantCard = {
+  const childTodo: PendingCard = {
     sessionId: 'child-session',
     sessionTitle: 'Update retry strategy',
     item: {
@@ -8679,6 +8679,7 @@ it('resolves a descendant to-do through its owning session and removes it after 
       addedFolded: false,
       completed: false,
       resolution: null,
+      createdAt: '2026-01-01T00:00:00Z',
       comment: null,
     },
   }
@@ -8756,7 +8757,7 @@ it('resolves a descendant to-do through its owning session and removes it after 
 
 it('runs a descendant to-do command in its owning session', async () => {
   const markdown = 'Check `! printf child-only`.'
-  const childTodo: PendingDescendantCard = {
+  const childTodo: PendingCard = {
     sessionId: 'child-session',
     sessionTitle: 'Update retry strategy',
     item: {
@@ -8768,6 +8769,7 @@ it('runs a descendant to-do command in its owning session', async () => {
       addedFolded: false,
       completed: false,
       resolution: null,
+      createdAt: '2026-01-01T00:00:00Z',
       comment: null,
     },
   }
@@ -8859,7 +8861,7 @@ it('shows images attached to a descendant proposal', async () => {
   const imagePath = '/fixture/child-proposal.png'
   const servedImagePath =
     '/api/sessions/child-session/answer-images/fixture-child-image'
-  const childProposal: PendingDescendantCard = {
+  const childProposal: PendingCard = {
     sessionId: 'child-session',
     sessionTitle: 'Prepare the service overview',
     item: {
@@ -8879,6 +8881,7 @@ it('shows images attached to a descendant proposal', async () => {
       answer: null,
       resolved: false,
       resolution: null,
+      createdAt: '2026-01-01T00:00:00Z',
       comment: null,
     },
     imageSources: { [imagePath]: servedImagePath },
@@ -8936,7 +8939,7 @@ it('shows images attached to a descendant proposal', async () => {
 })
 
 it('keeps descendant cards after async actions without counting them as messages', async () => {
-  const childProposal: PendingDescendantCard = {
+  const childProposal: PendingCard = {
     sessionId: 'child-session',
     sessionTitle: 'Sample child session',
     item: {
@@ -8956,6 +8959,7 @@ it('keeps descendant cards after async actions without counting them as messages
       answer: null,
       resolved: false,
       resolution: null,
+      createdAt: '2026-01-01T00:00:00Z',
       comment: null,
     },
   }
@@ -9055,7 +9059,7 @@ it('keeps descendant cards after async actions without counting them as messages
 })
 
 it('keeps the generic composer placeholder when only a descendant proposal is pending', async () => {
-  const childProposal: PendingDescendantCard = {
+  const childProposal: PendingCard = {
     sessionId: 'child-session',
     sessionTitle: 'Sample child session',
     item: {
@@ -9075,6 +9079,7 @@ it('keeps the generic composer placeholder when only a descendant proposal is pe
       answer: null,
       resolved: false,
       resolution: null,
+      createdAt: '2026-01-01T00:00:00Z',
       comment: null,
     },
   }

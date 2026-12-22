@@ -876,14 +876,10 @@ it('leaves number shortcuts to the open pending proposal list', () => {
     props({
       sessionId: 'sample-session',
       questions: singleChoiceQuestions,
+      keyboardActive: false,
       onAnswer,
     }),
   )
-  const pendingCards = document.createElement('div')
-  pendingCards.className = 'pending-cards'
-  pendingCards.dataset.open = 'true'
-  pendingCards.dataset.sessionId = 'sample-session'
-  document.body.append(pendingCards)
 
   const event = dispatchKey(window, '2')
 
@@ -900,7 +896,6 @@ it('leaves number shortcuts to the open pending proposal list', () => {
     selected: 'false',
     defaultPrevented: false,
   })
-  pendingCards.remove()
 })
 
 it('ignores a number shortcut typed on an ended question', () => {

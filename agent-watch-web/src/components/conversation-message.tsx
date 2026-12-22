@@ -113,7 +113,7 @@ export type ConversationMessageRowProps = {
   sessionEngine: Session['engine']
   sessionId?: string
   now?: Date
-  keyboardActive?: boolean
+  questionKeyboardActive?: boolean
   messageActionsOpen?: boolean
   messageActionsIndex?: number
   onMobileMessageTap?: (index: number | null) => void
@@ -138,7 +138,7 @@ export function renderConversationMessage({
   sessionEngine,
   sessionId,
   now,
-  keyboardActive = true,
+  questionKeyboardActive = true,
   messageActionsOpen = false,
   messageActionsIndex,
   onMobileMessageTap,
@@ -301,6 +301,7 @@ export function renderConversationMessage({
           : { requestId: message.requestId })}
         questions={message.questions}
         canAnswer={canAnswer}
+        keyboardActive={questionKeyboardActive}
         isMobile={isMobile}
         showTerminalFallback={unanswered && actionsReady && !canAnswer}
         canOpenInTerminal={actions?.openInTerminal === true}
@@ -339,7 +340,6 @@ export function renderConversationMessage({
         {...(now === undefined ? {} : { now })}
         {...(imageSources === undefined ? {} : { imageSources })}
         isMobile={isMobile}
-        keyboardActive={keyboardActive}
         onAnswer={(answer, attachments) =>
           onAction(
             `proposals/${String(message.seq)}/answer`,

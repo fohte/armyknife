@@ -382,7 +382,6 @@ export function ConversationPane({
       start={displayedConversation.start}
       epoch={conversation.epoch}
       olderCursor={conversation.olderCursor}
-      hasUnansweredProposal={displayedConversation.hasUnansweredProposal}
       loadingOlder={linkedWindow ? loadingWindowOlder : loadingOlder}
       onLoadOlder={linkedWindow ? loadWindowOlder : loadOlder}
       onPruneOldMessages={pruneOldMessages}
