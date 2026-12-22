@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1176](https://github.com/fohte/armyknife/compare/v0.1.1175...v0.1.1176) (2026-12-22)
+
+
+### Features
+
+* **agent-watch-web:** support label suggestions ([#2916](https://github.com/fohte/armyknife/issues/2916)) ([939bce7](https://github.com/fohte/armyknife/commit/939bce73931a32c5c13f8fdf9d31728b20a0eb31))
+* **agent/sweep:** watch open PRs of idle sessions ([#2917](https://github.com/fohte/armyknife/issues/2917)) ([b62aadc](https://github.com/fohte/armyknife/commit/b62aadc9f72eb86e5b8031ad99fb1ba7da85ab02))
+
 ## [0.1.1175](https://github.com/fohte/armyknife/compare/v0.1.1174...v0.1.1175) (2026-12-22)
 
 
