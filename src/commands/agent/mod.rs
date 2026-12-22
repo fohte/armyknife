@@ -7,6 +7,7 @@ mod bg;
 mod bg_storage;
 pub(crate) mod bg_tasks;
 mod browser;
+mod card_ref;
 pub(crate) mod claude_messaging;
 pub(crate) mod claude_registry;
 pub(crate) mod claude_sessions;

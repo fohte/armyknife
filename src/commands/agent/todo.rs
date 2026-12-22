@@ -1,5 +1,4 @@
 use std::io::Read;
-use std::num::ParseIntError;
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
@@ -7,7 +6,7 @@ use clap::{Args, Subcommand};
 use serde::{Deserialize, Serialize};
 
 use super::error::CcError;
-use super::{delegated_request_notification, store};
+use super::{card_ref, delegated_request_notification, store};
 use crate::shared::env_var::EnvVars;
 
 #[derive(Subcommand, Clone, PartialEq, Eq)]
@@ -44,27 +43,18 @@ pub struct AddArgs {}
 #[derive(Args, Clone, PartialEq, Eq)]
 pub struct EditArgs {
     /// Number of the todo, as `2` or `todo-2`
-    #[arg(value_parser = parse_seq)]
+    #[arg(value_parser = |value: &str| card_ref::parse_seq(value, "todo-"))]
     seq: i64,
 }
 
 #[derive(Args, Clone, PartialEq, Eq)]
 pub struct WithdrawArgs {
     /// Number of the todo, as `2` or `todo-2`
-    #[arg(value_parser = parse_seq)]
+    #[arg(value_parser = |value: &str| card_ref::parse_seq(value, "todo-"))]
     seq: i64,
     /// Optional reason for withdrawing the todo
     #[arg(long)]
     comment: Option<String>,
-}
-
-fn parse_seq(value: &str) -> Result<i64, ParseIntError> {
-    // Unsigned, so `todo--2` is rejected instead of read as -2.
-    value
-        .strip_prefix("todo-")
-        .unwrap_or(value)
-        .parse::<u32>()
-        .map(i64::from)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

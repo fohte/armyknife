@@ -1,5 +1,4 @@
 use std::io::{Read, Write};
-use std::num::ParseIntError;
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
@@ -7,7 +6,7 @@ use clap::{Args, Subcommand};
 use serde::{Deserialize, Serialize};
 
 use super::error::CcError;
-use super::{delegated_request_notification, store};
+use super::{card_ref, delegated_request_notification, store};
 use crate::shared::env_var::EnvVars;
 
 #[derive(Subcommand, Clone, PartialEq, Eq)]
@@ -56,7 +55,7 @@ pub struct AddArgs {}
 #[derive(Args, Clone, PartialEq, Eq)]
 pub struct EditArgs {
     /// Number of the proposal, as `4` or `proposal-4`
-    #[arg(value_parser = parse_seq)]
+    #[arg(value_parser = |value: &str| card_ref::parse_seq(value, "proposal-"))]
     seq: i64,
 }
 
@@ -65,27 +64,18 @@ pub struct GetArgs {
     /// Session ID that owns the proposal
     session_id: String,
     /// Number of the proposal, as `4` or `proposal-4`
-    #[arg(value_parser = parse_seq)]
+    #[arg(value_parser = |value: &str| card_ref::parse_seq(value, "proposal-"))]
     seq: i64,
 }
 
 #[derive(Args, Clone, PartialEq, Eq)]
 pub struct WithdrawArgs {
     /// Number of the proposal, as `4` or `proposal-4`
-    #[arg(value_parser = parse_seq)]
+    #[arg(value_parser = |value: &str| card_ref::parse_seq(value, "proposal-"))]
     seq: i64,
     /// Optional reason for withdrawing the proposal
     #[arg(long)]
     comment: Option<String>,
-}
-
-fn parse_seq(value: &str) -> Result<i64, ParseIntError> {
-    // Unsigned, so `proposal--4` is rejected instead of read as -4.
-    value
-        .strip_prefix("proposal-")
-        .unwrap_or(value)
-        .parse::<u32>()
-        .map(i64::from)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
