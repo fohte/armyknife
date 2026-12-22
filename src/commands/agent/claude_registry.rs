@@ -112,13 +112,13 @@ fn is_registrant_running(entry: &RegistryEntry) -> bool {
     process_started_at.signed_duration_since(registered_at) <= resolution
 }
 
-/// Whether a running Claude Code process has registered `session_id`. Fails
+/// The running Claude Code process that has registered `session_id`. Fails
 /// when the registry cannot be read, which does not mean that none has.
-pub(crate) fn has_running_process(session_id: &str) -> anyhow::Result<bool> {
+pub(crate) fn running_pid(session_id: &str) -> anyhow::Result<Option<u32>> {
     let home = crate::shared::dirs::home_dir().context("failed to find the home directory")?;
     let entries = load_registry_entries_in(&home, is_registrant_running)
         .context("failed to read the Claude Code session registry")?;
-    Ok(entries.contains_key(session_id))
+    Ok(entries.get(session_id).map(|entry| entry.pid))
 }
 
 /// Reads every `~/.claude/sessions/*.json` file and returns a

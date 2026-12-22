@@ -148,36 +148,56 @@ fn review_document_marker_with(
     review_id: &str,
     process_start_time_matches: impl Fn(u32, &str) -> bool,
 ) -> Option<ReviewDocumentMarker> {
+    let (marker, owner) = parse_review_marker(review_id)?;
+    let owner_runs =
+        owner.is_some_and(|(pid, started_at)| process_start_time_matches(pid, started_at));
+    (owner_runs || LockGuard::is_locked(&marker.path)).then_some(marker)
+}
+
+/// Reads a marker that names a document, whether or not its review is still
+/// going. A `v3` one also names the process that left it, by pid and start time.
+fn parse_review_marker(review_id: &str) -> Option<(ReviewDocumentMarker, Option<(u32, &str)>)> {
     let (id, metadata) = review_id.split_once('\0')?;
     let mut fields = metadata.split('\0');
     let first = fields.next()?;
-    let (started_at, path) = if first == "v3" {
+    let (started_at, path, owner) = if first == "v3" {
         let started_at = fields.next().and_then(|value| value.parse::<u128>().ok())?;
         let path = fields.next()?;
         let _queue_key = fields.next()?;
         let pid = fields.next().and_then(|value| value.parse::<u32>().ok())?;
-        let process_started_at = fields.next()?;
-        if !process_start_time_matches(pid, process_started_at)
-            && !LockGuard::is_locked(Path::new(path))
-        {
-            return None;
-        }
-        (started_at, path)
+        (started_at, path, Some((pid, fields.next()?)))
     } else if first == "v2" {
         let started_at = fields.next().and_then(|value| value.parse::<u128>().ok())?;
         let path = fields.next()?;
-        (started_at, path)
+        (started_at, path, None)
     } else {
-        (0, first)
+        (0, first, None)
     };
-    if path.is_empty() || (first != "v3" && !LockGuard::is_locked(Path::new(path))) {
+    if path.is_empty() {
         return None;
     }
-    Some(ReviewDocumentMarker {
+    let marker = ReviewDocumentMarker {
         id: id.to_string(),
         path: PathBuf::from(path),
         started_at,
-    })
+    };
+    Some((marker, owner))
+}
+
+/// Running processes whose exit can end the review behind a marker: the one that
+/// left it, and those holding its document lock.
+pub(crate) fn review_marker_holders(review_id: &str) -> Vec<u32> {
+    let Some((marker, owner)) = parse_review_marker(review_id) else {
+        return Vec::new();
+    };
+    owner
+        .filter(|&(pid, started_at)| {
+            crate::infra::process::process_start_time_matches(pid, started_at)
+        })
+        .map(|(pid, _)| pid)
+        .into_iter()
+        .chain(LockGuard::live_holders(&marker.path))
+        .collect()
 }
 
 /// False only for a marker whose review is known to be over. A marker without a
@@ -236,7 +256,7 @@ mod tests {
 
     use super::{
         PendingReviewGuard, ReviewDocumentMarker, is_displayable_review_marker,
-        review_document_marker, review_document_marker_with,
+        review_document_marker, review_document_marker_with, review_marker_holders,
     };
     use crate::infra::process::process_start_time;
 
@@ -541,6 +561,37 @@ mod tests {
         assert_eq!(
             (completed_while_locked, final_result),
             (true, expected_marker)
+        );
+    }
+
+    #[rstest]
+    #[case::owner_is_running("v3", false, true)]
+    #[case::lock_is_held("v2", true, true)]
+    #[case::review_is_over("v2", false, false)]
+    #[case::no_document("pathless", false, false)]
+    fn names_the_processes_that_can_end_a_review(
+        #[case] format: &str,
+        #[case] lock_active: bool,
+        #[case] expected: bool,
+        review_marker_fixture: ReviewMarkerFixture,
+    ) {
+        let _lock = lock_active.then(|| {
+            LockGuard::acquire(&review_marker_fixture.draft_path)
+                .expect("review lock should be active")
+        });
+        let path = review_marker_fixture.draft_path.display().to_string();
+        let pid = std::process::id();
+        let started_at =
+            process_start_time(pid).expect("own process start time should be readable");
+        let review_id = match format {
+            "v3" => ["id", "v3", "123", &path, "", &pid.to_string(), &started_at].join("\0"),
+            "v2" => ["id", "v2", "123", &path, ""].join("\0"),
+            _ => "pr-draft-review:fixture".to_string(),
+        };
+
+        assert_eq!(
+            review_marker_holders(&review_id),
+            expected.then_some(pid).into_iter().collect::<Vec<_>>(),
         );
     }
 

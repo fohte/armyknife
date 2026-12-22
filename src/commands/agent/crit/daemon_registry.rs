@@ -31,6 +31,19 @@ pub(in crate::commands::agent) fn read_live_crit_ports(
         .collect())
 }
 
+/// Returns the pids of the live daemons serving any of `ports`.
+pub(in crate::commands::agent) fn live_crit_pids_for_ports(
+    sessions_dir: &Path,
+    ports: &HashSet<u16>,
+    is_process_alive: impl FnMut(u32) -> bool,
+) -> Result<Vec<u32>> {
+    Ok(read_live_crit_sessions(sessions_dir, is_process_alive)?
+        .into_iter()
+        .filter(|session| ports.contains(&session.port))
+        .map(|session| session.pid)
+        .collect())
+}
+
 pub(super) fn live_pid_for_port_and_updated_at(
     port: u16,
     updated_at: DateTime<Utc>,
@@ -125,6 +138,7 @@ fn read_live_crit_sessions_with(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
     use std::fs;
     use std::path::Path;
 
@@ -133,7 +147,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        live_pid_for_port_and_updated_at_from, read_live_crit_sessions,
+        live_crit_pids_for_ports, live_pid_for_port_and_updated_at_from, read_live_crit_sessions,
         read_live_crit_sessions_with,
     };
 
@@ -277,6 +291,21 @@ mod tests {
         .map_err(|error| error.to_string());
 
         assert_eq!(actual, Ok(Vec::new()));
+    }
+
+    #[rstest]
+    fn lists_the_live_daemons_serving_the_ports(sessions_dir: TempDir) {
+        write_session(sessions_dir.path(), "wanted.json", 9121, 43120, None);
+        write_session(sessions_dir.path(), "other-port.json", 9122, 43121, None);
+        write_session(sessions_dir.path(), "dead.json", 9123, 43120, None);
+
+        let actual =
+            live_crit_pids_for_ports(sessions_dir.path(), &HashSet::from([43120]), |pid| {
+                pid != 9123
+            })
+            .map_err(|error| error.to_string());
+
+        assert_eq!(actual, Ok(vec![9121]));
     }
 
     #[rstest]
