@@ -125,9 +125,10 @@ pub(crate) struct ReviewDocumentMarker {
 
 impl ReviewDocumentMarker {
     /// Only a lookup that finds nothing counts, so that an unreadable path does
-    /// not hide an open review.
+    /// not hide an open review. A relative path starts from the editor's working
+    /// directory, so a lookup from another process proves nothing.
     pub(crate) fn is_document_missing(&self) -> bool {
-        matches!(self.path.try_exists(), Ok(false))
+        self.path.is_absolute() && matches!(self.path.try_exists(), Ok(false))
     }
 }
 
@@ -505,6 +506,7 @@ mod tests {
         Written,
         Deleted,
         UnderAFile,
+        Relative,
     }
 
     #[rstest]
@@ -512,6 +514,7 @@ mod tests {
     #[case::deleted(Draft::Deleted, false)]
     // The lookup fails with ENOTDIR, which does not show that the draft is gone.
     #[case::lookup_failed(Draft::UnderAFile, true)]
+    #[case::relative_to_another_directory(Draft::Relative, true)]
     fn only_a_missing_document_hides_a_live_review(#[case] draft: Draft, #[case] expected: bool) {
         let temp_dir = TempDir::new().expect("temp dir creation should succeed");
         let file_path = temp_dir.path().join("fixture-draft.md");
@@ -520,6 +523,7 @@ mod tests {
             Draft::Written => file_path,
             Draft::Deleted => temp_dir.path().join("deleted-draft.md"),
             Draft::UnderAFile => file_path.join("draft.md"),
+            Draft::Relative => PathBuf::from("draft-in-the-editor-directory.md"),
         };
         let pid = std::process::id();
         let marker = [
