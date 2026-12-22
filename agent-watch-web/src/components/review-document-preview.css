@@ -12,31 +12,6 @@
   letter-spacing: 0.04em;
 }
 
-.review-document-issue-title {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding-top: 6px;
-  color: #8b8b94;
-  font-size: 12px;
-}
-
-.review-document-issue-title textarea {
-  box-sizing: border-box;
-  display: block;
-  width: 100%;
-  height: 36px;
-  resize: none;
-  border: 1px solid #3f3f46;
-  padding: 6px 8px;
-  color: #fafafa;
-  background: #0a0a0a;
-  font: inherit;
-  font-size: 14px;
-  font-weight: 700;
-  line-height: 1.4;
-}
-
 .review-document-issue-fields {
   display: grid;
   grid-template-columns: 96px minmax(0, 1fr);
@@ -303,18 +278,9 @@
   font-size: 15px;
 }
 
-.session-status-panel[data-size='phone'] .review-document-issue-title {
-  font-size: 12.5px;
-}
-
 .session-status-panel[data-size='phone'] .review-document-issue-fields {
   grid-template-columns: 84px minmax(0, 1fr);
   font-size: 12.5px;
-}
-
-.session-status-panel[data-size='phone'] .review-document-issue-title textarea {
-  height: 66px;
-  font-size: 16px;
 }
 
 .session-status-panel[data-size='phone'] .review-document-thread-comment-meta {
@@ -333,34 +299,40 @@
 }
 
 .session-status-panel[data-size='phone'] .review-document-issue-chip {
-  height: 36px;
+  height: 44px;
 }
 
 .session-status-panel[data-size='phone'] .review-document-issue-chip button,
 .session-status-panel[data-size='phone']
   .review-document-issue-reference
   button {
-  width: 32px;
+  width: 44px;
+}
+
+.session-status-panel[data-size='phone']
+  .review-document-issue-reference
+  button {
+  flex-basis: 44px;
 }
 
 .session-status-panel[data-size='phone'] .review-document-issue-reference {
-  height: 36px;
+  height: 44px;
 }
 
 .session-status-panel[data-size='phone'] .review-document-issue-fields > dt {
-  min-height: 36px;
+  min-height: 44px;
 }
 
 .session-status-panel[data-size='phone']
   .review-document-issue-fields
   input.review-document-issue-add-field {
-  height: 36px;
-  min-height: 36px;
+  height: 44px;
+  min-height: 44px;
   font-size: 12.5px;
 }
 
 .session-status-panel[data-size='phone'] .review-document-issue-add-button {
-  height: 36px;
+  height: 44px;
   font-size: 12.5px;
 }
 

@@ -176,7 +176,6 @@ async fn monitor_reply_review_completion(
         |reason| {
             let document_path = document_path.clone();
             async move {
-                // Resolved threads and closed PRs make local replies obsolete, so unsaved edits do not block completion.
                 tokio::task::spawn_blocking(move || {
                     request_review_finish(&document_path, reason).map_err(Into::into)
                 })
@@ -795,6 +794,44 @@ mod tests {
             (fetch_count, finish_reasons),
             (2, vec![ReviewFinishReason::ReplyThreadsResolved]),
         );
+    }
+
+    #[tokio::test]
+    async fn monitor_retries_finish_after_unsaved_editor_rejection() {
+        let temp_dir = tempfile::TempDir::new().expect("temporary review directory");
+        let threads_path = temp_dir.path().join("threads.md");
+        write_review_threads(&threads_path, &[]);
+        let mut fetch_count = 0;
+        let mut finish_count = 0;
+
+        monitor_reply_review_completion_with(
+            "sample-org".to_string(),
+            "sample-repo".to_string(),
+            17,
+            threads_path,
+            Duration::ZERO,
+            || {
+                fetch_count += 1;
+                std::future::ready(Ok(ReplyReviewStatus {
+                    state: PrState::Closed,
+                    resolved_thread_ids: HashSet::new(),
+                }))
+            },
+            |_| {
+                finish_count += 1;
+                if finish_count == 1 {
+                    std::future::ready(Err(anyhow::Error::new(
+                        crate::shared::human_in_the_loop::HumanInTheLoopError::
+                            ReviewEditorUnsavedInput,
+                    )))
+                } else {
+                    std::future::ready(Ok(true))
+                }
+            },
+        )
+        .await;
+
+        assert_eq!((fetch_count, finish_count), (2, 2));
     }
 
     #[rstest::rstest]

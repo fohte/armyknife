@@ -34,6 +34,7 @@ type ProposalCardProps = {
   sessionEndedAt?: string
   now?: Date
   isMobile: boolean
+  presentation?: 'conversation' | 'pending'
   defaultChoice?: number | null
   defaultComment?: string
   onAnswer: (
@@ -63,10 +64,12 @@ export function ProposalCard({
   sessionEndedAt,
   now,
   isMobile,
+  presentation = 'conversation',
   defaultChoice = null,
   defaultComment = '',
   onAnswer,
 }: ProposalCardProps) {
+  const isPending = presentation === 'pending'
   const [draftSessionId] = useState(() => sessionId ?? crypto.randomUUID())
   const conversationCardId = JSON.stringify([draftSessionId, 'proposal', seq])
   const proposalFieldId = `proposal-${useId()}`
@@ -249,7 +252,7 @@ export function ProposalCard({
 
   return (
     <article
-      className="chat-proposal-card"
+      className={`chat-proposal-card${isPending ? ' chat-proposal-card--pending' : ''}`}
       aria-label="Proposal"
       aria-busy={isSubmitting || attachmentState.isProcessingAttachments}
       data-mobile={isMobile ? 'true' : undefined}
@@ -257,29 +260,33 @@ export function ProposalCard({
       data-conversation-card-id={conversationCardId}
       ref={cardRef}
     >
-      <h2
-        className={
-          sourceSession === undefined ? undefined : 'chat-proposal-heading'
-        }
-      >
-        {sourceSession === undefined ? (
-          `Proposal · ${status}`
-        ) : (
-          <>
-            <span>Proposal · {status} ·</span>
-            <span className="chat-descendant-source">
-              <span>From</span>
-              <ConversationParentLink
-                parent={sourceSession}
-                isMobile={isMobile}
-                onSelectSession={onSelectSession}
-                ariaLabel={`Open session: ${sourceSession.title}`}
-              />
-            </span>
-          </>
-        )}
-      </h2>
-      <h3>{title}</h3>
+      {isPending ? null : (
+        <>
+          <h2
+            className={
+              sourceSession === undefined ? undefined : 'chat-proposal-heading'
+            }
+          >
+            {sourceSession === undefined ? (
+              `Proposal · ${status}`
+            ) : (
+              <>
+                <span>Proposal · {status} ·</span>
+                <span className="chat-descendant-source">
+                  <span>From</span>
+                  <ConversationParentLink
+                    parent={sourceSession}
+                    isMobile={isMobile}
+                    onSelectSession={onSelectSession}
+                    ariaLabel={`Open session: ${sourceSession.title}`}
+                  />
+                </span>
+              </>
+            )}
+          </h2>
+          <h3>{title}</h3>
+        </>
+      )}
       {summary !== null ? (
         <MarkdownMessage
           className="chat-proposal-summary"
@@ -363,7 +370,7 @@ export function ProposalCard({
       ) : (
         <>
           <label
-            className="chat-proposal-comment-label"
+            className={`chat-proposal-comment-label${isPending ? ' pending-card-comment-label' : ''}`}
             htmlFor={`${proposalFieldId}-comment`}
           >
             Comment (optional)
@@ -377,6 +384,8 @@ export function ProposalCard({
               className="chat-card-comment chat-proposal-comment"
               rows={2}
               value={comment}
+              {...(isPending ? { placeholder: 'Comment (optional)' } : {})}
+              aria-label={isPending ? 'Comment (optional)' : undefined}
               disabled={isDisabled}
               onPaste={(event) => {
                 handleAttachmentPaste(event, attachmentState.onPasteFiles)
@@ -440,9 +449,11 @@ export function ProposalCard({
             Ask for another option
           </Button>
         </div>
-        <span className="chat-proposal-hint">
-          1 / {String(options.length)} to pick · ⌘↵ to send
-        </span>
+        {!isPending || !isMobile ? (
+          <span className="chat-proposal-hint">
+            1 / {String(options.length)} to pick · ⌘↵ to send
+          </span>
+        ) : null}
       </footer>
     </article>
   )

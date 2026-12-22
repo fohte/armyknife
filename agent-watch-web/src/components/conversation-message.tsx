@@ -90,6 +90,7 @@ export type ConversationMessageRowProps = {
   actionsReady: boolean
   isMobile: boolean
   message: ChatItem
+  cardPresentation?: 'conversation' | 'pending'
   imageSources?: Readonly<Record<string, string | null>>
   pendingAction: PendingPermissionActionState
   openInTerminalStatus: OpenInTerminalStatus
@@ -113,6 +114,7 @@ export type ConversationMessageRowProps = {
   sessionEngine: Session['engine']
   sessionId?: string
   now?: Date
+  questionKeyboardActive?: boolean
   messageActionsOpen?: boolean
   messageActionsIndex?: number
   onMobileMessageTap?: (index: number | null) => void
@@ -124,6 +126,7 @@ export function renderConversationMessage({
   actionsReady,
   isMobile,
   message,
+  cardPresentation = 'conversation',
   imageSources,
   conversationIndex,
   pendingAction,
@@ -137,6 +140,7 @@ export function renderConversationMessage({
   sessionEngine,
   sessionId,
   now,
+  questionKeyboardActive = true,
   messageActionsOpen = false,
   messageActionsIndex,
   onMobileMessageTap,
@@ -299,6 +303,7 @@ export function renderConversationMessage({
           : { requestId: message.requestId })}
         questions={message.questions}
         canAnswer={canAnswer}
+        keyboardActive={questionKeyboardActive}
         isMobile={isMobile}
         showTerminalFallback={unanswered && actionsReady && !canAnswer}
         canOpenInTerminal={actions?.openInTerminal === true}
@@ -337,6 +342,7 @@ export function renderConversationMessage({
         {...(now === undefined ? {} : { now })}
         {...(imageSources === undefined ? {} : { imageSources })}
         isMobile={isMobile}
+        presentation={cardPresentation}
         onAnswer={(answer, attachments) =>
           onAction(
             `proposals/${String(message.seq)}/answer`,
@@ -365,6 +371,7 @@ export function renderConversationMessage({
         seq={message.seq}
         {...(cardSessionId === undefined ? {} : { sessionId: cardSessionId })}
         isMobile={isMobile}
+        presentation={cardPresentation}
         {...(message.sourceSession === undefined
           ? {}
           : {

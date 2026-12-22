@@ -56,12 +56,19 @@ function areConversationMessagePropsEqual(
         previous.onAction === next.onAction &&
         previous.onOpenInTerminal === next.onOpenInTerminal &&
         previous.openInTerminalStatus === next.openInTerminalStatus &&
-        previous.sessionEngine === next.sessionEngine
+        previous.sessionEngine === next.sessionEngine &&
+        previous.questionKeyboardActive === next.questionKeyboardActive
       )
     case 'proposal':
-      return previous.onAction === next.onAction
+      return (
+        previous.onAction === next.onAction &&
+        previous.cardPresentation === next.cardPresentation
+      )
     case 'todo':
-      return previous.onAction === next.onAction
+      return (
+        previous.onAction === next.onAction &&
+        previous.cardPresentation === next.cardPresentation
+      )
     case 'permission':
       return (
         previous.actions === next.actions &&

@@ -55,10 +55,17 @@ pub struct GitHubClient {
 }
 
 /// Global singleton instance of GitHubClient, initialized lazily.
-///
-/// Stores the `Result` of initialization. Using a single `OnceLock` for the result
-/// ensures initialization logic runs only once, even across multiple threads.
-static GITHUB_CLIENT: OnceLock<std::result::Result<GitHubClient, String>> = OnceLock::new();
+static GITHUB_CLIENT: OnceLock<GitHubClient> = OnceLock::new();
+
+/// Like [`OnceLock::get_or_init`], but a failure is not kept, so that a
+/// resident process recovers once the token can be read.
+fn get_or_try_init<T>(cell: &OnceLock<T>, init: impl FnOnce() -> Result<T>) -> Result<&T> {
+    if let Some(value) = cell.get() {
+        return Ok(value);
+    }
+    let value = init()?;
+    Ok(cell.get_or_init(|| value))
+}
 
 impl GitHubClient {
     /// Create a new GitHubClient instance.
@@ -93,13 +100,10 @@ impl GitHubClient {
     }
 
     /// Get the singleton instance of GitHubClient.
-    /// Initializes the client on first call (runs `gh auth token` once).
+    /// Initializes the client, which runs `gh auth token`, on the first call
+    /// that succeeds; a failure is not kept, so the next call tries again.
     pub fn get() -> Result<&'static Self> {
-        // get_or_init ensures the closure is only run once across all threads
-        GITHUB_CLIENT
-            .get_or_init(|| Self::new().map_err(|e| e.to_string()))
-            .as_ref()
-            .map_err(|e| GitHubError::TokenError(e.clone()).into())
+        get_or_try_init(&GITHUB_CLIENT, Self::new)
     }
 
     /// Create a new GitHubClient with a custom base URL (for testing with wiremock).
@@ -1244,11 +1248,23 @@ fn get_gh_token() -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_repository_url;
+    use std::sync::OnceLock;
+
+    use super::{get_or_try_init, parse_repository_url};
     use crate::commands::gh::issue_agent::models::IssueTemplate;
     use crate::infra::github::mock::{GitHubMockServer, RemoteSubIssue};
     use indoc::indoc;
     use rstest::rstest;
+
+    #[rstest]
+    fn keeps_the_first_value_but_not_a_failure() {
+        let cell = OnceLock::new();
+
+        let got = [Err(anyhow::anyhow!("no token")), Ok(1), Ok(2)]
+            .map(|init| get_or_try_init(&cell, || init).ok().copied());
+
+        assert_eq!(got, [None, Some(1), Some(1)]);
+    }
 
     mod get_issue_templates_tests {
         use super::*;

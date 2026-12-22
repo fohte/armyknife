@@ -102,6 +102,218 @@ beforeEach(() => {
   document.body.append(container)
 })
 
+async function captureIssueMetadataDimensions(
+  summary: ReviewDocumentSummary,
+  size: 'desktop' | 'phone',
+) {
+  const render = () => {
+    root = createRoot(container)
+    act(() =>
+      root?.render(
+        <div
+          className="session-status-panel"
+          data-size={size}
+          style={{
+            width: size === 'phone' ? '390px' : '640px',
+            height: size === 'phone' ? '844px' : '900px',
+            display: 'flex',
+          }}
+        >
+          <ReviewDocumentPanel
+            summary={summary}
+            frontmatter={{
+              title: 'Sample issue title',
+              labels: ['sample-label'],
+              assignees: ['sample-user'],
+              parentIssue: 'example/web-app#41',
+              subIssues: ['example/web-app#43'],
+              submit: false,
+            }}
+            relatedIssueTitles={{
+              'example/web-app#41': 'Sample parent issue',
+              'example/web-app#43': 'Sample sub-issue',
+            }}
+            body="Sample issue body."
+            view="edit"
+            isMobile={size === 'phone'}
+          />
+        </div>,
+      ),
+    )
+  }
+  render()
+
+  const height = (element: Element | null) =>
+    element?.getBoundingClientRect().height ?? null
+  const width = (element: Element | null) =>
+    element?.getBoundingClientRect().width ?? null
+  const toggleToInput = async (selector: string) => {
+    act(() => root?.unmount())
+    root = null
+    container.replaceChildren()
+    render()
+    const row = container.querySelector(selector)
+    const button = row?.querySelector('.review-document-issue-add-button')
+    const buttonHeight = height(button ?? null)
+    const beforeHeight = height(row)
+    if (button !== null && button !== undefined) {
+      await act(async () => {
+        await userEvent.click(button)
+      })
+    }
+    const input = row?.querySelector('input.review-document-issue-add-field')
+    const dimensions = {
+      buttonHeight,
+      inputHeight: height(input ?? null),
+      rowHeightUnchanged:
+        size === 'phone' ? beforeHeight === height(row) : null,
+    }
+    act(() => root?.unmount())
+    root = null
+    container.replaceChildren()
+    return dimensions
+  }
+
+  const labels = container.querySelector('.review-document-issue-labels')
+  const assignees = container.querySelector('.review-document-issue-assignees')
+  const parent = container.querySelector('.review-document-issue-parent')
+  const subIssues = container.querySelector('.review-document-issue-sub-items')
+  const dimensions = {
+    fieldLabelHeights: Array.from(
+      container.querySelectorAll('.review-document-issue-fields > dt'),
+    ).map(height),
+    label: {
+      chipHeight: height(
+        labels?.querySelector('.review-document-issue-chip') ?? null,
+      ),
+      removeButtonWidth: width(
+        labels?.querySelector('.review-document-issue-chip button') ?? null,
+      ),
+      addInputHeight: height(
+        labels?.querySelector('input.review-document-issue-add-field') ?? null,
+      ),
+    },
+    assignee: {
+      chipHeight: height(
+        assignees?.querySelector('.review-document-issue-chip') ?? null,
+      ),
+      removeButtonWidth: width(
+        assignees?.querySelector('.review-document-issue-chip button') ?? null,
+      ),
+    },
+    parent: {
+      referenceHeight: height(
+        parent?.querySelector('.review-document-issue-reference') ?? null,
+      ),
+      removeButtonWidth: width(
+        parent?.querySelector('.review-document-issue-reference button') ??
+          null,
+      ),
+    },
+    subIssue: {
+      referenceHeight: height(
+        subIssues?.querySelector('.review-document-issue-reference') ?? null,
+      ),
+      removeButtonWidth: width(
+        subIssues?.querySelector('.review-document-issue-reference button') ??
+          null,
+      ),
+    },
+    addAssignee: await toggleToInput('.review-document-issue-assignees'),
+    setParent: await toggleToInput('.review-document-issue-parent'),
+    addSubIssue: await toggleToInput('.review-document-issue-sub-items'),
+  }
+  return dimensions
+}
+
+const issueMetadataDimensionExpected = {
+  desktop: {
+    fieldLabelHeights: [28, 28, 28, 28],
+    label: { chipHeight: 28, removeButtonWidth: 24, addInputHeight: 28 },
+    assignee: { chipHeight: 28, removeButtonWidth: 24 },
+    parent: { referenceHeight: 28, removeButtonWidth: 24 },
+    subIssue: { referenceHeight: 28, removeButtonWidth: 24 },
+    addAssignee: {
+      buttonHeight: 28,
+      inputHeight: 28,
+      rowHeightUnchanged: null,
+    },
+    setParent: {
+      buttonHeight: 28,
+      inputHeight: 28,
+      rowHeightUnchanged: null,
+    },
+    addSubIssue: {
+      buttonHeight: 28,
+      inputHeight: 28,
+      rowHeightUnchanged: null,
+    },
+  },
+  phone: {
+    fieldLabelHeights: [44, 44, 44, 44],
+    label: { chipHeight: 44, removeButtonWidth: 44, addInputHeight: 44 },
+    assignee: { chipHeight: 44, removeButtonWidth: 44 },
+    parent: { referenceHeight: 44, removeButtonWidth: 44 },
+    subIssue: { referenceHeight: 44, removeButtonWidth: 44 },
+    addAssignee: {
+      buttonHeight: 44,
+      inputHeight: 44,
+      rowHeightUnchanged: true,
+    },
+    setParent: {
+      buttonHeight: 44,
+      inputHeight: 44,
+      rowHeightUnchanged: true,
+    },
+    addSubIssue: {
+      buttonHeight: 44,
+      inputHeight: 44,
+      rowHeightUnchanged: true,
+    },
+  },
+}
+
+const existingIssueDimensionSummary: ReviewDocumentSummary = {
+  id: 'fixture-existing-issue',
+  kind: 'issue_body',
+  target: { repository: 'example/web-app', issueNumber: 42 },
+  canSave: true,
+  canFinish: true,
+}
+
+const newIssueDimensionSummary: ReviewDocumentSummary = {
+  id: 'fixture-new-issue',
+  kind: 'draft',
+  target: { repository: 'example/web-app' },
+  canSave: true,
+  canFinish: true,
+}
+
+it.each([
+  {
+    name: 'an existing issue on desktop',
+    summary: existingIssueDimensionSummary,
+    size: 'desktop',
+  },
+  {
+    name: 'an existing issue on phone',
+    summary: existingIssueDimensionSummary,
+    size: 'phone',
+  },
+  {
+    name: 'a new issue on phone',
+    summary: newIssueDimensionSummary,
+    size: 'phone',
+  },
+] as const)(
+  'matches issue metadata dimensions for $name',
+  async ({ summary, size }) => {
+    expect(await captureIssueMetadataDimensions(summary, size)).toEqual(
+      issueMetadataDimensionExpected[size],
+    )
+  },
+)
+
 it('posts an issue comment through its action button and preserves Send back', async () => {
   const summary = {
     id: 'fixture-issue-comment',
@@ -1003,7 +1215,7 @@ it.each([
         parentIssue: true,
         subIssues: true,
       },
-      extraFrontmatter: 'Frontmatter',
+      extraFrontmatter: 'FRONTMATTER',
       submit: false,
     },
   },
@@ -2001,7 +2213,80 @@ it('places the Full width action before Preview and Edit without framing the pre
   })
 })
 
-it('omits the frontmatter section when a PR draft has only its title', () => {
+it.each(['preview', 'edit'] as const)(
+  'shows a PR title at the start of frontmatter in %s mode when it has no other fields',
+  (view) => {
+    root = createRoot(container)
+    act(() =>
+      root?.render(
+        <ReviewDocumentPanel
+          summary={{
+            id: 'fixture-pr-draft',
+            kind: 'pr_draft',
+            target: { repository: 'example/service', branch: 'retry-policy' },
+            canSave: true,
+            canFinish: true,
+          }}
+          frontmatter={{ title: 'Fixture title' }}
+          body="Fixture body."
+          view={view}
+        />,
+      ),
+    )
+
+    const snapshot = () => ({
+      frontmatterHeading: container.querySelector(
+        '.review-document-frontmatter h2',
+      )?.textContent,
+      title: container.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="Draft title"]',
+      )?.value,
+      titleIsInFrontmatter: (() => {
+        const frontmatter = container.querySelector(
+          '.review-document-frontmatter',
+        )
+        const title = container.querySelector(
+          'textarea[aria-label="Draft title"]',
+        )
+        return (
+          frontmatter !== null && title !== null && frontmatter.contains(title)
+        )
+      })(),
+    })
+    expect(snapshot()).toEqual({
+      frontmatterHeading: 'FRONTMATTER',
+      title: 'Fixture title',
+      titleIsInFrontmatter: true,
+    })
+  },
+)
+
+it('omits frontmatter and the PR title when frontmatter is null', () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={{
+          id: 'fixture-pr-draft-without-frontmatter',
+          kind: 'pr_draft',
+          target: { repository: 'example/service', branch: 'retry-policy' },
+          canSave: true,
+          canFinish: true,
+        }}
+        frontmatter={null}
+        body="Fixture body."
+      />,
+    ),
+  )
+
+  const snapshot = () => ({
+    frontmatter: container.querySelector('.review-document-frontmatter'),
+    title: container.querySelector('textarea[aria-label="Draft title"]'),
+  })
+  expect(snapshot()).toEqual({ frontmatter: null, title: null })
+})
+
+it('places additional PR frontmatter fields after the title', () => {
   root = createRoot(container)
   act(() =>
     root?.render(
@@ -2013,6 +2298,48 @@ it('omits the frontmatter section when a PR draft has only its title', () => {
           canSave: true,
           canFinish: true,
         }}
+        frontmatter={{ title: 'Fixture title', summary: 'Fixture summary' }}
+        body="Fixture body."
+      />,
+    ),
+  )
+
+  const frontmatter = container.querySelector('.review-document-frontmatter')
+  const snapshot = () => ({
+    children: Array.from(frontmatter?.children ?? [], (child) => child.tagName),
+    title: frontmatter?.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Draft title"]',
+    )?.value,
+    summary: frontmatter?.querySelector<HTMLInputElement>(
+      'input[aria-label="summary"]',
+    )?.value,
+  })
+  expect(snapshot()).toEqual({
+    children: ['H2', 'LABEL', 'DL'],
+    title: 'Fixture title',
+    summary: 'Fixture summary',
+  })
+})
+
+it.each([
+  { name: 'cannot be saved', canSave: false, status: 'idle' as const },
+  { name: 'is being saved', canSave: true, status: 'saving' as const },
+  { name: 'is being finished', canSave: true, status: 'finishing' as const },
+  { name: 'is being submitted', canSave: true, status: 'submitting' as const },
+])('disables a PR title while it $name', ({ canSave, status }) => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={{
+          id: 'fixture-pr-draft',
+          kind: 'pr_draft',
+          target: { repository: 'example/service', branch: 'retry-policy' },
+          canSave: true,
+          canFinish: true,
+        }}
+        canSave={canSave}
+        status={status}
         frontmatter={{ title: 'Fixture title' }}
         body="Fixture body."
       />,
@@ -2020,17 +2347,11 @@ it('omits the frontmatter section when a PR draft has only its title', () => {
   )
 
   const snapshot = () => ({
-    frontmatterHeading: container.querySelector(
-      '.review-document-frontmatter h2',
-    )?.textContent,
-    title: container.querySelector<HTMLInputElement>(
-      'input[aria-label="Draft title"]',
-    )?.value,
+    disabled: container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Draft title"]',
+    )?.disabled,
   })
-  expect(snapshot()).toEqual({
-    frontmatterHeading: undefined,
-    title: 'Fixture title',
-  })
+  expect(snapshot()).toEqual({ disabled: true })
 })
 
 it('starts the comparison below the draft status row without the title input', () => {
@@ -2071,7 +2392,7 @@ it('starts the comparison below the draft status row without the title input', (
     )
     const comparison = container.querySelector('.review-document-conflict')
     return {
-      draftTitle: container.querySelector('input[aria-label="Draft title"]'),
+      draftTitle: container.querySelector('textarea[aria-label="Draft title"]'),
       comparisonFollowsStatusRow:
         statusRow !== null &&
         comparison !== null &&

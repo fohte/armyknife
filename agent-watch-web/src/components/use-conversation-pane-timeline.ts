@@ -15,6 +15,7 @@ type UseConversationPaneTimelineOptions = {
   mobileMessageActionsIndex: number | null
   onMobileMessageTap: (index: number | null) => void
   onRewind: NonNullable<ConversationPaneViewProps['onRewind']>
+  questionKeyboardActive: boolean
 }
 
 export function useConversationPaneTimeline({
@@ -27,6 +28,7 @@ export function useConversationPaneTimeline({
   mobileMessageActionsIndex,
   onMobileMessageTap,
   onRewind,
+  questionKeyboardActive,
 }: UseConversationPaneTimelineOptions) {
   const {
     session,
@@ -41,7 +43,6 @@ export function useConversationPaneTimeline({
     linkedWindow = false,
     messageImageSources,
     start = 0,
-    hasUnansweredProposal,
     backgroundTasks = [],
     reviewDocumentSummaries,
     actions: sessionActions,
@@ -56,22 +57,11 @@ export function useConversationPaneTimeline({
     onSelectSession,
     pendingDescendantCards = [],
   } = viewProps
-  const descendantMessages = useMemo(
+  const hiddenPendingCardKeys = useMemo(
     () =>
-      pendingDescendantCards.map(({ item, sessionId, sessionTitle }) => ({
-        ...item,
-        sourceSession: { id: sessionId, title: sessionTitle },
-      })),
-    [pendingDescendantCards],
-  )
-  const descendantMessageImageSources = useMemo(
-    () =>
-      Object.fromEntries(
-        pendingDescendantCards.map(({ imageSources }, index) => [
-          String(index),
-          imageSources ?? {},
-        ]),
-      ),
+      pendingDescendantCards
+        .filter((card) => card.own === true)
+        .map(({ item }) => `${item.type}:${String(item.seq)}`),
     [pendingDescendantCards],
   )
   const messagePages = useConversationPaneMessagePages({
@@ -79,7 +69,7 @@ export function useConversationPaneTimeline({
     sessionTitle: session.title,
     onResume: resume,
     onRefresh,
-    ...(hasUnansweredProposal === undefined ? {} : { hasUnansweredProposal }),
+    questionKeyboardActive,
     sessionCategory: session.category,
     isCompacting: session.isCompacting === true,
     sessionEngine: session.engine,
@@ -95,19 +85,13 @@ export function useConversationPaneTimeline({
     onSelectSession,
     onRewind,
     pendingActions: pendingPermissionActions,
+    hiddenPendingCardKeys,
     now,
     isSessionEnded: isEnded && !isSessionResuming,
     conversation: {
       messages,
       start,
       ...(messageImageSources === undefined ? {} : { messageImageSources }),
-    },
-    trailing: {
-      messages: descendantMessages,
-      start: 0,
-      ...(pendingDescendantCards.length === 0
-        ? {}
-        : { messageImageSources: descendantMessageImageSources }),
     },
     newer: {
       messages: newerMessages,
@@ -126,11 +110,7 @@ export function useConversationPaneTimeline({
     messageActionsOpenAt: mobileMessageActionsIndex,
     onMobileMessageTap,
   })
-  const {
-    activeTool,
-    conversationMessageCount,
-    hasUnansweredProposal: hasPendingProposal,
-  } = messagePages.conversation
+  const { activeTool, conversationMessageCount } = messagePages.conversation
   const timelineGroups = createConversationTimelineGroups({
     conversation: messagePages.conversation,
     newer: messagePages.newer,
@@ -157,10 +137,8 @@ export function useConversationPaneTimeline({
     activeTool,
     conversationMessageCount: visibleMessageCount,
     conversationTimelineMessages: timelineGroups.conversation,
-    hasUnansweredProposal: hasPendingProposal,
     newerGapCount: timelineGroups.gapCount,
     newerTimelineMessages: timelineGroups.newer,
     statusBandState,
-    descendantTimelineMessages: messagePages.trailing.elements,
   }
 }

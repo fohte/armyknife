@@ -443,7 +443,7 @@ export const MobileNewIssueDraftCanBeEdited: Story = {
 }
 
 export const PullRequestDraftShowsItsTitle: Story = {
-  name: 'A pull request draft shows its editable title above the body',
+  name: 'A pull request draft shows its title in the frontmatter section',
   args: {
     summary: prDraft,
     view: 'edit',
