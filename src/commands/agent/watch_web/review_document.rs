@@ -3165,7 +3165,13 @@ mod tests {
                 1,
                 *b"0",
                 (StatusCode::CONFLICT, unsaved_input_body(),),
-                "Saved before the finish was rejected.".to_string(),
+                indoc! {"
+                    ---
+                    steps:
+                      submit: false
+                    ---
+                    Saved before the finish was rejected."}
+                .to_string(),
             ),
         );
     }

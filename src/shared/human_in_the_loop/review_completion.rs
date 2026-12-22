@@ -667,7 +667,7 @@ mod tests {
         let finished_documents = Arc::new(std::sync::Mutex::new(Vec::new()));
         let handler = FinishTestHandler {
             completed_documents,
-            watch_web_documents,
+            watch_web_documents: watch_web_documents.clone(),
             finished_documents: finished_documents.clone(),
             fail_watch_web: false,
         };
@@ -675,6 +675,8 @@ mod tests {
             let finish_fifo_path = finish_fifo_path.clone();
             let finish_ack_fifo_path = finish_ack_fifo_path.clone();
             let unsaved_input = unsaved_input.clone();
+            let completed_documents = handler.completed_documents.clone();
+            let watch_web_documents = watch_web_documents.clone();
             let finished_documents = finished_documents.clone();
             std::thread::spawn(move || -> std::io::Result<(u8, usize, u8)> {
                 let mut ack_reader = open_fifo_reader(&finish_ack_fifo_path)
@@ -687,10 +689,18 @@ mod tests {
                     &mut ack_reader,
                     Duration::from_secs(2),
                 )?;
-                let completed_while_unsaved = finished_documents
+                let completed_while_unsaved = completed_documents
                     .lock()
                     .map_err(|error| std::io::Error::other(error.to_string()))?
-                    .len();
+                    .len()
+                    + watch_web_documents
+                        .lock()
+                        .map_err(|error| std::io::Error::other(error.to_string()))?
+                        .len()
+                    + finished_documents
+                        .lock()
+                        .map_err(|error| std::io::Error::other(error.to_string()))?
+                        .len();
                 unsaved_input.store(false, Ordering::SeqCst);
                 signal_fifo_with_byte(&finish_fifo_path, b'0');
                 let accepted = super::super::review_finish::wait_for_finish_ack(
@@ -724,15 +734,26 @@ mod tests {
             .lock()
             .expect("finished review observations should be readable")
             .clone();
+        let completed_documents = handler
+            .completed_documents
+            .lock()
+            .expect("completion observations should be readable")
+            .clone();
+        let watch_web_documents = watch_web_documents
+            .lock()
+            .expect("watch-web completion observations should be readable")
+            .clone();
 
         assert_eq!(
             (
                 result,
                 acknowledgements,
                 termination_count.load(Ordering::SeqCst),
+                completed_documents.len(),
+                watch_web_documents.len(),
                 finished_documents.len(),
             ),
-            (Ok(()), (b'2', 0, b'0'), 1, 1),
+            (Ok(()), (b'2', 0, b'0'), 1, 0, 1, 0),
         );
     }
 
