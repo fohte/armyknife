@@ -73,6 +73,15 @@ impl Jobs {
         }
     }
 
+    /// The sessions on which `pass` awaits `pid`.
+    pub(super) fn awaiting(&self, pass: Pass, pid: u32) -> Vec<String> {
+        self.0
+            .iter()
+            .filter(|((job_pass, _), job)| *job_pass == pass && job.exits.contains(&pid))
+            .map(|((_, session_id), _)| session_id.clone())
+            .collect()
+    }
+
     /// Runs the passes awaiting `pid` at the time `at` gives for each, instead
     /// of when it exits.
     pub(super) fn stop_awaiting(&mut self, pid: u32, at: impl Fn(Pass) -> Option<DateTime<Utc>>) {

@@ -147,10 +147,16 @@ impl Followups {
     }
 
     pub(super) fn exited(&mut self, pid: u32, now: DateTime<Utc>) {
+        // Redelivery is the pass that awaits background task processes.
+        let task_sessions = self.jobs.awaiting(Pass::Redelivery, pid);
         self.jobs.stop_awaiting(pid, |pass| match pass {
             Pass::DeadSession => after(now, EXIT_GRACE),
             _ => Some(now),
         });
+        // A task can end, leaving its session idle, with no record changing.
+        for session in self.load(Pass::Redelivery, &task_sessions, now) {
+            self.observe(&session, true, now);
+        }
     }
 
     /// Looks again at `at` instead of when `pid` exits.
@@ -640,6 +646,25 @@ mod tests {
 
         assert_eq!(
             followups.jobs.take_due(Pass::Redelivery, now),
+            vec![SESSION_ID.to_string()]
+        );
+    }
+
+    #[rstest]
+    fn task_that_ends_with_no_record_change_gets_its_session_checked_for_a_merge() {
+        let root = TempDir::new().expect("temp dir");
+        let mut followups = followups(root.path());
+        let now = Utc::now();
+        store::save_session_to(&root.path().join("sessions"), &stopped()).expect("save session");
+        let marker = write_task_marker(root.path(), std::process::id());
+        followups.observe(&stopped(), true, now);
+        scheduled(&mut followups);
+
+        fs::remove_file(marker).expect("remove marker");
+        followups.exited(std::process::id(), now);
+
+        assert_eq!(
+            followups.jobs.take_due(Pass::MergedClose, now),
             vec![SESSION_ID.to_string()]
         );
     }
