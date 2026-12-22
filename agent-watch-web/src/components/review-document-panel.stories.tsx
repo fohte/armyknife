@@ -353,7 +353,7 @@ export const MobileReviewRepliesShowSeveralThreads: Story = {
   decorators: [phoneViewport],
 }
 
-export const WaitingDraftCanBeRead: Story = {
+export const ReadOnlyDraftCanBeRead: Story = {
   name: 'A draft that cannot be saved or finished stays readable',
   args: {
     summary: fileDraft,
