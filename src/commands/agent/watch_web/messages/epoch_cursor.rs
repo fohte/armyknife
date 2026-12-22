@@ -135,6 +135,9 @@ impl MessageEpochCursor {
                     .iter()
                     .filter_map(|message| card_epoch_identity(message))
                     .count();
+                if stored_attachment_count != self.anchor_offset {
+                    continue;
+                }
                 let Some(prefix_start) =
                     anchor_index.checked_sub(self.anchor_offset.saturating_add(card_offset))
                 else {
@@ -144,7 +147,6 @@ impl MessageEpochCursor {
                     &messages[prefix_start..anchor_index],
                     self.anchor_offset,
                     self.leading_stored_digest.as_deref(),
-                    &self.anchor_card_ids,
                 ) {
                     continue;
                 }
@@ -316,19 +318,7 @@ fn leading_stored_attachments_match_v6(
     prefix: &[ChatItem],
     expected_count: usize,
     expected_digest: Option<&str>,
-    known_cards: &[(u8, i64)],
 ) -> bool {
-    if prefix.iter().any(|message| {
-        !matches!(
-            message,
-            ChatItem::FileAttachment {
-                origin: FileAttachmentOrigin::Stored,
-                ..
-            }
-        ) && card_epoch_identity(message).is_none_or(|identity| !known_cards.contains(&identity))
-    }) {
-        return false;
-    }
     let attachments = stored_attachment_identities(prefix);
     attachments.len() == expected_count
         && if expected_count == 0 {
