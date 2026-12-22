@@ -72,6 +72,7 @@ pub(in crate::commands::agent::watch_web::messages) fn filter_additional_cards_a
 pub(in crate::commands::agent::watch_web::messages) struct CardTimeline {
     cards: Vec<TimedCard>,
     inserted: HashSet<(CardKind, i64)>,
+    positioned: HashSet<(CardKind, i64)>,
 }
 
 impl CardTimeline {
@@ -79,6 +80,7 @@ impl CardTimeline {
         Self {
             cards: cards.to_vec(),
             inserted: HashSet::new(),
+            positioned: HashSet::new(),
         }
     }
 
@@ -95,11 +97,11 @@ impl CardTimeline {
             .cards
             .iter()
             .filter(|card| {
-                !card.awaiting_user
+                (!card.awaiting_user || matches!(card.kind, CardKind::Proposal | CardKind::Todo))
                     && card
                         .created_at
                         .is_some_and(|created_at| created_at <= timestamp)
-                    && !self.inserted.contains(&(card.kind, card.seq))
+                    && !self.positioned.contains(&(card.kind, card.seq))
             })
             .collect::<Vec<_>>();
         due.sort_by_key(|card| card.key());
@@ -109,8 +111,12 @@ impl CardTimeline {
 
         tools.flush_into(items);
         for card in due {
-            items.push(card.item.clone());
-            self.inserted.insert((card.kind, card.seq));
+            let key = (card.kind, card.seq);
+            if !card.awaiting_user {
+                items.push(card.item.clone());
+                self.inserted.insert(key);
+            }
+            self.positioned.insert(key);
         }
     }
 
@@ -207,12 +213,14 @@ mod tests {
 
     use chrono::{DateTime, Utc};
     use indoc::indoc;
+    use serde_json::json;
 
     use super::*;
     use crate::commands::agent::proposal::{ProposalAnswer, ProposalOption};
     use crate::commands::agent::store::{
         PermissionRequestData, ProposalResolution, TodoResolution, WithdrawalReason,
     };
+    use crate::commands::agent::watch_web::messages::ToolOperation;
     use crate::commands::agent::watch_web::messages::parser::claude::{
         ParserAdditions, parse_with_queued_prompts_and_peer_out_messages_and_proposals,
     };
@@ -736,6 +744,293 @@ mod tests {
         assert_eq!(
             (claude_messages, codex_messages),
             (expected_claude, expected_codex)
+        );
+    }
+
+    #[test]
+    fn pending_proposal_and_todo_split_tool_summaries_at_creation_for_both_engines() {
+        let calls = [
+            ("2026-06-01T12:00:00Z", "fixture command one"),
+            ("2026-06-01T12:02:00Z", "fixture command two"),
+            ("2026-06-01T12:02:30Z", "fixture command three"),
+            ("2026-06-01T12:04:00Z", "fixture command four"),
+            ("2026-06-01T12:04:30Z", "fixture command five"),
+            ("2026-06-01T12:05:00Z", "fixture command six"),
+        ];
+        let mut claude_records = Vec::new();
+        let mut parent_uuid = serde_json::Value::Null;
+        let mut codex_records = Vec::new();
+        for (index, (call_timestamp, command)) in calls.iter().enumerate() {
+            let call_id = format!("fixture-call-{index}");
+            let assistant_uuid = format!("fixture-assistant-{index}");
+            let result_uuid = format!("fixture-result-{index}");
+            claude_records.push(
+                json!({
+                    "uuid": assistant_uuid.clone(),
+                    "parentUuid": parent_uuid.clone(),
+                    "timestamp": call_timestamp,
+                    "type": "assistant",
+                    "message": {
+                        "content": [{
+                            "type": "tool_use",
+                            "id": call_id.clone(),
+                            "name": "Bash",
+                            "input": {"command": command},
+                        }],
+                    },
+                })
+                .to_string(),
+            );
+            claude_records.push(
+                json!({
+                    "uuid": result_uuid.clone(),
+                    "parentUuid": assistant_uuid.clone(),
+                    "timestamp": call_timestamp,
+                    "type": "user",
+                    "message": {
+                        "content": [{
+                            "type": "tool_result",
+                            "tool_use_id": call_id.clone(),
+                            "content": "Fixture output",
+                        }],
+                    },
+                })
+                .to_string(),
+            );
+            parent_uuid = json!(result_uuid);
+            codex_records.push(
+                json!({
+                    "type": "response_item",
+                    "timestamp": call_timestamp,
+                    "payload": {
+                        "type": "custom_tool_call",
+                        "call_id": call_id.clone(),
+                        "name": "exec",
+                        "input": command,
+                    },
+                })
+                .to_string(),
+            );
+            codex_records.push(
+                json!({
+                    "type": "response_item",
+                    "timestamp": call_timestamp,
+                    "payload": {
+                        "type": "custom_tool_call_output",
+                        "call_id": call_id.clone(),
+                        "output": "Fixture output",
+                    },
+                })
+                .to_string(),
+            );
+        }
+        let claude_transcript = claude_records.join("\n");
+        let codex_transcript = codex_records.join("\n");
+
+        let proposal_item = |answer: Option<ProposalAnswer>| {
+            let resolved = answer.is_some();
+            ChatItem::Proposal {
+                seq: 41,
+                title: "Choose a fixture option".to_string(),
+                summary: None,
+                options: vec![ProposalOption {
+                    label: "Fixture option".to_string(),
+                    description: None,
+                    pros: Vec::new(),
+                    cons: Vec::new(),
+                    recommended: false,
+                }],
+                answer,
+                resolved,
+                resolution: None,
+                session_ended_at: None,
+                comment: None,
+            }
+        };
+        let pending_proposals = [ProposalItem {
+            seq: 41,
+            created_at: timestamp("2026-06-01T12:01:00Z"),
+            item: proposal_item(None),
+        }];
+        let resolved_proposals = [ProposalItem {
+            seq: 41,
+            created_at: timestamp("2026-06-01T12:01:00Z"),
+            item: proposal_item(Some(ProposalAnswer {
+                choice: Some(0),
+                comment: None,
+            })),
+        }];
+        let pending_todos = [AgentTodo {
+            session_id: "fixture-session".to_string(),
+            seq: 52,
+            title: "Complete a fixture task".to_string(),
+            detail: None,
+            folded: true,
+            added_folded: true,
+            created_at: timestamp("2026-06-01T12:03:00Z"),
+            completed_at: None,
+            resolution: None,
+            withdrawal_reason: None,
+            comment: None,
+        }];
+        let resolved_todos = [AgentTodo {
+            completed_at: Some(timestamp("2026-06-01T12:03:30Z")),
+            resolution: Some(TodoResolution::Completed),
+            ..pending_todos[0].clone()
+        }];
+        let pending_permission = [TimedCard::new(
+            CardKind::Permission,
+            Some(timestamp("2026-06-01T12:02:15Z")),
+            63,
+            true,
+            ChatItem::Permission {
+                request_id: Some("fixture-permission".to_string()),
+                tool: "Bash".to_string(),
+                description: "Fixture permission".to_string(),
+                command: Some("fixture command".to_string()),
+            },
+        )];
+        let render_claude = |proposals: &[ProposalItem], todos: &[AgentTodo]| {
+            parse_with_queued_prompts_and_peer_out_messages_and_proposals(
+                Cursor::new(claude_transcript.as_str()),
+                timestamp("2026-06-01T12:06:00Z"),
+                ParserAdditions {
+                    session_id: "fixture-session",
+                    parent: None,
+                    pending_tool: None,
+                    user_marker: None,
+                    queued_prompts: &[],
+                    peer_out_messages: &[],
+                    proposals,
+                    todos,
+                    additional_cards: &pending_permission,
+                },
+            )
+            .expect("Claude transcript should render")
+            .0
+        };
+        let mut codex_parser = CodexParserState::new();
+        codex_parser
+            .append(Cursor::new(codex_transcript.as_str()))
+            .expect("Codex transcript should parse");
+        let render_codex = |proposals: &[ProposalItem], todos: &[AgentTodo]| {
+            let cards = cards_from_sources(proposals, todos, &[], &pending_permission);
+            codex_parser
+                .render_with_placement_cards(None, &cards, None)
+                .expect("Codex transcript should render")
+                .0
+        };
+        let claude_pending = render_claude(&pending_proposals, &pending_todos);
+        let claude_resolved = render_claude(&resolved_proposals, &resolved_todos);
+        let codex_pending = render_codex(&pending_proposals, &pending_todos);
+        let codex_resolved = render_codex(&resolved_proposals, &resolved_todos);
+        let summary = |tool: &str, at: &str, targets: &[&str]| ChatItem::ToolSummary {
+            summary: format!("{tool} ×{}", targets.len()),
+            operations: targets
+                .iter()
+                .map(|target| ToolOperation {
+                    tool: tool.to_string(),
+                    target: Some((*target).to_string()),
+                    failed: false,
+                })
+                .collect(),
+            timestamp: Some(timestamp(at).to_rfc3339()),
+        };
+        let permission_item = pending_permission[0].item.clone();
+        let pending_proposal_item = pending_proposals[0].item.clone();
+        let resolved_proposal_item = resolved_proposals[0].item.clone();
+        let pending_todo_item = ChatItem::Todo {
+            seq: 52,
+            title: "Complete a fixture task".to_string(),
+            detail: None,
+            folded: true,
+            added_folded: true,
+            completed: false,
+            resolution: None,
+            session_ended_at: None,
+            comment: None,
+        };
+        let resolved_todo_item = ChatItem::Todo {
+            completed: true,
+            resolution: Some(TodoResolution::Completed),
+            ..pending_todo_item.clone()
+        };
+        let claude_summaries = vec![
+            summary("Bash", "2026-06-01T12:00:00Z", &["fixture command one"]),
+            summary(
+                "Bash",
+                "2026-06-01T12:02:00Z",
+                &["fixture command two", "fixture command three"],
+            ),
+            summary(
+                "Bash",
+                "2026-06-01T12:04:00Z",
+                &[
+                    "fixture command four",
+                    "fixture command five",
+                    "fixture command six",
+                ],
+            ),
+        ];
+        let codex_summaries = vec![
+            summary("exec", "2026-06-01T12:00:00Z", &["fixture command one"]),
+            summary(
+                "exec",
+                "2026-06-01T12:02:00Z",
+                &["fixture command two", "fixture command three"],
+            ),
+            summary(
+                "exec",
+                "2026-06-01T12:04:00Z",
+                &[
+                    "fixture command four",
+                    "fixture command five",
+                    "fixture command six",
+                ],
+            ),
+        ];
+
+        assert_eq!(
+            (
+                claude_pending,
+                claude_resolved,
+                codex_pending,
+                codex_resolved
+            ),
+            (
+                vec![
+                    claude_summaries[0].clone(),
+                    claude_summaries[1].clone(),
+                    claude_summaries[2].clone(),
+                    pending_proposal_item.clone(),
+                    permission_item.clone(),
+                    pending_todo_item.clone(),
+                ],
+                vec![
+                    claude_summaries[0].clone(),
+                    resolved_proposal_item,
+                    claude_summaries[1].clone(),
+                    resolved_todo_item.clone(),
+                    claude_summaries[2].clone(),
+                    permission_item.clone(),
+                ],
+                vec![
+                    codex_summaries[0].clone(),
+                    codex_summaries[1].clone(),
+                    codex_summaries[2].clone(),
+                    pending_proposal_item,
+                    permission_item.clone(),
+                    pending_todo_item,
+                ],
+                vec![
+                    codex_summaries[0].clone(),
+                    resolved_proposals[0].item.clone(),
+                    codex_summaries[1].clone(),
+                    resolved_todo_item,
+                    codex_summaries[2].clone(),
+                    permission_item,
+                ],
+            ),
         );
     }
 }
