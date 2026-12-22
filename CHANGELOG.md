@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1177](https://github.com/fohte/armyknife/compare/v0.1.1176...v0.1.1177) (2026-12-22)
+
+
+### Bug Fixes
+
+* **file-lock:** avoid false busy lock reports ([#2920](https://github.com/fohte/armyknife/issues/2920)) ([51ec7bd](https://github.com/fohte/armyknife/commit/51ec7bd40dce02dbbdf95c69c088a23bdd0a66f0))
+
 ## [0.1.1176](https://github.com/fohte/armyknife/compare/v0.1.1175...v0.1.1176) (2026-12-22)
 
 
