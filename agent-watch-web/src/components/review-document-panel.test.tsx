@@ -1020,8 +1020,9 @@ it.each([
           'button[aria-label="Add sub-issue"]',
         )?.disabled === false,
     },
-    extraFrontmatter: container.querySelector('.review-document-frontmatter h2')
-      ?.textContent,
+    extraFrontmatter: container.querySelector(
+      '.review-document-frontmatter:not(.review-document-issue-frontmatter) h2',
+    )?.textContent,
     submit: container.querySelector('input[aria-label="submit"]') !== null,
   })
 
@@ -1033,7 +1034,6 @@ it('hides a new issue title and metadata in Compare', () => {
     id: 'fixture-new-issue-compare',
     kind: 'draft' as const,
     target: { repository: 'sample-owner/sample-repo' },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -1081,7 +1081,6 @@ it('shows an empty title field when a new issue draft has no title', () => {
     id: 'fixture-new-issue-empty-title',
     kind: 'draft' as const,
     target: { repository: 'sample-owner/sample-repo' },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
