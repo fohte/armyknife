@@ -562,7 +562,7 @@ mod tests {
                     merged_close::close_merged_sessions_with_session_reader(
                         false,
                         &agent_config,
-                        || {
+                        |_| {
                             Err(anyhow::anyhow!("database is locked")
                                 .context("opening session database"))
                         },
