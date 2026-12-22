@@ -5,6 +5,7 @@ import '#components/question-card.css'
 import { Button } from '@fohte/ui/button'
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react'
 
+import { belongsToAnotherControl } from '#components/belongs-to-another-control'
 import { numberShortcutChoice } from '#components/conversation-keyboard'
 import { MarkdownMessage } from '#components/markdown-message'
 import { OpenInTerminalAction } from '#components/open-in-terminal-action'
@@ -392,13 +393,7 @@ export function QuestionCard({
                         className="chat-question-choice-description"
                         id={descriptionId}
                         onClick={(event) => {
-                          if (
-                            event.target instanceof Element &&
-                            event.target.closest('a, button') !== null
-                          ) {
-                            return
-                          }
-                          selectChoice()
+                          if (!belongsToAnotherControl(event)) selectChoice()
                         }}
                       >
                         <MarkdownMessage>{description}</MarkdownMessage>

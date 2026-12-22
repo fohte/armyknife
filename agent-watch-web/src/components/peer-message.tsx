@@ -1,7 +1,6 @@
 import '#components/peer-message.css'
 
-import type { SyntheticEvent } from 'react'
-
+import { belongsToAnotherControl } from '#components/belongs-to-another-control'
 import { ImageLightbox } from '#components/image-lightbox'
 import { MarkdownMessage } from '#components/markdown-message'
 import { useCurrentSessionLinkTarget } from '#components/markdown-session-links'
@@ -10,15 +9,6 @@ import { SessionLink } from '#components/session-link'
 import type { ChatItem } from '#types'
 
 type PeerMessageItem = Extract<ChatItem, { type: 'peer' }>
-
-// A sheet or hover card opened from the message is portaled elsewhere, yet React
-// still bubbles its events to the message.
-function belongsToAnotherControl({ target, currentTarget }: SyntheticEvent) {
-  return (
-    target instanceof Element &&
-    (!currentTarget.contains(target) || target.closest('a, button') !== null)
-  )
-}
 
 export function PeerMessage({
   message,

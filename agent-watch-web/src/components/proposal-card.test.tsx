@@ -230,6 +230,36 @@ it('links session IDs in proposal summaries, options, and answers', () => {
   })
 })
 
+it('does not select an option when a hover card from its description is clicked', async () => {
+  renderCard(
+    props({
+      options: props().options.map((option, index) =>
+        index === 0
+          ? { ...option, description: `Follow ${linkedSessionId}.` }
+          : option,
+      ),
+    }),
+  )
+  const link = requireElement(
+    container.querySelector<HTMLAnchorElement>(
+      '.chat-proposal-option-description a.reference-link',
+    ),
+  )
+  await act(async () => {
+    await userEvent.hover(link)
+    await new Promise((resolve) => setTimeout(resolve, 250))
+  })
+  const card = requireElement(document.querySelector('.reference-card'))
+
+  await act(async () => userEvent.click(card))
+
+  const getCheckedOptions = () =>
+    Array.from(
+      container.querySelectorAll<HTMLInputElement>('input[type="radio"]'),
+    ).map((radio) => radio.checked)
+  expect(getCheckedOptions()).toEqual([false, false])
+})
+
 it('renders the proposal heading, recommended option, and pros and cons', () => {
   renderCard(props())
 
