@@ -459,7 +459,7 @@ it('opens the draft review panel from the review band', async () => {
       <ConversationStatusBand
         state={{
           kind: 'draft-review',
-          detail: '2 drafts · Issue comment #1234 is in the editor',
+          detail: '2 drafts · Issue comment, PR draft',
         }}
         elapsedSeconds={0}
         activeTool={undefined}

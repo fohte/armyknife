@@ -135,21 +135,18 @@ export const CritReviewAndBackgroundTasksAreWaiting: Story = {
 }
 
 export const OneDraftIsWaitingForReview: Story = {
-  name: 'One issue comment draft is waiting for review',
+  name: 'One PR draft is waiting for review with its branch',
   args: {
-    state: state(
-      'draft-review',
-      '1 draft · Issue comment #1234 is in the editor',
-    ),
+    state: state('draft-review', 'PR draft · feature/retry-limit'),
   },
 }
 
 export const MultipleDraftsAreWaitingForReview: Story = {
-  name: 'Four drafts are waiting while an issue comment is in the editor',
+  name: 'Four drafts of different kinds are waiting for review',
   args: {
     state: state(
       'draft-review',
-      '4 drafts · Issue comment #1234 is in the editor',
+      '4 drafts · Issue comment, PR draft, Review replies, Draft',
     ),
   },
 }
@@ -159,18 +156,22 @@ export const CritAndDraftReviewsAreWaiting: Story = {
   args: {
     state: state(
       'draft-review',
-      '4 drafts · Issue comment #1234 is in the editor · crit · PR #742',
+      '4 drafts · Issue comment, PR draft, Review replies, Draft · crit · PR #742',
     ),
+  },
+}
+
+export const NewIssueDraftsOfOneRepositoryAreWaitingForReview: Story = {
+  name: 'Six new issue drafts of one repository are waiting for review',
+  args: {
+    state: state('draft-review', '6 new issues · example/web-app'),
   },
 }
 
 export const OneDraftIsWaitingForReviewOnMobile: Story = {
   name: 'The mobile band offers one issue comment draft for review',
   args: {
-    state: state(
-      'draft-review',
-      '1 draft · Issue comment #1234 is in the editor',
-    ),
+    state: state('draft-review', 'Issue comment · #1234'),
     isMobile: true,
   },
   decorators: [
@@ -187,7 +188,7 @@ export const MultipleDraftsAreWaitingForReviewOnMobile: Story = {
   args: {
     state: state(
       'draft-review',
-      '4 drafts · Issue comment #1234 is in the editor',
+      '4 drafts · Issue comment, PR draft, Review replies, Draft',
     ),
     isMobile: true,
   },
@@ -205,7 +206,7 @@ export const CritAndDraftReviewsAreWaitingOnMobile: Story = {
   args: {
     state: state(
       'draft-review',
-      '4 drafts · Issue comment #1234 is in the editor · crit · PR #742',
+      '4 drafts · Issue comment, PR draft, Review replies, Draft · crit · PR #742',
     ),
     isMobile: true,
   },

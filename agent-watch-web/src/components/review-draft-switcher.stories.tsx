@@ -12,7 +12,6 @@ const draft = (
   id,
   kind,
   target,
-  isEditor: false,
   canSave: true,
   canFinish: true,
 })

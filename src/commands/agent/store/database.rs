@@ -42,7 +42,8 @@ pub(crate) use agent_files::AgentFile;
 pub(crate) use agent_files::agent_file;
 pub(crate) use agent_session_pane_binding::set_has_parent_agent_process;
 pub(crate) use deferred_stops::{
-    DeferredStop, clear_deferred_stop, record_deferred_stop, take_mature_deferred_stops,
+    DeferredStop, clear_deferred_stop, next_deferred_stop_due, record_deferred_stop,
+    take_mature_deferred_stops,
 };
 pub(crate) use initial_prompt::{clear_pending_initial_prompt, mark_pending_initial_prompt};
 pub(crate) use one_time_permissions::{
@@ -89,8 +90,7 @@ pub(crate) use replacements::{
     save_rewind_sessions, sessions_with_web_ui_registrations_from_connection,
 };
 pub(crate) use review_state::{
-    ReviewState, load_review_state, load_review_state_from_connection, record_review_editor_state,
-    record_review_state,
+    ReviewState, load_review_state, record_review_editor_state, record_review_state,
 };
 pub(crate) use session_closures::{clear_session_closed, is_session_closed, mark_session_closed};
 #[cfg(test)]

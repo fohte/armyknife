@@ -2,20 +2,17 @@
 //! `a agent peer notify` resumes them. A process killed with `SIGKILL` runs no
 //! hook and leaves its record as it was.
 
-use std::cell::RefCell;
 use std::path::Path;
 
 use anyhow::Result;
 use chrono::{DateTime, TimeDelta, Utc};
 
+use super::super::claude_registry;
 use super::super::store;
 use super::super::tmux_sync::{LiveTmuxStatusSyncer, TmuxStatusSyncer};
 use super::super::types::{Engine, Session, SessionStatus, resolve_session_option};
-use super::super::{bg_tasks, claude_registry};
-use super::{SessionProbe, TmuxSessionProbe};
-use crate::infra::process::ProcessSnapshot;
+use super::{SessionProbe, with_live_probe};
 use crate::infra::tmux;
-use crate::shared::active_session::TmuxDraftProbe;
 
 /// `a agent new` can record a session as `Running` before its process starts.
 const STARTUP_GRACE: TimeDelta = TimeDelta::seconds(60);
@@ -25,25 +22,19 @@ pub(super) fn pause_dead_sessions(sessions_dir: &Path, dry_run: bool) -> Result<
     // Read before the processes are listed, so that a session started during
     // the listing is still within its startup grace.
     let listed_at = Utc::now();
-    let snapshot = ProcessSnapshot::capture_with_command_lines();
-    let probe = TmuxSessionProbe {
-        snapshot: snapshot.as_ref(),
-        drafts: TmuxDraftProbe::default(),
-        pane_snapshots: RefCell::default(),
-        tasks_dir: bg_tasks::tasks_dir()?,
-        dry_run,
-    };
-    pause_dead_sessions_with(
-        sessions_dir,
-        listed_at,
-        &probe,
-        claude_registry::has_running_process,
-        // Reads the server `LiveTmuxStatusSyncer` writes to, which is not
-        // necessarily the one the session recorded.
-        |pane_id| resolve_session_option(|option| tmux::get_pane_option(pane_id, option)),
-        &LiveTmuxStatusSyncer,
-        dry_run,
-    )
+    with_live_probe(dry_run, |probe| {
+        pause_dead_sessions_with(
+            sessions_dir,
+            listed_at,
+            probe,
+            claude_registry::has_running_process,
+            // Reads the server `LiveTmuxStatusSyncer` writes to, which is not
+            // necessarily the one the session recorded.
+            |pane_id| resolve_session_option(|option| tmux::get_pane_option(pane_id, option)),
+            &LiveTmuxStatusSyncer,
+            dry_run,
+        )
+    })
 }
 
 fn pause_dead_sessions_with<P: SessionProbe, T: TmuxStatusSyncer>(

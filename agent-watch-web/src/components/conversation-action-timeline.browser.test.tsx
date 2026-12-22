@@ -61,9 +61,23 @@ const sessionActions: SessionActions = {
 }
 
 const initialMessages: ChatItem[] = [
-  { type: 'assistant', text: 'The change is ready for review.' },
-  { type: 'assistant', text: 'I am starting the merge.' },
+  {
+    type: 'assistant',
+    text: 'The change is ready for review.',
+    timestamp: new Date(2034, 2, 19, 12, 0).toISOString(),
+  },
+  {
+    type: 'assistant',
+    text: 'I am starting the merge.',
+    timestamp: new Date(2034, 2, 19, 12, 1).toISOString(),
+  },
 ]
+
+const laterMessage: ChatItem = {
+  type: 'assistant',
+  text: 'The merge is ready for another check.',
+  timestamp: new Date(2034, 2, 19, 12, 5).toISOString(),
+}
 
 let container: HTMLDivElement
 let root: Root | null = null
@@ -93,7 +107,6 @@ function TimelineHarness({ initiallyLoading }: { initiallyLoading: boolean }) {
     id: reviewDocument.id,
     kind: 'issue_comment',
     target: { issueNumber: 51 },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -115,7 +128,6 @@ function TimelineHarness({ initiallyLoading }: { initiallyLoading: boolean }) {
             run,
             session.title,
             feedback,
-            { timelineIndex: 10 + messages.length },
           )
         }}
       >
@@ -126,20 +138,8 @@ function TimelineHarness({ initiallyLoading }: { initiallyLoading: boolean }) {
         onClick={() => {
           setMessages((current) =>
             initiallyLoading
-              ? [
-                  ...initialMessages,
-                  {
-                    type: 'assistant',
-                    text: 'The merge is ready for another check.',
-                  },
-                ]
-              : [
-                  ...current,
-                  {
-                    type: 'assistant',
-                    text: 'The merge is ready for another check.',
-                  },
-                ],
+              ? [...initialMessages, laterMessage]
+              : [...current, laterMessage],
           )
           setLoading(false)
         }}
@@ -148,7 +148,6 @@ function TimelineHarness({ initiallyLoading }: { initiallyLoading: boolean }) {
       </button>
       <ConversationPaneView
         session={session}
-        actionTimelineIndex={loading ? undefined : 10 + messages.length}
         messages={messages}
         start={10}
         actions={sessionActions}
@@ -345,7 +344,6 @@ it('does not use the action start time when its completion time is missing', () 
     kind: 'merge',
     status: 'merged',
     pullRequestNumber: pullRequest.number,
-    timelineIndex: 0,
     createdAt: new Date(2034, 2, 19, 12, 3).getTime(),
   }
   act(() => {
@@ -363,7 +361,6 @@ it('does not use the action start time when its completion time is missing', () 
         scrollRef={null}
         sessionId={session.id}
         sessionTitle={session.title}
-        start={0}
       />,
     )
   })
@@ -376,7 +373,9 @@ it('does not use the action start time when its completion time is missing', () 
   expect(snapshot()).toEqual({ result: 'Merged PR #7042', time: null })
 })
 
-it('keeps merge feedback visible when the conversation boundary is not loaded yet', async () => {
+it('keeps merge feedback visible when it starts before the conversation is loaded', async () => {
+  // Later than every message the load brings in.
+  vi.spyOn(Date, 'now').mockReturnValue(new Date(2034, 2, 19, 12, 10).getTime())
   act(() => {
     render(true)
   })

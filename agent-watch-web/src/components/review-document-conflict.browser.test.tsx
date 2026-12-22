@@ -24,14 +24,13 @@ const session: Session = {
   parent: null,
   ancestorSessionIds: [],
   pullRequest: null,
-  reviewDocumentId: 'fixture-draft',
+  reviewDocumentIds: ['fixture-draft'],
 }
 
 const summary: ReviewDocumentSummary = {
   id: 'fixture-draft',
   kind: 'pr_draft',
   target: { repository: 'example/project', branch: 'feature/sample' },
-  isEditor: true,
   canSave: true,
   canFinish: true,
 }

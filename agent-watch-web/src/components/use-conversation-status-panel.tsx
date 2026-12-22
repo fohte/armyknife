@@ -27,7 +27,6 @@ import type { BackgroundTask, Session, SessionTreeNode } from '#types'
 type UseConversationStatusPanelOptions = {
   session: Session
   sessionRefreshRevision?: number
-  actionTimelineIndex?: number | undefined
   reviewDocumentSummaries?: ReviewDocumentSummariesState | null
   onRetryReviewDocumentSummaries?: () => void
   backgroundTasks: readonly BackgroundTask[]
@@ -50,7 +49,6 @@ type UseConversationStatusPanelOptions = {
 export function useConversationStatusPanel({
   session,
   sessionRefreshRevision = 0,
-  actionTimelineIndex,
   backgroundTasks,
   sessionTree = null,
   sessionTreeError = null,
@@ -77,7 +75,6 @@ export function useConversationStatusPanel({
     string | null
   >(null)
   const [isReviewFocusOpen, setReviewFocusOpen] = useState(false)
-  const reviewDocumentId = session.reviewDocumentId
   const reviewDocuments =
     reviewDocumentSummaries?.status === 'ready'
       ? reviewDocumentSummaries.summaries
@@ -86,12 +83,11 @@ export function useConversationStatusPanel({
     reviewDocuments.find(
       (summary) => summary.id === selectedReviewDocumentId,
     ) ??
-    reviewDocuments.find((summary) => summary.id === reviewDocumentId) ??
     reviewDocuments[0] ??
     null
   const selectedDocumentId = selectedSummary?.id ?? null
   const reviewTabCount = Math.max(
-    session.reviewDocumentCount ?? Number(reviewDocumentId != null),
+    session.reviewDocumentIds?.length ?? 0,
     reviewDocuments.length,
   )
   const pendingCritReviewUrl = getPendingCritReviewUrl(session)
@@ -313,9 +309,6 @@ export function useConversationStatusPanel({
                     refreshDocument={refreshSelectedReviewDocument}
                     run={run}
                     feedback={actionFeedback}
-                    {...(actionTimelineIndex === undefined
-                      ? {}
-                      : { actionTimelineIndex })}
                     isMobile={isMobile}
                     onSelectDocument={setSelectedReviewDocumentId}
                     onOpenConflict={() => {
