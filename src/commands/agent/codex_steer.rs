@@ -126,22 +126,35 @@ impl Client {
         Self::connect_to(&socket_path)
     }
 
+    pub(crate) fn connect_with_timeout(timeout: Duration) -> anyhow::Result<Self> {
+        let socket_path = control_socket_path()?;
+        Self::connect_to_with_timeout(&socket_path, timeout)
+    }
+
     pub(crate) fn connect_to(socket_path: &Path) -> anyhow::Result<Self> {
+        Self::connect_to_with_timeout(socket_path, RESPONSE_TIMEOUT)
+    }
+
+    fn connect_to_with_timeout(socket_path: &Path, timeout: Duration) -> anyhow::Result<Self> {
         let stream = UnixStream::connect(socket_path).with_context(|| {
             format!(
                 "failed to connect to Codex app-server control socket {}",
                 socket_path.display()
             )
         })?;
-        Self::connect_stream(stream)
+        Self::connect_stream_with_timeout(stream, timeout)
     }
 
     pub(crate) fn connect_stream(stream: UnixStream) -> anyhow::Result<Self> {
+        Self::connect_stream_with_timeout(stream, RESPONSE_TIMEOUT)
+    }
+
+    fn connect_stream_with_timeout(stream: UnixStream, timeout: Duration) -> anyhow::Result<Self> {
         stream
-            .set_read_timeout(Some(RESPONSE_TIMEOUT))
+            .set_read_timeout(Some(timeout))
             .context("failed to set Codex app-server read timeout")?;
         stream
-            .set_write_timeout(Some(RESPONSE_TIMEOUT))
+            .set_write_timeout(Some(timeout))
             .context("failed to set Codex app-server write timeout")?;
 
         let (mut socket, _) = client("ws://localhost/rpc", stream)
@@ -234,6 +247,15 @@ impl Client {
     ) -> anyhow::Result<Option<(String, Option<String>)>> {
         let request_id = self.next_request_id()?;
         delivery::latest_turn_status_and_error_message(&mut self.socket, thread_id, request_id)
+    }
+
+    pub(crate) fn latest_turn_details_until(
+        &mut self,
+        thread_id: &str,
+        deadline: Instant,
+    ) -> anyhow::Result<Option<(String, String)>> {
+        let request_id = self.next_request_id()?;
+        delivery::latest_turn_details_until(&mut self.socket, thread_id, request_id, deadline)
     }
 
     fn next_request_id(&mut self) -> anyhow::Result<u64> {
