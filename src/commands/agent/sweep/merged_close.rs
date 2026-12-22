@@ -3,7 +3,7 @@ use std::future::Future;
 
 use anyhow::Result;
 
-use super::super::session_status::list_sessions_with_bg_run_status;
+use super::super::session_status::list_sessions_with_bg_run_status_with_cleanup;
 use super::super::types::{Session, SessionStatus};
 use crate::infra::git::{GitRepo, github_owner_and_repo};
 use crate::infra::github::{BranchPrQuery, GitHubClient, PrInfo, PrState};
@@ -24,7 +24,7 @@ pub(super) async fn close_merged_sessions(
     close_merged_sessions_with_session_reader(
         dry_run,
         agent_config,
-        list_sessions_with_bg_run_status,
+        list_sessions_with_bg_run_status_with_cleanup,
     )
     .await
 }
@@ -32,9 +32,10 @@ pub(super) async fn close_merged_sessions(
 pub(super) async fn close_merged_sessions_with_session_reader(
     dry_run: bool,
     agent_config: &AgentConfig,
-    mut read_sessions: impl FnMut() -> Result<Vec<Session>>,
+    mut read_sessions: impl FnMut(bool) -> Result<Vec<Session>>,
 ) -> Result<usize> {
-    let sessions = read_sessions()?;
+    let remove_empty_directory = !dry_run;
+    let sessions = read_sessions(remove_empty_directory)?;
 
     let mut queries_by_session = HashMap::new();
     let mut queries = Vec::new();
@@ -72,7 +73,7 @@ pub(super) async fn close_merged_sessions_with_session_reader(
             return Ok(0);
         }
     };
-    let latest_sessions = read_sessions()?;
+    let latest_sessions = read_sessions(remove_empty_directory)?;
     let closed = close_merged_sessions_with(
         &latest_sessions,
         &queries_by_session,
@@ -378,6 +379,34 @@ mod tests {
                     .with_timezone(&Utc)
             }),
         }
+    }
+
+    #[rstest]
+    #[case::dry_run_preserves_empty_directory(false, true)]
+    #[case::normal_run_cleans_empty_directory(true, false)]
+    #[tokio::test]
+    async fn merged_close_reads_session_status_with_cleanup_matching_run_mode(
+        #[case] remove_empty_directory: bool,
+        #[case] dry_run: bool,
+    ) {
+        let cleanup_modes = RefCell::new(Vec::new());
+        let result = close_merged_sessions_with_session_reader(
+            dry_run,
+            &AgentConfig::default(),
+            |remove_empty_directory| {
+                cleanup_modes.borrow_mut().push(remove_empty_directory);
+                Ok(Vec::new())
+            },
+        )
+        .await;
+
+        assert_eq!(
+            (
+                result.map_err(|error| error.to_string()),
+                cleanup_modes.into_inner(),
+            ),
+            (Ok(0), vec![remove_empty_directory]),
+        );
     }
 
     #[tokio::test]
