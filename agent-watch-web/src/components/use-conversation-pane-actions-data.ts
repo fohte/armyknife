@@ -47,12 +47,9 @@ export function useConversationPaneActionsData({
           confirmedConversation,
           pending.operation,
           confirmedActions,
+          sessionId,
         )
-        if (
-          pending.status === 'sent' &&
-          pending.operation.sessionId === sessionId &&
-          isConfirmed
-        ) {
+        if (pending.status === 'sent' && isConfirmed) {
           confirm(pending.operation)
         }
       }

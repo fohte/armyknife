@@ -47,6 +47,56 @@ const descendantTodo: PendingCard = {
   },
 }
 
+const laterTodo = {
+  sessionId: parentSession.id,
+  sessionTitle: parentSession.title,
+  own: true,
+  item: {
+    type: 'todo',
+    seq: 3,
+    title: 'Review the sample report later',
+    detail: 'Read the sample report after the next update.',
+    folded: true,
+    addedFolded: true,
+    completed: false,
+    resolution: null,
+    createdAt: '2026-01-01T00:02:00Z',
+    comment: null,
+  },
+} satisfies PendingCard
+
+const childProposal: PendingCard = {
+  sessionId: childSession.id,
+  sessionTitle: childSession.title,
+  item: {
+    type: 'proposal',
+    seq: 4,
+    title: 'Choose the sample validation window',
+    summary: 'Select a window for validating the change.',
+    options: [
+      {
+        label: 'Short window',
+        description: 'Collect feedback quickly.',
+        pros: [],
+        cons: [],
+        recommended: false,
+      },
+      {
+        label: 'Long window',
+        description: 'Observe the change for longer.',
+        pros: [],
+        cons: [],
+        recommended: true,
+      },
+    ],
+    answer: null,
+    resolved: false,
+    resolution: null,
+    createdAt: '2026-01-01T00:03:00Z',
+    comment: null,
+  },
+}
+
 const cards: PendingCard[] = [
   {
     sessionId: parentSession.id,
@@ -81,26 +131,28 @@ const cards: PendingCard[] = [
     },
   },
   descendantTodo,
+  laterTodo,
+]
+
+const laterOnlyCards: PendingCard[] = [laterTodo]
+const laterOnlyCardsMany: PendingCard[] = [
+  laterTodo,
   {
-    sessionId: 'sample-parent',
-    sessionTitle: parentSession.title,
-    own: true,
+    ...laterTodo,
     item: {
-      type: 'todo',
-      seq: 3,
-      title: 'Review the sample report later',
-      detail: 'Read the sample report after the next update.',
-      folded: true,
-      addedFolded: true,
-      completed: false,
-      resolution: null,
-      createdAt: '2026-01-01T00:02:00Z',
-      comment: null,
+      ...laterTodo.item,
+      seq: 5,
+      title: 'Check the sample release note later',
+      createdAt: '2026-01-01T00:04:00Z',
     },
   },
 ]
-
-const laterOnlyCards: PendingCard[] = cards.slice(2, 3)
+const waitingAndLaterCards = cards.filter(
+  (card) => card.item.type === 'proposal' || card.item.folded === true,
+)
+const ownProposalCards = cards.filter(
+  (card) => card.own === true && card.item.type === 'proposal',
+)
 
 const actions: SessionActions = {
   message: true,
@@ -162,6 +214,21 @@ export const OnlyLater: Story = {
   args: { cards: laterOnlyCards },
 }
 
+export const OnlyLaterOpen: Story = {
+  name: 'The open desktop list keeps a later to-do ready to answer',
+  args: { cards: laterOnlyCards, defaultOpen: true },
+}
+
+export const OnlyLaterMany: Story = {
+  name: 'Two later to-dos use a count in the gray line',
+  args: { cards: laterOnlyCardsMany },
+}
+
+export const WaitingAndLater: Story = {
+  name: 'One waiting card stays ahead of one later to-do',
+  args: { cards: waitingAndLaterCards },
+}
+
 export const ChildTodoOpen: Story = {
   name: 'The open child to-do links back to its session',
   args: { sessions: [], cards: [descendantTodo], defaultOpen: true },
@@ -177,11 +244,36 @@ export const PhoneList: Story = {
   args: { isMobile: true, defaultOpen: true },
 }
 
+export const PhoneOnlyLaterOpen: Story = {
+  name: 'The phone sheet keeps a later to-do ready to answer',
+  args: { cards: laterOnlyCards, isMobile: true, defaultOpen: true },
+}
+
+export const PhoneProposalOpen: Story = {
+  name: 'The phone sheet shows the open proposal without a keyboard hint',
+  args: { cards: ownProposalCards, isMobile: true, defaultOpen: true },
+}
+
 export const PhoneChildTodoOpen: Story = {
   name: 'The phone sheet shows the open child to-do',
   args: {
     sessions: [],
     cards: [descendantTodo],
+    isMobile: true,
+    defaultOpen: true,
+  },
+}
+
+export const ChildProposalOpen: Story = {
+  name: 'The open child proposal links to its session',
+  args: { sessions: [], cards: [childProposal], defaultOpen: true },
+}
+
+export const PhoneChildProposalOpen: Story = {
+  name: 'The phone sheet shows the open child proposal',
+  args: {
+    sessions: [],
+    cards: [childProposal],
     isMobile: true,
     defaultOpen: true,
   },

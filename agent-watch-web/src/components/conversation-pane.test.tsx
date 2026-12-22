@@ -8613,15 +8613,13 @@ it('answers a descendant proposal through its owning session and removes it afte
   await openPendingCards()
   const sourceLinkReady = await waitForState(
     () =>
-      container
-        .querySelector('.chat-proposal-heading a')
-        ?.getAttribute('aria-label') ===
-      `Open session: ${childProposal.sessionTitle}`,
+      container.querySelector('.pending-card-from')?.textContent ===
+      `From ${childProposal.sessionTitle} ↗`,
   )
   if (!sourceLinkReady) throw new Error('Expected the child session label')
   await userEvent.click(
     requireElement(
-      container.querySelector<HTMLAnchorElement>('.chat-proposal-heading a'),
+      container.querySelector<HTMLAnchorElement>('.pending-card-from'),
     ),
   )
   const selectFirstOption = requireElement(
@@ -8754,6 +8752,168 @@ it('resolves a descendant to-do through its owning session and removes it after 
     descendantCardVisible: false,
   })
 })
+
+it.each([
+  { owner: 'own', targetSessionId: session.id, isOwn: true },
+  { owner: 'child', targetSessionId: 'child-session', isOwn: false },
+])(
+  'optimistically removes the $owner proposal and restores its draft on failure',
+  async ({ targetSessionId, isOwn }) => {
+    const proposalItem: Extract<PendingCard['item'], { type: 'proposal' }> = {
+      type: 'proposal',
+      seq: 21,
+      title: 'Choose the sample retry mode',
+      summary: 'Select the retry mode for this sample.',
+      options: [
+        {
+          label: 'Retry once',
+          description: null,
+          pros: [],
+          cons: [],
+          recommended: true,
+        },
+        {
+          label: 'Skip the retry',
+          description: null,
+          pros: [],
+          cons: [],
+          recommended: false,
+        },
+      ],
+      answer: null,
+      resolved: false,
+      resolution: null,
+      comment: null,
+    }
+    const pendingCard: PendingCard = {
+      sessionId: targetSessionId,
+      sessionTitle: isOwn ? session.title : 'Check the sample retry mode',
+      ...(isOwn ? { own: true } : {}),
+      item: { ...proposalItem, createdAt: '2026-01-01T00:00:00Z' },
+    }
+    let resolvePostResponse: ((response: Response) => void) | undefined
+    const pendingPost = new Promise<Response>((resolve) => {
+      resolvePostResponse = resolve
+    })
+    const requests: Array<{ url: string; method: string }> = []
+    const fetcher = vi.fn<typeof fetch>((input, init) => {
+      const url = requestUrl(input)
+      const method = init?.method ?? 'GET'
+      requests.push({ url, method })
+      if (method === 'POST') return pendingPost
+      return Promise.resolve(
+        jsonResponse(
+          url.split('?')[0]?.endsWith('/messages') === true
+            ? messagesResponse(isOwn ? [proposalItem] : [], [], {
+                start: 0,
+                total: isOwn ? 1 : 0,
+                pendingDescendantCards: [pendingCard],
+              })
+            : actions,
+        ),
+      )
+    })
+    vi.stubGlobal('fetch', fetcher)
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <ConversationPane
+          session={session}
+          refreshKey={0}
+          sessionTreeRefreshKey={0}
+          onSelectSession={() => undefined}
+        />,
+      )
+    })
+    await openPendingCards()
+    await act(async () => {
+      await userEvent.type(
+        requireElement(
+          container.querySelector<HTMLTextAreaElement>(
+            '.chat-proposal-comment',
+          ),
+        ),
+        'Keep this answer after a failed request.',
+      )
+    })
+    await userEvent.click(
+      requireElement(
+        container.querySelector<HTMLInputElement>(
+          '.chat-proposal-option input',
+        ),
+      ),
+    )
+    await userEvent.click(
+      requireElement(
+        container.querySelector<HTMLButtonElement>(
+          '.chat-proposal-actions .aw-button--primary',
+        ),
+      ),
+    )
+    const removedWhileSending = await waitForState(
+      () =>
+        requests.some(({ method }) => method === 'POST') &&
+        container.querySelector('.pending-cards .chat-proposal-card') === null,
+    )
+    if (!removedWhileSending)
+      throw new Error(
+        'Expected the pending proposal to disappear while sending',
+      )
+
+    function getOptimisticState() {
+      return {
+        pendingCardVisible:
+          container.querySelector('.pending-cards .chat-proposal-card') !==
+          null,
+        answeredOwnCardVisible:
+          container.querySelector(
+            '.conversation-scroll .chat-proposal-card:not([data-answerable])',
+          ) !== null,
+      }
+    }
+    expect(getOptimisticState()).toEqual({
+      pendingCardVisible: false,
+      answeredOwnCardVisible: isOwn,
+    })
+
+    if (resolvePostResponse === undefined) {
+      throw new Error('Expected the proposal request to be pending')
+    }
+    const finishPost = resolvePostResponse
+    await act(async () => {
+      finishPost(jsonResponse({ error: 'Sample request failed.' }, 409))
+      await new Promise((resolve) => window.setTimeout(resolve, 0))
+    })
+    const lineRestored = await waitForState(
+      () => container.querySelector('.pending-cards-line') !== null,
+    )
+    if (!lineRestored) throw new Error('Expected the pending line to return')
+    await openPendingCards()
+
+    function getRestoredState() {
+      return {
+        pendingCardVisible:
+          container.querySelector('.pending-cards .chat-proposal-card') !==
+          null,
+        answeredOwnCardVisible:
+          container.querySelector(
+            '.conversation-scroll .chat-proposal-card:not([data-answerable])',
+          ) !== null,
+        comment: container.querySelector<HTMLTextAreaElement>(
+          '.pending-cards .chat-proposal-comment',
+        )?.value,
+        errorVisible: container.querySelector('.conversation-error') !== null,
+      }
+    }
+
+    expect(getRestoredState()).toEqual({
+      pendingCardVisible: true,
+      answeredOwnCardVisible: false,
+      comment: 'Keep this answer after a failed request.',
+      errorVisible: true,
+    })
+  },
+)
 
 it('runs a descendant to-do command in its owning session', async () => {
   const markdown = 'Check `! printf child-only`.'

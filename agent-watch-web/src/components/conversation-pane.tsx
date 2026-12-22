@@ -194,14 +194,31 @@ export function ConversationPane({
   })
   const [optimisticConversation, dispatchConversationOperation] = useOptimistic(
     conversation,
-    applyConversationOperation,
+    (current, operation) =>
+      applyConversationOperation(current, operation, session.id),
   )
   const pendingConversationOperations = useMemo(
     () =>
-      pendingOperations.filter(
-        ({ operation }) => operation.sessionId === session.id,
-      ),
-    [pendingOperations, session.id],
+      pendingOperations.filter(({ operation }) => {
+        if (operation.sessionId === session.id) return true
+        if (
+          operation.type !== 'proposal_answer' &&
+          operation.type !== 'todo_resolve' &&
+          operation.type !== 'todo_fold'
+        ) {
+          return false
+        }
+        return (
+          conversation.pendingDescendantCards?.some(
+            (card) =>
+              card.sessionId === operation.sessionId &&
+              card.item.type ===
+                (operation.type === 'proposal_answer' ? 'proposal' : 'todo') &&
+              card.item.seq === operation.seq,
+          ) === true
+        )
+      }),
+    [conversation.pendingDescendantCards, pendingOperations, session.id],
   )
   const nextMessageCountBefore = useRef<number | null>(null)
   useEffect(() => {
@@ -218,10 +235,10 @@ export function ConversationPane({
     () =>
       pendingConversationOperations.reduce(
         (current, { operation }) =>
-          applyConversationOperation(current, operation),
+          applyConversationOperation(current, operation, session.id),
         optimisticConversation,
       ),
-    [optimisticConversation, pendingConversationOperations],
+    [optimisticConversation, pendingConversationOperations, session.id],
   )
   const { onOpenInTerminal, openInTerminalStatus } =
     useConversationPaneTerminalAction({

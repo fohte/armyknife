@@ -15,6 +15,7 @@ import {
 import type {
   ChatItem,
   ConversationResponse,
+  PendingCard,
   Session,
   SessionActions,
 } from '#types'
@@ -1781,6 +1782,180 @@ it('confirms a todo fold after the server returns its saved state', () => {
     confirmed: true,
     requiresConfirmation: true,
   })
+})
+
+it('answers an own pending proposal without removing a same-sequence child card', () => {
+  const childCard: PendingCard = {
+    sessionId: 'child-session',
+    sessionTitle: 'Child task',
+    item: { ...proposalMessage, createdAt: '2026-01-01T00:00:00Z' },
+  }
+  const ownCard: PendingCard = {
+    sessionId: session.id,
+    sessionTitle: session.title,
+    own: true,
+    item: { ...proposalMessage, createdAt: '2026-01-01T00:01:00Z' },
+  }
+  const conversationWithCards = {
+    ...conversation,
+    pendingDescendantCards: [ownCard, childCard],
+  }
+  const operation: SessionOperation = {
+    type: 'proposal_answer',
+    sessionId: session.id,
+    seq: proposalMessage.seq,
+    choice: 0,
+    comment: 'Use the first option.',
+  }
+
+  expect(
+    applyConversationOperation(conversationWithCards, operation, session.id),
+  ).toEqual({
+    ...conversationWithCards,
+    messages: [
+      questionMessage,
+      {
+        ...proposalMessage,
+        answer: { choice: 0, comment: 'Use the first option.' },
+        resolved: true,
+      },
+      todoMessage,
+      deniedMessage,
+    ],
+    pendingDescendantCards: [childCard],
+    hasUnansweredProposal: false,
+  })
+})
+
+it('answers a child proposal without changing an own proposal with the same sequence', () => {
+  const ownCard: PendingCard = {
+    sessionId: session.id,
+    sessionTitle: session.title,
+    own: true,
+    item: { ...proposalMessage, createdAt: '2026-01-01T00:00:00Z' },
+  }
+  const childCard: PendingCard = {
+    sessionId: 'child-session',
+    sessionTitle: 'Child task',
+    item: { ...proposalMessage, createdAt: '2026-01-01T00:01:00Z' },
+  }
+  const conversationWithCards = {
+    ...conversation,
+    pendingDescendantCards: [ownCard, childCard],
+  }
+  const operation: SessionOperation = {
+    type: 'proposal_answer',
+    sessionId: childCard.sessionId,
+    seq: proposalMessage.seq,
+    choice: 1,
+    comment: null,
+  }
+
+  expect(
+    applyConversationOperation(conversationWithCards, operation, session.id),
+  ).toEqual({
+    ...conversationWithCards,
+    pendingDescendantCards: [ownCard],
+  })
+  expect(
+    isConversationOperationConfirmed(
+      { ...conversationWithCards, pendingDescendantCards: [ownCard] },
+      operation,
+      null,
+      session.id,
+    ),
+  ).toBe(true)
+})
+
+it('folds a child to-do without changing an own to-do with the same sequence', () => {
+  const ownCard: PendingCard = {
+    sessionId: session.id,
+    sessionTitle: session.title,
+    own: true,
+    item: { ...todoMessage, createdAt: '2026-01-01T00:00:00Z' },
+  }
+  const childCard: PendingCard = {
+    sessionId: 'child-session',
+    sessionTitle: 'Child task',
+    item: { ...todoMessage, createdAt: '2026-01-01T00:01:00Z' },
+  }
+  const conversationWithCards = {
+    ...conversation,
+    pendingDescendantCards: [ownCard, childCard],
+  }
+  const operation: SessionOperation = {
+    type: 'todo_fold',
+    sessionId: childCard.sessionId,
+    seq: todoMessage.seq,
+    folded: true,
+  }
+
+  expect(
+    applyConversationOperation(conversationWithCards, operation, session.id),
+  ).toEqual({
+    ...conversationWithCards,
+    pendingDescendantCards: [
+      ownCard,
+      { ...childCard, item: { ...childCard.item, folded: true } },
+    ],
+  })
+  expect(
+    isConversationOperationConfirmed(
+      {
+        ...conversationWithCards,
+        pendingDescendantCards: [
+          ownCard,
+          { ...childCard, item: { ...childCard.item, folded: true } },
+        ],
+      },
+      operation,
+      null,
+      session.id,
+    ),
+  ).toBe(true)
+})
+
+it('resolves a child to-do without removing an own to-do with the same sequence', () => {
+  const ownCard: PendingCard = {
+    sessionId: session.id,
+    sessionTitle: session.title,
+    own: true,
+    item: { ...todoMessage, createdAt: '2026-01-01T00:00:00Z' },
+  }
+  const childCard: PendingCard = {
+    sessionId: 'child-session',
+    sessionTitle: 'Child task',
+    item: { ...todoMessage, createdAt: '2026-01-01T00:01:00Z' },
+  }
+  const conversationWithCards = {
+    ...conversation,
+    pendingDescendantCards: [ownCard, childCard],
+  }
+  const operation: SessionOperation = {
+    type: 'todo_resolve',
+    sessionId: childCard.sessionId,
+    seq: todoMessage.seq,
+    resolution: 'completed',
+    comment: null,
+  }
+
+  const optimisticConversation = applyConversationOperation(
+    conversationWithCards,
+    operation,
+    session.id,
+  )
+  expect(optimisticConversation).toEqual({
+    ...conversationWithCards,
+    pendingDescendantCards: [ownCard],
+  })
+  expect(
+    isConversationOperationConfirmed(
+      optimisticConversation,
+      operation,
+      null,
+      session.id,
+    ),
+  ).toBe(true)
 })
 
 function readTodoFoldConfirmationState(

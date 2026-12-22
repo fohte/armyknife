@@ -157,7 +157,7 @@ export const QuestionWaitsForAnAnswer: Story = {
 }
 
 export const ReplyWaitingCardsStayInConversation: Story = {
-  name: 'Reply-waiting cards stay in the conversation before the composer',
+  name: 'Answered cards stay in history while replies wait in one line.',
   args: {
     messages: [
       {
@@ -262,11 +262,62 @@ export const ReplyWaitingCardsStayInConversation: Story = {
         comment: null,
       },
     ],
+    pendingDescendantCards: [
+      {
+        sessionId: session.id,
+        sessionTitle: session.title,
+        own: true,
+        item: {
+          type: 'proposal',
+          seq: 32,
+          title: 'Choose the alert destination',
+          summary: 'Select where operational updates should appear.',
+          options: [
+            {
+              label: 'Dashboard',
+              description: null,
+              pros: [],
+              cons: [],
+              recommended: true,
+            },
+            {
+              label: 'Email',
+              description: null,
+              pros: [],
+              cons: [],
+              recommended: false,
+            },
+          ],
+          answer: null,
+          resolved: false,
+          resolution: null,
+          createdAt: '2026-01-01T00:00:00Z',
+          comment: null,
+        },
+      },
+      {
+        sessionId: session.id,
+        sessionTitle: session.title,
+        own: true,
+        item: {
+          type: 'todo',
+          seq: 33,
+          title: 'Review the alert destination',
+          detail: 'Confirm that the selected destination is available.',
+          folded: false,
+          addedFolded: false,
+          completed: false,
+          resolution: null,
+          createdAt: '2026-01-01T00:01:00Z',
+          comment: null,
+        },
+      },
+    ],
   },
 }
 
 export const ParentShowsChildProposal: Story = {
-  name: 'The parent shows a pending proposal from its child session',
+  name: 'The pending line counts a proposal from its child session.',
   args: {
     messages: [
       {
@@ -311,7 +362,7 @@ export const ParentShowsChildProposal: Story = {
 }
 
 export const ParentShowsChildProposalOnPhone: Story = {
-  name: 'The parent shows its child proposal on an iPhone screen',
+  name: 'The iPhone line includes a proposal from its child session.',
   decorators: [iPhoneViewportDecorator],
   args: { ...ParentShowsChildProposal.args, isMobile: true },
 }
@@ -343,7 +394,7 @@ export const ParentShowsChildCritReviewOnPhone: Story = {
 }
 
 export const ParentShowsChildTodo: Story = {
-  name: 'The parent shows a pending to-do from its child session',
+  name: 'The pending line counts a to-do from its child session.',
   args: {
     messages: [
       {
@@ -371,13 +422,13 @@ export const ParentShowsChildTodo: Story = {
 }
 
 export const ParentShowsChildTodoOnPhone: Story = {
-  name: 'The parent shows its child to-do on an iPhone screen',
+  name: 'The iPhone line includes a to-do from its child session.',
   decorators: [iPhoneViewportDecorator],
   args: { ...ParentShowsChildTodo.args, isMobile: true },
 }
 
 export const ParentShowsCardsFromTwoChildren: Story = {
-  name: 'The parent shows cards from two child sessions',
+  name: 'One pending line counts cards from two child sessions.',
   args: {
     messages: [],
     pendingDescendantCards: [
@@ -430,7 +481,7 @@ export const ParentShowsCardsFromTwoChildren: Story = {
 }
 
 export const ParentShowsOwnProposalWithChildCard: Story = {
-  name: 'The parent shows its proposal beside a child session card',
+  name: 'One pending line counts an own proposal and a child card.',
   args: {
     messages: [
       {
@@ -461,6 +512,38 @@ export const ParentShowsOwnProposalWithChildCard: Story = {
       },
     ],
     pendingDescendantCards: [
+      {
+        sessionId: session.id,
+        sessionTitle: session.title,
+        own: true,
+        item: {
+          type: 'proposal',
+          seq: 5,
+          title: 'Choose a rollout strategy',
+          summary: 'Select the rollout approach for this session.',
+          options: [
+            {
+              label: 'Stage the rollout',
+              description: null,
+              pros: [],
+              cons: [],
+              recommended: true,
+            },
+            {
+              label: 'Roll out at once',
+              description: null,
+              pros: [],
+              cons: [],
+              recommended: false,
+            },
+          ],
+          answer: null,
+          resolved: false,
+          resolution: null,
+          createdAt: '2026-01-01T00:02:00Z',
+          comment: null,
+        },
+      },
       {
         sessionId: 'child-session-validation',
         sessionTitle: 'Validate the rollout',
@@ -684,7 +767,7 @@ export const IPhoneConversationShowsAQuestion: Story = {
 }
 
 export const IPhoneConversationShowsMultiplePendingCards: Story = {
-  name: 'The iPhone conversation keeps multiple pending cards in the scroll area',
+  name: 'The iPhone keeps multiple pending replies in one line.',
   args: {
     isMobile: true,
     actions: { ...actions, interrupt: false },

@@ -5,7 +5,12 @@ import { X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
+import type {
+  CommandOutputRefresh,
+  CommandOutputStart,
+} from '#components/command-result-message'
 import { ConversationMessageRow } from '#components/conversation-message-row'
+import { MarkdownCommandContextProvider } from '#components/markdown-command-context'
 import { MobileSheet } from '#components/mobile-sheet'
 import {
   countFor,
@@ -47,6 +52,8 @@ type PendingCardsProps = {
   ) => Promise<boolean>
   onSelectSession: (id: string) => void
   onCardEditingChange: (editing: boolean) => void
+  onCommandExecuted?: CommandOutputRefresh
+  onCommandStarted?: CommandOutputStart
 }
 
 function WaitingDuration({ session }: { session: Session }) {
@@ -95,6 +102,29 @@ function PendingReviewBody({
   )
 }
 
+function PendingCardFrom({
+  id,
+  title,
+  onSelectSession,
+}: {
+  id: string
+  title: string
+  onSelectSession: (id: string) => void
+}) {
+  return (
+    <a
+      className="pending-card-from"
+      href={`#${encodeURIComponent(id)}`}
+      onClick={(event) => {
+        event.preventDefault()
+        onSelectSession(id)
+      }}
+    >
+      <span>{`From ${title} ↗`}</span>
+    </a>
+  )
+}
+
 export function PendingCards({
   session,
   sessions,
@@ -108,19 +138,16 @@ export function PendingCards({
   onAction,
   onSelectSession,
   onCardEditingChange,
+  onCommandExecuted,
+  onCommandStarted,
 }: PendingCardsProps) {
   const elapsedStore = useSessionElapsedStore()
   const reviews = hiddenReviews
     ? []
     : pendingReviews(sessions, session.id, elapsedStore)
   const [open, setOpen] = useState(defaultOpen)
-  const [selection, setSelection] = useState<{
-    key: string
-    index: number
-  } | null>(null)
-  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  )
+  const [selectionKey, setSelectionKey] = useState<string | null>(null)
+  const previousItemKeys = useRef<string[]>([])
   const [crit, setCrit] = useState<{
     url: string
     exposedUrl: string | null
@@ -128,9 +155,8 @@ export function PendingCards({
   const rootRef = useRef<HTMLDivElement>(null)
   const lineRef = useRef<HTMLButtonElement>(null)
   const [editingKey, setEditingKey] = useState<string | null>(null)
-  const visibleCards = cards.filter((card) => !dismissed.has(itemKey(card)))
   const items: PendingItem[] = [
-    ...visibleCards.map((card) => ({
+    ...cards.map((card) => ({
       kind: 'card' as const,
       key: itemKey(card),
       card,
@@ -148,12 +174,21 @@ export function PendingCards({
       left.waitingSince - right.waitingSince ||
       left.key.localeCompare(right.key, 'en'),
   )
-  const selectedIndex = items.findIndex(({ key }) => key === selection?.key)
-  const openIndex =
-    selectedIndex < 0
-      ? Math.min(selection?.index ?? 0, items.length - 1)
-      : selectedIndex
-  const expandedKey = items[openIndex]?.key
+  const itemKeys = items.map(({ key }) => key)
+  const itemKeysSignature = itemKeys.join('\u0000')
+  const currentItemKeys = new Set(itemKeys)
+  const selectedIndex = items.findIndex(({ key }) => key === selectionKey)
+  const previousSelectionIndex =
+    selectionKey === null ? -1 : previousItemKeys.current.indexOf(selectionKey)
+  const nextAfterSelection =
+    previousSelectionIndex < 0
+      ? undefined
+      : previousItemKeys.current
+          .slice(previousSelectionIndex + 1)
+          .find((key) => currentItemKeys.has(key))
+  const expandedKey =
+    selectedIndex >= 0 ? selectionKey : (nextAfterSelection ?? itemKeys[0])
+  const openIndex = items.findIndex(({ key }) => key === expandedKey)
   const active = items.filter((item) => !isLater(item))
   const later = items.filter(isLater)
   const isOnlyLater = active.length === 0 && later.length > 0
@@ -175,7 +210,13 @@ export function PendingCards({
       ? ''
       : counts.join(' · ')
   const kind = single ? kindOf(mainItem) : head
-  const lineLabel = isOnlyLater ? 'To-do · later' : kind
+  const lineLabel = isOnlyLater ? (single ? 'To-do · later' : head) : kind
+
+  useEffect(() => {
+    if (selectionKey !== expandedKey) setSelectionKey(expandedKey ?? null)
+    previousItemKeys.current =
+      itemKeysSignature === '' ? [] : itemKeysSignature.split('\u0000')
+  }, [expandedKey, itemKeysSignature, selectionKey])
 
   useEffect(() => {
     if (items.length === 0 && open) setOpen(false)
@@ -228,6 +269,62 @@ export function PendingCards({
         : !expanded && item.kind === 'review'
           ? `From ${item.review.title}`
           : ''
+    const cardRowAction = async (
+      action: string,
+      payload?: Record<string, unknown>,
+      permissionIdentity?: PermissionRequestIdentity,
+      targetSessionId?: string,
+    ) => {
+      const succeeded = await onAction(
+        action,
+        payload,
+        permissionIdentity,
+        targetSessionId,
+      )
+      if (!succeeded && isMobile) {
+        setOpen(false)
+        setEditingKey(null)
+        onCardEditingChange(false)
+      }
+      if (succeeded) {
+        setEditingKey(null)
+        onCardEditingChange(false)
+      }
+      return succeeded
+    }
+    const cardRow =
+      item.kind === 'card' ? (
+        <ConversationMessageRow
+          actions={actions}
+          actionsReady={actionsReady}
+          cardPresentation="pending"
+          isMobile={isMobile}
+          message={cardMessage(item.card)}
+          imageSources={item.card.imageSources}
+          pendingAction={null}
+          openInTerminalStatus={null}
+          onAction={cardRowAction}
+          onOpenInTerminal={() => undefined}
+          onSelectSession={onSelectSession}
+          sessionEngine={session.engine}
+          sessionId={item.card.sessionId}
+          now={new Date()}
+        />
+      ) : null
+    const cardContent =
+      item.kind !== 'card' || cardRow === null ? null : item.card.own ===
+        true ? (
+        <MarkdownCommandContextProvider
+          sessionId={item.card.sessionId}
+          sessionTitle={item.card.sessionTitle}
+          {...(onCommandExecuted === undefined ? {} : { onCommandExecuted })}
+          {...(onCommandStarted === undefined ? {} : { onCommandStarted })}
+        >
+          {cardRow}
+        </MarkdownCommandContextProvider>
+      ) : (
+        cardRow
+      )
     return (
       <div className="pending-card-row" key={item.key}>
         <Button
@@ -236,7 +333,7 @@ export function PendingCards({
           className="pending-card-row-trigger"
           aria-expanded={expanded}
           onClick={() => {
-            setSelection({ key: item.key, index })
+            setSelectionKey(item.key)
           }}
         >
           <span className="pending-card-row-kind">{kindOf(item)}</span>
@@ -286,48 +383,14 @@ export function PendingCards({
                 }
               }}
             >
-              <ConversationMessageRow
-                actions={actions}
-                actionsReady={actionsReady}
-                isMobile={isMobile}
-                message={cardMessage(item.card)}
-                imageSources={item.card.imageSources}
-                pendingAction={null}
-                openInTerminalStatus={null}
-                onAction={async (
-                  action,
-                  payload,
-                  permissionIdentity,
-                  targetSessionId,
-                ) => {
-                  const succeeded = await onAction(
-                    action,
-                    payload,
-                    permissionIdentity,
-                    targetSessionId,
-                  )
-                  if (!succeeded && isMobile) {
-                    setOpen(false)
-                    setEditingKey(null)
-                    onCardEditingChange(false)
-                  }
-                  if (
-                    succeeded &&
-                    (action.startsWith('proposals/') ||
-                      action.endsWith('/resolve'))
-                  ) {
-                    setDismissed((current) => new Set([...current, item.key]))
-                    setEditingKey(null)
-                    onCardEditingChange(false)
-                  }
-                  return succeeded
-                }}
-                onOpenInTerminal={() => undefined}
-                onSelectSession={onSelectSession}
-                sessionEngine={session.engine}
-                sessionId={item.card.sessionId}
-                now={new Date()}
-              />
+              {item.card.own === true ? null : (
+                <PendingCardFrom
+                  id={item.card.sessionId}
+                  title={item.card.sessionTitle}
+                  onSelectSession={onSelectSession}
+                />
+              )}
+              {cardContent}
             </div>
           )
         ) : null}
@@ -353,7 +416,6 @@ export function PendingCards({
               className="pending-cards-line"
               aria-expanded={open}
               onClick={() => {
-                setSelection(null)
                 setOpen(!open)
                 setEditingKey(null)
                 onCardEditingChange(false)
@@ -387,7 +449,7 @@ export function PendingCards({
           {open && isMobile && crit === null ? (
             <MobileSheet
               label={head}
-              className="pending-cards-sheet"
+              className={`pending-cards-sheet${isOnlyLater ? ' pending-cards-sheet--later-only' : ''}`}
               focusContainer
               onClose={() => {
                 setOpen(false)

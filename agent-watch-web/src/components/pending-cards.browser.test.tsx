@@ -7,7 +7,22 @@ import { userEvent } from 'vitest/browser'
 
 import { PendingCards } from '#components/pending-cards'
 import { sessionWaitingForCritReview } from '#components/pending-cards-fixtures.test'
+import { clearSessionAttachments } from '#components/use-attachments'
 import type { PendingCard, Session, SessionActions } from '#types'
+
+vi.mock('#components/bang-command', () => ({
+  BangCommandActions: ({
+    sessionId,
+    sessionTitle,
+  }: {
+    sessionId: string
+    sessionTitle: string
+  }) => (
+    <button data-command-session={sessionId} data-command-title={sessionTitle}>
+      Run command
+    </button>
+  ),
+}))
 
 const viewedFrom = vi.hoisted(() => ({ hostname: null as string | null }))
 
@@ -77,20 +92,79 @@ const proposal: PendingCard = {
   },
 }
 
-const todo: PendingCard = {
+const commandProposal: PendingCard = {
   sessionId: session.id,
   sessionTitle: session.title,
   own: true,
   item: {
+    type: 'proposal',
+    seq: 7,
+    title: 'Review the sample command',
+    summary: 'Check `! inspect-sample` before choosing an option.',
+    options: [
+      {
+        label: 'Inspect first',
+        description: null,
+        pros: [],
+        cons: [],
+        recommended: true,
+      },
+      {
+        label: 'Skip the check',
+        description: null,
+        pros: [],
+        cons: [],
+        recommended: false,
+      },
+    ],
+    answer: null,
+    resolved: false,
+    resolution: null,
+    createdAt: '2026-01-01T00:00:30Z',
+    comment: null,
+  },
+}
+
+const todoItem = {
+  type: 'todo',
+  seq: 2,
+  title: 'Check the sample result',
+  detail: 'Open the sample result and review it.',
+  folded: false,
+  addedFolded: false,
+  completed: false,
+  resolution: null,
+  createdAt: '2026-01-01T00:01:00Z',
+  comment: null,
+} satisfies Extract<PendingCard['item'], { type: 'todo' }>
+
+const todo: PendingCard = {
+  sessionId: session.id,
+  sessionTitle: session.title,
+  own: true,
+  item: todoItem,
+}
+
+const laterTodo: PendingCard = {
+  sessionId: session.id,
+  sessionTitle: session.title,
+  own: true,
+  item: { ...todoItem, seq: 8, folded: true, addedFolded: true },
+}
+
+const laterTodoFromChild: PendingCard = {
+  sessionId: 'sample-child-later',
+  sessionTitle: 'Update the sample guide',
+  item: {
     type: 'todo',
-    seq: 2,
-    title: 'Check the sample result',
-    detail: 'Open the sample result and review it.',
-    folded: false,
+    seq: 9,
+    title: 'Check the sample guide later',
+    detail: 'Review the sample guide after the next update.',
+    folded: true,
     addedFolded: false,
     completed: false,
     resolution: null,
-    createdAt: '2026-01-01T00:01:00Z',
+    createdAt: '2026-01-01T00:03:00Z',
     comment: null,
   },
 }
@@ -141,6 +215,33 @@ async function click(selector: string) {
   })
 }
 
+async function clickRow(index: number) {
+  await act(async () => {
+    await userEvent.click(
+      requireElement(
+        document.querySelectorAll<HTMLButtonElement>(
+          '.pending-card-row-trigger',
+        )[index] ?? null,
+      ),
+    )
+  })
+}
+
+async function pasteFile(textarea: HTMLTextAreaElement, file: File) {
+  const event = new Event('paste', { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'clipboardData', { value: { files: [file] } })
+  await act(async () => {
+    textarea.dispatchEvent(event)
+    const deadline = Date.now() + 1_000
+    while (
+      document.querySelector('.attachment-preview-item') === null &&
+      Date.now() < deadline
+    ) {
+      await new Promise((resolve) => window.setTimeout(resolve, 10))
+    }
+  })
+}
+
 beforeEach(() => {
   container = document.createElement('div')
   document.body.append(container)
@@ -153,6 +254,9 @@ afterEach(() => {
   root = null
   container.remove()
   viewedFrom.hostname = null
+  clearSessionAttachments(session.id)
+  clearSessionAttachments('draft-session')
+  clearSessionAttachments('attachment-session')
 })
 
 it('counts mixed cards in one line and opens the oldest item first', async () => {
@@ -176,6 +280,54 @@ it('counts mixed cards in one line and opens the oldest item first', async () =>
   })
 })
 
+it('renders pending proposal details without conversation headings', () => {
+  render(props({ cards: [proposal], defaultOpen: true }))
+
+  function getRenderedProposal() {
+    const commentLabel = document.querySelector('.chat-proposal-comment-label')
+    return {
+      cardHeading: document.querySelector('.chat-proposal-card h2')
+        ?.textContent,
+      repeatedTitle: document.querySelector('.chat-proposal-card h3')
+        ?.textContent,
+      rowTitle: document.querySelector('.pending-card-row-trigger strong')
+        ?.textContent,
+      commentPlaceholder: document.querySelector<HTMLTextAreaElement>(
+        '.chat-proposal-comment',
+      )?.placeholder,
+      commentLabelClass: commentLabel?.className,
+      footerHint: document.querySelector('.chat-proposal-hint')?.textContent,
+    }
+  }
+
+  expect(getRenderedProposal()).toEqual({
+    cardHeading: undefined,
+    repeatedTitle: undefined,
+    rowTitle: 'Choose a sample option',
+    commentPlaceholder: 'Comment (optional)',
+    commentLabelClass: 'chat-proposal-comment-label pending-card-comment-label',
+    footerHint: '1 / 2 to pick · ⌘↵ to send',
+  })
+})
+
+it('provides the own session context for a command in a pending proposal', () => {
+  render(props({ cards: [commandProposal], defaultOpen: true }))
+
+  function getCommandContext() {
+    const commandAction = document.querySelector(
+      '.bang-command-inline [data-command-session]',
+    )
+    return {
+      sessionId: commandAction?.getAttribute('data-command-session'),
+      sessionTitle: commandAction?.getAttribute('data-command-title'),
+    }
+  }
+  expect(getCommandContext()).toEqual({
+    sessionId: session.id,
+    sessionTitle: session.title,
+  })
+})
+
 it('routes number shortcuts to the proposal that is open in the list', async () => {
   render(props())
   await click('.pending-cards-line')
@@ -193,6 +345,36 @@ it('routes number shortcuts to the proposal that is open in the list', async () 
   ).toEqual([false, true])
 })
 
+it('sends the selected proposal with Command+Enter in the open list', async () => {
+  const onAction = vi.fn<ComponentProps<typeof PendingCards>['onAction']>(() =>
+    Promise.resolve(true),
+  )
+  render(props({ cards: [proposal], onAction }))
+  await click('.pending-cards-line')
+  await click('.chat-proposal-option input')
+  await act(async () => {
+    await userEvent.keyboard('{Meta>}{Enter}{/Meta}')
+  })
+
+  expect(onAction.mock.calls).toEqual([
+    [
+      'proposals/1/answer',
+      {
+        choice: 0,
+        comment: null,
+        expectedBody: {
+          title: 'Choose a sample option',
+          summary: 'Select one sample option.',
+          options:
+            proposal.item.type === 'proposal' ? proposal.item.options : [],
+        },
+      },
+      undefined,
+      undefined,
+    ],
+  ])
+})
+
 it('removes an answered proposal and opens the next waiting card', async () => {
   const onAction = vi.fn<ComponentProps<typeof PendingCards>['onAction']>(() =>
     Promise.resolve(true),
@@ -201,6 +383,7 @@ it('removes an answered proposal and opens the next waiting card', async () => {
   await click('.pending-cards-line')
   await click('.chat-proposal-option input')
   await click('.chat-proposal-actions .aw-button--primary')
+  render(props({ cards: [todo], onAction }))
 
   function getRenderedPendingState() {
     return {
@@ -280,6 +463,75 @@ it('keeps proposal drafts when another row opens and the list closes', async () 
   })
 })
 
+it('keeps a pasted attachment when another row opens and the list closes', async () => {
+  const draftProposal: PendingCard = {
+    ...proposal,
+    sessionId: 'attachment-session',
+    item: { ...proposal.item, seq: 51 },
+  }
+  const draftTodo: PendingCard = {
+    ...todo,
+    sessionId: 'attachment-session',
+    item: { ...todoItem, seq: 52 },
+  }
+  render(props({ cards: [draftProposal, draftTodo] }))
+  await click('.pending-cards-line')
+  await clickRow(0)
+  await pasteFile(
+    requireElement(
+      document.querySelector<HTMLTextAreaElement>('.chat-proposal-comment'),
+    ),
+    new File(['sample attachment'], 'sample-notes.txt', {
+      type: 'text/plain',
+    }),
+  )
+  await clickRow(1)
+  await click('.pending-cards-line')
+  await click('.pending-cards-line')
+  await clickRow(0)
+
+  expect(
+    Array.from(
+      document.querySelectorAll('.attachment-preview-item span'),
+      (item) => item.textContent,
+    ),
+  ).toEqual(['sample-notes.txt'])
+})
+
+it('keeps the selected row through new older items and opens its next row when removed', () => {
+  const earlierChildTodo: PendingCard = {
+    sessionId: 'sample-child-earlier',
+    sessionTitle: 'Review the sample flow',
+    item: {
+      type: 'todo',
+      seq: 10,
+      title: 'Check the sample input first',
+      detail: 'Review the input before choosing an option.',
+      folded: false,
+      addedFolded: false,
+      completed: false,
+      resolution: null,
+      createdAt: '2025-12-31T23:59:00Z',
+      comment: null,
+    },
+  }
+  render(props({ cards: [proposal, todo], defaultOpen: true }))
+  render(
+    props({ cards: [earlierChildTodo, proposal, todo], defaultOpen: true }),
+  )
+
+  function expandedTitle() {
+    return document.querySelector(
+      '.pending-card-row-trigger[aria-expanded="true"] strong',
+    )?.textContent
+  }
+
+  expect(expandedTitle()).toBe('Choose a sample option')
+  render(props({ cards: [earlierChildTodo, todo], defaultOpen: true }))
+
+  expect(expandedTitle()).toBe('Check the sample result')
+})
+
 it('closes the phone sheet after a failed answer and restores its draft', async () => {
   render(
     props({
@@ -319,10 +571,6 @@ it('closes the phone sheet after a failed answer and restores its draft', async 
 })
 
 it('marks the line and a session-deferred to-do as later', () => {
-  const laterTodo: PendingCard = {
-    ...todo,
-    item: { ...todo.item, folded: true, addedFolded: true },
-  }
   render(props({ cards: [laterTodo], defaultOpen: true }))
   const line = requireElement(document.querySelector('.pending-cards-line'))
 
@@ -332,17 +580,138 @@ it('marks the line and a session-deferred to-do as later', () => {
       lineParts: Array.from(line.children, (part) => part.textContent),
       rowHeading: document.querySelector('.pending-card-row-heading')
         ?.textContent,
-      foldedLabel: document.querySelector('.chat-todo-folded-label')
-        ?.textContent,
+      detail: document.querySelector('.chat-todo-detail')?.textContent,
+      commentPlaceholder:
+        document.querySelector<HTMLTextAreaElement>('.chat-todo-comment')
+          ?.placeholder,
+      availableActions: Array.from(
+        document.querySelectorAll('.chat-todo-footer button'),
+        (button) => ({
+          label: button.textContent,
+          pressed: button.getAttribute('aria-pressed'),
+        }),
+      ),
     }
   }
 
   expect(getRenderedPendingState()).toEqual({
     laterOnly: 'true',
     lineParts: ['', 'To-do · later', 'Check the sample result', ''],
-    rowHeading: 'Review the sample resultlater · set by the session',
-    foldedLabel: 'To-do · later · set by the session',
+    rowHeading: 'Check the sample resultlater · set by the session',
+    detail: 'Open the sample result and review it.',
+    commentPlaceholder: 'Comment (optional)',
+    availableActions: [
+      { label: 'Mark done', pressed: null },
+      { label: 'Reject', pressed: null },
+      { label: '✓ Later', pressed: 'true' },
+    ],
   })
+})
+
+it('uses the count in the line when every to-do is later', () => {
+  render(props({ cards: [laterTodo, laterTodoFromChild] }))
+
+  function getLaterLine() {
+    const line = requireElement(document.querySelector('.pending-cards-line'))
+    return {
+      label: line.querySelector('.pending-cards-label')?.textContent,
+      detail: line.querySelector('.pending-cards-detail')?.textContent,
+      heading: document.querySelector('.pending-cards-header h2')?.textContent,
+    }
+  }
+
+  expect(getLaterLine()).toEqual({
+    label: '2 for later',
+    detail: '',
+    heading: undefined,
+  })
+})
+
+it('uses gray accents for the later-only phone sheet', () => {
+  render(props({ cards: [laterTodo], isMobile: true, defaultOpen: true }))
+
+  function getLaterOnlyStyle() {
+    return {
+      lineState: document
+        .querySelector('.pending-cards')
+        ?.getAttribute('data-later-only'),
+      sheetClass: document
+        .querySelector('.pending-cards-sheet')
+        ?.classList.contains('pending-cards-sheet--later-only'),
+    }
+  }
+  expect(getLaterOnlyStyle()).toEqual({ lineState: 'true', sheetClass: true })
+})
+
+it('keeps the selected to-do open while Later moves it and toggles back', async () => {
+  const activeProposal: PendingCard = {
+    ...proposal,
+    item: {
+      type: 'proposal',
+      seq: 11,
+      title: 'Choose the sample schedule',
+      summary: 'Select a schedule for the sample flow.',
+      options: proposal.item.type === 'proposal' ? proposal.item.options : [],
+      answer: null,
+      resolved: false,
+      resolution: null,
+      createdAt: '2026-01-01T00:00:00Z',
+      comment: null,
+    },
+  }
+  const onAction = vi.fn<ComponentProps<typeof PendingCards>['onAction']>(() =>
+    Promise.resolve(true),
+  )
+  render(props({ cards: [activeProposal, todo], onAction, defaultOpen: true }))
+  await clickRow(1)
+  await click('.chat-todo-footer .chat-todo-later')
+  render(
+    props({
+      cards: [activeProposal, { ...todo, item: { ...todoItem, folded: true } }],
+      onAction,
+      defaultOpen: true,
+    }),
+  )
+
+  function getLaterSelection() {
+    return {
+      order: Array.from(
+        document.querySelectorAll('.pending-card-row-trigger strong'),
+        (item) => item.textContent,
+      ),
+      expanded: document.querySelector(
+        '.pending-card-row-trigger[aria-expanded="true"] strong',
+      )?.textContent,
+      laterCount: document.querySelector('.pending-cards-later-count')
+        ?.textContent,
+    }
+  }
+
+  expect(getLaterSelection()).toEqual({
+    order: ['Choose the sample schedule', 'Check the sample result'],
+    expanded: 'Check the sample result',
+    laterCount: '· 1 later',
+  })
+  await click('.chat-todo-footer .chat-todo-later')
+  render(props({ cards: [activeProposal, todo], onAction, defaultOpen: true }))
+
+  function getWaitingSelection() {
+    return {
+      expanded: document.querySelector(
+        '.pending-card-row-trigger[aria-expanded="true"] strong',
+      )?.textContent,
+      laterCount: document.querySelector('.pending-cards-later-count')
+        ?.textContent,
+    }
+  }
+  expect(getWaitingSelection()).toEqual({
+    expanded: 'Check the sample result',
+    laterCount: undefined,
+  })
+  expect(onAction.mock.calls).toEqual([
+    ['todos/2/fold', { folded: true }, undefined, undefined],
+    ['todos/2/fold', { folded: false }, undefined, undefined],
+  ])
 })
 
 it('orders a pending review with cards by its waiting time', () => {

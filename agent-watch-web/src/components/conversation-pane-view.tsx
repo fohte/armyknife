@@ -385,6 +385,8 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
         onAction={onAction}
         onSelectSession={selectLinkedSession}
         onCardEditingChange={setPendingCardEditing}
+        {...(onCommandExecuted === undefined ? {} : { onCommandExecuted })}
+        {...(onCommandStarted === undefined ? {} : { onCommandStarted })}
       />
       {lifecycleBand === null ? (
         <>
