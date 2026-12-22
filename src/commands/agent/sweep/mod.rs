@@ -1,9 +1,10 @@
 //! `a agent sweep` subcommand.
 //!
 //! Scans session records to mark terminal Codex turns and pause sessions that
-//! have been `Stopped` for longer than the configured timeout. Designed to be
-//! invoked periodically (e.g., by a launchd agent on a 1-minute interval)
-//! rather than spawned on demand from the Stop hook.
+//! have been `Stopped` for longer than the configured timeout. Runs either as
+//! a one-shot pass, invoked periodically by a launchd agent, or as a resident
+//! process (see `daemon`) that acts on session changes and deadlines, rather
+//! than being spawned on demand from the Stop hook.
 //!
 //! Claude Code (Node.js) can keep running for a long time after receiving
 //! SIGTERM while blocked in known-flaky code paths (a stalled SSE stream, a
@@ -44,16 +45,19 @@ use super::tmux_sync::LiveTmuxStatusSyncer;
 use super::types::{Engine, Session, TMUX_SESSION_OPTION, TMUX_SESSION_OPTION_LEGACY, TmuxInfo};
 use crate::infra::process::ProcessSnapshot;
 use crate::shared::active_session::{DraftObservation, DraftProbe, TmuxDraftProbe};
-use crate::shared::config;
+use crate::shared::config::{self, Config};
 use crate::shared::log::short_run_id;
 use pause::{SweepReport, sweep_impl};
 
 mod codex_turn_status;
 mod crit_cleanup;
+mod daemon;
 mod deferred_stop;
+mod lock;
 mod merged_close;
 mod pause;
 mod pending_tasks;
+mod schedule;
 mod service;
 mod tmpdir_cleanup;
 mod undelivered_redelivery;
@@ -81,6 +85,10 @@ pub enum SweepCommands {
     /// Run a single sweep pass (default when no subcommand is given).
     Run,
 
+    /// Run sweep as a resident process that acts on session changes and
+    /// deadlines instead of on an interval.
+    Daemon,
+
     /// Install the launchd agent that runs sweep periodically (macOS).
     Install,
 
@@ -94,26 +102,24 @@ pub enum SweepCommands {
 /// Entry point for `a agent sweep`.
 pub async fn run(args: &SweepArgs) -> Result<()> {
     match args.command.clone().unwrap_or(SweepCommands::Run) {
-        SweepCommands::Run => run_sweep(args).await,
+        SweepCommands::Run => run_once(args, true).await,
+        SweepCommands::Daemon => daemon::run(args).await,
         SweepCommands::Install => service::install(),
         SweepCommands::Uninstall => service::uninstall(),
         SweepCommands::Status => service::status(),
     }
 }
 
-async fn run_sweep(args: &SweepArgs) -> Result<()> {
-    let run_id = short_run_id();
-    let span = tracing::info_span!("agent.sweep", run_id = %run_id);
-    let _entered = span.enter();
+/// Runs every pass once, without overlapping the daemon or another run.
+async fn run_once(args: &SweepArgs, with_pause: bool) -> Result<()> {
+    let _pass_lock = lock::lock_pass(&store::sessions_dir()?)?;
+    run_sweep(args, with_pause).await
+}
 
-    let config = config::load_config_or_default();
-
-    let pause_enabled = args.timeout.is_some() || config.agent.auto_pause.enabled;
-    let timeout_str = args
-        .timeout
-        .clone()
-        .unwrap_or_else(|| config.agent.auto_pause.timeout.clone());
-    let orphan_timeout = match auto_pause::parse_duration(&config.agent.auto_pause.timeout) {
+/// Idle time after which a running Codex session without a process is taken
+/// to be orphaned.
+fn orphan_timeout(config: &Config) -> Duration {
+    match auto_pause::parse_duration(&config.agent.auto_pause.timeout) {
         Ok(timeout) => timeout,
         Err(error) => {
             tracing::warn!(
@@ -123,7 +129,36 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
             );
             Duration::from_secs(30 * 60)
         }
-    };
+    }
+}
+
+/// Runs `f` with a probe over the current process table and tmux panes.
+fn with_live_probe<R>(
+    f: impl FnOnce(&TmuxSessionProbe<'_, TmuxDraftProbe>) -> Result<R>,
+) -> Result<R> {
+    let tasks_dir = super::bg_tasks::tasks_dir()?;
+    let snapshot = ProcessSnapshot::capture_with_command_lines();
+    f(&TmuxSessionProbe {
+        snapshot: snapshot.as_ref(),
+        drafts: TmuxDraftProbe::default(),
+        pane_snapshots: RefCell::default(),
+        tasks_dir,
+    })
+}
+
+async fn run_sweep(args: &SweepArgs, with_pause: bool) -> Result<()> {
+    let run_id = short_run_id();
+    let span = tracing::info_span!("agent.sweep", run_id = %run_id);
+    let _entered = span.enter();
+
+    let config = config::load_config_or_default();
+
+    let pause_enabled = with_pause && (args.timeout.is_some() || config.agent.auto_pause.enabled);
+    let timeout_str = args
+        .timeout
+        .clone()
+        .unwrap_or_else(|| config.agent.auto_pause.timeout.clone());
+    let orphan_timeout = orphan_timeout(&config);
     let sessions_dir = store::sessions_dir()?;
     tracing::info!(
         event = "agent.sweep.start",
@@ -140,24 +175,16 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
     let pause_pass = || -> Result<SweepReport> {
         let timeout = auto_pause::parse_duration(&timeout_str)
             .with_context(|| format!("invalid agent.auto_pause.timeout `{timeout_str}`"))?;
-        let tasks_dir = super::bg_tasks::tasks_dir()?;
-        let sender = LibcSignalSender;
-        let snapshot = ProcessSnapshot::capture_with_command_lines();
-        let probe = TmuxSessionProbe {
-            snapshot: snapshot.as_ref(),
-            drafts: TmuxDraftProbe::default(),
-            pane_snapshots: RefCell::default(),
-            tasks_dir,
-        };
-        let syncer = LiveTmuxStatusSyncer;
-        sweep_impl(
-            &sessions_dir,
-            timeout,
-            &sender,
-            &probe,
-            &syncer,
-            args.dry_run,
-        )
+        with_live_probe(|probe| {
+            sweep_impl(
+                &sessions_dir,
+                timeout,
+                &LibcSignalSender,
+                probe,
+                &LiveTmuxStatusSyncer,
+                args.dry_run,
+            )
+        })
     };
     let codex_status_pass = || {
         codex_turn_status::mark_finished_codex_sessions(
@@ -166,6 +193,7 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
             args.dry_run,
             orphan_timeout,
             &config.agent,
+            None,
         )
     };
     let (report, codex_updates, merged_closed, redelivery_started) = run_sweep_passes(

@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use rusqlite::{TransactionBehavior, params};
+use rusqlite::{Connection, TransactionBehavior, params};
 
 use super::open_connection;
 use crate::commands::agent::types::{Session, SessionStatus};
@@ -68,16 +68,20 @@ pub(crate) fn clear_deferred_stop(sessions_dir: &Path, session_id: &str) -> Resu
     Ok(())
 }
 
-/// Consumes mature records in one write transaction so overlapping sweeps
-/// cannot send the same notification twice.
-pub(crate) fn take_mature_deferred_stops(
-    sessions_dir: &Path,
-    now: DateTime<Utc>,
-    quiet_for: Duration,
-) -> Result<Vec<DeferredStop>> {
-    let mut connection = open_connection(sessions_dir)?;
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let mut statement = transaction.prepare(
+struct PendingRecord {
+    session_id: String,
+    parent_session_id: String,
+    stopped_at: DateTime<Utc>,
+    /// Start of the quiet period: the Stop, or a later message to the parent.
+    last_activity: DateTime<Utc>,
+    session_data: Option<String>,
+    /// `peer notify` refuses a signaled parent, so such a record cannot be
+    /// taken yet.
+    parent_is_being_signaled: bool,
+}
+
+fn read_pending_records(connection: &Connection) -> Result<Vec<PendingRecord>> {
+    let mut statement = connection.prepare(
         "SELECT deferred.session_id, deferred.parent_session_id, deferred.stopped_at,
                 sessions.data, parent_sessions.data,
                 (SELECT MAX(sent_at) FROM watch_web_peer_out_message
@@ -98,7 +102,7 @@ pub(crate) fn take_mature_deferred_stops(
             row.get::<_, Option<String>>(5)?,
         ))
     })?;
-    let mut matured = Vec::new();
+    let mut records = Vec::new();
     for row in rows {
         let (
             session_id,
@@ -112,19 +116,60 @@ pub(crate) fn take_mature_deferred_stops(
         let last_message_at = last_message_at
             .map(|value| DateTime::parse_from_rfc3339(&value).map(|time| time.with_timezone(&Utc)))
             .transpose()?;
-        let last_activity = last_message_at.map_or(stopped_at, |time| time.max(stopped_at));
-        if now.signed_duration_since(last_activity) < chrono::Duration::from_std(quiet_for)? {
-            continue;
-        }
-
         let parent_is_being_signaled = parent_session_data
             .as_deref()
             .and_then(|data| super::decode_session(&parent_session_id, data))
             .is_some_and(|parent| parent.sweep_signaled);
-        if parent_is_being_signaled {
-            // peer notify refuses a signaled parent, so leave the row for a later sweep.
+        records.push(PendingRecord {
+            session_id,
+            parent_session_id,
+            stopped_at,
+            last_activity: last_message_at.map_or(stopped_at, |time| time.max(stopped_at)),
+            session_data,
+            parent_is_being_signaled,
+        });
+    }
+    Ok(records)
+}
+
+/// Returns when the earliest record matures. A record whose parent is being
+/// shut down is left out: the parent's next change makes it eligible.
+pub(crate) fn next_deferred_stop_due(
+    sessions_dir: &Path,
+    quiet_for: Duration,
+) -> Result<Option<DateTime<Utc>>> {
+    let connection = open_connection(sessions_dir)?;
+    let quiet_for = chrono::Duration::from_std(quiet_for)?;
+    Ok(read_pending_records(&connection)?
+        .into_iter()
+        .filter(|record| !record.parent_is_being_signaled)
+        .filter_map(|record| record.last_activity.checked_add_signed(quiet_for))
+        .min())
+}
+
+/// Consumes mature records in one write transaction so overlapping sweeps
+/// cannot send the same notification twice.
+pub(crate) fn take_mature_deferred_stops(
+    sessions_dir: &Path,
+    now: DateTime<Utc>,
+    quiet_for: Duration,
+) -> Result<Vec<DeferredStop>> {
+    let mut connection = open_connection(sessions_dir)?;
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut matured = Vec::new();
+    for record in read_pending_records(&transaction)? {
+        if now.signed_duration_since(record.last_activity) < chrono::Duration::from_std(quiet_for)?
+            || record.parent_is_being_signaled
+        {
             continue;
         }
+        let PendingRecord {
+            session_id,
+            parent_session_id,
+            stopped_at,
+            session_data,
+            ..
+        } = record;
 
         let session = session_data
             .as_deref()
@@ -343,6 +388,33 @@ mod tests {
                     last_message: None,
                 }],
             ),
+        );
+    }
+
+    #[rstest::rstest]
+    #[case::idle_parent(false, Some(30))]
+    #[case::parent_being_shut_down(true, None)]
+    fn reports_when_the_next_record_matures(
+        sessions_dir: TempDir,
+        #[case] parent_signaled: bool,
+        #[case] due_after_minutes: Option<i64>,
+    ) {
+        let stopped_at = Utc.with_ymd_and_hms(2026, 10, 1, 10, 0, 0).unwrap();
+        let child = delegate_session();
+        let mut parent = deferred_stop_delegate();
+        parent.session_id = "fixture-parent".to_string();
+        parent.ancestor_session_ids.clear();
+        parent.sweep_signaled = parent_signaled;
+        save_session_to(sessions_dir.path(), &child).unwrap();
+        save_session_to(sessions_dir.path(), &parent).unwrap();
+        record_deferred_stop(sessions_dir.path(), &child, &parent.session_id, stopped_at).unwrap();
+
+        let due =
+            next_deferred_stop_due(sessions_dir.path(), Duration::from_secs(30 * 60)).unwrap();
+
+        assert_eq!(
+            due,
+            due_after_minutes.map(|minutes| stopped_at + chrono::Duration::minutes(minutes)),
         );
     }
 

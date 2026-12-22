@@ -90,12 +90,14 @@ impl CodexTurnUpdates {
     }
 }
 
+/// `only` limits the check to those sessions; `None` checks every session.
 pub(super) fn mark_finished_codex_sessions<T: TmuxStatusSyncer>(
     sessions_dir: &Path,
     syncer: &T,
     dry_run: bool,
     timeout: Duration,
     agent_config: &AgentConfig,
+    only: Option<&[String]>,
 ) -> Result<CodexTurnUpdates> {
     let mut reader = AppServerTurnStatusReader::default();
     let pane_liveness = RefCell::new(SweepPaneLiveness::default());
@@ -104,6 +106,7 @@ pub(super) fn mark_finished_codex_sessions<T: TmuxStatusSyncer>(
         sessions_dir,
         syncer,
         dry_run,
+        only,
         CodexOrphanProbe {
             timeout,
             tasks_root: tasks_dir.clone(),
@@ -178,6 +181,7 @@ where
         sessions_dir,
         syncer,
         dry_run,
+        None,
         CodexOrphanProbe {
             timeout: Duration::MAX,
             tasks_root: sessions_dir.join("agent-bg").join("tasks"),
@@ -211,6 +215,7 @@ where
         sessions_dir,
         syncer,
         dry_run,
+        None,
         orphan_probe,
         |_| {},
     )
@@ -220,6 +225,7 @@ fn mark_finished_codex_sessions_with_probe_and_notify<T, F, P, Q, H, N>(
     sessions_dir: &Path,
     syncer: &T,
     dry_run: bool,
+    only: Option<&[String]>,
     mut orphan_probe: CodexOrphanProbe<F, P, Q, H>,
     mut notify_failed: N,
 ) -> Result<CodexTurnUpdates>
@@ -233,14 +239,21 @@ where
 {
     let mut updates = CodexTurnUpdates::default();
 
-    for listed_session in store::list_all_sessions_from(sessions_dir)? {
-        let session = match store::load_session_from(sessions_dir, &listed_session.session_id) {
+    let session_ids = match only {
+        Some(session_ids) => session_ids.to_vec(),
+        None => store::list_all_sessions_from(sessions_dir)?
+            .into_iter()
+            .map(|session| session.session_id)
+            .collect(),
+    };
+    for session_id in session_ids {
+        let session = match store::load_session_from(sessions_dir, &session_id) {
             Ok(Some(session)) => session,
             Ok(None) => continue,
             Err(error) => {
                 tracing::warn!(
                     event = "agent.sweep.codex_session_status_failed",
-                    session = %listed_session.session_id,
+                    session = %session_id,
                     operation = "load",
                     error = %format!("{error:#}"),
                 );
@@ -801,6 +814,42 @@ mod tests {
                 Vec::<SyncCall>::new(),
             ),
         );
+    }
+
+    #[rstest]
+    fn limits_the_check_to_the_requested_sessions(sessions_dir: TempDir) {
+        for session_id in ["fixture-requested", "fixture-other"] {
+            let running = session(
+                session_id,
+                SessionStatus::Running,
+                Engine::Codex,
+                Utc::now(),
+            );
+            save_session_to(sessions_dir.path(), &running).expect("save session");
+        }
+        let mut requested_threads = Vec::new();
+
+        mark_finished_codex_sessions_with_probe_and_notify(
+            sessions_dir.path(),
+            &RecordingTmuxStatusSyncer::default(),
+            false,
+            Some(&["fixture-requested".to_string()]),
+            CodexOrphanProbe {
+                timeout: Duration::MAX,
+                tasks_root: sessions_dir.path().join("agent-bg").join("tasks"),
+                read_turn_status: |thread_id: &str, _: bool| {
+                    requested_threads.push(thread_id.to_string());
+                    Ok(LatestTurnStatusRead::Available(None))
+                },
+                pane_exists: |_: &TmuxInfo| Ok(false),
+                pane_exists_after_probe: |_: &TmuxInfo| Ok(false),
+                has_pending_bg_run: |_: &Session| false,
+            },
+            |_| {},
+        )
+        .expect("check requested sessions");
+
+        assert_eq!(requested_threads, vec!["fixture-requested".to_string()]);
     }
 
     #[rstest]
