@@ -10,6 +10,18 @@ pub(crate) struct PostAttempt {
     pub(crate) body: String,
 }
 
+impl PostAttempt {
+    pub(crate) fn reuse_or_start(existing: Option<&Self>, body: &str) -> Self {
+        existing
+            .filter(|attempt| attempt.body == body)
+            .cloned()
+            .unwrap_or_else(|| Self {
+                started_at: Utc::now(),
+                body: body.to_owned(),
+            })
+    }
+}
+
 pub(crate) fn read<T: DeserializeOwned>(path: &Path) -> anyhow::Result<Option<T>> {
     match std::fs::read_to_string(path) {
         Ok(content) => serde_json::from_str(&content)

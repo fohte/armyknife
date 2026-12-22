@@ -1311,11 +1311,11 @@ async fn retry_after_reloading_adopts_a_posted_comment(
         .build()
         .await;
     storage.save_base_comments(&[]).unwrap();
-    let comment_path = test_dir.path().join("comments/reloaded_comment.md");
-    setup_local_comment(test_dir.path(), "reloaded_comment.md", "New comment");
+    let comment_path = test_dir.path().join("comments/new_reloaded_comment.md");
+    setup_local_comment(test_dir.path(), "new_reloaded_comment.md", "New comment");
     let attempt_path = test_dir
         .path()
-        .join("comments/reloaded_comment.md.post-attempt");
+        .join("comments/new_reloaded_comment.md.post-attempt");
     crate::infra::github::post_attempt::write(
         &attempt_path,
         &PostAttempt {
@@ -1346,21 +1346,49 @@ async fn retry_after_reloading_adopts_a_posted_comment(
     )
     .await
     .map_err(|error| error.to_string());
+    let third_result = if use_watch_web_scope {
+        None
+    } else {
+        Some(
+            run_with_context(
+                &make_args(false, false, false),
+                &context,
+                &mock.client(),
+                None,
+            )
+            .await
+            .map_err(|error| error.to_string()),
+        )
+    };
     let writes = mutation_requests(&mock).await;
+    let local_comments = storage
+        .read_comments()
+        .unwrap()
+        .into_iter()
+        .map(|comment| (comment.filename, comment.metadata.id, comment.body))
+        .collect::<Vec<_>>();
 
     assert_eq!(
         (
             result,
+            third_result,
             writes,
             comment_path.exists(),
             attempt_path.exists(),
+            local_comments,
             storage.read_base_comments().unwrap(),
         ),
         (
             Ok(()),
+            (!use_watch_web_scope).then_some(Ok(())),
             Vec::new(),
             false,
             false,
+            vec![(
+                "001_comment_99999.md".to_owned(),
+                Some("IC_posted".to_owned()),
+                "New comment".to_owned(),
+            )],
             Some(vec![CommentSnapshot {
                 id: "IC_posted".to_owned(),
                 body: "New comment".to_owned(),
@@ -1380,6 +1408,7 @@ async fn retry_after_a_lost_comment_response_adopts_the_post_without_reposting(t
     )];
     let (mock, storage) = TestSetup::new(test_dir.path())
         .comments_after_initial_fetch(Some((posted_comments, "2024-01-01T12:00:01Z")))
+        .comments_after_initial_fetch_created_at(Some("2099-01-01T12:00:00Z"))
         .build()
         .await;
     mock.repo("owner", "repo")
@@ -1387,22 +1416,12 @@ async fn retry_after_a_lost_comment_response_adopts_the_post_without_reposting(t
         .create_comment_error(500)
         .await;
     storage.save_base_comments(&[]).unwrap();
-    setup_local_comment(test_dir.path(), "lost_response.md", "New comment");
-    let comment_path = test_dir.path().join("comments/lost_response.md");
+    setup_local_comment(test_dir.path(), "new_lost_response.md", "New comment");
+    let comment_path = test_dir.path().join("comments/new_lost_response.md");
     approve_file(&comment_path);
     let attempt_path = test_dir
         .path()
-        .join("comments/lost_response.md.post-attempt");
-    crate::infra::github::post_attempt::write(
-        &attempt_path,
-        &PostAttempt {
-            started_at: chrono::DateTime::parse_from_rfc3339("2024-01-01T12:00:00Z")
-                .unwrap()
-                .with_timezone(&chrono::Utc),
-            body: "New comment".to_owned(),
-        },
-    )
-    .unwrap();
+        .join("comments/new_lost_response.md.post-attempt");
     let context = IssueContext {
         owner: "owner".to_owned(),
         repo_name: "repo".to_owned(),
@@ -1419,7 +1438,13 @@ async fn retry_after_a_lost_comment_response_adopts_the_post_without_reposting(t
     )
     .await
     .map_err(|error| error.to_string());
-    let record_after_error = attempt_path.exists();
+    let mut attempt_after_error =
+        crate::infra::github::post_attempt::read::<PostAttempt>(&attempt_path).unwrap();
+    if let Some(attempt) = &mut attempt_after_error {
+        attempt.started_at = chrono::DateTime::parse_from_rfc3339("2024-01-01T12:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+    }
     let second_result = run_with_context(
         &make_args(false, false, false),
         &context,
@@ -1441,7 +1466,7 @@ async fn retry_after_a_lost_comment_response_adopts_the_post_without_reposting(t
     assert_eq!(
         (
             first_result.is_err(),
-            record_after_error,
+            attempt_after_error,
             second_result,
             posts,
             comment_path.exists(),
@@ -1450,7 +1475,12 @@ async fn retry_after_a_lost_comment_response_adopts_the_post_without_reposting(t
         ),
         (
             true,
-            true,
+            Some(PostAttempt {
+                started_at: chrono::DateTime::parse_from_rfc3339("2024-01-01T12:00:00Z")
+                    .unwrap()
+                    .with_timezone(&chrono::Utc),
+                body: "New comment".to_owned(),
+            }),
             Ok(()),
             1,
             false,
@@ -1460,6 +1490,102 @@ async fn retry_after_a_lost_comment_response_adopts_the_post_without_reposting(t
                 body: "New comment".to_owned(),
             }]),
         ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn retry_posts_a_comment_when_the_previous_attempt_is_not_remote(test_dir: TempDir) {
+    let (mock, storage) = TestSetup::new(test_dir.path()).build().await;
+    storage.save_base_comments(&[]).unwrap();
+    setup_local_comment(test_dir.path(), "new_not_delivered.md", "New comment");
+    let comment_path = test_dir.path().join("comments/new_not_delivered.md");
+    let attempt_path = comment_path.with_file_name("new_not_delivered.md.post-attempt");
+    crate::infra::github::post_attempt::write(
+        &attempt_path,
+        &PostAttempt {
+            started_at: chrono::DateTime::parse_from_rfc3339("2024-01-01T12:00:00Z")
+                .unwrap()
+                .with_timezone(&chrono::Utc),
+            body: "New comment".to_owned(),
+        },
+    )
+    .unwrap();
+    approve_file(&comment_path);
+    mock.repo("owner", "repo").issue(123).create_comment().await;
+    let context = IssueContext {
+        owner: "owner".to_owned(),
+        repo_name: "repo".to_owned(),
+        issue_number: 123,
+        storage: storage.clone(),
+        current_user: "testuser".to_owned(),
+    };
+
+    let result = run_with_context(
+        &make_args(false, false, false),
+        &context,
+        &mock.client(),
+        None,
+    )
+    .await
+    .map_err(|error| error.to_string());
+    let posts = mutation_requests(&mock).await;
+
+    assert_eq!(
+        (
+            result,
+            posts,
+            comment_path.exists(),
+            attempt_path.exists(),
+            storage.read_base_comments().unwrap(),
+        ),
+        (
+            Ok(()),
+            vec![(
+                "POST".to_string(),
+                "/repos/owner/repo/issues/123/comments".to_string(),
+            )],
+            false,
+            false,
+            Some(vec![]),
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn malformed_comment_post_attempt_stops_before_posting(test_dir: TempDir) {
+    let (mock, storage) = TestSetup::new(test_dir.path()).build().await;
+    setup_local_comment(test_dir.path(), "new_corrupt.md", "New comment");
+    let comment_path = test_dir.path().join("comments/new_corrupt.md");
+    let attempt_path = comment_path.with_file_name("new_corrupt.md.post-attempt");
+    std::fs::write(&attempt_path, "{").unwrap();
+    mock.repo("owner", "repo").issue(123).create_comment().await;
+    let context = IssueContext {
+        owner: "owner".to_owned(),
+        repo_name: "repo".to_owned(),
+        issue_number: 123,
+        storage,
+        current_user: "testuser".to_owned(),
+    };
+
+    let result = run_with_context(
+        &make_args(false, false, false),
+        &context,
+        &mock.client(),
+        None,
+    )
+    .await;
+    let posts = mutation_requests(&mock).await;
+
+    assert_eq!(
+        (
+            result.is_err(),
+            posts,
+            comment_path.exists(),
+            attempt_path.exists(),
+        ),
+        (true, vec![], true, true),
     );
 }
 
@@ -1475,10 +1601,10 @@ async fn edited_comment_after_a_posted_attempt_stops_with_the_post_url(test_dir:
         )])
         .build()
         .await;
-    setup_local_comment(test_dir.path(), "edited_comment.md", "Changed comment");
+    setup_local_comment(test_dir.path(), "new_edited_comment.md", "Changed comment");
     let attempt_path = test_dir
         .path()
-        .join("comments/edited_comment.md.post-attempt");
+        .join("comments/new_edited_comment.md.post-attempt");
     crate::infra::github::post_attempt::write(
         &attempt_path,
         &PostAttempt {

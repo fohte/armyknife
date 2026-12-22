@@ -297,11 +297,11 @@ async fn run_with_context(
         &post_attempts,
     );
     changeset.display()?;
-    if !recovered_comments.is_empty() && !has_changes {
+    for filename in &recovered_comments {
         if args.dry_run {
-            println!("Comment already posted; local draft would be synchronized.");
+            println!("Comment in {filename} is already posted; its draft would be synchronized.");
         } else {
-            println!("Comment already posted; local draft synchronized.");
+            println!("Comment in {filename} is already posted; its draft is synchronized.");
         }
     }
 
@@ -353,6 +353,7 @@ async fn run_with_context(
                 .get_comments(&ctx.owner, &ctx.repo_name, ctx.issue_number)
                 .await?;
             ctx.storage.save_comments(&new_remote_comments)?;
+            comment_attempt::remove_posted_drafts(ctx, &recovered_comments)?;
         }
 
         // Clean up approval records after successful push
@@ -366,15 +367,10 @@ async fn run_with_context(
         ctx.storage.save_base_issue(&frontmatter, body)?;
     }
 
-    let has_comment_post_attempts = !post_attempts.is_empty()
-        || changeset
-            .comments
-            .iter()
-            .any(|change| matches!(change, CommentChange::New { .. }));
-    if !args.dry_run
-        && (matches!(scope, Some(ReviewDocumentPushScope::Comment { .. }))
-            || (scope.is_none() && has_comment_post_attempts))
-    {
+    let should_reconcile_comment_attempts =
+        matches!(scope, Some(ReviewDocumentPushScope::Comment { .. }))
+            || (scope.is_none() && !has_changes && !recovered_comments.is_empty());
+    if !args.dry_run && should_reconcile_comment_attempts {
         let selected_path = match &scope {
             Some(ReviewDocumentPushScope::Comment { path }) => Some(path.as_path()),
             _ => None,
@@ -393,6 +389,7 @@ async fn run_with_context(
     if scope.is_none()
         && !args.dry_run
         && !has_changes
+        && recovered_comments.is_empty()
         && let Some(base_comments) = local.base_comments.as_deref()
     {
         let advanced = advance_comment_snapshot(

@@ -26,7 +26,7 @@ a gh issue-agent push 42 -R example-org/example-repo
 
 When a saved snapshot exists, push preserves remote-only field changes and stops if the same field changed locally and remotely to different values. Use `--force` only when local values should overwrite those remote changes. Deleting a comment requires the explicit `--allow-delete` option; check `a gh issue-agent push --help` before using it. A dry run previews changes without applying them or requiring approval.
 
-If posting a new comment returns an error, rerun the push with the draft unchanged. Push checks its saved post attempt against recent comments and adopts a matching comment instead of posting it again. If you edited the draft after it was posted, push stops and gives the comment URL; pull the Issue to continue editing, or rerun to post a separate comment.
+If posting a new comment returns an error, rerun the push with the draft unchanged. Push checks its saved post attempt against recent comments and adopts a matching comment instead of posting it again. If you edited the draft after it was posted, push stops and gives the comment URL. To edit that posted comment, pull the Issue, move the desired edits into its fetched numbered comment file, and delete the `new_*.md` draft. Run the push again without pulling to post a separate comment.
 
 ## Create an Issue or comment
 

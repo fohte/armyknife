@@ -10,7 +10,7 @@ mod review;
 mod storage;
 
 pub(crate) async fn push_review_replies(pr_number: u64, repo: String) -> anyhow::Result<()> {
-    reply::run_push_with_retry(&reply::ReplyPushArgs {
+    reply::run_push(&reply::ReplyPushArgs {
         pr_number,
         repo: Some(repo),
         dry_run: false,

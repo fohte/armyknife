@@ -231,14 +231,7 @@ impl ReplyChangeSet {
                 body,
             } = action
             {
-                let attempt = post_attempts
-                    .get(thread_id)
-                    .filter(|attempt| attempt.body == *body)
-                    .cloned()
-                    .unwrap_or_else(|| PostAttempt {
-                        started_at: chrono::Utc::now(),
-                        body: body.clone(),
-                    });
+                let attempt = PostAttempt::reuse_or_start(post_attempts.get(thread_id), body);
                 post_attempts.insert(thread_id.clone(), attempt);
                 crate::infra::github::post_attempt::write(post_attempt_path, post_attempts)
                     .map_err(|error| PrReviewError::StorageWriteError {
@@ -641,11 +634,29 @@ mod tests {
             std::collections::HashMap<String, PostAttempt>,
         >(&attempt_path)
         .expect("attempt should be readable");
-        let expected_attempts = post_attempts.clone();
+        let mut saved_attempts = saved_attempts;
+        if let Some(attempts) = &mut saved_attempts {
+            for attempt in attempts.values_mut() {
+                attempt.started_at = chrono::DateTime::parse_from_rfc3339("2024-01-15T10:00:00Z")
+                    .expect("fixture timestamp should parse")
+                    .with_timezone(&chrono::Utc);
+            }
+        }
 
         assert_eq!(
-            (result.is_err(), post_attempts, saved_attempts),
-            (true, expected_attempts.clone(), Some(expected_attempts)),
+            (result.is_err(), saved_attempts),
+            (
+                true,
+                Some(std::collections::HashMap::from([(
+                    "RT_first".to_string(),
+                    PostAttempt {
+                        started_at: chrono::DateTime::parse_from_rfc3339("2024-01-15T10:00:00Z",)
+                            .expect("fixture timestamp should parse")
+                            .with_timezone(&chrono::Utc),
+                        body: "First reply".to_string(),
+                    },
+                )])),
+            ),
         );
     }
 

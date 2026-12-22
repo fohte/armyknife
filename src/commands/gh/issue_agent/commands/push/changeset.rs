@@ -463,20 +463,11 @@ impl<'a> ChangeSet<'a> {
         for change in &self.comments {
             match change {
                 CommentChange::New { filename, body } => {
+                    let attempt_path =
+                        super::comment_attempt::attempt_path_for_storage(storage, filename);
                     if let Some(attempts) = post_attempts.as_deref_mut() {
-                        let attempt = attempts
-                            .get(*filename)
-                            .filter(|attempt| attempt.body == *body)
-                            .cloned()
-                            .unwrap_or_else(|| PostAttempt {
-                                started_at: chrono::Utc::now(),
-                                body: (*body).to_owned(),
-                            });
+                        let attempt = PostAttempt::reuse_or_start(attempts.get(*filename), body);
                         attempts.insert((*filename).to_owned(), attempt);
-                        let attempt_path = storage
-                            .dir()
-                            .join("comments")
-                            .join(format!("{filename}.post-attempt"));
                         crate::infra::github::post_attempt::write(&attempt_path, &attempt)?;
                     }
                     println!();
@@ -487,12 +478,7 @@ impl<'a> ChangeSet<'a> {
                     if remove_new_comment_files {
                         let comment_path = storage.dir().join("comments").join(filename);
                         std::fs::remove_file(&comment_path)?;
-                        crate::infra::github::post_attempt::remove(
-                            &storage
-                                .dir()
-                                .join("comments")
-                                .join(format!("{filename}.post-attempt")),
-                        )?;
+                        crate::infra::github::post_attempt::remove(&attempt_path)?;
                     }
                 }
                 CommentChange::Updated {

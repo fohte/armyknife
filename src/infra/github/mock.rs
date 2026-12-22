@@ -731,6 +731,22 @@ impl<'a> MockRepoContext<'a> {
         updated_at: &str,
         max_matches: Option<u64>,
     ) {
+        self.graphql_comments_with_created_at_options(
+            comments,
+            "2024-01-01T12:00:00Z",
+            updated_at,
+            max_matches,
+        )
+        .await;
+    }
+
+    pub async fn graphql_comments_with_created_at_options(
+        &self,
+        comments: &[RemoteComment<'_>],
+        created_at: &str,
+        updated_at: &str,
+        max_matches: Option<u64>,
+    ) {
         let nodes: Vec<serde_json::Value> = comments
             .iter()
             .map(|c| {
@@ -738,7 +754,7 @@ impl<'a> MockRepoContext<'a> {
                     "id": c.id,
                     "databaseId": c.database_id,
                     "author": {"login": c.author},
-                    "createdAt": "2024-01-01T12:00:00Z",
+                    "createdAt": created_at,
                     "updatedAt": updated_at,
                     "body": c.body
                 })
