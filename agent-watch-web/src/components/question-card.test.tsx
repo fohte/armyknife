@@ -742,6 +742,28 @@ it('does not answer a desktop question while its answer field is focused', () =>
   })
 })
 
+it('does not answer a desktop question while a dialog covers it', () => {
+  const onAnswer = vi.fn(() => Promise.resolve(true))
+  renderQuestion(props({ questions: singleChoiceQuestions, onAnswer }))
+  const dialog = document.createElement('dialog')
+  document.body.append(dialog)
+  dialog.showModal()
+
+  const event = dispatchKey(dialog, '2')
+  dialog.remove()
+
+  const snapshot = () => ({
+    answerCalls: onAnswer.mock.calls,
+    selected: choiceButton('South').getAttribute('aria-pressed'),
+    defaultPrevented: event.defaultPrevented,
+  })
+  expect(snapshot()).toEqual({
+    answerCalls: [],
+    selected: 'false',
+    defaultPrevented: false,
+  })
+})
+
 it('routes shortcuts to the latest question card or the card containing focus', async () => {
   const firstAnswer = vi.fn(() => Promise.resolve(true))
   const lastAnswer = vi.fn(() => Promise.resolve(true))
