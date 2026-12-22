@@ -46,13 +46,6 @@ const japaneseRepoPrDraft: ReviewDocumentSummary = {
   target: { repository: 'example/handbook', branch: 'feature/retry-limit' },
 }
 
-const waitingPrDraft: ReviewDocumentSummary = {
-  ...prDraft,
-  isEditor: false,
-  canSave: false,
-  canFinish: false,
-}
-
 const reviewReplies: ReviewDocumentSummary = {
   id: 'fixture-review-replies',
   kind: 'review_replies',
@@ -205,7 +198,6 @@ type Story = StoryObj<typeof meta>
 
 const japaneseRepoPrDraftStoryArgs = {
   summary: japaneseRepoPrDraft,
-  summaries: [japaneseRepoPrDraft],
   view: 'preview',
   frontmatter: {
     title: '再送の上限を設定で変えられるようにする',
@@ -216,7 +208,6 @@ const japaneseRepoPrDraftStoryArgs = {
 
 const englishRepoPrDraftStoryArgs = {
   summary: prDraft,
-  summaries: [prDraft],
   view: 'preview',
   frontmatter: {
     title: 'Make the retry limit configurable',
@@ -227,21 +218,18 @@ const englishRepoPrDraftStoryArgs = {
 
 const issueCommentActionStoryArgs = {
   summary: issueComment,
-  summaries: [issueComment],
   frontmatter: { submit: false },
   body: issueCommentBody,
 } satisfies Story['args']
 
 const reviewRepliesActionStoryArgs = {
   summary: editableReviewReplies,
-  summaries: [editableReviewReplies],
   frontmatter: { submit: false },
   body: reviewRepliesBody,
 } satisfies Story['args']
 
 const issueBodyActionStoryArgs = {
   summary: issueBody,
-  summaries: [],
   view: 'preview',
   frontmatter: {
     title: '再送上限を変更する',
@@ -254,7 +242,6 @@ export const EditingTheReviewDocument: Story = {
   name: 'The editor shows an issue comment as raw Markdown',
   args: {
     summary: issueComment,
-    summaries: [issueComment],
     frontmatter: null,
     view: 'edit',
     body: `<!-- author: sample-reviewer -->\n<!-- createdAt: 2026-11-24T02:40:00Z -->\n<!-- updatedAt: 2026-11-24T02:40:00Z -->\n<!-- id: comment-node -->\n<!-- databaseId: 506 -->\n\nCould we retry the pending delivery after a short delay?`,
@@ -266,7 +253,6 @@ export const IssueBodyShowsTypedMetadata: Story = {
   name: 'An issue draft shows its title and fields above the body',
   args: {
     summary: issueBody,
-    summaries: [issueBody],
     frontmatter: {
       title: '設定画面から再送の上限を変えられるようにする',
       labels: ['enhancement', 'settings'],
@@ -290,7 +276,6 @@ export const NewIssueDraftShowsRelatedTitles: Story = {
   name: 'A new issue draft shows titles beside its related references',
   args: {
     summary: newIssueDraft,
-    summaries: [newIssueDraft],
     view: 'edit',
     frontmatter: {
       title: 'Sample issue title',
@@ -321,7 +306,6 @@ export const IssueBodyEditShowsMilestone: Story = {
   name: 'An issue body keeps its milestone visible in Edit mode',
   args: {
     summary: issueBody,
-    summaries: [issueBody],
     frontmatter: {
       title: '設定画面から再送の上限を変えられるようにする',
       labels: ['enhancement', 'settings'],
@@ -351,7 +335,6 @@ export const IssueCommentShowsTheCommentBody: Story = {
   name: 'An issue comment shows its rendered body',
   args: {
     summary: issueComment,
-    summaries: [issueComment],
     frontmatter: null,
     body: `<!-- author: sample-reviewer -->\n<!-- createdAt: 2026-11-24T02:40:00Z -->\n<!-- updatedAt: 2026-11-24T02:40:00Z -->\n<!-- id: comment-node -->\n<!-- databaseId: 506 -->\n\n再現手順を足します。\n\n· 1. 送信先を応答の遅いサーバーにする\n\n· 2. 通知を 10 件続けて送る\n\n· 3. 4 件目から届かない`,
   },
@@ -362,7 +345,6 @@ export const ReviewRepliesShowSeveralThreads: Story = {
   name: 'Two review threads show their diffs, comments, and replies',
   args: {
     summary: editableReviewReplies,
-    summaries: [editableReviewReplies],
     frontmatter: { submit: false },
     body: `<!-- thread: THREAD_sample_1 path: src/preflight.ts:42 author: @sample-assignee -->\n- [ ] resolve\n<!-- diff -->\n\`\`\`diff\n@@ -39,5 +39,7 @@ export function preflight(msg) {\n   const target = msg.target;\n-  if (!target) return fail('no target');\n>+  if (target == null) {\n+    return fail('no target');\n+  }\n\`\`\`\n<!-- /diff -->\n<!-- comment: @sample-assignee 2026-01-15T10:30:00Z -->\nこの判定は null も通しますか?\n<!-- /comment -->\n通しません。手前で弾いています。\n\n<!-- thread: THREAD_sample_2 path: src/preflight.ts:57 author: @sample-assignee -->\n- [x] resolve\n<!-- diff -->\n\`\`\`diff\n@@ -55,4 +57,6 @@ export function preflight(msg) {\n   } catch (e) {\n>+    log.warn('preflight failed', e);\n+    return fail(String(e));\n   }\n\`\`\`\n<!-- /diff -->\n<!-- comment: @sample-assignee 2026-01-15T10:34:00Z -->\n失敗したときのログはどこに出ますか?\n<!-- /comment -->\n<!-- comment: @ren-o 2026-01-15T11:02:00Z -->\n送信ログと同じ場所だと追いやすいです。\n<!-- /comment -->\n送信ログに理由と一緒に出します。`,
   },
@@ -378,21 +360,10 @@ export const MobileReviewRepliesShowSeveralThreads: Story = {
   decorators: [phoneViewport],
 }
 
-export const MultipleDraftsCanBeSelected: Story = {
-  name: 'The panel shows several drafts and highlights the open editor',
-  args: {
-    summary: issueComment,
-    summaries: [issueComment, waitingPrDraft, reviewReplies, queuedDraft],
-    frontmatter: null,
-  },
-  decorators: [desktopViewport],
-}
-
 export const WaitingDraftCanBeRead: Story = {
   name: 'A queued draft stays readable while it waits for the editor',
   args: {
     summary: queuedDraft,
-    summaries: [queuedDraft],
     canSave: false,
     canFinish: false,
   },
@@ -403,7 +374,6 @@ export const NewIssueDraftCanBeApproved: Story = {
   name: 'A new issue draft preview shows its title without frontmatter',
   args: {
     summary: newIssueDraft,
-    summaries: [newIssueDraft],
     view: 'preview',
     frontmatter: {
       title: 'Retry jobs after a temporary outage',
@@ -428,7 +398,6 @@ export const NewIssueDraftCanBeEdited: Story = {
   name: 'A new issue draft exposes its metadata controls in Edit mode',
   args: {
     summary: newIssueDraft,
-    summaries: [newIssueDraft],
     view: 'edit',
     frontmatter: {
       title: 'Retry jobs after a temporary outage',
@@ -460,7 +429,6 @@ export const PullRequestDraftShowsItsTitle: Story = {
   name: 'A pull request draft shows its editable title above the body',
   args: {
     summary: prDraft,
-    summaries: [prDraft],
     view: 'edit',
     frontmatter: {
       title: '再送の上限を設定で変えられるようにする',
@@ -482,7 +450,6 @@ export const EnglishRepoDraftAwaitsTranslation: Story = {
   name: 'The Japanese pull request draft awaits translation approval',
   args: {
     summary: prDraft,
-    summaries: [prDraft],
     view: 'edit',
     frontmatter: {
       title: '再送の上限を設定で変えられるようにする',
@@ -497,7 +464,6 @@ export const MobileEnglishRepoDraftAwaitsTranslation: Story = {
   name: 'The iPhone panel shows the translation approval step',
   args: {
     summary: prDraft,
-    summaries: [prDraft],
     isMobile: true,
     view: 'edit',
     frontmatter: {
@@ -607,7 +573,6 @@ export const PostingTheComment: Story = {
   name: 'The issue comment button shows that posting is in progress',
   args: {
     summary: issueComment,
-    summaries: [issueComment],
     frontmatter: { submit: false },
     status: 'submitting',
     pendingAction: 'post_comment',
@@ -619,7 +584,6 @@ export const PostingTheCommentFailed: Story = {
   name: 'The issue comment panel keeps the draft after a posting error',
   args: {
     summary: issueComment,
-    summaries: [issueComment],
     frontmatter: { submit: false },
     status: 'error',
     error: 'Could not post the comment.',
@@ -629,7 +593,7 @@ export const PostingTheCommentFailed: Story = {
 
 export const RawDraftCanBeEdited: Story = {
   name: 'The Edit view shows the raw draft file',
-  args: { summary: issueComment, summaries: [issueComment], view: 'edit' },
+  args: { summary: issueComment, view: 'edit' },
   decorators: [desktopViewport],
 }
 
@@ -649,7 +613,6 @@ export const DraftRefreshFails: Story = {
   name: 'The panel keeps the draft when checking for updates fails',
   args: {
     summary: prDraft,
-    summaries: [prDraft],
     frontmatter: { title: 'Make the retry limit configurable' },
     body: englishPrDraftBody,
     refreshError: 'The server could not be reached.',
@@ -661,7 +624,6 @@ export const MobileEditing: Story = {
   name: 'The mobile review document shows its editor',
   args: {
     summary: issueComment,
-    summaries: [issueComment],
     view: 'edit',
     isMobile: true,
   },
@@ -672,7 +634,6 @@ export const MobilePreview: Story = {
   name: 'The mobile review document shows its Markdown preview',
   args: {
     summary: issueComment,
-    summaries: [issueComment],
     view: 'preview',
     isMobile: true,
   },
@@ -712,7 +673,7 @@ const previousConflictEdits = [
 
 export const DraftHasNoConflict: Story = {
   name: 'The panel shows the draft without a conflict notice.',
-  args: { summary: prDraft, summaries: [prDraft] },
+  args: { summary: prDraft },
   decorators: [desktopViewport],
 }
 
@@ -720,7 +681,6 @@ export const DraftWasSynced: Story = {
   name: 'The panel shows that it synced to the agent’s latest draft.',
   args: {
     summary: prDraft,
-    summaries: [prDraft],
     conflict: 'synced',
     syncedAt: '2026-11-29T09:35:00.000Z',
   },
@@ -731,7 +691,6 @@ export const PhoneDraftWasSynced: Story = {
   name: 'The phone panel shows that it synced to the agent’s latest draft.',
   args: {
     summary: prDraft,
-    summaries: [prDraft],
     conflict: 'synced',
     syncedAt: '2026-11-29T09:35:00.000Z',
     isMobile: true,
@@ -743,7 +702,6 @@ export const AgentRewriteKeepsMyEdits: Story = {
   name: 'The panel keeps your edits and shows the agent rewrite band.',
   args: {
     summary: prDraft,
-    summaries: [prDraft],
     frontmatter: { title: 'Make the retry limit configurable' },
     body: `${englishPrDraftBody}\n\n- Add a configurable limit`,
     conflict: 'band',
@@ -758,7 +716,6 @@ export const PhoneAgentRewriteKeepsMyEdits: Story = {
   name: 'The phone panel keeps your edits and shows the agent rewrite band.',
   args: {
     summary: prDraft,
-    summaries: [prDraft],
     frontmatter: { title: 'Make the retry limit configurable' },
     body: `${englishPrDraftBody}\n\n- Add a configurable limit`,
     conflict: 'band',
@@ -774,7 +731,6 @@ export const DraftConflictShowsFieldDifferences: Story = {
   name: 'The comparison marks whether you or the agent changed a field.',
   args: {
     summary: prDraft,
-    summaries: [prDraft],
     baseDocument: openedConflictDocument,
     frontmatter: { title: 'Make the retry limit configurable' },
     body: `${englishPrDraftBody}\n\n- Add a configurable limit`,
@@ -790,7 +746,6 @@ export const PhoneDraftConflictShowsFieldDifferences: Story = {
   name: 'The phone comparison marks changes from both versions.',
   args: {
     summary: prDraft,
-    summaries: [prDraft],
     baseDocument: openedConflictDocument,
     frontmatter: { title: 'Make the retry limit configurable' },
     body: `${englishPrDraftBody}\n\n- Add a configurable limit`,
@@ -807,7 +762,6 @@ export const LatestDraftKeepsPreviousEditsAvailable: Story = {
   name: 'The latest draft lists your previous edits with copy buttons.',
   args: {
     summary: prDraft,
-    summaries: [prDraft],
     frontmatter: latestConflictDocument.frontmatter,
     body: latestConflictDocument.body,
     conflict: 'reedit',
@@ -821,7 +775,6 @@ export const PhoneLatestDraftKeepsPreviousEditsAvailable: Story = {
   name: 'The phone panel lists your previous edits with copy buttons.',
   args: {
     summary: prDraft,
-    summaries: [prDraft],
     frontmatter: latestConflictDocument.frontmatter,
     body: latestConflictDocument.body,
     conflict: 'reedit',
@@ -836,7 +789,6 @@ export const ReorderedSectionsRemainVisibleWhenASectionWasAdded: Story = {
   name: 'The re-edit card records section order when you also add a section.',
   args: {
     summary: prDraft,
-    summaries: [prDraft],
     frontmatter: latestConflictDocument.frontmatter,
     body: latestConflictDocument.body,
     conflict: 'reedit',
@@ -867,7 +819,6 @@ export const RewriteDuringReeditShowsTheConflictBand: Story = {
   name: 'A second rewrite shows the conflict band while keeping previous edits.',
   args: {
     summary: prDraft,
-    summaries: [prDraft],
     frontmatter: {
       ...latestConflictDocument.frontmatter,
       title: 'My updated retry limit draft',
@@ -894,7 +845,6 @@ export const PhoneRewriteDuringReeditShowsTheConflictBand: Story = {
   name: 'The phone panel shows a second rewrite and keeps previous edits.',
   args: {
     summary: prDraft,
-    summaries: [prDraft],
     frontmatter: {
       ...latestConflictDocument.frontmatter,
       title: 'My updated retry limit draft',
