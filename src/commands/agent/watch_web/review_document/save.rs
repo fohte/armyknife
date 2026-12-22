@@ -3,8 +3,8 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 
 use crate::shared::human_in_the_loop::{
-    LockGuard, ReviewDocumentOperationLock, finish_ack_fifo_path, finish_request_fifo_path,
-    open_fifo_reader, signal_review_finish_and_wait,
+    LockGuard, ReviewDocumentOperationLock, ReviewFinishAcknowledgement, finish_ack_fifo_path,
+    finish_request_fifo_path, open_fifo_reader, signal_review_finish_and_wait,
 };
 
 use super::{
@@ -140,9 +140,15 @@ pub(super) async fn save_document_for_session(
                             StatusCode::INTERNAL_SERVER_ERROR
                         }
                     })?;
-            if acknowledgement != b'0' {
-                tracing::warn!("review completion handler rejected the finish request");
-                return Err(StatusCode::INTERNAL_SERVER_ERROR.into());
+            match ReviewFinishAcknowledgement::from_signal_byte(acknowledgement) {
+                Some(ReviewFinishAcknowledgement::Completed) => {}
+                Some(ReviewFinishAcknowledgement::UnsavedEditorInput) => {
+                    return Err(ReviewDocumentSaveError::UnsavedEditorInput);
+                }
+                Some(ReviewFinishAcknowledgement::HandlerRejected) | None => {
+                    tracing::warn!("review completion handler rejected the finish request");
+                    return Err(StatusCode::INTERNAL_SERVER_ERROR.into());
+                }
             }
         } else {
             drop(review_lock);
