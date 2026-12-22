@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use anyhow::Context as _;
+
 use super::PushArgs;
 use super::changeset::{ChangeSet, DetectOptions, IssueAddress, LocalState, RemoteState};
 use crate::commands::gh::issue_agent::commands::common;
@@ -11,7 +13,9 @@ use crate::commands::gh::issue_agent::models::{
 use crate::commands::gh::issue_agent::storage::IssueStorage;
 use crate::infra::git::parse_repo;
 use crate::infra::github::GitHubClient;
-use crate::shared::human_in_the_loop::ApprovalManager;
+use crate::shared::human_in_the_loop::{
+    ApprovalManager, ReviewDocumentAction, successful_action_result,
+};
 
 /// Run create for new issue.
 pub async fn run_create(args: &PushArgs, path: PathBuf) -> anyhow::Result<()> {
@@ -25,23 +29,19 @@ pub async fn run_create_with_client(
     path: PathBuf,
     client: impl std::ops::Deref<Target = GitHubClient>,
 ) -> anyhow::Result<()> {
+    // Creating from watch-web moves issue.md away and leaves its result behind.
+    if let Some(result) =
+        successful_action_result(&path.join("issue.md"), ReviewDocumentAction::CreateIssue)?
+    {
+        result.print_for_agent();
+        return Ok(());
+    }
+
     let client = &*client;
     // Get repo from path or -R option
     let repo = get_repo_from_path_or_arg(&path, &args.repo)?;
     let (owner, repo_name) = parse_repo(&repo)?;
-
-    // Read and parse issue.md
-    let issue_md_path = path.join("issue.md");
-    if !issue_md_path.exists() {
-        anyhow::bail!(
-            "issue.md not found in {}. Create it with frontmatter and content.",
-            path.display()
-        );
-    }
-
-    let content = std::fs::read_to_string(&issue_md_path)?;
-    let new_issue =
-        NewIssue::parse(&content).map_err(|e| anyhow::anyhow!("Failed to parse issue.md: {e}"))?;
+    let new_issue = read_draft(&path)?;
 
     // Display what will be created
     display_new_issue(&new_issue);
@@ -52,6 +52,72 @@ pub async fn run_create_with_client(
         return Ok(());
     }
 
+    let created = create_from_draft(client, &path, &owner, &repo_name, &new_issue).await?;
+    let new_dir = created.local_dir?;
+
+    // Success message
+    println!();
+    println!("Done! Created issue #{}", created.number);
+    println!();
+    println!("Local files moved to: {}/", new_dir.display());
+    println!("View on GitHub: {}", created.url);
+
+    Ok(())
+}
+
+/// Create the issue for a draft approved on the watch-web review screen and
+/// return the message describing the result.
+pub(crate) async fn create_review_document_issue(
+    client: &GitHubClient,
+    document_path: &Path,
+    repo: &str,
+) -> anyhow::Result<String> {
+    let draft_dir = document_path
+        .parent()
+        .context("Cannot determine the draft directory")?;
+    let (owner, repo_name) = parse_repo(repo)?;
+    let new_issue = read_draft(draft_dir)?;
+    let created = create_from_draft(client, draft_dir, &owner, &repo_name, &new_issue).await?;
+    // A failed action is retried from the review screen, which would create the
+    // same issue again, so failures after creation are reported as a success.
+    Ok(match created.local_dir {
+        Ok(_) => created.url,
+        Err(error) => {
+            tracing::warn!(%error, "issue created but a later step failed");
+            format!("{}\n{error:#}", created.url)
+        }
+    })
+}
+
+fn read_draft(draft_dir: &Path) -> anyhow::Result<NewIssue> {
+    let issue_md_path = draft_dir.join("issue.md");
+    if !issue_md_path.exists() {
+        anyhow::bail!(
+            "issue.md not found in {}. Create it with frontmatter and content.",
+            draft_dir.display()
+        );
+    }
+
+    let content = std::fs::read_to_string(&issue_md_path)?;
+    NewIssue::parse(&content).map_err(|e| anyhow::anyhow!("Failed to parse issue.md: {e}"))
+}
+
+struct CreatedIssue {
+    number: i64,
+    url: String,
+    /// Where the draft moved to, or why the steps after creation failed.
+    local_dir: anyhow::Result<PathBuf>,
+}
+
+/// An `Err` means no issue was received. A lost response may still have created one.
+async fn create_from_draft(
+    client: &GitHubClient,
+    draft_dir: &Path,
+    owner: &str,
+    repo_name: &str,
+    new_issue: &NewIssue,
+) -> anyhow::Result<CreatedIssue> {
+    let issue_md_path = draft_dir.join("issue.md");
     let approval = ApprovalManager::new(&issue_md_path);
     super::verify_approval_paths(std::slice::from_ref(&issue_md_path))?;
 
@@ -61,8 +127,8 @@ pub async fn run_create_with_client(
 
     let created = client
         .create_issue(
-            &owner,
-            &repo_name,
+            owner,
+            repo_name,
             new_issue.title(),
             &new_issue.body,
             new_issue.labels(),
@@ -72,16 +138,48 @@ pub async fn run_create_with_client(
     // Creating an issue is not idempotent, so consume approval before local steps can fail.
     let _ = approval.remove();
 
-    let issue_number = u64::try_from(created.number)
-        .map_err(|_| anyhow::anyhow!("Invalid issue number returned: {}", created.number))?;
+    let number = created.number;
+    let mut move_started = false;
+    let local_dir = sync_draft(
+        client,
+        draft_dir,
+        owner,
+        repo_name,
+        new_issue,
+        created,
+        &mut move_started,
+    )
+    .await
+    .map_err(|error| {
+        // Pull takes a moved draft for unsent edits and refuses to replace it.
+        let force = if move_started { " --force" } else { "" };
+        anyhow::anyhow!(
+            "Issue #{number} created on GitHub, but {error:#}. \
+             Run 'a gh issue-agent pull{force} {number} -R {owner}/{repo_name}' to fetch it."
+        )
+    });
+    Ok(CreatedIssue {
+        number,
+        url: format!("https://github.com/{owner}/{repo_name}/issues/{number}"),
+        local_dir,
+    })
+}
 
-    // Reuse the edit path's ChangeSet::detect → apply pipeline to reconcile
-    // any field the create API does not accept (currently parent/sub-issue
-    // refs). Title / body / labels / assignees were sent via `create_issue`
-    // above, so detect finds no diff for them and apply skips their update
-    // calls. New fields added to `EditableIssueFields` automatically flow
-    // through this same pipeline.
-    let local_metadata = build_local_metadata(&new_issue, &created);
+/// Apply what the create API could not and move the draft to its issue directory.
+async fn sync_draft(
+    client: &GitHubClient,
+    draft_dir: &Path,
+    owner: &str,
+    repo_name: &str,
+    new_issue: &NewIssue,
+    created: Issue,
+    move_started: &mut bool,
+) -> anyhow::Result<PathBuf> {
+    let issue_number = u64::try_from(created.number).context("invalid issue number returned")?;
+
+    // Reuse the edit path to apply the fields the create API does not accept
+    // (currently parent/sub-issue refs).
+    let local_metadata = build_local_metadata(new_issue, &created);
     let local_state = LocalState {
         metadata: &local_metadata,
         body: &new_issue.body,
@@ -101,26 +199,19 @@ pub async fn run_create_with_client(
     };
     let changeset = ChangeSet::detect(&local_state, &remote_state, &detect_options)?;
 
-    // Rename directory from new/ to {issue_number}/.
-    let new_dir = path
+    // A relative path such as `.` has no parent to move into.
+    let draft_dir = std::path::absolute(draft_dir)?;
+    let new_dir = draft_dir
         .parent()
-        .ok_or_else(|| anyhow::anyhow!("Cannot determine parent directory"))?
+        .context("cannot determine parent directory")?
         .join(issue_number.to_string());
-
     if new_dir.exists() {
         anyhow::bail!(
-            "Issue #{issue_number} created on GitHub, but directory '{}' already exists locally. \
-             Remove or rename it, then run 'pull {issue_number}' to fetch the issue.",
+            "directory '{}' already exists locally (remove or rename it)",
             new_dir.display()
         );
     }
-
-    if let Err(e) = std::fs::rename(&path, &new_dir) {
-        anyhow::bail!(
-            "Issue #{issue_number} created on GitHub, but failed to rename local directory: {e}. \
-             Run 'pull {issue_number}' to fetch it locally."
-        );
-    }
+    move_draft(&draft_dir, &new_dir, move_started).context("failed to move local files")?;
 
     let storage = IssueStorage::from_dir(&new_dir);
     if changeset.has_changes() {
@@ -128,46 +219,49 @@ pub async fn run_create_with_client(
             .apply(
                 client,
                 IssueAddress {
-                    owner: &owner,
-                    repo: &repo_name,
+                    owner,
+                    repo: repo_name,
                     number: issue_number,
                 },
                 &storage,
                 &created,
                 true,
             )
-            .await?;
+            .await
+            .context("failed to apply the remaining fields")?;
     }
 
     // Re-fetch when apply established new parent/sub links so the saved
     // frontmatter mirrors the post-link remote state.
     let final_issue = if changeset.has_changes() {
-        common::fetch_issue_with_sub_issues(client, &owner, &repo_name, issue_number).await?
+        common::fetch_issue_with_sub_issues(client, owner, repo_name, issue_number)
+            .await
+            .context("failed to re-fetch the issue")?
     } else {
         created
     };
 
-    let frontmatter = IssueFrontmatter::from_issue(&final_issue);
-    if let Err(e) = storage.save_issue(&frontmatter, &new_issue.body) {
-        // Directory was renamed successfully, so inform user about partial state
-        anyhow::bail!(
-            "Issue #{issue_number} created and directory renamed, but failed to save metadata: {e}. \
-             Run 'pull --force {issue_number}' to refresh local state."
-        );
+    storage
+        .save_issue(&IssueFrontmatter::from_issue(&final_issue), &new_issue.body)
+        .context("failed to save metadata")?;
+
+    Ok(new_dir)
+}
+
+/// Move the draft's files one by one. Files named `issue.md.*` belong to the
+/// review waiting on the draft path, so they stay where it looks for them.
+fn move_draft(draft_dir: &Path, new_dir: &Path, started: &mut bool) -> std::io::Result<()> {
+    let entries = std::fs::read_dir(draft_dir)?.collect::<std::io::Result<Vec<_>>>()?;
+    std::fs::create_dir(new_dir)?;
+    *started = true;
+    for entry in entries {
+        let name = entry.file_name();
+        if !name.as_encoded_bytes().starts_with(b"issue.md.") {
+            std::fs::rename(entry.path(), new_dir.join(name))?;
+        }
     }
-
-    // Success message
-    println!();
-    println!("Done! Created issue #{issue_number}");
-    println!();
-    println!("Local files moved to: {}/", new_dir.display());
-    println!(
-        "View on GitHub: https://github.com/{owner}/{repo_name}/issues/{issue_number}",
-        owner = owner,
-        repo_name = repo_name,
-        issue_number = issue_number
-    );
-
+    // Fails, leaving the directory in place, while sidecar files remain.
+    let _ = std::fs::remove_dir(draft_dir);
     Ok(())
 }
 
@@ -281,7 +375,44 @@ mod tests {
 
     mod run_create_tests {
         use super::*;
+        use crate::commands::gh::issue_agent::commands::test_helpers::approve_file;
         use crate::infra::github::GitHubMockServer;
+        use crate::shared::human_in_the_loop::{
+            ReviewDocumentActionResult, document_hash_for_content, save_action_result,
+        };
+        use indoc::formatdoc;
+
+        const REVIEWED_DRAFT: &str = indoc! {"
+            ---
+            title: Review Screen Issue
+            submit: true
+            ---
+
+            Body.
+        "};
+
+        /// Mock server which answers the create request with issue `number`.
+        async fn mock_create(number: u64, body: &str) -> GitHubMockServer {
+            let mock = GitHubMockServer::start().await;
+            mock.repo("owner", "repo")
+                .issue(number)
+                .title("Review Screen Issue")
+                .body(body)
+                .labels(vec![])
+                .create()
+                .await;
+            mock
+        }
+
+        /// Names of the entries in `dir`, sorted.
+        fn file_names(dir: &Path) -> Vec<String> {
+            let mut names: Vec<String> = std::fs::read_dir(dir)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        }
 
         fn make_args(repo: Option<String>, dry_run: bool) -> PushArgs {
             PushArgs {
@@ -505,8 +636,9 @@ mod tests {
                 ),
                 (
                     format!(
-                        "Issue #42 created on GitHub, but directory '{}' already exists locally. \
-                         Remove or rename it, then run 'pull 42' to fetch the issue.",
+                        "Issue #42 created on GitHub, but directory '{}' already exists locally \
+                         (remove or rename it). \
+                         Run 'a gh issue-agent pull 42 -R owner/repo' to fetch it.",
                         issue_dir.display()
                     ),
                     format!(
@@ -514,6 +646,215 @@ mod tests {
                         issue_md_path.display()
                     ),
                     false,
+                )
+            );
+        }
+
+        #[rstest]
+        #[tokio::test]
+        async fn test_create_review_document_issue_leaves_only_review_sidecars_behind() {
+            let temp = TempDir::new().unwrap();
+            let repo_dir = temp.path().join("owner").join("repo");
+            // The repository comes from the caller, so the directory need not be `new`.
+            let draft_dir = repo_dir.join("example-draft");
+            std::fs::create_dir_all(&draft_dir).unwrap();
+            write_issue_md(&draft_dir, REVIEWED_DRAFT);
+            for name in [
+                "issue.md.done",
+                "issue.md.lock",
+                "issue.md.watch-web-action-snapshot",
+                "notes.md",
+            ] {
+                std::fs::write(draft_dir.join(name), "").unwrap();
+            }
+            let issue_md_path = draft_dir.join("issue.md");
+            approve_file(&issue_md_path);
+
+            let mock = mock_create(42, "Body.").await;
+            let client = mock.client();
+            let message = create_review_document_issue(&client, &issue_md_path, "owner/repo")
+                .await
+                .unwrap();
+
+            assert_eq!(
+                (
+                    message,
+                    file_names(&draft_dir),
+                    file_names(&repo_dir.join("42")),
+                ),
+                (
+                    "https://github.com/owner/repo/issues/42".to_string(),
+                    vec![
+                        "issue.md.done".to_string(),
+                        "issue.md.lock".to_string(),
+                        "issue.md.watch-web-action-snapshot".to_string(),
+                    ],
+                    vec![
+                        ".issue.base.md".to_string(),
+                        "issue.md".to_string(),
+                        "notes.md".to_string(),
+                    ],
+                )
+            );
+        }
+
+        #[rstest]
+        #[case::issue_directory_exists(
+            "submit: true",
+            true,
+            "directory '<issue_dir>' already exists locally (remove or rename it)",
+            "pull"
+        )]
+        #[case::linking_fails(
+            "subIssues: [not-a-reference]",
+            false,
+            "failed to apply the remaining fields: Invalid sub-issue reference: \
+             'not-a-reference'. Expected format: owner/repo#number",
+            "pull --force"
+        )]
+        #[tokio::test]
+        async fn test_create_review_document_issue_succeeds_when_a_later_step_fails(
+            #[case] extra_frontmatter: &str,
+            #[case] issue_dir_exists: bool,
+            #[case] failure: &str,
+            #[case] pull: &str,
+        ) {
+            let temp = TempDir::new().unwrap();
+            let new_dir = setup_new_issue_dir(temp.path());
+            write_issue_md(
+                &new_dir,
+                &formatdoc! {"
+                    ---
+                    title: Review Screen Issue
+                    {extra_frontmatter}
+                    ---
+
+                    Body.
+                "},
+            );
+            let issue_md_path = new_dir.join("issue.md");
+            approve_file(&issue_md_path);
+            let issue_dir = new_dir.parent().unwrap().join("42");
+            if issue_dir_exists {
+                std::fs::create_dir_all(&issue_dir).unwrap();
+            }
+
+            let mock = mock_create(42, "Body.").await;
+            let client = mock.client();
+            let message = create_review_document_issue(&client, &issue_md_path, "owner/repo")
+                .await
+                .map_err(|error| error.to_string());
+
+            let failure = failure.replace("<issue_dir>", &issue_dir.display().to_string());
+            assert_eq!(
+                message,
+                Ok(formatdoc! {"
+                    https://github.com/owner/repo/issues/42
+                    Issue #42 created on GitHub, but {failure}. Run 'a gh issue-agent {pull} 42 -R owner/repo' to fetch it."})
+            );
+        }
+
+        #[rstest]
+        #[case::empty_title(
+            indoc! {"
+                ---
+                title: ''
+                submit: true
+                ---
+            "},
+            "Failed to parse issue.md: Title cannot be empty"
+        )]
+        // No create endpoint is mounted, so GitHub answers with an error.
+        #[case::rejected_by_github(REVIEWED_DRAFT, "GitHub API error: Unknown error (HTTP 404)")]
+        #[tokio::test]
+        async fn test_create_review_document_issue_fails_when_nothing_was_created(
+            #[case] draft: &str,
+            #[case] expected_error: &str,
+        ) {
+            let temp = TempDir::new().unwrap();
+            let new_dir = setup_new_issue_dir(temp.path());
+            write_issue_md(&new_dir, draft);
+            let issue_md_path = new_dir.join("issue.md");
+            approve_file(&issue_md_path);
+
+            let mock = GitHubMockServer::start().await;
+            let client = mock.client();
+            let result = create_review_document_issue(&client, &issue_md_path, "owner/repo")
+                .await
+                .map_err(|error| error.to_string());
+
+            assert_eq!(
+                (
+                    result,
+                    file_names(&new_dir),
+                    ApprovalManager::new(&issue_md_path).exists(),
+                ),
+                (
+                    Err(expected_error.to_string()),
+                    vec!["issue.md".to_string()],
+                    true
+                )
+            );
+        }
+
+        #[rstest]
+        #[case::draft_moved_away(None, &[])]
+        #[case::draft_left_in_place(Some(REVIEWED_DRAFT), &[])]
+        #[case::draft_rewritten(
+            Some(indoc! {"
+                ---
+                title: Review Screen Issue
+                submit: true
+                ---
+
+                Another body.
+            "}),
+            &["POST /repos/owner/repo/issues"]
+        )]
+        #[tokio::test]
+        async fn test_create_issue_after_watch_web_creation(
+            #[case] draft: Option<&str>,
+            #[case] expected_requests: &[&str],
+        ) {
+            let temp = TempDir::new().unwrap();
+            let new_dir = setup_new_issue_dir(temp.path());
+            let issue_md_path = new_dir.join("issue.md");
+            save_action_result(
+                &issue_md_path,
+                &ReviewDocumentActionResult::new(
+                    ReviewDocumentAction::CreateIssue,
+                    true,
+                    "https://github.com/owner/repo/issues/42".to_string(),
+                    document_hash_for_content(REVIEWED_DRAFT.as_bytes()),
+                    None,
+                ),
+            )
+            .unwrap();
+            if let Some(draft) = draft {
+                write_issue_md(&new_dir, draft);
+                approve_file(&issue_md_path);
+            }
+
+            let mock = mock_create(43, "Another body.").await;
+            let client = mock.client();
+            let result = run_create_with_client(&make_args(None, false), new_dir, &client)
+                .await
+                .map_err(|error| error.to_string());
+            let requests: Vec<String> = mock
+                .received_requests()
+                .await
+                .iter()
+                .map(|request| format!("{} {}", request.method.as_str(), request.url.path()))
+                .collect();
+
+            assert_eq!(
+                (result, requests),
+                (
+                    Ok(()),
+                    expected_requests
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
                 )
             );
         }

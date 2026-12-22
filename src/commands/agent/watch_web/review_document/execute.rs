@@ -11,7 +11,7 @@ use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use super::metadata::ReviewDocumentKind;
+use super::metadata::{ReviewDocumentKind, ReviewDocumentTarget};
 use super::related_issue_titles::IssueTitleLookup;
 use super::{
     ReviewDocumentActionRegistry as ActionRegistry, ReviewDocumentEditLock,
@@ -182,7 +182,7 @@ pub(super) async fn execute_review_document(
                     .filter(|marker| marker.id == request.id)
                     .ok_or(StatusCode::NOT_FOUND)?;
                 let summary = super::summary_for_marker(&session, &marker, queue, &roots);
-                validate_action(summary.kind, request.action)?;
+                validate_action(summary.kind, &summary.target, request.action)?;
                 validate_expected_pr_target(request.action, request.expected_pull_request_target)?;
                 let frontmatter =
                     approved_frontmatter(summary.kind, request.action, request.frontmatter)?;
@@ -272,7 +272,7 @@ pub(super) async fn execute_review_document(
                 .filter(|marker| marker.id == request.id)
                 .ok_or(StatusCode::NOT_FOUND)?;
             let summary = super::summary_for_marker(&session, &marker, queue, &roots);
-            validate_action(summary.kind, request.action)?;
+            validate_action(summary.kind, &summary.target, request.action)?;
             validate_expected_pr_target(request.action, request.expected_pull_request_target)?;
             let frontmatter =
                 approved_frontmatter(summary.kind, request.action, request.frontmatter)?;
@@ -447,6 +447,7 @@ async fn wait_for_review_child_exit(path: &Path) -> anyhow::Result<()> {
 
 fn validate_action(
     kind: ReviewDocumentKind,
+    target: &ReviewDocumentTarget,
     action: ReviewDocumentAction,
 ) -> Result<(), StatusCode> {
     let valid = matches!(
@@ -463,6 +464,14 @@ fn validate_action(
                 ReviewDocumentKind::IssueBody,
                 ReviewDocumentAction::UpdateIssue
             )
+    ) || matches!(
+        // A draft with a repository is a new issue; other drafts are plain files.
+        (kind, &target.repository, action),
+        (
+            ReviewDocumentKind::Draft,
+            Some(_),
+            ReviewDocumentAction::CreateIssue
+        )
     );
     if valid {
         Ok(())
@@ -510,6 +519,7 @@ fn approved_frontmatter(
         ReviewDocumentAction::PostComment
             | ReviewDocumentAction::PostReplies
             | ReviewDocumentAction::UpdateIssue
+            | ReviewDocumentAction::CreateIssue
     ) {
         root.insert("submit".to_owned(), serde_json::Value::Bool(true));
     }
@@ -560,6 +570,20 @@ pub(super) async fn run_action(record: &ActionRecord) -> anyhow::Result<String> 
             .await?;
             Ok("Issue body updated.".to_owned())
         }
+        ReviewDocumentAction::CreateIssue => {
+            let repo = record
+                .summary
+                .target
+                .repository
+                .as_deref()
+                .ok_or_else(|| anyhow::anyhow!("Repository is unavailable"))?;
+            crate::commands::gh::issue_agent::commands::push::create_review_document_issue(
+                crate::infra::github::GitHubClient::get()?,
+                &record.path,
+                repo,
+            )
+            .await
+        }
         ReviewDocumentAction::PostReplies => {
             let pr_number = record
                 .summary
@@ -607,7 +631,9 @@ mod tests {
         ActionStatus, ReviewDocumentAction, ReviewDocumentActionRequest, approved_frontmatter,
         same_action_content, should_run_again, validate_action,
     };
-    use crate::commands::agent::watch_web::review_document::metadata::ReviewDocumentKind;
+    use crate::commands::agent::watch_web::review_document::metadata::{
+        ReviewDocumentKind, ReviewDocumentTarget,
+    };
     use crate::commands::ai::pr_draft::ExpectedPullRequestTarget;
     use axum::http::StatusCode;
     use axum::response::IntoResponse;
@@ -675,28 +701,65 @@ mod tests {
     #[rstest]
     #[case::issue_comment(
         ReviewDocumentKind::IssueComment,
+        None,
         ReviewDocumentAction::PostComment,
         true
     )]
-    #[case::pr_draft(ReviewDocumentKind::PrDraft, ReviewDocumentAction::CreatePr, true)]
+    #[case::pr_draft(
+        ReviewDocumentKind::PrDraft,
+        None,
+        ReviewDocumentAction::CreatePr,
+        true
+    )]
     #[case::review_replies(
         ReviewDocumentKind::ReviewReplies,
+        None,
         ReviewDocumentAction::PostReplies,
         true
     )]
-    #[case::issue_body(ReviewDocumentKind::IssueBody, ReviewDocumentAction::UpdateIssue, true)]
+    #[case::issue_body(
+        ReviewDocumentKind::IssueBody,
+        None,
+        ReviewDocumentAction::UpdateIssue,
+        true
+    )]
+    #[case::new_issue_draft(
+        ReviewDocumentKind::Draft,
+        Some("sample-owner/sample-repo"),
+        ReviewDocumentAction::CreateIssue,
+        true
+    )]
+    #[case::plain_file_draft(
+        ReviewDocumentKind::Draft,
+        None,
+        ReviewDocumentAction::CreateIssue,
+        false
+    )]
+    #[case::existing_issue_body(
+        ReviewDocumentKind::IssueBody,
+        Some("sample-owner/sample-repo"),
+        ReviewDocumentAction::CreateIssue,
+        false
+    )]
     #[case::wrong_kind(
         ReviewDocumentKind::IssueBody,
+        None,
         ReviewDocumentAction::PostComment,
         false
     )]
     fn action_matches_only_its_document_kind(
         #[case] kind: ReviewDocumentKind,
+        #[case] repository: Option<&str>,
         #[case] action: ReviewDocumentAction,
         #[case] expected_valid: bool,
     ) {
+        let target = ReviewDocumentTarget {
+            repository: repository.map(str::to_owned),
+            ..ReviewDocumentTarget::default()
+        };
+
         assert_eq!(
-            validate_action(kind, action),
+            validate_action(kind, &target, action),
             if expected_valid {
                 Ok(())
             } else {
@@ -755,6 +818,12 @@ mod tests {
         ReviewDocumentAction::PostComment,
         json!({ "submit": false }),
         json!({ "submit": true })
+    )]
+    #[case::new_issue(
+        ReviewDocumentKind::Draft,
+        ReviewDocumentAction::CreateIssue,
+        json!({ "title": "Example title", "submit": false }),
+        json!({ "title": "Example title", "submit": true })
     )]
     fn direct_action_marks_the_document_approved(
         #[case] kind: ReviewDocumentKind,
