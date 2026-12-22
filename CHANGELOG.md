@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1167](https://github.com/fohte/armyknife/compare/v0.1.1166...v0.1.1167) (2026-12-22)
+
+
+### Bug Fixes
+
+* **agent:** keep system-stopped sessions resumable ([#2856](https://github.com/fohte/armyknife/issues/2856)) ([cf4ce5d](https://github.com/fohte/armyknife/commit/cf4ce5de008fe6629df7854a390439d4e35473fd))
+
 ## [0.1.1166](https://github.com/fohte/armyknife/compare/v0.1.1165...v0.1.1166) (2026-12-22)
 
 
