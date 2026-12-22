@@ -6,49 +6,18 @@ import { formatLastUsed } from '#components/format-last-used'
 import {
   kindLabel,
   type ReviewDocumentSummary,
-  shortTargetLabel,
+  targetLabel,
 } from '#components/review-document-summary'
 import { usePageClockTime } from '#use-page-clock-time'
 
 type ReviewDocumentNavigationProps = {
   summary?: ReviewDocumentSummary
-  summaries?: readonly ReviewDocumentSummary[]
   title?: string
   hideTitle?: boolean
   notices?: ReactNode
   canSave?: boolean
   busy?: boolean
   onTitleChange?: (title: string) => void
-  onSelectDocument?: (id: string) => void
-}
-
-function targetLabel(summary: ReviewDocumentSummary) {
-  const { target } = summary
-  switch (summary.kind) {
-    case 'pr_draft':
-      return [target.repository, target.branch].filter(Boolean).join(' · ')
-    case 'issue_comment':
-    case 'issue_body':
-      return [
-        target.repository,
-        target.issueNumber === undefined
-          ? null
-          : `#${String(target.issueNumber)}`,
-      ]
-        .filter(Boolean)
-        .join(' ')
-    case 'review_replies':
-      return [
-        target.repository,
-        target.pullRequestNumber === undefined
-          ? null
-          : `PR #${String(target.pullRequestNumber)}`,
-      ]
-        .filter(Boolean)
-        .join(' ')
-    case 'draft':
-      return target.path ?? target.repository ?? ''
-  }
 }
 
 function documentTitle(summary: ReviewDocumentSummary, title: string) {
@@ -96,53 +65,18 @@ function OpenedAt({ startedAt }: { startedAt: number }) {
 
 export function ReviewDocumentNavigation({
   summary,
-  summaries = [],
   title = '',
   hideTitle = false,
   notices,
   canSave = true,
   busy = false,
   onTitleChange,
-  onSelectDocument,
 }: ReviewDocumentNavigationProps) {
   const description =
     summary === undefined ? null : documentDescription(summary)
 
   return (
     <>
-      {summaries.length > 1 ? (
-        <nav
-          aria-label="Open drafts"
-          className="review-document-tabs"
-          role="tablist"
-        >
-          {summaries.map((item) => (
-            <button
-              key={item.id}
-              aria-label={[
-                `${kindLabel(item)} ${targetLabel(item)}`.trim(),
-                item.target.title,
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-              aria-selected={item.id === summary?.id}
-              className={`review-document-tab${item.id === summary?.id ? ' review-document-tab--selected' : ''}`}
-              role="tab"
-              type="button"
-              onClick={() => {
-                onSelectDocument?.(item.id)
-              }}
-            >
-              <span className="review-document-tab-kind">
-                {kindLabel(item)}
-              </span>
-              <span className="review-document-tab-target">
-                {shortTargetLabel(item)}
-              </span>
-            </button>
-          ))}
-        </nav>
-      ) : null}
       {summary === undefined ? null : (
         <header className="review-document-header">
           <div className="review-document-heading-context">

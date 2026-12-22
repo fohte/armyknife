@@ -591,46 +591,40 @@ it.each([
       description: undefined,
     },
   },
-])(
-  'shows the heading of $name without a draft tab row when one draft is open',
-  ({ kind, target, expected }) => {
-    const summary = {
-      id: 'fixture-heading',
-      kind,
-      target,
-      startedAt: Date.now() - 180_000,
-      canSave: true,
-      canFinish: true,
-    }
-    root = createRoot(container)
-    act(() =>
-      root?.render(
-        <ReviewDocumentPanel
-          summary={summary}
-          summaries={[summary]}
-          frontmatter={{ title: 'Limit delivery retries' }}
-          body="Fixture body."
-        />,
-      ),
-    )
+])('shows the heading of $name', ({ kind, target, expected }) => {
+  const summary = {
+    id: 'fixture-heading',
+    kind,
+    target,
+    startedAt: Date.now() - 180_000,
+    canSave: true,
+    canFinish: true,
+  }
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={summary}
+        frontmatter={{ title: 'Limit delivery retries' }}
+        body="Fixture body."
+      />,
+    ),
+  )
 
-    const snapshot = () => ({
-      tabs: container.querySelectorAll('.review-document-tabs').length,
-      kind: container.querySelector('.review-document-kind')?.textContent,
-      target: container.querySelector('.review-document-target')?.textContent,
-      title: container.querySelector('.review-document-title')?.textContent,
-      description: container.querySelector('.review-document-description')
-        ?.textContent,
-      opened: container.querySelector('.review-document-opened')?.textContent,
-    })
+  const snapshot = () => ({
+    kind: container.querySelector('.review-document-kind')?.textContent,
+    target: container.querySelector('.review-document-target')?.textContent,
+    title: container.querySelector('.review-document-title')?.textContent,
+    description: container.querySelector('.review-document-description')
+      ?.textContent,
+    opened: container.querySelector('.review-document-opened')?.textContent,
+  })
 
-    expect(snapshot()).toEqual({
-      tabs: 0,
-      ...expected,
-      opened: 'Opened 3m ago',
-    })
-  },
-)
+  expect(snapshot()).toEqual({
+    ...expected,
+    opened: 'Opened 3m ago',
+  })
+})
 
 it('updates the opened time from the shared minute clock', async () => {
   vi.useFakeTimers()
@@ -714,7 +708,6 @@ it('shows issue fields as typed metadata before the Markdown body', () => {
     root?.render(
       <ReviewDocumentPanel
         summary={summary}
-        summaries={[summary]}
         relatedIssueTitles={{
           'example/web-app#390': 'Retry notifications after a delivery failure',
           'example/web-app#413': 'Retry pending notification deliveries',
@@ -841,7 +834,6 @@ it('keeps malformed issue references visible as plain text', () => {
     root?.render(
       <ReviewDocumentPanel
         summary={summary}
-        summaries={[summary]}
         frontmatter={{
           title: 'Notifications stop after several deliveries',
           labels: [],
@@ -1062,7 +1054,6 @@ it('saves pending issue metadata when Save is clicked', async () => {
     return (
       <ReviewDocumentPanel
         summary={summary}
-        summaries={[summary]}
         frontmatter={frontmatter}
         body={body}
         onFrontmatterChange={setFrontmatter}
@@ -1128,7 +1119,6 @@ it('keeps the issue milestone available in Edit mode', () => {
   const renderPanel = (view: 'preview' | 'edit') => (
     <ReviewDocumentPanel
       summary={summary}
-      summaries={[summary]}
       frontmatter={frontmatter}
       body="Fixture issue body."
       view={view}
@@ -1367,7 +1357,6 @@ it('shows an issue comment body without its file metadata', () => {
     root?.render(
       <ReviewDocumentPanel
         summary={summary}
-        summaries={[summary]}
         frontmatter={null}
         body={
           '<!-- author: sample-reviewer -->\n<!-- createdAt: 2026-11-24T02:40:00Z -->\n<!-- updatedAt: 2026-11-24T02:40:00Z -->\n<!-- id: comment-node -->\n<!-- databaseId: 506 -->\n\nCould we retry the pending delivery after a short delay?'
@@ -1446,7 +1435,6 @@ Please keep this delay configurable.
     root?.render(
       <ReviewDocumentPanel
         summary={summary}
-        summaries={[summary]}
         frontmatter={{ submit: false }}
         body={body}
       />,
@@ -1554,7 +1542,6 @@ A second reviewer requests a follow-up.
     root?.render(
       <ReviewDocumentPanel
         summary={summary}
-        summaries={[summary]}
         frontmatter={{ submit: false }}
         body={body}
       />,
@@ -1799,123 +1786,6 @@ This reply remains readable when its lines wrap on a phone.`
   }
 })
 
-it('shows flat tabs with only the kind and target of each draft', () => {
-  const summaries = [
-    {
-      id: 'fixture-issue-comment',
-      kind: 'issue_comment' as const,
-      target: { repository: 'example/web-app', issueNumber: 412 },
-      canSave: true,
-      canFinish: true,
-    },
-    {
-      id: 'fixture-pr-draft',
-      kind: 'pr_draft' as const,
-      target: { repository: 'example/web-app', branch: 'feature/retry-limit' },
-      canSave: false,
-      canFinish: false,
-    },
-    {
-      id: 'fixture-review-replies',
-      kind: 'review_replies' as const,
-      target: { pullRequestNumber: 2049, threadCount: 2 },
-      canSave: false,
-      canFinish: false,
-    },
-    {
-      id: 'fixture-draft',
-      kind: 'draft' as const,
-      target: { path: 'docs/retry-plan.md' },
-      canSave: false,
-      canFinish: false,
-    },
-    {
-      id: 'fixture-new-issue',
-      kind: 'draft' as const,
-      target: { repository: 'example/web-app' },
-      canSave: false,
-      canFinish: false,
-    },
-  ]
-  const firstSummary = summaries[0]
-  if (firstSummary === undefined) {
-    throw new Error('The issue comment fixture was not created.')
-  }
-  root = createRoot(container)
-  act(() =>
-    root?.render(
-      <ReviewDocumentPanel
-        summary={firstSummary}
-        summaries={summaries}
-        frontmatter={{}}
-        body="Fixture body."
-      />,
-    ),
-  )
-
-  const snapshot = () => ({
-    order: Array.from(
-      container.querySelector('.review-document-panel')?.children ?? [],
-      (child) => child.className,
-    ),
-    role: container
-      .querySelector('.review-document-tabs')
-      ?.getAttribute('role'),
-    tabs: Array.from(
-      container.querySelectorAll<HTMLButtonElement>('.review-document-tab'),
-      (tab) => ({
-        selected: tab.getAttribute('aria-selected'),
-        kind: tab.querySelector('.review-document-tab-kind')?.textContent,
-        target: tab.querySelector('.review-document-tab-target')?.textContent,
-        parts: Array.from(tab.children, (child) => child.className),
-      }),
-    ),
-  })
-
-  const tabParts = ['review-document-tab-kind', 'review-document-tab-target']
-  expect(snapshot()).toEqual({
-    order: [
-      'review-document-tabs',
-      'review-document-header',
-      'review-document-content',
-      'review-document-actions review-document-direct-actions',
-    ],
-    role: 'tablist',
-    tabs: [
-      {
-        selected: 'true',
-        kind: 'Issue comment',
-        target: '#412',
-        parts: tabParts,
-      },
-      {
-        selected: 'false',
-        kind: 'PR draft',
-        target: 'feature/retry-limit',
-        parts: tabParts,
-      },
-      {
-        selected: 'false',
-        kind: 'Review replies',
-        target: 'PR #2049',
-        parts: tabParts,
-      },
-      {
-        selected: 'false',
-        kind: 'Draft',
-        target: 'retry-plan.md',
-        parts: tabParts,
-      },
-      {
-        selected: 'false',
-        kind: 'New issue',
-        target: 'example/web-app',
-        parts: tabParts,
-      },
-    ],
-  })
-})
-
 it('places the Full width action before Preview and Edit without framing the preview', () => {
   root = createRoot(container)
   act(() =>
@@ -1928,7 +1798,6 @@ it('places the Full width action before Preview and Edit without framing the pre
           canSave: true,
           canFinish: true,
         }}
-        summaries={[]}
         frontmatter={{}}
         body="Fixture body."
       />,
@@ -2017,7 +1886,6 @@ it('starts the comparison below the draft status row without the title input', (
     root?.render(
       <ReviewDocumentPanel
         summary={summary}
-        summaries={[summary]}
         frontmatter={{ title: 'My draft' }}
         body="## Why\nMy reason."
         conflict="compare"
@@ -2413,7 +2281,6 @@ it('keeps a draft that cannot be saved readable while disabling its actions', as
     return (
       <ReviewDocumentPanel
         summary={summary}
-        summaries={[summary]}
         canSave={false}
         canFinish={false}
         frontmatter={{ title: 'Unsavable title', enabled: true }}

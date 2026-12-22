@@ -15,29 +15,10 @@ const issueComment = {
   canFinish: true,
 } as const
 
-const prDraft = {
-  id: 'fixture-pr-draft',
-  kind: 'pr_draft',
-  target: { repository: 'example/web-app', branch: 'feature/retry-limit' },
-  startedAt: Date.now() - 120_000,
-  canSave: true,
-  canFinish: true,
-} as const
-
-const newIssueDraft = {
-  id: 'fixture-new-issue',
-  kind: 'draft',
-  target: { repository: 'example/web-app' },
-  startedAt: Date.now() - 60_000,
-  canSave: true,
-  canFinish: true,
-} as const
-
 const meta = {
   component: ReviewDocumentNavigation,
   args: {
     summary: issueComment,
-    summaries: [issueComment],
   },
 } satisfies Meta<typeof ReviewDocumentNavigation>
 
@@ -45,56 +26,5 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const OneDraftIsSelected: Story = {
-  name: 'One draft shows when it was opened in the heading without a draft tab row',
-}
-
-export const SeveralDraftsAreVisible: Story = {
-  name: 'Several drafts show their targets in the draft tabs',
-  args: {
-    summary: issueComment,
-    summaries: [
-      issueComment,
-      {
-        ...prDraft,
-        canSave: false,
-        canFinish: false,
-      },
-      {
-        id: 'fixture-review-replies',
-        kind: 'review_replies',
-        target: {
-          repository: 'example/web-app',
-          pullRequestNumber: 2049,
-          threadCount: 2,
-        },
-        startedAt: Date.now() - 60_000,
-        canSave: false,
-        canFinish: false,
-      },
-      {
-        id: 'fixture-file-draft',
-        kind: 'draft',
-        target: { path: 'docs/retry-plan.md' },
-        startedAt: Date.now() - 60_000,
-        canSave: false,
-        canFinish: false,
-      },
-    ],
-  },
-}
-
-export const NewIssueDraftsAreVisible: Story = {
-  name: 'Two new issue drafts of one repository each get a New issue tab',
-  args: {
-    summary: newIssueDraft,
-    summaries: [
-      newIssueDraft,
-      {
-        ...newIssueDraft,
-        id: 'fixture-second-new-issue',
-        canSave: false,
-        canFinish: false,
-      },
-    ],
-  },
+  name: 'An issue comment draft shows its target, opened time, title, and description',
 }

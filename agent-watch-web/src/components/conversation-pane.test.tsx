@@ -11513,11 +11513,10 @@ it('opens DraftFocus and exits Review after a draft load failure', async () => {
     () => container.querySelector('.review-document-panel') !== null,
   )
   expect(reviewRestored).toBe(true)
-  const secondDraftTab = requireElement(
-    container.querySelectorAll<HTMLButtonElement>('.review-document-tab')[1] ??
-      null,
+  const nextDraft = requireElement(
+    container.querySelector<HTMLButtonElement>('[aria-label="Next draft"]'),
   )
-  await act(async () => userEvent.click(secondDraftTab))
+  await act(async () => userEvent.click(nextDraft))
   const draftErrorShown = await waitForState(
     () => container.querySelector('[role="alert"]') !== null,
   )

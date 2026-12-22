@@ -1,0 +1,131 @@
+.review-draft-switcher {
+  position: relative;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.review-draft-switcher-row {
+  display: flex;
+  min-width: 0;
+  flex: 0 0 auto;
+  border-bottom: 1px solid #2a2a2a;
+  background: #0c0c0c;
+}
+
+.review-draft-switcher-current,
+.review-draft-switcher-option {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  padding: 0 18px;
+  color: #fafafa;
+  background: transparent;
+  font-family:
+    'Helvetica Neue', Arial, 'Hiragino Kaku Gothic ProN', 'Hiragino Sans',
+    'Noto Sans JP', sans-serif;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.review-draft-switcher-current {
+  height: 44px;
+  flex: 1 1 0;
+}
+
+.review-draft-switcher-position {
+  flex: none;
+  color: #a1a1aa;
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.review-draft-switcher-kind {
+  flex: none;
+}
+
+.review-draft-switcher-name {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.review-draft-switcher-current .review-draft-switcher-name {
+  color: #d4d4d8;
+}
+
+.review-draft-switcher-current svg {
+  flex: none;
+  margin-left: auto;
+  color: #a1a1aa;
+}
+
+.review-draft-switcher-step {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  place-items: center;
+  border: 0;
+  border-left: 1px solid #2a2a2a;
+  padding: 0;
+  color: #d4d4d8;
+  background: transparent;
+  cursor: pointer;
+}
+
+.review-draft-switcher-list {
+  position: absolute;
+  z-index: 2;
+  top: 45px;
+  right: 0;
+  left: 0;
+  overflow-y: auto;
+  max-height: calc(100% - 45px);
+  border-bottom: 1px solid #3f3f46;
+  padding: 4px 0;
+  background: #1f1f1f;
+  box-shadow: 0 12px 36px rgb(0 0 0 / 24%);
+}
+
+.review-draft-switcher-option {
+  width: 100%;
+  height: 32px;
+}
+
+.review-draft-switcher-option[aria-selected='true'] {
+  background: #2a2a2e;
+}
+
+.review-draft-switcher-option-kind {
+  width: 104px;
+  flex: none;
+  color: #a1a1aa;
+}
+
+/* The default ring would be clipped at the panel edges. */
+.review-draft-switcher-current:focus-visible,
+.review-draft-switcher-step:focus-visible,
+.review-draft-switcher-option:focus-visible {
+  outline-offset: -2px;
+}
+
+.session-status-panel[data-size='phone'] .review-draft-switcher-current,
+.session-status-panel[data-size='phone'] .review-draft-switcher-option {
+  padding-inline: 16px;
+  font-size: 14px;
+}
+
+.session-status-panel[data-size='phone'] .review-draft-switcher-list {
+  max-height: calc(100% - 45px - env(safe-area-inset-bottom, 0px));
+}
+
+.session-status-panel[data-size='phone'] .review-draft-switcher-option {
+  height: 44px;
+}

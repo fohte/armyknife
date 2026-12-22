@@ -38,6 +38,35 @@ export function kindLabel(summary: ReviewDocumentSummary) {
   }
 }
 
+export function targetLabel(summary: ReviewDocumentSummary) {
+  const { target } = summary
+  switch (summary.kind) {
+    case 'pr_draft':
+      return [target.repository, target.branch].filter(Boolean).join(' · ')
+    case 'issue_comment':
+    case 'issue_body':
+      return [
+        target.repository,
+        target.issueNumber === undefined
+          ? null
+          : `#${String(target.issueNumber)}`,
+      ]
+        .filter(Boolean)
+        .join(' ')
+    case 'review_replies':
+      return [
+        target.repository,
+        target.pullRequestNumber === undefined
+          ? null
+          : `PR #${String(target.pullRequestNumber)}`,
+      ]
+        .filter(Boolean)
+        .join(' ')
+    case 'draft':
+      return target.path ?? target.repository ?? ''
+  }
+}
+
 export function shortTargetLabel(summary: ReviewDocumentSummary) {
   const { target } = summary
   switch (summary.kind) {

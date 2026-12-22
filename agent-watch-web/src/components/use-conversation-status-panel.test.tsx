@@ -588,23 +588,25 @@ it('loads each selected draft and restores the previous draft when switching bac
       container.querySelector('.review-document-body')?.textContent ===
       'First draft body',
   )
-  await act(async () => {
-    await page
-      .getByRole('tab', {
-        name: 'Issue comment example/web-app #412 · Delivery checks fail on the fourth attempt',
-      })
-      .click()
-  })
+  const chooseDraft = async (name: string) => {
+    await act(async () => {
+      await page.getByRole('button', { name: / \/ 2 · / }).click()
+    })
+    await act(async () => {
+      await page.getByRole('option', { name }).click()
+    })
+  }
+  await chooseDraft(
+    'Issue comment example/web-app #412 · Delivery checks fail on the fourth attempt',
+  )
   await waitForState(
     () =>
       container.querySelector('.review-document-issue-comment-body')
         ?.textContent === 'Second draft body',
   )
-  await act(async () => {
-    await page
-      .getByRole('tab', { name: 'PR draft example/service · first' })
-      .click()
-  })
+  // The second draft was not loaded yet, so the panel was rebuilt under the row.
+  const focusedAfterLoad = document.activeElement?.getAttribute('aria-label')
+  await chooseDraft('PR draft example/service · first')
   await waitForState(
     () =>
       container.querySelector('.review-document-body')?.textContent ===
@@ -613,7 +615,8 @@ it('loads each selected draft and restores the previous draft when switching bac
 
   const selectedDraftSnapshot = () => ({
     requests,
-    selectedDraft: container.querySelector('.review-document-tab--selected')
+    focusedAfterLoad,
+    selectedDraft: container.querySelector('.review-draft-switcher-current')
       ?.textContent,
     body: container.querySelector('.review-document-body')?.textContent,
     reviewTab: container.querySelector('[role="tab"][aria-selected="true"]')
@@ -625,7 +628,9 @@ it('loads each selected draft and restores the previous draft when switching bac
       '/api/sessions/fixture-session/review-documents/fixture-review-a',
       '/api/sessions/fixture-session/review-documents/fixture-review-b',
     ],
-    selectedDraft: 'PR draftfirst',
+    focusedAfterLoad:
+      '2 / 2 · Issue comment example/web-app #412 · Delivery checks fail on the fourth attempt',
+    selectedDraft: '1 / 2PR draftfirst',
     body: 'First draft body',
     reviewTab: 'Review2',
   })
@@ -669,7 +674,7 @@ it('selects the first draft and keeps the chosen one while it stays open', async
   const selected = async () => {
     const target = () =>
       container.querySelector(
-        '.review-document-tab--selected .review-document-tab-target',
+        '.review-draft-switcher-current .review-draft-switcher-name',
       )?.textContent
     await waitForState(() => target() !== undefined)
     return target()
@@ -677,7 +682,7 @@ it('selects the first draft and keeps the chosen one while it stays open', async
 
   const initial = await selectedAfterRender('fixture-a', 'fixture-b')
   await act(async () => {
-    await page.getByRole('tab', { name: 'Draft fixture-b.md' }).click()
+    await page.getByRole('button', { name: 'Next draft' }).click()
   })
   const chosen = await selected()
   const afterOtherClosed = await selectedAfterRender('fixture-b', 'fixture-c')
