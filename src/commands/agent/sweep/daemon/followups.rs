@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
+use tokio::sync::mpsc;
 
 use super::super::dead_sessions::{self, Liveness};
 use super::super::pause::{RETRY_AFTER, after};
@@ -14,13 +15,15 @@ use super::super::{
     crit_cleanup, merged_close, review_marker_cleanup, tmpdir_cleanup, undelivered_redelivery,
     with_live_probe,
 };
-use super::check_codex_turns;
 use super::jobs::{Jobs, Pass};
+use super::subscriptions::Subscriptions;
+use super::{Event, check_codex_turns};
 use crate::commands::agent::bg_tasks;
 use crate::commands::agent::crit::daemon_registry::live_crit_pids_for_ports;
 use crate::commands::agent::session_status::include_pending_status_in;
 use crate::commands::agent::store;
 use crate::commands::agent::types::{Session, SessionStatus};
+use crate::infra::github::GitHubClient;
 use crate::infra::process::is_process_alive;
 use crate::shared::config::Config;
 use crate::shared::human_in_the_loop::review_marker_holders;
@@ -56,11 +59,13 @@ pub(super) struct Followups {
     dry_run: bool,
     seen: HashMap<String, Seen>,
     jobs: Jobs,
+    subscriptions: Subscriptions,
 }
 
 impl Followups {
-    pub(super) fn new(dirs: Dirs, dry_run: bool) -> Self {
+    pub(super) fn new(dirs: Dirs, dry_run: bool, events: mpsc::UnboundedSender<Event>) -> Self {
         Self {
+            subscriptions: Subscriptions::new(dirs.sessions.clone(), events),
             dirs,
             dry_run,
             seen: HashMap::new(),
@@ -69,12 +74,18 @@ impl Followups {
     }
 
     /// Takes in a session as it was before the startup pass, which has done
-    /// everything for it but learn which processes to wait on.
+    /// everything for it but learn which processes to wait on and subscribe to
+    /// its pull request.
     pub(super) fn restore(&mut self, session: &Session, listed: bool, now: DateTime<Utc>) {
         let seen = self.look(session, listed);
         if seen.pane.is_some() {
             self.jobs
                 .run_at(Pass::DeadSession, &session.session_id, Some(now));
+        }
+        // The merge check is what subscribes, which a dry run does not do.
+        if seen.idle && !self.dry_run {
+            self.jobs
+                .run_at(Pass::MergedClose, &session.session_id, Some(now));
         }
         self.seen.insert(session.session_id.clone(), seen);
     }
@@ -111,6 +122,9 @@ impl Followups {
         if seen.idle && !before.is_some_and(|before| before.idle && before.status == seen.status) {
             self.jobs.run_at(Pass::MergedClose, id, Some(now));
         }
+        if !seen.idle {
+            self.subscriptions.unwatch(id);
+        }
         let can_now_receive = seen.redeliverable
             && !before.is_some_and(|before| before.redeliverable && before.status == seen.status);
         let lost_tasks = seen.orphaned_tasks && !before.is_some_and(|before| before.orphaned_tasks);
@@ -135,15 +149,36 @@ impl Followups {
     /// Drops the sessions whose record is gone, leaving only their temporary
     /// directory to clean up.
     pub(super) fn retain(&mut self, existing: &HashSet<String>, now: DateTime<Utc>) {
-        let jobs = &mut self.jobs;
-        self.seen.retain(|id, _| {
+        let Self {
+            seen,
+            jobs,
+            subscriptions,
+            ..
+        } = self;
+        seen.retain(|id, _| {
             let kept = existing.contains(id);
             if !kept {
+                subscriptions.unwatch(id);
                 jobs.forget_session(id);
                 jobs.run_at(Pass::Tmpdir, id, Some(now));
             }
             kept
         });
+    }
+
+    /// Looks again at the sessions waiting on the pull request at `url`.
+    pub(super) fn check_pull_request(&mut self, url: &str, now: DateTime<Utc>) {
+        for id in self.subscriptions.sessions_of(url) {
+            self.jobs.run_at(Pass::MergedClose, &id, Some(now));
+        }
+    }
+
+    /// Looks again at the sessions whose subscription GitHub ended, which
+    /// subscribes anew if the pull request is still open.
+    pub(super) fn subscription_ended(&mut self, url: &str, now: DateTime<Utc>) {
+        for id in self.subscriptions.end(url) {
+            self.jobs.run_at(Pass::MergedClose, &id, Some(now));
+        }
     }
 
     pub(super) fn exited(&mut self, pid: u32, now: DateTime<Utc>) {
@@ -265,7 +300,7 @@ impl Followups {
         if due.is_empty() {
             return;
         }
-        let closed = merged_close::close_merged_sessions_with_session_reader(
+        let checked = merged_close::close_merged_sessions_with_session_reader(
             self.dry_run,
             &config.agent,
             || {
@@ -280,7 +315,32 @@ impl Followups {
             },
         )
         .await;
-        retry_if_failed(&mut self.jobs, closed, Pass::MergedClose, &due, now);
+        let checked = retry_if_failed(&mut self.jobs, checked, Pass::MergedClose, &due, now);
+        if let Some(checked) = checked {
+            self.follow_open_prs(checked.open_prs, GitHubClient::get);
+        }
+    }
+
+    /// Subscribes to the open pull requests a check found, and takes the
+    /// sessions whose pull request is not open off theirs.
+    fn follow_open_prs(
+        &mut self,
+        open_prs: HashMap<String, Option<String>>,
+        client: impl Fn() -> Result<&'static GitHubClient>,
+    ) {
+        for (id, url) in open_prs {
+            let Some(url) = url else {
+                self.subscriptions.unwatch(&id);
+                continue;
+            };
+            // The check that found it used this client, so there is nothing to
+            // report if it is missing.
+            if !self.dry_run
+                && let Ok(client) = client()
+            {
+                self.subscriptions.watch(client, &id, &url);
+            }
+        }
     }
 
     fn redeliver(&mut self, now: DateTime<Utc>) {
@@ -438,6 +498,7 @@ mod tests {
     use crate::shared::human_in_the_loop::LockGuard;
 
     const SESSION_ID: &str = "fixture-delegate";
+    const PR_URL: &str = "https://github.com/owner/repo/pull/1";
 
     /// Records a background task of `SESSION_ID` run by `worker_pid`.
     fn write_task_marker(root: &Path, worker_pid: u32) -> PathBuf {
@@ -459,7 +520,21 @@ mod tests {
                 tmp: root.join("tmp"),
             },
             false,
+            mpsc::unbounded_channel().0,
         )
+    }
+
+    /// As after a check that found the pull request of `SESSION_ID` open at
+    /// `url`, or not open. The task that subscribes to it never runs in a test
+    /// that does not await.
+    fn found_open_pr(followups: &mut Followups, url: Option<&str>) {
+        let client: &'static GitHubClient = Box::leak(Box::new(
+            GitHubClient::with_base_url("http://github.invalid", "test-token").expect("client"),
+        ));
+        followups.follow_open_prs(
+            HashMap::from([(SESSION_ID.to_string(), url.map(str::to_string))]),
+            || Ok(client),
+        );
     }
 
     fn in_pane(pane_id: &str, status: SessionStatus) -> Session {
@@ -567,15 +642,105 @@ mod tests {
     }
 
     #[rstest]
-    fn restored_session_only_has_its_process_looked_up() {
+    #[case::idle(stopped(), false, vec![Pass::DeadSession, Pass::MergedClose])]
+    #[case::running(with_status(SessionStatus::Running), false, vec![Pass::DeadSession])]
+    // A dry run subscribes to nothing, so the startup pass left nothing to do.
+    #[case::idle_in_a_dry_run(stopped(), true, vec![Pass::DeadSession])]
+    fn restored_session_has_only_what_the_startup_pass_left_to_do(
+        #[case] session: Session,
+        #[case] dry_run: bool,
+        #[case] expected: Vec<Pass>,
+    ) {
+        let root = TempDir::new().expect("temp dir");
+        let mut followups = followups(root.path());
+        followups.dry_run = dry_run;
+        let now = Utc::now();
+
+        followups.restore(&session, true, now);
+        followups.observe(&session, true, now);
+
+        assert_eq!(scheduled(&mut followups), expected);
+    }
+
+    #[rstest]
+    #[case::still_idle(with_status(SessionStatus::Paused), true, vec![SESSION_ID.to_string()])]
+    #[case::resumed(with_status(SessionStatus::Running), true, vec![])]
+    #[case::closed(with_status(SessionStatus::Ended), true, vec![])]
+    #[case::archived(stopped(), false, vec![])]
+    #[tokio::test]
+    async fn session_waits_on_its_pull_request_only_while_idle(
+        #[case] session: Session,
+        #[case] listed: bool,
+        #[case] expected: Vec<String>,
+    ) {
+        let root = TempDir::new().expect("temp dir");
+        let mut followups = followups(root.path());
+        found_open_pr(&mut followups, Some(PR_URL));
+
+        followups.observe(&session, listed, Utc::now());
+
+        assert_eq!(followups.subscriptions.sessions_of(PR_URL), expected);
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn deleted_session_no_longer_waits_on_its_pull_request() {
+        let root = TempDir::new().expect("temp dir");
+        let mut followups = followups(root.path());
+        followups.observe(&stopped(), true, Utc::now());
+        found_open_pr(&mut followups, Some(PR_URL));
+
+        followups.retain(&HashSet::new(), Utc::now());
+
+        assert_eq!(
+            followups.subscriptions.sessions_of(PR_URL),
+            Vec::<String>::new()
+        );
+    }
+
+    #[rstest]
+    #[case::open(false, &[Some(PR_URL)], vec![SESSION_ID.to_string()])]
+    #[case::no_longer_open(false, &[Some(PR_URL), None], vec![])]
+    #[case::open_in_a_dry_run(true, &[Some(PR_URL)], vec![])]
+    #[tokio::test]
+    async fn check_decides_whether_a_session_waits_on_a_pull_request(
+        #[case] dry_run: bool,
+        #[case] found: &[Option<&str>],
+        #[case] expected: Vec<String>,
+    ) {
+        let root = TempDir::new().expect("temp dir");
+        let mut followups = followups(root.path());
+        followups.dry_run = dry_run;
+
+        for url in found {
+            found_open_pr(&mut followups, *url);
+        }
+
+        assert_eq!(followups.subscriptions.sessions_of(PR_URL), expected);
+    }
+
+    #[rstest]
+    #[case::changed(Followups::check_pull_request, vec![SESSION_ID.to_string()])]
+    #[case::subscription_ended(Followups::subscription_ended, vec![])]
+    #[tokio::test]
+    async fn pull_request_event_checks_the_sessions_waiting_on_it(
+        #[case] report: fn(&mut Followups, &str, DateTime<Utc>),
+        #[case] still_waiting: Vec<String>,
+    ) {
         let root = TempDir::new().expect("temp dir");
         let mut followups = followups(root.path());
         let now = Utc::now();
+        found_open_pr(&mut followups, Some(PR_URL));
 
-        followups.restore(&stopped(), true, now);
-        followups.observe(&stopped(), true, now);
+        report(&mut followups, PR_URL, now);
 
-        assert_eq!(scheduled(&mut followups), vec![Pass::DeadSession]);
+        assert_eq!(
+            (
+                followups.jobs.take_due(Pass::MergedClose, now),
+                followups.subscriptions.sessions_of(PR_URL),
+            ),
+            (vec![SESSION_ID.to_string()], still_waiting),
+        );
     }
 
     #[rstest]
@@ -616,6 +781,8 @@ mod tests {
         let now = Utc::now();
         let paused = with_status(SessionStatus::Paused);
         followups.restore(&paused, true, now);
+        // Without the merge check that restoring an idle session schedules.
+        scheduled(&mut followups);
         write_task_marker(root.path(), worker_pid);
 
         followups.observe(&paused, true, now);

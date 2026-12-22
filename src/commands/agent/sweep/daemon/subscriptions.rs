@@ -1,0 +1,517 @@
+//! GitHub Event Streams subscriptions to the open pull requests that idle
+//! sessions wait on, one for each pull request.
+
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+
+use anyhow::Result;
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
+use tracing::Instrument;
+
+use super::Event;
+use crate::commands::agent::store;
+use crate::infra::github::{GitHubClient, StreamEvent};
+
+struct Watch {
+    session_ids: BTreeSet<String>,
+    /// Dropping it ends `task`, which then deletes the subscription.
+    cancel: Option<oneshot::Sender<()>>,
+    task: JoinHandle<()>,
+}
+
+pub(super) struct Subscriptions {
+    sessions_dir: PathBuf,
+    events: mpsc::UnboundedSender<Event>,
+    /// Keyed by pull request URL.
+    watches: HashMap<String, Watch>,
+}
+
+impl Subscriptions {
+    pub(super) fn new(sessions_dir: PathBuf, events: mpsc::UnboundedSender<Event>) -> Self {
+        Self {
+            sessions_dir,
+            events,
+            watches: HashMap::new(),
+        }
+    }
+
+    /// Has the session wait on the pull request at `url`, subscribing to it
+    /// unless that is done already.
+    pub(super) fn watch(&mut self, client: &'static GitHubClient, session_id: &str, url: &str) {
+        if let Some(watch) = self.watches.get_mut(url)
+            && watch.cancel.is_some()
+            && !watch.task.is_finished()
+        {
+            watch.session_ids.insert(session_id.to_string());
+            return;
+        }
+        // One that failed or is being cancelled is replaced.
+        let (mut session_ids, previous) = match self.watches.remove(url) {
+            Some(watch) => (watch.session_ids, Some(watch.task)),
+            None => (BTreeSet::new(), None),
+        };
+        session_ids.insert(session_id.to_string());
+        let (cancel, cancelled) = oneshot::channel();
+        let task = tokio::spawn(
+            follow(
+                client,
+                self.sessions_dir.clone(),
+                url.to_string(),
+                self.events.clone(),
+                previous.filter(|task| !task.is_finished()),
+                cancelled,
+            )
+            .instrument(tracing::Span::current()),
+        );
+        let watch = Watch {
+            session_ids,
+            cancel: Some(cancel),
+            task,
+        };
+        self.watches.insert(url.to_string(), watch);
+    }
+
+    /// Stops the session waiting, and unsubscribes from a pull request that no
+    /// session waits on any more.
+    pub(super) fn unwatch(&mut self, session_id: &str) {
+        for watch in self.watches.values_mut() {
+            if watch.session_ids.remove(session_id) && watch.session_ids.is_empty() {
+                watch.cancel = None;
+            }
+        }
+    }
+
+    pub(super) fn sessions_of(&self, url: &str) -> Vec<String> {
+        self.watches.get(url).map_or_else(Vec::new, |watch| {
+            watch.session_ids.iter().cloned().collect()
+        })
+    }
+
+    /// Drops the pull request whose subscription GitHub ended, and returns the
+    /// sessions that waited on it.
+    pub(super) fn end(&mut self, url: &str) -> BTreeSet<String> {
+        self.watches
+            .remove(url)
+            .map_or_else(BTreeSet::new, |watch| watch.session_ids)
+    }
+}
+
+/// Deletes the subscriptions an earlier daemon left behind. Run before any is
+/// created, as GitHub hands an existing one back for the same pull request.
+pub(super) async fn delete_leftovers(
+    sessions_dir: &Path,
+    client: impl FnOnce() -> Result<&'static GitHubClient>,
+) {
+    let ids = match store::event_subscription_ids(sessions_dir) {
+        Ok(ids) if ids.is_empty() => return,
+        Ok(ids) => ids,
+        Err(error) => {
+            tracing::warn!(
+                event = "agent.sweep.subscription_records_read_failed",
+                error = %format!("{error:#}"),
+            );
+            return;
+        }
+    };
+    // Getting the client reads the token, so it waits until there is a use.
+    let client = match client() {
+        Ok(client) => client,
+        Err(error) => {
+            tracing::warn!(event = "agent.sweep.github_client_unavailable", error = %error);
+            return;
+        }
+    };
+    for id in ids {
+        if let Err(error) = client.delete_event_subscription(&id).await {
+            tracing::warn!(
+                event = "agent.sweep.pull_request_unsubscribe_failed",
+                subscription = %id,
+                error = %format!("{error:#}"),
+            );
+        }
+        // Forgotten even so: what is left behind expires within 24 hours.
+        forget(sessions_dir, &id);
+    }
+}
+
+/// Subscribes to the pull request at `url` and reports its changes until
+/// `cancel` is dropped, then deletes the subscription.
+async fn follow(
+    client: &'static GitHubClient,
+    sessions_dir: PathBuf,
+    url: String,
+    events: mpsc::UnboundedSender<Event>,
+    previous: Option<JoinHandle<()>>,
+    mut cancel: oneshot::Receiver<()>,
+) {
+    // It may still be deleting its subscription, which GitHub would hand back
+    // to this one.
+    if let Some(previous) = previous {
+        let _ = previous.await;
+    }
+    let created = tokio::select! {
+        biased;
+        _ = &mut cancel => return,
+        created = client.create_event_subscription(&url) => created,
+    };
+    let id = match created {
+        Ok(id) => id,
+        Err(error) => {
+            tracing::warn!(
+                event = "agent.sweep.pull_request_subscribe_failed",
+                pr = %url,
+                error = %format!("{error:#}"),
+            );
+            return;
+        }
+    };
+    tracing::info!(event = "agent.sweep.pull_request_subscribed", pr = %url, subscription = %id);
+    if let Err(error) = store::record_event_subscription(&sessions_dir, &id, &url) {
+        tracing::warn!(
+            event = "agent.sweep.subscription_record_failed",
+            subscription = %id,
+            error = %format!("{error:#}"),
+        );
+    }
+
+    if report_changes(client, &id, &url, &events, &mut cancel).await {
+        forget(&sessions_dir, &id);
+        let _ = events.send(Event::SubscriptionEnded(url));
+        return;
+    }
+    match client.delete_event_subscription(&id).await {
+        Ok(()) => forget(&sessions_dir, &id),
+        // Stays recorded, for the next daemon to try again.
+        Err(error) => tracing::warn!(
+            event = "agent.sweep.pull_request_unsubscribe_failed",
+            subscription = %id,
+            error = %format!("{error:#}"),
+        ),
+    }
+}
+
+/// Reports what the subscription's stream delivers until `cancel` is dropped.
+/// Returns whether GitHub dropped the subscription instead.
+async fn report_changes(
+    client: &GitHubClient,
+    subscription_id: &str,
+    url: &str,
+    events: &mpsc::UnboundedSender<Event>,
+    cancel: &mut oneshot::Receiver<()>,
+) -> bool {
+    let mut stream = client.event_stream(subscription_id);
+    let mut connected = false;
+    loop {
+        let next = tokio::select! {
+            biased;
+            _ = &mut *cancel => return false,
+            next = stream.next_event() => next,
+        };
+        match next {
+            // What changed while the stream was down is not replayed, so a
+            // connection calls for a look too.
+            Ok(StreamEvent::Connected) => connected = true,
+            Ok(StreamEvent::Changed) => {}
+            Ok(StreamEvent::SubscriptionEnded) => return true,
+            Err(error) => {
+                tracing::warn!(
+                    event = "agent.sweep.pull_request_stream_failed",
+                    pr = %url,
+                    error = %format!("{error:#}"),
+                );
+                // One that has served a stream has most likely expired while
+                // the stream was down.
+                return connected;
+            }
+        }
+        let _ = events.send(Event::CheckPullRequest(url.to_string()));
+    }
+}
+
+fn forget(sessions_dir: &Path, subscription_id: &str) {
+    if let Err(error) = store::forget_event_subscription(sessions_dir, subscription_id) {
+        tracing::warn!(
+            event = "agent.sweep.subscription_forget_failed",
+            subscription = %subscription_id,
+            error = %format!("{error:#}"),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use indoc::indoc;
+    use rstest::rstest;
+    use serde_json::json;
+    use tempfile::TempDir;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::*;
+
+    const PR_URL: &str = "https://github.com/owner/repo/pull/1";
+
+    fn client_for(server: &MockServer) -> &'static GitHubClient {
+        Box::leak(Box::new(
+            GitHubClient::with_base_url(&server.uri(), "test-token").expect("client"),
+        ))
+    }
+
+    fn created() -> ResponseTemplate {
+        ResponseTemplate::new(201).set_body_json(json!({ "id": "sub_1" }))
+    }
+
+    fn sse(body: &str) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_raw(body, "text/event-stream")
+    }
+
+    /// Answers subscribing with `subscribe`, the first stream request with
+    /// `first_stream` and the ones after it with `later_streams`.
+    async fn mock_github(
+        subscribe: ResponseTemplate,
+        first_stream: ResponseTemplate,
+        later_streams: ResponseTemplate,
+    ) -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/event-subscriptions"))
+            .respond_with(subscribe)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .respond_with(first_stream)
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .respond_with(later_streams)
+            .mount(&server)
+            .await;
+        Mock::given(method("DELETE"))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+        server
+    }
+
+    /// The requests that subscribe or unsubscribe, in order.
+    async fn writes(server: &MockServer) -> Vec<String> {
+        server
+            .received_requests()
+            .await
+            .expect("requests are recorded")
+            .iter()
+            .filter(|request| request.method.as_str() != "GET")
+            .map(|request| format!("{} {}", request.method, request.url.path()))
+            .collect()
+    }
+
+    fn records(sessions_dir: &TempDir) -> Vec<String> {
+        store::event_subscription_ids(sessions_dir.path()).expect("read records")
+    }
+
+    async fn receive(events: &mut mpsc::UnboundedReceiver<Event>) -> Option<Event> {
+        tokio::time::timeout(Duration::from_secs(10), events.recv())
+            .await
+            .ok()
+            .flatten()
+    }
+
+    fn check() -> Option<Event> {
+        Some(Event::CheckPullRequest(PR_URL.to_string()))
+    }
+
+    /// Waits for the task that follows `PR_URL` to end.
+    async fn settle(subscriptions: &mut Subscriptions) {
+        let watch = subscriptions.watches.get_mut(PR_URL).expect("watch");
+        tokio::time::timeout(Duration::from_secs(10), &mut watch.task)
+            .await
+            .expect("task ends")
+            .expect("task completes");
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn sessions_share_a_subscription_that_is_deleted_with_the_last_of_them() {
+        let server = mock_github(
+            created(),
+            sse(indoc! {r#"
+                event: com.github.pull_request.state.changed.v1
+                data: {}
+
+            "#}),
+            sse(""),
+        )
+        .await;
+        let sessions_dir = TempDir::new().expect("temp dir");
+        let (events, mut received) = mpsc::unbounded_channel();
+        let mut subscriptions = Subscriptions::new(sessions_dir.path().to_path_buf(), events);
+        let client = client_for(&server);
+
+        subscriptions.watch(client, "fixture-first", PR_URL);
+        subscriptions.watch(client, "fixture-second", PR_URL);
+        let reported = [receive(&mut received).await, receive(&mut received).await];
+        let recorded = records(&sessions_dir);
+        subscriptions.unwatch("fixture-first");
+        let waiting = subscriptions.sessions_of(PR_URL);
+        subscriptions.unwatch("fixture-second");
+        settle(&mut subscriptions).await;
+
+        assert_eq!(
+            (
+                reported,
+                recorded,
+                waiting,
+                writes(&server).await,
+                records(&sessions_dir),
+            ),
+            (
+                [check(), check()],
+                vec!["sub_1".to_string()],
+                vec!["fixture-second".to_string()],
+                vec![
+                    "POST /event-subscriptions".to_string(),
+                    "DELETE /event-subscriptions/sub_1".to_string(),
+                ],
+                Vec::<String>::new(),
+            ),
+        );
+    }
+
+    #[rstest]
+    #[case::announced_on_the_stream(
+        sse(indoc! {r#"
+            event: github.stream.end
+            data: {"outcome":"subscription_ended"}
+
+        "#})
+    )]
+    // As after the machine slept past the expiry.
+    #[case::gone_on_reconnect(sse(""))]
+    #[tokio::test]
+    async fn reports_a_subscription_that_github_dropped(#[case] first_stream: ResponseTemplate) {
+        let server = mock_github(created(), first_stream, ResponseTemplate::new(404)).await;
+        let sessions_dir = TempDir::new().expect("temp dir");
+        let (events, mut received) = mpsc::unbounded_channel();
+        let mut subscriptions = Subscriptions::new(sessions_dir.path().to_path_buf(), events);
+
+        subscriptions.watch(client_for(&server), "fixture-first", PR_URL);
+        let reported = [receive(&mut received).await, receive(&mut received).await];
+        settle(&mut subscriptions).await;
+
+        assert_eq!(
+            (reported, writes(&server).await, records(&sessions_dir)),
+            (
+                [check(), Some(Event::SubscriptionEnded(PR_URL.to_string()))],
+                vec!["POST /event-subscriptions".to_string()],
+                Vec::<String>::new(),
+            ),
+        );
+    }
+
+    #[rstest]
+    // The status GitHub answers with at the limit of subscriptions.
+    #[case::subscription(
+        ResponseTemplate::new(422),
+        sse(""),
+        &["POST /event-subscriptions", "POST /event-subscriptions"]
+    )]
+    #[case::stream(
+        created(),
+        ResponseTemplate::new(403),
+        &[
+            "POST /event-subscriptions",
+            "DELETE /event-subscriptions/sub_1",
+            "POST /event-subscriptions",
+            "DELETE /event-subscriptions/sub_1",
+        ]
+    )]
+    #[tokio::test]
+    async fn refusal_is_retried_only_when_the_session_is_watched_again(
+        #[case] subscribe: ResponseTemplate,
+        #[case] stream: ResponseTemplate,
+        #[case] expected: &[&str],
+    ) {
+        let server = mock_github(subscribe, stream.clone(), stream).await;
+        let sessions_dir = TempDir::new().expect("temp dir");
+        let (events, mut received) = mpsc::unbounded_channel();
+        let mut subscriptions = Subscriptions::new(sessions_dir.path().to_path_buf(), events);
+        let client = client_for(&server);
+
+        for _ in 0..2 {
+            subscriptions.watch(client, "fixture-first", PR_URL);
+            settle(&mut subscriptions).await;
+        }
+
+        let expected: Vec<_> = expected.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            (writes(&server).await, received.try_recv().ok()),
+            (expected, None),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn resubscribing_waits_for_the_previous_subscription_to_be_deleted() {
+        let server = mock_github(created(), sse(""), sse("")).await;
+        Mock::given(method("DELETE"))
+            .respond_with(ResponseTemplate::new(204).set_delay(Duration::from_secs(1)))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        let sessions_dir = TempDir::new().expect("temp dir");
+        let (events, mut received) = mpsc::unbounded_channel();
+        let mut subscriptions = Subscriptions::new(sessions_dir.path().to_path_buf(), events);
+        let client = client_for(&server);
+        subscriptions.watch(client, "fixture-first", PR_URL);
+        receive(&mut received).await;
+
+        subscriptions.unwatch("fixture-first");
+        subscriptions.watch(client, "fixture-first", PR_URL);
+        let during_deletion = tokio::time::timeout(Duration::from_millis(500), received.recv())
+            .await
+            .ok();
+        let after_deletion = receive(&mut received).await;
+
+        assert_eq!((during_deletion, after_deletion), (None, check()));
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn deletes_the_subscriptions_an_earlier_daemon_left_behind() {
+        let server = MockServer::start().await;
+        Mock::given(method("DELETE"))
+            .and(path("/event-subscriptions/sub_1"))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+        // One that has expired since.
+        Mock::given(method("DELETE"))
+            .and(path("/event-subscriptions/sub_2"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+        let sessions_dir = TempDir::new().expect("temp dir");
+        for id in ["sub_1", "sub_2"] {
+            store::record_event_subscription(sessions_dir.path(), id, PR_URL).expect("record");
+        }
+        let client = client_for(&server);
+
+        delete_leftovers(sessions_dir.path(), || Ok(client)).await;
+
+        assert_eq!(
+            (writes(&server).await, records(&sessions_dir)),
+            (
+                vec![
+                    "DELETE /event-subscriptions/sub_1".to_string(),
+                    "DELETE /event-subscriptions/sub_2".to_string(),
+                ],
+                Vec::<String>::new(),
+            ),
+        );
+    }
+}

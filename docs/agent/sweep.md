@@ -37,11 +37,11 @@ Set `agent.auto_pause.enabled: false` to disable only the auto-pause pass. Dead-
 
 ## Resident process
 
-`a agent sweep daemon` runs every pass once at startup, then stays running and wakes only when the session store changes, a deadline comes, or a process a session depends on exits. It runs each pass for the sessions such an event concerns, in place of a scheduled `a agent sweep run`. What no such event reports waits for a later one or a daemon restart, as noted below:
+`a agent sweep daemon` runs every pass once at startup, then stays running and wakes only when the session store changes, a deadline comes, a process a session depends on exits, or GitHub reports a change to a [pull request it follows](#pull-request-subscriptions). It runs each pass for the sessions such an event concerns, in place of a scheduled `a agent sweep run`. What no such event reports waits for a later one or a daemon restart, as noted below:
 
 - **Auto-pause, Codex turn reconciliation, and unreported-stop notifications** run when their deadlines come. A process that ignores a shutdown request is asked again after five minutes.
 - **Dead-session recovery** runs a minute after the session's process exits, which leaves time for its end to be recorded.
-- **Merged-worktree close** runs when a session becomes `Stopped` or `Paused` with no background task. A later merge, or a check that cannot reach GitHub, waits for the next such change or daemon start.
+- **Merged-worktree close** runs at daemon start, when a session becomes `Stopped` or `Paused` with no background task, and when the open pull request of such a session changes on GitHub. A check that cannot reach GitHub waits for the next such event.
 - **Notification retries** run when a session's status changes or a background task's process exits. A failed retry waits for the next such event.
 - **Local link cleanup** runs five minutes after a link is added and when the Crit daemon serving one exits. Other web UI servers are not waited on, so their links are cleared only at those times or at daemon start.
 - **Review marker cleanup** runs when the processes holding a review exit.
@@ -50,6 +50,12 @@ Set `agent.auto_pause.enabled: false` to disable only the auto-pause pass. Dead-
 Once started, the daemon logs a failure and tries again instead of exiting. A deadline that passes while the machine sleeps may be acted on late.
 
 Only one daemon can run at a time, and it takes turns with `a agent sweep run`. It reads the configuration once, at startup. `install` does not set it up: the LaunchAgent runs `sweep run`.
+
+### Pull request subscriptions
+
+For each open pull request that `Stopped` or `Paused` sessions wait on, the daemon holds one [GitHub Event Streams](https://docs.github.com/en/integrations/how-tos/using-github-event-streams) subscription. It checks the pull request again on each event and each time the stream connects, as events sent while disconnected are not replayed. A subscription expires after 24 hours; the daemon then checks the pull request and subscribes again if it is still open. It deletes a subscription once no session waits on the pull request, for example after a session is closed or resumed, and deletes at startup those an earlier daemon left behind. A dry run subscribes to nothing.
+
+Event Streams is in public preview: GitHub admits accounts from a waitlist and limits each to 100 subscriptions. When it refuses a subscription or its stream, the daemon logs `agent.sweep.pull_request_subscribe_failed` or `agent.sweep.pull_request_stream_failed` and tries again only at the next check of that session, without falling back to periodic checks.
 
 ## Investigating a sweep
 
@@ -70,4 +76,4 @@ If a session remains `Stopped`, compare its last activity with the configured ti
 
 Sweep also protects a `Paused` session during the timeout after its latest update. After that, it considers only a live process whose resume arguments identify that session. If the process started after the pause, sweep waits until the timeout has elapsed since its start time, with the OS timestamp precision allowance included; ambiguous or unavailable start times are left alone.
 
-Implementation: [sweep command](../../src/commands/agent/sweep/mod.rs), [resident process](../../src/commands/agent/sweep/daemon.rs), [dead-session recovery](../../src/commands/agent/sweep/dead_sessions.rs), [Codex turn reconciliation](../../src/commands/agent/sweep/codex_turn_status.rs), and [merged-worktree cleanup](../../src/commands/agent/sweep/merged_close.rs).
+Implementation: [sweep command](../../src/commands/agent/sweep/mod.rs), [resident process](../../src/commands/agent/sweep/daemon.rs), [pull request subscriptions](../../src/commands/agent/sweep/daemon/subscriptions.rs), [dead-session recovery](../../src/commands/agent/sweep/dead_sessions.rs), [Codex turn reconciliation](../../src/commands/agent/sweep/codex_turn_status.rs), and [merged-worktree cleanup](../../src/commands/agent/sweep/merged_close.rs).

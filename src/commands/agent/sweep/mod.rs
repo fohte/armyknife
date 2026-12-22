@@ -547,14 +547,18 @@ mod tests {
                 },
                 || {
                     close_pass_calls.set(close_pass_calls.get() + 1);
-                    merged_close::close_merged_sessions_with_session_reader(
-                        false,
-                        &agent_config,
-                        || {
-                            Err(anyhow::anyhow!("database is locked")
-                                .context("opening session database"))
-                        },
-                    )
+                    async {
+                        merged_close::close_merged_sessions_with_session_reader(
+                            false,
+                            &agent_config,
+                            || {
+                                Err(anyhow::anyhow!("database is locked")
+                                    .context("opening session database"))
+                            },
+                        )
+                        .await
+                        .map(|check| check.closed)
+                    }
                 },
                 || Ok(4),
                 |warning| warning_output.borrow_mut().push(warning.to_string()),

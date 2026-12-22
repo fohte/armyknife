@@ -17,6 +17,15 @@ pub(super) struct MergedSession {
     pr: PrInfo,
 }
 
+/// What one check of the sessions' pull requests did and found.
+#[derive(Debug, Default)]
+pub(super) struct MergedCheck {
+    pub(super) closed: usize,
+    /// For each session GitHub was asked about that is still idle, the URL of
+    /// its pull request if that is open.
+    pub(super) open_prs: HashMap<String, Option<String>>,
+}
+
 pub(super) async fn close_merged_sessions(
     dry_run: bool,
     agent_config: &AgentConfig,
@@ -27,13 +36,14 @@ pub(super) async fn close_merged_sessions(
         list_sessions_with_bg_run_status,
     )
     .await
+    .map(|check| check.closed)
 }
 
 pub(super) async fn close_merged_sessions_with_session_reader(
     dry_run: bool,
     agent_config: &AgentConfig,
     mut read_sessions: impl FnMut() -> Result<Vec<Session>>,
-) -> Result<usize> {
+) -> Result<MergedCheck> {
     let sessions = read_sessions()?;
 
     let mut queries_by_session = HashMap::new();
@@ -55,21 +65,21 @@ pub(super) async fn close_merged_sessions_with_session_reader(
     }
 
     if queries.is_empty() {
-        return Ok(0);
+        return Ok(MergedCheck::default());
     }
 
     let client = match GitHubClient::get() {
         Ok(client) => client,
         Err(error) => {
             tracing::warn!(event = "agent.sweep.github_client_unavailable", error = %error);
-            return Ok(0);
+            return Ok(MergedCheck::default());
         }
     };
     let prs = match client.get_prs_for_branches_batch(&queries).await {
         Ok(prs) => prs,
         Err(error) => {
             tracing::warn!(event = "agent.sweep.pull_requests_fetch_failed", error = %error);
-            return Ok(0);
+            return Ok(MergedCheck::default());
         }
     };
     let latest_sessions = read_sessions()?;
@@ -99,7 +109,27 @@ pub(super) async fn close_merged_sessions_with_session_reader(
         }
     }
 
-    Ok(closed.len())
+    Ok(MergedCheck {
+        closed: closed.len(),
+        open_prs: open_prs_of(&latest_sessions, &queries_by_session, &prs, agent_config),
+    })
+}
+
+fn open_prs_of(
+    sessions: &[Session],
+    queries_by_session: &HashMap<String, BranchPrQuery>,
+    prs: &HashMap<(String, String, String), Option<PrInfo>>,
+    agent_config: &AgentConfig,
+) -> HashMap<String, Option<String>> {
+    sessions
+        .iter()
+        .filter(|session| is_close_eligible(session, agent_config, None))
+        .filter_map(|session| {
+            let pr = prs.get(&queries_by_session.get(&session.session_id)?.key())?;
+            let open = pr.as_ref().filter(|pr| pr.state == PrState::Open);
+            Some((session.session_id.clone(), open.map(|pr| pr.url.clone())))
+        })
+        .collect()
 }
 
 fn branch_query_for(session: &Session) -> Option<BranchPrQuery> {
@@ -519,6 +549,58 @@ mod tests {
                     pr: make_merged_pr(19, "2026-01-01T00:00:00Z"),
                 },
             ],
+        );
+    }
+
+    #[rstest]
+    fn reports_the_open_pull_request_of_each_session_still_idle() {
+        let states = [
+            ("stopped-open", SessionStatus::Stopped, Some(PrState::Open)),
+            (
+                "paused-merged",
+                SessionStatus::Paused,
+                Some(PrState::Merged),
+            ),
+            (
+                "stopped-closed",
+                SessionStatus::Stopped,
+                Some(PrState::Closed),
+            ),
+            ("stopped-no-pr", SessionStatus::Stopped, None),
+            ("running-open", SessionStatus::Running, Some(PrState::Open)),
+        ];
+        let sessions: Vec<_> = states
+            .iter()
+            .map(|(id, status, _)| make_session(id, *status))
+            .collect();
+        let queries_by_session: HashMap<_, _> = states
+            .iter()
+            .map(|(id, _, _)| (id.to_string(), make_query(id)))
+            .collect();
+        let prs: HashMap<_, _> = states
+            .iter()
+            .map(|(id, _, state)| {
+                let pr = state.clone().map(|state| make_pr(1, state));
+                (make_query(id).key(), pr)
+            })
+            .collect();
+
+        assert_eq!(
+            open_prs_of(
+                &sessions,
+                &queries_by_session,
+                &prs,
+                &AgentConfig::default()
+            ),
+            HashMap::from([
+                (
+                    "stopped-open".to_string(),
+                    Some("https://github.com/owner/repo/pull/1".to_string())
+                ),
+                ("paused-merged".to_string(), None),
+                ("stopped-closed".to_string(), None),
+                ("stopped-no-pr".to_string(), None),
+            ]),
         );
     }
 
