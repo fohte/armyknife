@@ -26,6 +26,8 @@ const clickHint = `Click to open · ${openBesideModifier}-click to open beside`
 const expectedCardText = [
   'P2 tq-24',
   'sample-org/example-service',
+  // RepositoryLabel renders an invisible copy of the name to measure its width.
+  'sample-org/example-service',
   'Inspect an example workflow',
   'Plan',
   'Review the sample configuration. · 2m',
