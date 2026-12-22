@@ -296,6 +296,11 @@ it('renders pending proposal details without conversation headings', () => {
         '.chat-proposal-comment',
       )?.placeholder,
       commentLabelClass: commentLabel?.className,
+      commentFontSize: getComputedStyle(
+        requireElement(
+          document.querySelector<HTMLTextAreaElement>('.chat-proposal-comment'),
+        ),
+      ).fontSize,
       footerHint: document.querySelector('.chat-proposal-hint')?.textContent,
     }
   }
@@ -306,8 +311,23 @@ it('renders pending proposal details without conversation headings', () => {
     rowTitle: 'Choose a sample option',
     commentPlaceholder: 'Comment (optional)',
     commentLabelClass: 'chat-proposal-comment-label pending-card-comment-label',
+    commentFontSize: '13px',
     footerHint: '1 / 2 to pick · ⌘↵ to send',
   })
+})
+
+it('uses a 16px comment field in the phone sheet', () => {
+  render(props({ cards: [proposal], isMobile: true, defaultOpen: true }))
+
+  function getCommentFontSize() {
+    return getComputedStyle(
+      requireElement(
+        document.querySelector<HTMLTextAreaElement>('.chat-proposal-comment'),
+      ),
+    ).fontSize
+  }
+
+  expect(getCommentFontSize()).toBe('16px')
 })
 
 it('provides the own session context for a command in a pending proposal', () => {
@@ -605,6 +625,32 @@ it('marks the line and a session-deferred to-do as later', () => {
       { label: 'Reject', pressed: null },
       { label: '✓ Later', pressed: 'true' },
     ],
+  })
+})
+
+it('outlines the Later control and places it at the right of the desktop row', () => {
+  render(props({ cards: [laterTodo], defaultOpen: true }))
+
+  function getLaterControlStyle() {
+    const laterButton = requireElement(
+      document.querySelector<HTMLButtonElement>('.chat-todo-later'),
+    )
+    const style = getComputedStyle(laterButton)
+    return {
+      pressed: laterButton.getAttribute('aria-pressed'),
+      borderTopWidth: style.borderTopWidth,
+      borderTopColor: style.borderTopColor,
+      backgroundColor: style.backgroundColor,
+      marginLeft: style.marginLeft,
+    }
+  }
+
+  expect(getLaterControlStyle()).toEqual({
+    pressed: 'true',
+    borderTopWidth: '1px',
+    borderTopColor: 'rgb(161, 161, 170)',
+    backgroundColor: 'rgb(38, 38, 38)',
+    marginLeft: 'auto',
   })
 })
 

@@ -204,7 +204,12 @@
 .chat-proposal-card--pending .chat-proposal-comment,
 .chat-todo-card--pending .chat-todo-comment {
   min-height: 44px;
-  font-size: 14px;
+  font-size: 13px;
+}
+
+.chat-proposal-card--pending[data-mobile='true'] .chat-proposal-comment,
+.chat-todo-card--pending[data-mobile='true'] .chat-todo-comment {
+  font-size: 16px;
 }
 
 .chat-proposal-card--pending[data-mobile='true'] .chat-proposal-footer {
@@ -226,6 +231,19 @@
 .chat-todo-card--pending .chat-todo-footer {
   justify-content: flex-start;
   flex-wrap: wrap;
+}
+
+.chat-todo-card--pending .chat-todo-later {
+  border: 1px solid var(--aw-border-control);
+}
+
+.chat-todo-card--pending .chat-todo-later[aria-pressed='true'] {
+  border-color: var(--aw-border-emphasis);
+  background: var(--aw-bg-pressed);
+}
+
+.chat-todo-card--pending:not([data-mobile='true']) .chat-todo-later {
+  margin-left: auto;
 }
 
 .pending-card-from {
