@@ -73,19 +73,19 @@ impl Followups {
         }
     }
 
-    /// Takes in a session as it was before the startup pass, which has done
-    /// everything for it but learn which processes to wait on and subscribe to
-    /// its pull request.
+    /// Takes in a session as it was before the startup pass, and schedules what
+    /// that pass leaves to do for it: learning which processes to wait on, the
+    /// merge check and redelivery.
     pub(super) fn restore(&mut self, session: &Session, listed: bool, now: DateTime<Utc>) {
         let seen = self.look(session, listed);
-        if seen.pane.is_some() {
-            self.jobs
-                .run_at(Pass::DeadSession, &session.session_id, Some(now));
-        }
-        // The merge check is what subscribes, which a dry run does not do.
-        if seen.idle && !self.dry_run {
-            self.jobs
-                .run_at(Pass::MergedClose, &session.session_id, Some(now));
+        for (pass, concerned) in [
+            (Pass::DeadSession, seen.pane.is_some()),
+            (Pass::MergedClose, seen.idle),
+            (Pass::Redelivery, seen.redeliverable),
+        ] {
+            if concerned {
+                self.jobs.run_at(pass, &session.session_id, Some(now));
+            }
         }
         self.seen.insert(session.session_id.clone(), seen);
     }
@@ -653,18 +653,17 @@ mod tests {
     }
 
     #[rstest]
-    #[case::idle(stopped(), false, vec![Pass::DeadSession, Pass::MergedClose])]
-    #[case::running(with_status(SessionStatus::Running), false, vec![Pass::DeadSession])]
-    // A dry run subscribes to nothing, so the startup pass left nothing to do.
-    #[case::idle_in_a_dry_run(stopped(), true, vec![Pass::DeadSession])]
+    #[case::idle(stopped(), vec![Pass::DeadSession, Pass::MergedClose, Pass::Redelivery])]
+    #[case::running(
+        with_status(SessionStatus::Running),
+        vec![Pass::DeadSession, Pass::Redelivery]
+    )]
     fn restored_session_has_only_what_the_startup_pass_left_to_do(
         #[case] session: Session,
-        #[case] dry_run: bool,
         #[case] expected: Vec<Pass>,
     ) {
         let root = TempDir::new().expect("temp dir");
         let mut followups = followups(root.path());
-        followups.dry_run = dry_run;
         let now = Utc::now();
 
         followups.restore(&session, true, now);
@@ -792,7 +791,7 @@ mod tests {
         let now = Utc::now();
         let paused = with_status(SessionStatus::Paused);
         followups.restore(&paused, true, now);
-        // Without the merge check that restoring an idle session schedules.
+        // Without what restoring the session schedules.
         scheduled(&mut followups);
         write_task_marker(root.path(), worker_pid);
 
@@ -814,6 +813,7 @@ mod tests {
         let now = Utc::now();
         let paused = with_status(SessionStatus::Paused);
         followups.restore(&paused, true, now);
+        scheduled(&mut followups);
         let marker = write_task_marker(root.path(), std::process::id());
         followups.observe(&paused, true, now);
 

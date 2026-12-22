@@ -78,8 +78,9 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
         .map(|session| session.session_id)
         .collect::<HashSet<_>>();
     // The first cycle below does the pause pass, so that the schedule learns
-    // what each session it evaluates is waiting for.
-    super::run_once(args, false).await?;
+    // what each session it evaluates is waiting for. It also does the merge
+    // check, which subscribes, and the redelivery that has to follow it.
+    super::run_once(args, true).await?;
     let dirs = Dirs {
         sessions: sessions_dir.clone(),
         bg_tasks: bg_tasks::tasks_dir()?,
@@ -498,8 +499,10 @@ mod tests {
         let directory = TempDir::new().expect("temp dir");
         let (mut daemon, _received) = daemon(directory.path());
         let pid = std::process::id();
+        // Signaled, so that restoring it schedules no redelivery of its own.
         let paused = Session {
             status: SessionStatus::Paused,
+            sweep_signaled: true,
             ..stopped("fixture-waiting")
         };
         let now = Utc::now();
