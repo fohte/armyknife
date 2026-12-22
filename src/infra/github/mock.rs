@@ -1400,32 +1400,12 @@ fn mock_stack(number: u64, pull_requests: &[u64]) -> serde_json::Value {
 impl<'a> MockPullRequestBuilder<'a> {
     /// Mount a successful reply endpoint response.
     pub async fn reply_comment(self) {
-        let owner = self.owner;
-        let repo = self.repo;
-        Mock::given(method("POST"))
-            .and(path(format!(
-                "/repos/{owner}/{repo}/pulls/{}/comments",
-                self.number
-            )))
-            .respond_with(ResponseTemplate::new(201).set_body_json(json!({})))
-            .mount(self.server)
-            .await;
+        self.reply_comment_status_sequence(vec![201]).await;
     }
 
     /// Mount a reply endpoint response with the requested status.
     pub async fn reply_comment_error(self, status: u16) {
-        let owner = self.owner;
-        let repo = self.repo;
-        Mock::given(method("POST"))
-            .and(path(format!(
-                "/repos/{owner}/{repo}/pulls/{}/comments",
-                self.number
-            )))
-            .respond_with(ResponseTemplate::new(status).set_body_json(json!({
-                "message": "reply response was lost"
-            })))
-            .mount(self.server)
-            .await;
+        self.reply_comment_status_sequence(vec![status]).await;
     }
 
     /// Mount reply endpoint responses in request order, repeating the last status if needed.
