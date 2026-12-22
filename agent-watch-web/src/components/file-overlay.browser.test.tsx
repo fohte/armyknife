@@ -117,15 +117,16 @@ it('previews Markdown without command buttons and shows its source', async () =>
   })
 })
 
-it('raises the card of a link over the file and closes it first on Esc', async () => {
+// The whole of a file that mentions a session.
+function fileWithSessionLink(isMobile: boolean) {
   const id = '0f9a3c1e-5b7d-4e2a-9c4f-1d6b8a2e7f30'
-  root.render(
+  return (
     <MarkdownSessionLinksProvider
-      isMobile
+      isMobile={isMobile}
       sessions={[{ id, repo: 'example/sample', task: null }]}
     >
       <FileOverlay
-        mobile
+        mobile={isMobile}
         reference={{
           text: 'docs/guide.md',
           path: 'docs/guide.md',
@@ -134,34 +135,42 @@ it('raises the card of a link over the file and closes it first on Esc', async (
         content={{ status: 'found', value: `Ask ${id}.\n` }}
         onClose={onClose}
       />
-    </MarkdownSessionLinksProvider>,
+    </MarkdownSessionLinksProvider>
   )
-  // A card under the file is not what is hit at its center.
-  const shownCardAndCloses = () => {
-    const card = document.querySelector('.reference-sheet')
-    const box = card?.getBoundingClientRect()
-    const hit =
-      box === undefined
-        ? null
-        : document.elementFromPoint(
-            box.x + box.width / 2,
-            box.y + box.height / 2,
-          )
-    return {
-      card:
-        card === null ? 'closed' : card.contains(hit) ? 'on top' : 'covered',
-      closes: onClose.mock.calls.length,
-    }
-  }
+}
+
+// A card under the file is not what is hit at its center.
+function shownCard(selector: string) {
+  const card = document.querySelector(selector)
+  if (card === null) return 'closed'
+  const { x, y, width, height } = card.getBoundingClientRect()
+  const hit = document.elementFromPoint(x + width / 2, y + height / 2)
+  return card.contains(hit) ? 'on top' : 'covered'
+}
+
+it('raises the sheet of a link over the file and closes it first on Esc', async () => {
+  root.render(fileWithSessionLink(true))
+  const sheetAndCloses = () => ({
+    sheet: shownCard('.reference-sheet'),
+    closes: onClose.mock.calls.length,
+  })
 
   await userEvent.click(page.getByRole('link'))
-  await expect.poll(shownCardAndCloses).toEqual({ card: 'on top', closes: 0 })
+  await expect.poll(sheetAndCloses).toEqual({ sheet: 'on top', closes: 0 })
 
   await userEvent.keyboard('{Escape}')
-  await expect.poll(shownCardAndCloses).toEqual({ card: 'closed', closes: 0 })
+  await expect.poll(sheetAndCloses).toEqual({ sheet: 'closed', closes: 0 })
 
   await userEvent.keyboard('{Escape}')
-  await expect.poll(shownCardAndCloses).toEqual({ card: 'closed', closes: 1 })
+  await expect.poll(sheetAndCloses).toEqual({ sheet: 'closed', closes: 1 })
+})
+
+it('raises the hover card of a link over the file', async () => {
+  root.render(fileWithSessionLink(false))
+
+  await userEvent.hover(page.getByRole('link'))
+
+  await expect.poll(() => shownCard('.reference-popover')).toBe('on top')
 })
 
 it('closes on a press outside, not on a selection that ends outside', async () => {
