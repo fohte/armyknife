@@ -244,7 +244,7 @@ mod tests {
     use std::time::Duration;
 
     use indoc::indoc;
-    use rstest::rstest;
+    use rstest::{fixture, rstest};
     use serde_json::json;
     use tempfile::TempDir;
     use wiremock::matchers::{method, path};
@@ -253,6 +253,25 @@ mod tests {
     use super::*;
 
     const PR_URL: &str = "https://github.com/owner/repo/pull/1";
+
+    /// `Subscriptions` on an empty store, and what it reports.
+    struct Harness {
+        sessions_dir: TempDir,
+        received: mpsc::UnboundedReceiver<Event>,
+        subscriptions: Subscriptions,
+    }
+
+    #[fixture]
+    fn harness() -> Harness {
+        let sessions_dir = TempDir::new().expect("temp dir");
+        let (events, received) = mpsc::unbounded_channel();
+        let subscriptions = Subscriptions::new(sessions_dir.path().to_path_buf(), events);
+        Harness {
+            sessions_dir,
+            received,
+            subscriptions,
+        }
+    }
 
     fn client_for(server: &MockServer) -> &'static GitHubClient {
         Box::leak(Box::new(
@@ -336,7 +355,12 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
-    async fn sessions_share_a_subscription_that_is_deleted_with_the_last_of_them() {
+    async fn sessions_share_a_subscription_that_is_deleted_with_the_last_of_them(harness: Harness) {
+        let Harness {
+            sessions_dir,
+            mut received,
+            mut subscriptions,
+        } = harness;
         let server = mock_github(
             created(),
             sse(indoc! {r#"
@@ -347,9 +371,6 @@ mod tests {
             sse(""),
         )
         .await;
-        let sessions_dir = TempDir::new().expect("temp dir");
-        let (events, mut received) = mpsc::unbounded_channel();
-        let mut subscriptions = Subscriptions::new(sessions_dir.path().to_path_buf(), events);
         let client = client_for(&server);
 
         subscriptions.watch(client, "fixture-first", PR_URL);
@@ -393,11 +414,16 @@ mod tests {
     // As after the machine slept past the expiry.
     #[case::gone_on_reconnect(sse(""))]
     #[tokio::test]
-    async fn reports_a_subscription_that_github_dropped(#[case] first_stream: ResponseTemplate) {
+    async fn reports_a_subscription_that_github_dropped(
+        harness: Harness,
+        #[case] first_stream: ResponseTemplate,
+    ) {
+        let Harness {
+            sessions_dir,
+            mut received,
+            mut subscriptions,
+        } = harness;
         let server = mock_github(created(), first_stream, ResponseTemplate::new(404)).await;
-        let sessions_dir = TempDir::new().expect("temp dir");
-        let (events, mut received) = mpsc::unbounded_channel();
-        let mut subscriptions = Subscriptions::new(sessions_dir.path().to_path_buf(), events);
 
         subscriptions.watch(client_for(&server), "fixture-first", PR_URL);
         let reported = [receive(&mut received).await, receive(&mut received).await];
@@ -432,14 +458,17 @@ mod tests {
     )]
     #[tokio::test]
     async fn refusal_is_retried_only_when_the_session_is_watched_again(
+        harness: Harness,
         #[case] subscribe: ResponseTemplate,
         #[case] stream: ResponseTemplate,
         #[case] expected: &[&str],
     ) {
+        let Harness {
+            mut received,
+            mut subscriptions,
+            ..
+        } = harness;
         let server = mock_github(subscribe, stream.clone(), stream).await;
-        let sessions_dir = TempDir::new().expect("temp dir");
-        let (events, mut received) = mpsc::unbounded_channel();
-        let mut subscriptions = Subscriptions::new(sessions_dir.path().to_path_buf(), events);
         let client = client_for(&server);
 
         for _ in 0..2 {
@@ -456,16 +485,60 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
-    async fn resubscribing_waits_for_the_previous_subscription_to_be_deleted() {
+    async fn watching_again_after_a_refusal_keeps_the_sessions_already_waiting(harness: Harness) {
+        let Harness {
+            mut subscriptions, ..
+        } = harness;
+        let server = mock_github(ResponseTemplate::new(422), sse(""), sse("")).await;
+        let client = client_for(&server);
+        subscriptions.watch(client, "fixture-first", PR_URL);
+        settle(&mut subscriptions).await;
+
+        subscriptions.watch(client, "fixture-second", PR_URL);
+
+        assert_eq!(
+            subscriptions.sessions_of(PR_URL),
+            vec!["fixture-first".to_string(), "fixture-second".to_string()],
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn keeps_the_record_of_a_subscription_it_could_not_delete(harness: Harness) {
+        let Harness {
+            sessions_dir,
+            mut received,
+            mut subscriptions,
+        } = harness;
+        let server = mock_github(created(), sse(""), sse("")).await;
+        Mock::given(method("DELETE"))
+            .respond_with(ResponseTemplate::new(500))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        subscriptions.watch(client_for(&server), "fixture-first", PR_URL);
+        receive(&mut received).await;
+
+        subscriptions.unwatch("fixture-first");
+        settle(&mut subscriptions).await;
+
+        assert_eq!(records(&sessions_dir), vec!["sub_1".to_string()]);
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn resubscribing_waits_for_the_previous_subscription_to_be_deleted(harness: Harness) {
+        let Harness {
+            mut received,
+            mut subscriptions,
+            ..
+        } = harness;
         let server = mock_github(created(), sse(""), sse("")).await;
         Mock::given(method("DELETE"))
             .respond_with(ResponseTemplate::new(204).set_delay(Duration::from_secs(1)))
             .with_priority(1)
             .mount(&server)
             .await;
-        let sessions_dir = TempDir::new().expect("temp dir");
-        let (events, mut received) = mpsc::unbounded_channel();
-        let mut subscriptions = Subscriptions::new(sessions_dir.path().to_path_buf(), events);
         let client = client_for(&server);
         subscriptions.watch(client, "fixture-first", PR_URL);
         receive(&mut received).await;
