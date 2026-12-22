@@ -31,6 +31,11 @@ export type ReferenceLinkProps = ReferenceLinkText & {
   newTab?: boolean | undefined
   // Replaces navigation on a plain click.
   onOpen?: (() => void) | undefined
+  // What opens stays in the page, so a modified click means the same as a
+  // plain one.
+  opensInPlace?: boolean | undefined
+  // Whether what the link opens in place is shown.
+  expanded?: boolean | undefined
   card: ReferenceCardContent
   // Called when the card is brought up, by hover or by opening the sheet.
   onShowCard?: (() => void) | undefined
@@ -42,6 +47,7 @@ export type ReferenceLinkProps = ReferenceLinkText & {
 
 export function ReferenceLink(props: ReferenceLinkProps) {
   const { href, newTab = false, onOpen, card, sheet = false, open } = props
+  const { opensInPlace = false, expanded } = props
   const [internalOpen, setInternalOpen] = useState(false)
   const isOpen = open ?? internalOpen
   const setOpen = (next: boolean) => {
@@ -52,8 +58,12 @@ export function ReferenceLink(props: ReferenceLinkProps) {
     ? { rel: 'noopener noreferrer', target: '_blank' }
     : undefined
 
-  const openOnPlainClick = (event: MouseEvent<HTMLAnchorElement>) => {
-    if (onOpen === undefined || isModifiedClick(event)) return
+  // A click that the browser is left to follow, such as to open a new tab.
+  const followsHref = (event: MouseEvent<HTMLAnchorElement>) =>
+    !opensInPlace && isModifiedClick(event)
+
+  const openOnClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (onOpen === undefined || followsHref(event)) return
     event.preventDefault()
     onOpen()
   }
@@ -63,16 +73,17 @@ export function ReferenceLink(props: ReferenceLinkProps) {
       className="reference-link"
       href={href}
       title={props.anchorTitle}
+      aria-expanded={expanded}
       {...target}
       onClick={(event) => {
         if (event.button !== 0) return
         event.stopPropagation()
-        if (sheet && !isModifiedClick(event)) {
+        if (sheet && !followsHref(event)) {
           event.preventDefault()
           setOpen(true)
           return
         }
-        openOnPlainClick(event)
+        openOnClick(event)
       }}
     >
       {props.state === undefined ? (
@@ -120,7 +131,7 @@ export function ReferenceLink(props: ReferenceLinkProps) {
                 ...target,
                 onClick: (event) => {
                   setOpen(false)
-                  openOnPlainClick(event)
+                  openOnClick(event)
                 },
               }}
             />

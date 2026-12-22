@@ -865,3 +865,47 @@ it('adds a confirmation button to an indented bang command block', () => {
     '<div class="markdown-message"><div class="markdown-code-block"><div class="syntax-code-block-container"><div class="syntax-code-block-toolbar"><span class="syntax-code-block-language">text</span><button class="syntax-code-block-copy-button" type="button" aria-label="Copy code" title="Copy code">Copy</button></div><pre class="syntax-code-block" data-language="text"><code class="language-text">! printf safe\n</code></pre></div><span class="bang-command-actions"><span class="bang-command-control"><button aria-label="Run command 1" class="bang-command-button" type="button">Run command 1</button></span></span></div></div>',
   )
 })
+
+it.each([
+  {
+    name: 'one block',
+    lines: { start: 3, end: 3 },
+    body: [
+      '<div class="file-view-target" data-file-target=""><p>The limit is three attempts.</p></div>',
+      '<ul>',
+      '<li>2 seconds</li>',
+      '</ul>',
+    ],
+  },
+  {
+    name: 'the blocks of a range',
+    lines: { start: 3, end: 5 },
+    body: [
+      '<div class="file-view-target" data-file-target=""><p>The limit is three attempts.</p>',
+      '<ul>',
+      '<li>2 seconds</li>',
+      '</ul></div>',
+    ],
+  },
+  {
+    name: 'no block past the end',
+    lines: { start: 40, end: 40 },
+    body: [
+      '<p>The limit is three attempts.</p>',
+      '<ul>',
+      '<li>2 seconds</li>',
+      '</ul>',
+    ],
+  },
+])('marks $name holding the highlighted lines', ({ lines, body }) => {
+  const html = renderToStaticMarkup(
+    <MarkdownMessage highlightedLines={lines}>
+      {'# Waits\n\nThe limit is three attempts.\n\n- 2 seconds'}
+    </MarkdownMessage>,
+  )
+
+  expect(html).toBe(
+    ['<div class="markdown-message"><h1>Waits</h1>', ...body].join('\n') +
+      '</div>',
+  )
+})

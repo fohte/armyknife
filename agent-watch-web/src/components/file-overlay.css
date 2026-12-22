@@ -1,0 +1,35 @@
+/* The dialog covers the page, so a press on its padding is a press outside. */
+.file-overlay {
+  position: fixed;
+  inset: 0;
+  box-sizing: border-box;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 48px clamp(16px, 11.2vw, 160px);
+  border: 0;
+  background: var(--aw-bg-scrim);
+}
+
+.file-overlay::backdrop {
+  background: transparent;
+}
+
+.file-overlay[data-mobile='true'] {
+  padding: 96px 0 0;
+}
+
+.file-overlay-frame {
+  box-sizing: border-box;
+  height: 100%;
+  border: 1px solid var(--aw-border-control);
+  background: var(--aw-bg-nav);
+  box-shadow: 0 12px 36px rgb(0 0 0 / 60%);
+}
+
+.file-overlay[data-mobile='true'] .file-overlay-frame {
+  padding-bottom: max(34px, env(safe-area-inset-bottom));
+  border-width: 1px 0 0;
+}
