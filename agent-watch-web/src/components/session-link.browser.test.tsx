@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
 import { getCommandPaletteShortcut } from '#command-palette-shortcut'
+import { MarkdownSessionLinksProvider } from '#components/markdown-session-links'
 import { SessionElapsedStartedAtProvider } from '#components/session-elapsed-context'
 import { SessionLink } from '#components/session-link'
 import { SessionLinkElapsedSecondsContext } from '#components/session-link-elapsed-seconds'
@@ -452,6 +453,36 @@ it('opens a referenced session through the app', () => {
   })
 
   expect(open.mock.calls).toEqual([[referencedId]])
+})
+
+// The view also closes what covers the conversation, such as a new session form.
+it('opens a listed running session through the view', () => {
+  const open = vi.fn()
+  const onSelectSession = vi.fn()
+  render(
+    <ReferencedSessionsContext.Provider
+      value={{ store: createReferencedSessionStore(), open }}
+    >
+      <MarkdownSessionLinksProvider sessions={[linkedSession]}>
+        <SessionLink
+          sessionId={linkedSession.id}
+          onSelectSession={onSelectSession}
+        >
+          {linkedSession.id}
+        </SessionLink>
+      </MarkdownSessionLinksProvider>
+    </ReferencedSessionsContext.Provider>,
+  )
+
+  act(() => {
+    renderedLink().click()
+  })
+
+  const getActual = () => ({
+    app: open.mock.calls,
+    view: onSelectSession.mock.calls,
+  })
+  expect(getActual()).toEqual({ app: [], view: [[linkedSession.id]] })
 })
 
 it('looks up a failed session again when its card is shown', async () => {

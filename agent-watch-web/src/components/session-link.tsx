@@ -142,8 +142,14 @@ export function SessionLink(props: SessionLinkProps) {
       : sessionReferenceState(session)
   const sessionTitle =
     session === undefined || session.title === '' ? undefined : session.title
+  // The view's handler opens only the sessions of its Inbox, which leaves out
+  // ended ones.
   const openSession =
-    isTextReference && references !== null ? references.open : onSelectSession
+    isTextReference &&
+    references !== null &&
+    (currentSession === undefined || closed)
+      ? references.open
+      : onSelectSession
   const openBesideModifier = getCommandPaletteModifierLabel(
     getCommandPaletteShortcut(navigator.platform),
   )
