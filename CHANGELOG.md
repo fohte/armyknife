@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1172](https://github.com/fohte/armyknife/compare/v0.1.1171...v0.1.1172) (2026-12-22)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** clear stale tool calls ([#2888](https://github.com/fohte/armyknife/issues/2888)) ([f12ccf1](https://github.com/fohte/armyknife/commit/f12ccf1114180f6375cd42996133557a14dff74f))
+
 ## [0.1.1171](https://github.com/fohte/armyknife/compare/v0.1.1170...v0.1.1171) (2026-12-22)
 
 

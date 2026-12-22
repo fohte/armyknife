@@ -12,7 +12,6 @@ export type ReviewDocumentSummary = {
     threadCount?: number
   }
   startedAt?: number
-  isEditor: boolean
   canSave: boolean
   canFinish: boolean
 }
@@ -87,10 +86,6 @@ export function shortTargetLabel(summary: ReviewDocumentSummary) {
   }
 }
 
-export type EditorReviewDocumentState =
-  | { status: 'ready'; summary: ReviewDocumentSummary }
-  | { status: 'unavailable' }
-
 export type ReviewDocumentSummariesState =
   | { status: 'ready'; summaries: ReviewDocumentSummary[] }
   | { status: 'unavailable'; error: string }
@@ -135,7 +130,6 @@ export function isReviewDocumentSummaryList(
           (typeof item['startedAt'] === 'number' &&
             Number.isSafeInteger(item['startedAt']) &&
             item['startedAt'] >= 0)) &&
-        typeof item['isEditor'] === 'boolean' &&
         typeof item['canSave'] === 'boolean' &&
         typeof item['canFinish'] === 'boolean',
     )

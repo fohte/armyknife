@@ -18,11 +18,7 @@ import type {
 import { isVibeMode } from '#vibe-mode'
 
 export { isSessionTreeResponse } from '#components/conversation-pane-response/session-tree'
-export {
-  type EditorReviewDocumentState,
-  isReviewDocumentSummaryList,
-  type ReviewDocumentSummary,
-} from '#components/review-document-summary'
+export { isReviewDocumentSummaryList } from '#components/review-document-summary'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null

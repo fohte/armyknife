@@ -27,7 +27,6 @@ const session: Session = {
   parent: null,
   ancestorSessionIds: [],
   pullRequest: null,
-  reviewDocumentId: null,
 }
 
 let container: HTMLDivElement
@@ -52,18 +51,13 @@ function StatusPanelHarness({
 }) {
   const summaries =
     reviewDocumentSummaries ??
-    (currentSession.reviewDocumentId == null
-      ? []
-      : [
-          {
-            id: currentSession.reviewDocumentId,
-            kind: 'draft' as const,
-            target: { path: 'docs/retry-plan.md' },
-            isEditor: true,
-            canSave: true,
-            canFinish: true,
-          },
-        ])
+    (currentSession.reviewDocumentIds ?? []).map((id) => ({
+      id,
+      kind: 'draft' as const,
+      target: { path: 'docs/retry-plan.md' },
+      canSave: true,
+      canFinish: true,
+    }))
   const panel = useConversationStatusPanel({
     session: currentSession,
     reviewDocumentSummaries:
@@ -167,8 +161,8 @@ it('shows the Review tab only for sessions with an active review document', () =
 
   const states = [
     render(session),
-    render({ ...session, reviewDocumentId: 'fixture-review-a' }),
-    render({ ...session, reviewDocumentId: null }),
+    render({ ...session, reviewDocumentIds: ['fixture-review-a'] }),
+    render({ ...session, reviewDocumentIds: [] }),
   ]
     .map(({ tabs, selectedTab }) => `${tabs.join(',')}|${selectedTab ?? ''}`)
     .join('\n')
@@ -491,7 +485,7 @@ it('fetches and renders the review document when the status panel opens', async 
   act(() => {
     root?.render(
       <StatusPanelHarness
-        currentSession={{ ...session, reviewDocumentId: 'fixture-review-a' }}
+        currentSession={{ ...session, reviewDocumentIds: ['fixture-review-a'] }}
       />,
     )
   })
@@ -505,7 +499,7 @@ it('fetches and renders the review document when the status panel opens', async 
   act(() => {
     root?.render(
       <StatusPanelHarness
-        currentSession={{ ...session, reviewDocumentId: 'fixture-review-a' }}
+        currentSession={{ ...session, reviewDocumentIds: ['fixture-review-a'] }}
         statusPanelOpen
       />,
     )
@@ -561,7 +555,6 @@ it('loads each selected draft and restores the previous draft when switching bac
       id: 'fixture-review-a',
       kind: 'pr_draft',
       target: { repository: 'example/service', branch: 'first' },
-      isEditor: true,
       canSave: true,
       canFinish: true,
     },
@@ -573,7 +566,6 @@ it('loads each selected draft and restores the previous draft when switching bac
         issueNumber: 412,
         title: 'Delivery checks fail on the fourth attempt',
       },
-      isEditor: false,
       canSave: false,
       canFinish: false,
     },
@@ -584,8 +576,7 @@ it('loads each selected draft and restores the previous draft when switching bac
       <StatusPanelHarness
         currentSession={{
           ...session,
-          reviewDocumentId: 'fixture-review-a',
-          reviewDocumentCount: 2,
+          reviewDocumentIds: ['fixture-review-a', 'fixture-review-b'],
         }}
         reviewDocumentSummaries={reviewDocumentSummaries}
         statusPanelOpen
@@ -645,6 +636,72 @@ it('loads each selected draft and restores the previous draft when switching bac
   })
 })
 
+it('selects the first draft and keeps the chosen one while it stays open', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>((input) =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            id: requestUrl(input).split('/').at(-1),
+            revision: 'fixture-revision',
+            frontmatter: {},
+            body: 'Fixture body',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      ),
+    ),
+  )
+  const selectedAfterRender = async (...ids: string[]) => {
+    act(() => {
+      root?.render(
+        <StatusPanelHarness
+          currentSession={{ ...session, reviewDocumentIds: ids }}
+          reviewDocumentSummaries={ids.map((id) => ({
+            id,
+            kind: 'draft',
+            target: { path: `${id}.md` },
+            canSave: true,
+            canFinish: true,
+          }))}
+          statusPanelOpen
+        />,
+      )
+    })
+    return selected()
+  }
+  const selected = async () => {
+    const target = () =>
+      container.querySelector(
+        '.review-draft-switcher-current .review-draft-switcher-name',
+      )?.textContent
+    await waitForState(() => target() !== undefined)
+    return target()
+  }
+
+  const initial = await selectedAfterRender('fixture-a', 'fixture-b')
+  await act(async () => {
+    await page.getByRole('button', { name: 'Next draft' }).click()
+  })
+  const chosen = await selected()
+  const afterOtherClosed = await selectedAfterRender('fixture-b', 'fixture-c')
+  const afterChosenClosed = await selectedAfterRender('fixture-c', 'fixture-d')
+
+  const snapshot = () => ({
+    initial,
+    chosen,
+    afterOtherClosed,
+    afterChosenClosed,
+  })
+  expect(snapshot()).toEqual({
+    initial: 'fixture-a.md',
+    chosen: 'fixture-b.md',
+    afterOtherClosed: 'fixture-b.md',
+    afterChosenClosed: 'fixture-c.md',
+  })
+})
+
 it('shows the Full width action on desktop and hides it on phone', async () => {
   const fetcher = vi.fn<typeof fetch>(() =>
     Promise.resolve(
@@ -664,7 +721,7 @@ it('shows the Full width action on desktop and hides it on phone', async () => {
   act(() => {
     root?.render(
       <StatusPanelHarness
-        currentSession={{ ...session, reviewDocumentId: 'fixture-review-a' }}
+        currentSession={{ ...session, reviewDocumentIds: ['fixture-review-a'] }}
         statusPanelOpen
       />,
     )
@@ -679,7 +736,7 @@ it('shows the Full width action on desktop and hides it on phone', async () => {
   act(() => {
     root?.render(
       <StatusPanelHarness
-        currentSession={{ ...session, reviewDocumentId: 'fixture-review-a' }}
+        currentSession={{ ...session, reviewDocumentIds: ['fixture-review-a'] }}
         isMobile
         statusPanelOpen
       />,
@@ -723,7 +780,7 @@ it('preserves unsaved review edits when a preview link opens a web UI', async ()
     const panel = useConversationStatusPanel({
       session: {
         ...session,
-        reviewDocumentId: 'fixture-review-a',
+        reviewDocumentIds: ['fixture-review-a'],
         webUis: [webUi],
       },
       reviewDocumentSummaries: {
@@ -733,7 +790,6 @@ it('preserves unsaved review edits when a preview link opens a web UI', async ()
             id: 'fixture-review-a',
             kind: 'draft',
             target: { path: 'docs/retry-plan.md' },
-            isEditor: true,
             canSave: true,
             canFinish: true,
           },
@@ -838,7 +894,7 @@ it('saves the edited document and sends the same edits before finishing review',
   act(() => {
     root?.render(
       <StatusPanelHarness
-        currentSession={{ ...session, reviewDocumentId: 'fixture-review-a' }}
+        currentSession={{ ...session, reviewDocumentIds: ['fixture-review-a'] }}
         statusPanelOpen
       />,
     )
@@ -974,13 +1030,15 @@ it.each([
   act(() => {
     root?.render(
       <StatusPanelHarness
-        currentSession={{ ...session, reviewDocumentId: 'fixture-new-issue' }}
+        currentSession={{
+          ...session,
+          reviewDocumentIds: ['fixture-new-issue'],
+        }}
         reviewDocumentSummaries={[
           {
             id: 'fixture-new-issue',
             kind: 'draft',
             target: { repository: 'sample-owner/sample-repository' },
-            isEditor: true,
             canSave: true,
             canFinish: true,
           },
@@ -1043,7 +1101,10 @@ it.each([
     act(() => {
       root?.render(
         <StatusPanelHarness
-          currentSession={{ ...session, reviewDocumentId: 'fixture-review-a' }}
+          currentSession={{
+            ...session,
+            reviewDocumentIds: ['fixture-review-a'],
+          }}
           statusPanelOpen
         />,
       )
@@ -1140,7 +1201,7 @@ it('refetches the review document when its active ID changes', async () => {
   act(() => {
     root?.render(
       <StatusPanelHarness
-        currentSession={{ ...session, reviewDocumentId: 'fixture-review-a' }}
+        currentSession={{ ...session, reviewDocumentIds: ['fixture-review-a'] }}
         statusPanelOpen
       />,
     )
@@ -1154,7 +1215,7 @@ it('refetches the review document when its active ID changes', async () => {
   act(() => {
     root?.render(
       <StatusPanelHarness
-        currentSession={{ ...session, reviewDocumentId: 'fixture-review-b' }}
+        currentSession={{ ...session, reviewDocumentIds: ['fixture-review-b'] }}
         statusPanelOpen
       />,
     )
@@ -1201,7 +1262,7 @@ it('follows an external draft rewrite while the panel is clean', async () => {
   act(() => {
     root?.render(
       <StatusPanelHarness
-        currentSession={{ ...session, reviewDocumentId: 'fixture-review-a' }}
+        currentSession={{ ...session, reviewDocumentIds: ['fixture-review-a'] }}
         statusPanelOpen
       />,
     )
@@ -1256,7 +1317,7 @@ it('keeps a frontmatter-only edit after an external draft rewrite', async () => 
   act(() => {
     root?.render(
       <StatusPanelHarness
-        currentSession={{ ...session, reviewDocumentId: 'fixture-review-a' }}
+        currentSession={{ ...session, reviewDocumentIds: ['fixture-review-a'] }}
         statusPanelOpen
       />,
     )
@@ -1322,7 +1383,7 @@ it('shows a refresh failure separately from review action errors', async () => {
   act(() => {
     root?.render(
       <StatusPanelHarness
-        currentSession={{ ...session, reviewDocumentId: 'fixture-review-a' }}
+        currentSession={{ ...session, reviewDocumentIds: ['fixture-review-a'] }}
         statusPanelOpen
       />,
     )
@@ -1389,7 +1450,7 @@ it('creates a PR using the revision from an external rewrite', async () => {
   act(() => {
     root?.render(
       <StatusPanelHarness
-        currentSession={{ ...session, reviewDocumentId: 'fixture-review-a' }}
+        currentSession={{ ...session, reviewDocumentIds: ['fixture-review-a'] }}
         reviewDocumentSummaries={[
           {
             id: 'fixture-review-a',
@@ -1398,7 +1459,6 @@ it('creates a PR using the revision from an external rewrite', async () => {
               repository: 'sample-owner/sample-repo',
               branch: 'feature/example',
             },
-            isEditor: true,
             canSave: true,
             canFinish: true,
           },
@@ -1522,7 +1582,7 @@ it('keeps a PR action pending while a draft refresh completes', async () => {
   act(() => {
     root?.render(
       <StatusPanelHarness
-        currentSession={{ ...session, reviewDocumentId: 'fixture-review-a' }}
+        currentSession={{ ...session, reviewDocumentIds: ['fixture-review-a'] }}
         reviewDocumentSummaries={[
           {
             id: 'fixture-review-a',
@@ -1531,7 +1591,6 @@ it('keeps a PR action pending while a draft refresh completes', async () => {
               repository: 'sample-owner/sample-repo',
               branch: 'feature/example',
             },
-            isEditor: true,
             canSave: true,
             canFinish: true,
           },
@@ -1696,7 +1755,7 @@ it('keeps the opened draft available after a PR revision conflict', async () => 
   act(() => {
     root?.render(
       <StatusPanelHarness
-        currentSession={{ ...session, reviewDocumentId: 'fixture-review-a' }}
+        currentSession={{ ...session, reviewDocumentIds: ['fixture-review-a'] }}
         reviewDocumentSummaries={[
           {
             id: 'fixture-review-a',
@@ -1705,7 +1764,6 @@ it('keeps the opened draft available after a PR revision conflict', async () => 
               repository: 'sample-owner/sample-repo',
               branch: 'feature/example',
             },
-            isEditor: true,
             canSave: true,
             canFinish: true,
           },
@@ -1833,7 +1891,7 @@ it('refreshes after an in-flight read is invalidated by a PR action', async () =
   act(() => {
     root?.render(
       <StatusPanelHarness
-        currentSession={{ ...session, reviewDocumentId: 'fixture-review-a' }}
+        currentSession={{ ...session, reviewDocumentIds: ['fixture-review-a'] }}
         reviewDocumentSummaries={[
           {
             id: 'fixture-review-a',
@@ -1842,7 +1900,6 @@ it('refreshes after an in-flight read is invalidated by a PR action', async () =
               repository: 'sample-owner/sample-repo',
               branch: 'feature/example',
             },
-            isEditor: true,
             canSave: true,
             canFinish: true,
           },
@@ -1951,7 +2008,7 @@ it('retries loading a draft after the request fails', async () => {
   act(() => {
     root?.render(
       <StatusPanelHarness
-        currentSession={{ ...session, reviewDocumentId: 'fixture-review-a' }}
+        currentSession={{ ...session, reviewDocumentIds: ['fixture-review-a'] }}
         statusPanelOpen
       />,
     )
@@ -1994,8 +2051,7 @@ it('offers to retry when the open draft list cannot be loaded', async () => {
       <StatusPanelHarness
         currentSession={{
           ...session,
-          reviewDocumentId: null,
-          reviewDocumentCount: 1,
+          reviewDocumentIds: ['fixture-review-a'],
         }}
         reviewDocumentError="Fixture list failure"
         onRetryReviewDocumentSummaries={onRetryReviewDocumentSummaries}

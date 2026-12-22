@@ -114,8 +114,7 @@ export type Session = {
   critUrl?: string | null
   isWaitingForCritReview?: boolean
   webUis?: { name: string; url: string; exposedUrl?: string | null }[]
-  reviewDocumentId?: string | null
-  reviewDocumentCount?: number
+  reviewDocumentIds?: string[]
   laterUntil?: string | null
   isToday?: boolean
   todoLaterCount?: number

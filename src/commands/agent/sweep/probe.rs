@@ -1,0 +1,513 @@
+//! Finds the live agent process behind a session.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
+use chrono::{DateTime, TimeDelta, Utc};
+
+use crate::commands::agent::types::{
+    Engine, Session, TMUX_SESSION_OPTION, TMUX_SESSION_OPTION_LEGACY, TmuxInfo,
+};
+use crate::commands::agent::{bg_tasks, claude_registry};
+use crate::infra::process::ProcessSnapshot;
+use crate::shared::active_session::{DraftObservation, DraftProbe, TmuxDraftProbe};
+
+/// Runs `f` with a probe over the current process table and tmux panes.
+pub(super) fn with_live_probe<R>(
+    f: impl FnOnce(&TmuxSessionProbe<'_, TmuxDraftProbe>) -> Result<R>,
+) -> Result<R> {
+    let tasks_dir = bg_tasks::tasks_dir()?;
+    let snapshot = ProcessSnapshot::capture_with_command_lines();
+    f(&TmuxSessionProbe {
+        snapshot: snapshot.as_ref(),
+        drafts: TmuxDraftProbe::default(),
+        pane_snapshots: RefCell::default(),
+        tasks_dir,
+    })
+}
+
+/// Adds sweep-only process signaling and background-run checks to the shared
+/// `DraftProbe`.
+pub(crate) trait SessionProbe: DraftProbe {
+    /// Returns the pid of the live process hosting `session` (per
+    /// `session.engine`), using its tmux pane or matching resume command line.
+    fn resolve_pid(&self, session: &Session) -> Result<Option<u32>>;
+
+    /// Resolves a process that explicitly names `session` in its resume args.
+    fn resolve_pid_for_paused(&self, session: &Session) -> Result<Option<u32>> {
+        self.resolve_pid(session)
+    }
+
+    /// Returns whether `pid` belongs to the tmux pane recorded for `session`.
+    fn pid_is_in_session_pane(&self, _session: &Session, _pid: u32) -> bool {
+        false
+    }
+
+    /// Returns when the resolved agent process started, when the OS exposes it.
+    fn process_started_at(&self, _pid: u32) -> Option<DateTime<Utc>> {
+        None
+    }
+
+    /// Returns the precision of the OS-provided process start timestamp.
+    fn process_start_time_resolution(&self) -> TimeDelta {
+        TimeDelta::zero()
+    }
+
+    /// A fresh negative result takes precedence over a snapshot that may retain a dead child.
+    fn resolve_pid_for_pause(
+        &self,
+        session: &Session,
+        draft_observation: &DraftObservation,
+    ) -> Result<Option<u32>> {
+        if draft_observation.codex_process_running == Some(false) && session.tmux_info.is_some() {
+            return Ok(None);
+        }
+        self.resolve_pid(session)
+    }
+
+    /// Returns whether armyknife is tracking a detached background command
+    /// for this session.
+    fn has_pending_bg_run(&self, _session: &Session) -> bool {
+        false
+    }
+
+    /// Returns whether the agent process `pid` has a Claude Code Remote
+    /// Control connection, which a pause would take offline.
+    fn has_remote_control(&self, _session: &Session, _pid: u32) -> bool {
+        false
+    }
+}
+
+pub(super) struct TmuxSessionProbe<'a, A: DraftProbe> {
+    snapshot: Option<&'a ProcessSnapshot>,
+    drafts: A,
+    pane_snapshots: RefCell<HashMap<Option<String>, PaneProcessSnapshot>>,
+    tasks_dir: PathBuf,
+}
+
+type PaneProcessSnapshot =
+    std::result::Result<HashMap<String, crate::infra::tmux::PaneProcessInfo>, String>;
+
+/// Descendant walks are bounded to this many processes. A shell hosting
+/// claude has at most a handful of children, so this is a safety cap rather
+/// than an expected limit.
+const MAX_DESCENDANT_NODES: usize = 64;
+
+impl<A: DraftProbe> DraftProbe for TmuxSessionProbe<'_, A> {
+    fn draft_observed_at(&self, session: &Session, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        self.drafts.draft_observed_at(session, now)
+    }
+
+    fn observe_draft(&self, session: &Session, now: DateTime<Utc>) -> DraftObservation {
+        self.drafts
+            .observe_draft_with_process_snapshot(session, now, self.snapshot)
+    }
+}
+
+impl<A: DraftProbe> TmuxSessionProbe<'_, A> {
+    fn pane_process_info(
+        &self,
+        tmux_info: &TmuxInfo,
+    ) -> Result<Option<crate::infra::tmux::PaneProcessInfo>> {
+        let socket_key = tmux_info.socket_path.clone();
+        if !self.pane_snapshots.borrow().contains_key(&socket_key) {
+            let snapshot = crate::infra::tmux::list_all_pane_process_info_for_socket(
+                tmux_info.socket_path.as_deref(),
+                TMUX_SESSION_OPTION,
+                TMUX_SESSION_OPTION_LEGACY,
+            )
+            .map(|panes| {
+                panes
+                    .into_iter()
+                    .map(|pane| (pane.pane_id.clone(), pane))
+                    .collect()
+            })
+            .map_err(|error| format!("{error:#}"));
+            self.pane_snapshots
+                .borrow_mut()
+                .insert(socket_key.clone(), snapshot);
+        }
+
+        let cache = self.pane_snapshots.borrow();
+        match cache.get(&socket_key) {
+            Some(Ok(panes)) => Ok(panes.get(&tmux_info.pane_id).cloned()),
+            Some(Err(error)) => Err(anyhow::anyhow!(error.clone())),
+            None => Err(anyhow::anyhow!(
+                "Pane process snapshot cache was not populated"
+            )),
+        }
+    }
+
+    fn resume_pid_lookup(
+        &self,
+        session: &Session,
+        snapshot: &ProcessSnapshot,
+    ) -> Option<ResumePidLookup> {
+        let Some(pid) =
+            snapshot.find_resume_process(session.engine.process_name(), &session.session_id)
+        else {
+            let pids = snapshot
+                .find_forked_resume_processes(session.engine.process_name(), &session.session_id);
+            return (!pids.is_empty()).then_some(ResumePidLookup::Forked(pids));
+        };
+        let current_session_id = (session.engine == Engine::Claude)
+            .then(|| claude_registry::session_id_for_pid(pid))
+            .flatten();
+        if !resume_pid_matches_session(
+            session.engine,
+            &session.session_id,
+            current_session_id.as_deref(),
+        ) {
+            tracing::info!(
+                event = "agent.sweep.resume_pid_session_mismatch",
+                session = %session.session_id,
+                current_session = ?current_session_id,
+                pid = pid,
+            );
+            return Some(ResumePidLookup::SessionMismatch);
+        }
+        Some(ResumePidLookup::Matched(pid))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ResumePidLookup {
+    Matched(u32),
+    Forked(Vec<u32>),
+    SessionMismatch,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ResumePidAction {
+    UseResumePid(u32),
+    LookupPane(Vec<u32>),
+    Reject,
+}
+
+fn resume_pid_action(lookup: Option<ResumePidLookup>) -> ResumePidAction {
+    match lookup {
+        Some(ResumePidLookup::Matched(pid)) => ResumePidAction::UseResumePid(pid),
+        Some(ResumePidLookup::SessionMismatch) => ResumePidAction::Reject,
+        Some(ResumePidLookup::Forked(pids)) => ResumePidAction::LookupPane(pids),
+        None => ResumePidAction::LookupPane(Vec::new()),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PaneProcessIdentity {
+    Confirmed,
+    DifferentSession,
+    Unknown,
+}
+
+fn pane_process_identity(
+    engine: Engine,
+    expected_session_id: &str,
+    pane_session_id: Option<&str>,
+    current_process_session_id: Option<&str>,
+) -> PaneProcessIdentity {
+    if engine != Engine::Claude {
+        return match pane_session_id {
+            Some(session_id) if session_id == expected_session_id => PaneProcessIdentity::Confirmed,
+            Some(_) => PaneProcessIdentity::DifferentSession,
+            None => PaneProcessIdentity::Unknown,
+        };
+    }
+
+    match (pane_session_id, current_process_session_id) {
+        (Some(pane), Some(process))
+            if pane == expected_session_id && process == expected_session_id =>
+        {
+            PaneProcessIdentity::Confirmed
+        }
+        (Some(pane), Some(process))
+            if process == expected_session_id && pane != expected_session_id =>
+        {
+            PaneProcessIdentity::Unknown
+        }
+        (Some(_), Some(process)) if process != expected_session_id => {
+            PaneProcessIdentity::DifferentSession
+        }
+        _ => PaneProcessIdentity::Unknown,
+    }
+}
+
+fn resume_pid_matches_session(engine: Engine, expected: &str, current: Option<&str>) -> bool {
+    engine != Engine::Claude || current.is_none_or(|current| current == expected)
+}
+
+impl<A: DraftProbe> SessionProbe for TmuxSessionProbe<'_, A> {
+    fn has_pending_bg_run(&self, session: &Session) -> bool {
+        match bg_tasks::has_pending_in(&self.tasks_dir, &session.session_id) {
+            Ok(pending) => pending,
+            Err(error) => {
+                tracing::warn!(
+                    event = "agent.sweep.bg_run_registry_read_failed",
+                    session = %session.session_id,
+                    error = %error,
+                );
+                true
+            }
+        }
+    }
+
+    fn has_remote_control(&self, session: &Session, pid: u32) -> bool {
+        match claude_registry::has_remote_control(pid) {
+            Ok(connected) => connected,
+            Err(error) => {
+                tracing::warn!(
+                    event = "agent.sweep.remote_control_check_failed",
+                    session = %session.session_id,
+                    pid = pid,
+                    error = %format!("{error:#}"),
+                );
+                true
+            }
+        }
+    }
+
+    fn resolve_pid(&self, session: &Session) -> Result<Option<u32>> {
+        let snapshot = self
+            .snapshot
+            .context("Could not inspect running processes during agent sweep")?;
+        let excluded_forked_pids =
+            match resume_pid_action(self.resume_pid_lookup(session, snapshot)) {
+                ResumePidAction::UseResumePid(pid) => return Ok(Some(pid)),
+                ResumePidAction::Reject => return Ok(None),
+                ResumePidAction::LookupPane(excluded_forked_pids) => excluded_forked_pids,
+            };
+        let forked_resume = !excluded_forked_pids.is_empty();
+        let Some(tmux_info) = session.tmux_info.as_ref() else {
+            return unresolved_pane_lookup(forked_resume, "session has no tmux pane");
+        };
+        let Some(pane_process) = self.pane_process_info(tmux_info)? else {
+            return unresolved_pane_lookup(forked_resume, "recorded tmux pane was not found");
+        };
+        let Some(pids) = snapshot.find_self_and_descendants_by_command_excluding(
+            pane_process.pane_pid,
+            session.engine.process_name(),
+            MAX_DESCENDANT_NODES,
+            &excluded_forked_pids,
+        ) else {
+            return Err(anyhow::anyhow!(
+                "Could not inspect all agent processes in the recorded pane"
+            ));
+        };
+        if pids.is_empty() {
+            return unresolved_pane_lookup(forked_resume, "no agent process was found in the pane");
+        }
+
+        let mut unknown_identity = None;
+        for pid in pids {
+            let current_session_id = (session.engine == Engine::Claude)
+                .then(|| claude_registry::session_id_for_live_pid(pid))
+                .flatten();
+            match pane_process_identity(
+                session.engine,
+                &session.session_id,
+                pane_process.session_id.as_deref(),
+                current_session_id.as_deref(),
+            ) {
+                PaneProcessIdentity::Confirmed => return Ok(Some(pid)),
+                PaneProcessIdentity::DifferentSession => {}
+                PaneProcessIdentity::Unknown => {
+                    unknown_identity.get_or_insert((pid, current_session_id));
+                }
+            }
+        }
+
+        if let Some((pid, current_session_id)) = unknown_identity {
+            if forked_resume {
+                tracing::info!(
+                    event = "agent.sweep.forked_resume_pane_identity_unconfirmed",
+                    session = %session.session_id,
+                    pane_session = ?pane_process.session_id,
+                    current_session = ?current_session_id,
+                    pid = pid,
+                );
+            }
+            return Err(anyhow::anyhow!(
+                "Could not confirm that an agent process in the recorded pane belongs to the session"
+            ));
+        }
+
+        Ok(None)
+    }
+
+    fn resolve_pid_for_paused(&self, session: &Session) -> Result<Option<u32>> {
+        let snapshot = self
+            .snapshot
+            .context("Could not inspect running processes during agent sweep")?;
+        Ok(
+            match resume_pid_action(self.resume_pid_lookup(session, snapshot)) {
+                ResumePidAction::UseResumePid(pid) => Some(pid),
+                ResumePidAction::LookupPane(_) | ResumePidAction::Reject => None,
+            },
+        )
+    }
+
+    fn pid_is_in_session_pane(&self, session: &Session, pid: u32) -> bool {
+        let Some(tmux_info) = session.tmux_info.as_ref() else {
+            return false;
+        };
+        let Some(snapshot) = self.snapshot else {
+            return false;
+        };
+        let pane_process = match self.pane_process_info(tmux_info) {
+            Ok(Some(pane_process)) => pane_process,
+            Ok(None) => return false,
+            Err(error) => {
+                tracing::warn!(
+                    event = "agent.sweep.pane_query_failed",
+                    session = %session.session_id,
+                    error = %error,
+                );
+                return false;
+            }
+        };
+
+        snapshot.ancestors(pid).contains(&pane_process.pane_pid)
+    }
+
+    fn process_started_at(&self, pid: u32) -> Option<DateTime<Utc>> {
+        crate::infra::process::process_started_at(pid)
+    }
+
+    fn process_start_time_resolution(&self) -> TimeDelta {
+        crate::infra::process::process_start_time_resolution()
+    }
+}
+
+fn unresolved_pane_lookup<T>(forked_resume: bool, reason: &str) -> Result<Option<T>> {
+    if forked_resume {
+        Err(anyhow::anyhow!(
+            "Could not resolve a forked resume safely: {reason}"
+        ))
+    } else {
+        Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::*;
+
+    #[rstest]
+    #[case::claude_registry_matches(Engine::Claude, "session-alpha", Some("session-alpha"), true)]
+    #[case::claude_registry_changed(Engine::Claude, "session-alpha", Some("session-beta"), false)]
+    #[case::claude_registry_missing(Engine::Claude, "session-alpha", None, true)]
+    #[case::codex_identity_unavailable(Engine::Codex, "session-alpha", None, true)]
+    fn checks_resume_pid_session_identity(
+        #[case] engine: Engine,
+        #[case] expected: &str,
+        #[case] current: Option<&str>,
+        #[case] expected_match: bool,
+    ) {
+        assert_eq!(
+            resume_pid_matches_session(engine, expected, current),
+            expected_match,
+        );
+    }
+
+    #[rstest]
+    #[case::matched_resume_uses_resume_pid(
+        Some(ResumePidLookup::Matched(4242)),
+        ResumePidAction::UseResumePid(4242)
+    )]
+    #[case::forked_resume_uses_pane_lookup(
+        Some(ResumePidLookup::Forked(vec![4242, 4343])),
+        ResumePidAction::LookupPane(vec![4242, 4343])
+    )]
+    #[case::session_mismatch_rejects_pane_lookup(
+        Some(ResumePidLookup::SessionMismatch),
+        ResumePidAction::Reject
+    )]
+    #[case::no_resume_uses_pane_lookup(None, ResumePidAction::LookupPane(Vec::new()))]
+    fn routes_resume_lookup_outcomes(
+        #[case] lookup: Option<ResumePidLookup>,
+        #[case] expected: ResumePidAction,
+    ) {
+        assert_eq!(resume_pid_action(lookup), expected);
+    }
+
+    #[rstest]
+    #[case::claude_matches_both_identities(
+        Engine::Claude,
+        Some("session-cedar"),
+        Some("session-cedar"),
+        PaneProcessIdentity::Confirmed
+    )]
+    #[case::claude_pane_matches_different_process_session(
+        Engine::Claude,
+        Some("session-cedar"),
+        Some("session-maple"),
+        PaneProcessIdentity::DifferentSession
+    )]
+    #[case::claude_process_matches_different_pane_session(
+        Engine::Claude,
+        Some("session-maple"),
+        Some("session-cedar"),
+        PaneProcessIdentity::Unknown
+    )]
+    #[case::claude_both_identities_match_another_session(
+        Engine::Claude,
+        Some("session-maple"),
+        Some("session-maple"),
+        PaneProcessIdentity::DifferentSession
+    )]
+    #[case::claude_process_identity_unavailable(
+        Engine::Claude,
+        Some("session-cedar"),
+        None,
+        PaneProcessIdentity::Unknown
+    )]
+    #[case::pane_identity_unavailable(
+        Engine::Claude,
+        None,
+        Some("session-cedar"),
+        PaneProcessIdentity::Unknown
+    )]
+    #[case::codex_uses_recorded_pane_identity(
+        Engine::Codex,
+        Some("session-cedar"),
+        None,
+        PaneProcessIdentity::Confirmed
+    )]
+    fn resolves_pane_process_identity(
+        #[case] engine: Engine,
+        #[case] pane_session_id: Option<&str>,
+        #[case] current_process_session_id: Option<&str>,
+        #[case] expected: PaneProcessIdentity,
+    ) {
+        assert_eq!(
+            pane_process_identity(
+                engine,
+                "session-cedar",
+                pane_session_id,
+                current_process_session_id,
+            ),
+            expected,
+        );
+    }
+
+    #[rstest]
+    #[case::forked_lookup_stays_unresolved(
+        true,
+        Err("Could not resolve a forked resume safely: no agent process was found in the pane".to_string())
+    )]
+    #[case::ordinary_missing_process_is_confirmed_missing(false, Ok(None))]
+    fn keeps_forked_pane_lookup_unresolved(
+        #[case] forked_resume: bool,
+        #[case] expected: Result<Option<u32>, String>,
+    ) {
+        assert_eq!(
+            unresolved_pane_lookup::<u32>(forked_resume, "no agent process was found in the pane")
+                .map_err(|error| error.to_string()),
+            expected,
+        );
+    }
+}

@@ -68,7 +68,6 @@ function DismissibleReeditPanel({ onDismiss }: { onDismiss: () => void }) {
         id: 'fixture-pr-draft',
         kind: 'pr_draft',
         target: { repository: 'sample-owner/sample-repository' },
-        isEditor: true,
         canSave: true,
         canFinish: true,
       }}
@@ -108,7 +107,6 @@ it('posts an issue comment through its action button and preserves Send back', a
     id: 'fixture-issue-comment',
     kind: 'issue_comment' as const,
     target: { repository: 'sample-owner/sample-repository', issueNumber: 42 },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -172,7 +170,6 @@ it('shows a save conflict error in the desktop direct action footer', () => {
               repository: 'sample-owner/sample-repository',
               issueNumber: 73,
             },
-            isEditor: true,
             canSave: true,
             canFinish: true,
           }}
@@ -217,7 +214,6 @@ it.each([
           id: 'fixture-review-document',
           kind: testCase.kind,
           target: testCase.target,
-          isEditor: true,
           canSave: true,
           canFinish: true,
         }}
@@ -244,7 +240,6 @@ it('routes the English-repo PR draft through translation before creation', async
       repository: 'sample-owner/sample-repository',
       branch: 'feature/example',
     },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -313,7 +308,6 @@ it('shows Create PR at the final stage after an English translation', async () =
             repository: 'sample-owner/sample-repository',
             branch: 'feature/example',
           },
-          isEditor: true,
           canSave: true,
           canFinish: true,
         }}
@@ -358,7 +352,6 @@ it('shows Update PR with its number and explanation for an existing pull request
             branch: 'feature/example',
             pullRequestNumber: 73,
           },
-          isEditor: true,
           canSave: true,
           canFinish: true,
         }}
@@ -406,7 +399,6 @@ it('names the existing pull request in the translation-stage explanation', () =>
             branch: 'feature/example',
             pullRequestNumber: 73,
           },
-          isEditor: true,
           canSave: true,
           canFinish: true,
         }}
@@ -605,7 +597,6 @@ it.each([
     kind,
     target,
     startedAt: Date.now() - 180_000,
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -626,17 +617,16 @@ it.each([
     title: container.querySelector('.review-document-title')?.textContent,
     description: container.querySelector('.review-document-description')
       ?.textContent,
-    status: container.querySelector('.review-document-editor-status')
-      ?.textContent,
+    opened: container.querySelector('.review-document-opened')?.textContent,
   })
 
   expect(snapshot()).toEqual({
     ...expected,
-    status: 'In the editor · 3m',
+    opened: 'Opened 3m ago',
   })
 })
 
-it('updates the editor elapsed label from the shared minute clock', async () => {
+it('updates the opened time from the shared minute clock', async () => {
   vi.useFakeTimers()
   vi.setSystemTime(new Date('2026-11-10T00:00:00.000Z'))
   const intervalSpy = vi.spyOn(window, 'setInterval')
@@ -645,7 +635,6 @@ it('updates the editor elapsed label from the shared minute clock', async () => 
     kind: 'issue_comment' as const,
     target: { repository: 'example/web-app', issueNumber: 412 },
     startedAt: Date.now() - 59_000,
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -660,8 +649,7 @@ it('updates the editor elapsed label from the shared minute clock', async () => 
     ),
   )
   const before =
-    container.querySelector('.review-document-editor-status')?.textContent ??
-    null
+    container.querySelector('.review-document-opened')?.textContent ?? null
 
   await act(async () => {
     await vi.advanceTimersByTimeAsync(1_000)
@@ -670,15 +658,37 @@ it('updates the editor elapsed label from the shared minute clock', async () => 
   const snapshot = () => ({
     before,
     after:
-      container.querySelector('.review-document-editor-status')?.textContent ??
-      null,
+      container.querySelector('.review-document-opened')?.textContent ?? null,
     intervalCount: intervalSpy.mock.calls.length,
   })
   expect(snapshot()).toEqual({
-    before: 'In the editor · now',
-    after: 'In the editor · 1m',
+    before: 'Opened just now',
+    after: 'Opened 1m ago',
     intervalCount: 1,
   })
+})
+
+it('shows no time in the heading of a draft without an opened time', () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={{
+          id: 'fixture-issue-comment',
+          kind: 'issue_comment',
+          target: { repository: 'example/web-app', issueNumber: 412 },
+          canSave: true,
+          canFinish: true,
+        }}
+        frontmatter={{}}
+        body="Fixture comment"
+      />,
+    ),
+  )
+
+  expect(
+    container.querySelector('.review-document-heading-context')?.textContent,
+  ).toBe('Issue commentexample/web-app #412')
 })
 
 it('shows issue fields as typed metadata before the Markdown body', () => {
@@ -690,7 +700,6 @@ it('shows issue fields as typed metadata before the Markdown body', () => {
       issueNumber: 412,
       title: 'Delivery checks fail on the fourth attempt',
     },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -817,7 +826,6 @@ it('keeps malformed issue references visible as plain text', () => {
       issueNumber: 412,
       title: 'Delivery checks fail on the fourth attempt',
     },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -937,7 +945,6 @@ it.each([
     id: 'fixture-new-issue-related-titles',
     kind: 'draft' as const,
     target: { repository: 'sample-owner/sample-repo' },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -1120,7 +1127,6 @@ it('saves pending issue metadata when Save is clicked', async () => {
       repository: 'example/web-app',
       issueNumber: 412,
     },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -1189,7 +1195,6 @@ it('keeps the issue milestone available in Edit mode', () => {
     id: 'fixture-issue-body-milestone',
     kind: 'issue_body' as const,
     target: { repository: 'example/web-app', issueNumber: 412 },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -1251,7 +1256,6 @@ const approvalDocumentCases: {
       id: 'fixture-issue-body',
       kind: 'issue_body',
       target: { repository: 'example/mock-repo', issueNumber: 89 },
-      isEditor: true,
       canSave: true,
       canFinish: true,
     },
@@ -1275,7 +1279,6 @@ const approvalDocumentCases: {
         pullRequestNumber: 21,
         threadCount: 1,
       },
-      isEditor: true,
       canSave: true,
       canFinish: true,
     },
@@ -1332,7 +1335,6 @@ it('adds issue metadata values and saves the full frontmatter', async () => {
     id: 'fixture-issue-body',
     kind: 'issue_body' as const,
     target: { repository: 'example/mock-repo', issueNumber: 89 },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -1392,7 +1394,6 @@ it('updates parent issue using the issue frontmatter camelCase key', async () =>
     id: 'fixture-issue-body',
     kind: 'issue_body' as const,
     target: { repository: 'example/web-app', issueNumber: 412 },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -1440,7 +1441,6 @@ it('shows an issue comment body without its file metadata', () => {
     id: 'fixture-issue-comment',
     kind: 'issue_comment' as const,
     target: { repository: 'example/web-app', issueNumber: 412 },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -1489,7 +1489,6 @@ it('shows each review thread with its focused diff, reviewer comment, and action
       pullRequestNumber: 2049,
       threadCount: 2,
     },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -1618,7 +1617,6 @@ it('shows all PR review messages in order when there are no inline threads', () 
       pullRequestNumber: 2049,
       threadCount: 0,
     },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -1669,7 +1667,6 @@ it('updates a reply and resolve checkbox in the review threads draft', async () 
       pullRequestNumber: 2049,
       threadCount: 2,
     },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -1787,7 +1784,6 @@ it('shows wrapped mobile review replies without an inner textarea scroll', async
       threadCount: 1,
     },
     startedAt: Date.parse('2026-01-15T10:30:00Z'),
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -1891,7 +1887,6 @@ it('places the Full width action before Preview and Edit without framing the pre
           id: 'fixture-issue-comment',
           kind: 'issue_comment',
           target: { repository: 'example/web-app', issueNumber: 412 },
-          isEditor: true,
           canSave: true,
           canFinish: true,
         }}
@@ -1947,7 +1942,6 @@ it('omits the frontmatter section when a PR draft has only its title', () => {
           id: 'fixture-pr-draft',
           kind: 'pr_draft',
           target: { repository: 'example/service', branch: 'retry-policy' },
-          isEditor: true,
           canSave: true,
           canFinish: true,
         }}
@@ -1976,7 +1970,6 @@ it('starts the comparison below the draft status row without the title input', (
     id: 'fixture-pr-draft',
     kind: 'pr_draft' as const,
     target: { repository: 'example/service', branch: 'retry-policy' },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -2030,7 +2023,6 @@ it('marks nested conflict rows from the version Keep my version will retain', ()
     id: 'fixture-pr-draft',
     kind: 'pr_draft' as const,
     target: { repository: 'example/service', branch: 'retry-policy' },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -2105,7 +2097,6 @@ it('summarizes deleted body lines without showing the base value in comparison',
     id: 'fixture-pr-draft',
     kind: 'pr_draft' as const,
     target: { repository: 'example/service', branch: 'retry-policy' },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -2173,7 +2164,6 @@ it('does not offer Copy for a deleted-only previous body edit', () => {
           id: 'fixture-draft',
           kind: 'draft',
           target: { path: 'docs/retry-plan.md' },
-          isEditor: true,
           canSave: true,
           canFinish: true,
         }}
@@ -2248,7 +2238,6 @@ it('offers Copy for an added blank body line', async () => {
           id: 'fixture-draft',
           kind: 'draft',
           target: { path: 'docs/retry-plan.md' },
-          isEditor: true,
           canSave: true,
           canFinish: true,
         }}
@@ -2305,7 +2294,6 @@ it('aligns section value lines beside their labels', () => {
     id: 'fixture-pr-draft',
     kind: 'pr_draft' as const,
     target: { repository: 'example/service', branch: 'retry-policy' },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -2369,27 +2357,26 @@ it('aligns section value lines beside their labels', () => {
   ])
 })
 
-it('keeps a queued draft readable while disabling editing and review actions', async () => {
+it('keeps a draft that cannot be saved readable while disabling its actions', async () => {
   await page.viewport(390, 844)
   const summary = {
-    id: 'fixture-queued-draft',
+    id: 'fixture-unsavable-draft',
     kind: 'draft' as const,
     target: { path: 'docs/retry-plan.md' },
-    isEditor: false,
     canSave: false,
     canFinish: false,
   }
   const onSave = vi.fn()
   const onFinish = vi.fn()
-  function QueuedDraftHarness() {
+  function UnsavableDraftHarness() {
     const [view, setView] = useState<'edit' | 'preview'>('preview')
     return (
       <ReviewDocumentPanel
         summary={summary}
         canSave={false}
         canFinish={false}
-        frontmatter={{ title: 'Queued title', enabled: true }}
-        body="Queued draft body."
+        frontmatter={{ title: 'Unsavable title', enabled: true }}
+        body="Unsavable draft body."
         view={view}
         onViewChange={setView}
         onSave={onSave}
@@ -2399,7 +2386,7 @@ it('keeps a queued draft readable while disabling editing and review actions', a
   }
 
   root = createRoot(container)
-  act(() => root?.render(<QueuedDraftHarness />))
+  act(() => root?.render(<UnsavableDraftHarness />))
   const preview = {
     metadataInputsDisabled: Array.from(
       container.querySelectorAll<HTMLInputElement>(
@@ -2468,7 +2455,7 @@ it('keeps a queued draft readable while disabling editing and review actions', a
       metadataInputsDisabled: [true, true],
       saveDisabled: true,
       finishDisabled: true,
-      body: 'Queued draft body.',
+      body: 'Unsavable draft body.',
     },
     edit: {
       view: 'edit',
@@ -2602,7 +2589,6 @@ it.each([
                 title: 'Configure retry limits',
               },
               startedAt: Date.now(),
-              isEditor: true,
               canSave: true,
               canFinish: true,
             }}
@@ -2671,7 +2657,6 @@ it('keeps overflowing issue preview content horizontally reachable on mobile', (
                 title: 'Configure retry limits',
               },
               startedAt: Date.parse('2026-01-15T10:30:00Z'),
-              isEditor: true,
               canSave: true,
               canFinish: true,
             }}
@@ -2733,7 +2718,6 @@ it('keeps new issue draft controls reachable in a short desktop panel', async ()
             id: 'fixture-short-issue-draft',
             kind: 'draft',
             target: { repository: 'sample-owner/sample-repository' },
-            isEditor: true,
             canSave: true,
             canFinish: true,
           }}
@@ -2796,7 +2780,6 @@ it('creates a new issue draft or sends it back through its action buttons', asyn
           id: 'fixture-new-issue',
           kind: 'draft',
           target: { repository: 'sample-owner/sample-repository' },
-          isEditor: true,
           canSave: true,
           canFinish: true,
         }}
@@ -2845,7 +2828,6 @@ it('dims the buttons and says it is creating while the issue is created', () => 
           id: 'fixture-new-issue',
           kind: 'draft',
           target: { repository: 'sample-owner/sample-repository' },
-          isEditor: true,
           canSave: true,
           canFinish: true,
         }}
@@ -3034,7 +3016,6 @@ it('shows a new rewrite band while keeping previous edits in re-edit mode', () =
           id: 'fixture-pr-draft',
           kind: 'pr_draft',
           target: { repository: 'sample-owner/sample-repository' },
-          isEditor: true,
           canSave: true,
           canFinish: true,
         }}

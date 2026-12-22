@@ -25,7 +25,7 @@ pub(crate) fn load_review_state(
     load_review_state_from_connection(&connection, session_id)
 }
 
-pub(crate) fn load_review_state_from_connection(
+fn load_review_state_from_connection(
     connection: &Connection,
     session_id: &str,
 ) -> Result<Option<ReviewState>> {
