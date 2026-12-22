@@ -35,4 +35,6 @@ The `--no-review` option for `a gh pr-review reply push` skips editor approval o
 
 While a reply review is open, it also finishes when the PR is merged or closed. It finishes too when at least one thread has a local reply draft and every thread with a draft or a ticked `resolve` box is resolved on GitHub. These automatic completions, like completion by a push, are reported separately from an explicit approval: `reply review` returns 5.
 
+Automatic finish requests leave a tmux nvim editor running while it has unsaved input, so the review stays open until the input is saved or discarded and another finish request succeeds. The GitHub state monitor retries on its next polling interval; a reply push reports a warning and succeeds without retrying the finish request.
+
 Use `a gh pr-review reply --help` for command options. Bot reviewer selection is configured in armyknife configuration; its schema is in [`docs/config-schema.json`](../config-schema.json).

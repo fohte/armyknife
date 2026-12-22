@@ -140,9 +140,13 @@ pub(super) async fn save_document_for_session(
                             StatusCode::INTERNAL_SERVER_ERROR
                         }
                     })?;
-            if acknowledgement != b'0' {
-                tracing::warn!("review completion handler rejected the finish request");
-                return Err(StatusCode::INTERNAL_SERVER_ERROR.into());
+            match acknowledgement {
+                b'0' => {}
+                b'2' => return Err(ReviewDocumentSaveError::UnsavedEditorInput),
+                _ => {
+                    tracing::warn!("review completion handler rejected the finish request");
+                    return Err(StatusCode::INTERNAL_SERVER_ERROR.into());
+                }
             }
         } else {
             drop(review_lock);

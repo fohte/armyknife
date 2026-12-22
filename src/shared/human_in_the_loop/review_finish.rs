@@ -280,6 +280,7 @@ fn request_review_finish_at_path(
         b'1' => {
             Err(io::Error::other("review completion handler rejected the finish request").into())
         }
+        b'2' => Err(super::HumanInTheLoopError::ReviewEditorUnsavedInput),
         acknowledgement => Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("unexpected review finish acknowledgement: {acknowledgement}"),
@@ -336,13 +337,27 @@ mod tests {
     #[rstest]
     #[case::external_request_accepted(ReviewFinishReason::ExternalRequest, b'0', b'0', Ok(true))]
     #[case::push_request_accepted(ReviewFinishReason::RepliesPushed, b'p', b'0', Ok(true))]
-    #[case::rejected_request(ReviewFinishReason::ExternalRequest, b'0', b'1', Err(()))]
+    #[case::rejected_request(
+        ReviewFinishReason::ExternalRequest,
+        b'0',
+        b'1',
+        Err("IO error: review completion handler rejected the finish request".to_owned())
+    )]
+    #[case::unsaved_editor_input(
+        ReviewFinishReason::ExternalRequest,
+        b'0',
+        b'2',
+        Err(
+            "The review editor in tmux has unsaved input. Save or discard it in tmux before finishing the review."
+                .to_owned()
+        )
+    )]
     fn finish_request_signals_active_review_and_waits_for_acknowledgement(
         active_review: ActiveReview,
         #[case] reason: ReviewFinishReason,
         #[case] expected_signal: u8,
         #[case] acknowledgement: u8,
-        #[case] expected_result: std::result::Result<bool, ()>,
+        #[case] expected_result: std::result::Result<bool, String>,
     ) {
         let document_path = active_review.document_path;
         let finish_fifo_path = finish_request_fifo_path(&document_path);
@@ -378,7 +393,7 @@ mod tests {
             .expect("review actor should be ready");
 
         let result = (
-            request_review_finish(&symlink_path, reason).map_err(|_| ()),
+            request_review_finish(&symlink_path, reason).map_err(|error| error.to_string()),
             review_actor
                 .join()
                 .expect("review actor thread")
