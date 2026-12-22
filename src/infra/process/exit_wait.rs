@@ -68,7 +68,6 @@ fn wait_for_process_exit_with_kqueue(
     timeout: Option<Duration>,
 ) -> io::Result<bool> {
     use std::os::fd::AsRawFd;
-    use std::ptr;
 
     let pid = libc::pid_t::try_from(pid)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "PID is out of range"))?;
@@ -90,30 +89,7 @@ fn wait_for_process_exit_with_kqueue(
     {
         return Ok(true);
     }
-    let mut event = new_kevent(0, 0, 0, 0);
-    let timespec = timeout.map(|timeout| libc::timespec {
-        tv_sec: libc::time_t::try_from(timeout.as_secs()).unwrap_or(libc::time_t::MAX),
-        tv_nsec: libc::c_long::from(timeout.subsec_nanos()),
-    });
-    // SAFETY: `event` has room for one event and `timespec` outlives the call.
-    let ready = unsafe {
-        libc::kevent(
-            kq.as_raw_fd(),
-            ptr::null(),
-            0,
-            &mut event,
-            1,
-            timespec.as_ref().map_or(ptr::null(), ptr::from_ref),
-        )
-    };
-    if ready == -1 {
-        let error = io::Error::last_os_error();
-        if error.kind() == io::ErrorKind::Interrupted {
-            return wait_for_process_exit_with_kqueue(pid as u32, expected_start_time, timeout);
-        }
-        return Err(error);
-    }
-    Ok(ready != 0)
+    Ok(!wait_for_kqueue_events(kq.as_raw_fd(), 1, timeout)?.is_empty())
 }
 
 #[cfg(target_os = "linux")]

@@ -1,5 +1,4 @@
-//! Waits for a review to signal completion, or for the shpool shell running its editor to exit,
-//! without waking up periodically.
+//! Waits for a review to signal completion, or for the shpool shell running its editor to exit.
 
 use std::fs::File;
 use std::os::fd::AsRawFd;
@@ -282,7 +281,7 @@ mod tests {
             },
         )
         .map_err(|error| error.to_string());
-        // A wait that saw the hangup would sleep a whole fallback interval.
+        // Without the held writer, the polling fallback sleeps a whole interval on the hangup.
         let signal_arrived_promptly = started.elapsed() < Duration::from_millis(450);
         writer.join().expect("writer should finish");
 
