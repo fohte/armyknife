@@ -3,7 +3,7 @@ import '#components/mobile-sheet.css'
 import { type ReactNode, type RefObject, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 
-import { isInLayerAbove, useFocusTrap } from '#components/use-focus-trap'
+import { useFocusTrap } from '#components/use-focus-trap'
 
 type MobileSheetProps = {
   label: string
@@ -44,24 +44,33 @@ export function MobileSheet({
   useEffect(() => {
     if (!canDismiss) return
 
+    // A sheet opened from this one, or a dialog such as the full view of a file,
+    // is in a portal, outside this one's DOM.
+    const isInAnotherLayer = (target: EventTarget | null) => {
+      const layer =
+        target instanceof Element
+          ? target.closest('dialog, .mobile-sheet-overlay')
+          : null
+      return layer !== null && !layer.contains(overlayRef.current)
+    }
+
     const handlePointerDown = (event: PointerEvent) => {
       const overlay = overlayRef.current
       if (
         event.target instanceof Node &&
         overlay !== null &&
         !overlay.contains(event.target) &&
-        !isInLayerAbove(event.target, overlay)
+        !isInAnotherLayer(event.target)
       ) {
         onClose()
       }
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      const overlay = overlayRef.current
       if (
         event.key !== 'Escape' ||
         event.defaultPrevented ||
-        (overlay !== null && isInLayerAbove(event.target, overlay))
+        isInAnotherLayer(event.target)
       ) {
         return
       }

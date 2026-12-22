@@ -327,10 +327,13 @@ export const MarkdownMessage = memo(function MarkdownMessage({
     inline || highlightedLines !== undefined
       ? children
       : unwrapTaggedMessage(children)
-  const { requestReferences } = sessionLinks
+  const { requestReferences, requestItems } = sessionLinks
   useEffect(() => {
     requestReferences?.(findSessionIds(markdownSource))
   }, [markdownSource, requestReferences])
+  useEffect(() => {
+    requestItems?.(markdownSource)
+  }, [markdownSource, requestItems])
   const componentContext: MarkdownComponentContextValue = {
     webUis: sessionLinks.webUis ?? [],
     ...(imageSources === undefined ? {} : { imageSources }),

@@ -2,6 +2,7 @@ import { expect, it } from 'vitest'
 
 import {
   referenceFromUrl,
+  remarkLinkReferences,
   splitReferences,
 } from '#components/markdown-references'
 
@@ -45,6 +46,125 @@ it.each([
   },
 ])('splits $name', ({ value, expected }) => {
   expect(splitReferences(value, scope)).toEqual(expected)
+})
+
+const itemScope = {
+  sessionIds: new Set([firstId]),
+  taskNumbers: new Set(['1', '12']),
+  githubReferences: new Set([
+    'example-org/sample#12',
+    'to/file#12',
+    'tq-1/sample#12',
+  ]),
+}
+
+it.each([
+  {
+    name: 'tasks, keeping their written text',
+    value: 'TQ-12, tq-0012 and タスクtq-1.',
+    expected: [
+      {
+        reference: { kind: 'task', text: 'TQ-12', number: '12' },
+        text: 'TQ-12',
+      },
+      { reference: null, text: ', ' },
+      {
+        reference: { kind: 'task', text: 'tq-0012', number: '12' },
+        text: 'tq-0012',
+      },
+      { reference: null, text: ' and タスク' },
+      { reference: { kind: 'task', text: 'tq-1', number: '1' }, text: 'tq-1' },
+      { reference: null, text: '.' },
+    ],
+  },
+  {
+    name: 'no task within a word, a path or a URL, nor another spelling',
+    value:
+      'xtq-1 path/tq-1 tq-1-a tq-12a https://example.com/?q=tq-1 tq 12 #12',
+    expected: [
+      {
+        reference: null,
+        text: 'xtq-1 path/tq-1 tq-1-a tq-12a https://example.com/?q=tq-1 tq 12 #12',
+      },
+    ],
+  },
+  {
+    name: 'a GitHub reference, but none within a path or a URL',
+    value:
+      'Example-Org/sample#12 path/to/file#12 https://github.com/example-org/sample#12',
+    expected: [
+      {
+        reference: { kind: 'github', text: 'Example-Org/sample#12' },
+        text: 'Example-Org/sample#12',
+      },
+      {
+        reference: null,
+        text: ' path/to/file#12 https://github.com/example-org/sample#12',
+      },
+    ],
+  },
+  {
+    name: 'the longer of a task and a GitHub reference that start together',
+    value: 'tq-1/sample#12',
+    expected: [
+      {
+        reference: { kind: 'github', text: 'tq-1/sample#12' },
+        text: 'tq-1/sample#12',
+      },
+    ],
+  },
+])('splits $name', ({ value, expected }) => {
+  expect(splitReferences(value, itemScope)).toEqual(expected)
+})
+
+it('marks the tasks and GitHub items that a message mentions again', () => {
+  const text = (value: string) => ({ type: 'text', value })
+  const link = (url: string, value: string) => ({
+    type: 'link',
+    url: `https://watch-reference.invalid/${url}`,
+    children: [text(value)],
+  })
+  const tree = {
+    type: 'root',
+    children: [
+      {
+        type: 'paragraph',
+        children: [text(`tq-1 example-org/sample#12 ${firstId}`)],
+      },
+      {
+        type: 'paragraph',
+        children: [text(`TQ-01 Example-Org/sample#12 ${firstId}`)],
+      },
+    ],
+  }
+
+  remarkLinkReferences(itemScope)(tree)
+
+  expect(tree).toEqual({
+    type: 'root',
+    children: [
+      {
+        type: 'paragraph',
+        children: [
+          link('tq-1', 'tq-1'),
+          text(' '),
+          link('example-org/sample#12', 'example-org/sample#12'),
+          text(' '),
+          link(firstId, firstId),
+        ],
+      },
+      {
+        type: 'paragraph',
+        children: [
+          link('!TQ-01', 'TQ-01'),
+          text(' '),
+          link('!Example-Org/sample#12', 'Example-Org/sample#12'),
+          text(' '),
+          link(firstId, firstId),
+        ],
+      },
+    ],
+  })
 })
 
 it.each([

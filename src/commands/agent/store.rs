@@ -13,6 +13,7 @@ use super::types::{
 };
 use crate::infra::tmux;
 use crate::shared::cache;
+use crate::shared::file_lock::LockedFile;
 
 mod archive;
 mod cleanup;
@@ -88,14 +89,14 @@ pub(crate) fn watch_web_until_done_results_from(
 pub(crate) fn lock_watch_web_until_done_delivery_from(
     sessions_dir: &Path,
     session_id: &str,
-) -> Result<fs::File> {
+) -> Result<LockedFile> {
     database::lock_watch_web_until_done_delivery(sessions_dir, session_id)
 }
 
 pub(crate) fn lock_watch_web_until_done_task_from(
     sessions_dir: &Path,
     task_id: &str,
-) -> Result<fs::File> {
+) -> Result<LockedFile> {
     database::lock_watch_web_until_done_task(sessions_dir, task_id)
 }
 
@@ -221,7 +222,7 @@ pub fn crit_dir() -> Result<PathBuf> {
         .ok_or_else(|| CcError::CacheDirNotFound.into())
 }
 
-pub(crate) fn lock_crit_port_from(sessions_dir: &Path, port: u16) -> Result<fs::File> {
+pub(crate) fn lock_crit_port_from(sessions_dir: &Path, port: u16) -> Result<LockedFile> {
     database::lock_crit_port(sessions_dir, port)
 }
 
@@ -823,7 +824,7 @@ pub(crate) fn lock_agent_proposal_resolution_from(
     sessions_dir: &Path,
     session_id: &str,
     seq: i64,
-) -> Result<std::fs::File> {
+) -> Result<LockedFile> {
     database::lock_agent_proposal_resolution(sessions_dir, session_id, seq)
 }
 
@@ -910,7 +911,7 @@ pub(crate) fn resolve_agent_todo_from_with_reason(
 pub(crate) fn lock_agent_todo_resolution(
     sessions_dir: &Path,
     session_id: &str,
-) -> Result<std::fs::File> {
+) -> Result<LockedFile> {
     database::lock_agent_todo_resolution(sessions_dir, session_id)
 }
 

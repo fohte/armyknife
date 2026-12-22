@@ -10,6 +10,10 @@ import { retrySource } from '#components/file-story-fixtures.test'
 import { MarkdownSessionLinksProvider } from '#components/markdown-session-links'
 import { PendingCards } from '#components/pending-cards'
 import { ReferencedFilesProvider } from '#referenced-files-provider'
+import {
+  createReferencedItemStores,
+  ReferencedItemsContext,
+} from '#referenced-items'
 import type { PendingCard, Session } from '#types'
 
 let container: HTMLDivElement
@@ -242,6 +246,58 @@ it("looks up the paths of a received message in the sender's repository", async 
   ])
 })
 
+it('links a file, a session, a task and a pull request of one message', async () => {
+  const id = '0f9a3c1e-5b7d-4e2a-9c4f-1d6b8a2e7f30'
+  const pullRequest = 'sample-org/example-service#2061'
+  vi.stubGlobal('fetch', () =>
+    Promise.resolve(
+      Response.json({
+        sessions: [],
+        files: [{ session_id: 'session-a', path: 'src/notify/retry.ts' }],
+        tasks: {
+          found: [
+            {
+              number: 2048,
+              title: 'Pass the retry limit through the config',
+              state: 'todo',
+              priority: 2,
+              labels: [],
+            },
+          ],
+          failed: [],
+        },
+        github: {
+          found: [
+            {
+              reference: pullRequest,
+              title: 'Move notification retries into retry()',
+              kind: 'pull_request',
+              state: 'open',
+            },
+          ],
+          failed: [],
+        },
+      }),
+    ),
+  )
+  root.render(
+    <ReferencedItemsContext.Provider value={createReferencedItemStores()}>
+      <MarkdownSessionLinksProvider
+        sessions={[{ id, repo: 'example/sample', task: null }]}
+      >
+        {messageRow({
+          type: 'assistant',
+          text: `Read \`src/notify/retry.ts\`, \`${id}\`, \`tq-2048\` and \`${pullRequest}\`.`,
+        })}
+      </MarkdownSessionLinksProvider>
+    </ReferencedItemsContext.Provider>,
+  )
+
+  await expect
+    .poll(() => texts('.reference-link'))
+    .toEqual(['src/notify/retry.ts', id, 'tq-2048', pullRequest])
+})
+
 it("opens a file of another session's waiting card and keeps the list on Esc", async () => {
   // The list opens upward from the line.
   container.style.paddingTop = 'calc(100dvh - 80px)'
@@ -312,5 +368,11 @@ it('opens a file from the phone sheet of waiting cards without closing it', asyn
   await expect.poll(shownInPendingList).toEqual({ ...opened, wholeFile: true })
 
   await userEvent.click(page.getByTitle('Close (Esc)'))
+  await expect.poll(shownInPendingList).toEqual(opened)
+
+  await userEvent.click(openWholeFile())
+  await expect.poll(shownInPendingList).toEqual({ ...opened, wholeFile: true })
+
+  await userEvent.keyboard('{Escape}')
   await expect.poll(shownInPendingList).toEqual(opened)
 })

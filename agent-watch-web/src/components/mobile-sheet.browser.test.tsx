@@ -238,6 +238,68 @@ it('stays open under a sheet opened from it', async () => {
   expect(openSheets()).toEqual(['Outer sheet'])
 })
 
+// Keeps its own open state, so that opening the second sheet does not re-render
+// the first one, which would reorder their key listeners.
+function SecondSheetOpener() {
+  const [open, setOpen] = useState(false)
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          setOpen(true)
+        }}
+      >
+        Open another
+      </button>
+      {open ? (
+        <MobileSheet
+          label="Second sheet"
+          onClose={() => {
+            setOpen(false)
+          }}
+          portal
+        >
+          <button type="button">Second action</button>
+        </MobileSheet>
+      ) : null}
+    </>
+  )
+}
+
+it('closes only the sheet opened from another one with Escape', async () => {
+  const onFirstClose = vi.fn()
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <MobileSheet label="First sheet" onClose={onFirstClose}>
+        <SecondSheetOpener />
+      </MobileSheet>,
+    )
+  })
+  const opener = container.querySelector<HTMLButtonElement>('button')
+  if (opener === null) throw new Error('The second sheet opener is missing')
+  await act(async () => {
+    await userEvent.click(opener)
+  })
+  await act(async () => {
+    await userEvent.keyboard('{Escape}')
+  })
+
+  const snapshot = () => ({
+    firstCloseCalls: onFirstClose.mock.calls,
+    dialogs: Array.from(
+      document.querySelectorAll('[role="dialog"]'),
+      (dialog) => dialog.getAttribute('aria-label'),
+    ),
+  })
+  expect(snapshot()).toEqual({
+    firstCloseCalls: [],
+    dialogs: ['First sheet'],
+  })
+})
+
 it('keeps a non-dismissible full-screen sheet open', async () => {
   const onClose = vi.fn()
   await openSheet({

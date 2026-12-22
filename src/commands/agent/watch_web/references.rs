@@ -2,7 +2,12 @@
 //! carry. Each kind of reference has its own key in the request and the response, and its own
 //! lookup module.
 
+mod cache;
 mod files;
+mod github;
+mod tasks;
+
+use std::sync::Arc;
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -10,6 +15,9 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
+use self::cache::{AnswerCache, Lookup};
+use self::github::GithubReference;
+use self::tasks::TaskReference;
 use super::sessions::{ReferencedSessions, SessionView};
 use crate::commands::agent::store::WatchWebReadStore;
 
@@ -19,6 +27,12 @@ struct ReferencesRequest {
     sessions: Vec<String>,
     #[serde(default)]
     files: Vec<files::FileReference>,
+    /// tq task numbers.
+    #[serde(default)]
+    tasks: Vec<u32>,
+    /// GitHub issues and pull requests as `<owner>/<repo>#<number>`.
+    #[serde(default)]
+    github: Vec<String>,
     /// Asks outside services before answering. Without it, the answer holds only what is
     /// recorded or cached here.
     #[serde(default)]
@@ -29,22 +43,49 @@ struct ReferencesRequest {
 struct ReferencesResponse {
     sessions: Vec<SessionView>,
     files: Vec<files::FileReference>,
+    tasks: Lookup<u32, TaskReference>,
+    github: Lookup<String, GithubReference>,
+}
+
+#[derive(Clone)]
+struct References {
+    sessions: ReferencedSessions,
+    store: WatchWebReadStore,
+    tasks: Arc<AnswerCache<u32, TaskReference>>,
+    github: Arc<AnswerCache<String, GithubReference>>,
 }
 
 pub(super) fn router(sessions: ReferencedSessions, store: WatchWebReadStore) -> Router {
     Router::new()
         .route("/references", post(references))
-        .with_state((sessions, store.clone()))
+        .with_state(References {
+            sessions,
+            store: store.clone(),
+            tasks: Arc::default(),
+            github: Arc::default(),
+        })
         .route("/references/file", get(files::content))
         .with_state(store)
 }
 
 async fn references(
-    State((sessions, store)): State<(ReferencedSessions, WatchWebReadStore)>,
+    State(state): State<References>,
     Json(request): Json<ReferencesRequest>,
 ) -> Result<Json<ReferencesResponse>, StatusCode> {
+    let (sessions, files, tasks, github) = tokio::join!(
+        state.sessions.lookup(&request.sessions, request.wait),
+        files::lookup(state.store, request.files),
+        state
+            .tasks
+            .lookup(&request.tasks, request.wait, tasks::fetch),
+        state
+            .github
+            .lookup(&request.github, request.wait, github::fetch),
+    );
     Ok(Json(ReferencesResponse {
-        sessions: sessions.lookup(&request.sessions, request.wait).await?,
-        files: files::lookup(store, request.files).await?,
+        sessions: sessions?,
+        files: files?,
+        tasks,
+        github,
     }))
 }

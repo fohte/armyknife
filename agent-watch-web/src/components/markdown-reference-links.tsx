@@ -1,6 +1,8 @@
 import { createContext, type ReactNode, useContext } from 'react'
 
+import { ItemLink } from '#components/item-link'
 import {
+  isRepeatedReferenceUrl,
   type Reference,
   referenceFromUrl,
   remarkLinkReferences,
@@ -15,25 +17,48 @@ import type { SyntaxCodeBlockLink } from '#components/syntax-code-block'
 export const ReferencesAsWritten = createContext(false)
 
 export function useReferenceLinks() {
-  const { sessionIds, onSelectSession, isMobile } = useMarkdownSessionLinks()
+  const {
+    sessionIds,
+    taskNumbers,
+    githubReferences,
+    onSelectSession,
+    isMobile,
+  } = useMarkdownSessionLinks()
   const asWritten = useContext(ReferencesAsWritten)
-  const scope = { sessionIds }
+  const scope = { sessionIds, taskNumbers, githubReferences }
 
   const renderReference = (
     reference: Reference,
     children: ReactNode,
-    { key, titled }: { key?: string; titled?: boolean },
-  ) => (
-    <SessionLink
-      key={key}
-      onSelectSession={onSelectSession}
-      sessionId={reference.sessionId}
-      sheet={isMobile}
-      titled={titled}
-    >
-      {children}
-    </SessionLink>
-  )
+    {
+      key,
+      titled,
+      repeated,
+    }: { key?: string; titled?: boolean; repeated?: boolean },
+  ) =>
+    reference.kind === 'session' ? (
+      <SessionLink
+        key={key}
+        onSelectSession={onSelectSession}
+        sessionId={reference.sessionId}
+        sheet={isMobile}
+        titled={titled}
+      >
+        {children}
+      </SessionLink>
+    ) : (
+      <ItemLink
+        key={key}
+        reference={reference}
+        // A task or GitHub item has its title on the first mention only.
+        display={
+          titled !== true ? 'written' : repeated === true ? 'number' : 'title'
+        }
+        sheet={isMobile}
+      >
+        {children}
+      </ItemLink>
+    )
 
   // Code keeps its characters, so references in it get no icon or title.
   const renderParts = (code: string): ReactNode[] =>
@@ -71,7 +96,10 @@ export function useReferenceLinks() {
       if (reference === undefined) return null
       return reference === null
         ? children
-        : renderReference(reference, children, { titled: !asWritten })
+        : renderReference(reference, children, {
+            titled: !asWritten,
+            repeated: isRepeatedReferenceUrl(href),
+          })
     },
   }
 }

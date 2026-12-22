@@ -314,6 +314,190 @@ it.each([
   },
 )
 
+function captureReviewDocumentHeadingLayout(size: 'desktop' | 'phone') {
+  const summary: ReviewDocumentSummary = {
+    id: 'fixture-issue-comment',
+    kind: 'issue_comment',
+    target: {
+      repository: 'example/web-app',
+      issueNumber: 42,
+      title:
+        'AnUnbrokenIssueTitleThatKeepsGoingAcrossTheViewportWithoutClippingOrEllipsisInBothDesktopAndPhoneLayouts',
+    },
+    canSave: true,
+    canFinish: true,
+  }
+  const render = (conflict: 'synced' | 'reedit') => {
+    root = createRoot(container)
+    act(() =>
+      root?.render(
+        <div
+          className="session-status-panel"
+          data-size={size}
+          style={{
+            width: size === 'phone' ? '390px' : '640px',
+            display: 'flex',
+          }}
+        >
+          <ReviewDocumentPanel
+            summary={summary}
+            frontmatter={{ title: 'Fixture title' }}
+            body="Fixture body"
+            conflict={conflict}
+            syncedAt="2026-11-29T09:35:00.000Z"
+            conflictUpdatedAt="2026-11-29T09:35:00.000Z"
+            newerVersionAvailable
+            previousEdits={[{ field: 'Issue title', value: 'Earlier title' }]}
+          />
+        </div>,
+      ),
+    )
+  }
+  const cleanup = () => {
+    act(() => root?.unmount())
+    root = null
+    container.replaceChildren()
+  }
+
+  render('synced')
+  const header = container.querySelector('.review-document-header')
+  const context = container.querySelector('.review-document-heading-context')
+  const title = container.querySelector('.review-document-title')
+  const description = container.querySelector('.review-document-description')
+  const synced = container.querySelector('.review-document-synced')
+  const content = container.querySelector('.review-document-content')
+  const titleStyle = title === null ? null : getComputedStyle(title)
+  const titleRange = document.createRange()
+  if (title !== null) titleRange.selectNodeContents(title)
+  const syncedIcon = synced?.querySelector('svg')
+  const headingLayout = {
+    paddingTop: header === null ? null : getComputedStyle(header).paddingTop,
+    paddingBottom:
+      header === null ? null : getComputedStyle(header).paddingBottom,
+    contextFontSize:
+      context === null ? null : getComputedStyle(context).fontSize,
+    contextPaddingInline:
+      context === null
+        ? null
+        : `${getComputedStyle(context).paddingLeft} ${getComputedStyle(context).paddingRight}`,
+    titleFontSize: titleStyle?.fontSize ?? null,
+    titlePaddingInline:
+      title === null
+        ? null
+        : `${getComputedStyle(title).paddingLeft} ${getComputedStyle(title).paddingRight}`,
+    titleFits: title === null ? null : title.scrollWidth <= title.clientWidth,
+    titleWraps: title === null ? null : titleRange.getClientRects().length > 1,
+    descriptionFontSize:
+      description === null ? null : getComputedStyle(description).fontSize,
+    descriptionOverflowWrap:
+      description === null ? null : getComputedStyle(description).overflowWrap,
+    synced: {
+      insideHeader: synced?.parentElement === header,
+      lastInHeader:
+        synced?.parentElement === header && header?.lastElementChild === synced,
+      insideContent: content?.contains(synced) ?? false,
+      fontSize: synced === null ? null : getComputedStyle(synced).fontSize,
+      paddingInline:
+        synced === null
+          ? null
+          : `${getComputedStyle(synced).paddingLeft} ${getComputedStyle(synced).paddingRight}`,
+      paddingTop: synced === null ? null : getComputedStyle(synced).paddingTop,
+      role: synced?.getAttribute('role'),
+      borderBottomWidth:
+        synced === null ? null : getComputedStyle(synced).borderBottomWidth,
+      icon: {
+        hiddenFromAssistiveTechnology: syncedIcon?.getAttribute('aria-hidden'),
+        width: syncedIcon?.getAttribute('width'),
+        strokeWidth: syncedIcon?.getAttribute('stroke-width'),
+      },
+    },
+  }
+  cleanup()
+
+  render('reedit')
+  const reeditHeader = container.querySelector('.review-document-header')
+  const noticesList = Array.from(
+    container.querySelectorAll('.review-document-navigation-notices'),
+  )
+  const notices = noticesList[0] ?? null
+  const band = container.querySelector('.review-document-conflict-band')
+  const previousEdits = container.querySelector(
+    '.review-document-previous-edits',
+  )
+  const reeditContent = container.querySelector('.review-document-content')
+  const result = {
+    heading: headingLayout,
+    notices: {
+      count: noticesList.length,
+      adjacentToHeader:
+        reeditHeader !== null &&
+        notices !== null &&
+        reeditHeader.getBoundingClientRect().bottom ===
+          notices.getBoundingClientRect().top,
+      bothOutsideHeader:
+        notices !== null &&
+        reeditHeader !== null &&
+        !reeditHeader.contains(notices) &&
+        band?.parentElement === notices &&
+        previousEdits?.parentElement === notices,
+      bandBeforePreviousEdits:
+        band !== null &&
+        previousEdits !== null &&
+        (band.compareDocumentPosition(previousEdits) &
+          Node.DOCUMENT_POSITION_FOLLOWING) !==
+          0,
+      outsideContent: !(reeditContent?.contains(notices) ?? false),
+    },
+  }
+  cleanup()
+  return result
+}
+
+it.each([
+  { name: 'desktop', size: 'desktop' as const },
+  { name: 'phone', size: 'phone' as const },
+])('matches draft heading layout on $name', ({ size }) => {
+  const fontSize = size === 'phone' ? '12.5px' : '12px'
+  const titleFontSize = size === 'phone' ? '16px' : '15px'
+  const horizontalPadding = size === 'phone' ? '16px 16px' : '18px 18px'
+  expect(captureReviewDocumentHeadingLayout(size)).toEqual({
+    heading: {
+      paddingTop: '10px',
+      paddingBottom: '12px',
+      contextFontSize: fontSize,
+      contextPaddingInline: horizontalPadding,
+      titleFontSize,
+      titlePaddingInline: '0px 0px',
+      titleFits: true,
+      titleWraps: true,
+      descriptionFontSize: fontSize,
+      descriptionOverflowWrap: 'anywhere',
+      synced: {
+        insideHeader: true,
+        lastInHeader: true,
+        insideContent: false,
+        fontSize,
+        paddingInline: horizontalPadding,
+        paddingTop: '0px',
+        role: 'status',
+        borderBottomWidth: '0px',
+        icon: {
+          hiddenFromAssistiveTechnology: 'true',
+          width: '12',
+          strokeWidth: '2.25',
+        },
+      },
+    },
+    notices: {
+      count: 1,
+      adjacentToHeader: true,
+      bothOutsideHeader: true,
+      bandBeforePreviousEdits: true,
+      outsideContent: true,
+    },
+  })
+})
+
 it('posts an issue comment through its action button and preserves Send back', async () => {
   const summary = {
     id: 'fixture-issue-comment',
@@ -2393,6 +2577,7 @@ it('starts the comparison below the draft status row without the title input', (
     const comparison = container.querySelector('.review-document-conflict')
     return {
       draftTitle: container.querySelector('textarea[aria-label="Draft title"]'),
+      conflictBand: container.querySelector('.review-document-conflict-band'),
       comparisonFollowsStatusRow:
         statusRow !== null &&
         comparison !== null &&
@@ -2403,6 +2588,7 @@ it('starts the comparison below the draft status row without the title input', (
   }
   expect(snapshot()).toEqual({
     draftTitle: null,
+    conflictBand: null,
     comparisonFollowsStatusRow: true,
   })
 })
@@ -3420,6 +3606,24 @@ it('shows a new rewrite band while keeping previous edits in re-edit mode', () =
   const snapshot = () => ({
     band: container.querySelector('.review-document-conflict-band')
       ?.textContent,
+    noticesCount: container.querySelectorAll(
+      '.review-document-navigation-notices',
+    ).length,
+    noticesOutsideHeader:
+      container.querySelector('.review-document-navigation-notices')
+        ?.parentElement === container.querySelector('.review-document-panel'),
+    noticesImmediatelyAfterHeader: (() => {
+      const header = container.querySelector('.review-document-header')
+      const notices = container.querySelector(
+        '.review-document-navigation-notices',
+      )
+      return (
+        header !== null &&
+        notices !== null &&
+        header.getBoundingClientRect().bottom ===
+          notices.getBoundingClientRect().top
+      )
+    })(),
     noticesBeforeTitle: (() => {
       const notices = container.querySelector(
         '.review-document-navigation-notices',
@@ -3440,6 +3644,9 @@ it('shows a new rewrite band while keeping previous edits in re-edit mode', () =
   })
   expect(snapshot()).toEqual({
     band: 'Updated by the agent · your edits are keptCompare',
+    noticesCount: 1,
+    noticesOutsideHeader: true,
+    noticesImmediatelyAfterHeader: true,
     noticesBeforeTitle: true,
     previousEdits: ['PR titleMy first editCopy'],
   })

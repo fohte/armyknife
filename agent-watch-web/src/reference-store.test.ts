@@ -1,7 +1,7 @@
 import { errAsync, okAsync, ResultAsync } from 'neverthrow'
-import { expect, it, vi } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 
-import { createReferenceStore } from '#reference-store'
+import { createReferenceStore, lookupFailed } from '#reference-store'
 
 type LookUp = (
   keys: string[],
@@ -76,6 +76,76 @@ it('looks up a failed key again only when retried', async () => {
     failed: { status: 'failed' },
     second: 'Known page',
     lookedUp: [[['known']], [['known']]],
+  })
+})
+
+it('fails only the keys that the answer could not look up', async () => {
+  const store = createReferenceStore<string>({
+    lookUp: () =>
+      okAsync(
+        new Map<string, string | typeof lookupFailed>([
+          ['known', 'Known page'],
+          ['broken', lookupFailed],
+        ]),
+      ),
+  })
+
+  store.request(['known', 'broken', 'unknown'])
+  await flushAnswers()
+
+  const getActual = () => ({
+    known: store.get('known'),
+    broken: store.get('broken'),
+    unknown: store.get('unknown'),
+  })
+  expect(getActual()).toEqual({
+    known: { status: 'found', value: 'Known page' },
+    broken: { status: 'failed' },
+    unknown: { status: 'missing' },
+  })
+})
+
+it('looks up a stale key again, showing the old answer until a new one', async () => {
+  onTestFinished(() => {
+    vi.useRealTimers()
+  })
+  const second = deferredAnswer()
+  const lookUp = vi
+    .fn<LookUp>()
+    .mockReturnValueOnce(found('Known page'))
+    .mockReturnValueOnce(second.answer)
+    .mockReturnValueOnce(errAsync('unavailable'))
+  const store = createReferenceStore({ lookUp, staleAfterMs: 60_000 })
+  const requestAt = async (time: number) => {
+    vi.setSystemTime(time)
+    store.request(['known'])
+    await flushAnswers()
+    return { entry: store.get('known'), lookUps: lookUp.mock.calls.length }
+  }
+
+  const first = await requestAt(0)
+  const fresh = await requestAt(59_999)
+  const whileRefreshing = await requestAt(60_000)
+  second.resolve(new Map([['known', 'Renamed page']]))
+  await flushAnswers()
+  const refreshed = store.get('known')
+  const afterFailure = await requestAt(120_000)
+
+  const getActual = () => ({
+    first,
+    fresh,
+    whileRefreshing,
+    refreshed,
+    afterFailure,
+  })
+  const known = { status: 'found', value: 'Known page' }
+  const renamed = { status: 'found', value: 'Renamed page' }
+  expect(getActual()).toEqual({
+    first: { entry: known, lookUps: 1 },
+    fresh: { entry: known, lookUps: 1 },
+    whileRefreshing: { entry: known, lookUps: 2 },
+    refreshed: renamed,
+    afterFailure: { entry: renamed, lookUps: 3 },
   })
 })
 

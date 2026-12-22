@@ -7,13 +7,23 @@ import {
 } from 'react'
 
 import { reuseEqualValue } from '#components/conversation-message-sharing'
+import {
+  findGithubReferences,
+  findTaskNumbers,
+} from '#components/markdown-references'
 import { useReferenceKeys } from '#reference-store'
+import { ReferencedItemsContext } from '#referenced-items'
 import { ReferencedSessionsContext } from '#referenced-sessions'
 import type { SessionLinkTarget } from '#types'
 
 type MarkdownSessionLinksValue = {
   isMobile?: boolean | undefined
   sessionIds: ReadonlySet<string>
+  // The tasks and GitHub items that become links where session IDs do.
+  taskNumbers?: ReadonlySet<string>
+  githubReferences?: ReadonlySet<string>
+  // Looks up the tasks and GitHub items that a message mentions.
+  requestItems?: (markdown: string) => void
   onSelectSession?: (id: string) => void
   onSelectMessage?: (sessionId: string, messageId: string) => void
   webUis?: readonly WebUiLinkTarget[]
@@ -44,7 +54,14 @@ export function MarkdownSessionLinksProvider({
   onSelectMessage,
   webUis = [],
   onOpenWebUi,
-}: Omit<MarkdownSessionLinksValue, 'sessionIds' | 'requestReferences'> & {
+}: Omit<
+  MarkdownSessionLinksValue,
+  | 'sessionIds'
+  | 'taskNumbers'
+  | 'githubReferences'
+  | 'requestItems'
+  | 'requestReferences'
+> & {
   children: ReactNode
   sessions: readonly SessionLinkTarget[]
 }) {
@@ -80,6 +97,19 @@ export function MarkdownSessionLinksProvider({
           },
     [listedIds, references],
   )
+  const items = useContext(ReferencedItemsContext)
+  const taskNumbers = useReferenceKeys(items?.tasks)
+  const githubReferences = useReferenceKeys(items?.github)
+  const requestItems = useMemo(
+    () =>
+      items === null
+        ? undefined
+        : (markdown: string) => {
+            items.tasks.request(findTaskNumbers(markdown))
+            items.github.request(findGithubReferences(markdown))
+          },
+    [items],
+  )
   const currentTargets = useMemo(
     () =>
       new Map(sessions.map((session) => [session.id.toLowerCase(), session])),
@@ -111,6 +141,9 @@ export function MarkdownSessionLinksProvider({
       isMobile,
       webUis: stableWebUis,
       ...(requestReferences === undefined ? {} : { requestReferences }),
+      taskNumbers,
+      githubReferences,
+      ...(requestItems === undefined ? {} : { requestItems }),
       ...(onSelectSession === undefined
         ? {}
         : { onSelectSession: stableCallbacks.onSelectSession }),
@@ -127,7 +160,10 @@ export function MarkdownSessionLinksProvider({
       isMobile,
       onSelectSession !== undefined,
       requestReferences,
+      requestItems,
       sessionIds,
+      taskNumbers,
+      githubReferences,
       stableCallbacks,
       stableWebUis,
     ],

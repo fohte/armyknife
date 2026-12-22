@@ -41,6 +41,10 @@ struct MilestoneSummary {
 #[derive(Debug, Deserialize)]
 struct GraphQLError {
     message: String,
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    /// Aliases leading to the field that the error is about.
+    path: Option<Vec<serde_json::Value>>,
 }
 
 /// GitHub API client using reqwest.

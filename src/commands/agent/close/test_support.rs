@@ -9,6 +9,7 @@ use rstest::fixture;
 
 use super::super::types::{Engine, Session, SessionStatus, TmuxInfo};
 use super::CloseRuntime;
+use crate::shared::file_lock::LockedFile;
 
 #[fixture]
 pub(super) fn tmux_info() -> TmuxInfo {
@@ -133,10 +134,7 @@ impl Default for FakeRuntime {
 }
 
 impl CloseRuntime for FakeRuntime {
-    fn lock_watch_web_until_done_delivery(
-        &self,
-        session_id: &str,
-    ) -> Result<Option<std::fs::File>> {
+    fn lock_watch_web_until_done_delivery(&self, session_id: &str) -> Result<Option<LockedFile>> {
         self.delivery_lock_requests
             .borrow_mut()
             .push(session_id.to_owned());
