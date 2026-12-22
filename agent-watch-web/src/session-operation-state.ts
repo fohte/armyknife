@@ -156,50 +156,28 @@ export function applyConversationOperation(
       })
       break
     case 'proposal_answer':
-      if (ownsOperation) {
-        messages = updateChatItems(messages, (message) =>
-          message.type === 'proposal' && message.seq === operation.seq
-            ? {
-                ...message,
-                answer: {
-                  choice: operation.choice,
-                  comment: operation.comment,
-                },
-                resolved: true,
-              }
-            : message,
+      if (!ownsOperation) {
+        pendingDescendantCards = pendingDescendantCards?.filter(
+          (card) =>
+            !(
+              card.sessionId === operation.sessionId &&
+              card.item.type === 'proposal' &&
+              card.item.seq === operation.seq
+            ),
         )
       }
-      pendingDescendantCards = pendingDescendantCards?.filter(
-        (card) =>
-          !(
-            card.sessionId === operation.sessionId &&
-            card.item.type === 'proposal' &&
-            card.item.seq === operation.seq
-          ),
-      )
       break
     case 'todo_resolve':
-      if (ownsOperation) {
-        messages = updateChatItems(messages, (message) =>
-          message.type === 'todo' && message.seq === operation.seq
-            ? {
-                ...message,
-                completed: true,
-                resolution: operation.resolution,
-                comment: operation.comment,
-              }
-            : message,
+      if (!ownsOperation) {
+        pendingDescendantCards = pendingDescendantCards?.filter(
+          (card) =>
+            !(
+              card.sessionId === operation.sessionId &&
+              card.item.type === 'todo' &&
+              card.item.seq === operation.seq
+            ),
         )
       }
-      pendingDescendantCards = pendingDescendantCards?.filter(
-        (card) =>
-          !(
-            card.sessionId === operation.sessionId &&
-            card.item.type === 'todo' &&
-            card.item.seq === operation.seq
-          ),
-      )
       break
     case 'todo_fold':
       if (ownsOperation) {
@@ -321,22 +299,40 @@ export function isConversationOperationConfirmed(
       )
     }
     case 'proposal_answer':
-      return conversation.messages.some(
-        (message) =>
-          message.type === 'proposal' &&
-          message.seq === operation.seq &&
-          message.answer?.choice === operation.choice &&
-          message.answer.comment === operation.comment &&
-          message.resolved,
+      return (
+        conversation.messages.some(
+          (message) =>
+            message.type === 'proposal' &&
+            message.seq === operation.seq &&
+            message.answer?.choice === operation.choice &&
+            message.answer.comment === operation.comment &&
+            message.resolved,
+        ) ||
+        (conversation.pendingDescendantCards !== undefined &&
+          !conversation.pendingDescendantCards.some(
+            (card) =>
+              card.sessionId === operation.sessionId &&
+              card.item.type === 'proposal' &&
+              card.item.seq === operation.seq,
+          ))
       )
     case 'todo_resolve':
-      return conversation.messages.some(
-        (message) =>
-          message.type === 'todo' &&
-          message.seq === operation.seq &&
-          message.completed &&
-          message.resolution === operation.resolution &&
-          message.comment === operation.comment,
+      return (
+        conversation.messages.some(
+          (message) =>
+            message.type === 'todo' &&
+            message.seq === operation.seq &&
+            message.completed &&
+            message.resolution === operation.resolution &&
+            message.comment === operation.comment,
+        ) ||
+        (conversation.pendingDescendantCards !== undefined &&
+          !conversation.pendingDescendantCards.some(
+            (card) =>
+              card.sessionId === operation.sessionId &&
+              card.item.type === 'todo' &&
+              card.item.seq === operation.seq,
+          ))
       )
     case 'todo_fold':
       return conversation.messages.some(

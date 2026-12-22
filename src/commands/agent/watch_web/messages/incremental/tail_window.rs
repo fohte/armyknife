@@ -2,6 +2,7 @@ use anyhow::Result;
 use std::time::Instant;
 
 use super::super::cache::{MessageCache, TailWindowParserState, TranscriptFingerprint};
+use super::super::items::is_pending_card;
 use super::super::log_tail_window_fallback;
 use super::super::parser;
 use super::super::parser::cards::filter_additional_cards_after_tail_window;
@@ -381,15 +382,7 @@ fn filter_proposals_after_tail_window(
 ) -> Vec<ProposalItem> {
     proposals
         .iter()
-        .filter(|proposal| {
-            matches!(
-                &proposal.item,
-                ChatItem::Proposal {
-                    resolved: false,
-                    ..
-                }
-            ) || proposal.position_timestamp() >= cutoff
-        })
+        .filter(|proposal| is_pending_card(&proposal.item) || proposal.created_at >= cutoff)
         .cloned()
         .collect()
 }
@@ -401,8 +394,9 @@ fn filter_todos_after_tail_window(
     todos
         .iter()
         .filter(|todo| {
-            todo.completed_at
-                .is_none_or(|completed_at| completed_at >= cutoff)
+            is_pending_card(&super::super::pending_cards::todo_chat_item(
+                (*todo).clone(),
+            )) || todo.created_at >= cutoff
         })
         .cloned()
         .collect()
@@ -511,7 +505,7 @@ mod tests {
     }
 
     #[test]
-    fn tail_window_renders_pending_cards_and_recently_resolved_cards() {
+    fn tail_window_keeps_pending_cards_and_recent_cards_registered_after_cutoff() {
         let transcript = indoc! {r#"
             {"uuid":"fixture-before","parentUuid":null,"timestamp":"2026-06-01T11:59:00Z","type":"assistant","message":{"content":[{"type":"text","text":"Before"}]}}
             {"uuid":"fixture-after","parentUuid":"fixture-before","timestamp":"2026-06-01T12:01:00Z","type":"assistant","message":{"content":[{"type":"text","text":"After"}]}}
@@ -543,6 +537,25 @@ mod tests {
                 item: ChatItem::Proposal {
                     seq: 2,
                     title: "A recently resolved proposal".to_string(),
+                    summary: None,
+                    options: Vec::new(),
+                    answer: Some(ProposalAnswer {
+                        choice: Some(0),
+                        comment: None,
+                    }),
+                    resolved: true,
+                    resolution: None,
+                    session_ended_at: None,
+                    comment: None,
+                },
+            },
+            ProposalItem {
+                seq: 4,
+                created_at: timestamp("2026-06-01T12:00:01Z"),
+                resolved_at: Some(timestamp("2026-06-01T12:00:02Z")),
+                item: ChatItem::Proposal {
+                    seq: 4,
+                    title: "A recent proposal".to_string(),
                     summary: None,
                     options: Vec::new(),
                     answer: Some(ProposalAnswer {
@@ -612,8 +625,21 @@ mod tests {
                 detail: None,
                 folded: false,
                 added_folded: false,
+                created_at: timestamp("2026-06-01T12:00:03Z"),
+                completed_at: Some(timestamp("2026-06-01T12:00:04Z")),
+                resolution: Some(TodoResolution::Completed),
+                withdrawal_reason: None,
+                comment: None,
+            },
+            AgentTodo {
+                session_id: "fixture-session".to_string(),
+                seq: 4,
+                title: "An old todo completed recently".to_string(),
+                detail: None,
+                folded: false,
+                added_folded: false,
                 created_at: timestamp("2026-06-01T11:59:56Z"),
-                completed_at: Some(timestamp("2026-06-01T12:00:02Z")),
+                completed_at: Some(timestamp("2026-06-01T12:00:04Z")),
                 resolution: Some(TodoResolution::Completed),
                 withdrawal_reason: None,
                 comment: None,
@@ -653,7 +679,7 @@ mod tests {
                             text: "Before".to_string(),
                             timestamp: Some("2026-06-01T11:59:00+00:00".to_string()),
                         },
-                        proposals[1].item.clone(),
+                        proposals[2].item.clone(),
                         ChatItem::Todo {
                             seq: 3,
                             title: "A recently completed todo".to_string(),
@@ -670,7 +696,7 @@ mod tests {
                             text: "After".to_string(),
                             timestamp: Some("2026-06-01T12:01:00+00:00".to_string()),
                         },
-                        proposals[2].item.clone(),
+                        proposals[3].item.clone(),
                         ChatItem::Todo {
                             seq: 1,
                             title: "An old incomplete todo".to_string(),

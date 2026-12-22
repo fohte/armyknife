@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use chrono::{DateTime, Utc};
 
+use super::super::items::is_pending_card;
 use super::super::proposals::ProposalItem;
 use super::super::{ChatItem, PeerDirection, UserContentPart};
 use super::ToolSummary;
@@ -160,35 +161,22 @@ pub(in crate::commands::agent::watch_web::messages) fn cards_from_sources(
 ) -> Vec<TimedCard> {
     let mut cards = Vec::new();
     cards.extend(proposals.iter().map(|proposal| {
-        let resolved = matches!(&proposal.item, ChatItem::Proposal { resolved: true, .. });
         TimedCard::new(
             CardKind::Proposal,
             Some(proposal.position_timestamp()),
             proposal.seq,
-            !resolved,
+            is_pending_card(&proposal.item),
             proposal.item.clone(),
         )
     }));
     cards.extend(todos.iter().map(|todo| {
+        let item = super::super::pending_cards::todo_chat_item(todo.clone());
         TimedCard::new(
             CardKind::Todo,
-            Some(todo.completed_at.unwrap_or(todo.created_at)),
+            Some(todo.created_at),
             todo.seq,
-            todo.completed_at.is_none(),
-            ChatItem::Todo {
-                seq: todo.seq,
-                title: todo.title.clone(),
-                detail: todo.detail.clone(),
-                folded: todo.folded,
-                added_folded: todo.added_folded,
-                completed: todo.completed_at.is_some(),
-                resolution: todo.resolution,
-                session_ended_at: super::super::session_ended_at(
-                    todo.withdrawal_reason,
-                    todo.completed_at.as_ref(),
-                ),
-                comment: todo.comment.clone(),
-            },
+            is_pending_card(&item),
+            item,
         )
     }));
     cards.extend(peer_out_messages.iter().map(|message| {
@@ -222,7 +210,9 @@ mod tests {
 
     use super::*;
     use crate::commands::agent::proposal::{ProposalAnswer, ProposalOption};
-    use crate::commands::agent::store::{PermissionRequestData, TodoResolution, WithdrawalReason};
+    use crate::commands::agent::store::{
+        PermissionRequestData, ProposalResolution, TodoResolution, WithdrawalReason,
+    };
     use crate::commands::agent::watch_web::messages::parser::claude::{
         ParserAdditions, parse_with_queued_prompts_and_peer_out_messages_and_proposals,
     };
@@ -445,7 +435,7 @@ mod tests {
             ProposalItem {
                 seq: 1,
                 created_at: timestamp("2026-06-01T12:01:00Z"),
-                resolved_at: Some(timestamp("2026-06-01T12:02:30Z")),
+                resolved_at: Some(timestamp("2026-06-01T12:07:00Z")),
                 item: ChatItem::Proposal {
                     seq: 1,
                     title: "A resolved proposal".to_string(),
@@ -463,6 +453,22 @@ mod tests {
                     }),
                     resolved: true,
                     resolution: None,
+                    session_ended_at: None,
+                    comment: None,
+                },
+            },
+            ProposalItem {
+                seq: 4,
+                created_at: timestamp("2026-06-01T12:00:30Z"),
+                resolved_at: Some(timestamp("2026-06-01T12:08:00Z")),
+                item: ChatItem::Proposal {
+                    seq: 4,
+                    title: "A withdrawn proposal".to_string(),
+                    summary: None,
+                    options: Vec::new(),
+                    answer: None,
+                    resolved: true,
+                    resolution: Some(ProposalResolution::Withdrawn),
                     session_ended_at: None,
                     comment: None,
                 },
@@ -520,8 +526,8 @@ mod tests {
                 detail: None,
                 folded: false,
                 added_folded: false,
-                created_at: timestamp("2026-06-01T11:59:00Z"),
-                completed_at: Some(timestamp("2026-06-01T12:03:00Z")),
+                created_at: timestamp("2026-06-01T12:02:00Z"),
+                completed_at: Some(timestamp("2026-06-01T12:07:00Z")),
                 resolution: Some(TodoResolution::Completed),
                 withdrawal_reason: None,
                 comment: None,
@@ -537,6 +543,19 @@ mod tests {
                 completed_at: None,
                 resolution: None,
                 withdrawal_reason: None,
+                comment: None,
+            },
+            AgentTodo {
+                session_id: "fixture-session".to_string(),
+                seq: 3,
+                title: "A withdrawn todo".to_string(),
+                detail: None,
+                folded: false,
+                added_folded: false,
+                created_at: timestamp("2026-06-01T12:04:30Z"),
+                completed_at: Some(timestamp("2026-06-01T12:08:00Z")),
+                resolution: Some(TodoResolution::Withdrawn),
+                withdrawal_reason: Some(WithdrawalReason::Manual),
                 comment: None,
             },
         ];
@@ -642,6 +661,7 @@ mod tests {
                 text: "before".to_string(),
                 timestamp: Some("2026-06-01T12:00:00+00:00".to_string()),
             },
+            proposals[1].item.clone(),
             proposals[0].item.clone(),
             ChatItem::Todo {
                 seq: 1,
@@ -665,6 +685,17 @@ mod tests {
                 failed: false,
             },
             additional_cards[0].item.clone(),
+            ChatItem::Todo {
+                seq: 3,
+                title: "A withdrawn todo".to_string(),
+                detail: None,
+                folded: false,
+                added_folded: false,
+                completed: true,
+                resolution: Some(TodoResolution::Withdrawn),
+                session_ended_at: None,
+                comment: None,
+            },
             ChatItem::Assistant {
                 id: Some("fixture-after".to_string()),
                 text: "after".to_string(),
@@ -682,7 +713,7 @@ mod tests {
                 session_ended_at: None,
                 comment: None,
             },
-            proposals[2].item.clone(),
+            proposals[3].item.clone(),
             additional_cards[1].item.clone(),
             ChatItem::Permission {
                 request_id: None,

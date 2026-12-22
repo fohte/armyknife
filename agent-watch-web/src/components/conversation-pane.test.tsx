@@ -8495,6 +8495,19 @@ it('renders file attachments returned by the messages endpoint', async () => {
 })
 it('posts a proposal answer to its sequence route and refreshes the conversation', async () => {
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:proposal-action-image')
+  const pendingCard: PendingCard = {
+    sessionId: session.id,
+    sessionTitle: session.title,
+    own: true,
+    item: { ...proposal, createdAt: '2026-01-01T00:00:00Z' },
+  }
+  const answeredProposal: ChatItem = {
+    ...proposal,
+    answer: { choice: 1, comment: null },
+    resolved: true,
+  }
+  let proposalAnswered = false
+  let resolveAnswerPost: ((response: Response) => void) | undefined
   const jsonResponse = (body: unknown) =>
     new Response(JSON.stringify(body), {
       headers: { 'Content-Type': 'application/json' },
@@ -8517,13 +8530,28 @@ it('posts a proposal answer to its sequence route and refreshes the conversation
       method,
       body: typeof init?.body === 'string' ? init.body : null,
     })
-    return Promise.resolve(
-      method === 'POST'
-        ? new Response(null, { status: 204 })
-        : url.split('?')[0]?.endsWith('/messages') === true
-          ? jsonResponse(messagesResponse([proposal]))
-          : jsonResponse(actions),
-    )
+    if (method === 'POST') {
+      return new Promise<Response>((resolve) => {
+        resolveAnswerPost = resolve
+      })
+    }
+    if (url.split('?')[0]?.endsWith('/messages') === true) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse(
+            [proposalAnswered ? answeredProposal : proposal],
+            [],
+            {
+              start: 0,
+              total: 1,
+              hasUnansweredProposal: !proposalAnswered,
+              pendingDescendantCards: proposalAnswered ? [] : [pendingCard],
+            },
+          ),
+        ),
+      )
+    }
+    return Promise.resolve(jsonResponse(actions))
   })
   vi.stubGlobal('fetch', fetcher)
   root = createRoot(container)
@@ -8541,6 +8569,7 @@ it('posts a proposal answer to its sequence route and refreshes the conversation
     for (let index = 0; index < 6; index += 1) await Promise.resolve()
   })
 
+  await openPendingCards()
   const comment = requireElement(
     container.querySelector<HTMLTextAreaElement>('.chat-proposal-comment'),
   )
@@ -8576,6 +8605,19 @@ it('posts a proposal answer to its sequence route and refreshes the conversation
   })
   await waitForState(() =>
     requests.some((request) => request.method === 'POST'),
+  )
+  expect(
+    container.querySelector('.conversation-scroll .chat-proposal-card'),
+  ).toBeNull()
+  proposalAnswered = true
+  await act(async () => {
+    resolveAnswerPost?.(new Response(null, { status: 204 }))
+    await Promise.resolve()
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.conversation-scroll .chat-proposal-card h2')
+        ?.textContent === 'Proposal · chose Show the choice earlier',
   )
 
   const snapshot = () => ({

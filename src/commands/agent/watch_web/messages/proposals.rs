@@ -15,7 +15,7 @@ pub(super) struct ProposalItem {
 
 impl ProposalItem {
     pub(super) fn position_timestamp(&self) -> DateTime<Utc> {
-        self.resolved_at.unwrap_or(self.created_at)
+        self.created_at
     }
 }
 
@@ -132,7 +132,7 @@ mod tests {
     }
 
     #[test]
-    fn proposal_chat_item_preserves_resolution_time_for_timeline_placement() {
+    fn proposal_chat_item_keeps_creation_time_for_timeline_placement() {
         let proposal = AgentProposal {
             session_id: "fixture-session".to_string(),
             seq: 1,
