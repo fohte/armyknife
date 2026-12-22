@@ -5013,6 +5013,13 @@ it.each([
   'executes a bang command from a todo card and reports $name',
   async ({ response, buttonLabel, toast, conversationLine }) => {
     const markdown = 'Check `! printf safe`.'
+    // Without an earlier timed message, the result line would count as older
+    // than the whole conversation and go to the top.
+    const request: ChatItem = {
+      type: 'user',
+      timestamp: '2000-01-01T00:00:00Z',
+      text: 'Check the example command.',
+    }
     const todo: ChatItem = {
       type: 'todo',
       seq: 1,
@@ -5056,7 +5063,9 @@ stderr:
         return Promise.resolve(
           jsonResponse(
             messagesResponse(
-              commandOutputAvailable ? [todo, commandResult] : [todo],
+              commandOutputAvailable
+                ? [request, todo, commandResult]
+                : [request, todo],
             ),
           ),
         )
@@ -16687,7 +16696,7 @@ it('shows a merge result older than the loaded messages only after their page is
     }
     if (
       url.endsWith(
-        '/messages?olderCursor=fixture-older-page&limit=100&epoch=fixture-epoch-amber',
+        '/messages?before=1&limit=100&epoch=fixture-epoch-amber&olderCursor=fixture-older-page',
       )
     ) {
       return Promise.resolve(
