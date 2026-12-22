@@ -90,6 +90,8 @@ impl PendingReviewGuard {
                     .duration_since(UNIX_EPOCH)
                     .unwrap_or_default()
                     .as_nanos();
+                // Readers of the marker do not share the editor's working directory.
+                let path = std::path::absolute(path)?;
                 let path = path.to_string_lossy();
                 let queue_key = queue_key.unwrap_or_default();
                 match crate::infra::process::process_start_time(std::process::id()) {
@@ -125,10 +127,9 @@ pub(crate) struct ReviewDocumentMarker {
 
 impl ReviewDocumentMarker {
     /// Only a lookup that finds nothing counts, so that an unreadable path does
-    /// not hide an open review. A relative path starts from the editor's working
-    /// directory, so a lookup from another process proves nothing.
+    /// not hide an open review.
     pub(crate) fn is_document_missing(&self) -> bool {
-        self.path.is_absolute() && matches!(self.path.try_exists(), Ok(false))
+        matches!(self.path.try_exists(), Ok(false))
     }
 }
 
@@ -218,7 +219,7 @@ impl Drop for PendingReviewGuard {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use chrono::Utc;
     use rstest::{fixture, rstest};
@@ -368,6 +369,37 @@ mod tests {
         );
     }
 
+    #[rstest]
+    fn a_relative_review_path_is_recorded_as_absolute() {
+        let temp_dir = TempDir::new().expect("temp dir creation should succeed");
+        let sessions_dir = temp_dir.path().join("sessions");
+        store::save_session_to(&sessions_dir, &session("session-a"))
+            .expect("session should be saved");
+
+        let _guard = PendingReviewGuard::for_session_with_path(
+            &sessions_dir,
+            "session-a",
+            None,
+            Path::new("fixture-draft.md"),
+            None,
+        )
+        .expect("review document marker should be added");
+        let recorded = store::load_session_from(&sessions_dir, "session-a")
+            .expect("session should load")
+            .expect("session should exist")
+            .pending_human_review_ids
+            .iter()
+            .filter_map(|review_id| review_document_marker(review_id))
+            // Another test changes the working directory, so only the name is fixed.
+            .map(|marker| {
+                let name = marker.path.file_name().and_then(|name| name.to_str());
+                (marker.path.is_absolute(), name.map(str::to_string))
+            })
+            .collect::<Vec<_>>();
+
+        assert_eq!(recorded, vec![(true, Some("fixture-draft.md".to_string()))]);
+    }
+
     #[test]
     fn review_document_metadata_is_stored_and_removed_with_its_marker() {
         let temp_dir = TempDir::new().expect("temp dir creation should succeed");
@@ -506,7 +538,6 @@ mod tests {
         Written,
         Deleted,
         UnderAFile,
-        Relative,
     }
 
     #[rstest]
@@ -514,7 +545,6 @@ mod tests {
     #[case::deleted(Draft::Deleted, false)]
     // The lookup fails with ENOTDIR, which does not show that the draft is gone.
     #[case::lookup_failed(Draft::UnderAFile, true)]
-    #[case::relative_to_another_directory(Draft::Relative, true)]
     fn only_a_missing_document_hides_a_live_review(#[case] draft: Draft, #[case] expected: bool) {
         let temp_dir = TempDir::new().expect("temp dir creation should succeed");
         let file_path = temp_dir.path().join("fixture-draft.md");
@@ -523,7 +553,6 @@ mod tests {
             Draft::Written => file_path,
             Draft::Deleted => temp_dir.path().join("deleted-draft.md"),
             Draft::UnderAFile => file_path.join("draft.md"),
-            Draft::Relative => PathBuf::from("draft-in-the-editor-directory.md"),
         };
         let pid = std::process::id();
         let marker = [
