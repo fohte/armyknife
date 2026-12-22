@@ -10,6 +10,7 @@ import { reuseEqualValue } from '#components/conversation-message-sharing'
 import type { SessionLinkTarget } from '#types'
 
 type MarkdownSessionLinksValue = {
+  isMobile?: boolean | undefined
   sessionIds: ReadonlySet<string>
   onSelectSession?: (id: string) => void
   onSelectMessage?: (sessionId: string, messageId: string) => void
@@ -34,6 +35,7 @@ const CurrentSessionLinkTargetsContext = createContext<
 export function MarkdownSessionLinksProvider({
   children,
   sessions,
+  isMobile = false,
   onSelectSession,
   onSelectMessage,
   webUis = [],
@@ -84,6 +86,7 @@ export function MarkdownSessionLinksProvider({
   const value = useMemo(
     () => ({
       sessionIds,
+      isMobile,
       webUis: stableWebUis,
       ...(onSelectSession === undefined
         ? {}
@@ -98,6 +101,7 @@ export function MarkdownSessionLinksProvider({
     [
       onOpenWebUi !== undefined,
       onSelectMessage !== undefined,
+      isMobile,
       onSelectSession !== undefined,
       sessionIds,
       stableCallbacks,

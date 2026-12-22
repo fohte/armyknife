@@ -1,5 +1,9 @@
-export function formatLastUsed(lastUsedAt: string, now: Date): string | null {
-  const lastUsedAtMs = Date.parse(lastUsedAt)
+export function formatLastUsed(
+  lastUsedAt: string | number,
+  now: Date,
+): string | null {
+  const lastUsedAtMs =
+    typeof lastUsedAt === 'number' ? lastUsedAt : Date.parse(lastUsedAt)
   if (Number.isNaN(lastUsedAtMs)) return null
 
   const elapsedMinutes = Math.max(

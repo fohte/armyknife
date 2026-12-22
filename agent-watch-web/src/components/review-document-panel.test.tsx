@@ -68,7 +68,6 @@ function DismissibleReeditPanel({ onDismiss }: { onDismiss: () => void }) {
         id: 'fixture-pr-draft',
         kind: 'pr_draft',
         target: { repository: 'sample-owner/sample-repository' },
-        isEditor: true,
         canSave: true,
         canFinish: true,
       }}
@@ -108,7 +107,6 @@ it('posts an issue comment through its action button and preserves Send back', a
     id: 'fixture-issue-comment',
     kind: 'issue_comment' as const,
     target: { repository: 'sample-owner/sample-repository', issueNumber: 42 },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -172,7 +170,6 @@ it('shows a save conflict error in the desktop direct action footer', () => {
               repository: 'sample-owner/sample-repository',
               issueNumber: 73,
             },
-            isEditor: true,
             canSave: true,
             canFinish: true,
           }}
@@ -217,7 +214,6 @@ it.each([
           id: 'fixture-review-document',
           kind: testCase.kind,
           target: testCase.target,
-          isEditor: true,
           canSave: true,
           canFinish: true,
         }}
@@ -244,7 +240,6 @@ it('routes the English-repo PR draft through translation before creation', async
       repository: 'sample-owner/sample-repository',
       branch: 'feature/example',
     },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -313,7 +308,6 @@ it('shows Create PR at the final stage after an English translation', async () =
             repository: 'sample-owner/sample-repository',
             branch: 'feature/example',
           },
-          isEditor: true,
           canSave: true,
           canFinish: true,
         }}
@@ -358,7 +352,6 @@ it('shows Update PR with its number and explanation for an existing pull request
             branch: 'feature/example',
             pullRequestNumber: 73,
           },
-          isEditor: true,
           canSave: true,
           canFinish: true,
         }}
@@ -406,7 +399,6 @@ it('names the existing pull request in the translation-stage explanation', () =>
             branch: 'feature/example',
             pullRequestNumber: 73,
           },
-          isEditor: true,
           canSave: true,
           canFinish: true,
         }}
@@ -595,7 +587,7 @@ it.each([
     expected: {
       kind: 'New issue',
       target: 'example/web-app',
-      title: 'Limit delivery retries',
+      title: undefined,
       description: undefined,
     },
   },
@@ -605,7 +597,6 @@ it.each([
     kind,
     target,
     startedAt: Date.now() - 180_000,
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -626,17 +617,16 @@ it.each([
     title: container.querySelector('.review-document-title')?.textContent,
     description: container.querySelector('.review-document-description')
       ?.textContent,
-    status: container.querySelector('.review-document-editor-status')
-      ?.textContent,
+    opened: container.querySelector('.review-document-opened')?.textContent,
   })
 
   expect(snapshot()).toEqual({
     ...expected,
-    status: 'In the editor · 3m',
+    opened: 'Opened 3m ago',
   })
 })
 
-it('updates the editor elapsed label from the shared minute clock', async () => {
+it('updates the opened time from the shared minute clock', async () => {
   vi.useFakeTimers()
   vi.setSystemTime(new Date('2026-11-10T00:00:00.000Z'))
   const intervalSpy = vi.spyOn(window, 'setInterval')
@@ -645,7 +635,6 @@ it('updates the editor elapsed label from the shared minute clock', async () => 
     kind: 'issue_comment' as const,
     target: { repository: 'example/web-app', issueNumber: 412 },
     startedAt: Date.now() - 59_000,
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -660,8 +649,7 @@ it('updates the editor elapsed label from the shared minute clock', async () => 
     ),
   )
   const before =
-    container.querySelector('.review-document-editor-status')?.textContent ??
-    null
+    container.querySelector('.review-document-opened')?.textContent ?? null
 
   await act(async () => {
     await vi.advanceTimersByTimeAsync(1_000)
@@ -670,15 +658,37 @@ it('updates the editor elapsed label from the shared minute clock', async () => 
   const snapshot = () => ({
     before,
     after:
-      container.querySelector('.review-document-editor-status')?.textContent ??
-      null,
+      container.querySelector('.review-document-opened')?.textContent ?? null,
     intervalCount: intervalSpy.mock.calls.length,
   })
   expect(snapshot()).toEqual({
-    before: 'In the editor · now',
-    after: 'In the editor · 1m',
+    before: 'Opened just now',
+    after: 'Opened 1m ago',
     intervalCount: 1,
   })
+})
+
+it('shows no time in the heading of a draft without an opened time', () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={{
+          id: 'fixture-issue-comment',
+          kind: 'issue_comment',
+          target: { repository: 'example/web-app', issueNumber: 412 },
+          canSave: true,
+          canFinish: true,
+        }}
+        frontmatter={{}}
+        body="Fixture comment"
+      />,
+    ),
+  )
+
+  expect(
+    container.querySelector('.review-document-heading-context')?.textContent,
+  ).toBe('Issue commentexample/web-app #412')
 })
 
 it('shows issue fields as typed metadata before the Markdown body', () => {
@@ -690,7 +700,6 @@ it('shows issue fields as typed metadata before the Markdown body', () => {
       issueNumber: 412,
       title: 'Delivery checks fail on the fourth attempt',
     },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -817,7 +826,6 @@ it('keeps malformed issue references visible as plain text', () => {
       issueNumber: 412,
       title: 'Delivery checks fail on the fourth attempt',
     },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -893,17 +901,27 @@ it('keeps malformed issue references visible as plain text', () => {
 
 it.each([
   {
-    name: 'Preview keeps the title in the heading without frontmatter',
+    name: 'Preview shows editable metadata without a heading title',
     view: 'preview' as const,
     expected: {
       title: 'Sample issue title',
-      issueFrontmatter: null,
-      frontmatterHeading: undefined,
-      body: 'Sample issue body.',
+      labels: ['bug'],
+      assignees: ['sample-maintainer'],
+      parentIssue: 'sample-owner/sample-repo#42',
+      subIssues: ['sample-owner/sample-repo#43'],
+      editableControls: {
+        title: true,
+        labels: true,
+        assignees: true,
+        parentIssue: true,
+        subIssues: true,
+      },
+      extraFrontmatter: undefined,
+      submit: false,
     },
   },
   {
-    name: 'Edit keeps issue metadata editable without a submit field',
+    name: 'Edit shows editable metadata without a submit field',
     view: 'edit' as const,
     expected: {
       title: 'Sample issue title',
@@ -918,6 +936,7 @@ it.each([
         parentIssue: true,
         subIssues: true,
       },
+      extraFrontmatter: 'Frontmatter',
       submit: false,
     },
   },
@@ -926,7 +945,6 @@ it.each([
     id: 'fixture-new-issue-related-titles',
     kind: 'draft' as const,
     target: { repository: 'sample-owner/sample-repo' },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -942,6 +960,7 @@ it.each([
       assignees: ['sample-maintainer'],
       parentIssue: 'sample-owner/sample-repo#42',
       subIssues: ['sample-owner/sample-repo#43'],
+      internalNote: 'Keep this on Edit only.',
       submit: false,
     },
     body: 'Sample issue body.',
@@ -949,74 +968,153 @@ it.each([
   root = createRoot(container)
   act(() => root?.render(<ReviewDocumentPanel {...panelProps} view={view} />))
 
-  const snapshot = () => {
-    if (view === 'edit') {
-      const fields = container.querySelector('.review-document-issue-fields')
-      const issueField = (name: string) => {
-        const label = [...(fields?.querySelectorAll('dt') ?? [])].find(
-          (item) => item.textContent === name,
-        )
-        return label?.nextElementSibling
-      }
-      return {
-        title: container.querySelector<HTMLTextAreaElement>(
-          'textarea[aria-label="Issue title"]',
-        )?.value,
-        labels: [
-          ...(fields?.querySelectorAll(
-            '.review-document-issue-chip:not(.review-document-issue-chip--assignee)',
-          ) ?? []),
-        ].map((chip) => chip.textContent.replace('×', '').trim()),
-        assignees: [
-          ...(fields?.querySelectorAll(
-            '.review-document-issue-chip--assignee',
-          ) ?? []),
-        ].map((chip) =>
-          chip.textContent
-            .replace(chip.querySelector('span')?.textContent ?? '', '')
-            .replace('×', '')
-            .trim(),
-        ),
-        parentIssue:
-          issueField('Parent issue')?.querySelector('a')?.textContent,
-        subIssues: [
-          ...(issueField('Sub-issues')?.querySelectorAll(
-            '.review-document-issue-reference',
-          ) ?? []),
-        ].map((reference) => reference.querySelector('a')?.textContent),
-        editableControls: {
-          title:
-            container.querySelector<HTMLTextAreaElement>(
-              'textarea[aria-label="Issue title"]',
-            )?.disabled === false,
-          labels:
-            fields?.querySelector('input[aria-label="Add label"]') !== null,
-          assignees:
-            fields?.querySelector('button[aria-label="Add assignee"]') !== null,
-          parentIssue:
-            fields?.querySelector('button[aria-label="Set parent issue"]') !==
-            null,
-          subIssues:
-            fields?.querySelector('button[aria-label="Add sub-issue"]') !==
-            null,
-        },
-        submit: container.querySelector('input[aria-label="submit"]') !== null,
-      }
-    }
-
-    return {
-      title: container.querySelector('.review-document-title')?.textContent,
-      issueFrontmatter: container.querySelector(
-        '.review-document-issue-frontmatter',
-      ),
-      frontmatterHeading: container.querySelector(
-        '.review-document-frontmatter h2',
-      )?.textContent,
-      body: container.querySelector('.review-document-body')?.textContent,
-    }
+  const fields = container.querySelector('.review-document-issue-fields')
+  const issueField = (name: string) => {
+    const label = [...(fields?.querySelectorAll('dt') ?? [])].find(
+      (item) => item.textContent === name,
+    )
+    return label?.nextElementSibling
   }
+  const snapshot = () => ({
+    title: container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Issue title"]',
+    )?.value,
+    labels: [
+      ...(fields?.querySelectorAll(
+        '.review-document-issue-chip:not(.review-document-issue-chip--assignee)',
+      ) ?? []),
+    ].map((chip) => chip.textContent.replace('×', '').trim()),
+    assignees: [
+      ...(fields?.querySelectorAll('.review-document-issue-chip--assignee') ??
+        []),
+    ].map((chip) =>
+      chip.textContent
+        .replace(chip.querySelector('span')?.textContent ?? '', '')
+        .replace('×', '')
+        .trim(),
+    ),
+    parentIssue: issueField('Parent issue')?.querySelector('a')?.textContent,
+    subIssues: [
+      ...(issueField('Sub-issues')?.querySelectorAll(
+        '.review-document-issue-reference',
+      ) ?? []),
+    ].map((reference) => reference.querySelector('a')?.textContent),
+    editableControls: {
+      title:
+        container.querySelector<HTMLTextAreaElement>(
+          'textarea[aria-label="Issue title"]',
+        )?.disabled === false,
+      labels:
+        fields?.querySelector<HTMLInputElement>('input[aria-label="Add label"]')
+          ?.disabled === false,
+      assignees:
+        fields?.querySelector<HTMLButtonElement>(
+          'button[aria-label="Add assignee"]',
+        )?.disabled === false,
+      parentIssue:
+        fields?.querySelector<HTMLButtonElement>(
+          'button[aria-label="Set parent issue"]',
+        )?.disabled === false,
+      subIssues:
+        fields?.querySelector<HTMLButtonElement>(
+          'button[aria-label="Add sub-issue"]',
+        )?.disabled === false,
+    },
+    extraFrontmatter: container.querySelector(
+      '.review-document-frontmatter:not(.review-document-issue-frontmatter) h2',
+    )?.textContent,
+    submit: container.querySelector('input[aria-label="submit"]') !== null,
+  })
 
   expect(snapshot()).toEqual(expected)
+})
+
+it('hides a new issue title and metadata in Compare', () => {
+  const summary = {
+    id: 'fixture-new-issue-compare',
+    kind: 'draft' as const,
+    target: { repository: 'sample-owner/sample-repo' },
+    canSave: true,
+    canFinish: true,
+  }
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={summary}
+        frontmatter={{ title: 'Sample issue title', labels: ['bug'] }}
+        body="Sample issue body."
+        conflict="compare"
+        baseDocument={{
+          id: 'fixture-base',
+          revision: 'fixture-base-revision',
+          body: 'Previous body.',
+          frontmatter: {},
+        }}
+        latestDocument={{
+          id: 'fixture-latest',
+          revision: 'fixture-latest-revision',
+          body: 'Latest body.',
+          frontmatter: {},
+        }}
+      />,
+    ),
+  )
+
+  const snapshot = () => ({
+    kind: container.querySelector('.review-document-kind')?.textContent,
+    target: container.querySelector('.review-document-target')?.textContent,
+    title: container.querySelector('.review-document-title'),
+    metadata: container.querySelector('.review-document-issue-frontmatter'),
+  })
+
+  expect(snapshot()).toEqual({
+    kind: 'New issue',
+    target: 'sample-owner/sample-repo',
+    title: null,
+    metadata: null,
+  })
+})
+
+it('shows an empty title field when a new issue draft has no title', () => {
+  const summary = {
+    id: 'fixture-new-issue-empty-title',
+    kind: 'draft' as const,
+    target: { repository: 'sample-owner/sample-repo' },
+    canSave: true,
+    canFinish: true,
+  }
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={summary}
+        frontmatter={{
+          labels: [],
+          assignees: [],
+          parentIssue: '',
+          subIssues: [],
+        }}
+        body="Sample issue body."
+      />,
+    ),
+  )
+
+  const snapshot = () => ({
+    kind: container.querySelector('.review-document-kind')?.textContent,
+    target: container.querySelector('.review-document-target')?.textContent,
+    heading: container.querySelector('.review-document-title'),
+    titleValue: container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Issue title"]',
+    )?.value,
+  })
+
+  expect(snapshot()).toEqual({
+    kind: 'New issue',
+    target: 'sample-owner/sample-repo',
+    heading: null,
+    titleValue: '',
+  })
 })
 
 it('saves pending issue metadata when Save is clicked', async () => {
@@ -1028,7 +1126,6 @@ it('saves pending issue metadata when Save is clicked', async () => {
       repository: 'example/web-app',
       issueNumber: 412,
     },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -1097,7 +1194,6 @@ it('keeps the issue milestone available in Edit mode', () => {
     id: 'fixture-issue-body-milestone',
     kind: 'issue_body' as const,
     target: { repository: 'example/web-app', issueNumber: 412 },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -1159,7 +1255,6 @@ const approvalDocumentCases: {
       id: 'fixture-issue-body',
       kind: 'issue_body',
       target: { repository: 'example/mock-repo', issueNumber: 89 },
-      isEditor: true,
       canSave: true,
       canFinish: true,
     },
@@ -1183,7 +1278,6 @@ const approvalDocumentCases: {
         pullRequestNumber: 21,
         threadCount: 1,
       },
-      isEditor: true,
       canSave: true,
       canFinish: true,
     },
@@ -1240,7 +1334,6 @@ it('adds issue metadata values and saves the full frontmatter', async () => {
     id: 'fixture-issue-body',
     kind: 'issue_body' as const,
     target: { repository: 'example/mock-repo', issueNumber: 89 },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -1300,7 +1393,6 @@ it('updates parent issue using the issue frontmatter camelCase key', async () =>
     id: 'fixture-issue-body',
     kind: 'issue_body' as const,
     target: { repository: 'example/web-app', issueNumber: 412 },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -1348,7 +1440,6 @@ it('shows an issue comment body without its file metadata', () => {
     id: 'fixture-issue-comment',
     kind: 'issue_comment' as const,
     target: { repository: 'example/web-app', issueNumber: 412 },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -1397,7 +1488,6 @@ it('shows each review thread with its focused diff, reviewer comment, and action
       pullRequestNumber: 2049,
       threadCount: 2,
     },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -1526,7 +1616,6 @@ it('shows all PR review messages in order when there are no inline threads', () 
       pullRequestNumber: 2049,
       threadCount: 0,
     },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -1577,7 +1666,6 @@ it('updates a reply and resolve checkbox in the review threads draft', async () 
       pullRequestNumber: 2049,
       threadCount: 2,
     },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -1695,7 +1783,6 @@ it('shows wrapped mobile review replies without an inner textarea scroll', async
       threadCount: 1,
     },
     startedAt: Date.parse('2026-01-15T10:30:00Z'),
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -1799,7 +1886,6 @@ it('places the Full width action before Preview and Edit without framing the pre
           id: 'fixture-issue-comment',
           kind: 'issue_comment',
           target: { repository: 'example/web-app', issueNumber: 412 },
-          isEditor: true,
           canSave: true,
           canFinish: true,
         }}
@@ -1855,7 +1941,6 @@ it('omits the frontmatter section when a PR draft has only its title', () => {
           id: 'fixture-pr-draft',
           kind: 'pr_draft',
           target: { repository: 'example/service', branch: 'retry-policy' },
-          isEditor: true,
           canSave: true,
           canFinish: true,
         }}
@@ -1884,7 +1969,6 @@ it('starts the comparison below the draft status row without the title input', (
     id: 'fixture-pr-draft',
     kind: 'pr_draft' as const,
     target: { repository: 'example/service', branch: 'retry-policy' },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -1938,7 +2022,6 @@ it('marks nested conflict rows from the version Keep my version will retain', ()
     id: 'fixture-pr-draft',
     kind: 'pr_draft' as const,
     target: { repository: 'example/service', branch: 'retry-policy' },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -2013,7 +2096,6 @@ it('summarizes deleted body lines without showing the base value in comparison',
     id: 'fixture-pr-draft',
     kind: 'pr_draft' as const,
     target: { repository: 'example/service', branch: 'retry-policy' },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -2081,7 +2163,6 @@ it('does not offer Copy for a deleted-only previous body edit', () => {
           id: 'fixture-draft',
           kind: 'draft',
           target: { path: 'docs/retry-plan.md' },
-          isEditor: true,
           canSave: true,
           canFinish: true,
         }}
@@ -2156,7 +2237,6 @@ it('offers Copy for an added blank body line', async () => {
           id: 'fixture-draft',
           kind: 'draft',
           target: { path: 'docs/retry-plan.md' },
-          isEditor: true,
           canSave: true,
           canFinish: true,
         }}
@@ -2213,7 +2293,6 @@ it('aligns section value lines beside their labels', () => {
     id: 'fixture-pr-draft',
     kind: 'pr_draft' as const,
     target: { repository: 'example/service', branch: 'retry-policy' },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }
@@ -2277,27 +2356,26 @@ it('aligns section value lines beside their labels', () => {
   ])
 })
 
-it('keeps a queued draft readable while disabling editing and review actions', async () => {
+it('keeps a draft that cannot be saved readable while disabling its actions', async () => {
   await page.viewport(390, 844)
   const summary = {
-    id: 'fixture-queued-draft',
+    id: 'fixture-unsavable-draft',
     kind: 'draft' as const,
     target: { path: 'docs/retry-plan.md' },
-    isEditor: false,
     canSave: false,
     canFinish: false,
   }
   const onSave = vi.fn()
   const onFinish = vi.fn()
-  function QueuedDraftHarness() {
+  function UnsavableDraftHarness() {
     const [view, setView] = useState<'edit' | 'preview'>('preview')
     return (
       <ReviewDocumentPanel
         summary={summary}
         canSave={false}
         canFinish={false}
-        frontmatter={{ title: 'Queued title', enabled: true }}
-        body="Queued draft body."
+        frontmatter={{ title: 'Unsavable title', enabled: true }}
+        body="Unsavable draft body."
         view={view}
         onViewChange={setView}
         onSave={onSave}
@@ -2307,7 +2385,7 @@ it('keeps a queued draft readable while disabling editing and review actions', a
   }
 
   root = createRoot(container)
-  act(() => root?.render(<QueuedDraftHarness />))
+  act(() => root?.render(<UnsavableDraftHarness />))
   const preview = {
     metadataInputsDisabled: Array.from(
       container.querySelectorAll<HTMLInputElement>(
@@ -2376,7 +2454,7 @@ it('keeps a queued draft readable while disabling editing and review actions', a
       metadataInputsDisabled: [true, true],
       saveDisabled: true,
       finishDisabled: true,
-      body: 'Queued draft body.',
+      body: 'Unsavable draft body.',
     },
     edit: {
       view: 'edit',
@@ -2510,7 +2588,6 @@ it.each([
                 title: 'Configure retry limits',
               },
               startedAt: Date.now(),
-              isEditor: true,
               canSave: true,
               canFinish: true,
             }}
@@ -2579,7 +2656,6 @@ it('keeps overflowing issue preview content horizontally reachable on mobile', (
                 title: 'Configure retry limits',
               },
               startedAt: Date.parse('2026-01-15T10:30:00Z'),
-              isEditor: true,
               canSave: true,
               canFinish: true,
             }}
@@ -2641,7 +2717,6 @@ it('keeps new issue draft controls reachable in a short desktop panel', async ()
             id: 'fixture-short-issue-draft',
             kind: 'draft',
             target: { repository: 'sample-owner/sample-repository' },
-            isEditor: true,
             canSave: true,
             canFinish: true,
           }}
@@ -2704,7 +2779,6 @@ it('creates a new issue draft or sends it back through its action buttons', asyn
           id: 'fixture-new-issue',
           kind: 'draft',
           target: { repository: 'sample-owner/sample-repository' },
-          isEditor: true,
           canSave: true,
           canFinish: true,
         }}
@@ -2753,7 +2827,6 @@ it('dims the buttons and says it is creating while the issue is created', () => 
           id: 'fixture-new-issue',
           kind: 'draft',
           target: { repository: 'sample-owner/sample-repository' },
-          isEditor: true,
           canSave: true,
           canFinish: true,
         }}
@@ -2942,7 +3015,6 @@ it('shows a new rewrite band while keeping previous edits in re-edit mode', () =
           id: 'fixture-pr-draft',
           kind: 'pr_draft',
           target: { repository: 'sample-owner/sample-repository' },
-          isEditor: true,
           canSave: true,
           canFinish: true,
         }}
@@ -3056,3 +3128,68 @@ it('offers a retry when the latest draft cannot be loaded for comparison', async
     backButton: 'Back to editing',
   })
 })
+
+it.each([
+  {
+    button: 'Send back',
+    summary: {
+      id: 'fixture-pr-draft',
+      kind: 'pr_draft' as const,
+      target: { branch: 'feature/example' },
+      canSave: true,
+      canFinish: true,
+    },
+    title: 'Did not send back · the editor in tmux has unsaved input',
+    next: 'Save or discard it in tmux, then press Send back again. Your edits here are kept.',
+  },
+  {
+    button: 'Finish',
+    summary: {
+      id: 'fixture-plain-draft',
+      kind: 'draft' as const,
+      target: { path: 'docs/example.md' },
+      canSave: true,
+      canFinish: true,
+    },
+    title: 'Did not finish · the editor in tmux has unsaved input',
+    next: 'Save or discard it in tmux, then press Finish again. Your edits here are kept.',
+  },
+])(
+  'alerts that $button was refused for unsaved input in tmux',
+  async ({ button, summary, title, next }) => {
+    const finishedWith: string[] = []
+    root = createRoot(container)
+    act(() =>
+      root?.render(
+        <ReviewDocumentPanel
+          summary={summary}
+          frontmatter={{ title: 'Fixture title' }}
+          body="Fixture body"
+          refusedButtonLabel={button}
+          onFinish={(label) => {
+            finishedWith.push(label)
+          }}
+        />,
+      ),
+    )
+
+    await act(async () => {
+      await page.getByRole('button', { name: button, exact: true }).click()
+    })
+
+    const snapshot = () => ({
+      alerts: Array.from(
+        container.querySelectorAll('[role="alert"]'),
+        (alert) => ({
+          title: alert.querySelector('strong')?.textContent,
+          next: alert.querySelector(':scope > div > span')?.textContent,
+        }),
+      ),
+      finishedWith,
+    })
+    expect(snapshot()).toEqual({
+      alerts: [{ title, next }],
+      finishedWith: [button],
+    })
+  },
+)

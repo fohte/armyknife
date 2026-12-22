@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.1.1174](https://github.com/fohte/armyknife/compare/v0.1.1173...v0.1.1174) (2026-12-22)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** show new issue metadata ([#2895](https://github.com/fohte/armyknife/issues/2895)) ([b2263c1](https://github.com/fohte/armyknife/commit/b2263c1dee8754f6fa8d740ad81274af409a767e))
+
+## [0.1.1173](https://github.com/fohte/armyknife/compare/v0.1.1172...v0.1.1173) (2026-12-22)
+
+
+### Features
+
+* **agent:** add a resident sweep daemon ([#2891](https://github.com/fohte/armyknife/issues/2891)) ([bfd7754](https://github.com/fohte/armyknife/commit/bfd77547661cd835cdd81be413615471eae961f3))
+
+
+### Bug Fixes
+
+* **agent-watch-web:** restore row focus on Escape ([#2892](https://github.com/fohte/armyknife/issues/2892)) ([f66b3a0](https://github.com/fohte/armyknife/commit/f66b3a0b6d36483298351d06fb123a18ac45d613))
+* **agent-watch-web:** stop showing open drafts as queued for the editor ([#2889](https://github.com/fohte/armyknife/issues/2889)) ([ca9e12a](https://github.com/fohte/armyknife/commit/ca9e12a16c8c12768ffc0a46de6a5637bb5f2b24))
+
+## [0.1.1172](https://github.com/fohte/armyknife/compare/v0.1.1171...v0.1.1172) (2026-12-22)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** clear stale tool calls ([#2888](https://github.com/fohte/armyknife/issues/2888)) ([f12ccf1](https://github.com/fohte/armyknife/commit/f12ccf1114180f6375cd42996133557a14dff74f))
+
 ## [0.1.1171](https://github.com/fohte/armyknife/compare/v0.1.1170...v0.1.1171) (2026-12-22)
 
 

@@ -165,6 +165,9 @@ function SwitchRow({
           aria-label="Drafts"
           className="review-draft-switcher-list"
           role="listbox"
+          onMouseDown={(event) => {
+            event.preventDefault()
+          }}
           onKeyDown={onListKeyDown}
         >
           {summaries.map((item) => (

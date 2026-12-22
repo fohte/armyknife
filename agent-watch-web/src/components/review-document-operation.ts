@@ -28,6 +28,8 @@ export type ReviewDocumentState = {
   refreshAfterAction: boolean
   saveStatus: 'idle' | 'saving' | 'saved' | 'error' | 'finishing' | 'submitting'
   saveError: string | null
+  // The button that was refused because the editor in tmux has unsaved input.
+  refusedButtonLabel?: string | undefined
   pendingAction?: ReviewDocumentAction | undefined
   newerVersionAvailable: boolean
   latestDocument?: ReviewDocumentResponse | null
@@ -117,15 +119,18 @@ export function requestReviewDocumentAction(
     refreshDocument,
     onOpenDraftConflict,
     conflictActionLabel,
+    buttonLabel,
   }: {
     frontmatter?: JsonValue
     invalidateReads?: ((documentId: string) => void) | undefined
     refreshDocument?: (() => void) | undefined
     onOpenDraftConflict?: (() => void) | undefined
     conflictActionLabel?: string | undefined
+    buttonLabel?: string | undefined
   } = {},
 ) {
   const requestedAt = Date.now()
+  const pressedButtonLabel = buttonLabel ?? actionFeedbackLabel(action, summary)
   const savedRevision = (value: unknown) =>
     typeof value === 'object' &&
     value !== null &&
@@ -147,6 +152,7 @@ export function requestReviewDocumentAction(
               ? 'finishing'
               : 'submitting',
         saveError: null,
+        refusedButtonLabel: undefined,
         ...(action === 'save' || action === 'finish'
           ? { pendingAction: undefined }
           : { pendingAction: action }),
@@ -189,6 +195,8 @@ export function requestReviewDocumentAction(
   }
   const onError = (error: Error): string | null => {
     const isDraftConflict = isReviewDocumentRevisionConflict(error)
+    const isEditorUnsaved = isReviewEditorUnsaved(error)
+    const showsError = !isDraftConflict && !isEditorUnsaved
     // The endpoint exposes the revision, not the draft's modification time.
     const conflictDetectedAt = new Date().toISOString()
     setState((current) => {
@@ -210,8 +218,11 @@ export function requestReviewDocumentAction(
                     },
                   }
                 : {}),
-              saveStatus: isDraftConflict ? 'idle' : 'error',
-              saveError: isDraftConflict ? null : error.message,
+              saveStatus: showsError ? 'error' : 'idle',
+              saveError: showsError ? error.message : null,
+              ...(isEditorUnsaved
+                ? { refusedButtonLabel: pressedButtonLabel }
+                : {}),
               ...(isDraftConflict
                 ? {
                     newerVersionAvailable: true,
@@ -268,17 +279,13 @@ export function requestReviewDocumentAction(
               },
               (error) => {
                 const conflictDetectedAt = onError(error)
-                if (conflictDetectedAt !== null) {
-                  const outcome = conflictOutcome(
-                    action,
-                    conflictDetectedAt,
-                    summary,
-                  )
-                  if (action === 'save' || action === 'finish') {
-                    startDirectConflictToast(outcome, conflictActionLabel)
-                  }
-                  resolve(outcome)
-                } else {
+                const refusal: AsyncActionOutcome | null =
+                  conflictDetectedAt !== null
+                    ? conflictOutcome(action, conflictDetectedAt, summary)
+                    : isReviewEditorUnsaved(error)
+                      ? { status: 'editorUnsaved' }
+                      : null
+                if (refusal === null) {
                   resolve({
                     status: 'reviewDocumentActionFailed',
                     error: error.message,
@@ -286,7 +293,18 @@ export function requestReviewDocumentAction(
                       ? {}
                       : { retryable: error.retryable }),
                   })
+                  return
                 }
+                // Save and Finish have no running line to resolve into.
+                if (action === 'save' || action === 'finish') {
+                  startRefusalToast(
+                    refusal,
+                    refusal.status === 'editorUnsaved'
+                      ? pressedButtonLabel
+                      : conflictActionLabel,
+                  )
+                }
+                resolve(refusal)
               },
             )
           })
@@ -316,6 +334,7 @@ export function requestReviewDocumentAction(
               ...state,
               saveStatus: 'submitting',
               saveError: null,
+              refusedButtonLabel: undefined,
               pendingAction: action,
             },
           }
@@ -335,7 +354,7 @@ export function requestReviewDocumentAction(
     run: runAction,
   })
 
-  function startDirectConflictToast(
+  function startRefusalToast(
     outcome: AsyncActionOutcome,
     actionLabel: string | undefined,
   ) {
@@ -356,6 +375,10 @@ export function requestReviewDocumentAction(
 
 function isReviewDocumentRevisionConflict(error: Error) {
   return 'code' in error && error.code === 'review_document_changed'
+}
+
+function isReviewEditorUnsaved(error: Error) {
+  return 'code' in error && error.code === 'review_editor_unsaved'
 }
 
 function conflictOutcome(

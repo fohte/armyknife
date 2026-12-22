@@ -110,6 +110,7 @@ export function ReviewDocumentPanelContainer({
       reeditLoadedAt={state.reeditLoadedAt ?? null}
       reeditBannerDismissed={state.reeditBannerDismissed ?? false}
       error={state.saveError}
+      refusedButtonLabel={state.refusedButtonLabel}
       view={state.view}
       onCompare={() => {
         updateState((current) => ({ ...current, conflictView: 'compare' }))
@@ -192,7 +193,7 @@ export function ReviewDocumentPanelContainer({
       onSave={() => {
         onAction('save')
       }}
-      onFinish={() => {
+      onFinish={(buttonLabel) => {
         requestReviewDocumentAction(
           sessionId,
           document,
@@ -211,6 +212,7 @@ export function ReviewDocumentPanelContainer({
             refreshDocument,
             onOpenDraftConflict: openDraftConflict,
             conflictActionLabel: 'Send back',
+            buttonLabel,
           },
         )
       }}
@@ -230,6 +232,7 @@ export function ReviewDocumentPanelContainer({
             refreshDocument,
             onOpenDraftConflict: openDraftConflict,
             conflictActionLabel: 'Approve for translation',
+            buttonLabel: 'Approve for translation',
           },
         )
       }}

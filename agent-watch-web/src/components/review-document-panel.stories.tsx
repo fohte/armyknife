@@ -13,7 +13,6 @@ const issueComment: ReviewDocumentSummary = {
     title: '配信が 4 件目から届かない',
   },
   startedAt: Date.now() - 180_000,
-  isEditor: true,
   canSave: true,
   canFinish: true,
 }
@@ -28,7 +27,6 @@ const issueBody: ReviewDocumentSummary = {
     title: '設定画面から再送の上限を変えられるようにする',
   },
   startedAt: Date.now() - 60_000,
-  isEditor: true,
 }
 
 const prDraft: ReviewDocumentSummary = {
@@ -36,7 +34,6 @@ const prDraft: ReviewDocumentSummary = {
   kind: 'pr_draft',
   target: { repository: 'example/web-app', branch: 'feature/retry-limit' },
   startedAt: Date.now() - 120_000,
-  isEditor: true,
   canSave: true,
   canFinish: true,
 }
@@ -55,14 +52,12 @@ const reviewReplies: ReviewDocumentSummary = {
     threadCount: 2,
   },
   startedAt: Date.now() - 60_000,
-  isEditor: false,
   canSave: false,
   canFinish: false,
 }
 
 const editableReviewReplies: ReviewDocumentSummary = {
   ...reviewReplies,
-  isEditor: true,
   canSave: true,
   canFinish: true,
 }
@@ -72,7 +67,6 @@ const newIssueDraft: ReviewDocumentSummary = {
   kind: 'draft',
   target: { repository: 'example/web-app' },
   startedAt: Date.now() - 60_000,
-  isEditor: true,
   canSave: true,
   canFinish: true,
 }
@@ -145,12 +139,11 @@ const issueBodyText = `## 背景
 - 設定画面に再送の上限の入力欄を足す
 - 既定値は 3 回のまま`
 
-const queuedDraft: ReviewDocumentSummary = {
-  id: 'fixture-queued-draft',
+const fileDraft: ReviewDocumentSummary = {
+  id: 'fixture-file-draft',
   kind: 'draft',
   target: { path: 'docs/retry-plan.md' },
   startedAt: Date.now() - 60_000,
-  isEditor: false,
   canSave: false,
   canFinish: false,
 }
@@ -360,10 +353,10 @@ export const MobileReviewRepliesShowSeveralThreads: Story = {
   decorators: [phoneViewport],
 }
 
-export const WaitingDraftCanBeRead: Story = {
-  name: 'A queued draft stays readable while it waits for the editor',
+export const ReadOnlyDraftCanBeRead: Story = {
+  name: 'A draft that cannot be saved or finished stays readable',
   args: {
-    summary: queuedDraft,
+    summary: fileDraft,
     canSave: false,
     canFinish: false,
   },
@@ -371,14 +364,21 @@ export const WaitingDraftCanBeRead: Story = {
 }
 
 export const NewIssueDraftCanBeApproved: Story = {
-  name: 'A new issue draft preview shows its title without frontmatter',
+  name: 'A new issue preview shows editable metadata above the body',
   args: {
     summary: newIssueDraft,
     view: 'preview',
     frontmatter: {
       title: 'Retry jobs after a temporary outage',
       labels: ['bug'],
+      assignees: ['sample-maintainer'],
+      parentIssue: 'example/web-app#410',
+      subIssues: ['example/web-app#411'],
       submit: false,
+    },
+    relatedIssueTitles: {
+      'example/web-app#410': 'Handle temporary outages',
+      'example/web-app#411': 'Retry failed jobs',
     },
     body: 'Describe the issue and expected behavior.',
   },
@@ -386,12 +386,29 @@ export const NewIssueDraftCanBeApproved: Story = {
 }
 
 export const MobileNewIssueDraftCanBePreviewed: Story = {
-  name: 'The iPhone new issue draft preview shows its title without frontmatter.',
+  name: 'The phone preview shows editable metadata above the body.',
   args: {
     ...NewIssueDraftCanBeApproved.args,
     isMobile: true,
   },
   decorators: [phoneViewport],
+}
+
+export const NewIssueDraftWithEmptyTitleCanBePreviewed: Story = {
+  name: 'A new issue preview shows an empty title field',
+  args: {
+    summary: newIssueDraft,
+    view: 'preview',
+    frontmatter: {
+      labels: [],
+      assignees: [],
+      parentIssue: '',
+      subIssues: [],
+      submit: false,
+    },
+    body: 'Describe the issue and expected behavior.',
+  },
+  decorators: [desktopViewport],
 }
 
 export const NewIssueDraftCanBeEdited: Story = {

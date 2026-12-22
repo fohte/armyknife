@@ -2,6 +2,7 @@ import '#components/tool-summary.css'
 
 import { type ReactNode, useState } from 'react'
 
+import { SyntaxCodeBlock } from '#components/syntax-code-block'
 import type { ToolGroupItem, ToolOperation } from '#types'
 
 type ToolSummaryOperation = Omit<ToolOperation, 'target'> & {
@@ -20,6 +21,16 @@ const fileEditToolNames = new Set([
   'fileChange',
 ])
 
+const codeToolLanguages = new Map<string, string>([
+  ['Bash', 'bash'],
+  ['bash', 'bash'],
+  ['exec', 'javascript'],
+  ['shell', 'bash'],
+  ['Shell', 'bash'],
+  ['CommandExecution', 'bash'],
+  ['commandExecution', 'bash'],
+])
+
 type ToolSummaryProps = {
   summary: string
   operations: readonly ToolSummaryOperation[]
@@ -28,27 +39,82 @@ type ToolSummaryProps = {
   open?: boolean
   openThoughts?: boolean
   showOperationStatus?: boolean
+  showAllCommandLines?: boolean
 }
 
 type ToolOperationRowProps = {
   operation: ToolSummaryOperation
   failedSuffix: string | undefined
   showOperationStatus: boolean
+  isOpen: boolean
+  showAllCommandLines: boolean
+}
+
+function CodeTarget({
+  command,
+  language,
+  highlightingEnabled,
+  showAllCommandLines,
+}: {
+  command: string
+  language: string
+  highlightingEnabled: boolean
+  showAllCommandLines: boolean
+}) {
+  const [showAll, setShowAll] = useState(false)
+  const allLinesVisible = showAll || showAllCommandLines
+  const lines = command.split('\n')
+  const lineCount = lines.length - (command.endsWith('\n') ? 1 : 0)
+  const hasMore = lineCount > 8
+  const displayCode =
+    hasMore && !allLinesVisible ? lines.slice(0, 8).join('\n') : command
+
+  return (
+    <div className="chat-tool-shell-target">
+      <SyntaxCodeBlock
+        className="chat-tool-shell-code"
+        code={command}
+        displayCode={displayCode}
+        language={language}
+        lineClassName="chat-tool-shell-line"
+        highlightingEnabled={highlightingEnabled}
+        preserveTrailingEmptyLine={displayCode !== command}
+      />
+      {hasMore && !allLinesVisible ? (
+        <button
+          className="chat-tool-shell-expand"
+          onClick={() => {
+            setShowAll(true)
+          }}
+          type="button"
+        >
+          Show all {lineCount} lines
+        </button>
+      ) : null}
+    </div>
+  )
 }
 
 function ToolOperationRow({
   operation,
   failedSuffix,
   showOperationStatus,
+  isOpen,
+  showAllCommandLines,
 }: ToolOperationRowProps) {
+  const target =
+    typeof operation.target === 'string' && operation.target.length > 0
+      ? operation.target
+      : undefined
+  const hasTarget = target !== undefined
+  const codeLanguage = codeToolLanguages.get(operation.tool)
   return (
     <li
-      data-has-target={
-        typeof operation.target === 'string' && operation.target.length > 0
-          ? 'true'
-          : 'false'
-      }
+      data-has-target={hasTarget ? 'true' : 'false'}
       data-failed={operation.failed === true ? 'true' : 'false'}
+      data-code-command={
+        codeLanguage !== undefined && hasTarget ? 'true' : undefined
+      }
       data-has-status={
         !showOperationStatus ||
         (operation.failed === undefined && failedSuffix !== undefined)
@@ -57,8 +123,17 @@ function ToolOperationRow({
       }
     >
       <span className="chat-tool-name">{operation.tool}</span>
-      {typeof operation.target === 'string' && operation.target.length > 0 ? (
-        <code className="chat-tool-target">{operation.target}</code>
+      {hasTarget ? (
+        codeLanguage === undefined ? (
+          <code className="chat-tool-target">{target}</code>
+        ) : (
+          <CodeTarget
+            command={target}
+            language={codeLanguage}
+            highlightingEnabled={isOpen}
+            showAllCommandLines={showAllCommandLines}
+          />
+        )
       ) : null}
       {showOperationStatus &&
       (operation.failed !== undefined || failedSuffix === undefined) ? (
@@ -126,6 +201,7 @@ export function ToolSummary({
   open = false,
   openThoughts = false,
   showOperationStatus = true,
+  showAllCommandLines = false,
 }: ToolSummaryProps) {
   const [isOpen, setIsOpen] = useState(open)
   const failedSuffix = summary.match(/· \d+ failed$/)?.[0]
@@ -208,6 +284,8 @@ export function ToolSummary({
                 operation={item}
                 failedSuffix={undefined}
                 showOperationStatus={showOperationStatus}
+                isOpen={isOpen}
+                showAllCommandLines={showAllCommandLines}
               />
             ),
           )}
@@ -220,6 +298,8 @@ export function ToolSummary({
               operation={operation}
               failedSuffix={failedSuffix}
               showOperationStatus={showOperationStatus}
+              isOpen={isOpen}
+              showAllCommandLines={showAllCommandLines}
             />
           ))}
         </ul>

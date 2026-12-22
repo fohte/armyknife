@@ -107,7 +107,6 @@ function TimelineHarness({ initiallyLoading }: { initiallyLoading: boolean }) {
     id: reviewDocument.id,
     kind: 'issue_comment',
     target: { issueNumber: 51 },
-    isEditor: true,
     canSave: true,
     canFinish: true,
   }

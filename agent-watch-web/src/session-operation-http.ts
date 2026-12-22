@@ -467,7 +467,8 @@ export function submitSessionOperation(operation: SessionOperation) {
           return errorFromResponse(response).andThen((error) =>
             err<unknown, SessionOperationError>(
               error.code === 'review_document_changed' ||
-                error.code === 'review_action_conflict'
+                error.code === 'review_action_conflict' ||
+                error.code === 'review_editor_unsaved'
                 ? error
                 : new Error(
                     'This review action conflicts with the current state. Reload the draft and try again.',
@@ -482,7 +483,8 @@ export function submitSessionOperation(operation: SessionOperation) {
         ) {
           return errorFromResponse(response).andThen((error) =>
             err<unknown, SessionOperationError>(
-              error.code === 'review_document_changed'
+              error.code === 'review_document_changed' ||
+                error.code === 'review_editor_unsaved'
                 ? error
                 : new Error(
                     'This draft changed since you opened it. Your edits are still here; copy them before reloading to see the latest version.',
