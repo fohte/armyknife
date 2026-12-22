@@ -113,10 +113,12 @@ pub(super) fn wait_for_editor_or_finish_request_with(
     loop {
         if let Some(signal) = super::try_read_fifo_byte(finish_fifo_reader)? {
             if has_unsaved_input(document_path) {
-                super::try_signal_fifo_with_byte(
+                if let Err(error) = super::try_signal_fifo_with_byte(
                     &super::finish_ack_fifo_path(document_path),
-                    b'2',
-                )?;
+                    super::ReviewFinishAcknowledgement::UnsavedEditorInput.signal_byte(),
+                ) {
+                    tracing::warn!(%error, "failed to acknowledge rejected review finish request");
+                }
                 continue;
             }
             child.terminate_and_wait()?;

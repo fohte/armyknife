@@ -4,8 +4,8 @@ use crate::shared::config::EditorConfig;
 
 use super::editor::{ReviewEditorOutcome, run_editor_for_review};
 use super::review_finish::{
-    ReviewDocumentOperationLock, ReviewFinishReason, finish_ack_fifo_path, open_fifo_reader,
-    remove_fifo_if_present, try_read_fifo_byte,
+    ReviewDocumentOperationLock, ReviewFinishAcknowledgement, ReviewFinishReason,
+    finish_ack_fifo_path, open_fifo_reader, remove_fifo_if_present, try_read_fifo_byte,
 };
 use super::{
     CleanupGuard, Document, DocumentSchema, FifoSignalGuard, Result, ReviewHandler, run_editor,
@@ -87,10 +87,15 @@ where
             }
         });
     if finish_signal.is_some() {
-        let acknowledgement = if handler_result.is_ok() { b'0' } else { b'1' };
-        if let Err(error) =
-            try_signal_fifo_with_byte(&finish_ack_fifo_path(document_path), acknowledgement)
-        {
+        let acknowledgement = if handler_result.is_ok() {
+            ReviewFinishAcknowledgement::Completed
+        } else {
+            ReviewFinishAcknowledgement::HandlerRejected
+        };
+        if let Err(error) = try_signal_fifo_with_byte(
+            &finish_ack_fifo_path(document_path),
+            acknowledgement.signal_byte(),
+        ) {
             tracing::warn!(%error, "failed to acknowledge review finish result");
         }
     }
@@ -181,6 +186,28 @@ mod tests {
         }
 
         fn terminate_and_wait(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    struct TimedFakeReviewEditor {
+        started_at: Instant,
+        timeout: Duration,
+        termination_count: Arc<AtomicUsize>,
+    }
+
+    impl ReviewEditorChild for TimedFakeReviewEditor {
+        fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
+            if self.started_at.elapsed() >= self.timeout {
+                use std::os::unix::process::ExitStatusExt;
+                Ok(Some(ExitStatus::from_raw(1 << 8)))
+            } else {
+                Ok(None)
+            }
+        }
+
+        fn terminate_and_wait(&mut self) -> std::io::Result<()> {
+            self.termination_count.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
     }
@@ -431,7 +458,9 @@ mod tests {
             self.ready_sender
                 .send(())
                 .map_err(|error| std::io::Error::other(error.to_string()))?;
-            let mut child = FakeReviewEditor {
+            let mut child = TimedFakeReviewEditor {
+                started_at: Instant::now(),
+                timeout: Duration::from_secs(1),
                 termination_count: self.termination_count.clone(),
             };
             editor::wait_for_editor_or_finish_request_with(

@@ -10,6 +10,32 @@ use super::LockGuard;
 pub(crate) const FINISH_ACK_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReviewFinishAcknowledgement {
+    Completed,
+    HandlerRejected,
+    UnsavedEditorInput,
+}
+
+impl ReviewFinishAcknowledgement {
+    pub(crate) fn signal_byte(self) -> u8 {
+        match self {
+            Self::Completed => b'0',
+            Self::HandlerRejected => b'1',
+            Self::UnsavedEditorInput => b'2',
+        }
+    }
+
+    pub(crate) fn from_signal_byte(signal: u8) -> Option<Self> {
+        match signal {
+            b'0' => Some(Self::Completed),
+            b'1' => Some(Self::HandlerRejected),
+            b'2' => Some(Self::UnsavedEditorInput),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReviewFinishReason {
     ExternalRequest,
     RepliesPushed,
@@ -270,18 +296,21 @@ fn request_review_finish_at_path(
 
     let fifo_path = finish_request_fifo_path(document_path);
     let mut ack_reader = open_fifo_reader(&finish_ack_fifo_path(document_path))?;
-    match signal_review_finish_and_wait(
+    let acknowledgement = signal_review_finish_and_wait(
         operation_lock,
         &fifo_path,
         &mut ack_reader,
         reason.signal_byte(),
-    )? {
-        b'0' => Ok(true),
-        b'1' => {
+    )?;
+    match ReviewFinishAcknowledgement::from_signal_byte(acknowledgement) {
+        Some(ReviewFinishAcknowledgement::Completed) => Ok(true),
+        Some(ReviewFinishAcknowledgement::HandlerRejected) => {
             Err(io::Error::other("review completion handler rejected the finish request").into())
         }
-        b'2' => Err(super::HumanInTheLoopError::ReviewEditorUnsavedInput),
-        acknowledgement => Err(io::Error::new(
+        Some(ReviewFinishAcknowledgement::UnsavedEditorInput) => {
+            Err(super::HumanInTheLoopError::ReviewEditorUnsavedInput)
+        }
+        None => Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!("unexpected review finish acknowledgement: {acknowledgement}"),
         )
