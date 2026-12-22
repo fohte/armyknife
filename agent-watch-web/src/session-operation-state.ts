@@ -337,27 +337,8 @@ export function isConversationOperationConfirmed(
       )
     }
     case 'proposal_answer':
-      return (
-        conversation.messages.some(
-          (message) =>
-            message.type === 'proposal' &&
-            message.seq === operation.seq &&
-            message.answer?.choice === operation.choice &&
-            message.answer.comment === operation.comment &&
-            message.resolved,
-        ) || !hasPendingCardForOperation(conversation, operation)
-      )
     case 'todo_resolve':
-      return (
-        conversation.messages.some(
-          (message) =>
-            message.type === 'todo' &&
-            message.seq === operation.seq &&
-            message.completed &&
-            message.resolution === operation.resolution &&
-            message.comment === operation.comment,
-        ) || !hasPendingCardForOperation(conversation, operation)
-      )
+      return !hasPendingCardForOperation(conversation, operation)
     case 'todo_fold':
       return conversation.messages.some(
         (message) =>

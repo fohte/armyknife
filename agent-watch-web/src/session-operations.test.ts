@@ -2601,7 +2601,14 @@ const conversationConfirmationCases: [
       choice: 0,
       comment: 'Use the first option.',
     },
-    { ...conversation, pendingDescendantCards: [ownProposalPendingCard] },
+    {
+      ...conversation,
+      messages: conversation.messages.filter(
+        (message) =>
+          message.type !== 'proposal' || message.seq !== proposalMessage.seq,
+      ),
+      pendingDescendantCards: [ownProposalPendingCard],
+    },
     allowedActions,
     false,
   ],
@@ -2667,7 +2674,13 @@ const conversationConfirmationCases: [
       resolution: 'completed',
       comment: 'Done.',
     },
-    { ...conversation, pendingDescendantCards: [ownTodoPendingCard] },
+    {
+      ...conversation,
+      messages: conversation.messages.filter(
+        (message) => message.type !== 'todo' || message.seq !== todoMessage.seq,
+      ),
+      pendingDescendantCards: [ownTodoPendingCard],
+    },
     allowedActions,
     false,
   ],
