@@ -219,7 +219,8 @@ impl ReplyChangeSet {
     }
 }
 
-/// Check if a thread has comments created after the given timestamp.
+/// Check if a reply is the current user's post of `draft`, created in or after the second
+/// the attempt started.
 ///
 /// Uses `chrono::DateTime` parsing to handle format differences (e.g.,
 /// fractional seconds) that would break lexicographic string comparison.
