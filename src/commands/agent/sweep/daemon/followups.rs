@@ -30,6 +30,9 @@ use crate::shared::human_in_the_loop::review_marker_holders;
 
 /// Whatever ran a process can record how it ended only after it is gone.
 const EXIT_GRACE: Duration = Duration::from_secs(60);
+/// A failure that never lifts, such as a repository that can no longer be read,
+/// would otherwise turn the retries of a merge check into polling.
+const MERGED_CHECK_RETRIES: u32 = 12;
 
 /// Where the passes read and remove.
 pub(super) struct Dirs {
@@ -60,6 +63,8 @@ pub(super) struct Followups {
     seen: HashMap<String, Seen>,
     jobs: Jobs,
     subscriptions: Subscriptions,
+    /// How many merge checks in a row could not look at each session.
+    failed_checks: HashMap<String, u32>,
 }
 
 impl Followups {
@@ -70,6 +75,7 @@ impl Followups {
             dry_run,
             seen: HashMap::new(),
             jobs: Jobs::default(),
+            failed_checks: HashMap::new(),
         }
     }
 
@@ -153,11 +159,13 @@ impl Followups {
             seen,
             jobs,
             subscriptions,
+            failed_checks,
             ..
         } = self;
         seen.retain(|id, _| {
             let kept = existing.contains(id);
             if !kept {
+                failed_checks.remove(id);
                 subscriptions.unwatch(id);
                 jobs.forget_session(id);
                 jobs.run_at(Pass::Tmpdir, id, Some(now));
@@ -319,14 +327,23 @@ impl Followups {
     }
 
     /// Follows the pull requests a check of `due` found, or has them checked
-    /// again if it could not look.
+    /// again, a limited number of times, if it could not look.
     fn take_in_check(&mut self, checked: Result<MergedCheck>, due: &[String], now: DateTime<Utc>) {
         // Unlike `sweep run`, nothing else would come back to these sessions.
         let checked = checked.and_then(|checked| {
             anyhow::ensure!(!checked.unreached, "pull requests could not be fetched");
             Ok(checked)
         });
-        let checked = retry_if_failed(&mut self.jobs, checked, Pass::MergedClose, due, now);
+        let mut again = Vec::new();
+        for id in due {
+            let failures = self.failed_checks.remove(id).unwrap_or_default();
+            // One that is given up on starts over at its next event.
+            if checked.is_err() && failures < MERGED_CHECK_RETRIES {
+                self.failed_checks.insert(id.clone(), failures + 1);
+                again.push(id.clone());
+            }
+        }
+        let checked = retry_if_failed(&mut self.jobs, checked, Pass::MergedClose, &again, now);
         if let Some(checked) = checked {
             self.follow_open_prs(checked.open_prs, GitHubClient::get);
         }
@@ -948,19 +965,46 @@ mod tests {
         assert_eq!(followups.next_deadline(), after(now, RETRY_AFTER));
     }
 
+    /// What a check that GitHub did not answer finds.
+    fn unreached() -> MergedCheck {
+        MergedCheck {
+            unreached: true,
+            ..MergedCheck::default()
+        }
+    }
+
     #[rstest]
     fn merge_check_that_could_not_reach_github_is_retried() {
         let root = TempDir::new().expect("temp dir");
         let mut followups = followups(root.path());
         let now = Utc::now();
-        let unreached = MergedCheck {
-            unreached: true,
-            ..MergedCheck::default()
-        };
 
-        followups.take_in_check(Ok(unreached), &[SESSION_ID.to_string()], now);
+        followups.take_in_check(Ok(unreached()), &[SESSION_ID.to_string()], now);
 
         assert_eq!(followups.next_deadline(), after(now, RETRY_AFTER));
+    }
+
+    #[rstest]
+    fn merge_check_that_keeps_failing_is_given_up_on_until_asked_again() {
+        let root = TempDir::new().expect("temp dir");
+        let mut followups = followups(root.path());
+        let now = Utc::now();
+        let far_future = Utc.with_ymd_and_hms(2100, 1, 1, 0, 0, 0).unwrap();
+
+        // The failures that are retried, the one given up on, and a later one.
+        let retried: Vec<bool> = (0..MERGED_CHECK_RETRIES + 2)
+            .map(|_| {
+                followups.take_in_check(Ok(unreached()), &[SESSION_ID.to_string()], now);
+                !followups
+                    .jobs
+                    .take_due(Pass::MergedClose, far_future)
+                    .is_empty()
+            })
+            .collect();
+
+        let mut expected = vec![true; MERGED_CHECK_RETRIES as usize];
+        expected.extend([false, true]);
+        assert_eq!(retried, expected);
     }
 
     #[rstest]
