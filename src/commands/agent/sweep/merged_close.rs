@@ -440,7 +440,12 @@ mod tests {
         .await;
 
         assert_eq!(
-            (result.map(|check| check.closed), cleanup_modes.into_inner(),),
+            (
+                result
+                    .map(|check| check.closed)
+                    .map_err(|error| error.to_string()),
+                cleanup_modes.into_inner(),
+            ),
             (Ok(0), vec![expected_remove_empty_directory]),
         );
     }
