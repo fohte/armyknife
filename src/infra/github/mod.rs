@@ -6,6 +6,7 @@
 mod client;
 pub(crate) mod error;
 mod event_streams;
+mod issue_or_pr;
 #[cfg(test)]
 pub(crate) mod mock;
 mod pr;
@@ -19,6 +20,7 @@ mod retry_timestamp;
 pub use client::GitHubClient;
 pub use error::GitHubError;
 pub use event_streams::{EventStream, StreamEvent};
+pub use issue_or_pr::{IssueOrPr, IssueOrPrKind, IssueOrPrState};
 #[cfg(test)]
 pub use mock::{GitHubMockServer, RemoteComment, RemoteTimelineEvent};
 pub use pr::{

@@ -11,6 +11,19 @@ impl GitHubClient {
         query: &str,
         variables: serde_json::Value,
     ) -> Result<T> {
+        Ok(self.graphql_with_not_found_paths(query, variables).await?.0)
+    }
+
+    /// Like [`Self::graphql_with_partial_data`], also returning the paths that
+    /// GitHub reported as `NOT_FOUND`, which tells them apart from fields that
+    /// are null because of another error.
+    pub(in crate::infra::github) async fn graphql_with_not_found_paths<
+        T: serde::de::DeserializeOwned,
+    >(
+        &self,
+        query: &str,
+        variables: serde_json::Value,
+    ) -> Result<(T, Vec<Vec<serde_json::Value>>)> {
         let body = serde_json::json!({
             "query": query,
             "variables": variables,
@@ -18,8 +31,17 @@ impl GitHubClient {
         let response = self.http.post(&self.graphql_url).json(&body).send().await?;
         let response: GraphQLResponse<T> = check_response(response).await?;
 
-        response
+        let not_found = response
+            .errors
+            .into_iter()
+            .flatten()
+            .filter(|error| error.kind.as_deref() == Some("NOT_FOUND"))
+            .filter_map(|error| error.path)
+            .collect();
+        let data = response
             .data
-            .ok_or_else(|| GitHubError::GraphQLError("No data in response".to_string()).into())
+            .ok_or_else(|| GitHubError::GraphQLError("No data in response".to_string()))?;
+
+        Ok((data, not_found))
     }
 }
