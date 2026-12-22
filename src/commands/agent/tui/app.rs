@@ -109,7 +109,6 @@ pub struct App {
     pub(super) work_type_resolver: WorkTypeResolver,
     pub(super) work_types_by_cwd: HashMap<PathBuf, WorkTypes>,
     pub(super) work_types_by_session_id: HashMap<String, WorkTypes>,
-    pub(super) max_work_type_icon_width: usize,
     /// Session IDs whose stored records explicitly enabled vibe mode.
     pub(super) vibe_enabled_session_ids: HashSet<String>,
     /// State for the list widget (tracks selected index).
@@ -221,7 +220,6 @@ impl App {
         let vibe_enabled_session_ids = load_vibe_enabled_session_ids()?;
         let mut config = crate::shared::config::load_config_or_default();
         let work_type_resolver = WorkTypeResolver::from_config(&config);
-        let max_work_type_icon_width = work_type_resolver.max_icon_width();
         let mut work_types_by_cwd = HashMap::<PathBuf, WorkTypes>::new();
         let work_types_by_session_id = sessions
             .iter()
@@ -248,7 +246,6 @@ impl App {
         );
         app.work_type_resolver = work_type_resolver;
         app.work_types_by_cwd = work_types_by_cwd;
-        app.max_work_type_icon_width = max_work_type_icon_width;
         app.work_types_by_session_id = work_types_by_session_id;
         app.vibe_enabled_session_ids = vibe_enabled_session_ids;
         app.session_store_revision = session_store_revision;
@@ -282,11 +279,9 @@ impl App {
 
         let work_type_resolver =
             WorkTypeResolver::from_global_work_types(agent_config.work_types.clone());
-        let max_work_type_icon_width = work_type_resolver.max_icon_width();
         let mut app = Self {
             sessions,
             session_store_revision: 0,
-            max_work_type_icon_width,
             work_type_resolver,
             work_types_by_cwd: HashMap::new(),
             work_types_by_session_id: HashMap::new(),

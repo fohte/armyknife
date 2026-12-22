@@ -10,7 +10,6 @@ use super::super::{
     types::{Engine, Session, SessionStatus},
 };
 use super::side_effects::SideEffects;
-use crate::shared::config;
 
 pub(super) fn codex_process_exited(session_id: &str, status: ExitStatus) -> Result<()> {
     let sessions_dir = store::sessions_dir()?;
@@ -168,18 +167,11 @@ fn finish_ended_session(
 }
 
 fn sync_session_tmux(session: &Session, sessions_dir: &Path, side_effects: &SideEffects) {
-    let work_type_config = session
-        .work_type
-        .as_ref()
-        .map(|_| config::load_config_or_default());
-    let effective_work_types = work_type_config.as_ref().map(|config| {
-        crate::commands::agent::work_types::resolve_for_session(config, &session.cwd)
-    });
     side_effects.sync_tmux(
         session.tmux_info.as_ref().map(|info| info.pane_id.as_str()),
         Some(session.status),
         Some(session),
-        effective_work_types.as_ref(),
+        None,
         sessions_dir,
     );
 }

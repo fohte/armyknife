@@ -267,6 +267,7 @@ fn archive_stale_session<G>(
 where
     G: Fn(&Path) -> bool,
 {
+    // An until-done delivery checks `archived_at` under this lock, so archiving must not overlap it.
     let _delivery_lock = match super::database::lock_watch_web_until_done_delivery(dir, session_id)
     {
         Ok(lock) => lock,
@@ -307,9 +308,6 @@ where
         session = %session_id,
         reason,
     );
-    if let Err(error) = super::database::clear_watch_web_until_done_wait(dir, session_id) {
-        warn_cleanup_entry_failure(session_id, "clear_until_done_wait", &error);
-    }
     true
 }
 
@@ -943,7 +941,7 @@ mod tests {
     }
 
     #[rstest]
-    fn archiving_a_stale_session_clears_its_until_done_state(test_session_dir: TestSessionDir) {
+    fn archiving_a_stale_session_keeps_its_until_done_state(test_session_dir: TestSessionDir) {
         let now = Utc::now();
         let session_id = "session-with-until-done-wait";
         let mut session = make_session(session_id, Engine::Claude);
@@ -992,7 +990,16 @@ mod tests {
                 )
                 .expect("needs-action state should load"),
             ),
-            (true, Some(now), Vec::new(), Vec::new()),
+            (
+                true,
+                Some(now),
+                vec![super::super::WatchWebUntilDoneWait {
+                    session_id: session_id.to_owned(),
+                    task_id: "sample-task".to_owned(),
+                    targets,
+                }],
+                vec![session_id.to_owned()],
+            ),
         );
     }
 

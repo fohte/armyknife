@@ -1,7 +1,9 @@
 use crate::commands::agent::types::{Session, SessionStatus};
-use crate::commands::agent::work_types::WorkTypes;
+use crate::commands::agent::work_types::{WorkTypes, work_type_display};
 use crate::infra::tmux;
-use crate::shared::config::{AgentWorkTypeColor, AgentWorkTypeNamedColor};
+use crate::shared::config::{
+    AgentWorkTypeColor, AgentWorkTypeMarkerConfig, AgentWorkTypeNamedColor,
+};
 
 pub(crate) const TMUX_CC_PANE_STATUS_OPTION: &str = "@armyknife-cc-pane-status";
 pub(crate) const TMUX_CC_PANE_WORK_TYPE_OPTION: &str = "@armyknife-cc-pane-work-type";
@@ -11,14 +13,18 @@ pub(crate) fn tmux_option_commands(
     pane_id: &str,
     session: Option<&Session>,
     work_types: &WorkTypes,
+    fallback: Option<&AgentWorkTypeMarkerConfig>,
 ) -> Vec<Vec<String>> {
     let status = session
         .filter(|session| session.status != SessionStatus::Ended)
         .map(|session| session.display_symbol().to_string());
     let work_type = session
-        .and_then(|session| session.work_type.as_deref())
-        .and_then(|work_type| work_types.get(work_type))
-        .map(|config| format!("#[fg={}]{}", tmux_color(config.color), config.icon));
+        .and_then(|session| {
+            // The pane outlives an ended session, so a fallback would mark a plain shell.
+            let fallback = fallback.filter(|_| session.status != SessionStatus::Ended);
+            work_type_display(work_types, fallback, session.work_type.as_deref())
+        })
+        .map(|display| format!("#[fg={}]{}", tmux_color(display.color), display.glyph));
     let agent_status_kind = session
         .filter(|session| session.status != SessionStatus::Ended)
         .and_then(|session| session.agent_status.as_ref())
@@ -127,7 +133,7 @@ mod tests {
         work_types.insert(
             "review".to_string(),
             AgentWorkTypeConfig {
-                icon: "⚙".to_string(),
+                icon: "code".to_string(),
                 color,
                 nav_label: None,
                 persistent: false,
@@ -150,6 +156,7 @@ mod tests {
                 "%42",
                 Some(&session),
                 &config_with_work_type(AgentWorkTypeColor::Rgb([12, 34, 56])),
+                None,
             ),
             vec![
                 vec![
@@ -174,7 +181,7 @@ mod tests {
                     "-t",
                     "%42",
                     "@armyknife-cc-pane-work-type",
-                    "#[fg=#0c2238]⚙",
+                    "#[fg=#0c2238]\u{eac4}",
                 ],
             ],
         );
@@ -231,13 +238,14 @@ mod tests {
             "-t".to_string(),
             "%42".to_string(),
             "@armyknife-cc-pane-work-type".to_string(),
-            format!("#[fg={expected_color}]⚙"),
+            format!("#[fg={expected_color}]\u{eac4}"),
         ];
         assert_eq!(
             tmux_option_commands(
                 "%42",
                 Some(&session(SessionStatus::Running, Some("review"))),
                 &config_with_work_type(color),
+                None,
             ),
             vec![
                 vec![
@@ -312,7 +320,7 @@ mod tests {
                 "-t",
                 "%42",
                 "@armyknife-cc-pane-work-type",
-                "#[fg=#0c2238]⚙",
+                "#[fg=#0c2238]\u{eac4}",
             ]
         } else {
             vec![
@@ -329,6 +337,7 @@ mod tests {
                 "%42",
                 Some(&session),
                 &config_with_work_type(AgentWorkTypeColor::Rgb([12, 34, 56])),
+                None,
             ),
             vec![
                 expected_status,
@@ -338,10 +347,102 @@ mod tests {
         );
     }
 
+    #[rstest]
+    #[case::unknown_work_type(Some("missing"))]
+    #[case::no_work_type(None)]
+    fn tmux_options_show_the_fallback_without_a_configured_work_type(
+        #[case] work_type: Option<&str>,
+    ) {
+        let fallback = AgentWorkTypeMarkerConfig {
+            icon: "ellipsis".to_string(),
+            color: AgentWorkTypeColor::Rgb([1, 2, 3]),
+        };
+
+        assert_eq!(
+            tmux_option_commands(
+                "%42",
+                Some(&session(SessionStatus::Stopped, work_type)),
+                &config_with_work_type(AgentWorkTypeColor::Rgb([12, 34, 56])),
+                Some(&fallback),
+            ),
+            vec![
+                vec![
+                    "set-option",
+                    "-p",
+                    "-t",
+                    "%42",
+                    "@armyknife-cc-pane-status",
+                    "✱",
+                ],
+                vec![
+                    "set-option",
+                    "-p",
+                    "-u",
+                    "-t",
+                    "%42",
+                    "@armyknife-agent-status-kind",
+                ],
+                vec![
+                    "set-option",
+                    "-p",
+                    "-t",
+                    "%42",
+                    "@armyknife-cc-pane-work-type",
+                    "#[fg=#010203]\u{ea7c}",
+                ],
+            ],
+        );
+    }
+
+    #[rstest]
+    #[case::unknown_work_type(Some("missing"))]
+    #[case::no_work_type(None)]
+    fn tmux_options_leave_the_fallback_off_ended_sessions(#[case] work_type: Option<&str>) {
+        let fallback = AgentWorkTypeMarkerConfig {
+            icon: "ellipsis".to_string(),
+            color: AgentWorkTypeColor::Rgb([1, 2, 3]),
+        };
+
+        assert_eq!(
+            tmux_option_commands(
+                "%42",
+                Some(&session(SessionStatus::Ended, work_type)),
+                &config_with_work_type(AgentWorkTypeColor::Rgb([12, 34, 56])),
+                Some(&fallback),
+            ),
+            vec![
+                vec![
+                    "set-option",
+                    "-p",
+                    "-u",
+                    "-t",
+                    "%42",
+                    "@armyknife-cc-pane-status",
+                ],
+                vec![
+                    "set-option",
+                    "-p",
+                    "-u",
+                    "-t",
+                    "%42",
+                    "@armyknife-agent-status-kind",
+                ],
+                vec![
+                    "set-option",
+                    "-p",
+                    "-u",
+                    "-t",
+                    "%42",
+                    "@armyknife-cc-pane-work-type",
+                ],
+            ],
+        );
+    }
+
     #[test]
     fn tmux_options_unset_when_session_cannot_be_loaded() {
         assert_eq!(
-            tmux_option_commands("%42", None, &WorkTypes::default()),
+            tmux_option_commands("%42", None, &WorkTypes::default(), None),
             vec![
                 vec![
                     "set-option",
