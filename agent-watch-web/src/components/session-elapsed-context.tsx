@@ -65,6 +65,10 @@ export function SessionElapsedStoreProvider({
   )
 }
 
+export function useSessionElapsedStore() {
+  return useContext(SessionElapsedStoreContext)
+}
+
 export const SessionElapsedStartedAtProvider =
   SessionElapsedStartedAtContext.Provider
 

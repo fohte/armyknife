@@ -43,6 +43,8 @@ const appTestFiles = [
   'src/components/mobile-navigation-actions.browser.test.tsx',
   'src/components/inbox-session-list-item.browser.test.tsx',
   'src/components/mobile-sheet.browser.test.tsx',
+  'src/components/child-crit-reviews.browser.test.tsx',
+  'src/components/conversation-pane-view.browser.test.tsx',
   'src/components/inbox-filter-dialog.browser.test.tsx',
   'src/components/activity-button.browser.test.tsx',
   'src/components/async-action-item.browser.test.tsx',
@@ -125,6 +127,7 @@ const unitTestExcludedFiles = [
   ...appTestFiles,
   // These shared fixtures and helpers match Vitest's test-file pattern but have no test suites.
   'src/new-session-story-fixtures.test.ts',
+  'src/components/child-crit-reviews-fixtures.test.ts',
   'src/components/peer-message-fixtures.test.ts',
   'src/components/use-session-work-type-fixtures.test.ts',
   'src/image-lightbox-state.test.ts',
