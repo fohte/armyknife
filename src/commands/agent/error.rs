@@ -74,7 +74,7 @@ pub enum CcError {
     NoMessagingSocket(String),
 
     #[error(
-        "Worktree '{}' is in use by agent session(s): {}. Use a different branch name, or close the session(s) with `a agent close <session-id>`",
+        "Worktree '{}' is in use by agent session(s): {}. Use a different branch name, or close the session(s) with `a agent close <session-id> --keep-worktree`",
         .path.display(),
         .session_ids.join(", ")
     )]

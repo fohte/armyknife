@@ -117,7 +117,7 @@ mod tests {
             Err(format!(
                 "Worktree '{}' is in use by agent session(s): sample-session. \
                  Use a different branch name, or close the session(s) with \
-                 `a agent close <session-id>`",
+                 `a agent close <session-id> --keep-worktree`",
                 worktree.path.path().display()
             )),
         );
