@@ -297,7 +297,7 @@ export function ReviewDocumentPanel({
             : ''
         }
         hideTitle={
-          isIssueDraft ||
+          isIssueDocument ||
           (conflict === 'compare' && summary?.kind === 'pr_draft')
         }
         canSave={canSave}

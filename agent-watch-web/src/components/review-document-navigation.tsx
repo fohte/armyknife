@@ -22,7 +22,7 @@ type ReviewDocumentNavigationProps = {
 
 function documentTitle(summary: ReviewDocumentSummary, title: string) {
   if (summary.kind === 'pr_draft') return title
-  if (summary.kind === 'issue_comment' || summary.kind === 'issue_body') {
+  if (summary.kind === 'issue_comment') {
     return [
       summary.target.issueNumber === undefined
         ? null
@@ -91,7 +91,13 @@ export function ReviewDocumentNavigation({
           {notices == null ? null : (
             <div className="review-document-navigation-notices">{notices}</div>
           )}
-          {hideTitle && description === null ? null : (
+          {hideTitle ? (
+            description === null ? null : (
+              <div className="review-document-heading">
+                <p className="review-document-description">{description}</p>
+              </div>
+            )
+          ) : (
             <div className="review-document-heading">
               {summary.kind === 'pr_draft' ? (
                 <label className="review-document-title-field">

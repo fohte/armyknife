@@ -581,6 +581,21 @@ it.each([
     },
   },
   {
+    name: 'an existing issue',
+    kind: 'issue_body' as const,
+    target: {
+      repository: 'example/web-app',
+      issueNumber: 412,
+      title: 'Delivery checks fail on the fourth attempt',
+    },
+    expected: {
+      kind: 'Issue',
+      target: 'example/web-app #412',
+      title: undefined,
+      description: 'Edit this issue',
+    },
+  },
+  {
     name: 'a new issue draft',
     kind: 'draft' as const,
     target: { repository: 'example/web-app' },
@@ -623,6 +638,58 @@ it.each([
   expect(snapshot()).toEqual({
     ...expected,
     opened: 'Opened 3m ago',
+  })
+})
+
+it('shows only the description in an existing issue heading in Compare', () => {
+  const summary = {
+    id: 'fixture-issue-body-compare',
+    kind: 'issue_body' as const,
+    target: {
+      repository: 'sample-owner/sample-repo',
+      issueNumber: 42,
+      title: 'Sample issue title',
+    },
+    canSave: true,
+    canFinish: true,
+  }
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={summary}
+        frontmatter={{ title: 'Sample issue title', labels: ['sample-label'] }}
+        body="Sample issue body."
+        conflict="compare"
+        baseDocument={{
+          id: 'fixture-base',
+          revision: 'fixture-base-revision',
+          body: 'Previous issue body.',
+          frontmatter: {},
+        }}
+        latestDocument={{
+          id: 'fixture-latest',
+          revision: 'fixture-latest-revision',
+          body: 'Latest issue body.',
+          frontmatter: {},
+        }}
+      />,
+    ),
+  )
+
+  const snapshot = () => ({
+    kind: container.querySelector('.review-document-kind')?.textContent,
+    target: container.querySelector('.review-document-target')?.textContent,
+    title: container.querySelector('.review-document-title')?.textContent,
+    description: container.querySelector('.review-document-description')
+      ?.textContent,
+  })
+
+  expect(snapshot()).toEqual({
+    kind: 'Issue',
+    target: 'sample-owner/sample-repo #42',
+    title: undefined,
+    description: 'Edit this issue',
   })
 })
 
