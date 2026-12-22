@@ -317,6 +317,7 @@ mod tests {
     use rstest::rstest;
     use serde_json::json;
 
+    use super::super::ChatItem;
     use super::*;
     use crate::commands::agent::store::{
         WatchWebUntilDoneOutcome, WatchWebUntilDoneResult, WatchWebUntilDoneTarget,
