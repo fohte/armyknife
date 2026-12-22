@@ -12,7 +12,7 @@ use crate::commands::agent::tui::session_rows::{
     SectionHeaderRow, SessionRowEntry, TaskMark, VibeMode, is_related_task, kin_relation,
 };
 use crate::commands::agent::user_turn::UserTurnKind;
-use crate::shared::config::AgentWorkTypeMarkerConfig;
+use crate::commands::agent::work_types::{MarkerDisplay, marker_display, work_type_display};
 
 use super::super::helpers::{
     DIM_FG, REPO_COLUMN_WIDTH, get_session_info, get_title_display_name_fallback,
@@ -30,9 +30,10 @@ const MARKER_WIDTH: usize = 1;
 const STATUS_COLUMN_WIDTH: usize = 2;
 /// Fixed width of the task number column.
 pub(super) const TASK_NUMBER_COLUMN_WIDTH: usize = 6;
-/// Minimum width of the work type icon plus its trailing gap. The icon portion
-/// grows when a configured icon occupies more than one terminal column.
-pub(super) const MIN_WORK_TYPE_COLUMN_WIDTH: usize = 2;
+/// Codicon glyphs occupy one terminal column.
+const GLYPH_WIDTH: usize = 1;
+/// Width of the work type icon plus its trailing gap.
+pub(super) const WORK_TYPE_COLUMN_WIDTH: usize = GLYPH_WIDTH + 1;
 /// Fixed width of the right-aligned time column.
 const TIME_COLUMN_WIDTH: usize = 9;
 /// The longest automatic user-turn label is `failed`; configured names can be wider.
@@ -49,14 +50,6 @@ pub(super) const WAITING_QUESTION_BASE_INDENT: usize = TITLE_COLUMN_BASE_INDENT;
 /// foreground; at or above it, it dims to `DIM_FG`. Independent of status
 /// color, so a stale RUNNING session's time still reads as stale.
 const RECENT_TIME_THRESHOLD_SECS: i64 = 3600;
-/// Width of the work type icon column plus its trailing gap, expanded for the
-/// widest configured icon so every row's title starts in the same column.
-fn work_type_column_width(app: &App) -> usize {
-    app.max_work_type_icon_width
-        .max(MIN_WORK_TYPE_COLUMN_WIDTH - 1)
-        + 1
-}
-
 /// Width left for the title after fixed columns, floored so it never
 /// disappears on narrow terminals.
 fn title_column_width(term_width: usize, work_type_column_width: usize) -> usize {
@@ -247,25 +240,18 @@ pub(super) fn build_session_item(
         vec![Span::raw(" ".repeat(TASK_NUMBER_COLUMN_WIDTH))]
     };
 
-    let work_type_column_width = work_type_column_width(app);
-    let work_type_config = match session.work_type.as_deref() {
-        Some(work_type) => app
-            .work_types_for_session(session)
-            .get(work_type)
-            .map(|config| (config.icon.as_str(), config.color)),
-        None => app
-            .agent_config
-            .work_type_fallback
-            .as_ref()
-            .map(|config| (config.icon.as_str(), config.color)),
-    };
-    let work_type_spans = work_type_config.map_or_else(
-        || vec![Span::raw(" ".repeat(work_type_column_width))],
-        |(icon, color)| {
-            let icon_width = icon.width();
+    let work_type_spans = work_type_display(
+        app.work_types_for_session(session),
+        app.agent_config.work_type_fallback.as_ref(),
+        session.work_type.as_deref(),
+    )
+    .map_or_else(
+        || vec![Span::raw(" ".repeat(WORK_TYPE_COLUMN_WIDTH))],
+        |display| {
+            let style = Style::default().fg(Color::from(display.color));
             vec![
-                Span::styled(icon.to_string(), Style::default().fg(Color::from(color))),
-                Span::raw(" ".repeat(work_type_column_width.saturating_sub(icon_width))),
+                Span::styled(display.glyph.to_string(), style),
+                Span::raw(" "),
             ]
         },
     );
@@ -273,7 +259,7 @@ pub(super) fn build_session_item(
     let branch = tree_branch_text(entry.tree_prefix.as_deref(), entry.is_last_sibling);
     let branch_width = branch.width();
     let title_width =
-        title_column_width(term_width, work_type_column_width).saturating_sub(branch_width);
+        title_column_width(term_width, WORK_TYPE_COLUMN_WIDTH).saturating_sub(branch_width);
     let title_style = own_title_style(is_idle, title_kin_color);
     let title_spans = build_title_spans(
         entry,
@@ -281,7 +267,10 @@ pub(super) fn build_session_item(
         title_width,
         query,
         title_style,
-        app.agent_config.vibe_marker.as_ref(),
+        app.agent_config
+            .vibe_marker
+            .as_ref()
+            .and_then(|marker| marker_display(&marker.icon, marker.color)),
     );
 
     let time_text = format_compact_time(session.updated_at, now);
@@ -315,7 +304,7 @@ pub(super) fn build_session_item(
             .or(session.last_message.as_deref())
             .unwrap_or("");
         let quoted = format!("\u{201c}{question}\u{201d}");
-        let question_indent = WAITING_QUESTION_BASE_INDENT + branch_width + work_type_column_width;
+        let question_indent = WAITING_QUESTION_BASE_INDENT + branch_width + WORK_TYPE_COLUMN_WIDTH;
         let quoted_width = term_width.saturating_sub(question_indent);
         let truncated_quoted = truncate(&quoted, quoted_width);
         // ratatui reserves the marker column on every line of a multi-line
@@ -366,7 +355,7 @@ fn build_title_spans(
     title_width: usize,
     query: &str,
     title_style: Style,
-    vibe_marker: Option<&AgentWorkTypeMarkerConfig>,
+    vibe_marker: Option<MarkerDisplay<'_>>,
 ) -> Vec<Span<'static>> {
     let child_badge = child_badge_text(entry.child_count, entry.child_user_turn_count);
     let crit_badge = if entry.session.crit_urls.is_empty()
@@ -384,14 +373,14 @@ fn build_title_spans(
         label_width + 2
     });
     let marker = match (entry.vibe_mode, vibe_marker) {
-        (Some(mode), Some(config))
-            if config.icon.width() + crit_badge.width() + user_turn_label_width < title_width =>
+        (Some(mode), Some(display))
+            if GLYPH_WIDTH + crit_badge.width() + user_turn_label_width < title_width =>
         {
-            Some((mode, config))
+            Some((mode, display))
         }
         _ => None,
     };
-    let marker_width = marker.map_or(0, |(_, config)| config.icon.width());
+    let marker_width = marker.map_or(0, |_| GLYPH_WIDTH);
     let show_child_badge = !child_badge.is_empty()
         && child_badge.width() + crit_badge.width() + user_turn_label_width + marker_width
             < title_width;
@@ -427,13 +416,13 @@ fn build_title_spans(
     let title = truncate(own_title, content_width);
     let mut used_width = title.width();
     let mut spans = highlight_matches(&title, query, title_style);
-    if let Some((mode, config)) = marker {
-        let mut style = Style::default().fg(Color::from(config.color));
+    if let Some((mode, display)) = marker {
+        let mut style = Style::default().fg(Color::from(display.color));
         if mode == VibeMode::Inherited {
             style = style.add_modifier(Modifier::DIM);
         }
-        used_width += config.icon.width();
-        spans.push(Span::styled(config.icon.clone(), style));
+        used_width += GLYPH_WIDTH;
+        spans.push(Span::styled(display.glyph.to_string(), style));
     }
     if !child_badge.is_empty() {
         used_width += child_badge.width();

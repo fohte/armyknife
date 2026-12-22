@@ -14,7 +14,12 @@ use super::types::{Session, SessionStatus, resolve_session_option};
 use super::window_status;
 use crate::commands::agent::work_types::{self, WorkTypes};
 use crate::infra::tmux;
-use crate::shared::config;
+use crate::shared::config::{self, AgentWorkTypeMarkerConfig};
+
+/// A session's work types and the fallback marker, as already resolved by the
+/// caller. Resolving repository work types spawns git, so callers that hold the
+/// result pass it in.
+pub(crate) type ResolvedWorkTypes<'a> = (&'a WorkTypes, Option<&'a AgentWorkTypeMarkerConfig>);
 
 /// Synchronizes pane options, the paused marker, and the containing window's
 /// aggregated status.
@@ -24,7 +29,7 @@ pub(crate) trait TmuxStatusSyncer {
         pane_id: Option<&str>,
         status: Option<SessionStatus>,
         session: Option<&Session>,
-        work_types: Option<&WorkTypes>,
+        work_types: Option<ResolvedWorkTypes<'_>>,
         sessions_dir: &Path,
     );
 }
@@ -47,7 +52,7 @@ impl TmuxStatusSyncer for LiveTmuxStatusSyncer {
         pane_id: Option<&str>,
         status: Option<SessionStatus>,
         session: Option<&Session>,
-        work_types: Option<&WorkTypes>,
+        work_types: Option<ResolvedWorkTypes<'_>>,
         sessions_dir: &Path,
     ) {
         let Some(pane_id) = pane_id else {
@@ -66,19 +71,17 @@ impl TmuxStatusSyncer for LiveTmuxStatusSyncer {
             None
         };
         let session = session.or(loaded_session.as_ref());
-        let loaded_work_types = (work_types.is_none()
-            && session.is_some_and(|session| session.work_type.is_some()))
-        .then(|| {
-            let config = config::load_config_or_default();
-            session.map_or_else(WorkTypes::default, |session| {
-                work_types::resolve_for_session(&config, &session.cwd)
-            })
-        });
-        let default_work_types = WorkTypes::default();
-        let work_types = work_types
-            .or(loaded_work_types.as_ref())
-            .unwrap_or(&default_work_types);
-        sync_pane_options(pane_id, session, work_types, tmux::run_batch);
+        let (work_types, fallback) = match work_types {
+            Some((work_types, fallback)) => (work_types.clone(), fallback.cloned()),
+            None => session.map(load_work_types).unwrap_or_default(),
+        };
+        sync_pane_options(
+            pane_id,
+            session,
+            &work_types,
+            fallback.as_ref(),
+            tmux::run_batch,
+        );
         let Some(window_id) = tmux::get_window_id_for_pane(pane_id) else {
             return;
         };
@@ -86,13 +89,24 @@ impl TmuxStatusSyncer for LiveTmuxStatusSyncer {
     }
 }
 
+fn load_work_types(session: &Session) -> (WorkTypes, Option<AgentWorkTypeMarkerConfig>) {
+    let config = config::load_config_or_default();
+    let work_types = session
+        .work_type
+        .as_ref()
+        .map(|_| work_types::resolve_for_session(&config, &session.cwd))
+        .unwrap_or_default();
+    (work_types, config.agent.work_type_fallback)
+}
+
 fn sync_pane_options(
     pane_id: &str,
     session: Option<&Session>,
     work_types: &WorkTypes,
+    fallback: Option<&AgentWorkTypeMarkerConfig>,
     run_batch: impl FnOnce(&[Vec<String>]) -> tmux::Result<()>,
 ) {
-    let commands = pane_options::tmux_option_commands(pane_id, session, work_types);
+    let commands = pane_options::tmux_option_commands(pane_id, session, work_types, fallback);
     if let Err(error) = run_batch(&commands) {
         tracing::warn!(event = "agent.tmux.pane_options.sync_failed", pane_id, %error);
     }
@@ -105,7 +119,7 @@ mod tests {
     #[test]
     fn sync_pane_options_sends_unsets_when_session_is_unavailable() {
         let mut applied_commands = Vec::new();
-        sync_pane_options("%42", None, &WorkTypes::default(), |commands| {
+        sync_pane_options("%42", None, &WorkTypes::default(), None, |commands| {
             applied_commands.extend_from_slice(commands);
             Ok(())
         });
@@ -148,8 +162,7 @@ pub(crate) mod test_support {
     use std::path::{Path, PathBuf};
 
     use super::super::types::SessionStatus;
-    use super::TmuxStatusSyncer;
-    use crate::commands::agent::work_types::WorkTypes;
+    use super::{ResolvedWorkTypes, TmuxStatusSyncer};
 
     pub(crate) type SyncCall = (
         Option<String>,
@@ -170,7 +183,7 @@ pub(crate) mod test_support {
             pane_id: Option<&str>,
             status: Option<SessionStatus>,
             session: Option<&super::super::types::Session>,
-            _work_types: Option<&WorkTypes>,
+            _work_types: Option<ResolvedWorkTypes<'_>>,
             sessions_dir: &Path,
         ) {
             self.calls.borrow_mut().push((

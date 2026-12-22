@@ -1,4 +1,8 @@
-import { isPullRequest, isSessionTask } from '#session-record-validation'
+import {
+  isPullRequest,
+  isSessionTask,
+  isWorkTypeDisplay,
+} from '#session-record-validation'
 import type { SessionTreeNode } from '#types'
 import { isVibeMode } from '#vibe-mode'
 
@@ -26,6 +30,9 @@ export function isSessionTreeResponse(
         (session['workType'] === undefined ||
           session['workType'] === null ||
           typeof session['workType'] === 'string') &&
+        (session['workTypeDisplay'] === undefined ||
+          session['workTypeDisplay'] === null ||
+          isWorkTypeDisplay(session['workTypeDisplay'])) &&
         typeof session['category'] === 'string' &&
         typeof session['isActive'] === 'boolean' &&
         (session['kind'] === null || typeof session['kind'] === 'string') &&
