@@ -10,10 +10,11 @@
 //! itself, so the caller gets back a name it can hand straight to
 //! `SendMessage`. Unlike the TUI, it does not focus the pane (a resume
 //! triggered from another session must not steal the user's tmux focus),
-//! and it verifies the pane's last-known session ID matches the requested
-//! one before respawning -- `a agent resume` (which the respawned pane runs)
-//! resumes whatever session is recorded on the pane, not necessarily the
-//! one this command was asked to wake.
+//! and it respawns the pane only when the pane's last-known session ID
+//! matches the requested one -- `a agent resume` (which the respawned pane
+//! runs) resumes whatever session is recorded on the pane, not necessarily
+//! the one this command was asked to wake. Any other pane is left alone and
+//! the session resumes in a new window.
 //!
 //! A Codex session has no `SendMessage` name to wait for, so waking one only
 //! respawns the pane and returns no name. `peer::notify` then attempts
@@ -26,7 +27,6 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use chrono::Utc;
 use clap::Args;
-use thiserror::Error;
 
 use crate::commands::agent::claude_registry;
 use crate::commands::agent::error::CcError;
@@ -214,18 +214,12 @@ fn wake_with(host: &dyn Host, session_id: &str) -> Result<Option<String>> {
         .tmux_info
         .as_ref()
         .ok_or_else(|| CcError::NoTmuxInfo(current_session_id.clone()))?;
-    let pane_exists = host.pane_exists(tmux_info.socket_path.as_deref(), &tmux_info.pane_id);
-    if !pane_exists || (archived && session.status != SessionStatus::Paused) {
+    if !host.pane_exists(tmux_info.socket_path.as_deref(), &tmux_info.pane_id)
+        || (archived && session.status != SessionStatus::Paused)
+        || !pane_is_bound_to(host, tmux_info, &current_session_id)
+    {
         return resume_in_new_window(host, policy, &sessions_dir, &current_session_id);
     }
-
-    let recorded = resolve_session_option(|option| {
-        host.pane_option(tmux_info.socket_path.as_deref(), &tmux_info.pane_id, option)
-    });
-    if archived && recorded.as_deref() != Some(current_session_id.as_str()) {
-        return resume_in_new_window(host, policy, &sessions_dir, &current_session_id);
-    }
-    check_pane_matches_target(recorded.as_deref(), &current_session_id)?;
 
     if let Some(name) = respawn_unless_awake(host, policy, &sessions_dir, &session, tmux_info)? {
         return Ok(Some(name));
@@ -254,11 +248,11 @@ fn resume_in_new_window(
             .as_ref()
             .ok_or_else(|| CcError::NoTmuxInfo(session_id.to_string()))?;
         let socket_path = tmux_info.socket_path.as_deref();
-        if !respawned_recently(
-            host.pane_option(socket_path, &tmux_info.pane_id, RESPAWNED_AT_OPTION)
-                .as_deref(),
-            host.now_unix_secs(),
-        ) {
+        // A pane another session now owns carries that session's respawn marker.
+        let respawned_at = pane_is_bound_to(host, tmux_info, session_id)
+            .then(|| host.pane_option(socket_path, &tmux_info.pane_id, RESPAWNED_AT_OPTION))
+            .flatten();
+        if !respawned_recently(respawned_at.as_deref(), host.now_unix_secs()) {
             let pane_id = host
                 .open_resume_layout(&session)?
                 .ok_or_else(|| anyhow::anyhow!("failed to resolve resumed session pane"))?;
@@ -356,6 +350,19 @@ fn respawned_recently(respawned_at: Option<&str>, now: i64) -> bool {
         .and_then(|s| s.parse::<i64>().ok())
         .and_then(|at| u64::try_from(now - at).ok())
         .is_some_and(|age| age < STARTUP_GRACE.as_secs())
+}
+
+/// tmux reuses pane IDs after a server restart, so the pane a session was
+/// recorded in may since have become someone else's.
+fn pane_is_bound_to(
+    host: &dyn Host,
+    tmux_info: &crate::commands::agent::types::TmuxInfo,
+    session_id: &str,
+) -> bool {
+    let recorded = resolve_session_option(|option| {
+        host.pane_option(tmux_info.socket_path.as_deref(), &tmux_info.pane_id, option)
+    });
+    recorded.as_deref() == Some(session_id)
 }
 
 fn find_resumed_pane_id(output: &str, session_id: &str) -> Option<String> {
@@ -489,30 +496,6 @@ impl Host for System {
     }
 }
 
-/// Error from [`check_pane_matches_target`]: the pane's recorded session
-/// doesn't match the session this command was asked to wake.
-#[derive(Debug, Error, PartialEq, Eq)]
-enum WakeError {
-    #[error(
-        "pane's recorded session ({recorded:?}) does not match the requested session ({target}); refusing to resume a different session"
-    )]
-    PaneSessionMismatch {
-        recorded: Option<String>,
-        target: String,
-    },
-}
-
-fn check_pane_matches_target(recorded: Option<&str>, target: &str) -> Result<(), WakeError> {
-    if recorded == Some(target) {
-        Ok(())
-    } else {
-        Err(WakeError::PaneSessionMismatch {
-            recorded: recorded.map(str::to_string),
-            target: target.to_string(),
-        })
-    }
-}
-
 fn wait_for_name(host: &dyn Host, session_id: &str) -> Result<String> {
     let deadline = Instant::now() + NAME_POLL_TIMEOUT;
     loop {
@@ -547,32 +530,6 @@ mod tests {
 
     type PaneOptionCall = (Option<String>, String, String);
     type SetPaneOptionCall = (Option<String>, String, String, String);
-
-    #[rstest]
-    #[case::matches(Some("abc"), "abc", Ok(()))]
-    #[case::mismatched(
-        Some("xyz"),
-        "abc",
-        Err(WakeError::PaneSessionMismatch {
-            recorded: Some("xyz".to_string()),
-            target: "abc".to_string(),
-        })
-    )]
-    #[case::unset(
-        None,
-        "abc",
-        Err(WakeError::PaneSessionMismatch {
-            recorded: None,
-            target: "abc".to_string(),
-        })
-    )]
-    fn check_pane_matches_target_cases(
-        #[case] recorded: Option<&str>,
-        #[case] target: &str,
-        #[case] expected: std::result::Result<(), WakeError>,
-    ) {
-        assert_eq!(check_pane_matches_target(recorded, target), expected);
-    }
 
     #[test]
     fn pane_lookup_reconciles_a_created_resume_window_by_its_session_marker() {
@@ -648,7 +605,8 @@ mod tests {
     struct FakeHost {
         dir: TempDir,
         pane_cmd: Mutex<&'static str>,
-        pane_options: Mutex<HashMap<String, String>>,
+        /// Keyed by `(pane_id, option)`.
+        pane_options: Mutex<HashMap<(String, String), String>>,
         pane_option_calls: Mutex<Vec<PaneOptionCall>>,
         set_pane_option_calls: Mutex<Vec<SetPaneOptionCall>>,
         registered: Mutex<Option<String>>,
@@ -675,7 +633,7 @@ mod tests {
                 dir,
                 pane_cmd: Mutex::new("zsh"),
                 pane_options: Mutex::new(HashMap::from([(
-                    TMUX_SESSION_OPTION.to_string(),
+                    (PANE_ID.to_string(), TMUX_SESSION_OPTION.to_string()),
                     SESSION_ID.to_string(),
                 )])),
                 pane_option_calls: Mutex::new(Vec::new()),
@@ -700,11 +658,28 @@ mod tests {
             self
         }
 
-        fn with_recycled_pane_id(self) -> Self {
+        fn insert_pane_option(&self, pane_id: &str, option: &str, value: &str) {
             self.pane_options
                 .lock()
                 .expect("pane options lock")
-                .insert(TMUX_SESSION_OPTION.to_string(), "other-session".to_string());
+                .insert((pane_id.to_string(), option.to_string()), value.to_string());
+        }
+
+        fn with_recycled_pane_id(self) -> Self {
+            self.insert_pane_option(PANE_ID, TMUX_SESSION_OPTION, "other-session");
+            self
+        }
+
+        fn with_unbound_pane(self) -> Self {
+            self.pane_options
+                .lock()
+                .expect("pane options lock")
+                .remove(&(PANE_ID.to_string(), TMUX_SESSION_OPTION.to_string()));
+            self
+        }
+
+        fn with_recent_respawn_marker(self) -> Self {
+            self.insert_pane_option(PANE_ID, RESPAWNED_AT_OPTION, "1000000");
             self
         }
 
@@ -774,7 +749,11 @@ mod tests {
                 pane_id.to_string(),
                 option.to_string(),
             ));
-            self.pane_options.lock().ok()?.get(option).cloned()
+            self.pane_options
+                .lock()
+                .ok()?
+                .get(&(pane_id.to_string(), option.to_string()))
+                .cloned()
         }
 
         fn set_pane_option(
@@ -793,10 +772,7 @@ mod tests {
                     option.to_string(),
                     value.to_string(),
                 ));
-            self.pane_options
-                .lock()
-                .expect("pane options lock")
-                .insert(option.to_string(), value.to_string());
+            self.insert_pane_option(pane_id, option, value);
             Ok(())
         }
 
@@ -822,6 +798,8 @@ mod tests {
             if session.engine == Engine::Claude {
                 *self.registered.lock().expect("registry lock") = Some(NAME.to_string());
             }
+            // The real layout records the session on the pane it creates.
+            self.insert_pane_option("%18", TMUX_SESSION_OPTION, &session.session_id);
             Ok(Some("%18".to_string()))
         }
 
@@ -942,30 +920,51 @@ mod tests {
         );
     }
 
-    #[test]
-    fn archived_paused_session_with_a_recycled_pane_id_resumes_in_a_new_window() {
-        let host = FakeHost::new(Engine::Claude, SessionStatus::Paused)
-            .with_archived_session()
-            .with_recycled_pane_id();
-
+    #[rstest]
+    #[case::recycled_pane_id(claude_paused().with_recycled_pane_id())]
+    #[case::unbound_pane(claude_paused().with_unbound_pane())]
+    #[case::archived_with_a_recycled_pane_id(
+        claude_paused().with_archived_session().with_recycled_pane_id()
+    )]
+    #[case::new_owner_was_just_respawned(
+        claude_paused().with_recycled_pane_id().with_recent_respawn_marker()
+    )]
+    fn paused_session_that_lost_its_pane_resumes_in_a_new_window(#[case] host: FakeHost) {
         let actual = (
             wake_result(&host),
             host.respawns(),
             host.layout_opens.lock().expect("layout opens lock").clone(),
+            host.set_pane_option_calls
+                .lock()
+                .expect("pane option calls lock")
+                .clone(),
         );
 
         assert_eq!(
             actual,
-            (Ok(Some(NAME.to_string())), 0, vec![SESSION_ID.to_string()]),
+            (
+                Ok(Some(NAME.to_string())),
+                0,
+                vec![SESSION_ID.to_string()],
+                // Only the new pane is written to.
+                vec![(
+                    None,
+                    "%18".to_string(),
+                    RESPAWNED_AT_OPTION.to_string(),
+                    "1000000".to_string(),
+                )],
+            ),
         );
     }
 
-    #[test]
-    fn concurrent_archived_wakes_open_only_one_resume_window() {
-        let host = FakeHost::new(Engine::Codex, SessionStatus::Stopped)
+    #[rstest]
+    #[case::archived_without_a_pane(
+        FakeHost::new(Engine::Codex, SessionStatus::Stopped)
             .with_archived_session()
-            .with_missing_pane();
-
+            .with_missing_pane()
+    )]
+    #[case::recycled_pane_id(codex_paused().with_recycled_pane_id())]
+    fn concurrent_wakes_open_only_one_resume_window(#[case] host: FakeHost) {
         let mut results = std::thread::scope(|scope| {
             let handles: Vec<_> = (0..2).map(|_| scope.spawn(|| wake_result(&host))).collect();
             handles
@@ -977,17 +976,23 @@ mod tests {
         let layout_opens = host.layout_opens.lock().expect("layout opens lock").clone();
 
         assert_eq!(
-            (results, layout_opens),
-            (vec![Ok(None), Ok(None)], vec![SESSION_ID.to_string()],),
+            (results, layout_opens, host.respawns()),
+            (vec![Ok(None), Ok(None)], vec![SESSION_ID.to_string()], 0),
         );
     }
 
-    #[test]
-    fn ended_archived_session_is_not_resumed() {
-        let host = FakeHost::new(Engine::Claude, SessionStatus::Ended)
+    #[rstest]
+    #[case::missing_pane(
+        FakeHost::new(Engine::Claude, SessionStatus::Ended)
             .with_archived_session()
-            .with_missing_pane();
-
+            .with_missing_pane()
+    )]
+    #[case::recycled_pane_id(
+        FakeHost::new(Engine::Claude, SessionStatus::Ended)
+            .with_archived_session()
+            .with_recycled_pane_id()
+    )]
+    fn ended_archived_session_is_not_resumed(#[case] host: FakeHost) {
         let actual = (
             wake_result(&host),
             host.layout_opens.lock().expect("layout opens lock").clone(),
