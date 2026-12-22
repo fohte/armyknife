@@ -127,7 +127,6 @@ impl PendingReviewGuard {
 pub(crate) struct ReviewDocumentMarker {
     pub(crate) id: String,
     pub(crate) path: PathBuf,
-    pub(crate) queue_key: Option<String>,
     pub(crate) started_at: u128,
 }
 
@@ -151,10 +150,11 @@ fn review_document_marker_with(
     let (id, metadata) = review_id.split_once('\0')?;
     let mut fields = metadata.split('\0');
     let first = fields.next()?;
-    let (started_at, path, queue_key) = if first == "v3" {
+    let (started_at, path) = if first == "v3" {
         let started_at = fields.next().and_then(|value| value.parse::<u128>().ok())?;
         let path = fields.next()?;
-        let queue_key = fields.next()?;
+        // Skips the tmux review queue key.
+        fields.next()?;
         let pid = fields.next().and_then(|value| value.parse::<u32>().ok())?;
         let process_started_at = fields.next()?;
         if !process_start_time_matches(pid, process_started_at)
@@ -162,13 +162,13 @@ fn review_document_marker_with(
         {
             return None;
         }
-        (started_at, path, Some(queue_key))
+        (started_at, path)
     } else if first == "v2" {
         let started_at = fields.next().and_then(|value| value.parse::<u128>().ok())?;
         let path = fields.next()?;
-        (started_at, path, fields.next())
+        (started_at, path)
     } else {
-        (0, first, None)
+        (0, first)
     };
     if path.is_empty() || (first != "v3" && !LockGuard::is_locked(Path::new(path))) {
         return None;
@@ -176,7 +176,6 @@ fn review_document_marker_with(
     Some(ReviewDocumentMarker {
         id: id.to_string(),
         path: PathBuf::from(path),
-        queue_key: queue_key.filter(|key| !key.is_empty()).map(str::to_string),
         started_at,
     })
 }
@@ -315,7 +314,6 @@ mod tests {
             expected_marker: super::ReviewDocumentMarker {
                 id: "review-id".to_string(),
                 path: draft_path,
-                queue_key: Some("queue".to_string()),
                 started_at: 123,
             },
         }
@@ -430,6 +428,13 @@ mod tests {
         let stored_marker = stored_markers
             .iter()
             .find_map(|review_id| review_document_marker(review_id));
+        // The ID (field 0) and the start time (field 2) differ on every run.
+        let stored_fields = stored_markers
+            .iter()
+            .flat_map(|review_id| review_id.split('\0').enumerate())
+            .filter(|(index, _)| !matches!(index, 0 | 2))
+            .map(|(_, field)| field.to_string())
+            .collect::<Vec<_>>();
 
         drop(guard);
         let remaining_markers = store::load_session_from(&sessions_dir, "session-a")
@@ -439,23 +444,21 @@ mod tests {
 
         assert_eq!(
             (
-                stored_marker.map(|marker| {
-                    (
-                        marker.id.is_empty(),
-                        marker.path,
-                        marker.queue_key,
-                        marker.started_at > 0,
-                    )
-                }),
+                stored_marker
+                    .map(|marker| { (marker.id.is_empty(), marker.path, marker.started_at > 0) }),
+                stored_fields,
                 remaining_markers,
             ),
             (
-                Some((
-                    false,
-                    draft_path,
-                    Some("fixture-review-session".to_string()),
-                    true,
-                )),
+                Some((false, draft_path.clone(), true)),
+                vec![
+                    "v3".to_string(),
+                    draft_path.display().to_string(),
+                    "fixture-review-session".to_string(),
+                    std::process::id().to_string(),
+                    process_start_time(std::process::id())
+                        .expect("own process start time should be readable"),
+                ],
                 BTreeSet::new()
             )
         );
@@ -605,7 +608,6 @@ mod tests {
         let expected = lock_active.then(|| ReviewDocumentMarker {
             id: "legacy-id".to_string(),
             path: review_marker_fixture.draft_path,
-            queue_key: (format == "v2").then(|| "queue".to_string()),
             started_at: if format == "v2" { 123 } else { 0 },
         });
 

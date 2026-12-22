@@ -2043,3 +2043,25 @@ fn migrates_session_database_after_migration_order_change(
         ),
     );
 }
+
+#[rstest]
+fn deleting_a_session_removes_its_review_state(database_fixture: DatabaseFixture) {
+    let DatabaseFixture { mut connection, .. } = database_fixture;
+    migrate_if_needed(&mut connection).expect("new database should apply all named migrations");
+
+    connection
+        .execute_batch(indoc! {"
+            INSERT INTO sessions (session_id, data, rev) VALUES ('fixture-session', '{}', 0);
+            INSERT INTO agent_review_state (session_id, pane_id, has_editors, shown)
+                VALUES ('fixture-session', '%7', 0, 'fixture-review');
+            DELETE FROM sessions WHERE session_id = 'fixture-session';
+        "})
+        .expect("session should be inserted and deleted");
+    let actual = connection
+        .query_row("SELECT COUNT(*) FROM agent_review_state", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .expect("review state count should be queryable");
+
+    assert_eq!(actual, 0);
+}
