@@ -4,11 +4,11 @@ import type {
   CommandOutputRefresh,
   CommandOutputStart,
 } from '#components/command-result-message'
-import type { EditorReviewDocumentState } from '#components/conversation-pane-response'
 import type {
   PendingPermissionActions,
   PermissionRequestIdentity,
 } from '#components/permission-card'
+import type { ReviewDocumentSummariesState } from '#components/review-document-summary'
 import type { LinkedConversationMessage } from '#components/use-conversation-message-highlight'
 import type {
   BackgroundTask,
@@ -25,7 +25,6 @@ import type { WorkTypeOption, WorkTypeStatus } from '#work-type-api'
 
 export type ConversationPaneViewProps = {
   session: Session
-  actionTimelineIndex?: number | undefined
   vibeMode?: VibeMode | undefined
   sessions?: readonly Session[]
   messages: readonly ChatItem[]
@@ -85,13 +84,13 @@ export type ConversationPaneViewProps = {
     messageId: string,
     mode: RewindMode,
     draft: string,
-    timelineIndex?: number,
+    messageTimestamp?: string,
   ) => Promise<boolean>
   onOpenInTerminal?: () => void
   onSelectSession: (id: string) => void
   onReviewInCrit?: () => void
   onOpenDrafts?: () => void
-  editorReviewDocument?: EditorReviewDocumentState | null
+  reviewDocumentSummaries?: ReviewDocumentSummariesState | null
   isMobile?: boolean
   statusPanelOpen?: boolean
   mobileStatusPanel?: ReactNode

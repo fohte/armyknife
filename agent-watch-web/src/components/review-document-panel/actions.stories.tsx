@@ -13,7 +13,6 @@ const issueComment: ReviewDocumentSummary = {
     title: 'Delivery retries stop too early',
   },
   startedAt: Date.now() - 60_000,
-  isEditor: true,
   canSave: true,
   canFinish: true,
 }
@@ -23,7 +22,6 @@ const prDraft: ReviewDocumentSummary = {
   kind: 'pr_draft',
   target: { repository: 'example/service', branch: 'feature/retry-limit' },
   startedAt: Date.now() - 60_000,
-  isEditor: true,
   canSave: true,
   canFinish: true,
 }
@@ -51,7 +49,6 @@ const newIssueDraft: ReviewDocumentSummary = {
   kind: 'draft',
   target: { repository: 'example/service' },
   startedAt: Date.now() - 60_000,
-  isEditor: true,
   canSave: true,
   canFinish: true,
 }

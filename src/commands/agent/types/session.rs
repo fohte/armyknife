@@ -64,7 +64,7 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Session {
     pub session_id: String,
     /// ID of the watch-web request that launched this session.
@@ -209,7 +209,7 @@ pub struct Session {
     /// While a `Stopped` session has this flag, a `SessionEnd` hook means the
     /// process exited in response to sweep's request rather than because the
     /// user ended it. Any other hook event clears the flag because the process
-    /// is still responding. `sweep::confirm_paused` also clears it.
+    /// is still responding. `sweep::pause::confirm_paused` also clears it.
     #[serde(default)]
     pub sweep_signaled: bool,
     /// Set when armyknife blocks a Stop for a missing status, so the next

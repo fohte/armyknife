@@ -1,12 +1,11 @@
-use std::path::Path;
-use std::time::Duration;
-
 use anyhow::Result;
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, Utc};
+use std::path::Path;
 
-use super::session_probe::SessionProbe;
-use super::{Session, SessionStatus, SweepReport};
+use super::pause::{RETRY_AFTER, SweepReport, Wait, after};
+use super::probe::SessionProbe;
 use crate::commands::agent::signal::SignalSender;
+use crate::commands::agent::types::{Session, SessionStatus};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PausedReapPreparation {
@@ -20,35 +19,6 @@ enum PausedProcessSignalOutcome {
     Signaled,
     ProcessChanged,
     SessionChanged,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum PausedProcessStart {
-    BeforePause,
-    AfterPause,
-    Ambiguous,
-    Unknown,
-}
-
-pub(super) fn classify_paused_process_start(
-    started_at: Option<DateTime<Utc>>,
-    paused_at: DateTime<Utc>,
-    resolution: TimeDelta,
-) -> PausedProcessStart {
-    let Some(started_at) = started_at else {
-        return PausedProcessStart::Unknown;
-    };
-    if started_at > paused_at {
-        return PausedProcessStart::AfterPause;
-    }
-    let Some(definitely_before) = paused_at.checked_sub_signed(resolution) else {
-        return PausedProcessStart::Ambiguous;
-    };
-    if started_at >= definitely_before {
-        PausedProcessStart::Ambiguous
-    } else {
-        PausedProcessStart::BeforePause
-    }
 }
 
 /// Gives a resume hook one sweep interval to move a live process out of Paused.
@@ -86,6 +56,15 @@ fn count_active_once(report: &mut SweepReport, active_reported: &mut bool) {
     if !*active_reported {
         report.active += 1;
         *active_reported = true;
+    }
+}
+
+fn keep_earliest(current: &mut Option<DateTime<Utc>>, candidate: Option<DateTime<Utc>>) {
+    if let Some(candidate) = candidate {
+        *current = Some(match current.take() {
+            Some(existing) => existing.min(candidate),
+            None => candidate,
+        });
     }
 }
 
@@ -135,21 +114,15 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
     sessions_dir: &Path,
     session: &Session,
     now: DateTime<Utc>,
-    timeout: Duration,
     sender: &S,
     probe: &P,
     dry_run: bool,
     report: &mut SweepReport,
-) -> Result<()> {
-    if !super::auto_pause::has_timeout_elapsed(session.updated_at, now, timeout) {
-        tracing::info!(
-            event = "agent.sweep.paused_session_within_idle_timeout",
-            session = %session.session_id,
-        );
-        report.active += 1;
-        return Ok(());
-    }
-
+) -> Result<Wait> {
+    let retry = Wait {
+        at: after(now, RETRY_AFTER),
+        exit: None,
+    };
     match probe.resolve_pids_for_paused(session) {
         Ok(None) => {
             tracing::warn!(
@@ -157,22 +130,24 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                 session = %session.session_id,
             );
             report.active += 1;
+            return Ok(retry);
         }
         Ok(Some(pids)) if pids.is_empty() => {
             if !dry_run {
                 clear_paused_reap_marker(sessions_dir, session)?;
             }
+            return Ok(Wait::default());
         }
         Ok(Some(pids)) => {
             let mut active_reported = false;
             if probe.observe_draft(session, now).observed_at.is_some() {
                 count_active_once(report, &mut active_reported);
-                return Ok(());
+                return Ok(retry);
             }
 
             let mut eligible_pids = Vec::new();
             let mut protected_process = false;
-            let process_start_time_resolution = probe.process_start_time_resolution();
+            let mut protected_until = None;
             for pid in pids {
                 let Some(start_info) = probe.process_start_info(pid) else {
                     tracing::info!(
@@ -181,79 +156,29 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                         pid,
                     );
                     protected_process = true;
+                    keep_earliest(&mut protected_until, retry.at);
                     continue;
                 };
-                match classify_paused_process_start(
-                    Some(start_info.started_at),
-                    session.updated_at,
-                    process_start_time_resolution,
-                ) {
-                    PausedProcessStart::BeforePause => {
-                        if probe.has_remote_control(session, pid) {
-                            tracing::info!(
-                                event = "agent.sweep.remote_control_active",
-                                session = %session.session_id,
-                                pid,
-                            );
-                            protected_process = true;
-                        } else {
-                            eligible_pids.push((pid, start_info.token));
-                        }
-                    }
-                    PausedProcessStart::AfterPause => {
-                        let process_idle_timeout_elapsed = start_info
-                            .started_at
-                            .checked_add_signed(process_start_time_resolution)
-                            .is_some_and(|latest_started_at| {
-                                super::auto_pause::has_timeout_elapsed(
-                                    latest_started_at,
-                                    now,
-                                    timeout,
-                                )
-                            });
-                        if process_idle_timeout_elapsed {
-                            if probe.has_remote_control(session, pid) {
-                                tracing::info!(
-                                    event = "agent.sweep.remote_control_active",
-                                    session = %session.session_id,
-                                    pid,
-                                );
-                                protected_process = true;
-                            } else {
-                                eligible_pids.push((pid, start_info.token));
-                            }
-                        } else {
-                            tracing::info!(
-                                event = "agent.sweep.paused_process_started_after_pause",
-                                session = %session.session_id,
-                                pid,
-                            );
-                            protected_process = true;
-                        }
-                    }
-                    PausedProcessStart::Ambiguous => {
-                        tracing::info!(
-                            event = "agent.sweep.paused_process_start_time_ambiguous",
-                            session = %session.session_id,
-                            pid,
-                        );
-                        protected_process = true;
-                    }
-                    PausedProcessStart::Unknown => {
-                        tracing::info!(
-                            event = "agent.sweep.paused_process_start_time_unavailable",
-                            session = %session.session_id,
-                            pid,
-                        );
-                        protected_process = true;
-                    }
+                if probe.has_remote_control(session, pid) {
+                    tracing::info!(
+                        event = "agent.sweep.remote_control_active",
+                        session = %session.session_id,
+                        pid,
+                    );
+                    protected_process = true;
+                    keep_earliest(&mut protected_until, retry.at);
+                } else {
+                    eligible_pids.push((pid, start_info.token));
                 }
             }
             if protected_process {
                 count_active_once(report, &mut active_reported);
             }
             if eligible_pids.is_empty() {
-                return Ok(());
+                return Ok(Wait {
+                    at: protected_until,
+                    exit: None,
+                });
             }
 
             if dry_run {
@@ -263,6 +188,7 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                         session = %session.session_id,
                     );
                     count_active_once(report, &mut active_reported);
+                    return Ok(retry);
                 } else {
                     for (pid, _) in &eligible_pids {
                         tracing::info!(
@@ -276,6 +202,7 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                         );
                     }
                     report.signaled += 1;
+                    return Ok(retry);
                 }
             } else {
                 match prepare_paused_reap(sessions_dir, session)? {
@@ -285,9 +212,11 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                             session = %session.session_id,
                         );
                         count_active_once(report, &mut active_reported);
+                        return Ok(retry);
                     }
                     PausedReapPreparation::Ready => {
-                        let mut signaled = false;
+                        let mut first_signaled_pid = None;
+                        let mut session_changed = false;
                         for (pid, start_token) in eligible_pids {
                             match signal_paused_process(
                                 sessions_dir,
@@ -303,19 +232,34 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                                         session = %session.session_id,
                                         pid,
                                     );
-                                    signaled = true;
+                                    first_signaled_pid.get_or_insert(pid);
                                 }
                                 PausedProcessSignalOutcome::ProcessChanged => {
                                     count_active_once(report, &mut active_reported);
+                                    keep_earliest(&mut protected_until, retry.at);
                                 }
-                                PausedProcessSignalOutcome::SessionChanged => break,
+                                PausedProcessSignalOutcome::SessionChanged => {
+                                    session_changed = true;
+                                    break;
+                                }
                             }
                         }
-                        if signaled {
+                        if let Some(pid) = first_signaled_pid {
                             report.signaled += 1;
+                            return Ok(Wait {
+                                at: retry.at,
+                                exit: Some(pid),
+                            });
                         }
+                        if session_changed {
+                            return Ok(Wait::default());
+                        }
+                        return Ok(Wait {
+                            at: protected_until.or(retry.at),
+                            exit: None,
+                        });
                     }
-                    PausedReapPreparation::SessionChanged => {}
+                    PausedReapPreparation::SessionChanged => return Ok(Wait::default()),
                 }
             }
         }
@@ -326,8 +270,7 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                 error = %error,
             );
             report.active += 1;
+            return Ok(retry);
         }
     }
-
-    Ok(())
 }

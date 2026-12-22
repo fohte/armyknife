@@ -8,7 +8,7 @@ a agent sweep install
 a agent sweep status
 ```
 
-Use `a agent sweep --help` for the available commands and flags. A one-shot run can be invoked directly; `install`, `uninstall`, and `status` manage the periodic macOS LaunchAgent.
+Use `a agent sweep --help` for the available commands and flags. A one-shot run can be invoked directly; `install`, `uninstall`, and `status` manage the periodic macOS LaunchAgent. `daemon` runs sweep as a [resident process](#resident-process) instead.
 
 ## What a sweep does
 
@@ -24,7 +24,7 @@ Use `a agent sweep --help` for the available commands and flags. A one-shot run 
 
 On macOS, `a agent sweep install` installs a per-user LaunchAgent that runs sweep at login and every five minutes afterward. It invokes `a agent sweep run` through `/bin/zsh -lc` so the user's login `PATH` exposes `a` and `tmux`, including Homebrew installations. An eligible session may therefore wait up to five minutes past its configured idle timeout for the next pass; if its process stays alive after a shutdown request, it remains `Stopped` until a later pass confirms exit. The LaunchAgent stays installed when auto-pause is disabled in config; that setting disables only the auto-pause pass. `a agent sweep uninstall` removes the agent; `a agent sweep status` reports whether it is installed and bootstrapped. The plist is `~/Library/LaunchAgents/fohte.armyknife.cc-sweep.plist`. Launchd stderr goes to `cc/logs/sweep.log` under the armyknife cache (for a standard release build, `~/.cache/armyknife/cc/logs/sweep.log`); it falls back to `/tmp/armyknife-cc-sweep.log` if the cache path cannot be resolved. These service commands are not supported on other operating systems.
 
-On other systems, schedule `a agent sweep run` with the platform's job scheduler. Sweep is a one-shot command; it does not keep its own scheduler running.
+On other systems, schedule `a agent sweep run` with the platform's job scheduler.
 
 Configure auto-pause under `agent.auto_pause`. For example, increase the idle window when stopped sessions should remain available longer:
 
@@ -34,7 +34,13 @@ agent:
     timeout: 45m
 ```
 
-Set `agent.auto_pause.enabled: false` to disable only the auto-pause pass. Dead-session recovery, Codex reconciliation, merged-pull-request cleanup, notification retries, stale-registration cleanup, and the installed LaunchAgent remain in place. Passing `--timeout` overrides the configured timeout for that invocation and enables auto-pause for that run, even when the setting is disabled. See [config-schema.json](../config-schema.json) for the full setting descriptions and defaults.
+Set `agent.auto_pause.enabled: false` to disable automatic shutdown of idle `Stopped` sessions. Sweep still recovers dead sessions and reaps live processes whose records are `Paused`, along with Codex reconciliation, merged-pull-request cleanup, notification retries, stale-registration cleanup, and the installed LaunchAgent. Passing `--timeout` overrides the configured timeout for that invocation and enables auto-pause for that run, even when the setting is disabled. See [config-schema.json](../config-schema.json) for the full setting descriptions and defaults.
+
+## Resident process
+
+`a agent sweep daemon` runs every pass once at startup, then stays running and wakes only when the session store changes, a deadline comes, or a process a session waits on exits (one asked to shut down, or one that still holds background tasks). From then on it handles auto-pause, Codex turn reconciliation, and delayed unreported-stop notifications for the sessions concerned. The other passes run only at startup, so keep `a agent sweep run` scheduled for them. A process that ignores a shutdown request is asked again after five minutes. Once started, the daemon logs a failure and tries again instead of exiting. A deadline that passes while the machine sleeps may be acted on late.
+
+Only one daemon can run at a time, and it takes turns with `a agent sweep run`. It reads the configuration once, at startup. `install` does not set it up: the LaunchAgent runs `sweep run`.
 
 ## Investigating a sweep
 
@@ -51,8 +57,8 @@ LOG="$HOME/.cache/armyknife/logs/armyknife.log.$(date +%F)"
 jq -c 'select(.session == "sample-session")' "$LOG"
 ```
 
-If a session remains `Stopped`, compare its last activity with the configured timeout and check whether background work or a composer draft is still pending. A signal request alone does not mean the process exited; later sweep runs continue checking it. For dry-run results, `agent.sweep.dry_run_pause_dead_session` means the process is gone and the session would be recorded as `Paused`; `agent.sweep.dry_run_pause` means no live PID was found and the session would be confirmed `Paused`; `agent.sweep.dry_run_signal` means a live PID was found and would receive a shutdown request. If an expected Codex update or merged-worktree close is missing, inspect that session's log records for the failed lookup or skipped pass before changing its status manually.
+If a session remains `Stopped`, compare its last activity with the configured timeout and check whether background work or a composer draft is still pending. A signal request alone does not mean the process exited; later sweep runs continue checking it. For a live `Paused` process without `sweep_signaled`, sweep sets the flag and waits one run for a resume hook to update the status. If the record remains `Paused`, sweep sends SIGTERM on the next run and repeats while the process stays alive. Active or unreadable Remote Control state and an unsent composer draft keep a process alive. For dry-run results, `agent.sweep.dry_run_pause_dead_session` means the process is gone and the session would be recorded as `Paused`; `agent.sweep.dry_run_pause` means no live PID was found and the session would be confirmed `Paused`; `agent.sweep.dry_run_signal` means a live PID was found and would receive a shutdown request; `agent.sweep.dry_run_paused_process_wait_for_hook` means sweep would wait for the resume hook; `agent.sweep.dry_run_paused_process_signal` means sweep would signal the live Paused process. If an expected Codex update or merged-worktree close is missing, inspect that session's log records for the failed lookup or skipped pass before changing its status manually.
 
-Paused-process cleanup waits for the configured idle timeout after the session's latest update. Unsent composer drafts and active or unreadable Remote Control state keep a process alive. If a process started after pause, sweep waits until its own idle timeout elapses, including the OS timestamp precision allowance; a start time within that precision window at or just before pause, or an unavailable start time, remains protected. Sweep rechecks the PID start token immediately before signaling so a reused PID is not targeted.
+Paused-process cleanup uses the Paused status as the idle signal. Sweep rechecks the PID start token immediately before signaling so a reused PID is not targeted.
 
-Implementation: [sweep command](../../src/commands/agent/sweep/mod.rs), [dead-session recovery](../../src/commands/agent/sweep/dead_sessions.rs), [Codex turn reconciliation](../../src/commands/agent/sweep/codex_turn_status.rs), and [merged-worktree cleanup](../../src/commands/agent/sweep/merged_close.rs).
+Implementation: [sweep command](../../src/commands/agent/sweep/mod.rs), [resident process](../../src/commands/agent/sweep/daemon.rs), [dead-session recovery](../../src/commands/agent/sweep/dead_sessions.rs), [Codex turn reconciliation](../../src/commands/agent/sweep/codex_turn_status.rs), and [merged-worktree cleanup](../../src/commands/agent/sweep/merged_close.rs).

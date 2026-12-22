@@ -48,25 +48,11 @@
   white-space: nowrap;
 }
 
-.review-document-editor-status {
-  display: inline-flex;
+.review-document-opened {
   flex: 0 0 auto;
-  align-items: center;
-  gap: 6px;
   margin-left: auto;
   color: #8b8b94;
   white-space: nowrap;
-}
-
-.review-document-dot {
-  width: 7px;
-  height: 7px;
-  flex: 0 0 7px;
-  background: #71717a;
-}
-
-.review-document-dot--editor {
-  background: #fbbf24;
 }
 
 .review-document-title {

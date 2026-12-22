@@ -12,7 +12,6 @@ const commentSummary: ReviewDocumentSummary = {
     issueNumber: 412,
     title: 'Notifications stop after several deliveries',
   },
-  isEditor: true,
   canSave: true,
   canFinish: true,
 }
@@ -25,7 +24,6 @@ const repliesSummary: ReviewDocumentSummary = {
     pullRequestNumber: 2049,
     threadCount: 2,
   },
-  isEditor: true,
   canSave: true,
   canFinish: true,
 }

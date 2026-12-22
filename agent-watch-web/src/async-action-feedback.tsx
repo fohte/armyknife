@@ -14,10 +14,6 @@ import {
   runningStatusFor,
   type StartAsyncActionOptions,
 } from '#async-action-model'
-import {
-  shiftActionTimelineIndices as rebaseActionTimelineIndices,
-  type ShiftActionTimelineIndicesOptions,
-} from '#async-action-timeline'
 import { AsyncActionFeedbackHost } from '#components/async-action-feedback-host'
 
 export {
@@ -233,9 +229,9 @@ export function AsyncActionFeedbackProvider({
           ...(options.pullRequestHeadSha === undefined
             ? {}
             : { pullRequestHeadSha: options.pullRequestHeadSha }),
-          ...(options.timelineIndex === undefined
+          ...(options.positionedAt === undefined
             ? {}
-            : { timelineIndex: options.timelineIndex }),
+            : { positionedAt: options.positionedAt }),
           ...(options.untilDoneTarget === undefined
             ? {}
             : { untilDoneTarget: options.untilDoneTarget }),
@@ -302,13 +298,6 @@ export function AsyncActionFeedbackProvider({
       void runAction(id, update.run)
     },
     [runAction],
-  )
-
-  const shiftActionTimelineIndices = useCallback(
-    (options: ShiftActionTimelineIndicesOptions) => {
-      setActions((current) => rebaseActionTimelineIndices(current, options))
-    },
-    [],
   )
 
   const requestMergeRetryConfirmation = useCallback((id: number) => {
@@ -445,7 +434,6 @@ export function AsyncActionFeedbackProvider({
         recordUntilDoneActions,
         retry,
         retryWith,
-        shiftActionTimelineIndices,
         requestMergeRetryConfirmation,
         consumeMergeRetryConfirmation,
         finishMergeRetryConfirmation,

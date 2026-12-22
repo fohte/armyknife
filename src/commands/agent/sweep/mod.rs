@@ -1,9 +1,11 @@
 //! `a agent sweep` subcommand.
 //!
-//! Scans session records to mark terminal Codex turns, pause sessions that
-//! have been `Stopped` for longer than the configured timeout, and reap live
-//! processes whose records are already `Paused`. Designed to be invoked
-//! periodically rather than spawned on demand from the Stop hook.
+//! Scans session records to mark terminal Codex turns and pause sessions that
+//! have been `Stopped` for longer than the configured timeout, and reaps live
+//! processes whose records are already `Paused`. Runs as a one-shot pass,
+//! which a launchd agent starts periodically, or as a resident process (see
+//! `daemon`) that acts on session changes and deadlines. Neither is spawned on
+//! demand from the Stop hook.
 //!
 //! Claude Code (Node.js) can keep running for a long time after receiving
 //! SIGTERM while blocked in known-flaky code paths (a stalled SSE stream, a
@@ -14,12 +16,15 @@
 //! within the graceful Ctrl+D window. Remaining live processes receive
 //! SIGTERM again on later runs with no retry limit.
 //!
-//! `Session::sweep_signaled` marks a Stopped process awaiting shutdown
-//! confirmation and gives a Paused process one sweep interval for a resume
-//! hook to update its status before reaping. Codex gets one chance to exit
-//! through Ctrl+D so it can restore the terminal before the same sweep falls
-//! back to SIGTERM. For a Stopped session, the `SessionEnd` hook (see
-//! `hook.rs`) recognizes this flag and confirms sweep-driven shutdown.
+//! While a session waits in that signaled-but-not-yet-Paused window, it is
+//! marked `Session::sweep_signaled`. Codex gets one chance to exit through
+//! Ctrl+D so it can restore the terminal before the same sweep falls back to
+//! SIGTERM. The flag also lets the `SessionEnd` hook (see `hook.rs`) recognize
+//! a process exiting in response to sweep's own shutdown request
+//! and confirm it as `Paused` there and then, rather than misreading the
+//! still-`Stopped` status as the user manually ending the session.
+//! For a live process whose record is already `Paused`, the flag instead gives
+//! a resume hook one sweep interval to update the status before reaping.
 //!
 //! Auto-pause only considers Stopped sessions. An earlier pass records active
 //! sessions whose process is gone as `Paused`. A separate pass closes idle
@@ -27,54 +32,39 @@
 //! Another retries recent background completion notifications that could not be
 //! delivered, waking the session when it is Paused.
 
-use std::cell::RefCell;
+use std::future::Future;
 use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use chrono::Utc;
 use clap::{Args, Subcommand};
 
-use super::auto_pause::{self, PauseDecision};
-use super::graceful_quit::GracefulQuitRequester;
-use super::signal::{LibcSignalSender, SignalSender};
+use super::auto_pause;
+use super::signal::LibcSignalSender;
 use super::store;
-use super::tmux_sync::{LiveTmuxStatusSyncer, TmuxStatusSyncer};
-use super::types::{Session, SessionStatus};
-use crate::infra::process::ProcessSnapshot;
-#[cfg(test)]
-use crate::infra::process::ProcessStartInfo;
-#[cfg(test)]
-use crate::shared::active_session::{DraftObservation, DraftProbe};
-use crate::shared::active_session::{TmuxDraftProbe, effective_updated_at_from_observation};
-use crate::shared::config;
+use super::tmux_sync::LiveTmuxStatusSyncer;
+use crate::shared::config::{self, Config};
 use crate::shared::log::short_run_id;
+use pause::SweepReport;
+pub(crate) use probe::SessionProbe;
+use probe::with_live_probe;
 
 mod codex_turn_status;
 mod crit_cleanup;
+mod daemon;
 mod dead_sessions;
 mod deferred_stop;
+mod lock;
 mod merged_close;
-mod passes;
+mod pause;
 mod paused_process;
 mod pending_tasks;
+mod probe;
 mod review_marker_cleanup;
+mod schedule;
 mod service;
-mod session_lifecycle;
-mod session_probe;
 mod tmpdir_cleanup;
 mod undelivered_redelivery;
-
-use passes::{recover_sweep_pass, run_sweep_passes};
-#[cfg(test)]
-use paused_process::{PausedProcessStart, classify_paused_process_start};
-use session_lifecycle::{ShutdownOutcome, confirm_paused, signal_session};
-#[cfg(test)]
-use session_probe::{
-    PaneProcessIdentity, ResumePidAction, ResumePidLookup, no_tmux_pid_resolution,
-    pane_process_identity, resume_pid_action, resume_pid_matches_session, unresolved_pane_lookup,
-};
-use session_probe::{SessionProbe, TmuxSessionProbe};
 
 #[derive(Args, Clone, PartialEq, Eq)]
 pub struct SweepArgs {
@@ -83,7 +73,6 @@ pub struct SweepArgs {
 
     /// Override the timeout duration from config (for testing / manual runs).
     /// Accepts human-friendly durations like `30s`, `10m`, `1h30m`.
-    /// Only used when running without a subcommand (i.e. a one-shot sweep).
     #[arg(long, global = true)]
     pub timeout: Option<String>,
 
@@ -99,6 +88,10 @@ pub enum SweepCommands {
     /// Run a single sweep pass (default when no subcommand is given).
     Run,
 
+    /// Run sweep as a resident process that acts on session changes and
+    /// deadlines instead of on an interval.
+    Daemon,
+
     /// Install the launchd agent that runs sweep periodically (macOS).
     Install,
 
@@ -112,26 +105,39 @@ pub enum SweepCommands {
 /// Entry point for `a agent sweep`.
 pub async fn run(args: &SweepArgs) -> Result<()> {
     match args.command.clone().unwrap_or(SweepCommands::Run) {
-        SweepCommands::Run => run_sweep(args).await,
+        SweepCommands::Run => run_once(args, true).await,
+        SweepCommands::Daemon => daemon::run(args).await,
         SweepCommands::Install => service::install(),
         SweepCommands::Uninstall => service::uninstall(),
         SweepCommands::Status => service::status(),
     }
 }
 
-async fn run_sweep(args: &SweepArgs) -> Result<()> {
-    let run_id = short_run_id();
-    let span = tracing::info_span!("agent.sweep", run_id = %run_id);
-    let _entered = span.enter();
+/// Runs every pass once, without overlapping the daemon or another run.
+async fn run_once(args: &SweepArgs, with_pause: bool) -> Result<()> {
+    let _pass_lock = lock::lock_pass(&store::sessions_dir()?).await?;
+    run_sweep(args, with_pause).await
+}
 
-    let config = config::load_config_or_default();
+/// Whether auto-pause applies, and the idle timeout it uses.
+fn pause_setting<'a>(args: &'a SweepArgs, config: &'a Config) -> (bool, &'a str) {
+    (
+        args.timeout.is_some() || config.agent.auto_pause.enabled,
+        args.timeout
+            .as_deref()
+            .unwrap_or(&config.agent.auto_pause.timeout),
+    )
+}
 
-    let pause_enabled = args.timeout.is_some() || config.agent.auto_pause.enabled;
-    let timeout_str = args
-        .timeout
-        .clone()
-        .unwrap_or_else(|| config.agent.auto_pause.timeout.clone());
-    let orphan_timeout = match auto_pause::parse_duration(&config.agent.auto_pause.timeout) {
+fn parse_pause_timeout(value: &str) -> Result<Duration> {
+    auto_pause::parse_duration(value)
+        .with_context(|| format!("invalid agent.auto_pause.timeout `{value}`"))
+}
+
+/// Idle time after which a running Codex session without a process is taken
+/// to be orphaned.
+fn orphan_timeout(config: &Config) -> Duration {
+    match auto_pause::parse_duration(&config.agent.auto_pause.timeout) {
         Ok(timeout) => timeout,
         Err(error) => {
             tracing::warn!(
@@ -141,13 +147,26 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
             );
             Duration::from_secs(30 * 60)
         }
-    };
+    }
+}
+
+async fn run_sweep(args: &SweepArgs, with_pause: bool) -> Result<()> {
+    let run_id = short_run_id();
+    let span = tracing::info_span!("agent.sweep", run_id = %run_id);
+    let _entered = span.enter();
+
+    let config = config::load_config_or_default();
+
+    let (auto_pause_on, timeout_str) = pause_setting(args, &config);
+    let pause_stopped = with_pause && auto_pause_on;
+    let orphan_timeout = orphan_timeout(&config);
     let sessions_dir = store::sessions_dir()?;
     tracing::info!(
         event = "agent.sweep.start",
         timeout = %timeout_str,
         dry_run = args.dry_run,
-        pause_enabled,
+        pause_enabled = pause_stopped,
+        paused_reaping_enabled = with_pause,
     );
     let crit_links_cleared = recover_sweep_pass(
         crit_cleanup::clear_stale_links(&sessions_dir, args.dry_run),
@@ -169,6 +188,7 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
         args.dry_run,
         orphan_timeout,
         &config.agent,
+        None,
     );
     // Runs before the pause and redelivery passes so that both see dead
     // sessions as `Paused`.
@@ -179,30 +199,26 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
         &mut |warning| eprintln!("{warning}"),
     );
     let pause_pass = || -> Result<SweepReport> {
-        let timeout = auto_pause::parse_duration(&timeout_str)
-            .with_context(|| format!("invalid agent.auto_pause.timeout `{timeout_str}`"))?;
-        let tasks_dir = super::bg_tasks::tasks_dir()?;
-        let sender = LibcSignalSender;
-        let snapshot = ProcessSnapshot::capture_with_command_lines();
-        let probe = TmuxSessionProbe {
-            snapshot: snapshot.as_ref(),
-            drafts: TmuxDraftProbe::default(),
-            pane_snapshots: RefCell::default(),
-            remote_control_observations: RefCell::default(),
-            tasks_dir,
+        let timeout = if pause_stopped {
+            parse_pause_timeout(timeout_str)?
+        } else {
+            Duration::ZERO
         };
-        let syncer = LiveTmuxStatusSyncer;
-        sweep_impl(
-            &sessions_dir,
-            timeout,
-            &sender,
-            &probe,
-            &syncer,
-            args.dry_run,
-        )
+        with_live_probe(|probe| {
+            pause::sweep_impl_with_auto_pause(
+                &sessions_dir,
+                timeout,
+                &LibcSignalSender,
+                probe,
+                &LiveTmuxStatusSyncer,
+                args.dry_run,
+                pause_stopped,
+            )
+        })
     };
     let (report, codex_updates, merged_closed, redelivery_started) = run_sweep_passes(
-        pause_enabled,
+        with_pause,
+        pause_stopped,
         pause_pass,
         || codex_result,
         || merged_close::close_merged_sessions(args.dry_run, &config.agent),
@@ -290,658 +306,98 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
     Ok(())
 }
 
-/// Result of the pause pass. Exposed for tests and for the CLI summary.
-///
-/// These counters explain why each non-ended session was or was not paused.
-/// Ended sessions are not counted, matching `a agent list`'s view of the
-/// store. Codex failure detections are counted separately.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct SweepReport {
-    /// Number of non-ended session records scanned.
-    pub scanned: usize,
-    /// Sessions confirmed as `Paused` (or that would have been, in
-    /// --dry-run) this run. This means a prior sweep's SIGTERM (or the
-    /// process exiting on its own) has actually taken effect, including a
-    /// Codex process that exits within this run's graceful shutdown window.
-    pub paused: usize,
-    /// Sessions that received a shutdown request this run but still have a
-    /// live agent pid. This includes sessions already recorded as `Paused`.
-    pub signaled: usize,
-    /// Stopped sessions whose timeout has not yet elapsed.
-    pub waiting: usize,
-    /// Sessions in an active state, with a detached background command
-    /// pending, or with a Remote Control connection.
-    pub active: usize,
+async fn run_sweep_passes<P, C, M, Fut, R, W>(
+    run_pause_pass: bool,
+    auto_pause_stopped: bool,
+    pause_pass: P,
+    codex_status_pass: C,
+    merged_close_pass: M,
+    redelivery_pass: R,
+    mut on_pass_failure: W,
+) -> (
+    SweepReport,
+    codex_turn_status::CodexTurnUpdates,
+    usize,
+    usize,
+)
+where
+    P: FnOnce() -> Result<SweepReport>,
+    C: FnOnce() -> Result<codex_turn_status::CodexTurnUpdates>,
+    M: FnOnce() -> Fut,
+    Fut: Future<Output = Result<usize>>,
+    R: FnOnce() -> Result<usize>,
+    W: FnMut(&str),
+{
+    let report = if run_pause_pass {
+        let (event, label) = if auto_pause_stopped {
+            ("agent.sweep.auto_pause_failed", "auto-pause failed")
+        } else {
+            (
+                "agent.sweep.paused_process_reap_failed",
+                "paused-process reap failed",
+            )
+        };
+        recover_sweep_pass(pause_pass(), event, label, &mut on_pass_failure)
+    } else {
+        SweepReport::default()
+    };
+    let codex_updates = recover_sweep_pass(
+        codex_status_pass(),
+        "agent.sweep.codex_status_failed",
+        "Codex status failed",
+        &mut on_pass_failure,
+    );
+    let merged_closed = recover_sweep_pass(
+        merged_close_pass().await,
+        "agent.sweep.sessions_read_failed",
+        "merged-session close failed",
+        &mut on_pass_failure,
+    );
+    // Runs last so it sees the sessions the other passes signaled or closed.
+    let redelivery_started = recover_sweep_pass(
+        redelivery_pass(),
+        "agent.sweep.redelivery_failed",
+        "undelivered notification redelivery failed",
+        &mut on_pass_failure,
+    );
+    (report, codex_updates, merged_closed, redelivery_started)
 }
 
-/// Testable core of `run`. Reads sessions under `sessions_dir`, evaluates
-/// `decide_pause`, and pauses sessions whose timeout has elapsed. Ended
-/// sessions are ignored entirely so that the counts match `a agent list`.
-pub(crate) fn sweep_impl<S, P, T>(
-    sessions_dir: &Path,
-    timeout: Duration,
-    sender: &S,
-    probe: &P,
-    syncer: &T,
-    dry_run: bool,
-) -> Result<SweepReport>
+fn recover_sweep_pass<T, W>(
+    result: Result<T>,
+    event: &'static str,
+    failure_label: &str,
+    on_pass_failure: &mut W,
+) -> T
 where
-    S: SignalSender + GracefulQuitRequester,
-    P: SessionProbe,
-    T: TmuxStatusSyncer,
+    T: Default,
+    W: FnMut(&str),
 {
-    let mut report = SweepReport::default();
-
-    let now = Utc::now();
-
-    for listed_session in store::list_all_sessions_from(sessions_dir)? {
-        let Some(mut session) = store::load_session_from(sessions_dir, &listed_session.session_id)?
-        else {
-            continue;
-        };
-        if session.archived_at.is_some() {
-            continue;
-        }
-
-        // Skip ended sessions so the scanned count lines up with `a agent list`.
-        // Ended sessions are retained on disk only so that `claude -c` can
-        // restore their label / ancestor chain -- they never need pausing.
-        if session.status == SessionStatus::Ended {
-            continue;
-        }
-
-        report.scanned += 1;
-
-        if probe.has_pending_bg_run(&session) {
-            tracing::info!(
-                event = "agent.sweep.bg_run_pending",
-                session = %session.session_id,
-            );
-            report.active += 1;
-            continue;
-        }
-
-        // A resumed process may miss `SessionStart`, so a process started
-        // after `session.updated_at` cannot own these pending task ids.
-        if session.has_pending_bg_tasks() {
-            let process = match probe.resolve_pid(&session) {
-                Ok(None) => pending_tasks::PendingTaskProcess::Missing,
-                Ok(Some(pid)) => {
-                    pending_tasks::PendingTaskProcess::Running(probe.process_started_at(pid))
-                }
-                Err(error) => {
-                    tracing::warn!(
-                        event = "agent.sweep.process_resolution_failed",
-                        session = %session.session_id,
-                        error = %error,
-                    );
-                    report.active += 1;
-                    continue;
-                }
-            };
-            if matches!(
-                pending_tasks::clear_if_stale(sessions_dir, &mut session, process, dry_run)?,
-                pending_tasks::ClearPendingTasksOutcome::SessionChanged,
-            ) {
-                continue;
-            }
-            if session.has_pending_bg_tasks() {
-                report.active += 1;
-                continue;
-            }
-        }
-
-        if session.status == SessionStatus::Paused {
-            paused_process::reap_paused_session(
-                sessions_dir,
-                &session,
-                now,
-                timeout,
-                sender,
-                probe,
-                dry_run,
-                &mut report,
-            )?;
-            continue;
-        }
-
-        // Use the current time while the composer contains an unsent draft,
-        // so sweep cannot terminate a session whose prompt is still being
-        // composed.
-        // N.B. We intentionally do NOT mutate session.updated_at here --
-        // the effective timestamp is only for the timeout decision, not for
-        // persisting to disk.
-        let draft_observation = probe.observe_draft(&session, now);
-        let effective = effective_updated_at_from_observation(&session, &draft_observation);
-
-        match auto_pause::decide_pause_with_effective(&session, now, timeout, effective) {
-            PauseDecision::Pause => match probe.resolve_pid_for_pause(&session, &draft_observation)
-            {
-                Ok(Some(pid)) if probe.has_remote_control(&session, pid) => {
-                    tracing::info!(
-                        event = "agent.sweep.remote_control_active",
-                        session = %session.session_id,
-                        pid = pid,
-                    );
-                    report.active += 1;
-                }
-                Ok(Some(pid)) => {
-                    // Still resolves to a live agent pid -- a shutdown request
-                    // does not guarantee prompt exit (see module docs), so we
-                    // cannot confirm Paused yet. Request shutdown and leave
-                    // status as Stopped unless graceful exit is observed.
-                    if dry_run {
-                        tracing::info!(
-                            event = "agent.sweep.dry_run_signal",
-                            session = %session.session_id,
-                            pid = pid,
-                        );
-                        eprintln!(
-                            "[armyknife] agent sweep (dry-run): would signal {} (pid={pid})",
-                            session.session_id,
-                        );
-                        report.signaled += 1;
-                        continue;
-                    }
-                    tracing::info!(
-                        event = "agent.sweep.signaled",
-                        session = %session.session_id,
-                        pid = pid,
-                    );
-                    match signal_session(sessions_dir, &mut session, pid, probe, sender)? {
-                        ShutdownOutcome::Exited => {
-                            tracing::info!(
-                                event = "agent.sweep.paused",
-                                session = %session.session_id,
-                            );
-                            if confirm_paused(sessions_dir, session, syncer)? {
-                                report.paused += 1;
-                            }
-                        }
-                        ShutdownOutcome::StillRunning => report.signaled += 1,
-                        ShutdownOutcome::SessionChanged => {}
-                    }
-                }
-                Ok(None) => {
-                    // No live claude process found -- the process has
-                    // actually exited (from an earlier sweep's SIGTERM, or
-                    // on its own). Confirm the pause now.
-                    if dry_run {
-                        tracing::info!(
-                            event = "agent.sweep.dry_run_pause",
-                            session = %session.session_id,
-                        );
-                        eprintln!(
-                            "[armyknife] agent sweep (dry-run): would confirm {} as paused",
-                            session.session_id,
-                        );
-                        report.paused += 1;
-                        continue;
-                    }
-                    tracing::info!(
-                        event = "agent.sweep.paused",
-                        session = %session.session_id,
-                    );
-                    if confirm_paused(sessions_dir, session, syncer)? {
-                        report.paused += 1;
-                    }
-                }
-                Err(error) => {
-                    tracing::warn!(
-                        event = "agent.sweep.process_resolution_failed",
-                        session = %session.session_id,
-                        error = %error,
-                    );
-                    report.active += 1;
-                }
-            },
-            PauseDecision::NotYetElapsed => {
-                report.waiting += 1;
-            }
-            PauseDecision::NotStopped => {
-                report.active += 1;
-            }
-            PauseDecision::BgTaskPending => {
-                tracing::info!(
-                    event = "agent.sweep.bg_task_pending",
-                    session = %session.session_id,
-                    pending_bg_tasks = session.pending_bg_task_ids.len(),
-                    pending_agent_tasks = session.pending_agent_task_ids.len(),
-                );
-                report.active += 1;
-            }
+    match result {
+        Ok(value) => value,
+        Err(error) => {
+            let error_chain = format!("{error:#}");
+            tracing::warn!(event = event, error = %error_chain);
+            let warning = format!("[armyknife] agent sweep: {failure_label}: {error_chain}");
+            on_pass_failure(&warning);
+            T::default()
         }
     }
-
-    Ok(report)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
-    use std::cell::RefCell;
-    use std::collections::{HashMap, HashSet};
-    use std::path::PathBuf;
+    use std::cell::{Cell, RefCell};
 
-    use chrono::{DateTime, TimeDelta, Utc};
-    use rstest::{fixture, rstest};
-    use tempfile::TempDir;
+    use rstest::rstest;
 
-    use super::super::signal::test_support::RecordingSender;
-    use super::super::store::save_session_to;
-    use super::super::tmux_sync::test_support::RecordingTmuxStatusSyncer;
-    use super::super::types::{Engine, Session, SessionStatus, TmuxInfo};
     use super::*;
 
-    struct TestDir {
-        #[expect(dead_code, reason = "kept alive until test ends")]
-        temp: TempDir,
-        path: PathBuf,
-    }
-
-    #[fixture]
-    fn test_dir() -> TestDir {
-        let temp = TempDir::new().expect("temp dir");
-        let path = temp.path().to_path_buf();
-        TestDir { temp, path }
-    }
-
-    /// Test double: maps session IDs to pids and draft presence without
-    /// spawning processes or touching tmux.
-    #[derive(Default)]
-    struct FakeProbe {
-        pids: RefCell<HashMap<String, Vec<u32>>>,
-        process_start_times: HashMap<u32, DateTime<Utc>>,
-        process_start_time_resolution: TimeDelta,
-        drafts: RefCell<HashSet<String>>,
-        codex_process_states: RefCell<HashMap<String, bool>>,
-        failed_queries: RefCell<HashSet<String>>,
-        remote_control_pids: HashSet<u32>,
-        outside_pane_pids: HashSet<u32>,
-        process_start_token_mismatches: HashSet<u32>,
-    }
-
-    struct ResumingProbe {
-        sessions_dir: PathBuf,
-    }
-
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum PendingTaskProcessState {
-        Missing,
-        StartedBeforeRecord,
-        StartedWithinGrace,
-        StartedAfterRecord,
-        StartTimeUnavailable,
-    }
-
-    impl FakeProbe {
-        fn with_pids(pairs: &[(&str, u32)]) -> Self {
-            let r = Self::default();
-            for (id, pid) in pairs {
-                r.pids.borrow_mut().insert((*id).to_string(), vec![*pid]);
-            }
-            r
-        }
-
-        fn with_multiple_pids(session_id: &str, pids: &[u32]) -> Self {
-            let r = Self::default();
-            r.pids
-                .borrow_mut()
-                .insert(session_id.to_string(), pids.to_vec());
-            r
-        }
-
-        fn with_process_start_times(mut self, pairs: &[(u32, DateTime<Utc>)]) -> Self {
-            self.process_start_times.extend(
-                pairs
-                    .iter()
-                    .map(|(pid, started_at)| (*pid, started_at.to_owned())),
-            );
-            self
-        }
-
-        fn with_process_start_time_resolution(mut self, resolution: TimeDelta) -> Self {
-            self.process_start_time_resolution = resolution;
-            self
-        }
-
-        fn with_drafts(mut self, session_ids: &[&str]) -> Self {
-            for session_id in session_ids {
-                self.drafts.get_mut().insert((*session_id).to_string());
-            }
-            self
-        }
-
-        fn with_codex_process_states(mut self, states: &[(&str, bool)]) -> Self {
-            for (session_id, is_running) in states {
-                self.codex_process_states
-                    .get_mut()
-                    .insert((*session_id).to_string(), *is_running);
-            }
-            self
-        }
-
-        fn with_failed_queries(mut self, session_ids: &[&str]) -> Self {
-            for session_id in session_ids {
-                self.failed_queries
-                    .get_mut()
-                    .insert((*session_id).to_string());
-            }
-            self
-        }
-
-        fn with_remote_control(mut self, pids: &[u32]) -> Self {
-            self.remote_control_pids.extend(pids);
-            self
-        }
-
-        fn with_pids_outside_session_pane(mut self, pids: &[u32]) -> Self {
-            self.outside_pane_pids.extend(pids);
-            self
-        }
-
-        fn with_process_start_token_mismatches(mut self, pids: &[u32]) -> Self {
-            self.process_start_token_mismatches.extend(pids);
-            self
-        }
-    }
-
-    impl DraftProbe for FakeProbe {
-        fn draft_observed_at(
-            &self,
-            session: &Session,
-            now: DateTime<Utc>,
-        ) -> Option<DateTime<Utc>> {
-            self.drafts
-                .borrow()
-                .contains(&session.session_id)
-                .then_some(now)
-        }
-
-        fn observe_draft(&self, session: &Session, now: DateTime<Utc>) -> DraftObservation {
-            let codex_process_running = self
-                .codex_process_states
-                .borrow()
-                .get(&session.session_id)
-                .copied();
-            DraftObservation {
-                observed_at: if codex_process_running == Some(false) {
-                    None
-                } else {
-                    self.draft_observed_at(session, now)
-                },
-                codex_process_running,
-            }
-        }
-    }
-
-    impl SessionProbe for FakeProbe {
-        fn resolve_pid(&self, session: &Session) -> Result<Option<u32>> {
-            if self.failed_queries.borrow().contains(&session.session_id) {
-                return Err(anyhow::anyhow!("fixture tmux query failure"));
-            }
-            Ok(self
-                .pids
-                .borrow()
-                .get(&session.session_id)
-                .and_then(|pids| pids.first().copied()))
-        }
-
-        fn resolve_pids_for_paused(&self, session: &Session) -> Result<Option<Vec<u32>>> {
-            if self.failed_queries.borrow().contains(&session.session_id) {
-                return Err(anyhow::anyhow!("fixture process query failure"));
-            }
-            Ok(self.pids.borrow().get(&session.session_id).cloned())
-        }
-
-        fn process_started_at(&self, pid: u32) -> Option<DateTime<Utc>> {
-            self.process_start_times.get(&pid).cloned()
-        }
-
-        fn process_start_info(&self, pid: u32) -> Option<ProcessStartInfo> {
-            self.process_started_at(pid)
-                .map(|started_at| ProcessStartInfo {
-                    token: format!("fake:{pid}"),
-                    started_at,
-                })
-        }
-
-        fn process_start_info_matches(&self, pid: u32, expected_token: &str) -> bool {
-            !self.process_start_token_mismatches.contains(&pid)
-                && expected_token == format!("fake:{pid}")
-                && self.process_start_times.contains_key(&pid)
-        }
-
-        fn process_start_time_resolution(&self) -> TimeDelta {
-            self.process_start_time_resolution
-        }
-        fn has_remote_control(&self, _session: &Session, pid: u32) -> bool {
-            self.remote_control_pids.contains(&pid)
-        }
-
-        fn pid_is_in_session_pane(&self, session: &Session, _pid: u32) -> bool {
-            session.tmux_info.is_some() && !self.outside_pane_pids.contains(&_pid)
-        }
-    }
-
-    impl DraftProbe for ResumingProbe {
-        fn draft_observed_at(
-            &self,
-            _session: &Session,
-            _now: DateTime<Utc>,
-        ) -> Option<DateTime<Utc>> {
-            None
-        }
-    }
-
-    impl SessionProbe for ResumingProbe {
-        fn resolve_pid(&self, session: &Session) -> Result<Option<u32>> {
-            if session.session_id == "session-first" {
-                store::update_session_in(&self.sessions_dir, "session-second", |current| {
-                    current.status = SessionStatus::Running;
-                    current.updated_at = Utc::now();
-                    true
-                })?;
-                return Ok(Some(4242));
-            }
-
-            Ok(None)
-        }
-    }
-
-    fn make_session(id: &str, status: SessionStatus, updated_at: DateTime<Utc>) -> Session {
-        Session {
-            launch_id: None,
-            archived_at: None,
-            pr_context: None,
-            created_pr_urls: Vec::new(),
-            session_id: id.to_string(),
-            work_type: None,
-            work_type_pinned: false,
-            vibe_enabled: false,
-            launched_with_vibe: false,
-            child_launch: Default::default(),
-            crit_urls: Vec::new(),
-            crit_not_waiting_urls: Default::default(),
-            web_uis: Vec::new(),
-            pending_human_review_ids: Default::default(),
-            cwd: PathBuf::from("/tmp"),
-            transcript_path: None,
-            tty: None,
-            tmux_info: None,
-            status,
-            created_at: updated_at,
-            updated_at,
-            last_prompted_at: None,
-            last_message: None,
-            current_tool: None,
-            current_tool_name: None,
-            label: None,
-            ancestor_session_ids: Vec::new(),
-            pending_bg_task_ids: std::collections::BTreeSet::new(),
-            pending_agent_task_ids: std::collections::BTreeSet::new(),
-            pending_permission_agent_ids: std::collections::BTreeSet::new(),
-            pending_permission_request_ids: Default::default(),
-            read_at: None,
-            sweep_signaled: false,
-            stop_blocked_by_armyknife: false,
-            agent_status: None,
-            agent_status_clear_pending: false,
-            engine: Engine::Claude,
-            model: None,
-            effort: None,
-            persistent_skill: None,
-        }
-    }
-
-    fn make_codex_session(id: &str, updated_at: DateTime<Utc>) -> Session {
-        Session {
-            engine: Engine::Codex,
-            tmux_info: Some(TmuxInfo {
-                session_name: "example-session".to_string(),
-                window_name: "example-window".to_string(),
-                window_index: 1,
-                pane_id: "%42".to_string(),
-                socket_path: None,
-            }),
-            ..make_session(id, SessionStatus::Stopped, updated_at)
-        }
-    }
-
     #[rstest]
-    #[case::claude_registry_matches(Engine::Claude, "session-alpha", Some("session-alpha"), true)]
-    #[case::claude_registry_changed(Engine::Claude, "session-alpha", Some("session-beta"), false)]
-    #[case::claude_registry_missing(Engine::Claude, "session-alpha", None, true)]
-    #[case::codex_identity_unavailable(Engine::Codex, "session-alpha", None, true)]
-    fn checks_resume_pid_session_identity(
-        #[case] engine: Engine,
-        #[case] expected: &str,
-        #[case] current: Option<&str>,
-        #[case] expected_match: bool,
-    ) {
-        assert_eq!(
-            resume_pid_matches_session(engine, expected, current),
-            expected_match,
-        );
-    }
-
-    #[rstest]
-    #[case::matched_resume_uses_resume_pid(
-        Some(ResumePidLookup::Matched(4242)),
-        ResumePidAction::UseResumePid(4242)
-    )]
-    #[case::forked_resume_uses_pane_lookup(
-        Some(ResumePidLookup::Forked(vec![4242, 4343])),
-        ResumePidAction::LookupPane(vec![4242, 4343])
-    )]
-    #[case::session_mismatch_rejects_pane_lookup(
-        Some(ResumePidLookup::SessionMismatch),
-        ResumePidAction::Reject
-    )]
-    #[case::no_resume_uses_pane_lookup(None, ResumePidAction::LookupPane(Vec::new()))]
-    fn routes_resume_lookup_outcomes(
-        #[case] lookup: Option<ResumePidLookup>,
-        #[case] expected: ResumePidAction,
-    ) {
-        assert_eq!(resume_pid_action(lookup), expected);
-    }
-
-    #[rstest]
-    #[case::claude_matches_both_identities(
-        Engine::Claude,
-        Some("session-cedar"),
-        Some("session-cedar"),
-        PaneProcessIdentity::Confirmed
-    )]
-    #[case::claude_pane_matches_different_process_session(
-        Engine::Claude,
-        Some("session-cedar"),
-        Some("session-maple"),
-        PaneProcessIdentity::DifferentSession
-    )]
-    #[case::claude_process_matches_different_pane_session(
-        Engine::Claude,
-        Some("session-maple"),
-        Some("session-cedar"),
-        PaneProcessIdentity::Unknown
-    )]
-    #[case::claude_both_identities_match_another_session(
-        Engine::Claude,
-        Some("session-maple"),
-        Some("session-maple"),
-        PaneProcessIdentity::DifferentSession
-    )]
-    #[case::claude_process_identity_unavailable(
-        Engine::Claude,
-        Some("session-cedar"),
-        None,
-        PaneProcessIdentity::Unknown
-    )]
-    #[case::pane_identity_unavailable(
-        Engine::Claude,
-        None,
-        Some("session-cedar"),
-        PaneProcessIdentity::Unknown
-    )]
-    #[case::codex_uses_recorded_pane_identity(
-        Engine::Codex,
-        Some("session-cedar"),
-        None,
-        PaneProcessIdentity::Confirmed
-    )]
-    fn resolves_pane_process_identity(
-        #[case] engine: Engine,
-        #[case] pane_session_id: Option<&str>,
-        #[case] current_process_session_id: Option<&str>,
-        #[case] expected: PaneProcessIdentity,
-    ) {
-        assert_eq!(
-            pane_process_identity(
-                engine,
-                "session-cedar",
-                pane_session_id,
-                current_process_session_id,
-            ),
-            expected,
-        );
-    }
-
-    #[rstest]
-    #[case::forked_lookup_stays_unresolved(
-        true,
-        Err("Could not resolve a forked resume safely: no agent process was found in the pane".to_string())
-    )]
-    #[case::ordinary_missing_process_is_confirmed_missing(false, Ok(None))]
-    fn keeps_forked_pane_lookup_unresolved(
-        #[case] forked_resume: bool,
-        #[case] expected: Result<Option<u32>, String>,
-    ) {
-        assert_eq!(
-            unresolved_pane_lookup::<u32>(forked_resume, "no agent process was found in the pane")
-                .map_err(|error| error.to_string()),
-            expected,
-        );
-    }
-
-    #[rstest]
-    #[case::no_prior_signal(false, false, Err("Could not resolve an agent process without a tmux pane or matching resume command".to_string()))]
-    #[case::prior_signal_confirms_exit(true, false, Ok(None))]
-    #[case::forked_process_stays_unresolved(true, true, Err("Could not resolve an agent process without a tmux pane or matching resume command".to_string()))]
-    fn does_not_confirm_exit_without_tmux_identity(
-        #[case] sweep_signaled: bool,
-        #[case] forked_resume: bool,
-        #[case] expected: Result<Option<u32>, String>,
-    ) {
-        assert_eq!(
-            no_tmux_pid_resolution(sweep_signaled, forked_resume)
-                .map_err(|error| error.to_string()),
-            expected,
-        );
-    }
-
-    #[rstest]
-    #[case::auto_pause_disabled(false, false, 0, 0, None)]
+    #[case::daemon_start_skips_pause_pass(false, false, false, 0, 0, None)]
+    #[case::paused_reap_with_auto_pause_disabled(true, false, false, 1, 1, None)]
     #[case::auto_pause_failed(
+        true,
         true,
         true,
         1,
@@ -950,11 +406,12 @@ mod tests {
             "[armyknife] agent sweep: auto-pause failed: failed to parse auto-pause timeout: invalid duration"
         )
     )]
-    #[case::auto_pause_succeeded(true, false, 1, 1, None)]
+    #[case::auto_pause_succeeded(true, false, true, 1, 1, None)]
     #[tokio::test]
-    async fn run_sweep_passes_continues_after_auto_pause_result(
-        #[case] pause_enabled: bool,
+    async fn run_sweep_passes_continues_after_pause_pass_result(
+        #[case] run_pause_pass: bool,
         #[case] pause_fails: bool,
+        #[case] auto_pause_stopped: bool,
         #[case] expected_pause_calls: usize,
         #[case] expected_scanned: usize,
         #[case] expected_warning: Option<&str>,
@@ -964,7 +421,8 @@ mod tests {
         let close_calls = Cell::new(0);
         let warning_output = RefCell::new(None::<String>);
         let result = run_sweep_passes(
-            pause_enabled,
+            run_pause_pass,
+            auto_pause_stopped,
             || {
                 pause_calls.set(pause_calls.get() + 1);
                 if pause_fails {
@@ -1038,6 +496,7 @@ mod tests {
         let (result, warning_events) = capture_json_events(tracing::Level::WARN, || {
             let mut passes = Box::pin(run_sweep_passes(
                 false,
+                false,
                 || {
                     pause_calls.set(pause_calls.get() + 1);
                     Ok(SweepReport::default())
@@ -1101,6 +560,7 @@ mod tests {
         let (result, warning_events) = capture_json_events(tracing::Level::WARN, || {
             let mut passes = Box::pin(run_sweep_passes(
                 false,
+                false,
                 || Ok(SweepReport::default()),
                 || {
                     codex_status_calls.set(codex_status_calls.get() + 1);
@@ -1159,6 +619,7 @@ mod tests {
         let warnings = RefCell::new(Vec::new());
         let result = run_sweep_passes(
             true,
+            true,
             || {
                 calls.borrow_mut().push("pause");
                 Ok(SweepReport::default())
@@ -1195,1755 +656,5 @@ mod tests {
                 ],
             ),
         );
-    }
-
-    type SweepObservation = (
-        SweepReport,
-        Vec<(Option<String>, String)>,
-        Vec<(u32, i32)>,
-        SessionStatus,
-        bool,
-    );
-
-    fn observe_codex_sweep(
-        test_dir: &TestDir,
-        sender: &RecordingSender,
-        session: Session,
-        dry_run: bool,
-    ) -> SweepObservation {
-        let session_id = session.session_id.clone();
-        save_session_to(&test_dir.path, &session).expect("save");
-        let report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(1),
-            sender,
-            &FakeProbe::with_pids(&[(&session_id, 4242)]),
-            &RecordingTmuxStatusSyncer::default(),
-            dry_run,
-        )
-        .expect("sweep");
-        let reloaded = store::load_session_from(&test_dir.path, &session_id)
-            .expect("load")
-            .expect("session exists");
-
-        (
-            report,
-            sender.ctrl_d_calls.borrow().clone(),
-            sender.calls.borrow().clone(),
-            reloaded.status,
-            reloaded.sweep_signaled,
-        )
-    }
-
-    #[rstest]
-    fn codex_graceful_exit_restores_terminal_before_pause(test_dir: TestDir) {
-        let old = Utc::now() - TimeDelta::hours(1);
-        let sender = RecordingSender::default();
-        sender.graceful_exit_result.replace(true);
-        let mut session = make_codex_session("codex", old);
-        if let Some(tmux_info) = session.tmux_info.as_mut() {
-            tmux_info.socket_path = Some("/tmp/armyknife-test/server.sock".to_string());
-        }
-        let actual = observe_codex_sweep(&test_dir, &sender, session, false);
-
-        assert_eq!(
-            actual,
-            (
-                SweepReport {
-                    scanned: 1,
-                    paused: 1,
-                    signaled: 0,
-                    waiting: 0,
-                    active: 0,
-                },
-                vec![(
-                    Some("/tmp/armyknife-test/server.sock".to_string()),
-                    "%42".to_string(),
-                )],
-                Vec::new(),
-                SessionStatus::Paused,
-                false,
-            )
-        );
-    }
-
-    #[rstest]
-    #[case::grace_period_elapsed(false, false, true)]
-    #[case::tmux_request_failed(true, false, true)]
-    #[case::already_signaled(false, true, false)]
-    #[case::pane_not_recorded(false, false, false)]
-    fn codex_falls_back_to_sigterm(
-        test_dir: TestDir,
-        #[case] ctrl_d_fails: bool,
-        #[case] already_signaled: bool,
-        #[case] has_tmux_info: bool,
-    ) {
-        let old = Utc::now() - TimeDelta::hours(1);
-        let mut session = make_codex_session("codex", old);
-        session.sweep_signaled = already_signaled;
-        if !has_tmux_info {
-            session.tmux_info = None;
-        }
-
-        let sender = RecordingSender::default();
-        sender.fail_ctrl_d.replace(ctrl_d_fails);
-        let actual = observe_codex_sweep(&test_dir, &sender, session, false);
-        let expected_ctrl_d_calls = has_tmux_info
-            .then(|| (None, "%42".to_string()))
-            .filter(|_| !already_signaled)
-            .into_iter()
-            .collect::<Vec<_>>();
-
-        assert_eq!(
-            actual,
-            (
-                SweepReport {
-                    scanned: 1,
-                    paused: 0,
-                    signaled: 1,
-                    waiting: 0,
-                    active: 0,
-                },
-                expected_ctrl_d_calls,
-                vec![(4242, libc::SIGTERM)],
-                SessionStatus::Stopped,
-                true,
-            )
-        );
-    }
-
-    #[rstest]
-    fn sends_codex_sigterm_without_ctrl_d_when_pid_is_outside_recorded_pane(test_dir: TestDir) {
-        let old = Utc::now() - TimeDelta::hours(1);
-        let session = make_codex_session("codex-session", old);
-        save_session_to(&test_dir.path, &session).expect("save");
-        let sender = RecordingSender::default();
-        let probe = FakeProbe::with_pids(&[("codex-session", 4242)])
-            .with_pids_outside_session_pane(&[4242]);
-
-        let report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(1),
-            &sender,
-            &probe,
-            &RecordingTmuxStatusSyncer::default(),
-            false,
-        )
-        .expect("sweep");
-        let reloaded = store::load_session_from(&test_dir.path, "codex-session")
-            .expect("load")
-            .expect("session exists");
-
-        assert_eq!(
-            (
-                report,
-                sender.ctrl_d_calls.borrow().clone(),
-                sender.calls.borrow().clone(),
-                reloaded.status,
-                reloaded.sweep_signaled,
-            ),
-            (
-                SweepReport {
-                    scanned: 1,
-                    signaled: 1,
-                    ..SweepReport::default()
-                },
-                Vec::new(),
-                vec![(4242, libc::SIGTERM)],
-                SessionStatus::Stopped,
-                true,
-            ),
-        );
-    }
-
-    #[rstest]
-    fn dry_run_does_not_request_codex_shutdown(test_dir: TestDir) {
-        let old = Utc::now() - TimeDelta::hours(1);
-        let sender = RecordingSender::default();
-        let actual =
-            observe_codex_sweep(&test_dir, &sender, make_codex_session("codex", old), true);
-
-        assert_eq!(
-            actual,
-            (
-                SweepReport {
-                    scanned: 1,
-                    paused: 0,
-                    signaled: 1,
-                    waiting: 0,
-                    active: 0,
-                },
-                Vec::new(),
-                Vec::new(),
-                SessionStatus::Stopped,
-                false,
-            )
-        );
-    }
-
-    #[rstest]
-    fn signals_elapsed_stopped_session_with_live_pid(test_dir: TestDir) {
-        // resolve_pid still finds a live claude process, so this run can
-        // only (re-)send SIGTERM -- it cannot confirm the process has
-        // actually exited yet.
-        let old = Utc::now() - TimeDelta::hours(1);
-        let session = make_session("sess-a", SessionStatus::Stopped, old);
-        save_session_to(&test_dir.path, &session).expect("save");
-
-        let sender = RecordingSender::default();
-        let probe = FakeProbe::with_pids(&[("sess-a", 4242)]);
-        let report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(1),
-            &sender,
-            &probe,
-            &RecordingTmuxStatusSyncer::default(),
-            false,
-        )
-        .expect("sweep");
-
-        let reloaded = store::load_session_from(&test_dir.path, "sess-a")
-            .expect("load")
-            .expect("session exists");
-        assert_eq!(
-            (
-                report,
-                sender.calls.borrow().clone(),
-                (reloaded.status, reloaded.sweep_signaled),
-            ),
-            (
-                SweepReport {
-                    scanned: 1,
-                    paused: 0,
-                    signaled: 1,
-                    waiting: 0,
-                    active: 0,
-                },
-                vec![(4242, libc::SIGTERM)],
-                (SessionStatus::Stopped, true),
-            ),
-        );
-    }
-
-    #[rstest]
-    fn remote_control_blocks_pause(test_dir: TestDir) {
-        let old = Utc::now() - TimeDelta::hours(1);
-        for id in ["remote", "local"] {
-            save_session_to(
-                &test_dir.path,
-                &make_session(id, SessionStatus::Stopped, old),
-            )
-            .expect("save");
-        }
-
-        let sender = RecordingSender::default();
-        let probe =
-            FakeProbe::with_pids(&[("remote", 1111), ("local", 2222)]).with_remote_control(&[1111]);
-        let report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(1),
-            &sender,
-            &probe,
-            &RecordingTmuxStatusSyncer::default(),
-            false,
-        )
-        .expect("sweep");
-
-        let state = |id: &str| {
-            let session = store::load_session_from(&test_dir.path, id)
-                .expect("load")
-                .expect("session exists");
-            (session.status, session.sweep_signaled)
-        };
-        assert_eq!(
-            (
-                report,
-                sender.calls.borrow().clone(),
-                state("remote"),
-                state("local"),
-            ),
-            (
-                SweepReport {
-                    scanned: 2,
-                    paused: 0,
-                    signaled: 1,
-                    waiting: 0,
-                    active: 1,
-                },
-                vec![(2222, libc::SIGTERM)],
-                (SessionStatus::Stopped, false),
-                (SessionStatus::Stopped, true),
-            ),
-        );
-    }
-
-    #[rstest]
-    fn reloads_each_session_before_deciding_to_pause(test_dir: TestDir) {
-        let first_updated_at = Utc::now() - TimeDelta::minutes(50);
-        let second_updated_at = Utc::now() - TimeDelta::hours(2);
-        save_session_to(
-            &test_dir.path,
-            &make_session("session-first", SessionStatus::Stopped, first_updated_at),
-        )
-        .expect("save first session");
-        save_session_to(
-            &test_dir.path,
-            &make_session("session-second", SessionStatus::Stopped, second_updated_at),
-        )
-        .expect("save second session");
-
-        let report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(1),
-            &RecordingSender::default(),
-            &ResumingProbe {
-                sessions_dir: test_dir.path.clone(),
-            },
-            &RecordingTmuxStatusSyncer::default(),
-            false,
-        )
-        .expect("sweep");
-        let second = store::load_session_from(&test_dir.path, "session-second")
-            .expect("load second session")
-            .expect("second session exists");
-
-        assert_eq!(
-            (report, second.status),
-            (
-                SweepReport {
-                    scanned: 2,
-                    paused: 0,
-                    signaled: 1,
-                    waiting: 0,
-                    active: 1,
-                },
-                SessionStatus::Running,
-            )
-        );
-    }
-
-    #[rstest]
-    fn confirms_paused_once_second_sweep_finds_no_resolvable_pid(test_dir: TestDir) {
-        let old = Utc::now() - TimeDelta::hours(1);
-        let session = make_session("sess-a", SessionStatus::Stopped, old);
-        save_session_to(&test_dir.path, &session).expect("save");
-
-        let sender = RecordingSender::default();
-
-        let first_pass = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(1),
-            &sender,
-            &FakeProbe::with_pids(&[("sess-a", 4242)]),
-            &RecordingTmuxStatusSyncer::default(),
-            false,
-        )
-        .expect("first sweep");
-        assert_eq!(
-            first_pass,
-            SweepReport {
-                scanned: 1,
-                paused: 0,
-                signaled: 1,
-                waiting: 0,
-                active: 0,
-            }
-        );
-
-        // The process has since exited -- resolve_pid no longer finds it.
-        let second_pass = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(1),
-            &sender,
-            &FakeProbe::default(),
-            &RecordingTmuxStatusSyncer::default(),
-            false,
-        )
-        .expect("second sweep");
-        assert_eq!(
-            second_pass,
-            SweepReport {
-                scanned: 1,
-                paused: 1,
-                signaled: 0,
-                waiting: 0,
-                active: 0,
-            }
-        );
-        assert_eq!(*sender.calls.borrow(), vec![(4242, libc::SIGTERM)]);
-
-        let reloaded = store::load_session_from(&test_dir.path, "sess-a")
-            .expect("load")
-            .expect("session exists");
-        assert_eq!(reloaded.status, SessionStatus::Paused);
-        assert!(
-            !reloaded.sweep_signaled,
-            "confirming Paused should clear sweep_signaled"
-        );
-    }
-
-    #[rstest]
-    #[case::running(SessionStatus::Running)]
-    #[case::waiting(SessionStatus::WaitingInput)]
-    #[case::already_paused(SessionStatus::Paused)]
-    fn counts_active_sessions(test_dir: TestDir, #[case] status: SessionStatus) {
-        let old = Utc::now() - TimeDelta::hours(1);
-        let session = make_session("sess-b", status, old);
-        save_session_to(&test_dir.path, &session).expect("save");
-
-        let sender = RecordingSender::default();
-        let probe = FakeProbe::default();
-        let report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(1),
-            &sender,
-            &probe,
-            &RecordingTmuxStatusSyncer::default(),
-            false,
-        )
-        .expect("sweep");
-
-        let reloaded = store::load_session_from(&test_dir.path, "sess-b")
-            .expect("load")
-            .expect("session exists");
-        assert_eq!(
-            (report, sender.calls.borrow().clone(), reloaded.status),
-            (
-                SweepReport {
-                    scanned: 1,
-                    active: 1,
-                    ..SweepReport::default()
-                },
-                Vec::new(),
-                status,
-            ),
-        );
-    }
-
-    #[rstest]
-    fn signals_all_live_processes_for_already_paused_session(test_dir: TestDir) {
-        let old = Utc::now() - TimeDelta::hours(1);
-        save_session_to(
-            &test_dir.path,
-            &make_session("sess-paused", SessionStatus::Paused, old),
-        )
-        .expect("save");
-
-        let sender = RecordingSender::default();
-        let probe = FakeProbe::with_multiple_pids("sess-paused", &[4242, 5252])
-            .with_process_start_times(&[
-                (4242, old - TimeDelta::minutes(1)),
-                (5252, old - TimeDelta::minutes(1)),
-            ]);
-        let first_report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(1),
-            &sender,
-            &probe,
-            &RecordingTmuxStatusSyncer::default(),
-            false,
-        )
-        .expect("sweep");
-        let first_signals = sender.calls.borrow().clone();
-        let armed = store::load_session_from(&test_dir.path, "sess-paused")
-            .expect("load")
-            .expect("session exists");
-
-        let second_report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(1),
-            &sender,
-            &probe,
-            &RecordingTmuxStatusSyncer::default(),
-            false,
-        )
-        .expect("sweep");
-        let reloaded = store::load_session_from(&test_dir.path, "sess-paused")
-            .expect("load")
-            .expect("session exists");
-
-        assert_eq!(
-            (
-                first_report,
-                first_signals,
-                (armed.status, armed.sweep_signaled),
-                second_report,
-                sender.calls.borrow().clone(),
-                reloaded.status,
-                reloaded.sweep_signaled
-            ),
-            (
-                SweepReport {
-                    scanned: 1,
-                    active: 1,
-                    ..SweepReport::default()
-                },
-                Vec::new(),
-                (SessionStatus::Paused, true),
-                SweepReport {
-                    scanned: 1,
-                    signaled: 1,
-                    ..SweepReport::default()
-                },
-                vec![(4242, libc::SIGTERM), (5252, libc::SIGTERM)],
-                SessionStatus::Paused,
-                true,
-            ),
-        );
-    }
-
-    #[rstest]
-    fn counts_mixed_paused_processes_once_and_signals_only_the_eligible_pid(test_dir: TestDir) {
-        let old = Utc::now() - TimeDelta::minutes(11);
-        save_session_to(
-            &test_dir.path,
-            &make_session("sess-paused-mixed", SessionStatus::Paused, old),
-        )
-        .expect("save");
-
-        let sender = RecordingSender::default();
-        let probe = FakeProbe::with_multiple_pids("sess-paused-mixed", &[4242, 5252])
-            .with_process_start_times(&[
-                (4242, old - TimeDelta::minutes(1)),
-                (5252, old + TimeDelta::minutes(9)),
-            ]);
-        let first_report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(10 * 60),
-            &sender,
-            &probe,
-            &RecordingTmuxStatusSyncer::default(),
-            false,
-        )
-        .expect("first sweep");
-        let first_signals = sender.calls.borrow().clone();
-        let armed = store::load_session_from(&test_dir.path, "sess-paused-mixed")
-            .expect("load")
-            .expect("session exists");
-
-        let second_report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(10 * 60),
-            &sender,
-            &probe,
-            &RecordingTmuxStatusSyncer::default(),
-            false,
-        )
-        .expect("second sweep");
-        let reloaded = store::load_session_from(&test_dir.path, "sess-paused-mixed")
-            .expect("load")
-            .expect("session exists");
-
-        assert_eq!(
-            (
-                first_report,
-                first_signals,
-                (armed.status, armed.sweep_signaled),
-                second_report,
-                sender.calls.borrow().clone(),
-                (reloaded.status, reloaded.sweep_signaled),
-            ),
-            (
-                SweepReport {
-                    scanned: 1,
-                    active: 1,
-                    ..SweepReport::default()
-                },
-                Vec::new(),
-                (SessionStatus::Paused, true),
-                SweepReport {
-                    scanned: 1,
-                    active: 1,
-                    signaled: 1,
-                    ..SweepReport::default()
-                },
-                vec![(4242, libc::SIGTERM)],
-                (SessionStatus::Paused, true),
-            ),
-        );
-    }
-
-    #[rstest]
-    fn skips_signal_when_pid_start_identity_changes_after_pause_probe(test_dir: TestDir) {
-        let old = Utc::now() - TimeDelta::hours(1);
-        save_session_to(
-            &test_dir.path,
-            &make_session("sess-paused-reused-pid", SessionStatus::Paused, old),
-        )
-        .expect("save");
-
-        let sender = RecordingSender::default();
-        let probe = FakeProbe::with_pids(&[("sess-paused-reused-pid", 4242)])
-            .with_process_start_times(&[(4242, old - TimeDelta::minutes(1))])
-            .with_process_start_token_mismatches(&[4242]);
-        let first_report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(1),
-            &sender,
-            &probe,
-            &RecordingTmuxStatusSyncer::default(),
-            false,
-        )
-        .expect("first sweep");
-        let second_report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(1),
-            &sender,
-            &probe,
-            &RecordingTmuxStatusSyncer::default(),
-            false,
-        )
-        .expect("second sweep");
-        let reloaded = store::load_session_from(&test_dir.path, "sess-paused-reused-pid")
-            .expect("load")
-            .expect("session exists");
-
-        assert_eq!(
-            (
-                first_report,
-                second_report,
-                sender.calls.borrow().clone(),
-                (reloaded.status, reloaded.sweep_signaled),
-            ),
-            (
-                SweepReport {
-                    scanned: 1,
-                    active: 1,
-                    ..SweepReport::default()
-                },
-                SweepReport {
-                    scanned: 1,
-                    active: 1,
-                    ..SweepReport::default()
-                },
-                Vec::new(),
-                (SessionStatus::Paused, true),
-            ),
-        );
-    }
-
-    #[rstest]
-    #[case::remote_control_keeps_session_active(
-        SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
-        true,
-        false,
-        false,
-        false,
-        false,
-        false,
-    )]
-    #[case::dry_run_waits_for_resume_hook_before_signaling(
-        SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
-        false,
-        true,
-        false,
-        false,
-        false,
-        false,
-    )]
-    #[case::ambiguous_start_time_keeps_session_active(
-        SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
-        false,
-        false,
-        true,
-        false,
-        false,
-        false,
-    )]
-    #[case::unknown_start_time_keeps_session_active(
-        SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
-        false,
-        false,
-        false,
-        true,
-        false,
-        false,
-    )]
-    #[case::draft_keeps_session_active(
-        SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
-        false,
-        false,
-        false,
-        false,
-        true,
-        false,
-    )]
-    #[case::remote_control_keeps_late_resumed_process_active(
-        SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
-        true,
-        false,
-        false,
-        false,
-        false,
-        true,
-    )]
-    fn preserves_paused_process_protections(
-        test_dir: TestDir,
-        #[case] expected_report: SweepReport,
-        #[case] remote_control: bool,
-        #[case] dry_run: bool,
-        #[case] process_start_ambiguous: bool,
-        #[case] process_start_unavailable: bool,
-        #[case] draft_observed: bool,
-        #[case] process_started_after_pause: bool,
-    ) {
-        let updated_at = Utc::now() - TimeDelta::hours(1);
-        let process_started_at = if process_start_ambiguous {
-            updated_at
-        } else if process_started_after_pause {
-            updated_at + TimeDelta::minutes(1)
-        } else {
-            updated_at - TimeDelta::minutes(1)
-        };
-        save_session_to(
-            &test_dir.path,
-            &make_session("sess-paused-protected", SessionStatus::Paused, updated_at),
-        )
-        .expect("save");
-
-        let sender = RecordingSender::default();
-        let syncer = RecordingTmuxStatusSyncer::default();
-        let process_start_times = if process_start_unavailable {
-            Vec::new()
-        } else {
-            vec![(4242, process_started_at)]
-        };
-        let probe = FakeProbe::with_pids(&[("sess-paused-protected", 4242)])
-            .with_process_start_times(&process_start_times)
-            .with_drafts(if draft_observed {
-                &["sess-paused-protected"]
-            } else {
-                &[]
-            })
-            .with_remote_control(if remote_control { &[4242] } else { &[] });
-        let report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(1),
-            &sender,
-            &probe,
-            &syncer,
-            dry_run,
-        )
-        .expect("sweep");
-        let reloaded = store::load_session_from(&test_dir.path, "sess-paused-protected")
-            .expect("load")
-            .expect("session exists");
-
-        assert_eq!(
-            (
-                report,
-                sender.calls.borrow().clone(),
-                syncer.calls.borrow().clone(),
-                (
-                    reloaded.status,
-                    reloaded.sweep_signaled,
-                    reloaded.updated_at,
-                ),
-            ),
-            (
-                expected_report,
-                Vec::new(),
-                Vec::new(),
-                (SessionStatus::Paused, false, updated_at),
-            ),
-        );
-    }
-
-    #[rstest]
-    #[case::process_idle_for_timeout(
-        TimeDelta::hours(1),
-        TimeDelta::seconds(1),
-        60,
-        TimeDelta::zero(),
-        SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
-        SweepReport { scanned: 1, signaled: 1, ..SweepReport::default() },
-        vec![(4242, libc::SIGTERM)],
-    )]
-    #[case::process_within_timeout(
-        TimeDelta::minutes(1),
-        TimeDelta::seconds(59),
-        10,
-        TimeDelta::zero(),
-        SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
-        SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
-        Vec::new(),
-    )]
-    #[case::process_start_time_resolution_has_not_elapsed(
-        TimeDelta::minutes(10),
-        TimeDelta::seconds(538),
-        60,
-        TimeDelta::seconds(10),
-        SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
-        SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
-        Vec::new(),
-    )]
-    fn handles_paused_process_started_after_pause(
-        test_dir: TestDir,
-        #[case] session_idle_age: TimeDelta,
-        #[case] process_started_after_pause: TimeDelta,
-        #[case] timeout_seconds: u64,
-        #[case] process_start_time_resolution: TimeDelta,
-        #[case] expected_first_report: SweepReport,
-        #[case] expected_second_report: SweepReport,
-        #[case] expected_signals: Vec<(u32, i32)>,
-    ) {
-        let now = Utc::now();
-        let updated_at = now - session_idle_age;
-        let process_started_at = updated_at + process_started_after_pause;
-        save_session_to(
-            &test_dir.path,
-            &make_session("sess-paused-restored", SessionStatus::Paused, updated_at),
-        )
-        .expect("save");
-
-        let sender = RecordingSender::default();
-        let probe = FakeProbe::with_pids(&[("sess-paused-restored", 4242)])
-            .with_process_start_times(&[(4242, process_started_at)])
-            .with_process_start_time_resolution(process_start_time_resolution);
-        let first_report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(timeout_seconds),
-            &sender,
-            &probe,
-            &RecordingTmuxStatusSyncer::default(),
-            false,
-        )
-        .expect("first sweep");
-        let second_report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(timeout_seconds),
-            &sender,
-            &probe,
-            &RecordingTmuxStatusSyncer::default(),
-            false,
-        )
-        .expect("second sweep");
-
-        assert_eq!(
-            (first_report, second_report, sender.calls.borrow().clone(),),
-            (
-                expected_first_report,
-                expected_second_report,
-                expected_signals,
-            ),
-        );
-    }
-
-    #[rstest]
-    fn paused_process_waits_for_idle_timeout_after_late_hook(test_dir: TestDir) {
-        let now = Utc::now();
-        let updated_at = now - TimeDelta::seconds(30);
-        save_session_to(
-            &test_dir.path,
-            &make_session("sess-paused-recent-hook", SessionStatus::Paused, updated_at),
-        )
-        .expect("save");
-
-        let sender = RecordingSender::default();
-        let probe = FakeProbe::with_pids(&[("sess-paused-recent-hook", 4242)])
-            .with_process_start_times(&[(4242, updated_at - TimeDelta::minutes(1))]);
-        let report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(60),
-            &sender,
-            &probe,
-            &RecordingTmuxStatusSyncer::default(),
-            false,
-        )
-        .expect("sweep");
-        let reloaded = store::load_session_from(&test_dir.path, "sess-paused-recent-hook")
-            .expect("load")
-            .expect("session exists");
-
-        assert_eq!(
-            (
-                report,
-                sender.calls.borrow().clone(),
-                reloaded.status,
-                reloaded.updated_at,
-            ),
-            (
-                SweepReport {
-                    scanned: 1,
-                    active: 1,
-                    ..SweepReport::default()
-                },
-                Vec::new(),
-                SessionStatus::Paused,
-                updated_at,
-            ),
-        );
-    }
-
-    #[rstest]
-    #[case::older_than_resolution(Some(-11), PausedProcessStart::BeforePause)]
-    #[case::at_resolution_boundary(Some(-10), PausedProcessStart::Ambiguous)]
-    #[case::same_timestamp(Some(0), PausedProcessStart::Ambiguous)]
-    #[case::newer(Some(1), PausedProcessStart::AfterPause)]
-    #[case::unavailable(None, PausedProcessStart::Unknown)]
-    fn classifies_paused_process_start_time(
-        #[case] offset_milliseconds: Option<i64>,
-        #[case] expected: PausedProcessStart,
-    ) {
-        let paused_at = DateTime::from_timestamp(1_000_000, 0).expect("valid timestamp");
-        let started_at =
-            offset_milliseconds.map(|offset| paused_at + TimeDelta::milliseconds(offset));
-
-        assert_eq!(
-            classify_paused_process_start(started_at, paused_at, TimeDelta::milliseconds(10),),
-            expected,
-        );
-    }
-
-    #[rstest]
-    fn ended_sessions_are_not_scanned(test_dir: TestDir) {
-        let old = Utc::now() - TimeDelta::hours(1);
-        let session = make_session("sess-ended", SessionStatus::Ended, old);
-        save_session_to(&test_dir.path, &session).expect("save");
-
-        let sender = RecordingSender::default();
-        let probe = FakeProbe::default();
-        let report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(1),
-            &sender,
-            &probe,
-            &RecordingTmuxStatusSyncer::default(),
-            false,
-        )
-        .expect("sweep");
-
-        // Ended sessions are skipped entirely so the scanned count matches
-        // what `a agent list` displays.
-        assert_eq!(report, SweepReport::default());
-        assert!(sender.calls.borrow().is_empty());
-    }
-
-    #[rstest]
-    fn replaced_sessions_are_not_sweep_targets(test_dir: TestDir) {
-        let old = Utc::now() - TimeDelta::hours(1);
-        let mut previous = make_session("rewound-session", SessionStatus::Ended, old);
-        let mut replacement =
-            make_session("replacement-session", SessionStatus::Stopped, Utc::now());
-        previous.ancestor_session_ids = vec!["fixture-parent".to_string()];
-        replacement.ancestor_session_ids = previous.ancestor_session_ids.clone();
-        super::super::store::save_rewind_sessions(&test_dir.path, &previous, &replacement)
-            .expect("replacement sessions should save");
-
-        let sender = RecordingSender::default();
-        let probe = FakeProbe::with_pids(&[("rewound-session", 4242)]);
-        let report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(1),
-            &sender,
-            &probe,
-            &RecordingTmuxStatusSyncer::default(),
-            false,
-        )
-        .expect("sweep");
-
-        assert_eq!(
-            report,
-            SweepReport {
-                scanned: 1,
-                waiting: 1,
-                ..SweepReport::default()
-            },
-        );
-        assert!(sender.calls.borrow().is_empty());
-    }
-
-    #[rstest]
-    fn counts_stopped_session_that_has_not_elapsed(test_dir: TestDir) {
-        let recent = Utc::now();
-        let session = make_session("sess-c", SessionStatus::Stopped, recent);
-        save_session_to(&test_dir.path, &session).expect("save");
-
-        let sender = RecordingSender::default();
-        let probe = FakeProbe::with_pids(&[("sess-c", 4242)]);
-        let report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(3600),
-            &sender,
-            &probe,
-            &RecordingTmuxStatusSyncer::default(),
-            false,
-        )
-        .expect("sweep");
-
-        assert_eq!(report.scanned, 1);
-        assert_eq!(report.paused, 0);
-        assert_eq!(report.waiting, 1);
-        assert!(sender.calls.borrow().is_empty());
-
-        let reloaded = store::load_session_from(&test_dir.path, "sess-c")
-            .expect("load")
-            .expect("session exists");
-        assert_eq!(reloaded.status, SessionStatus::Stopped);
-    }
-
-    #[rstest]
-    fn confirms_paused_when_pid_no_longer_resolves(test_dir: TestDir) {
-        let old = Utc::now() - TimeDelta::hours(1);
-        let session = make_session("sess-no-pid", SessionStatus::Stopped, old);
-        save_session_to(&test_dir.path, &session).expect("save");
-
-        // Resolver returns None -- simulates a tmux pane that no longer
-        // hosts claude (or a session without tmux_info at all), i.e. the
-        // process has actually exited. No SIGTERM needed; confirm Paused.
-        let sender = RecordingSender::default();
-        let probe = FakeProbe::default();
-        let report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(1),
-            &sender,
-            &probe,
-            &RecordingTmuxStatusSyncer::default(),
-            false,
-        )
-        .expect("sweep");
-
-        assert_eq!(
-            report,
-            SweepReport {
-                scanned: 1,
-                paused: 1,
-                signaled: 0,
-                waiting: 0,
-                active: 0,
-            }
-        );
-        assert!(sender.calls.borrow().is_empty());
-
-        let reloaded = store::load_session_from(&test_dir.path, "sess-no-pid")
-            .expect("load")
-            .expect("session exists");
-        assert_eq!(reloaded.status, SessionStatus::Paused);
-    }
-
-    #[rstest]
-    fn keeps_stopped_session_when_tmux_server_query_fails(test_dir: TestDir) {
-        let old = Utc::now() - TimeDelta::hours(1);
-        let mut session = make_session("sess-server-error", SessionStatus::Stopped, old);
-        session.tmux_info = Some(TmuxInfo {
-            session_name: "fixture-session".to_string(),
-            window_name: "fixture-window".to_string(),
-            window_index: 0,
-            pane_id: "%731".to_string(),
-            socket_path: Some("/tmp/armyknife-test/private".to_string()),
-        });
-        save_session_to(&test_dir.path, &session).expect("save");
-
-        let sender = RecordingSender::default();
-        let report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(1),
-            &sender,
-            &FakeProbe::default().with_failed_queries(&["sess-server-error"]),
-            &RecordingTmuxStatusSyncer::default(),
-            false,
-        )
-        .expect("sweep should continue after a server query failure");
-        let reloaded = store::load_session_from(&test_dir.path, "sess-server-error")
-            .expect("load")
-            .expect("session exists");
-
-        assert_eq!(
-            (
-                report,
-                reloaded.status,
-                reloaded.sweep_signaled,
-                sender.calls.borrow().clone(),
-            ),
-            (
-                SweepReport {
-                    scanned: 1,
-                    paused: 0,
-                    signaled: 0,
-                    waiting: 0,
-                    active: 1,
-                },
-                SessionStatus::Stopped,
-                false,
-                Vec::new(),
-            ),
-        );
-    }
-
-    #[rstest]
-    fn keeps_pending_task_ids_when_tmux_server_query_fails(test_dir: TestDir) {
-        let old = Utc::now() - TimeDelta::hours(1);
-        let mut session = make_session("sess-pending-query-error", SessionStatus::Stopped, old);
-        session
-            .pending_bg_task_ids
-            .insert("bg-query-pending".to_string());
-        session
-            .pending_agent_task_ids
-            .insert("agent-query-pending".to_string());
-        session.tmux_info = Some(super::super::types::TmuxInfo {
-            session_name: "fixture-session".to_string(),
-            window_name: "fixture-window".to_string(),
-            window_index: 0,
-            pane_id: "%812347".to_string(),
-            socket_path: Some("/tmp/armyknife-test/pending.sock".to_string()),
-        });
-        save_session_to(&test_dir.path, &session).expect("save");
-
-        let sender = RecordingSender::default();
-        let report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(1),
-            &sender,
-            &FakeProbe::default().with_failed_queries(&["sess-pending-query-error"]),
-            &RecordingTmuxStatusSyncer::default(),
-            false,
-        )
-        .expect("sweep should keep pending task state after a server query failure");
-        let reloaded = store::load_session_from(&test_dir.path, "sess-pending-query-error")
-            .expect("load")
-            .expect("session exists");
-
-        assert_eq!(
-            (
-                report,
-                reloaded.status,
-                reloaded.pending_bg_task_ids,
-                reloaded.pending_agent_task_ids,
-                reloaded.sweep_signaled,
-                sender.calls.borrow().clone(),
-            ),
-            (
-                SweepReport {
-                    scanned: 1,
-                    paused: 0,
-                    signaled: 0,
-                    waiting: 0,
-                    active: 1,
-                },
-                SessionStatus::Stopped,
-                std::collections::BTreeSet::from(["bg-query-pending".to_string()]),
-                std::collections::BTreeSet::from(["agent-query-pending".to_string()]),
-                false,
-                Vec::new(),
-            ),
-        );
-    }
-
-    #[rstest]
-    fn esrch_does_not_confirm_paused(test_dir: TestDir) {
-        // resolve_pid still finds a pid, but the SIGTERM races with the
-        // process actually exiting and comes back ESRCH. Confirmation is
-        // driven by resolve_pid, not by the signal outcome, so status stays
-        // Stopped until a later sweep observes resolve_pid returning None.
-        let old = Utc::now() - TimeDelta::hours(1);
-        let session = make_session("sess-d", SessionStatus::Stopped, old);
-        save_session_to(&test_dir.path, &session).expect("save");
-
-        let sender = RecordingSender::default();
-        sender.fail_with_esrch.replace(true);
-        let probe = FakeProbe::with_pids(&[("sess-d", 4242)]);
-        let report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(1),
-            &sender,
-            &probe,
-            &RecordingTmuxStatusSyncer::default(),
-            false,
-        )
-        .expect("sweep");
-
-        assert_eq!(
-            report,
-            SweepReport {
-                scanned: 1,
-                paused: 0,
-                signaled: 1,
-                waiting: 0,
-                active: 0,
-            }
-        );
-        assert_eq!(*sender.calls.borrow(), vec![(4242, libc::SIGTERM)]);
-
-        let reloaded = store::load_session_from(&test_dir.path, "sess-d")
-            .expect("load")
-            .expect("session exists");
-        assert_eq!(reloaded.status, SessionStatus::Stopped);
-    }
-
-    #[rstest]
-    fn composer_draft_blocks_pause(test_dir: TestDir) {
-        // Session was marked Stopped an hour ago, so the naive timeout
-        // check would pause it, but its composer still contains a draft.
-        let old = Utc::now() - TimeDelta::hours(1);
-        let session = make_session("typing", SessionStatus::Stopped, old);
-        save_session_to(&test_dir.path, &session).expect("save");
-
-        let sender = RecordingSender::default();
-        let probe = FakeProbe::with_pids(&[("typing", 4242)]).with_drafts(&["typing"]);
-
-        let report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(60),
-            &sender,
-            &probe,
-            &RecordingTmuxStatusSyncer::default(),
-            false,
-        )
-        .expect("sweep");
-
-        assert_eq!(report.paused, 0);
-        assert_eq!(report.waiting, 1);
-        assert!(
-            sender.calls.borrow().is_empty(),
-            "active user must not be SIGTERM'd"
-        );
-
-        let reloaded = store::load_session_from(&test_dir.path, "typing")
-            .expect("load")
-            .expect("session exists");
-        assert_eq!(reloaded.status, SessionStatus::Stopped);
-    }
-
-    #[rstest]
-    fn stale_snapshot_does_not_signal_codex_after_fresh_exit_observation(test_dir: TestDir) {
-        let old = Utc::now() - TimeDelta::hours(1);
-        let session = make_codex_session("codex-exited", old);
-        save_session_to(&test_dir.path, &session).expect("save");
-
-        let sender = RecordingSender::default();
-        let probe = FakeProbe::with_pids(&[("codex-exited", 4242)])
-            .with_drafts(&["codex-exited"])
-            .with_codex_process_states(&[("codex-exited", false)]);
-        let report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(1),
-            &sender,
-            &probe,
-            &RecordingTmuxStatusSyncer::default(),
-            false,
-        )
-        .expect("sweep");
-        let reloaded = store::load_session_from(&test_dir.path, "codex-exited")
-            .expect("load")
-            .expect("session exists");
-
-        assert_eq!(
-            (
-                report,
-                sender.ctrl_d_calls.borrow().clone(),
-                sender.calls.borrow().clone(),
-                reloaded.status,
-                reloaded.sweep_signaled,
-            ),
-            (
-                SweepReport {
-                    scanned: 1,
-                    paused: 1,
-                    signaled: 0,
-                    waiting: 0,
-                    active: 0,
-                },
-                Vec::new(),
-                Vec::new(),
-                SessionStatus::Paused,
-                false,
-            )
-        );
-    }
-
-    #[rstest]
-    // Stopped well past the timeout, but a background task launched earlier
-    // in the turn -- a Bash bg shell or a Task-tool subagent, per the most
-    // recent Stop hook's `background_tasks` (populated by `hook.rs`; sweep
-    // does not probe task liveness itself) -- has not reported completion.
-    // Pausing here would SIGTERM the live claude and kill the task with it
-    // -- sweep must leave it alone and count it as active.
-    #[case::bash_bg_task(|s: &mut Session| { s.pending_bg_task_ids.insert("bg-1".to_string()); })]
-    #[case::agent_task(|s: &mut Session| {
-        s.pending_agent_task_ids.insert("agent-task-1".to_string());
-    })]
-    fn pending_task_blocks_pause(test_dir: TestDir, #[case] populate: fn(&mut Session)) {
-        let old = Utc::now() - TimeDelta::hours(1);
-        let mut session = make_session("task-busy", SessionStatus::Stopped, old);
-        populate(&mut session);
-        save_session_to(&test_dir.path, &session).expect("save");
-
-        let sender = RecordingSender::default();
-        let probe = FakeProbe::with_pids(&[("task-busy", 4242)])
-            .with_process_start_times(&[(4242, old - TimeDelta::hours(1))]);
-        let report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(60),
-            &sender,
-            &probe,
-            &RecordingTmuxStatusSyncer::default(),
-            false,
-        )
-        .expect("sweep");
-
-        assert_eq!(report.paused, 0);
-        assert_eq!(report.active, 1);
-        assert!(
-            sender.calls.borrow().is_empty(),
-            "session with a pending background task must not be SIGTERM'd"
-        );
-
-        let reloaded = store::load_session_from(&test_dir.path, "task-busy")
-            .expect("load")
-            .expect("session exists");
-        assert_eq!(reloaded.status, SessionStatus::Stopped);
-    }
-
-    #[rstest]
-    #[case::bash_task_process_missing(
-        |s: &mut Session| { s.pending_bg_task_ids.insert("bg-1".to_string()); },
-        PendingTaskProcessState::Missing,
-    )]
-    #[case::agent_task_process_missing(
-        |s: &mut Session| { s.pending_agent_task_ids.insert("agent-task-1".to_string()); },
-        PendingTaskProcessState::Missing,
-    )]
-    #[case::bash_task_started_before_record(
-        |s: &mut Session| { s.pending_bg_task_ids.insert("bg-1".to_string()); },
-        PendingTaskProcessState::StartedBeforeRecord,
-    )]
-    #[case::agent_task_started_before_record(
-        |s: &mut Session| { s.pending_agent_task_ids.insert("agent-task-1".to_string()); },
-        PendingTaskProcessState::StartedBeforeRecord,
-    )]
-    #[case::bash_task_started_within_clock_grace(
-        |s: &mut Session| { s.pending_bg_task_ids.insert("bg-1".to_string()); },
-        PendingTaskProcessState::StartedWithinGrace,
-    )]
-    #[case::agent_task_started_within_clock_grace(
-        |s: &mut Session| { s.pending_agent_task_ids.insert("agent-task-1".to_string()); },
-        PendingTaskProcessState::StartedWithinGrace,
-    )]
-    #[case::bash_task_started_after_record(
-        |s: &mut Session| { s.pending_bg_task_ids.insert("bg-1".to_string()); },
-        PendingTaskProcessState::StartedAfterRecord,
-    )]
-    #[case::agent_task_started_after_record(
-        |s: &mut Session| { s.pending_agent_task_ids.insert("agent-task-1".to_string()); },
-        PendingTaskProcessState::StartedAfterRecord,
-    )]
-    #[case::bash_task_start_time_unavailable(
-        |s: &mut Session| { s.pending_bg_task_ids.insert("bg-1".to_string()); },
-        PendingTaskProcessState::StartTimeUnavailable,
-    )]
-    #[case::agent_task_start_time_unavailable(
-        |s: &mut Session| { s.pending_agent_task_ids.insert("agent-task-1".to_string()); },
-        PendingTaskProcessState::StartTimeUnavailable,
-    )]
-    fn pending_tasks_are_cleared_only_for_stale_processes(
-        test_dir: TestDir,
-        #[case] populate: fn(&mut Session),
-        #[case] process_state: PendingTaskProcessState,
-    ) {
-        let updated_at = Utc::now() - TimeDelta::hours(1);
-        let mut session = make_session("task-pending", SessionStatus::Stopped, updated_at);
-        populate(&mut session);
-        save_session_to(&test_dir.path, &session).expect("save");
-
-        let sender = RecordingSender::default();
-        let probe = match process_state {
-            PendingTaskProcessState::Missing => FakeProbe::default(),
-            PendingTaskProcessState::StartedBeforeRecord => {
-                FakeProbe::with_pids(&[("task-pending", 4242)])
-                    .with_process_start_times(&[(4242, updated_at - TimeDelta::minutes(1))])
-            }
-            PendingTaskProcessState::StartedAfterRecord => {
-                FakeProbe::with_pids(&[("task-pending", 4242)])
-                    .with_process_start_times(&[(4242, updated_at + TimeDelta::minutes(2))])
-            }
-            PendingTaskProcessState::StartedWithinGrace => {
-                FakeProbe::with_pids(&[("task-pending", 4242)])
-                    .with_process_start_times(&[(4242, updated_at + TimeDelta::seconds(30))])
-            }
-            PendingTaskProcessState::StartTimeUnavailable => {
-                FakeProbe::with_pids(&[("task-pending", 4242)])
-            }
-        };
-        let report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(60),
-            &sender,
-            &probe,
-            &RecordingTmuxStatusSyncer::default(),
-            false,
-        )
-        .expect("sweep");
-
-        let reloaded = store::load_session_from(&test_dir.path, "task-pending")
-            .expect("load")
-            .expect("session exists");
-        let should_clear = matches!(
-            process_state,
-            PendingTaskProcessState::Missing | PendingTaskProcessState::StartedAfterRecord
-        );
-        let process_is_live = process_state != PendingTaskProcessState::Missing;
-        let expected_report = match process_state {
-            PendingTaskProcessState::Missing => SweepReport {
-                scanned: 1,
-                paused: 1,
-                signaled: 0,
-                waiting: 0,
-                active: 0,
-            },
-            PendingTaskProcessState::StartedAfterRecord => SweepReport {
-                scanned: 1,
-                paused: 0,
-                signaled: 1,
-                waiting: 0,
-                active: 0,
-            },
-            PendingTaskProcessState::StartedBeforeRecord
-            | PendingTaskProcessState::StartedWithinGrace
-            | PendingTaskProcessState::StartTimeUnavailable => SweepReport {
-                scanned: 1,
-                paused: 0,
-                signaled: 0,
-                waiting: 0,
-                active: 1,
-            },
-        };
-        let mut expected_session = make_session("task-pending", SessionStatus::Stopped, updated_at);
-        populate(&mut expected_session);
-        if should_clear {
-            expected_session.pending_bg_task_ids.clear();
-            expected_session.pending_agent_task_ids.clear();
-        }
-        assert_eq!(
-            (
-                report,
-                sender.calls.borrow().clone(),
-                reloaded.status,
-                reloaded.pending_bg_task_ids,
-                reloaded.pending_agent_task_ids,
-                reloaded.sweep_signaled,
-            ),
-            (
-                expected_report,
-                if process_state == PendingTaskProcessState::StartedAfterRecord {
-                    vec![(4242, libc::SIGTERM)]
-                } else {
-                    Vec::new()
-                },
-                if process_is_live {
-                    SessionStatus::Stopped
-                } else {
-                    SessionStatus::Paused
-                },
-                expected_session.pending_bg_task_ids,
-                expected_session.pending_agent_task_ids,
-                process_state == PendingTaskProcessState::StartedAfterRecord,
-            )
-        );
-    }
-
-    #[rstest]
-    fn dry_run_does_not_signal_or_save(test_dir: TestDir) {
-        let old = Utc::now() - TimeDelta::hours(1);
-        let session = make_session("sess-dry", SessionStatus::Stopped, old);
-        save_session_to(&test_dir.path, &session).expect("save");
-
-        let sender = RecordingSender::default();
-        let probe = FakeProbe::with_pids(&[("sess-dry", 4242)]);
-        let report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(1),
-            &sender,
-            &probe,
-            &RecordingTmuxStatusSyncer::default(),
-            true,
-        )
-        .expect("sweep");
-
-        assert_eq!(report.signaled, 1);
-        assert!(
-            sender.calls.borrow().is_empty(),
-            "dry-run must not send signals"
-        );
-
-        let reloaded = store::load_session_from(&test_dir.path, "sess-dry")
-            .expect("load")
-            .expect("session exists");
-        assert_eq!(
-            reloaded.status,
-            SessionStatus::Stopped,
-            "dry-run must not update session status"
-        );
-    }
-
-    #[rstest]
-    fn dry_run_does_not_confirm_paused(test_dir: TestDir) {
-        let old = Utc::now() - TimeDelta::hours(1);
-        let session = make_session("sess-dry-confirm", SessionStatus::Stopped, old);
-        save_session_to(&test_dir.path, &session).expect("save");
-
-        let sender = RecordingSender::default();
-        let probe = FakeProbe::default();
-        let report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(1),
-            &sender,
-            &probe,
-            &RecordingTmuxStatusSyncer::default(),
-            true,
-        )
-        .expect("sweep");
-
-        assert_eq!(
-            report,
-            SweepReport {
-                scanned: 1,
-                paused: 1,
-                signaled: 0,
-                waiting: 0,
-                active: 0,
-            }
-        );
-
-        let reloaded = store::load_session_from(&test_dir.path, "sess-dry-confirm")
-            .expect("load")
-            .expect("session exists");
-        assert_eq!(
-            reloaded.status,
-            SessionStatus::Stopped,
-            "dry-run must not update session status"
-        );
-    }
-
-    #[rstest]
-    fn handles_mixed_directory(test_dir: TestDir) {
-        let now = Utc::now();
-        let old = now - TimeDelta::hours(1);
-
-        let pausable = make_session("pausable", SessionStatus::Stopped, old);
-        let running = make_session("running", SessionStatus::Running, now);
-        let recent_stop = make_session("recent", SessionStatus::Stopped, now);
-        let no_pid = make_session("no-pid", SessionStatus::Stopped, old);
-        let ended = make_session("ended", SessionStatus::Ended, old);
-
-        for s in [&pausable, &running, &recent_stop, &no_pid, &ended] {
-            save_session_to(&test_dir.path, s).expect("save");
-        }
-
-        let sender = RecordingSender::default();
-        // Only `pausable` has a resolvable pid; `no-pid` is deliberately
-        // absent from the map to simulate a session whose process has
-        // already exited.
-        let probe = FakeProbe::with_pids(&[("pausable", 4242), ("running", 4243)]);
-        let report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(60),
-            &sender,
-            &probe,
-            &RecordingTmuxStatusSyncer::default(),
-            false,
-        )
-        .expect("sweep");
-
-        // Ended is filtered before counting; the remaining 4 break down into
-        // one signaled (pid still resolves), one confirmed paused (no
-        // resolvable pid), one waiting (not elapsed), one active.
-        assert_eq!(
-            report,
-            SweepReport {
-                scanned: 4,
-                paused: 1,
-                signaled: 1,
-                waiting: 1,
-                active: 1,
-            }
-        );
-        assert_eq!(*sender.calls.borrow(), vec![(4242, libc::SIGTERM)]);
-    }
-
-    #[rstest]
-    fn pause_pushes_tmux_status_for_pane(test_dir: TestDir) {
-        let old = Utc::now() - TimeDelta::hours(1);
-        let mut session = make_session("sess-tmux", SessionStatus::Stopped, old);
-        session.tmux_info = Some(TmuxInfo {
-            session_name: "main".to_string(),
-            window_name: "claude".to_string(),
-            window_index: 0,
-            pane_id: "%42".to_string(),
-            socket_path: None,
-        });
-        save_session_to(&test_dir.path, &session).expect("save");
-
-        let sender = RecordingSender::default();
-        // No resolvable pid -- this run confirms Paused and must sync tmux.
-        let probe = FakeProbe::default();
-        let syncer = RecordingTmuxStatusSyncer::default();
-        let report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(1),
-            &sender,
-            &probe,
-            &syncer,
-            false,
-        )
-        .expect("sweep");
-
-        assert_eq!(report.paused, 1);
-        assert_eq!(
-            *syncer.calls.borrow(),
-            vec![(
-                Some("%42".to_string()),
-                Some(SessionStatus::Paused),
-                Some("sess-tmux".to_string()),
-                test_dir.path.clone(),
-            )],
-        );
-    }
-
-    #[rstest]
-    fn confirm_paused_keeps_a_newer_ended_session(test_dir: TestDir) {
-        let old = Utc::now() - TimeDelta::hours(1);
-        let stale_session = make_session("fixture-session", SessionStatus::Stopped, old);
-        save_session_to(&test_dir.path, &stale_session).expect("save stale session");
-        let mut rewound_session = stale_session.clone();
-        rewound_session.status = SessionStatus::Ended;
-        rewound_session.updated_at = old + TimeDelta::seconds(1);
-        save_session_to(&test_dir.path, &rewound_session).expect("save rewound session");
-        let syncer = RecordingTmuxStatusSyncer::default();
-
-        let result = confirm_paused(&test_dir.path, stale_session, &syncer).expect("confirm pause");
-        let current_session = store::load_session_from(&test_dir.path, "fixture-session")
-            .expect("load session")
-            .map(|session| serde_json::to_value(session).expect("serialize session"));
-        let expected_session = serde_json::to_value(rewound_session).expect("serialize session");
-
-        assert_eq!(
-            (result, current_session, syncer.calls.borrow().clone()),
-            (false, Some(expected_session), Vec::new()),
-        );
-    }
-
-    #[rstest]
-    fn signal_session_does_not_signal_a_newer_ended_session(test_dir: TestDir) {
-        let old = Utc::now() - TimeDelta::hours(1);
-        let mut stale_session = make_session("fixture-session", SessionStatus::Stopped, old);
-        save_session_to(&test_dir.path, &stale_session).expect("save stale session");
-        let mut rewound_session = stale_session.clone();
-        rewound_session.status = SessionStatus::Ended;
-        rewound_session.updated_at = old + TimeDelta::seconds(1);
-        save_session_to(&test_dir.path, &rewound_session).expect("save rewound session");
-        let sender = RecordingSender::default();
-
-        let result = signal_session(
-            &test_dir.path,
-            &mut stale_session,
-            4242,
-            &FakeProbe::default(),
-            &sender,
-        )
-        .expect("signal stale session");
-        let current_session = store::load_session_from(&test_dir.path, "fixture-session")
-            .expect("load session")
-            .map(|session| serde_json::to_value(session).expect("serialize session"));
-        let expected_session = serde_json::to_value(rewound_session).expect("serialize session");
-
-        assert_eq!(
-            (result, current_session, sender.calls.borrow().clone()),
-            (
-                ShutdownOutcome::SessionChanged,
-                Some(expected_session),
-                Vec::new()
-            ),
-        );
-    }
-
-    #[rstest]
-    fn signal_only_does_not_push_tmux_status(test_dir: TestDir) {
-        // While sweep can still resolve a live pid, it must not update the
-        // pane status -- only confirming Paused does that.
-        let old = Utc::now() - TimeDelta::hours(1);
-        let mut session = make_session("sess-tmux-signal", SessionStatus::Stopped, old);
-        session.tmux_info = Some(TmuxInfo {
-            session_name: "main".to_string(),
-            window_name: "claude".to_string(),
-            window_index: 0,
-            pane_id: "%42".to_string(),
-            socket_path: None,
-        });
-        save_session_to(&test_dir.path, &session).expect("save");
-
-        let sender = RecordingSender::default();
-        let probe = FakeProbe::with_pids(&[("sess-tmux-signal", 4242)]);
-        let syncer = RecordingTmuxStatusSyncer::default();
-        let report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(1),
-            &sender,
-            &probe,
-            &syncer,
-            false,
-        )
-        .expect("sweep");
-
-        assert_eq!(
-            report,
-            SweepReport {
-                scanned: 1,
-                paused: 0,
-                signaled: 1,
-                waiting: 0,
-                active: 0,
-            }
-        );
-        assert!(syncer.calls.borrow().is_empty());
-    }
-
-    #[rstest]
-    fn pause_without_tmux_info_still_calls_syncer_with_none(test_dir: TestDir) {
-        // Sessions without tmux_info (claude run outside tmux) must still go
-        // through the confirm-paused flow; syncer receives pane_id=None.
-        let old = Utc::now() - TimeDelta::hours(1);
-        let session = make_session("sess-no-tmux", SessionStatus::Stopped, old);
-        save_session_to(&test_dir.path, &session).expect("save");
-
-        let sender = RecordingSender::default();
-        // No resolvable pid -- this run confirms Paused.
-        let probe = FakeProbe::default();
-        let syncer = RecordingTmuxStatusSyncer::default();
-        sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(1),
-            &sender,
-            &probe,
-            &syncer,
-            false,
-        )
-        .expect("sweep");
-
-        assert_eq!(
-            *syncer.calls.borrow(),
-            vec![(
-                None,
-                Some(SessionStatus::Paused),
-                Some("sess-no-tmux".to_string()),
-                test_dir.path.clone(),
-            )],
-        );
-    }
-
-    #[rstest]
-    fn missing_sessions_dir_is_not_an_error(test_dir: TestDir) {
-        let sender = RecordingSender::default();
-        let probe = FakeProbe::default();
-        let nonexistent = test_dir.path.join("does-not-exist");
-        let report = sweep_impl(
-            &nonexistent,
-            Duration::from_secs(1),
-            &sender,
-            &probe,
-            &RecordingTmuxStatusSyncer::default(),
-            false,
-        )
-        .expect("sweep should succeed even if dir is missing");
-        assert_eq!(report, SweepReport::default());
     }
 }

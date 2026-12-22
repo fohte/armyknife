@@ -11,7 +11,6 @@ const issueComment = {
     title: '配信が 4 件目から届かない',
   },
   startedAt: Date.now() - 180_000,
-  isEditor: true,
   canSave: true,
   canFinish: true,
 } as const
@@ -27,5 +26,5 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const OneDraftIsSelected: Story = {
-  name: 'An issue comment draft shows its target, title, and description',
+  name: 'An issue comment draft shows its target, opened time, title, and description',
 }

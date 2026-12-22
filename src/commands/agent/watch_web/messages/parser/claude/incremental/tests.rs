@@ -2334,6 +2334,139 @@ fn pending_sibling_renders_only_the_active_branch() {
 }
 
 #[test]
+fn tail_window_discards_completed_pre_window_tools_and_keeps_an_active_tool() {
+    let records = [
+        serde_json::json!({
+            "type": "system",
+            "padding": "x".repeat(5 * 1024 * 1024),
+        }),
+        serde_json::json!({
+            "type": "user",
+            "uuid": "fixture-first-request",
+            "parentUuid": null,
+            "timestamp": "2026-01-01T00:00:01Z",
+            "message": {"content": "First fixture request."},
+        }),
+        serde_json::json!({
+            "type": "assistant",
+            "uuid": "fixture-tool-a",
+            "parentUuid": "fixture-first-request",
+            "timestamp": "2026-01-01T00:00:02Z",
+            "message": {"content": [{
+                "type": "tool_use",
+                "id": "fixture-tool-use-a",
+                "name": "Read",
+                "input": {"file_path": "/fixture/a.md"},
+            }]},
+        }),
+        serde_json::json!({
+            "type": "assistant",
+            "uuid": "fixture-tool-b",
+            "parentUuid": "fixture-tool-a",
+            "timestamp": "2026-01-01T00:00:03Z",
+            "message": {"content": [{
+                "type": "tool_use",
+                "id": "fixture-tool-use-b",
+                "name": "Read",
+                "input": {"file_path": "/fixture/b.md"},
+            }]},
+        }),
+        serde_json::json!({
+            "type": "user",
+            "uuid": "fixture-tool-result-a",
+            "parentUuid": "fixture-tool-a",
+            "timestamp": "2026-01-01T00:00:04Z",
+            "message": {"content": [{
+                "type": "tool_result",
+                "tool_use_id": "fixture-tool-use-a",
+                "content": "First fixture result.",
+            }]},
+        }),
+        serde_json::json!({
+            "type": "user",
+            "uuid": "fixture-tool-result-b",
+            "parentUuid": "fixture-tool-b",
+            "timestamp": "2026-01-01T00:00:05Z",
+            "message": {"content": [{
+                "type": "tool_result",
+                "tool_use_id": "fixture-tool-use-b",
+                "content": "Second fixture result.",
+            }]},
+        }),
+        serde_json::json!({
+            "type": "user",
+            "uuid": "fixture-second-request",
+            "parentUuid": "fixture-tool-result-b",
+            "timestamp": "2026-01-01T00:00:06Z",
+            "message": {"content": "Second fixture request."},
+        }),
+        serde_json::json!({
+            "type": "system",
+            "uuid": "fixture-compact-boundary",
+            "parentUuid": null,
+            "logicalParentUuid": "fixture-unrecorded-parent",
+            "timestamp": "2026-01-01T00:00:07Z",
+            "subtype": "compact_boundary",
+        }),
+        serde_json::json!({
+            "type": "user",
+            "uuid": "fixture-latest-request",
+            "parentUuid": "fixture-compact-boundary",
+            "timestamp": "2026-01-01T00:00:08Z",
+            "message": {"content": "Latest fixture request."},
+        }),
+        serde_json::json!({
+            "type": "assistant",
+            "uuid": "fixture-current-tool",
+            "parentUuid": "fixture-latest-request",
+            "timestamp": "2026-01-01T00:00:09Z",
+            "message": {"content": [{
+                "type": "tool_use",
+                "id": "fixture-current-tool-use",
+                "name": "Read",
+                "input": {"file_path": "/fixture/current.md"},
+            }]},
+        }),
+    ]
+    .into_iter()
+    .map(|record| record.to_string())
+    .collect::<Vec<_>>();
+    let initial_transcript = format!("{}\n", records.join("\n"));
+    let appended_record = serde_json::json!({
+        "type": "user",
+        "uuid": "fixture-current-tool-result",
+        "parentUuid": "fixture-current-tool",
+        "timestamp": "2026-01-01T00:00:10Z",
+        "message": {"content": [{
+            "type": "tool_result",
+            "tool_use_id": "fixture-current-tool-use",
+            "content": "Current fixture result.",
+        }]},
+    })
+    .to_string();
+    let complete_transcript = format!("{initial_transcript}\n{appended_record}");
+    let mut parser = tail_window_parser(Cursor::new(initial_transcript.as_bytes()), 2, &[])
+        .unwrap()
+        .unwrap();
+    let initial_actual =
+        last_message_and_state(parser.render_with(fixed_time(), empty_additions()).unwrap());
+    let initial_expected =
+        last_message_and_state(parse_all(initial_transcript.as_bytes(), empty_additions()));
+    let append_result = parser
+        .append_bytes(format!("{appended_record}\n").as_bytes(), fixed_time())
+        .unwrap();
+    let actual =
+        last_message_and_state(parser.render_with(fixed_time(), empty_additions()).unwrap());
+    let expected =
+        last_message_and_state(parse_all(complete_transcript.as_bytes(), empty_additions()));
+
+    assert_eq!(
+        (initial_actual, append_result, actual),
+        (initial_expected, IncrementalAppend::Applied, expected),
+    );
+}
+
+#[test]
 fn tail_window_matches_the_full_parse_after_a_compact_boundary_with_a_missing_parent() {
     let mut records = vec![
         r#"{"type":"user","uuid":"fixture-old-root","parentUuid":null,"timestamp":"2026-01-01T00:00:01Z","message":{"content":"Earlier context."}}"#.to_owned(),

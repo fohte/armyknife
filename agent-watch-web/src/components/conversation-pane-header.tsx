@@ -33,7 +33,6 @@ import { VibeModeControl } from '#components/vibe-mode-control'
 
 export function ConversationPaneHeader({
   session,
-  timelineIndex,
   vibeMode = session.vibeMode,
   actions,
   isMobile,
@@ -92,7 +91,6 @@ export function ConversationPaneHeader({
   const merge = useConversationPaneHeaderMerge({
     session,
     pullRequests,
-    ...(timelineIndex === undefined ? {} : { timelineIndex }),
     setPullRequestListOpen,
   })
   const { mergeRows, hasMergeFailure } = merge

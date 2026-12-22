@@ -446,9 +446,9 @@ it('renders a text-only user message', () => {
   ])
 })
 
-it('offers Claude rewind modes and passes the selected message position', async () => {
-  const rewindCalls: Array<[string, RewindMode, string, number?]> = []
-  const onRewind = vi.fn((...args: [string, RewindMode, string, number?]) => {
+it('offers Claude rewind modes and passes the selected message time', async () => {
+  const rewindCalls: Array<[string, RewindMode, string, string?]> = []
+  const onRewind = vi.fn((...args: [string, RewindMode, string, string?]) => {
     rewindCalls.push(args)
     return Promise.resolve(true)
   })
@@ -457,12 +457,12 @@ it('offers Claude rewind modes and passes the selected message position', async 
       type: 'user',
       text: 'Review this request again.',
       rewindId: 'fixture-user-message',
+      timestamp: '2026-06-01T12:00:00Z',
     },
     {
       canRewind: true,
       sessionEngine: 'claude',
       rewindMenuOpen: true,
-      conversationIndex: 12,
       onRewind,
     },
   )
@@ -488,7 +488,7 @@ it('offers Claude rewind modes and passes the selected message position', async 
         'fixture-user-message',
         'conversation_and_code',
         'Review this request again.',
-        12,
+        '2026-06-01T12:00:00Z',
       ],
     ],
   })
