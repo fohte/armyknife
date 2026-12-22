@@ -340,6 +340,16 @@ it('opens the exposed review page from another machine', async () => {
   })
 })
 
+it('draws the phone close icon 20px wide', () => {
+  render({ isMobile: true, defaultOpen: true, sessions: [first] })
+
+  const icon = requireElement(
+    document.querySelector('.child-crit-reviews-close svg'),
+  )
+
+  expect(icon.getBoundingClientRect().width).toBe(20)
+})
+
 it('replaces the phone sheet with the review and brings it back', async () => {
   render({ isMobile: true, sessions: [first] })
   const states = [screenState()]

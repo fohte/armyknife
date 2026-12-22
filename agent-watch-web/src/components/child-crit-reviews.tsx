@@ -217,7 +217,7 @@ export function ChildCritReviews({
                 setOpen(false)
               }}
             >
-              <X size={20} aria-hidden="true" />
+              <X className="size-5" aria-hidden="true" />
             </Button>
           </div>
           {items}
