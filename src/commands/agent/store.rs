@@ -57,6 +57,10 @@ pub(crate) use database::{
     WatchWebUntilDoneOutcome, WatchWebUntilDoneResult, WatchWebUntilDoneTarget,
     WatchWebUntilDoneWait,
 };
+pub(crate) use database::{
+    cancel_watch_web_restart_when_idle, mark_latest_model_update_resumed,
+    request_latest_model_update,
+};
 pub(crate) use peer_out_messages::insert_watch_web_peer_out_message_from;
 pub(crate) use peer_out_messages::{
     insert_watch_web_peer_out_message, mark_watch_web_peer_out_message_delivered_from,

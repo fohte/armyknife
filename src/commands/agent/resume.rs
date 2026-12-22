@@ -16,6 +16,7 @@ use crate::infra::tmux;
 use crate::shared::command::{self, find_command_path};
 use crate::shared::env_var::EnvVars;
 
+mod latest_model;
 mod restarted_session;
 mod resume_command;
 mod session_metadata;
@@ -68,7 +69,7 @@ pub fn run(args: &ResumeArgs) -> Result<()> {
     let effort = stored_session
         .as_ref()
         .and_then(|session| session.effort.as_deref());
-    let (binary_name, resume_args) = resume_binary_and_args(engine, &session_id, effort);
+    let (binary_name, mut resume_args) = resume_binary_and_args(engine, &session_id, effort);
 
     let binary_path = find_command_path(binary_name)
         .ok_or_else(|| anyhow::anyhow!("Could not find '{binary_name}' command in PATH"))?;
@@ -106,6 +107,9 @@ pub fn run(args: &ResumeArgs) -> Result<()> {
     if args.launched_with_vibe {
         // SessionStart restores the ancestor chain when it creates a missing Claude record.
         session_metadata::mark_vibe_launch_if_session_exists(&store::sessions_dir()?, &session_id)?;
+    }
+    if let Some(session) = &stored_session {
+        latest_model::add_latest_model_arg(&sessions_dir, session, &mut resume_args)?;
     }
     let env_vars = resume_environment_variables(ancestor_session_ids, args.launched_with_vibe);
     crate::shared::run_journal::record_exec_handoff();

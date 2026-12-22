@@ -40,6 +40,8 @@ mod agent_status;
 mod background_tasks;
 mod config_cache;
 mod delegated_question;
+#[cfg(test)]
+mod latest_model_update_tests;
 mod pane_binding;
 pub(super) mod permission_notification;
 mod permission_request;
@@ -1021,7 +1023,7 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
     // responding, so a pending sweep signal (see `Session::sweep_signaled`)
     // is no longer relevant -- clear it so a later SessionEnd isn't
     // mistaken for the confirmation of that earlier signal.
-    session.sweep_signaled = false;
+    let was_sweep_signaled = std::mem::take(&mut session.sweep_signaled);
 
     if event == HookEvent::UserPromptSubmit {
         session.stop_blocked_by_armyknife = false;
@@ -1289,6 +1291,14 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
             && session.status != SessionStatus::Paused
         {
             session_lock.record_agent_response_at(now)?;
+        }
+        // A `Stop` from a process being shut down is not a response from the resumed model.
+        if event == HookEvent::Stop
+            && input.agent_id.is_none()
+            && session.status != SessionStatus::Paused
+            && !was_sweep_signaled
+        {
+            session_lock.complete_latest_model_update()?;
         }
         session_lock.save(&session)?;
     }
