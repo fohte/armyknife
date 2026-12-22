@@ -140,7 +140,7 @@ it('links a file that was found and opens it under the message and over it', asy
         isMobile={false}
         message={{
           type: 'assistant',
-          text: 'Compare `src/notify/retry.ts:12` with `origin/master`.',
+          text: 'Compare `src/notify/retry.ts:12` with `origin/master`. See [`src/notify/retry.ts`](https://example.com/guide).',
         }}
         pendingAction={null}
         openInTerminalStatus={null}
@@ -152,9 +152,10 @@ it('links a file that was found and opens it under the message and over it', asy
       />
     </ReferencedFilesProvider>,
   )
+  // The path inside the Markdown link stays code.
   const closed = {
     links: ['src/notify/retry.ts:12'],
-    codes: ['origin/master'],
+    codes: ['origin/master', 'src/notify/retry.ts'],
     excerptLines: [],
     wholeFile: false,
   }

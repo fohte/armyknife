@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 
 import { FileOverlay } from '#components/file-overlay'
+import { MarkdownCommandContextProvider } from '#components/markdown-command-context'
 
 let container: HTMLDivElement
 let root: Root
@@ -26,6 +27,8 @@ const numberedLines = (count: number) =>
   Array.from({ length: count }, (_, index) => `line ${String(index + 1)}`).join(
     '\n',
   )
+
+const overlay = () => document.querySelector<HTMLDialogElement>('.file-overlay')
 
 const texts = (selector: string) =>
   [...document.querySelectorAll(selector)].map((element) => element.textContent)
@@ -69,4 +72,73 @@ it('opens at the referenced lines and goes back to them', async () => {
 
   await userEvent.click(page.getByRole('button', { name: 'Back to line 120' }))
   await expect.poll(shownAroundTheLines).toEqual(atTheLines)
+})
+
+it('previews Markdown without command buttons and shows its source', async () => {
+  root.render(
+    <MarkdownCommandContextProvider
+      sessionId="session-a"
+      sessionTitle="Retry the notifications"
+    >
+      <FileOverlay
+        reference={{
+          text: 'docs/guide.md',
+          path: 'docs/guide.md',
+          lines: null,
+        }}
+        content={{
+          status: 'found',
+          value: '# Guide\n\nRun `! printf safe` first.\n',
+        }}
+        onClose={onClose}
+      />
+    </MarkdownCommandContextProvider>,
+  )
+  const shown = () => ({
+    headings: texts('.file-view h1'),
+    buttons: [...document.querySelectorAll('.file-overlay button')].map(
+      (button) => button.getAttribute('aria-label') ?? button.textContent,
+    ),
+    lineNumbers: texts('.file-view-number'),
+  })
+  const preview = {
+    headings: ['Guide'],
+    buttons: ['Preview', 'Source', 'Close'],
+    lineNumbers: [],
+  }
+  await expect.poll(shown).toEqual(preview)
+
+  await userEvent.click(page.getByRole('button', { name: 'Source' }))
+  await expect.poll(shown).toEqual({
+    ...preview,
+    headings: [],
+    lineNumbers: ['1', '2', '3'],
+  })
+})
+
+it('closes on a press outside, not on a selection that ends outside', async () => {
+  root.render(
+    <FileOverlay
+      reference={{
+        text: 'notes/retry.txt',
+        path: 'notes/retry.txt',
+        lines: null,
+      }}
+      content={{ status: 'found', value: numberedLines(3) }}
+      onClose={onClose}
+    />,
+  )
+  await expect.poll(() => overlay()?.open).toBe(true)
+
+  // Dragging from the file to outside of it ends with a click on the dialog.
+  document
+    .querySelector('.file-view-row')
+    ?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+  overlay()?.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  expect(overlay()?.open).toBe(true)
+
+  await userEvent.click(page.getByRole('dialog', { name: 'File' }), {
+    position: { x: 5, y: 5 },
+  })
+  await expect.poll(() => onClose.mock.calls.length).toBe(1)
 })
