@@ -88,9 +88,11 @@ export function useAppSelectedSession({
     navigate,
   })
 
-  // The list has no row for a looked-up session, so a phone that loads its URL
-  // opens the conversation itself.
+  // The Inbox has no row for a looked-up session or an ended one, so a phone
+  // that loads such a URL opens the conversation itself.
   const urlSelectionRef = useRef(selectedId)
+  const opensFromUrl =
+    lookup?.status === 'found' || listedSession?.isEnded === true
   useEffect(() => {
     const urlSelection = urlSelectionRef.current
     if (urlSelection === null || !loaded || isLookingUp) return
@@ -100,7 +102,7 @@ export function useAppSelectedSession({
       view === 'inbox' &&
       !conversationOpen &&
       urlSelection === selectedId &&
-      lookup?.status === 'found'
+      opensFromUrl
     ) {
       navigate((current) => ({ ...current, conversationOpen: true }), 'replace')
     }
@@ -109,8 +111,8 @@ export function useAppSelectedSession({
     isLookingUp,
     isMobile,
     loaded,
-    lookup,
     navigate,
+    opensFromUrl,
     selectedId,
     view,
   ])

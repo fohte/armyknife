@@ -11682,6 +11682,16 @@ it('stays on a session chosen while a clicked closed session is looked up', asyn
   })
 })
 
+function readPhoneScreen() {
+  return {
+    screen: container
+      .querySelector('.agent-watch-shell')
+      ?.getAttribute('data-mobile-screen'),
+    title: container.querySelector('.conversation-pane h1')?.textContent,
+    url: window.location.search,
+  }
+}
+
 it('opens the conversation of a closed session named in the URL on a phone', async () => {
   window.history.replaceState(null, '', `?session=${closedSessionId}`)
   mockReferencedSessionFetch([closedSession()])
@@ -11689,16 +11699,44 @@ it('opens the conversation of a closed session named in the URL on a phone', asy
   publishSessions(currentSessions())
   await settleReferencedSession()
 
-  const readPhoneScreen = () => ({
-    screen: container
-      .querySelector('.agent-watch-shell')
-      ?.getAttribute('data-mobile-screen'),
-    title: container.querySelector('.conversation-pane h1')?.textContent,
-    url: window.location.search,
-  })
   expect(readPhoneScreen()).toEqual({
     screen: 'conversation',
     title: 'Closed session',
     url: `?session=${closedSessionId}&screen=conversation`,
   })
+})
+
+it.each([
+  {
+    name: 'opens the conversation of a listed ended session named in the URL on a phone',
+    isEnded: true,
+    expected: {
+      screen: 'conversation',
+      title: 'Listed session',
+      url: `?session=${closedSessionId}&screen=conversation`,
+    },
+  },
+  {
+    name: 'stays on the Inbox for a listed running session named in the URL on a phone',
+    isEnded: false,
+    expected: {
+      screen: 'inbox',
+      title: undefined,
+      url: `?session=${closedSessionId}`,
+    },
+  },
+])('$name', async ({ isEnded, expected }) => {
+  window.history.replaceState(null, '', `?session=${closedSessionId}`)
+  mockReferencedSessionFetch([])
+  renderMobileApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      session('session-a', 'Current session'),
+      { ...session(closedSessionId, 'Listed session'), isEnded },
+    ],
+  })
+  await settleReferencedSession()
+
+  expect(readPhoneScreen()).toEqual(expected)
 })
