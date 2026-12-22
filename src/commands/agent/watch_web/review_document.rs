@@ -351,11 +351,9 @@ async fn save_review_document(
     )>,
     RoutePath(session_id): RoutePath<String>,
     axum::Json(request): axum::Json<ReviewDocumentEditRequest>,
-) -> Result<axum::Json<ReviewDocumentSaved>, StatusCode> {
+) -> Result<axum::Json<ReviewDocumentSaved>, save::ReviewDocumentSaveError> {
     let _edit_guard = edit_lock.lock().await;
-    let revision = save::save_document_for_session(load_session, session_id, request, None)
-        .await
-        .map_err(save::ReviewDocumentSaveError::status_code)?;
+    let revision = save::save_document_for_session(load_session, session_id, request, None).await?;
     Ok(axum::Json(ReviewDocumentSaved {
         success: true,
         revision,
@@ -374,11 +372,10 @@ async fn finish_review_document(
     )>,
     RoutePath(session_id): RoutePath<String>,
     axum::Json(request): axum::Json<ReviewDocumentEditRequest>,
-) -> Result<axum::Json<ReviewDocumentSaved>, StatusCode> {
+) -> Result<axum::Json<ReviewDocumentSaved>, save::ReviewDocumentSaveError> {
     let _edit_guard = edit_lock.lock().await;
-    let revision = save::save_document_for_session(load_session, session_id, request, Some(b'0'))
-        .await
-        .map_err(save::ReviewDocumentSaveError::status_code)?;
+    let revision =
+        save::save_document_for_session(load_session, session_id, request, Some(b'0')).await?;
     Ok(axum::Json(ReviewDocumentSaved {
         success: true,
         revision,
@@ -397,7 +394,7 @@ async fn save_review_document_by_id(
     )>,
     RoutePath((session_id, document_id)): RoutePath<(String, String)>,
     axum::Json(request): axum::Json<ReviewDocumentEditRequest>,
-) -> Result<axum::Json<ReviewDocumentSaved>, StatusCode> {
+) -> Result<axum::Json<ReviewDocumentSaved>, save::ReviewDocumentSaveError> {
     save_review_document_for_id(
         load_session,
         edit_lock,
@@ -421,7 +418,7 @@ async fn finish_review_document_by_id(
     )>,
     RoutePath((session_id, document_id)): RoutePath<(String, String)>,
     axum::Json(request): axum::Json<ReviewDocumentEditRequest>,
-) -> Result<axum::Json<ReviewDocumentSaved>, StatusCode> {
+) -> Result<axum::Json<ReviewDocumentSaved>, save::ReviewDocumentSaveError> {
     save_review_document_for_id(
         load_session,
         edit_lock,
@@ -440,15 +437,13 @@ async fn save_review_document_for_id(
     document_id: String,
     request: ReviewDocumentEditRequest,
     finish_signal: Option<u8>,
-) -> Result<axum::Json<ReviewDocumentSaved>, StatusCode> {
+) -> Result<axum::Json<ReviewDocumentSaved>, save::ReviewDocumentSaveError> {
     if request.id != document_id {
-        return Err(StatusCode::CONFLICT);
+        return Err(StatusCode::CONFLICT.into());
     }
     let _edit_guard = edit_lock.lock().await;
     let revision =
-        save::save_document_for_session(load_session, session_id, request, finish_signal)
-            .await
-            .map_err(save::ReviewDocumentSaveError::status_code)?;
+        save::save_document_for_session(load_session, session_id, request, finish_signal).await?;
     Ok(axum::Json(ReviewDocumentSaved {
         success: true,
         revision,
@@ -612,7 +607,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
-    use axum::body::{Body, to_bytes};
+    use axum::body::{Body, Bytes, to_bytes};
     use axum::http::{Request, StatusCode};
     use chrono::Utc;
     use indoc::indoc;
@@ -1862,15 +1857,21 @@ mod tests {
             )
             .await
             .expect("request should complete");
+        let status = response.status();
+        let body = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("response body should be read");
 
         assert_eq!(
             (
-                response.status(),
+                status,
+                body,
                 std::fs::read_to_string(&active_path).expect("active document should be readable"),
                 std::fs::read_to_string(&queued_path).expect("queued document should be readable"),
             ),
             (
                 StatusCode::CONFLICT,
+                Bytes::new(),
                 "Original body.".to_string(),
                 "Queued body.".to_string(),
             ),
@@ -2059,24 +2060,35 @@ mod tests {
             )
             .await
             .expect("request should complete");
+        let status = response.status();
+        let body = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("response body should be read");
 
         assert_eq!(
             (
-                response.status(),
+                status,
+                body,
                 std::fs::read_to_string(&document_path)
                     .expect("fixture document should be readable"),
             ),
-            (StatusCode::CONFLICT, "Original body.".to_string()),
+            (
+                StatusCode::CONFLICT,
+                Bytes::new(),
+                "Original body.".to_string(),
+            ),
         );
     }
 
     #[rstest]
-    #[case::save("save")]
-    #[case::finish("finish")]
+    #[case::save("review-document/save")]
+    #[case::finish("review-document/finish")]
+    #[case::save_by_id("review-documents/fixture-review/save")]
+    #[case::finish_by_id("review-documents/fixture-review/finish")]
     #[tokio::test]
     async fn rejects_a_stale_revision_without_overwriting_the_document(
         active_review_document: ActiveReviewDocument,
-        #[case] action: &str,
+        #[case] route: &str,
         #[values(ReviewDocumentQueue::Unmanaged, ReviewDocumentQueue::Managed(None))]
         queue: ReviewDocumentQueue,
     ) {
@@ -2088,32 +2100,40 @@ mod tests {
         let app = router_with_loaders(move |_| Ok(Some(session.clone())), move |_| queue.clone());
         let response = app
             .oneshot(
-                Request::post(format!(
-                    "/sessions/fixture-session/review-document/{action}"
-                ))
-                .header("content-type", "application/json")
-                .body(Body::from(
-                    serde_json::json!({
-                        "id": "fixture-review",
-                        "revision": revision,
-                        "frontmatter": null,
-                        "body": "Stale client content.",
-                    })
-                    .to_string(),
-                ))
-                .expect("request should be valid"),
+                Request::post(format!("/sessions/fixture-session/{route}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "id": "fixture-review",
+                            "revision": revision,
+                            "frontmatter": null,
+                            "body": "Stale client content.",
+                        })
+                        .to_string(),
+                    ))
+                    .expect("request should be valid"),
             )
             .await
             .expect("request should complete");
+        let status = response.status();
+        let body = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("response body should be read");
 
         assert_eq!(
             (
-                response.status(),
+                status,
+                serde_json::from_slice::<serde_json::Value>(&body)
+                    .expect("response should be JSON"),
                 std::fs::read_to_string(&document_path)
                     .expect("fixture document should be readable"),
             ),
             (
                 StatusCode::CONFLICT,
+                serde_json::json!({
+                    "code": "review_document_changed",
+                    "error": "This draft changed after it was opened. Refresh the draft and try the action again.",
+                }),
                 "Latest body from another editor.".to_string(),
             ),
         );
