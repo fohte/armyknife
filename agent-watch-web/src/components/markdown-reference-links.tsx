@@ -10,8 +10,8 @@ import { useMarkdownSessionLinks } from '#components/markdown-session-links'
 import { SessionLink } from '#components/session-link'
 import type { SyntaxCodeBlockLink } from '#components/syntax-code-block'
 
-// A document under review is shown as it will be published, so no title takes
-// the place of a reference in it.
+// A document (a draft under review, an attached file) is shown as it is, so no
+// title takes the place of a reference in it.
 export const ReferencesAsWritten = createContext(false)
 
 export function useReferenceLinks() {

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 
 import { ConversationMessageRow } from '#components/conversation-message-row'
+import { FileContentPreview } from '#components/file-content-preview'
 import {
   MarkdownMessage,
   MarkdownSessionLinksProvider,
@@ -899,6 +900,31 @@ it.each([
   })
 
   expect(container.querySelector('a.reference-link')?.textContent).toBe(text)
+})
+
+it('keeps a session ID as written in an attached markdown file', () => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <MarkdownSessionLinksProvider sessions={[previewTarget]}>
+        <FileContentPreview
+          file={{
+            name: 'notes.md',
+            source: '/api/files/fixture-notes',
+            size: 64,
+            isImage: false,
+            previewType: 'markdown',
+            available: true,
+          }}
+          textContent={previewMessage.text}
+        />
+      </MarkdownSessionLinksProvider>,
+    )
+  })
+
+  expect(container.querySelector('a.reference-link')?.textContent).toBe(
+    previewTarget.id,
+  )
 })
 
 it('opens a sheet when a phone reader taps a session in a message', async () => {
