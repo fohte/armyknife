@@ -1,6 +1,6 @@
 import '#components/file-overlay.css'
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 
 import { FileView, type FileViewProps } from '#components/file-view'
@@ -13,7 +13,8 @@ export function FileOverlay({
   const dialogRef = useRef<HTMLDialogElement>(null)
   const pressedOutsideRef = useRef(false)
 
-  useEffect(() => {
+  // Before the passive effects of the view inside, which measure it.
+  useLayoutEffect(() => {
     const dialog = dialogRef.current
     if (dialog !== null && !dialog.open) dialog.showModal()
   }, [])

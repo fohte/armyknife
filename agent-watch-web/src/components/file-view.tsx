@@ -1,6 +1,6 @@
 import '#components/file-view.css'
 
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ThemedToken } from 'shiki/types'
 
 import { FileMissingNotice } from '#components/file-missing-notice'
@@ -137,7 +137,9 @@ export function FileView({
     highlightable && !preview,
   )?.tokens
 
-  useLayoutEffect(() => {
+  // Not a layout effect: the overlay opens its dialog in one, after this view's
+  // own, and nothing inside a closed dialog has a size to scroll by.
+  useEffect(() => {
     const body = bodyRef.current
     if (inline || !hasText || body === null) return
     if (defaultScroll === 'end') body.scrollTop = body.scrollHeight

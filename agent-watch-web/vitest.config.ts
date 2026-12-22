@@ -46,6 +46,7 @@ const appTestFiles = [
   'src/components/pending-cards.browser.test.tsx',
   'src/components/conversation-pane-view.browser.test.tsx',
   'src/components/inbox-filter-dialog.browser.test.tsx',
+  'src/components/file-overlay.browser.test.tsx',
   'src/components/file-reference-scope.browser.test.tsx',
   'src/components/activity-button.browser.test.tsx',
   'src/components/async-action-item.browser.test.tsx',
