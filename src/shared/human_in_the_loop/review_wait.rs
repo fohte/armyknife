@@ -1,4 +1,4 @@
-//! Waits for a review to signal completion, or for the shpool shell running its editor to exit.
+//! Waits for a review to signal completion, or for its editor process to exit.
 
 use std::fs::File;
 use std::os::fd::AsRawFd;
@@ -8,35 +8,31 @@ use std::time::{Duration, Instant};
 use super::{HumanInTheLoopError, Result, open_fifo_writer, try_read_fifo_byte};
 use crate::infra::process::{FdWake, wait_for_exit_or_readable_fd};
 
-/// The floating pane's shpool client creates the editor session shortly after
-/// the pane opens.
-const SESSION_STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
-const SESSION_LOOKUP_INTERVAL: Duration = Duration::from_secs(2);
-const MAX_CONSECUTIVE_SESSION_LOOKUP_FAILURES: usize = 3;
+/// The editor's shpool session or the review child's lock entry can appear shortly after launch.
+const PROCESS_STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
+const PROCESS_LOOKUP_INTERVAL: Duration = Duration::from_secs(2);
+const MAX_CONSECUTIVE_PROCESS_LOOKUP_FAILURES: usize = 3;
 
-pub(super) fn wait_for_fifo_signal_or_session_exit(
+pub(super) fn wait_for_fifo_signal_or_process_exit(
     file: File,
     fifo_path: &Path,
-    session: &str,
-    resolve_shell_pid: impl FnMut(&str) -> Result<Option<u32>>,
+    resolve_process_pid: impl FnMut() -> Result<Option<u32>>,
 ) -> Result<u8> {
     wait_with_timing(
         file,
         fifo_path,
-        session,
-        SESSION_LOOKUP_INTERVAL,
-        SESSION_STARTUP_TIMEOUT,
-        resolve_shell_pid,
+        PROCESS_LOOKUP_INTERVAL,
+        PROCESS_STARTUP_TIMEOUT,
+        resolve_process_pid,
     )
 }
 
 fn wait_with_timing(
     mut file: File,
     fifo_path: &Path,
-    session: &str,
     lookup_interval: Duration,
     startup_timeout: Duration,
-    mut resolve_shell_pid: impl FnMut(&str) -> Result<Option<u32>>,
+    mut resolve_process_pid: impl FnMut() -> Result<Option<u32>>,
 ) -> Result<u8> {
     // Once every writer has closed, the FIFO is at end of file, which can end each following wait
     // at once. Holding a writer prevents that.
@@ -45,26 +41,26 @@ fn wait_with_timing(
     let startup_deadline = Instant::now() + startup_timeout;
     let mut consecutive_check_failures = 0;
 
-    let shell_pid = loop {
-        match resolve_shell_pid(session) {
+    let process_pid = loop {
+        match resolve_process_pid() {
             Ok(Some(pid)) => break pid,
             Ok(None) if Instant::now() < startup_deadline => consecutive_check_failures = 0,
             Ok(None) => return signal_or_session_closed(&mut file),
             Err(error) => {
                 consecutive_check_failures += 1;
                 tracing::warn!(
-                    session,
+                    fifo_path = %fifo_path.display(),
                     consecutive_check_failures,
-                    max_consecutive_failures = MAX_CONSECUTIVE_SESSION_LOOKUP_FAILURES,
+                    max_consecutive_failures = MAX_CONSECUTIVE_PROCESS_LOOKUP_FAILURES,
                     error = %error,
-                    "Review session liveness check failed"
+                    "Review process liveness check failed"
                 );
-                if consecutive_check_failures >= MAX_CONSECUTIVE_SESSION_LOOKUP_FAILURES {
+                if consecutive_check_failures >= MAX_CONSECUTIVE_PROCESS_LOOKUP_FAILURES {
                     return Err(error);
                 }
             }
         }
-        // The review can complete before its session shows up in the listing.
+        // The review can complete before its PID appears in the lock or session listing.
         wait_for_exit_or_readable_fd(&[], fd, Some(lookup_interval));
         if let Some(signal) = try_read_fifo_byte(&mut file)? {
             return Ok(signal);
@@ -72,8 +68,8 @@ fn wait_with_timing(
     };
 
     loop {
-        match wait_for_exit_or_readable_fd(&[shell_pid], fd, None) {
-            // A signal sent just before the shell exited still completes the review.
+        match wait_for_exit_or_readable_fd(&[process_pid], fd, None) {
+            // A signal sent just before the process exited still completes the review.
             FdWake::Exited => return signal_or_session_closed(&mut file),
             FdWake::Readable | FdWake::TimedOut => {
                 if let Some(signal) = try_read_fifo_byte(&mut file)? {
@@ -140,17 +136,17 @@ mod tests {
     #[rstest]
     #[case::session_appears_late(
         &[Lookup::Missing, Lookup::Finds],
-        SESSION_STARTUP_TIMEOUT,
+        PROCESS_STARTUP_TIMEOUT,
         (Ok(b'0'), 2),
     )]
     #[case::success_resets_the_failure_count(
         &[Lookup::Fails, Lookup::Missing, Lookup::Fails, Lookup::Fails, Lookup::Finds],
-        SESSION_STARTUP_TIMEOUT,
+        PROCESS_STARTUP_TIMEOUT,
         (Ok(b'0'), 5),
     )]
     #[case::third_consecutive_failure_gives_up(
         &[Lookup::Fails, Lookup::Fails, Lookup::Fails],
-        SESSION_STARTUP_TIMEOUT,
+        PROCESS_STARTUP_TIMEOUT,
         (Err("Command failed: shpool unavailable".to_string()), 3),
     )]
     #[case::session_never_appears(
@@ -158,7 +154,7 @@ mod tests {
         Duration::ZERO,
         (Err(SESSION_CLOSED.to_string()), 1),
     )]
-    fn looks_up_the_session_until_it_appears_or_gives_up(
+    fn looks_up_the_process_until_it_appears_or_gives_up(
         fifo_reader: FifoReader,
         #[case] lookups: &[Lookup],
         #[case] startup_timeout: Duration,
@@ -170,10 +166,9 @@ mod tests {
         let result = wait_with_timing(
             fifo_reader.reader,
             &fifo_reader.path,
-            "review-session",
             Duration::ZERO,
             startup_timeout,
-            |_| {
+            || {
                 let lookup = lookups[checks.get()];
                 checks.set(checks.get() + 1);
                 match lookup {
@@ -203,18 +198,14 @@ mod tests {
     ) {
         let path = fifo_reader.path.clone();
 
-        let result = wait_for_fifo_signal_or_session_exit(
-            fifo_reader.reader,
-            &fifo_reader.path,
-            "review-session",
-            |_| {
+        let result =
+            wait_for_fifo_signal_or_process_exit(fifo_reader.reader, &fifo_reader.path, || {
                 if signaled {
                     signal_fifo(&path);
                 }
                 Ok(Some(u32::MAX))
-            },
-        )
-        .map_err(|error| error.to_string());
+            })
+            .map_err(|error| error.to_string());
 
         assert_eq!(result, expected);
     }
@@ -227,11 +218,10 @@ mod tests {
         let result = wait_with_timing(
             fifo_reader.reader,
             &fifo_reader.path,
-            "review-session",
             // Short, so that a lookup repeated during the wait shows in the count.
             Duration::from_millis(10),
-            SESSION_STARTUP_TIMEOUT,
-            |_| {
+            PROCESS_STARTUP_TIMEOUT,
+            || {
                 lookups.set(lookups.get() + 1);
                 Ok(Some(shell_pid))
             },
@@ -241,7 +231,7 @@ mod tests {
     }
 
     #[rstest]
-    fn reports_a_closed_session_when_the_shell_exits_during_the_wait(fifo_reader: FifoReader) {
+    fn reports_a_closed_session_when_the_process_exits_during_the_wait(fifo_reader: FifoReader) {
         let (pid, reaper) = spawn_exiting_child(250);
 
         let outcome = wait_counting_lookups(fifo_reader, pid);
@@ -280,16 +270,12 @@ mod tests {
         });
         let started = Instant::now();
 
-        let result = wait_for_fifo_signal_or_session_exit(
-            fifo_reader.reader,
-            &fifo_reader.path,
-            "review-session",
-            |_| {
+        let result =
+            wait_for_fifo_signal_or_process_exit(fifo_reader.reader, &fifo_reader.path, || {
                 checks.set(checks.get() + 1);
                 Ok(None)
-            },
-        )
-        .map_err(|error| error.to_string());
+            })
+            .map_err(|error| error.to_string());
         // Without the held writer, the polling fallback sleeps a whole interval on the hangup.
         let signal_arrived_promptly = started.elapsed() < Duration::from_millis(450);
         writer.join().expect("writer should finish");

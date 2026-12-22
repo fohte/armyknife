@@ -979,8 +979,9 @@ mod tests {
 
         #[rstest]
         #[case::posted_after_attempt("2024-01-01T00:00:01Z", true)]
+        #[case::posted_in_same_second("2024-01-01T00:00:00Z", true)]
         #[case::created_before_attempt("2023-12-31T23:59:59Z", false)]
-        fn direct_retry_matches_only_comments_created_after_its_attempt(
+        fn direct_retry_matches_comments_created_at_or_after_its_attempt(
             #[case] remote_created_at: &str,
             #[case] posted_after_attempt: bool,
         ) {
@@ -993,7 +994,8 @@ mod tests {
             let base_comments = Vec::new();
             let retry_started_at = chrono::DateTime::parse_from_rfc3339("2024-01-01T00:00:00Z")
                 .expect("fixture retry timestamp should parse")
-                .with_timezone(&chrono::Utc);
+                .with_timezone(&chrono::Utc)
+                + chrono::Duration::milliseconds(400);
 
             let changes = detect_comment_changes_with_retry(
                 &local_comments,

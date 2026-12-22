@@ -8,18 +8,45 @@ use anyhow::Result;
 use super::super::crit;
 use super::super::crit::daemon_registry::{crit_sessions_dir, read_live_crit_ports};
 use super::super::store;
+use super::super::types::Session;
 
-pub(super) fn clear_stale_links(sessions_dir: &Path, dry_run: bool) -> Result<usize> {
+/// `only` limits which sessions are looked at. `exited` names processes known
+/// to be gone, which a zombie would otherwise still pass for.
+pub(super) fn clear_stale_links(
+    sessions_dir: &Path,
+    dry_run: bool,
+    only: Option<&[String]>,
+    exited: &[u32],
+) -> Result<usize> {
     let live_crit_ports = crit_sessions_dir().and_then(|crit_sessions_dir| {
-        read_live_crit_ports(&crit_sessions_dir, crate::infra::process::is_process_alive)
+        read_live_crit_ports(&crit_sessions_dir, |pid| {
+            !exited.contains(&pid) && crate::infra::process::is_process_alive(pid)
+        })
     });
     let live_crit_ports = live_crit_ports_or_unknown(live_crit_ports);
     clear_stale_links_with_port_probe_and_live_crit_ports(
         sessions_dir,
         dry_run,
+        only,
         is_crit_port_live,
         live_crit_ports.as_ref(),
     )
+}
+
+/// The ports of the session's links to local web interfaces.
+pub(super) fn local_link_ports(session: &Session) -> HashSet<u16> {
+    local_link_urls(session)
+        .filter_map(local_crit_address)
+        .map(|address| address.port())
+        .collect()
+}
+
+fn local_link_urls(session: &Session) -> impl Iterator<Item = &str> {
+    session
+        .crit_urls
+        .iter()
+        .chain(session.web_uis.iter().map(|web_ui| &web_ui.url))
+        .map(String::as_str)
 }
 
 fn live_crit_ports_or_unknown(ports: Result<HashSet<u16>>) -> Option<HashSet<u16>> {
@@ -44,6 +71,7 @@ fn clear_stale_links_with_port_probe(
     clear_stale_links_with_port_probe_and_live_crit_ports(
         sessions_dir,
         dry_run,
+        None,
         is_endpoint_live,
         Some(&HashSet::new()),
     )
@@ -52,32 +80,23 @@ fn clear_stale_links_with_port_probe(
 fn clear_stale_links_with_port_probe_and_live_crit_ports(
     sessions_dir: &Path,
     dry_run: bool,
+    only: Option<&[String]>,
     is_endpoint_live: impl FnMut(SocketAddr) -> bool,
     live_crit_ports: Option<&HashSet<u16>>,
 ) -> Result<usize> {
     let mut is_endpoint_live = is_endpoint_live;
     let candidates = store::list_all_sessions_from(sessions_dir)?
         .into_iter()
-        .filter(|session| {
-            session
-                .crit_urls
-                .iter()
-                .chain(session.web_uis.iter().map(|web_ui| &web_ui.url))
-                .any(|url| local_crit_address(url).is_some())
-        })
+        .filter(|session| only.is_none_or(|only| only.contains(&session.session_id)))
+        .filter(|session| local_link_urls(session).any(|url| local_crit_address(url).is_some()))
         .collect::<Vec<_>>();
     if candidates.is_empty() {
         return Ok(0);
     }
     let live_ports = candidates
         .iter()
-        .flat_map(|session| {
-            session
-                .crit_urls
-                .iter()
-                .chain(session.web_uis.iter().map(|web_ui| &web_ui.url))
-        })
-        .filter_map(|url| local_crit_address(url))
+        .flat_map(local_link_urls)
+        .filter_map(local_crit_address)
         .collect::<HashSet<_>>()
         .into_iter()
         .filter(|endpoint| is_endpoint_live(*endpoint))
@@ -291,6 +310,35 @@ mod tests {
     }
 
     #[test]
+    fn looks_only_at_the_named_sessions() {
+        let named = session(&["http://127.0.0.1:45001/review"]);
+        let other = Session {
+            session_id: "fixture-other".to_string(),
+            ..session(&["http://127.0.0.1:45002/review"])
+        };
+        let dir = sessions_dir(&named);
+        store::save_session_to(dir.path(), &other).expect("session should be saved");
+
+        let cleared = clear_stale_links_with_port_probe_and_live_crit_ports(
+            dir.path(),
+            false,
+            Some(std::slice::from_ref(&named.session_id)),
+            |_| false,
+            Some(&HashSet::new()),
+        )
+        .expect("crit cleanup pass should succeed");
+
+        assert_eq!(
+            (
+                cleared,
+                load_session(dir.path(), &named.session_id).crit_urls,
+                load_session(dir.path(), &other.session_id).crit_urls,
+            ),
+            (1, Vec::new(), other.crit_urls),
+        );
+    }
+
+    #[test]
     fn dry_run_keeps_stale_links_unchanged() {
         let before = session(&["http://localhost:42001/review"]);
         let dir = sessions_dir(&before);
@@ -387,6 +435,7 @@ mod tests {
         let actual = clear_stale_links_with_port_probe_and_live_crit_ports(
             dir.path(),
             false,
+            None,
             |_| false,
             Some(&live_crit_ports),
         )
@@ -420,6 +469,7 @@ mod tests {
         let actual = clear_stale_links_with_port_probe_and_live_crit_ports(
             dir.path(),
             false,
+            None,
             |_| false,
             live_crit_ports_or_unknown(Err(anyhow::anyhow!("fixture read failure"))).as_ref(),
         )
