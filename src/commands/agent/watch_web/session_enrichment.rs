@@ -36,6 +36,17 @@ pub(super) async fn detected_tq_client() -> Result<Option<crate::infra::tq::TqCl
     task_metadata_fetch::detected_tq_client().await
 }
 
+/// A session's project can come from the tasks of its ancestors.
+fn ids_with_ancestors(sessions: &[Session]) -> HashSet<String> {
+    sessions
+        .iter()
+        .flat_map(|session| {
+            std::iter::once(session.session_id.clone())
+                .chain(session.ancestor_session_ids.iter().cloned())
+        })
+        .collect()
+}
+
 type BranchPrKey = (String, String, String);
 type NumberPrKey = (String, String, u64);
 
@@ -222,13 +233,7 @@ impl SessionEnrichmentCache {
             return (SessionTaskMetadata::default(), HashSet::new());
         }
 
-        let session_ids = sessions
-            .iter()
-            .flat_map(|session| {
-                std::iter::once(session.session_id.clone())
-                    .chain(session.ancestor_session_ids.iter().cloned())
-            })
-            .collect::<HashSet<_>>();
+        let session_ids = ids_with_ancestors(sessions);
         let current_session_ids = session_ids.clone();
         let requested_session_ids = session_ids;
         let fetcher = Arc::clone(&self.task_fetcher);
