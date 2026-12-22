@@ -22,7 +22,7 @@ The `user` state marks a turn for the user and appears as an action label. Use `
 
 Status names saved on existing sessions resolve to `user` when they are absent from `agent.statuses`. Include names used by existing session records when updating this configuration so waiting or done statuses do not become user-action statuses.
 
-The note must be one line. A status remains visible through the Stop event and is cleared when the main thread resumes work, normally on the next human prompt or tool use. Peer messages and task notifications preserve it when their turn ends without tool use. Subagent activity and a resume hook do not clear it. A Codex subagent thread shares the root session record, so setting status from that thread succeeds without changing the root session's status.
+The note must be one line. A status remains visible through the Stop event and is cleared when the main thread resumes work, normally on the next human prompt or tool use. Peer messages and task notifications preserve it when their turn ends without tool use. Subagent activity, resuming a session, compaction (including idle compaction), a model switch, and notifications do not clear it. A Codex subagent thread shares the root session record, so setting status from that thread succeeds without changing the root session's status.
 
 ### Stop hook instruction
 
