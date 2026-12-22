@@ -7,6 +7,7 @@ import {
   memo,
   type ReactNode,
   useContext,
+  useEffect,
 } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -38,6 +39,7 @@ import type {
   MarkdownRoot,
 } from '#components/markdown-message-types'
 import { useReferenceLinks } from '#components/markdown-reference-links'
+import { findSessionIds } from '#components/markdown-references'
 import { useMarkdownSessionLinks } from '#components/markdown-session-links'
 import { remarkMarkdownDetails } from '#components/remark-markdown-details'
 import { SyntaxCodeBlock } from '#components/syntax-code-block'
@@ -304,6 +306,10 @@ export const MarkdownMessage = memo(function MarkdownMessage({
       : `markdown-message ${className}`
 
   const markdownSource = inline ? children : unwrapTaggedMessage(children)
+  const { requestReferences } = sessionLinks
+  useEffect(() => {
+    requestReferences?.(findSessionIds(markdownSource))
+  }, [markdownSource, requestReferences])
   const componentContext: MarkdownComponentContextValue = {
     webUis: sessionLinks.webUis ?? [],
     ...(imageSources === undefined ? {} : { imageSources }),

@@ -24,6 +24,11 @@ pub enum HumanInTheLoopError {
     #[error("Review editor session ended before the review completed")]
     ReviewSessionClosed,
 
+    #[error(
+        "The review editor in tmux has unsaved input. Save or discard it in tmux before finishing the review."
+    )]
+    ReviewEditorUnsavedInput,
+
     #[error("Review lock is no longer active; refusing to open the editor")]
     ReviewLockLost,
 

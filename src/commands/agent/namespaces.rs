@@ -1,12 +1,13 @@
 use anyhow::Result;
 use clap::Subcommand;
 
+use super::restart_codex_app_server;
 use super::{
     ArchiveDetachedArgs, ArchiveTqSessionDetachedArgs, AttributionCommands, AutoCompactArgs,
     CleanDetachedArgs, CodexSubagentStopArgs, CodexSubagentStopWorkerArgs,
     DelayedPermissionNotificationArgs, GenerateTitleDetachedArgs, HasPausedArgs, HookArgs,
-    MarkReadArgs, ParentNotificationArgs, ResurrectCommands, WindowStatusArgs,
-    usage::UsageCommands,
+    MarkReadArgs, ParentNotificationArgs, RestartCodexAppServerArgs, ResurrectCommands,
+    WindowStatusArgs, usage::UsageCommands,
 };
 use super::{
     archive_detached, archive_tq_session_detached, clean_detached, generate_title_detached,
@@ -88,6 +89,10 @@ pub enum InternalCommands {
     /// Queue a wake for a Codex subagent's idle parent
     #[command(name = "codex-subagent-stop-worker")]
     CodexSubagentStopWorker(CodexSubagentStopWorkerArgs),
+
+    /// Restart a Codex app-server with bounded graceful shutdown
+    #[command(name = "restart-codex-app-server")]
+    RestartCodexAppServer(RestartCodexAppServerArgs),
 }
 
 pub fn run_hook(command: &HookCommands) -> Result<()> {
@@ -121,6 +126,7 @@ pub async fn run_internal(command: &InternalCommands) -> Result<()> {
             super::hook::permission_notification::run(args)
         }
         InternalCommands::CodexSubagentStopWorker(args) => codex_subagent_stop::run_worker(args),
+        InternalCommands::RestartCodexAppServer(args) => restart_codex_app_server::run(args),
     }
 }
 
@@ -208,6 +214,7 @@ mod tests {
                 InternalCommands::CodexSubagentStopWorker(_) => {
                     "internal codex-subagent-stop-worker"
                 }
+                InternalCommands::RestartCodexAppServer(_) => "internal restart-codex-app-server",
             },
             _ => panic!("command should resolve to a namespaced command"),
         }
@@ -282,6 +289,10 @@ mod tests {
     #[case::internal_codex_subagent_stop_worker(
         &["a", "agent", "internal", "codex-subagent-stop-worker", "--session-id", "sample-session", "--child-thread-id", "sample-child", "--turn-id", "sample-turn"],
         "internal codex-subagent-stop-worker"
+    )]
+    #[case::internal_restart_codex_app_server(
+        &["a", "agent", "internal", "restart-codex-app-server", "--label", "example.job"],
+        "internal restart-codex-app-server"
     )]
     fn namespaced_commands_resolve_to_their_route(#[case] argv: &[&str], #[case] expected: &str) {
         assert_eq!(namespaced_route(argv), expected);

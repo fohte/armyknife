@@ -2,8 +2,8 @@
 //!
 //! Scans session records to mark terminal Codex turns and pause sessions that
 //! have been `Stopped` for longer than the configured timeout. Runs as a
-//! one-shot pass, which a launchd agent starts periodically, or as a resident
-//! process (see `daemon`) that acts on session changes and deadlines. Neither
+//! one-shot pass, or as a resident process (see `daemon`), which a launchd
+//! agent keeps running, that acts on session changes and deadlines. Neither
 //! is spawned on demand from the Stop hook.
 //!
 //! Claude Code (Node.js) can keep running for a long time after receiving
@@ -79,6 +79,12 @@ pub struct SweepArgs {
     pub dry_run: bool,
 }
 
+impl SweepArgs {
+    pub fn is_daemon(&self) -> bool {
+        matches!(self.command, Some(SweepCommands::Daemon))
+    }
+}
+
 #[derive(Subcommand, Clone, PartialEq, Eq)]
 pub enum SweepCommands {
     /// Run a single sweep pass (default when no subcommand is given).
@@ -88,20 +94,20 @@ pub enum SweepCommands {
     /// deadlines instead of on an interval.
     Daemon,
 
-    /// Install the launchd agent that runs sweep periodically (macOS).
+    /// Install the launchd agent that keeps `daemon` running (macOS).
     Install,
 
     /// Remove the launchd agent installed by `install`.
     Uninstall,
 
-    /// Print the launchd agent status (plist path, bootstrapped state).
+    /// Print the launchd agent status (plist path, bootstrapped state, pid).
     Status,
 }
 
 /// Entry point for `a agent sweep`.
 pub async fn run(args: &SweepArgs) -> Result<()> {
     match args.command.clone().unwrap_or(SweepCommands::Run) {
-        SweepCommands::Run => run_once(args, true).await,
+        SweepCommands::Run => run_once(args, false).await,
         SweepCommands::Daemon => daemon::run(args).await,
         SweepCommands::Install => service::install(),
         SweepCommands::Uninstall => service::uninstall(),
@@ -109,10 +115,12 @@ pub async fn run(args: &SweepArgs) -> Result<()> {
     }
 }
 
-/// Runs every pass once, without overlapping the daemon or another run.
-async fn run_once(args: &SweepArgs, with_pause: bool) -> Result<()> {
+/// Runs every pass once, without overlapping the daemon or another run. A
+/// starting daemon leaves the pause, merged-close and redelivery passes to its
+/// first cycle.
+async fn run_once(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
     let _pass_lock = lock::lock_pass(&store::sessions_dir()?).await?;
-    run_sweep(args, with_pause).await
+    run_sweep(args, daemon_startup).await
 }
 
 /// Whether auto-pause applies, and the idle timeout it uses.
@@ -146,7 +154,7 @@ fn orphan_timeout(config: &Config) -> Duration {
     }
 }
 
-async fn run_sweep(args: &SweepArgs, with_pause: bool) -> Result<()> {
+async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
     let run_id = short_run_id();
     let span = tracing::info_span!("agent.sweep", run_id = %run_id);
     let _entered = span.enter();
@@ -154,7 +162,7 @@ async fn run_sweep(args: &SweepArgs, with_pause: bool) -> Result<()> {
     let config = config::load_config_or_default();
 
     let (auto_pause_on, timeout_str) = pause_setting(args, &config);
-    let pause_enabled = with_pause && auto_pause_on;
+    let pause_enabled = !daemon_startup && auto_pause_on;
     let orphan_timeout = orphan_timeout(&config);
     let sessions_dir = store::sessions_dir()?;
     tracing::info!(
@@ -210,8 +218,19 @@ async fn run_sweep(args: &SweepArgs, with_pause: bool) -> Result<()> {
         pause_enabled,
         pause_pass,
         || codex_result,
-        || merged_close::close_merged_sessions(args.dry_run, &config.agent),
-        || undelivered_redelivery::spawn_recent(&sessions_dir, args.dry_run),
+        || async {
+            if daemon_startup {
+                return Ok(0);
+            }
+            merged_close::close_merged_sessions(args.dry_run, &config.agent).await
+        },
+        // A session about to be closed must not be resumed by a redelivery.
+        || {
+            if daemon_startup {
+                return Ok(0);
+            }
+            undelivered_redelivery::spawn_recent(&sessions_dir, args.dry_run)
+        },
         |warning| eprintln!("{warning}"),
     )
     .await;
@@ -547,14 +566,18 @@ mod tests {
                 },
                 || {
                     close_pass_calls.set(close_pass_calls.get() + 1);
-                    merged_close::close_merged_sessions_with_session_reader(
-                        false,
-                        &agent_config,
-                        || {
-                            Err(anyhow::anyhow!("database is locked")
-                                .context("opening session database"))
-                        },
-                    )
+                    async {
+                        merged_close::close_merged_sessions_with_session_reader(
+                            false,
+                            &agent_config,
+                            || {
+                                Err(anyhow::anyhow!("database is locked")
+                                    .context("opening session database"))
+                            },
+                        )
+                        .await
+                        .map(|check| check.closed)
+                    }
                 },
                 || Ok(4),
                 |warning| warning_output.borrow_mut().push(warning.to_string()),

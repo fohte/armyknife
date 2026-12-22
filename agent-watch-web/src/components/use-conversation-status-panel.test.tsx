@@ -1012,6 +1012,9 @@ it.each([
     const body =
       typeof init?.body === 'string' ? (JSON.parse(init.body) as unknown) : null
     requests.push({ url, method, body })
+    if (url === '/api/repositories/sample-owner/sample-repository/labels') {
+      return Promise.resolve(Response.json(['bug', 'enhancement']))
+    }
     return Promise.resolve(
       Response.json(
         method === 'GET'
@@ -1048,17 +1051,24 @@ it.each([
     )
   })
   await waitForState(
-    () => container.querySelector('.review-document-body') !== null,
+    () =>
+      container.querySelector('.review-document-body') !== null &&
+      requests.length === 2,
   )
 
   await act(async () => {
     await page.getByRole('button', { name: testCase.button }).click()
   })
-  await waitForState(() => requests.length === 2)
+  await waitForState(() => requests.length === 3)
 
   expect(requests).toEqual([
     {
       url: '/api/sessions/fixture-session/review-documents/fixture-new-issue',
+      method: 'GET',
+      body: null,
+    },
+    {
+      url: '/api/repositories/sample-owner/sample-repository/labels',
       method: 'GET',
       body: null,
     },

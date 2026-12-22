@@ -1,12 +1,13 @@
 //! The resident form of sweep. After one full pass at startup, it wakes only
-//! when the session store changes, a deadline comes, or a process a session
-//! waits on exits, and looks only at the sessions concerned.
+//! when the session store changes, a deadline comes, a process a session waits
+//! on exits, or an open pull request it follows changes, and looks only at the
+//! sessions concerned.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::thread;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use tokio::sync::mpsc;
 use tracing::Instrument;
@@ -20,19 +21,29 @@ use super::super::tmux_sync::LiveTmuxStatusSyncer;
 use super::pause::{self, PauseContext, RETRY_AFTER, SweepReport, after};
 use super::schedule::Schedule;
 use super::{SweepArgs, codex_turn_status, deferred_stop, lock, recover_sweep_pass};
-use crate::infra::process::{process_start_time, wait_for_process_exit_event};
+use crate::infra::github::GitHubClient;
+use crate::infra::process::{exec_replace, process_start_time, wait_for_process_exit_event};
 use crate::shared::config::{self, Config};
+use crate::shared::executable_replacement::ReplacementWatch;
 use crate::shared::log::short_run_id;
+use crate::shared::run_journal;
 use followups::{Dirs, Followups};
 
 mod followups;
 mod jobs;
+mod subscriptions;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Event {
     StoreChanged,
     Exited(u32),
     ExitWatchFailed(u32),
+    /// The pull request at this URL may have changed.
+    CheckPullRequest(String),
+    /// GitHub ended the subscription to the pull request at this URL, which the
+    /// watch of this generation followed.
+    SubscriptionEnded(String, u64),
+    ExecutableReplaced,
 }
 
 struct Daemon {
@@ -54,8 +65,15 @@ struct Daemon {
 
 pub(super) async fn run(args: &SweepArgs) -> Result<()> {
     let sessions_dir = store::sessions_dir()?;
-    let _daemon_lock = lock::lock_daemon(&sessions_dir)?;
     let (events, mut received) = mpsc::unbounded_channel();
+    let startup = tracing::info_span!("agent.sweep", run_id = %short_run_id());
+    // Before the wait for the lock and the startup pass, so that a replacement
+    // during either is noticed.
+    let executable = std::env::current_exe()?;
+    startup.in_scope(|| report_replacement(&executable, events.clone()))?;
+    let daemon_lock = lock::lock_daemon(&sessions_dir)
+        .instrument(startup.clone())
+        .await?;
     // Watching and reading the revision both precede the startup pass, so that
     // nothing written while it runs is missed.
     let store_events = events.clone();
@@ -71,8 +89,9 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
         .map(|session| session.session_id)
         .collect::<HashSet<_>>();
     // The first cycle below does the pause pass, so that the schedule learns
-    // what each session it evaluates is waiting for.
-    super::run_once(args, false).await?;
+    // what each session it evaluates is waiting for. It also does the merge
+    // check, which subscribes, and the redelivery that has to follow it.
+    super::run_once(args, true).await?;
     let dirs = Dirs {
         sessions: sessions_dir.clone(),
         bg_tasks: bg_tasks::tasks_dir()?,
@@ -82,7 +101,6 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
 
     let config = config::load_config_or_default();
     let (auto_pause_on, value) = super::pause_setting(args, &config);
-    let startup = tracing::info_span!("agent.sweep", run_id = %short_run_id());
     let pause_timeout = if auto_pause_on {
         startup.in_scope(|| {
             recover_sweep_pass(
@@ -101,9 +119,11 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
         dry_run: args.dry_run,
         pause_timeout,
         revision,
-        unread_changes: false,
+        // The startup pass can change the status of a session, which calls for a
+        // merge check that has to come before any redelivery to it.
+        unread_changes: true,
         schedule: Schedule::default(),
-        followups: Followups::new(dirs, args.dry_run),
+        followups: Followups::new(dirs, args.dry_run, events.clone()),
         watched: HashSet::new(),
         events,
     };
@@ -119,10 +139,17 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
     startup.in_scope(|| {
         tracing::info!(event = "agent.sweep.daemon_started", dry_run = args.dry_run);
     });
+    // Before the first wake, which subscribes anew.
+    if !args.dry_run {
+        subscriptions::delete_leftovers(&daemon.sessions_dir, GitHubClient::get)
+            .instrument(startup)
+            .await;
+    }
 
     let mut woken_by = Vec::new();
     loop {
-        // No failure here may end the daemon: nothing would restart it.
+        // No failure of a pass may end the daemon: a restart would lose its
+        // schedule and retry counts.
         let wake_at = match lock::lock_pass(&daemon.sessions_dir).await {
             Ok(_pass_lock) => {
                 let wake_at = daemon.wake(&woken_by).await;
@@ -156,7 +183,33 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
         };
         woken_by.extend(first);
         woken_by.extend(std::iter::from_fn(|| received.try_recv().ok()));
+        // Here, between passes, so that none is cut off.
+        if woken_by.contains(&Event::ExecutableReplaced) {
+            let span = tracing::info_span!("agent.sweep", run_id = %short_run_id());
+            span.in_scope(|| tracing::info!(event = "agent.sweep.executable_replaced"));
+            run_journal::record_exec_handoff();
+            // The new daemon takes this lock, and exec alone would leave it held
+            // while a child that has not exec'd yet shares the file.
+            drop(daemon_lock);
+            let error = exec_replace(&executable, std::env::args_os().skip(1));
+            span.in_scope(|| tracing::warn!(event = "agent.sweep.restart_failed", %error));
+            return Err(error).context("restarting as the replaced executable");
+        }
     }
+}
+
+/// Sends `Event::ExecutableReplaced` once the file at `executable` is replaced,
+/// unless it cannot be watched.
+fn report_replacement(executable: &Path, events: mpsc::UnboundedSender<Event>) -> Result<()> {
+    let mut replacement = ReplacementWatch::start(executable)?;
+    tokio::spawn(
+        async move {
+            replacement.replaced().await;
+            let _ = events.send(Event::ExecutableReplaced);
+        }
+        .in_current_span(),
+    );
+    Ok(())
 }
 
 /// Marks the Codex sessions among `ids` whose turn failed or was interrupted.
@@ -184,20 +237,26 @@ impl Daemon {
         async {
             let now = Utc::now();
             let mut exited = Vec::new();
-            for &event in events {
+            for event in events {
                 match event {
                     Event::StoreChanged => self.unread_changes = true,
-                    Event::Exited(pid) => {
+                    &Event::Exited(pid) => {
                         self.watched.remove(&pid);
                         self.schedule.stop_awaiting(pid, Some(now));
                         self.followups.exited(pid, now);
                         exited.push(pid);
                     }
-                    Event::ExitWatchFailed(pid) => {
+                    &Event::ExitWatchFailed(pid) => {
                         self.watched.remove(&pid);
                         self.schedule.stop_awaiting(pid, after(now, RETRY_AFTER));
                         self.followups.stop_awaiting(pid, after(now, RETRY_AFTER));
                     }
+                    Event::CheckPullRequest(url) => self.followups.check_pull_request(url, now),
+                    &Event::SubscriptionEnded(ref url, generation) => {
+                        self.followups.subscription_ended(url, generation, now);
+                    }
+                    // `run` acts on it before it gets here.
+                    Event::ExecutableReplaced => {}
                 }
             }
             let mut read_again_at = None;
@@ -424,6 +483,7 @@ mod tests {
     use crate::commands::agent::sweep::pause::{Evaluation, Wait};
     use crate::commands::agent::test_support::deferred_stop_delegate;
     use crate::commands::agent::types::{Session, SessionStatus};
+    use crate::shared::testing::{ExecutableReplacement, executable_replacement};
 
     fn stopped(session_id: &str) -> Session {
         Session {
@@ -448,7 +508,7 @@ mod tests {
             revision: 0,
             unread_changes: false,
             schedule: Schedule::default(),
-            followups: Followups::new(dirs, false),
+            followups: Followups::new(dirs, false, events.clone()),
             watched: HashSet::new(),
             events,
         };
@@ -479,16 +539,37 @@ mod tests {
     }
 
     #[rstest]
+    #[tokio::test]
+    async fn reports_the_replacement_of_its_executable(
+        executable_replacement: ExecutableReplacement,
+    ) {
+        let ExecutableReplacement {
+            directory: _directory,
+            executable,
+            replacement,
+            ..
+        } = executable_replacement;
+        let (events, mut received) = mpsc::unbounded_channel();
+
+        report_replacement(&executable, events).expect("watch the executable");
+        fs::rename(&replacement, &executable).expect("replace the executable");
+        let event = tokio::time::timeout(Duration::from_secs(10), received.recv()).await;
+
+        assert_eq!(event.ok().flatten(), Some(Event::ExecutableReplaced));
+    }
+
+    #[rstest]
     fn exits_awaited_by_the_other_passes_are_watched_too() {
         let directory = TempDir::new().expect("temp dir");
         let (mut daemon, _received) = daemon(directory.path());
         let pid = std::process::id();
+        // Signaled, so that restoring it schedules no redelivery of its own.
         let paused = Session {
             status: SessionStatus::Paused,
+            sweep_signaled: true,
             ..stopped("fixture-waiting")
         };
         let now = Utc::now();
-        daemon.followups.restore(&paused, true, now);
         let task_dir = directory
             .path()
             .join("bg-tasks")
@@ -499,7 +580,7 @@ mod tests {
             json!({ "worker_pid": pid }).to_string(),
         )
         .expect("write marker");
-        daemon.followups.observe(&paused, true, now);
+        daemon.followups.restore(&paused, true, now);
 
         // As just reported gone, the pid is put off instead of waited on.
         daemon.watch_exits(now, &[pid], &HashMap::new());

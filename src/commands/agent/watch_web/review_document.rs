@@ -3103,6 +3103,81 @@ mod tests {
 
     #[cfg(unix)]
     #[rstest]
+    #[tokio::test]
+    async fn finish_returns_conflict_when_review_process_rejects_unsaved_input(
+        running_pr_draft: (TempDir, ReviewDocumentRoots, PathBuf, Session, LockGuard),
+    ) {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let (_temp_dir, roots, document_path, session, _review_lock) = running_pr_draft;
+        let mut finish_reader = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(finish_request_fifo_path(&document_path))
+            .expect("finish request FIFO reader should be opened");
+        let app = router_with_action_executor(
+            move |_| Ok(Some(session.clone())),
+            roots,
+            Arc::new(|_| Box::pin(async { anyhow::bail!("no action should run") })),
+            no_issue_title_lookup(),
+            no_pull_request_number_lookup(),
+            Arc::new(|_: &Path| false),
+        );
+        let request = Request::post("/sessions/fixture-session/review-document/finish")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "id": "fixture-review",
+                    "revision": current_revision(&document_path),
+                    "frontmatter": {"steps": {"submit": false}},
+                    "body": "Saved before the finish was rejected.",
+                })
+                .to_string(),
+            ))
+            .expect("request should be valid");
+        let finish_task = tokio::spawn(async move { send(&app, request).await });
+        let started_at = std::time::Instant::now();
+        let mut finish_signal = [0_u8; 1];
+        let finish_bytes_read = loop {
+            let bytes_read = read_fifo_signal_or_pending(&mut finish_reader, &mut finish_signal)
+                .expect("finish request FIFO read should succeed");
+            if bytes_read > 0 || started_at.elapsed() >= Duration::from_secs(2) {
+                break bytes_read;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        if finish_bytes_read > 0 {
+            crate::shared::human_in_the_loop::signal_fifo_with_byte(
+                &finish_ack_fifo_path(&document_path),
+                b'2',
+            );
+        }
+        let response = finish_task.await.expect("finish task should not panic");
+
+        assert_eq!(
+            (
+                finish_bytes_read,
+                finish_signal,
+                response,
+                std::fs::read_to_string(&document_path).expect("saved document should be readable"),
+            ),
+            (
+                1,
+                *b"0",
+                (StatusCode::CONFLICT, unsaved_input_body(),),
+                indoc! {"
+                    ---
+                    steps:
+                      submit: false
+                    ---
+                    Saved before the finish was rejected."}
+                .to_string(),
+            ),
+        );
+    }
+
+    #[cfg(unix)]
+    #[rstest]
     #[case::save("review-document/save")]
     #[case::save_by_id("review-documents/fixture-review/save")]
     #[tokio::test]

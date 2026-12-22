@@ -31,6 +31,7 @@ import type { JsonValue } from '#types'
 type ReviewDocumentPanelProps = {
   summary?: ReviewDocumentSummary
   relatedIssueTitles?: Readonly<Record<string, string>> | undefined
+  labelSuggestions?: readonly string[] | undefined
   isMobile?: boolean
   canSave?: boolean
   canFinish?: boolean
@@ -221,6 +222,7 @@ function FieldEditor({
 export function ReviewDocumentPanel({
   summary,
   relatedIssueTitles,
+  labelSuggestions,
   isMobile = false,
   canSave = true,
   canFinish = true,
@@ -363,6 +365,7 @@ export function ReviewDocumentPanel({
                 mode="frontmatter"
                 {...(summary === undefined ? {} : { summary })}
                 relatedIssueTitles={relatedIssueTitles}
+                labelSuggestions={labelSuggestions}
                 body={body}
                 frontmatter={frontmatter}
                 disabled={!canSave || busy}

@@ -25,8 +25,8 @@ use resume::{
 };
 pub(super) use resume::{confirms_missing_rollout, resume_thread_once};
 pub(super) use turn_status::{
-    latest_turn_details, latest_turn_status, latest_turn_status_and_error_message,
-    latest_turn_status_and_error_message_raw,
+    latest_turn_details, latest_turn_details_until, latest_turn_status,
+    latest_turn_status_and_error_message, latest_turn_status_and_error_message_raw,
 };
 
 const PRE_TURN_TURNS_LIST_REQUEST_ID: u64 = 2;

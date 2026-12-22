@@ -358,10 +358,16 @@ fn refresh_threads(
 #[cfg(test)]
 mod finish_tests {
     use super::*;
+    use rstest::rstest;
 
     #[cfg(unix)]
+    #[rstest]
+    #[case::finish_accepted(b'0')]
+    #[case::unsaved_editor_rejects_finish(b'2')]
     #[tokio::test]
-    async fn successful_no_change_push_finishes_active_reply_review() {
+    async fn successful_no_change_push_succeeds_when_review_finish_is_rejected(
+        #[case] acknowledgement: u8,
+    ) {
         use std::ffi::CString;
         use std::fs;
         use std::io::{Read, Write};
@@ -404,7 +410,7 @@ mod finish_tests {
                         fs::OpenOptions::new()
                             .write(true)
                             .open(&ack_fifo_path)?
-                            .write_all(b"0")?;
+                            .write_all(&[acknowledgement])?;
                         return Ok(signal[0]);
                     }
                     Ok(0) => {}

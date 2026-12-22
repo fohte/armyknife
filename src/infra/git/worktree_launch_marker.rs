@@ -8,6 +8,8 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, bail};
 
+use crate::shared::file_lock::LockedFile;
+
 use super::cmd::run_git;
 use super::error::Result;
 use super::file_lock::{open_lock_file, try_lock_exclusive, unlock};
@@ -26,7 +28,7 @@ pub(crate) fn worktree_git_dir(worktree_path: &Path) -> Result<PathBuf> {
 /// Locked while a launch runs. Dropping it without [`Self::finish`] removes the
 /// marker, so a failed launch can be retried at once.
 pub(crate) struct WorktreeLaunchMarker {
-    file: File,
+    file: LockedFile,
     path: PathBuf,
     finished: bool,
 }
@@ -40,6 +42,7 @@ impl WorktreeLaunchMarker {
         {
             bail!("Another launch holds {}", path.display());
         }
+        let file = LockedFile::new(file);
         // A leftover file keeps its old mtime; refresh it so that this launch
         // still gets the grace period if it is killed.
         file.set_modified(SystemTime::now())
@@ -67,7 +70,6 @@ impl Drop for WorktreeLaunchMarker {
         {
             eprintln!("warning: failed to remove {}: {error}", self.path.display());
         }
-        unlock(&self.file);
     }
 }
 
