@@ -259,13 +259,17 @@ pub(super) fn claude_session_end_hook_in(
     let Some(session) = recorded else {
         return Ok(());
     };
-    store::set_watch_web_compacting(sessions_dir, &session.session_id, false)?;
+    // Checked after the cleanup, which a failure here must not skip because
+    // `SessionEnd` is not delivered again.
+    let compacting_cleared =
+        store::set_watch_web_compacting(sessions_dir, &session.session_id, false);
     if ended {
         finish_ended_session(&session.session_id, &session, sessions_dir, side_effects);
     } else {
         // Pushing the status keeps the pane option from dropping `Paused`.
         sync_session_tmux(&session, sessions_dir, side_effects);
     }
+    compacting_cleared?;
 
     Ok(())
 }
@@ -518,6 +522,76 @@ mod tests {
             .optional()
             .expect("load compacting state")
             .flatten()
+    }
+
+    /// Makes every later attempt to clear the compacting state fail.
+    fn fail_compacting_reset(sessions_dir: &Path) -> rusqlite::Connection {
+        let connection =
+            rusqlite::Connection::open(sessions_dir.join("sessions.db")).expect("open db");
+        connection
+            .execute_batch(
+                "CREATE TRIGGER fail_compacting_reset
+                 BEFORE UPDATE OF is_compacting ON watch_web_session_state
+                 WHEN NEW.is_compacting = 0
+                 BEGIN
+                     SELECT RAISE(ABORT, 'compacting reset unavailable');
+                 END;",
+            )
+            .expect("install compacting reset failure");
+        connection
+    }
+
+    #[rstest]
+    fn claude_session_end_cleans_up_when_compacting_state_cannot_be_cleared(
+        lifecycle_test_context: LifecycleTestContext,
+    ) {
+        let LifecycleTestContext {
+            temp_dir,
+            sinks,
+            session_end_cards,
+        } = lifecycle_test_context;
+        let existing = session(Engine::Claude, SessionStatus::Stopped, false);
+        store::save_session_to(temp_dir.path(), &existing).expect("save session");
+        session_end_cards.add_to(temp_dir.path(), "thread-one");
+        store::set_watch_web_compacting(temp_dir.path(), "thread-one", true)
+            .expect("stale compacting state should be set");
+        fail_compacting_reset(temp_dir.path());
+
+        let result = claude_session_end_hook_in(
+            &existing,
+            Some("prompt_input_exit"),
+            temp_dir.path(),
+            &sinks.side_effects,
+        );
+
+        let updated = store::load_session_from(temp_dir.path(), "thread-one")
+            .expect("load session")
+            .expect("session exists");
+        let actual = (
+            result.is_err(),
+            updated.status,
+            sinks.removed.lock().expect("removed lock").clone(),
+            sinks.archived.lock().expect("archive lock").clone(),
+            sinks.synced.lock().expect("sync lock").clone(),
+            crate::commands::agent::test_support::agent_card_state(temp_dir.path(), "thread-one")
+                .expect("cards should load"),
+        );
+        assert_eq!(
+            actual,
+            (
+                true,
+                SessionStatus::Ended,
+                vec!["thread-one".to_string()],
+                vec!["thread-one".to_string()],
+                vec![(
+                    Some("%42".to_string()),
+                    Some(SessionStatus::Ended),
+                    Some("thread-one".to_string()),
+                    temp_dir.path().to_path_buf(),
+                )],
+                expected_session_end_card_state(true),
+            ),
+        );
     }
 
     #[rstest]
@@ -1212,18 +1286,7 @@ mod tests {
         .expect("save paused session");
         store::set_watch_web_compacting(temp_dir.path(), "thread-one", true)
             .expect("stale compacting state should be set");
-        let connection =
-            rusqlite::Connection::open(temp_dir.path().join("sessions.db")).expect("open db");
-        connection
-            .execute_batch(
-                "CREATE TRIGGER fail_compacting_reset
-                 BEFORE UPDATE OF is_compacting ON watch_web_session_state
-                 WHEN NEW.is_compacting = 0
-                 BEGIN
-                     SELECT RAISE(ABORT, 'compacting reset unavailable');
-                 END;",
-            )
-            .expect("install compacting reset failure");
+        let connection = fail_compacting_reset(temp_dir.path());
 
         let failed_close =
             mark_session_ended_after_close_in("thread-one", temp_dir.path(), &sinks.side_effects);
