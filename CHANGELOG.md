@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1183](https://github.com/fohte/armyknife/compare/v0.1.1182...v0.1.1183) (2026-12-22)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** keep title caret after paste ([#2937](https://github.com/fohte/armyknife/issues/2937)) ([cac7dbd](https://github.com/fohte/armyknife/commit/cac7dbd20e5543cdd1a4ffaa8418c37305d801eb))
+
 ## [0.1.1182](https://github.com/fohte/armyknife/compare/v0.1.1181...v0.1.1182) (2026-12-22)
 
 
