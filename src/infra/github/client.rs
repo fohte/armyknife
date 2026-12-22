@@ -8,6 +8,7 @@ use anyhow::Context;
 use indoc::indoc;
 use serde::Deserialize;
 
+mod comments;
 mod partial_graphql;
 pub(crate) mod recent_issues;
 
@@ -598,108 +599,6 @@ impl GitHubClient {
             parent_issue: None,
             sub_issues: vec![],
         })
-    }
-
-    // ============ Comment Operations ============
-
-    /// GraphQL data for fetching comments.
-    async fn get_comments_inner(
-        &self,
-        owner: &str,
-        repo: &str,
-        issue_number: u64,
-    ) -> Result<Vec<crate::commands::gh::issue_agent::models::Comment>> {
-        #[derive(Debug, Deserialize)]
-        struct GetCommentsData {
-            repository: RepositoryData,
-        }
-
-        #[derive(Debug, Deserialize)]
-        struct RepositoryData {
-            issue: IssueData,
-        }
-
-        #[derive(Debug, Deserialize)]
-        struct IssueData {
-            comments: CommentsConnection,
-        }
-
-        #[derive(Debug, Deserialize)]
-        struct CommentsConnection {
-            nodes: Vec<GraphQLComment>,
-        }
-
-        #[derive(Debug, Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct GraphQLComment {
-            id: String,
-            database_id: i64,
-            author: Option<GraphQLAuthor>,
-            created_at: chrono::DateTime<chrono::Utc>,
-            updated_at: chrono::DateTime<chrono::Utc>,
-            body: String,
-        }
-
-        #[derive(Debug, Deserialize)]
-        struct GraphQLAuthor {
-            login: String,
-        }
-
-        const GET_COMMENTS_QUERY: &str = indoc! {"
-            query($owner: String!, $repo: String!, $number: Int!) {
-                repository(owner: $owner, name: $repo) {
-                    issue(number: $number) {
-                        comments(first: 100) {
-                            nodes {
-                                id
-                                databaseId
-                                author { login }
-                                createdAt
-                                updatedAt
-                                body
-                            }
-                        }
-                    }
-                }
-            }
-        "};
-
-        let variables = serde_json::json!({
-            "owner": owner,
-            "repo": repo,
-            "number": issue_number as i64,
-        });
-
-        let response: GetCommentsData = self.graphql(GET_COMMENTS_QUERY, variables).await?;
-
-        Ok(response
-            .repository
-            .issue
-            .comments
-            .nodes
-            .into_iter()
-            .map(|c| crate::commands::gh::issue_agent::models::Comment {
-                id: c.id,
-                database_id: c.database_id,
-                author: c
-                    .author
-                    .map(|a| crate::commands::gh::issue_agent::models::Author { login: a.login }),
-                created_at: c.created_at,
-                updated_at: c.updated_at,
-                body: c.body,
-            })
-            .collect())
-    }
-
-    /// Get comments for an issue using GraphQL.
-    /// Returns both node ID (for GraphQL) and database ID (for REST API).
-    pub async fn get_comments(
-        &self,
-        owner: &str,
-        repo: &str,
-        issue_number: u64,
-    ) -> Result<Vec<crate::commands::gh::issue_agent::models::Comment>> {
-        self.get_comments_inner(owner, repo, issue_number).await
     }
 
     /// Update a comment using REST API.

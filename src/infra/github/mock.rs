@@ -751,38 +751,55 @@ impl<'a> MockRepoContext<'a> {
         updated_at: &str,
         max_matches: Option<u64>,
     ) {
-        let nodes: Vec<serde_json::Value> = comments
-            .iter()
-            .map(|c| {
-                json!({
-                    "id": c.id,
-                    "databaseId": c.database_id,
-                    "author": {"login": c.author},
-                    "createdAt": created_at,
-                    "updatedAt": updated_at,
-                    "body": c.body
+        let page_count = comments.len().div_ceil(100).max(1);
+        for page_index in 0..page_count {
+            let request_cursor = if page_index == 0 {
+                "\"cursor\":null".to_string()
+            } else {
+                format!("\"cursor\":\"comments-cursor-{page_index}\"")
+            };
+            let end_cursor = (page_index + 1 < page_count)
+                .then(|| format!("comments-cursor-{}", page_index + 1));
+            let page_start = page_index * 100;
+            let page_end = (page_start + 100).min(comments.len());
+            let nodes: Vec<serde_json::Value> = comments[page_start..page_end]
+                .iter()
+                .map(|comment| {
+                    json!({
+                        "id": comment.id,
+                        "databaseId": comment.database_id,
+                        "author": {"login": comment.author},
+                        "createdAt": created_at,
+                        "updatedAt": updated_at,
+                        "body": comment.body
+                    })
                 })
-            })
-            .collect();
+                .collect();
 
-        let mut mock = Mock::given(method("POST"))
-            .and(path("/graphql"))
-            .and(body_string_contains("comments(first:"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": {
-                    "repository": {
-                        "issue": {
-                            "comments": {
-                                "nodes": nodes
+            let mut mock = Mock::given(method("POST"))
+                .and(path("/graphql"))
+                .and(body_string_contains("comments(first: 100, after: $cursor)"))
+                .and(body_string_contains(request_cursor))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "data": {
+                        "repository": {
+                            "issue": {
+                                "comments": {
+                                    "nodes": nodes,
+                                    "pageInfo": {
+                                        "hasNextPage": page_index + 1 < page_count,
+                                        "endCursor": end_cursor
+                                    }
+                                }
                             }
                         }
                     }
-                }
-            })));
-        if let Some(max_matches) = max_matches {
-            mock = mock.up_to_n_times(max_matches);
+                })));
+            if let Some(max_matches) = max_matches {
+                mock = mock.up_to_n_times(max_matches);
+            }
+            mock.mount(self.server).await;
         }
-        mock.mount(self.server).await;
     }
 
     /// Mock GraphQL endpoint for fetching timeline events.
