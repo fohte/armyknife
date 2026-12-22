@@ -13,10 +13,9 @@ use crate::shared::file_lock::LockedFile;
 pub(super) async fn lock_pass(sessions_dir: &Path) -> Result<LockedFile> {
     let file = open(sessions_dir, "sweep.lock")?;
     // The holder may be a whole sweep run, too long to block a runtime thread.
-    let file = tokio::task::spawn_blocking(move || file.lock().map(|()| file))
+    tokio::task::spawn_blocking(move || file.lock().map(|()| LockedFile::new(file)))
         .await?
-        .context("locking the sweep pass")?;
-    Ok(LockedFile::new(file))
+        .context("locking the sweep pass")
 }
 
 /// Held for the daemon's whole life so that only one runs.
@@ -57,9 +56,8 @@ mod tests {
         // The release runs on the runtime's only thread, so this hangs if the
         // wait blocks it.
         let (second, ()) = tokio::join!(lock_pass(dir.path()), async { drop(first) });
-        let second_result = second.map(drop).map_err(|error| error.to_string());
 
-        assert_eq!(second_result, Ok(()));
+        assert_eq!(second.map(drop).map_err(|error| error.to_string()), Ok(()));
     }
 
     #[rstest]

@@ -1,6 +1,7 @@
 use std::fs::File;
 use std::ops::Deref;
 
+/// A child may keep this open file description alive until exec, so close alone does not unlock it.
 #[derive(Debug)]
 pub(crate) struct LockedFile {
     file: File,
