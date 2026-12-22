@@ -24,13 +24,6 @@
   overflow: hidden;
 }
 
-.review-document-refresh-error {
-  margin: 0;
-  padding: 8px 18px;
-  color: var(--aw-color-error);
-  font-size: 12px;
-}
-
 .review-document-panel--issue-draft[data-view='edit'] .review-document-content {
   overflow-y: auto;
 }
@@ -46,6 +39,14 @@
   border-bottom: 1px solid #2a2a2a;
   color: #d4d4d8;
   font-size: 14px;
+}
+
+.review-document-frontmatter--pr-draft {
+  gap: 0;
+}
+
+.review-document-frontmatter--pr-draft > .review-document-fields {
+  margin-top: 10px;
 }
 
 .review-document-frontmatter h2,

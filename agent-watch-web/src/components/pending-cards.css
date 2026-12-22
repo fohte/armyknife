@@ -1,0 +1,331 @@
+.pending-cards,
+.pending-cards-sheet {
+  --pending-cards-inset: max(24px, calc((100% - 712px) / 2));
+}
+
+.pending-cards {
+  position: relative;
+  z-index: 4;
+  flex: 0 0 auto;
+  border-top: 1px solid var(--aw-color-warning);
+  background: var(--aw-bg-nav);
+}
+
+.pending-cards[data-later-only='true'] {
+  border-top-color: var(--aw-border);
+}
+
+.pending-cards-line[data-slot='button'] {
+  display: flex;
+  width: 100%;
+  min-height: 36px;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 0 var(--pending-cards-inset);
+  color: var(--aw-text-primary);
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.pending-cards-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  background: var(--aw-color-warning);
+}
+
+.pending-cards-label {
+  flex: none;
+  color: var(--aw-color-warning);
+  font-weight: 700;
+}
+
+.pending-cards[data-later-only='true'] .pending-cards-dot {
+  background: var(--aw-text-muted);
+}
+
+.pending-cards[data-later-only='true'] .pending-cards-label {
+  color: var(--aw-text-body);
+}
+
+.pending-cards-detail {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--aw-text-primary);
+  text-overflow: ellipsis;
+}
+
+.pending-cards[data-counts='true'] .pending-cards-detail,
+.pending-cards-later-count {
+  color: var(--aw-text-muted);
+  font-size: 12.5px;
+}
+
+.pending-cards-later-count {
+  flex: none;
+}
+
+.pending-cards-chevron {
+  flex: none;
+  margin-left: auto;
+  color: var(--aw-text-muted);
+}
+
+.pending-cards-list {
+  position: absolute;
+  z-index: 5;
+  right: var(--pending-cards-inset);
+  bottom: calc(100% + 8px);
+  left: var(--pending-cards-inset);
+  max-height: min(620px, calc(100dvh - 160px));
+  overflow: auto;
+  border: 1px solid var(--aw-color-warning);
+  background: var(--aw-bg-app);
+  box-shadow: 0 12px 36px rgb(0 0 0 / 60%);
+}
+
+.pending-cards[data-later-only='true'] .pending-cards-list {
+  border-color: var(--aw-border);
+}
+
+.pending-cards-header {
+  display: flex;
+  min-height: 34px;
+  align-items: center;
+  padding-left: 16px;
+}
+
+.pending-cards-header h2 {
+  margin: 0;
+  color: var(--aw-color-warning);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.pending-cards[data-later-only='true'] .pending-cards-header h2,
+.pending-cards-sheet--later-only .pending-cards-header h2 {
+  color: var(--aw-text-body);
+}
+
+.pending-card-row {
+  border-top: 1px solid var(--aw-border);
+}
+
+.pending-card-row-trigger[data-slot='button'] {
+  display: flex;
+  width: 100%;
+  min-height: 36px;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 4px 16px;
+  color: var(--aw-text-primary);
+  font-size: 14px;
+  line-height: 1.4;
+  text-align: left;
+}
+
+.pending-card-row-kind {
+  width: 60px;
+  flex: none;
+  color: var(--aw-text-muted);
+  font-size: 12.5px;
+}
+
+.pending-card-row-heading {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: baseline;
+  gap: 10px;
+  white-space: nowrap;
+}
+
+.pending-card-row-heading > * {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pending-card-row-heading > strong {
+  flex: none;
+}
+
+.pending-card-row-heading > span {
+  min-width: 0;
+  color: var(--aw-text-muted);
+  font-size: 12.5px;
+}
+
+.pending-card-row-chevron {
+  flex: none;
+  color: var(--aw-text-muted);
+}
+
+.pending-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 2px 16px 14px;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.pending-card-body > .chat-proposal-card,
+.pending-card-body > .chat-todo-card {
+  margin: 0;
+}
+
+.pending-card-body > .chat-proposal-card--pending,
+.pending-card-body > .chat-todo-card--pending {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.pending-card-comment-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+
+.chat-proposal-card--pending .chat-proposal-summary,
+.chat-todo-card--pending .chat-todo-detail {
+  margin-top: 0;
+}
+
+.chat-proposal-card--pending .chat-proposal-comment,
+.chat-todo-card--pending .chat-todo-comment {
+  min-height: 44px;
+  font-size: 13px;
+}
+
+.chat-proposal-card--pending[data-mobile='true'] .chat-proposal-comment,
+.chat-todo-card--pending[data-mobile='true'] .chat-todo-comment {
+  font-size: 16px;
+}
+
+.chat-proposal-card--pending[data-mobile='true'] .chat-proposal-footer {
+  align-items: center;
+  flex-direction: row;
+}
+
+.chat-proposal-card--pending[data-mobile='true'] .chat-proposal-actions {
+  flex-wrap: wrap;
+}
+
+.chat-proposal-card--pending[data-mobile='true']
+  .chat-proposal-actions
+  .aw-button,
+.chat-todo-card--pending[data-mobile='true'] .chat-todo-footer .aw-button {
+  min-height: 44px;
+}
+
+.chat-todo-card--pending .chat-todo-footer {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+
+.chat-todo-card--pending .chat-todo-later {
+  border: 1px solid var(--aw-border-control);
+}
+
+.chat-todo-card--pending .chat-todo-later[aria-pressed='true'] {
+  border-color: var(--aw-border-emphasis);
+  background: var(--aw-bg-pressed);
+}
+
+.chat-todo-card--pending:not([data-mobile='true']) .chat-todo-later {
+  margin-left: auto;
+}
+
+.pending-card-from {
+  display: flex;
+  max-width: 100%;
+  min-height: 20px;
+  align-self: flex-start;
+  align-items: center;
+  color: var(--aw-text-muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.pending-card-waiting {
+  color: var(--aw-text-body);
+  font-size: 13px;
+}
+
+.pending-card-review-open[data-slot='button'] {
+  height: 28px;
+  align-self: flex-start;
+  padding: 0 12px;
+  border-radius: var(--aw-radius);
+  font-family: inherit;
+  font-size: 12px;
+}
+
+.pending-cards[data-mobile='true'] .pending-cards-line {
+  min-height: 44px;
+  padding: 0 12px;
+  font-size: 14px;
+}
+
+.mobile-sheet.pending-cards-sheet {
+  max-height: min(100%, 750px);
+  border-top-color: var(--aw-color-warning);
+  outline: none;
+  background: var(--aw-bg-app);
+  box-shadow: none;
+}
+
+.mobile-sheet.pending-cards-sheet--later-only {
+  border-top-color: var(--aw-border);
+}
+
+.pending-cards-sheet .pending-cards-header {
+  min-height: 44px;
+  padding-left: 14px;
+}
+
+.pending-cards-close[data-slot='button'] {
+  width: 44px;
+  height: 44px;
+  margin-left: auto;
+  color: var(--aw-text-body);
+}
+
+.pending-cards-sheet .pending-card-row-trigger[data-slot='button'] {
+  min-height: 48px;
+  padding: 4px 14px;
+  font-size: 15px;
+}
+
+.pending-cards-sheet .pending-card-row-heading {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+}
+
+.pending-cards-sheet .pending-card-body {
+  padding: 2px 14px 14px;
+  font-size: 15px;
+}
+
+.pending-cards-sheet .pending-card-from {
+  min-height: 44px;
+}
+
+.pending-cards-sheet .pending-card-review-open[data-slot='button'] {
+  min-height: 44px;
+  align-self: stretch;
+  font-size: 13.5px;
+}

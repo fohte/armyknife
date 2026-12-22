@@ -1,0 +1,16 @@
+.item-link-labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 7px 12px 0;
+}
+
+.item-link-labels > span {
+  min-width: 0;
+  padding: 0 6px;
+  border: 1px solid var(--aw-border-control);
+  color: var(--aw-text-body);
+  font-size: 11.5px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}

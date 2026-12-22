@@ -9,6 +9,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::commands::agent::bg_tasks;
+use crate::shared::file_lock::LockedFile;
 use crate::shared::hex;
 
 mod watcher;
@@ -326,6 +327,7 @@ fn with_lock<T>(directory: &Path, operation: impl FnOnce() -> Result<T>) -> Resu
         .with_context(|| format!("failed to open tool receipt lock: {}", lock_path.display()))?;
     lock.lock()
         .with_context(|| format!("failed to lock tool receipt: {}", lock_path.display()))?;
+    let _lock = LockedFile::new(lock);
     operation()
 }
 

@@ -8,6 +8,9 @@ export type ReferenceEntry<T> =
   | { status: 'missing' }
   | { status: 'failed' }
 
+// Stands in an answer for a key that could not be looked up.
+export const lookupFailed = Symbol('lookupFailed')
+
 type ReferenceAnswer<T> = ResultAsync<ReadonlyMap<string, T>, unknown>
 
 export type ReferenceStore<T> = ReturnType<typeof createReferenceStore<T>>
@@ -18,16 +21,22 @@ export function createReferenceStore<T>({
   lookUp,
   complete,
   keyOf = (reference) => reference,
+  staleAfterMs = Number.POSITIVE_INFINITY,
 }: {
   // Looks the keys up in one request. A key the answer lacks has no record.
-  lookUp: (keys: string[]) => ReferenceAnswer<T>
+  lookUp: (keys: string[]) => ReferenceAnswer<T | typeof lookupFailed>
   // Answers again for the found keys, with what `lookUp` did not wait for.
   complete?: (keys: string[]) => ReferenceAnswer<T>
   // Gives references written differently the same key.
   keyOf?: (reference: string) => string
+  // An answer this old is looked up again when asked for, and stays shown until
+  // the new one arrives.
+  staleAfterMs?: number
 }) {
   const entries = new Map<string, ReferenceEntry<T>>()
   const listeners = new Set<() => void>()
+  const answeredAt = new Map<string, number>()
+  const refreshing = new Set<string>()
   let linkableKeys: ReadonlySet<string> = new Set()
   let batch: string[] = []
 
@@ -47,18 +56,24 @@ export function createReferenceStore<T>({
   // Returns the entries that this answer found.
   const settle = (
     keys: readonly string[],
-    answer: ReadonlyMap<string, T> | null,
+    answer: ReadonlyMap<string, T | typeof lookupFailed> | null,
   ) => {
     const found = new Map<string, ReferenceEntry<T>>()
     for (const key of keys) {
+      const refreshed = refreshing.delete(key)
+      const status = entries.get(key)?.status
       // A key that has been forgotten meanwhile stays forgotten.
-      if (entries.get(key)?.status !== 'loading') continue
-      const value = answer?.get(key)
+      if (status === undefined || (status !== 'loading' && !refreshed)) continue
+      const value = answer === null ? lookupFailed : answer.get(key)
+      if (value === lookupFailed) {
+        // A failed refresh keeps what is shown.
+        if (!refreshed) entries.set(key, { status: 'failed' })
+        continue
+      }
       const entry: ReferenceEntry<T> =
-        value === undefined
-          ? { status: answer === null ? 'failed' : 'missing' }
-          : { status: 'found', value }
+        value === undefined ? { status: 'missing' } : { status: 'found', value }
       entries.set(key, entry)
+      answeredAt.set(key, Date.now())
       if (entry.status === 'found') found.set(key, entry)
     }
     publish()
@@ -100,17 +115,31 @@ export function createReferenceStore<T>({
     if (keys.length === 0) return
     if (batch.length === 0) queueMicrotask(lookUpBatch)
     for (const key of keys) {
-      entries.set(key, { status: 'loading' })
+      const status = entries.get(key)?.status
+      if (status === undefined || status === 'failed') {
+        entries.set(key, { status: 'loading' })
+      } else {
+        refreshing.add(key)
+      }
       batch.push(key)
     }
     publish()
   }
 
-  // Looks up what has never been looked up.
+  const isStale = (key: string) => {
+    const at = answeredAt.get(key)
+    return (
+      at !== undefined &&
+      !refreshing.has(key) &&
+      Date.now() - at >= staleAfterMs
+    )
+  }
+
+  // Looks up what has never been looked up, and again what has gone stale.
   const request = (references: readonly string[]) => {
     enqueue(
       Array.from(new Set(references.map(keyOf))).filter(
-        (key) => !entries.has(key),
+        (key) => !entries.has(key) || isStale(key),
       ),
     )
   }
@@ -154,7 +183,10 @@ export function createReferenceStore<T>({
     forget: (references: readonly string[]) => {
       let forgotten = false
       for (const reference of references) {
-        forgotten = entries.delete(keyOf(reference)) || forgotten
+        const key = keyOf(reference)
+        answeredAt.delete(key)
+        refreshing.delete(key)
+        forgotten = entries.delete(key) || forgotten
       }
       if (forgotten) publish()
     },

@@ -4,7 +4,7 @@
   flex: 0 0 auto;
   flex-direction: column;
   gap: 6px;
-  padding: 12px 0 0;
+  padding: 10px 0 12px;
   border-bottom: 1px solid #1a1a1a;
 }
 
@@ -57,59 +57,31 @@
 
 .review-document-title {
   min-width: 0;
-  overflow: hidden;
   margin: 0;
   color: #fafafa;
   font-size: 15px;
   font-weight: 700;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.review-document-title-field {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.review-document-title-label {
-  color: #8b8b94;
-  font-size: 11px;
-}
-
-.review-document-title-label code {
-  color: #8b8b94;
-  font-family: 'JetBrains Mono', monospace;
-}
-
-.review-document-title-input {
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 32px;
-  border: 1px solid #2a2a2a;
-  padding: 4px 8px;
-  color: #fafafa;
-  background: #0a0a0a;
-  font: inherit;
-  font-size: 14px;
-  font-weight: 700;
+  overflow-wrap: anywhere;
 }
 
 .review-document-description {
-  overflow: hidden;
+  min-width: 0;
   margin: 0;
   color: #a1a1aa;
   font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.session-status-panel[data-size='phone'] .review-document-header {
-  padding-inline: 0;
+  overflow-wrap: anywhere;
 }
 
 .session-status-panel[data-size='phone'] .review-document-heading,
 .session-status-panel[data-size='phone'] .review-document-heading-context {
   padding-inline: 16px;
+}
+
+.session-status-panel[data-size='phone'] .review-document-heading-context,
+.session-status-panel[data-size='phone'] .review-document-description {
+  font-size: 12.5px;
+}
+
+.session-status-panel[data-size='phone'] .review-document-title {
+  font-size: 16px;
 }

@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.1.1182](https://github.com/fohte/armyknife/compare/v0.1.1181...v0.1.1182) (2026-12-22)
+
+
+### Features
+
+* **agent-watch-web:** link tq and GitHub references in conversations ([#2932](https://github.com/fohte/armyknife/issues/2932)) ([0161dda](https://github.com/fohte/armyknife/commit/0161dda9d26bbeb98558f53b8115efd06f8fcd92))
+
+## [0.1.1181](https://github.com/fohte/armyknife/compare/v0.1.1180...v0.1.1181) (2026-12-22)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** align draft heading spacing and notices ([#2933](https://github.com/fohte/armyknife/issues/2933)) ([3579644](https://github.com/fohte/armyknife/commit/3579644a260b9e97e3d8ed4386edaba03a501690))
+
+## [0.1.1180](https://github.com/fohte/armyknife/compare/v0.1.1179...v0.1.1180) (2026-12-22)
+
+
+### Bug Fixes
+
+* **file-lock:** unlock file locks explicitly ([#2930](https://github.com/fohte/armyknife/issues/2930)) ([9096e83](https://github.com/fohte/armyknife/commit/9096e83cbf8b8ac8cdd0a8b030d7a470d3adcb2f))
+
+## [0.1.1179](https://github.com/fohte/armyknife/compare/v0.1.1178...v0.1.1179) (2026-12-22)
+
+
+### Features
+
+* **agent-watch-web:** group pending replies ([#2918](https://github.com/fohte/armyknife/issues/2918)) ([b03fdc9](https://github.com/fohte/armyknife/commit/b03fdc9145f79feb96a559d2995005b27d249424))
+
+
+### Bug Fixes
+
+* **agent-watch-web:** move PR draft title field ([#2927](https://github.com/fohte/armyknife/issues/2927)) ([b698e27](https://github.com/fohte/armyknife/commit/b698e27c22287c79821d0786a65a0570d20822b2))
+
 ## [0.1.1178](https://github.com/fohte/armyknife/compare/v0.1.1177...v0.1.1178) (2026-12-22)
 
 

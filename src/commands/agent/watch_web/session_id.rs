@@ -4,10 +4,11 @@ use anyhow::Result;
 use tokio::sync::OwnedMutexGuard;
 
 use crate::commands::agent::store;
+use crate::shared::file_lock::LockedFile;
 
 pub(super) struct CurrentSessionLocks {
     pub(super) session_id: String,
-    pub(super) delivery_lock: std::fs::File,
+    pub(super) delivery_lock: LockedFile,
     pub(super) session_action_guard: OwnedMutexGuard<()>,
 }
 
