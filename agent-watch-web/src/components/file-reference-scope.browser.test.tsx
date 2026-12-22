@@ -58,6 +58,18 @@ function shownInConversation() {
   }
 }
 
+function shownCard() {
+  return {
+    reference: document.querySelector('.reference-card-reference')?.textContent,
+    lines: [...document.querySelectorAll('.file-card-code > div')].map(
+      (line) => [
+        ...[...line.children].map((part) => part.textContent),
+        line.getAttribute('data-referenced'),
+      ],
+    ),
+  }
+}
+
 function shownInPendingList() {
   return {
     listOrSheets: [
@@ -126,22 +138,16 @@ function pendingCards(
   }
 }
 
-const fileLink = () =>
-  page.getByRole('link', { name: 'src/notify/retry.ts:12' })
-const openWholeFile = () =>
-  page.getByRole('button', { name: 'Open the whole file' })
-
-it('links a file that was found and opens it under the message and over it', async () => {
-  root.render(
+function messageRow(
+  message: ComponentProps<typeof ConversationMessageRow>['message'],
+) {
+  return (
     <ReferencedFilesProvider>
       <ConversationMessageRow
         actions={null}
         actionsReady={false}
         isMobile={false}
-        message={{
-          type: 'assistant',
-          text: 'Compare `src/notify/retry.ts:12` with `origin/master`. See [`src/notify/retry.ts`](https://example.com/guide).',
-        }}
+        message={message}
         pendingAction={null}
         openInTerminalStatus={null}
         onAction={() => Promise.resolve(false)}
@@ -150,7 +156,21 @@ it('links a file that was found and opens it under the message and over it', asy
         sessionEngine="claude"
         sessionId="session-a"
       />
-    </ReferencedFilesProvider>,
+    </ReferencedFilesProvider>
+  )
+}
+
+const fileLink = () =>
+  page.getByRole('link', { name: 'src/notify/retry.ts:12' })
+const openWholeFile = () =>
+  page.getByRole('button', { name: 'Open the whole file' })
+
+it('links a file that was found and opens it under the message and over it', async () => {
+  root.render(
+    messageRow({
+      type: 'assistant',
+      text: 'Compare `src/notify/retry.ts:12` with `origin/master`. See [`src/notify/retry.ts`](https://example.com/guide).',
+    }),
   )
   // The path inside the Markdown link stays code.
   const closed = {
@@ -176,6 +196,49 @@ it('links a file that was found and opens it under the message and over it', asy
 
   await userEvent.click(fileLink())
   await expect.poll(shownInConversation).toEqual(closed)
+})
+
+it('shows the referenced line and the lines around it in a card on hover', async () => {
+  root.render(
+    messageRow({
+      type: 'assistant',
+      text: 'See `src/notify/retry.ts:12`.',
+    }),
+  )
+
+  await userEvent.hover(fileLink())
+
+  await expect.poll(shownCard).toEqual({
+    reference: 'src/notify/retry.ts:12',
+    lines: [
+      ['10', 'export async function retry(send: Send, limit: number) {', null],
+      ['11', '  for (let i = 1; ; i++) {', null],
+      ['12', '    try { return await send() }', 'true'],
+      ['13', '    catch (e) { if (i >= limit) throw e }', null],
+      ['14', '    await sleep(FIRST_WAIT_MS * 2 ** (i - 1))', null],
+    ],
+  })
+})
+
+it("looks up the paths of a received message in the sender's repository", async () => {
+  root.render(
+    messageRow({
+      type: 'peer',
+      direction: 'from',
+      session_id: 'session-b',
+      session_title: 'Update the sample guide',
+      content: [{ type: 'text', text: 'See `src/notify/retry.ts:12`.' }],
+    }),
+  )
+
+  await expect
+    .poll(() => texts('.reference-link'))
+    .toEqual(['src/notify/retry.ts:12'])
+  expect(lookups).toEqual([
+    JSON.stringify({
+      files: [{ session_id: 'session-b', path: 'src/notify/retry.ts' }],
+    }),
+  ])
 })
 
 it("opens a file of another session's waiting card and keeps the list on Esc", async () => {
