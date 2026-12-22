@@ -333,34 +333,40 @@
 }
 
 .session-status-panel[data-size='phone'] .review-document-issue-chip {
-  height: 36px;
+  height: 44px;
 }
 
 .session-status-panel[data-size='phone'] .review-document-issue-chip button,
 .session-status-panel[data-size='phone']
   .review-document-issue-reference
   button {
-  width: 32px;
+  width: 44px;
+}
+
+.session-status-panel[data-size='phone']
+  .review-document-issue-reference
+  button {
+  flex-basis: 44px;
 }
 
 .session-status-panel[data-size='phone'] .review-document-issue-reference {
-  height: 36px;
+  height: 44px;
 }
 
 .session-status-panel[data-size='phone'] .review-document-issue-fields > dt {
-  min-height: 36px;
+  min-height: 44px;
 }
 
 .session-status-panel[data-size='phone']
   .review-document-issue-fields
   input.review-document-issue-add-field {
-  height: 36px;
-  min-height: 36px;
+  height: 44px;
+  min-height: 44px;
   font-size: 12.5px;
 }
 
 .session-status-panel[data-size='phone'] .review-document-issue-add-button {
-  height: 36px;
+  height: 44px;
   font-size: 12.5px;
 }
 
