@@ -40,6 +40,7 @@ pub(super) enum ClaudeEffect {
         name: String,
         input: Option<Value>,
         failed: bool,
+        started_at: Option<DateTime<Utc>>,
     },
     SendUserFile {
         tool_use: ToolUse,

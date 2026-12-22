@@ -300,6 +300,50 @@ mod tests {
             }]
         );
     }
+
+    #[test]
+    fn times_a_failed_send_user_file_at_its_call() {
+        let transcript = [
+            json!({
+                "type": "assistant",
+                "uuid": "fixture-call-row",
+                "timestamp": "2030-01-01T12:00:00Z",
+                "message": {"content": [{
+                    "type": "tool_use",
+                    "id": "fixture-tool-use",
+                    "name": "SendUserFile",
+                    "input": {"files": ["/fixture/sample.png"]},
+                }]},
+            }),
+            json!({
+                "type": "user",
+                "uuid": "fixture-result-row",
+                "parentUuid": "fixture-call-row",
+                "timestamp": "2030-01-01T12:00:30Z",
+                "message": {"content": [{
+                    "type": "tool_result",
+                    "tool_use_id": "fixture-tool-use",
+                    "content": "File was not sent.",
+                    "is_error": true,
+                }]},
+            }),
+        ]
+        .map(|record| record.to_string())
+        .join("\n");
+
+        assert_eq!(
+            parse(Cursor::new(transcript), None, None, None).unwrap(),
+            vec![ChatItem::ToolSummary {
+                summary: "SendUserFile ×1 · 1 failed".to_string(),
+                operations: vec![ToolOperation {
+                    tool: "SendUserFile".to_string(),
+                    target: None,
+                    failed: true,
+                }],
+                timestamp: Some("2030-01-01T12:00:00+00:00".to_string()),
+            }]
+        );
+    }
     use crate::commands::agent::proposal::ProposalOption;
     use crate::commands::agent::store::{
         AgentTodo, PermissionRequestData, TodoResolution, WatchWebActionEventKind,
@@ -729,6 +773,7 @@ mod tests {
         let transcript = [
             json!({
                 "type": "assistant",
+                "timestamp": "2026-06-01T12:00:00Z",
                 "thinkingDurationMs": 47,
                 "message": {
                     "content": [{
@@ -740,6 +785,7 @@ mod tests {
             }),
             json!({
                 "type": "assistant",
+                "timestamp": "2026-06-01T12:01:00Z",
                 "message": {
                     "content": [{
                         "type": "tool_use",
@@ -751,6 +797,7 @@ mod tests {
             }),
             json!({
                 "type": "user",
+                "timestamp": "2026-06-01T12:02:00Z",
                 "message": {
                     "content": [{
                         "type": "tool_result",
@@ -773,6 +820,7 @@ mod tests {
                     "type": "narration",
                     "text": "I will inspect the fictional source.",
                     "thinkingDurationMs": 47,
+                    "timestamp": "2026-06-01T12:00:00+00:00",
                 },
                 {
                     "type": "tool_summary",
@@ -782,6 +830,7 @@ mod tests {
                         "target": "fixture/source.rs",
                         "failed": false,
                     }],
+                    "timestamp": "2026-06-01T12:01:00+00:00",
                 },
             ]),
         );
@@ -865,11 +914,13 @@ mod tests {
                 ChatItem::Assistant {
                     id: Some("fixture-before".to_owned()),
                     text: "before".to_string(),
+                    timestamp: Some("2026-01-01T00:00:00+00:00".to_string()),
                 },
                 todo_item,
                 ChatItem::Assistant {
                     id: Some("fixture-after".to_owned()),
                     text: "after".to_string(),
+                    timestamp: Some("2026-01-01T00:05:00+00:00".to_string()),
                 },
             ]
         } else {
@@ -877,10 +928,12 @@ mod tests {
                 ChatItem::Assistant {
                     id: Some("fixture-before".to_owned()),
                     text: "before".to_string(),
+                    timestamp: Some("2026-01-01T00:00:00+00:00".to_string()),
                 },
                 ChatItem::Assistant {
                     id: Some("fixture-after".to_owned()),
                     text: "after".to_string(),
+                    timestamp: Some("2026-01-01T00:05:00+00:00".to_string()),
                 },
                 todo_item,
             ]
@@ -1064,6 +1117,7 @@ mod tests {
                     ChatItem::Assistant {
                         id: Some("fixture-assistant-before".to_owned()),
                         text: "before".to_string(),
+                        timestamp: Some("2026-06-01T12:00:00+00:00".to_string()),
                     },
                     ChatItem::ToolSummary {
                         summary: "Bash ×1".to_string(),
@@ -1072,11 +1126,13 @@ mod tests {
                             target: Some("a agent proposal add".to_string()),
                             failed: false,
                         }],
+                        timestamp: Some("2026-06-01T12:00:00+00:00".to_string()),
                     },
                     proposal,
                     ChatItem::Assistant {
                         id: Some("fixture-assistant-after".to_owned()),
                         text: "after".to_string(),
+                        timestamp: Some("2026-06-01T13:00:00+00:00".to_string()),
                     },
                 ],
                 Vec::new(),
@@ -1210,10 +1266,12 @@ mod tests {
                     ChatItem::Assistant {
                         id: Some("fixture-assistant-before".to_owned()),
                         text: "before".to_string(),
+                        timestamp: Some("2026-06-01T12:00:00+00:00".to_string()),
                     },
                     ChatItem::Assistant {
                         id: Some("fixture-assistant-middle".to_owned()),
                         text: "middle".to_string(),
+                        timestamp: Some("2026-06-01T12:02:00+00:00".to_string()),
                     },
                     ChatItem::ToolSummary {
                         summary: "Bash ×1".to_string(),
@@ -1222,10 +1280,12 @@ mod tests {
                             target: Some("a agent proposal add".to_string()),
                             failed: false,
                         }],
+                        timestamp: Some("2026-06-01T12:03:00+00:00".to_string()),
                     },
                     ChatItem::Assistant {
                         id: Some("fixture-assistant-after".to_owned()),
                         text: "after".to_string(),
+                        timestamp: Some("2026-06-01T12:05:00+00:00".to_string()),
                     },
                     unplaced_proposal,
                     recorded_proposal,
@@ -1291,6 +1351,7 @@ mod tests {
                     ChatItem::Assistant {
                         id: Some("fixture-before".to_owned()),
                         text: "before".to_string(),
+                        timestamp: Some("2026-06-01T12:00:00+00:00".to_string()),
                     },
                     question_group(vec![super::super::super::QuestionPrompt {
                         header: Some("Display".to_string()),
@@ -1306,10 +1367,12 @@ mod tests {
                             target: Some("a agent proposal add".to_string()),
                             failed: false,
                         }],
+                        timestamp: Some("2026-06-01T12:03:00+00:00".to_string()),
                     },
                     ChatItem::Assistant {
                         id: Some("fixture-after".to_owned()),
                         text: "after".to_string(),
+                        timestamp: Some("2026-06-01T12:06:00+00:00".to_string()),
                     },
                     proposal,
                 ],
@@ -1358,6 +1421,7 @@ mod tests {
                 ChatItem::Assistant {
                     id: None,
                     text: "Assistant response.".to_string(),
+                    timestamp: Some("2026-11-11T10:03:00+00:00".to_string()),
                 },
             ],
         );
@@ -1718,6 +1782,7 @@ mod tests {
                         target: Some("cargo check --example sample && a agent peer notify --message 'Please verify the fictional result.' $sid".to_string()),
                         failed: false,
                     }],
+                    timestamp: None,
                 },
             ]
         );
@@ -1831,6 +1896,7 @@ mod tests {
                     ),
                     failed: false,
                 }],
+                timestamp: None,
             }],
         );
     }
@@ -1847,6 +1913,7 @@ mod tests {
             vec![ChatItem::ToolSummary {
                 summary: "Agent ×1".to_string(),
                 operations: vec![operation("Agent", Some("Explore · Find fixture loaders"))],
+                timestamp: None,
             }],
         );
     }
@@ -1938,6 +2005,7 @@ mod tests {
                 ChatItem::ToolSummary {
                     summary: "Read ×1".to_string(),
                     operations: vec![operation("Read", None)],
+                    timestamp: None,
                 },
                 ChatItem::User {
                     id: None,
@@ -2070,6 +2138,7 @@ mod tests {
                 ChatItem::Assistant {
                     id: None,
                     text: "I will inspect the event handler.".to_string(),
+                    timestamp: None,
                 },
                 ChatItem::ToolSummary {
                     summary: "Edit flow.rs  Read ×1".to_string(),
@@ -2077,6 +2146,7 @@ mod tests {
                         operation("Read", Some("fixture/flow.rs")),
                         operation("Edit", Some("fixture/flow.rs")),
                     ],
+                    timestamp: None,
                 },
                 question_group(vec![super::super::super::QuestionPrompt {
                     header: None,
@@ -2142,6 +2212,7 @@ mod tests {
                         failed: false,
                     },
                 ],
+                timestamp: None,
             }]
         );
     }
@@ -2316,6 +2387,7 @@ mod tests {
                 ChatItem::ToolSummary {
                     summary: "Bash ×1".to_string(),
                     operations: vec![operation("Bash", Some("echo earlier"))],
+                    timestamp: None,
                 },
                 ChatItem::Permission {
                     request_id: None,
@@ -2340,6 +2412,7 @@ mod tests {
                 ChatItem::ToolSummary {
                     summary: "Read ×1".to_string(),
                     operations: vec![operation("Read", Some("fixture/old.rs"))],
+                    timestamp: None,
                 },
                 ChatItem::ToolInProgress {
                     tool: "Bash".to_string(),
@@ -2427,6 +2500,7 @@ mod tests {
                 ChatItem::ToolSummary {
                     summary: "Edit notes.txt".to_string(),
                     operations: vec![operation("Edit", Some("fixture/notes.txt"))],
+                    timestamp: None,
                 },
                 ChatItem::User {
                     id: None,
@@ -2570,12 +2644,36 @@ mod tests {
                         operation("Read", Some("fixture/plan.md")),
                         operation("Edit", Some("fixture/plan.md")),
                     ],
+                    timestamp: None,
                 },
                 ChatItem::Assistant {
                     id: Some("fixture-current-id".to_owned()),
                     text: "The fixture is updated.".to_string(),
+                    timestamp: None,
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn times_parallel_tool_calls_at_the_earliest_call() {
+        let transcript = indoc! {r#"
+            {"uuid":"fixture-first-call-row","parentUuid":null,"type":"assistant","timestamp":"2030-01-01T12:00:00Z","message":{"content":[{"type":"tool_use","id":"fixture-first-call","name":"Read","input":{"file_path":"fixture/first.md"}}]}}
+            {"uuid":"fixture-second-call-row","parentUuid":"fixture-first-call-row","type":"assistant","timestamp":"2030-01-01T12:00:05Z","message":{"content":[{"type":"tool_use","id":"fixture-second-call","name":"Read","input":{"file_path":"fixture/second.md"}}]}}
+            {"uuid":"fixture-second-result-row","parentUuid":"fixture-second-call-row","type":"user","timestamp":"2030-01-01T12:00:10Z","message":{"content":[{"type":"tool_result","tool_use_id":"fixture-second-call","content":"Fictional second text."}]}}
+            {"uuid":"fixture-first-result-row","parentUuid":"fixture-second-result-row","type":"user","timestamp":"2030-01-01T12:00:30Z","message":{"content":[{"type":"tool_result","tool_use_id":"fixture-first-call","content":"Fictional first text."}]}}
+        "#};
+
+        assert_eq!(
+            parse(Cursor::new(transcript), None, None, None).unwrap(),
+            vec![ChatItem::ToolSummary {
+                summary: "Read ×2".to_string(),
+                operations: vec![
+                    operation("Read", Some("fixture/second.md")),
+                    operation("Read", Some("fixture/first.md")),
+                ],
+                timestamp: Some("2030-01-01T12:00:00+00:00".to_string()),
+            }]
         );
     }
 
@@ -2603,6 +2701,7 @@ mod tests {
             ChatItem::Assistant {
                     id: Some("fixture-active-assistant-id".to_owned()),
                 text: "Keep the shared response.".to_string(),
+                timestamp: None,
             },
             ChatItem::User {
                 id: Some("fixture-replacement-user-id".to_owned()),
@@ -2615,6 +2714,7 @@ mod tests {
             ChatItem::Assistant {
                     id: Some("fixture-replacement-assistant-id".to_owned()),
                 text: "Keep the replacement response.".to_string(),
+                timestamp: None,
             },
         ],
     )]
@@ -2641,6 +2741,7 @@ mod tests {
             ChatItem::Assistant {
                     id: Some("fixture-active-assistant-id".to_owned()),
                 text: "Keep the shared response.".to_string(),
+                timestamp: None,
             },
             ChatItem::User {
                 id: Some("fixture-replacement-user-id".to_owned()),
@@ -2653,6 +2754,7 @@ mod tests {
             ChatItem::Assistant {
                     id: Some("fixture-replacement-assistant-id".to_owned()),
                 text: "Keep the replacement response.".to_string(),
+                timestamp: None,
             },
         ],
     )]
@@ -2688,6 +2790,7 @@ mod tests {
             ChatItem::Assistant {
                     id: Some("fixture-active-assistant-id".to_owned()),
                 text: "Keep the shared response.".to_string(),
+                timestamp: None,
             },
             ChatItem::User {
                 id: Some("fixture-replacement-user-id".to_owned()),
@@ -2700,6 +2803,7 @@ mod tests {
             ChatItem::Assistant {
                     id: Some("fixture-replacement-assistant-id".to_owned()),
                 text: "Keep the replacement response.".to_string(),
+                timestamp: None,
             },
         ],
     )]
@@ -2724,6 +2828,7 @@ mod tests {
             ChatItem::Assistant {
                     id: Some("fixture-active-assistant-id".to_owned()),
                 text: "Keep the shared response.".to_string(),
+                timestamp: None,
             },
             ChatItem::User {
                 id: Some("fixture-replacement-user-id".to_owned()),
@@ -2900,6 +3005,7 @@ mod tests {
                 ChatItem::ToolSummary {
                     summary: "Read ×1".to_string(),
                     operations: vec![operation("Read", Some("fixture/plan.md"))],
+                    timestamp: None,
                 },
             ]
         );

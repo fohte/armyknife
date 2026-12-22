@@ -31,9 +31,14 @@ pub(super) fn append_assistant_text_with_id(
     items: &mut Vec<ChatItem>,
     text: String,
     id: Option<String>,
+    timestamp: Option<DateTime<Utc>>,
 ) -> bool {
     if !text.trim().is_empty() {
-        items.push(ChatItem::Assistant { id, text });
+        items.push(ChatItem::Assistant {
+            id,
+            text,
+            timestamp: timestamp.map(|timestamp| timestamp.to_rfc3339()),
+        });
         true
     } else {
         false

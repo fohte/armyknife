@@ -78,10 +78,12 @@ mod tests {
             ChatItem::Assistant {
                 id: None,
                 text: "assistant text".to_string(),
+                timestamp: None,
             },
             ChatItem::Narration {
                 text: "narration text".to_string(),
                 thinking_duration_ms: Some(42),
+                timestamp: None,
             },
             ChatItem::Thinking {
                 text: "thinking text".to_string(),

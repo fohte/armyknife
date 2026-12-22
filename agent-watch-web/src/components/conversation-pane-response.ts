@@ -145,10 +145,15 @@ function isChatItem(value: unknown): value is ChatItem {
   if (!isRecord(value) || typeof value['type'] !== 'string') return false
   switch (value['type']) {
     case 'assistant':
-      return hasValidOptionalId(value) && typeof value['text'] === 'string'
+      return (
+        hasValidOptionalId(value) &&
+        hasValidOptionalTimestamp(value) &&
+        typeof value['text'] === 'string'
+      )
     case 'narration':
     case 'thinking':
       return (
+        hasValidOptionalTimestamp(value) &&
         typeof value['text'] === 'string' &&
         (value['thinkingDurationMs'] === undefined ||
           (typeof value['thinkingDurationMs'] === 'number' &&
@@ -255,6 +260,7 @@ function isChatItem(value: unknown): value is ChatItem {
     case 'tool_summary':
       return (
         typeof value['summary'] === 'string' &&
+        hasValidOptionalTimestamp(value) &&
         hasValidOptionalToolGroupItems(value) &&
         (value['operations'] === undefined ||
           (Array.isArray(value['operations']) &&

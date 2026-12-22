@@ -194,17 +194,18 @@ fn render_timed_event(
         match effect {
             ClaudeEffect::FlushTools => tools.flush_into(items),
             ClaudeEffect::AssistantText { id, text } => {
-                append_assistant_text_with_id(items, text.clone(), id.clone());
+                append_assistant_text_with_id(items, text.clone(), id.clone(), event.timestamp);
             }
             ClaudeEffect::Narration { text, duration_ms } => {
                 tools.flush_into(items);
                 items.push(ChatItem::Narration {
                     text: text.clone(),
                     thinking_duration_ms: *duration_ms,
+                    timestamp: event.timestamp.map(|timestamp| timestamp.to_rfc3339()),
                 });
             }
             ClaudeEffect::Thinking { text, duration_ms } => {
-                tools.record_thinking(text.clone(), *duration_ms);
+                tools.record_thinking(text.clone(), *duration_ms, event.timestamp);
             }
             ClaudeEffect::Inbound {
                 record,
@@ -242,9 +243,14 @@ fn render_timed_event(
                 name,
                 input,
                 failed,
-            } if is_on_active_branch(*tool_assistant_uuid_id, context.active_record_ids) => {
-                tools.record(name, input.as_ref(), *failed)
-            }
+                started_at,
+            } if is_on_active_branch(*tool_assistant_uuid_id, context.active_record_ids) => tools
+                .record(
+                    name,
+                    input.as_ref(),
+                    *failed,
+                    started_at.or(event.timestamp),
+                ),
             ClaudeEffect::ToolAction { .. } => {}
             ClaudeEffect::SendUserFile { tool_use, failed } => {
                 if !is_on_active_branch(tool_use.assistant_uuid_id, context.active_record_ids) {
@@ -260,7 +266,12 @@ fn render_timed_event(
                     tools.flush_into(items);
                     items.push(file_item);
                 } else {
-                    tools.record("SendUserFile", tool_use.input.as_ref(), *failed);
+                    tools.record(
+                        "SendUserFile",
+                        tool_use.input.as_ref(),
+                        *failed,
+                        tool_use.started_at.or(event.timestamp),
+                    );
                 }
             }
             ClaudeEffect::Question { id, item } => {
