@@ -1,4 +1,4 @@
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -280,6 +280,8 @@ fn read_peer_out_message_id(root: &Path, session_id: &str, task_id: &str) -> Res
 
 #[cfg(test)]
 mod tests {
+    use std::fs::File;
+
     use super::*;
     use rstest::{fixture, rstest};
     use std::time::Duration;
