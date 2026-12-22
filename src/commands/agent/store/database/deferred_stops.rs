@@ -197,7 +197,6 @@ pub(crate) fn take_mature_deferred_stops(
             });
         }
     }
-    drop(statement);
     transaction.commit()?;
     Ok(matured)
 }
