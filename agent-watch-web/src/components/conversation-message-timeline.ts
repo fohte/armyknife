@@ -23,14 +23,7 @@ export function getVisibleConversationMessageEntries(
   )
 }
 
-export function getConversationTimelineEndIndex(
-  messages: readonly ChatItem[],
-  start: number,
-  sessionCategory: Session['category'],
-  isCompacting: boolean,
-): number {
-  const lastVisibleIndex = messages.findLastIndex((message) =>
-    isVisibleConversationMessage(message, sessionCategory, isCompacting),
-  )
-  return start + lastVisibleIndex + 1
+export function parseMessageTimestamp(timestamp?: string): number | undefined {
+  const time = Date.parse(timestamp ?? '')
+  return Number.isNaN(time) ? undefined : time
 }

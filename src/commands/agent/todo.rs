@@ -6,7 +6,7 @@ use clap::{Args, Subcommand};
 use serde::{Deserialize, Serialize};
 
 use super::error::CcError;
-use super::{delegated_request_notification, store};
+use super::{card_ref, delegated_request_notification, store};
 use crate::shared::env_var::EnvVars;
 
 #[derive(Subcommand, Clone, PartialEq, Eq)]
@@ -42,13 +42,15 @@ pub struct AddArgs {}
 
 #[derive(Args, Clone, PartialEq, Eq)]
 pub struct EditArgs {
-    /// Sequence number printed when the todo was recorded
+    /// Number of the todo, as `2` or `todo-2`
+    #[arg(value_parser = |value: &str| card_ref::parse_seq(value, "todo-"))]
     seq: i64,
 }
 
 #[derive(Args, Clone, PartialEq, Eq)]
 pub struct WithdrawArgs {
-    /// Sequence number printed when the todo was recorded
+    /// Number of the todo, as `2` or `todo-2`
+    #[arg(value_parser = |value: &str| card_ref::parse_seq(value, "todo-"))]
     seq: i64,
     /// Optional reason for withdrawing the todo
     #[arg(long)]
@@ -80,7 +82,7 @@ fn edit(args: &EditArgs) -> Result<()> {
     let sessions_dir = store::sessions_dir()?;
     let stdin = std::io::stdin();
     edit_todo(&sessions_dir, &session_id, args.seq, stdin.lock())?;
-    println!("Edited todo {}", args.seq);
+    println!("Edited todo-{}", args.seq);
     Ok(())
 }
 
@@ -112,7 +114,7 @@ fn withdraw(args: &WithdrawArgs) -> Result<()> {
         args.seq,
         args.comment.as_deref(),
     )?;
-    println!("Withdrew todo {}", args.seq);
+    println!("Withdrew todo-{}", args.seq);
     Ok(())
 }
 
@@ -154,7 +156,7 @@ fn add() -> Result<()> {
         },
     )? {
         delegated_request_notification::RequestOutcome::Recorded(seq) => {
-            println!("Recorded todo {seq}")
+            println!("Recorded todo-{seq}")
         }
         delegated_request_notification::RequestOutcome::Forwarded => {
             println!(
@@ -214,6 +216,7 @@ mod tests {
     use std::path::Path;
 
     use clap::Parser;
+    use clap::error::ErrorKind;
     use indoc::indoc;
     use rstest::{fixture, rstest};
     use tempfile::TempDir;
@@ -627,9 +630,11 @@ mod tests {
     }
 
     #[rstest]
-    fn parses_the_withdraw_command_and_optional_comment() {
+    #[case::number("3")]
+    #[case::reference("todo-3")]
+    fn parses_the_withdraw_command_and_optional_comment(#[case] seq: &str) {
         let cli =
-            TodoCli::try_parse_from(["todo", "withdraw", "3", "--comment", "No longer needed."])
+            TodoCli::try_parse_from(["todo", "withdraw", seq, "--comment", "No longer needed."])
                 .expect("withdraw arguments should parse");
 
         let actual = match cli.command {
@@ -641,15 +646,29 @@ mod tests {
     }
 
     #[rstest]
-    fn parses_the_edit_command_sequence() {
+    #[case::number("3")]
+    #[case::reference("todo-3")]
+    fn parses_the_edit_command_sequence(#[case] seq: &str) {
         let cli =
-            TodoCli::try_parse_from(["todo", "edit", "3"]).expect("edit arguments should parse");
+            TodoCli::try_parse_from(["todo", "edit", seq]).expect("edit arguments should parse");
         let actual = match cli.command {
             TodoCommands::Edit(args) => args.seq,
             TodoCommands::Add(_) | TodoCommands::Withdraw(_) => 0,
         };
 
         assert_eq!(actual, 3);
+    }
+
+    #[rstest]
+    #[case::another_kind("proposal-3")]
+    #[case::not_a_number("todo-three")]
+    #[case::negative_number("todo--3")]
+    fn rejects_a_sequence_that_does_not_name_a_todo(#[case] seq: &str) {
+        let error = TodoCli::try_parse_from(["todo", "edit", seq])
+            .err()
+            .map(|error| error.kind());
+
+        assert_eq!(error, Some(ErrorKind::ValueValidation));
     }
 
     #[rstest]

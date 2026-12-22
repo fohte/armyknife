@@ -57,7 +57,7 @@ pub async fn run_create_with_client(
 
     // Success message
     println!();
-    println!("Done! Created issue #{}", created.number);
+    println!("Done! Created issue {owner}/{repo_name}#{}", created.number);
     println!();
     println!("Local files moved to: {}/", new_dir.display());
     println!("View on GitHub: {}", created.url);

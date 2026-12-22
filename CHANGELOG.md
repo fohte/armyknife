@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.1.1171](https://github.com/fohte/armyknife/compare/v0.1.1170...v0.1.1171) (2026-12-22)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** place action results by time ([#2884](https://github.com/fohte/armyknife/issues/2884)) ([57f87bd](https://github.com/fohte/armyknife/commit/57f87bddd8b9c9f87a526f2a41cd0f9dd8bebc58))
+* **agent:** mark dead sessions as Paused in sweep ([#2886](https://github.com/fohte/armyknife/issues/2886)) ([837a6f6](https://github.com/fohte/armyknife/commit/837a6f6540a13ba9ad00afe5442deca51e0f6e8f))
+
+## [0.1.1170](https://github.com/fohte/armyknife/compare/v0.1.1169...v0.1.1170) (2026-12-22)
+
+
+### Features
+
+* **agent-watch-web:** show child crit reviews in parent conversations ([#2878](https://github.com/fohte/armyknife/issues/2878)) ([e5ca510](https://github.com/fohte/armyknife/commit/e5ca51052642425b85895f67b0327437bb996e60))
+* **agent-watch-web:** support creating new issues ([#2874](https://github.com/fohte/armyknife/issues/2874)) ([e3b1501](https://github.com/fohte/armyknife/commit/e3b150125668ccb54d9d79a4eb8471b67abeace9))
+* **agent:** define a reference notation and apply it to CLI output ([#2881](https://github.com/fohte/armyknife/issues/2881)) ([ce75181](https://github.com/fohte/armyknife/commit/ce751815f738972b949ab5e813c777195e49faf2))
+* **agent:** draw work type icons from configured Codicon names ([#2877](https://github.com/fohte/armyknife/issues/2877)) ([1a2d66c](https://github.com/fohte/armyknife/commit/1a2d66c439b1a9e67837adfc4a86a27981922c24))
+* **agent:** remove old command forms ([#2872](https://github.com/fohte/armyknife/issues/2872)) ([edcc66b](https://github.com/fohte/armyknife/commit/edcc66be4218ff0638ba247a7477246ab89dcd7f))
+
+
+### Bug Fixes
+
+* **agent-watch-web:** collapse questions that ended unanswered ([#2869](https://github.com/fohte/armyknife/issues/2869)) ([3487570](https://github.com/fohte/armyknife/commit/348757053449240a2efbd1c47346ed8f438f3747))
+* **agent-watch-web:** open Compare on stale saves ([#2873](https://github.com/fohte/armyknife/issues/2873)) ([6ff54bc](https://github.com/fohte/armyknife/commit/6ff54bc717cad84c885bb83e86386ef7b94fbd2b))
+* **agent:** hide reviews whose draft file is gone ([#2875](https://github.com/fohte/armyknife/issues/2875)) ([e03f1f8](https://github.com/fohte/armyknife/commit/e03f1f82ae473dac7e972ca5624dbeaad97462cb))
+* **agent:** keep until-done waits after archiving ([#2879](https://github.com/fohte/armyknife/issues/2879)) ([725fb8a](https://github.com/fohte/armyknife/commit/725fb8aa421bf1e49fa7ad5cdd9e2da5988fda4f))
+* **agent:** refuse to reuse a worktree in use ([#2876](https://github.com/fohte/armyknife/issues/2876)) ([adb97e8](https://github.com/fohte/armyknife/commit/adb97e865cde51f71dcdc4fff0426af68d1a1c69))
+* **doctor:** copy the session database in one step ([#2882](https://github.com/fohte/armyknife/issues/2882)) ([e077152](https://github.com/fohte/armyknife/commit/e077152eb997db877ab9a492ef4d72a4fee0f7c6))
+
 ## [0.1.1169](https://github.com/fohte/armyknife/compare/v0.1.1168...v0.1.1169) (2026-12-22)
 
 
