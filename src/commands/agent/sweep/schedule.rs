@@ -150,11 +150,13 @@ impl Schedule {
             .filter_map(|tracked| tracked.pause.exit)
     }
 
-    pub(super) fn process_exited(&mut self, pid: u32, now: DateTime<Utc>) {
+    /// Stops waiting for `pid` to exit, and has the sessions that waited for it
+    /// looked at again no later than `look_again_at`.
+    pub(super) fn stop_awaiting(&mut self, pid: u32, look_again_at: Option<DateTime<Utc>>) {
         for tracked in self.sessions.values_mut() {
             if tracked.pause.exit == Some(pid) {
                 tracked.pause = Wait {
-                    at: Some(now),
+                    at: tracked.pause.at.into_iter().chain(look_again_at).min(),
                     exit: None,
                 };
             }
@@ -356,11 +358,14 @@ mod tests {
     }
 
     #[rstest]
-    #[case::awaited_process(4242, true)]
-    #[case::unrelated_process(999, false)]
-    fn makes_a_session_due_when_its_awaited_process_exits(
-        #[case] exited_pid: u32,
-        #[case] due: bool,
+    #[case::sets_when_to_look_again(None, 4242, Some(6), vec![])]
+    #[case::keeps_an_earlier_deadline(Some(3), 4242, Some(3), vec![])]
+    #[case::leaves_other_processes(None, 999, None, vec![4242])]
+    fn stops_awaiting_a_process(
+        #[case] deadline: Option<i64>,
+        #[case] pid: u32,
+        #[case] expected_deadline: Option<i64>,
+        #[case] awaited: Vec<u32>,
     ) {
         let stopped = session(SessionStatus::Stopped, Engine::Claude);
         let mut schedule = Schedule::default();
@@ -370,18 +375,20 @@ mod tests {
             Some(Evaluation {
                 session: stopped,
                 wait: Wait {
-                    at: None,
+                    at: deadline.map(minutes),
                     exit: Some(4242),
                 },
             }),
         );
-        let awaited = schedule.awaited_exits().collect::<Vec<_>>();
 
-        schedule.process_exited(exited_pid, minutes(1));
+        schedule.stop_awaiting(pid, Some(minutes(6)));
 
         assert_eq!(
-            (awaited, schedule.take_due_pause(minutes(1))),
-            (vec![4242], ids(due)),
+            (
+                schedule.next_deadline(),
+                schedule.awaited_exits().collect::<Vec<_>>(),
+            ),
+            (expected_deadline.map(minutes), awaited),
         );
     }
 
