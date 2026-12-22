@@ -11,7 +11,6 @@ import { SessionLink } from '#components/session-link'
 import type { SyntaxCodeBlockLink } from '#components/syntax-code-block'
 
 export function useReferenceLinks() {
-  // Callers never assemble what a reference kind needs, so it is read here.
   const { sessionIds, onSelectSession } = useMarkdownSessionLinks()
   const scope = { sessionIds }
 
