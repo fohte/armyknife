@@ -78,6 +78,22 @@ impl LockGuard {
         )
     }
 
+    /// Running processes named by the document's lock file.
+    pub(super) fn live_holders(document_path: &Path) -> Vec<u32> {
+        // Records are replaced whole, so reading one needs no advisory lock.
+        let Ok(Some(record)) =
+            File::open(Self::lock_path(document_path)).and_then(|file| read_record(&file))
+        else {
+            return Vec::new();
+        };
+        record
+            .pids
+            .iter()
+            .copied()
+            .filter(|&pid| record.holder_is_alive(pid, &mut is_process_alive))
+            .collect()
+    }
+
     pub(crate) fn is_review_child_running(document_path: &Path) -> bool {
         matches!(
             inspect_lock(

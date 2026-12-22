@@ -16,11 +16,17 @@ const MAX_MESSAGE_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 /// by sweep gets no hook event until something wakes it, so without this pass
 /// nothing would ever retry its saved messages.
 pub(super) fn spawn_recent(sessions_dir: &Path, dry_run: bool) -> Result<usize> {
+    let sessions = store::list_all_sessions_from(sessions_dir)?;
+    Ok(spawn_recent_among(sessions, dry_run))
+}
+
+/// `spawn_recent` for the given sessions only.
+pub(super) fn spawn_recent_among(sessions: Vec<Session>, dry_run: bool) -> usize {
     let since = SystemTime::now()
         .checked_sub(MAX_MESSAGE_AGE)
         .unwrap_or(SystemTime::UNIX_EPOCH);
     spawn_recent_with(
-        sessions_dir,
+        sessions,
         dry_run,
         |session_id| {
             let orphaned = bg::recover_orphaned_workers(session_id, since, dry_run)?;
@@ -31,13 +37,13 @@ pub(super) fn spawn_recent(sessions_dir: &Path, dry_run: bool) -> Result<usize> 
 }
 
 fn spawn_recent_with(
-    sessions_dir: &Path,
+    sessions: Vec<Session>,
     dry_run: bool,
     mut has_recent: impl FnMut(&str) -> Result<bool>,
     mut spawn: impl FnMut(&str),
-) -> Result<usize> {
+) -> usize {
     let mut started = 0;
-    for session in store::list_all_sessions_from(sessions_dir)? {
+    for session in sessions {
         if !can_receive_redelivery(&session) {
             continue;
         }
@@ -61,10 +67,10 @@ fn spawn_recent_with(
             ),
         }
     }
-    Ok(started)
+    started
 }
 
-fn can_receive_redelivery(session: &Session) -> bool {
+pub(super) fn can_receive_redelivery(session: &Session) -> bool {
     // A signaled process is shutting down, so its socket could accept a message
     // and lose it. A later sweep confirms it `Paused`, and notify then wakes it.
     session.status != SessionStatus::Ended && !session.sweep_signaled
@@ -141,11 +147,11 @@ mod tests {
         has_recent: impl FnMut(&str) -> Result<bool>,
     ) -> (usize, Vec<String>) {
         let dir = sessions_dir(sessions);
+        let listed = store::list_all_sessions_from(dir.path()).expect("sessions should be listed");
         let mut spawned = Vec::new();
-        let started = spawn_recent_with(dir.path(), dry_run, has_recent, |session_id| {
+        let started = spawn_recent_with(listed, dry_run, has_recent, |session_id| {
             spawned.push(session_id.to_string())
-        })
-        .expect("pass should succeed");
+        });
         (started, spawned)
     }
 
