@@ -1073,6 +1073,7 @@ mod tests {
         let cache_home = TempDir::new().expect("cache home should be created");
         let session_id = "review-parent-session";
         let ready_file = document_path.with_extension("review-child-ready");
+        let worker_done_file = document_path.with_extension("review-parent-worker-done");
         let mut command = crate::infra::process::new_command(
             std::env::current_exe().expect("current test executable should be found"),
         );
@@ -1085,6 +1086,10 @@ mod tests {
             ])
             .env("ARMYKNIFE_REVIEW_TEST_DOCUMENT", &document_path)
             .env("ARMYKNIFE_REVIEW_TEST_READY_FILE", &ready_file)
+            .env(
+                "ARMYKNIFE_REVIEW_TEST_PARENT_WORKER_DONE_FILE",
+                &worker_done_file,
+            )
             .env("XDG_CACHE_HOME", cache_home.path())
             .env("ARMYKNIFE_SESSION_ID", session_id)
             .stdin(Stdio::null())
@@ -1095,7 +1100,7 @@ mod tests {
             .wait()
             .expect("review parent worker should exit");
 
-        assert_eq!(status.success(), true);
+        assert_eq!((status.success(), worker_done_file.exists()), (true, true));
     }
 
     #[test]
@@ -1110,6 +1115,10 @@ mod tests {
         );
         let ready_file = PathBuf::from(
             std::env::var_os("ARMYKNIFE_REVIEW_TEST_READY_FILE").expect("ready file path"),
+        );
+        let worker_done_file = PathBuf::from(
+            std::env::var_os("ARMYKNIFE_REVIEW_TEST_PARENT_WORKER_DONE_FILE")
+                .expect("worker completion file path"),
         );
         let session_id = std::env::var("ARMYKNIFE_SESSION_ID").expect("session ID");
         let sessions_dir = crate::commands::agent::store::sessions_dir()
@@ -1235,6 +1244,7 @@ mod tests {
                 4,
             ),
         );
+        std::fs::write(worker_done_file, "done").expect("worker completion marker should write");
     }
 
     // The exact diff format is covered by `shared::diff` tests; here we only
