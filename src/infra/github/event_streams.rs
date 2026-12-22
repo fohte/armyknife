@@ -13,12 +13,14 @@ use reqwest::{RequestBuilder, Response, StatusCode};
 use serde::Deserialize;
 use serde_json::json;
 
-use self::frame_reader::{Frame, FrameReader, IDLE_TIMEOUT};
+use self::frame_reader::{Frame, FrameReader};
 use super::client::GitHubClient;
 use super::error::{Result, api_error_from_response};
 
 const MIN_RETRY_DELAY: Duration = Duration::from_secs(1);
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(60);
+/// The HTTP client sets no timeout of its own, so a stalled request would never return.
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Deserialize)]
 struct Subscription {
@@ -29,7 +31,8 @@ impl GitHubClient {
     /// Subscribe to state changes (merged, closed, reopened, ...) of the pull request at `pr_url`
     /// and return the subscription ID. An existing subscription for it is returned as is.
     ///
-    /// Transient failures are retried indefinitely, so an error means that retrying cannot help.
+    /// Retried with backoff until GitHub accepts the request or rejects it with a client error
+    /// other than 429. A response body that cannot be read is an error and is not retried.
     pub async fn create_event_subscription(&self, pr_url: &str) -> Result<String> {
         let body = json!({
             "resource_url": pr_url,
@@ -39,7 +42,9 @@ impl GitHubClient {
             self.http.post(self.url("/event-subscriptions")).json(&body)
         })
         .await?;
-        Ok(response.json::<Subscription>().await?.id)
+        let subscription: Subscription =
+            tokio::time::timeout(RESPONSE_TIMEOUT, response.json()).await??;
+        Ok(subscription.id)
     }
 
     /// Delete a subscription. Its open streams stay open, so drop them first.
@@ -76,12 +81,12 @@ pub struct EventStream<'a> {
     client: &'a GitHubClient,
     route: String,
     reader: Option<FrameReader>,
-    /// Consecutive connections that failed or were lost before delivering anything.
+    /// Failed requests and lost connections since the stream last delivered anything.
     failures: u32,
 }
 
 impl EventStream<'_> {
-    /// Wait for the next event. An error means that retrying cannot help.
+    /// Wait for the next event. An error means that GitHub refused the stream for good.
     pub async fn next_event(&mut self) -> Result<StreamEvent> {
         loop {
             let Some(reader) = &mut self.reader else {
@@ -105,7 +110,11 @@ impl EventStream<'_> {
                     return Ok(StreamEvent::Changed);
                 }
                 Some(Frame::SubscriptionEnded) => return Ok(StreamEvent::SubscriptionEnded),
-                Some(Frame::Reconnect) | None => {
+                frame @ (Some(Frame::Reconnect) | None) => {
+                    tracing::info!(
+                        event = "github.event_stream.disconnected",
+                        requested = frame.is_some(),
+                    );
                     self.reader = None;
                     self.failures += 1;
                 }
@@ -126,25 +135,37 @@ async fn send_with_backoff(
             // ast-grep-ignore: no-polling-timer
             tokio::time::sleep(retry_delay(*failures).max(retry_after)).await;
         }
-        retry_after = match tokio::time::timeout(IDLE_TIMEOUT, request().send()).await {
+        let (reason, delay) = match tokio::time::timeout(RESPONSE_TIMEOUT, request().send()).await {
             Ok(Ok(response)) if response.status().is_success() => return Ok(response),
             Ok(Ok(response)) => {
                 let status = response.status();
-                // Other client errors, such as 403, 404 and 422, would fail the same way again.
+                // The API docs say not to retry a 403 or 404, and the other client errors need a
+                // new token or request. So all but 429 are final, even a rate-limit 403.
                 if status.is_client_error() && status != StatusCode::TOO_MANY_REQUESTS {
-                    let body: serde_json::Value = response.json().await.unwrap_or_default();
+                    let body = tokio::time::timeout(RESPONSE_TIMEOUT, response.json()).await;
+                    let body = match body {
+                        Ok(Ok(body)) => body,
+                        _ => serde_json::Value::Null,
+                    };
                     return Err(api_error_from_response(status.as_u16(), &body).into());
                 }
-                response
+                let delay = response
                     .headers()
                     .get(RETRY_AFTER)
                     .and_then(|value| value.to_str().ok()?.parse::<u64>().ok())
-                    .map_or(Duration::ZERO, Duration::from_secs)
+                    .map_or(Duration::ZERO, Duration::from_secs);
+                (status.to_string(), delay)
             }
-            // The request failed or got no response in time.
-            _ => Duration::ZERO,
+            Ok(Err(error)) => (error.to_string(), Duration::ZERO),
+            Err(elapsed) => (elapsed.to_string(), Duration::ZERO),
         };
+        retry_after = delay;
         *failures += 1;
+        tracing::warn!(
+            event = "github.event_stream.request_failed",
+            failures = *failures,
+            %reason,
+        );
     }
 }
 
@@ -303,5 +324,43 @@ mod tests {
         let event = client.event_stream("sub_1").next_event().await.unwrap();
 
         assert_eq!(event, StreamEvent::Connected);
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn should_wait_as_long_as_retry_after_asks() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(503).insert_header("retry-after", "2"))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .respond_with(sse(""))
+            .mount(&server)
+            .await;
+        let client = client_for(&server);
+        let started_at = std::time::Instant::now();
+
+        let event = client.event_stream("sub_1").next_event().await.unwrap();
+
+        assert_eq!(
+            (event, started_at.elapsed() >= Duration::from_secs(2)),
+            (StreamEvent::Connected, true),
+        );
+    }
+
+    #[rstest]
+    #[case::first(1, 1)]
+    #[case::doubled_twice(3, 4)]
+    #[case::capped(8, 60)]
+    #[case::far_past_the_cap(u32::MAX, 60)]
+    fn should_back_off_exponentially_up_to_the_cap(#[case] failures: u32, #[case] base_secs: u64) {
+        let base = Duration::from_secs(base_secs);
+
+        let delay = retry_delay(failures);
+
+        assert!(delay >= base && delay < base * 3 / 2, "{delay:?}");
     }
 }

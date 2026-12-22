@@ -7,7 +7,7 @@ use futures_util::stream::BoxStream;
 use serde::Deserialize;
 
 /// GitHub sends a heartbeat within this interval, so a connection silent for longer is dead.
-pub(super) const IDLE_TIMEOUT: Duration = Duration::from_secs(15);
+const IDLE_TIMEOUT: Duration = Duration::from_secs(15);
 /// Bounds memory use if a line never ends; real lines are a few hundred bytes.
 const MAX_LINE_BYTES: usize = 64 * 1024;
 
@@ -139,6 +139,14 @@ mod tests {
         "#},
         vec![Frame::Reconnect],
     )]
+    #[case::end_with_an_unknown_outcome(
+        indoc! {r#"
+            event: github.stream.end
+            data: {"outcome":"paused"}
+
+        "#},
+        vec![Frame::Reconnect],
+    )]
     #[case::end_of_subscription(
         indoc! {r#"
             event: github.stream.end
@@ -157,18 +165,28 @@ mod tests {
     }
 
     #[rstest]
+    #[case::silent_past_the_heartbeat_interval(
+        indoc! {"
+            : heartbeat
+        "}.to_string(),
+        vec![Frame::Heartbeat],
+        15,
+    )]
+    #[case::sending_a_line_that_never_ends("a".repeat(MAX_LINE_BYTES + 1), vec![], 0)]
     #[tokio::test(start_paused = true)]
-    async fn should_give_up_on_a_connection_silent_past_the_heartbeat_interval() {
-        let body = body_of(": heartbeat\n", 1024)
-            .chain(stream::pending())
-            .boxed();
+    async fn should_give_up_on_a_broken_connection(
+        #[case] text: String,
+        #[case] expected: Vec<Frame>,
+        #[case] waited_secs: u64,
+    ) {
+        let body = body_of(&text, 1024).chain(stream::pending()).boxed();
         let started_at = tokio::time::Instant::now();
 
         let frames = read_frames(body).await;
 
         assert_eq!(
             (frames, started_at.elapsed().as_secs()),
-            (vec![Frame::Heartbeat], 15),
+            (expected, waited_secs),
         );
     }
 }
