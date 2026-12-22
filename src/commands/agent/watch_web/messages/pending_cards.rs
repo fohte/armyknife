@@ -258,7 +258,7 @@ mod tests {
             "sample-session",
             "Review the sample flow",
             &messages,
-            &[proposal.clone()],
+            std::slice::from_ref(&proposal),
             &[todo],
         );
 

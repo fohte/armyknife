@@ -10,7 +10,6 @@ use axum::http::header::CONTENT_TYPE;
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 
-use super::ChatItem;
 use super::conversation::{
     load_conversation_with_initial_tail_window, load_conversation_with_queued_prompts,
     load_conversation_with_queued_prompts_for_range,
