@@ -5,6 +5,7 @@ import { getPendingCritReviewUrl } from '#components/conversation-crit-url'
 import { reviewDocumentBodyForSession } from '#components/review-document-operation'
 import { ReviewDocumentPanelContainer } from '#components/review-document-panel-container'
 import type { ReviewDocumentSummariesState } from '#components/review-document-summary'
+import { ReviewDraftSwitcher } from '#components/review-draft-switcher'
 import { RunningTasksPanel } from '#components/running-tasks-panel'
 import { getSessionPullRequests } from '#components/session-pull-request-utils'
 import type { SessionStatusPanelTab } from '#components/session-status-panel'
@@ -258,69 +259,76 @@ export function useConversationStatusPanel({
             count: reviewTabCount,
             visible: true,
             showCount: true,
-            content:
-              selectedSummary === null ? (
-                reviewDocumentSummaries?.status === 'unavailable' ? (
-                  <div className="session-tree-feedback" role="alert">
-                    Could not load open drafts: {reviewDocumentSummaries.error}
-                    {onRetryReviewDocumentSummaries === undefined ? null : (
-                      <button
-                        type="button"
-                        onClick={onRetryReviewDocumentSummaries}
-                      >
-                        Retry drafts
-                      </button>
-                    )}
-                  </div>
-                ) : (
+            content: (
+              <ReviewDraftSwitcher
+                summaries={reviewDocuments}
+                selectedId={selectedDocumentId}
+                onSelect={setSelectedReviewDocumentId}
+              >
+                {selectedSummary === null ? (
+                  reviewDocumentSummaries?.status === 'unavailable' ? (
+                    <div className="session-tree-feedback" role="alert">
+                      Could not load open drafts:{' '}
+                      {reviewDocumentSummaries.error}
+                      {onRetryReviewDocumentSummaries === undefined ? null : (
+                        <button
+                          type="button"
+                          onClick={onRetryReviewDocumentSummaries}
+                        >
+                          Retry drafts
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="session-tree-feedback" role="status">
+                      {reviewDocumentSummaries === null
+                        ? 'Loading drafts…'
+                        : 'No open drafts.'}
+                    </div>
+                  )
+                ) : reviewDocumentState === null ||
+                  reviewDocumentState.sessionId !== session.id ||
+                  (reviewDocumentState.loading &&
+                    reviewDocumentState.document === null) ? (
                   <div className="session-tree-feedback" role="status">
-                    {reviewDocumentSummaries === null
-                      ? 'Loading drafts…'
-                      : 'No open drafts.'}
+                    Loading draft…
                   </div>
-                )
-              ) : reviewDocumentState === null ||
-                reviewDocumentState.sessionId !== session.id ||
-                (reviewDocumentState.loading &&
-                  reviewDocumentState.document === null) ? (
-                <div className="session-tree-feedback" role="status">
-                  Loading draft…
-                </div>
-              ) : reviewDocumentState.error !== null &&
-                reviewDocumentState.document === null ? (
-                <div className="session-tree-feedback" role="alert">
-                  Could not load the draft: {reviewDocumentState.error}
-                  <button type="button" onClick={retrySelectedReviewDocument}>
-                    Retry draft
-                  </button>
-                </div>
-              ) : reviewDocumentState.document === null ? null : (
-                <ReviewDocumentPanelContainer
-                  sessionId={session.id}
-                  sessionTitle={session.title}
-                  summary={selectedSummary}
-                  summaries={reviewDocuments}
-                  state={reviewDocumentState}
-                  setStates={setReviewDocumentStates}
-                  updateState={updateSelectedReviewDocument}
-                  invalidateReads={invalidateReviewDocumentReads}
-                  refreshDocument={refreshSelectedReviewDocument}
-                  run={run}
-                  feedback={actionFeedback}
-                  {...(actionTimelineIndex === undefined
-                    ? {}
-                    : { actionTimelineIndex })}
-                  isMobile={isMobile}
-                  onSelectDocument={setSelectedReviewDocumentId}
-                  onOpenConflict={() => {
-                    setActivePanelTabId('review-document')
-                    if (!statusPanelOpenRef.current) onOpenStatusPanel?.()
-                  }}
-                  onOpenFocus={() => {
-                    if (!isMobile) setReviewFocusOpen(true)
-                  }}
-                />
-              ),
+                ) : reviewDocumentState.error !== null &&
+                  reviewDocumentState.document === null ? (
+                  <div className="session-tree-feedback" role="alert">
+                    Could not load the draft: {reviewDocumentState.error}
+                    <button type="button" onClick={retrySelectedReviewDocument}>
+                      Retry draft
+                    </button>
+                  </div>
+                ) : reviewDocumentState.document === null ? null : (
+                  <ReviewDocumentPanelContainer
+                    sessionId={session.id}
+                    sessionTitle={session.title}
+                    summary={selectedSummary}
+                    state={reviewDocumentState}
+                    setStates={setReviewDocumentStates}
+                    updateState={updateSelectedReviewDocument}
+                    invalidateReads={invalidateReviewDocumentReads}
+                    refreshDocument={refreshSelectedReviewDocument}
+                    run={run}
+                    feedback={actionFeedback}
+                    {...(actionTimelineIndex === undefined
+                      ? {}
+                      : { actionTimelineIndex })}
+                    isMobile={isMobile}
+                    onSelectDocument={setSelectedReviewDocumentId}
+                    onOpenConflict={() => {
+                      setActivePanelTabId('review-document')
+                      if (!statusPanelOpenRef.current) onOpenStatusPanel?.()
+                    }}
+                    onOpenFocus={() => {
+                      if (!isMobile) setReviewFocusOpen(true)
+                    }}
+                  />
+                )}
+              </ReviewDraftSwitcher>
+            ),
           },
         ]
       : []),

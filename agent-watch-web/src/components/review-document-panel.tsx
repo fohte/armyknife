@@ -30,12 +30,10 @@ import type { JsonValue } from '#types'
 
 type ReviewDocumentPanelProps = {
   summary?: ReviewDocumentSummary
-  summaries?: readonly ReviewDocumentSummary[]
   relatedIssueTitles?: Readonly<Record<string, string>> | undefined
   isMobile?: boolean
   canSave?: boolean
   canFinish?: boolean
-  onSelectDocument?: (id: string) => void
   onOpenFocus?: () => void
   baseDocument?: ReviewDocumentResponse | null
   frontmatter: JsonValue
@@ -221,12 +219,10 @@ function FieldEditor({
 
 export function ReviewDocumentPanel({
   summary,
-  summaries = [],
   relatedIssueTitles,
   isMobile = false,
   canSave = true,
   canFinish = true,
-  onSelectDocument = () => undefined,
   onOpenFocus = () => undefined,
   baseDocument = null,
   frontmatter,
@@ -296,7 +292,6 @@ export function ReviewDocumentPanel({
     >
       <ReviewDocumentNavigation
         {...(summary === undefined ? {} : { summary })}
-        summaries={summaries}
         title={
           isJsonObject(frontmatter) && typeof frontmatter['title'] === 'string'
             ? frontmatter['title']
@@ -334,7 +329,6 @@ export function ReviewDocumentPanel({
             onFrontmatterChange({ ...frontmatter, title })
           }
         }}
-        onSelectDocument={onSelectDocument}
       />
       <div className="review-document-content">
         <ReviewDocumentPanelConflictStatus
