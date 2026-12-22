@@ -34,7 +34,7 @@ impl MessageEpochCursor {
             return None;
         }
         let leading_stored_attachments =
-            stored_attachment_identities(&messages[..first_anchor_index])?;
+            stored_attachment_identities(&messages[..first_anchor_index]);
         let leading_stored_digest = (!leading_stored_attachments.is_empty())
             .then(|| message_digest(&leading_stored_attachments))
             .flatten();
@@ -114,10 +114,18 @@ impl MessageEpochCursor {
             }
             let anchor_index = message_digests[start].0;
             let resolved_start = if self.version == EPOCH_CURSOR_VERSION {
-                let card_offset = messages[..anchor_index]
+                let ignored_prefix = messages[..anchor_index]
                     .iter()
-                    .filter_map(card_epoch_identity)
-                    .filter(|identity| self.anchor_card_ids.contains(identity))
+                    .rev()
+                    .take_while(|message| {
+                        is_stored_attachment(message)
+                            || card_epoch_identity(message)
+                                .is_some_and(|identity| self.anchor_card_ids.contains(&identity))
+                    })
+                    .collect::<Vec<_>>();
+                let card_offset = ignored_prefix
+                    .iter()
+                    .filter_map(|message| card_epoch_identity(message))
                     .count();
                 let Some(prefix_start) =
                     anchor_index.checked_sub(self.anchor_offset.saturating_add(card_offset))
@@ -209,11 +217,21 @@ fn card_epoch_identity(message: &ChatItem) -> Option<(u8, i64)> {
     }
 }
 
-fn stored_attachment_identities(messages: &[ChatItem]) -> Option<Vec<ChatItem>> {
+fn stored_attachment_identities(messages: &[ChatItem]) -> Vec<ChatItem> {
     messages
         .iter()
         .filter_map(stored_attachment_identity)
         .collect()
+}
+
+fn is_stored_attachment(message: &ChatItem) -> bool {
+    matches!(
+        message,
+        ChatItem::FileAttachment {
+            origin: FileAttachmentOrigin::Stored,
+            ..
+        }
+    )
 }
 
 fn leading_attachments_digest(messages: &[ChatItem]) -> Option<String> {
@@ -303,9 +321,7 @@ fn leading_stored_attachments_match_v6(
     }) {
         return false;
     }
-    let Some(attachments) = stored_attachment_identities(prefix) else {
-        return false;
-    };
+    let attachments = stored_attachment_identities(prefix);
     attachments.len() == expected_count
         && if expected_count == 0 {
             expected_digest.is_none()
@@ -390,7 +406,7 @@ mod tests {
 
     #[test]
     fn epoch_anchor_survives_cards_moving_from_the_tail_to_their_creation_time() {
-        let assistants = (0..40)
+        let assistants = (0..60)
             .map(|index| ChatItem::Assistant {
                 id: Some(format!("fixture-message-{index}")),
                 text: format!("Fixture message {index}."),
@@ -438,13 +454,16 @@ mod tests {
             resolution: Some(TodoResolution::Completed),
             ..pending_todo.clone()
         };
-        let mut previous_messages = assistants.clone();
+        let mut previous_messages = vec![stored_attachment()];
+        previous_messages.extend(assistants[20..].iter().cloned());
         previous_messages.extend([pending_proposal, pending_todo]);
-        let mut current_messages = vec![resolved_proposal, resolved_todo];
-        current_messages.extend(assistants);
+        let mut current_messages = assistants[..20].to_vec();
+        current_messages.push(stored_attachment());
+        current_messages.extend([resolved_proposal, resolved_todo]);
+        current_messages.extend(assistants[20..].iter().cloned());
         let cursor = MessageEpochCursor::from_messages(&previous_messages).unwrap();
 
-        assert_eq!(cursor.find_start(&current_messages), Some(0));
+        assert_eq!(cursor.find_start(&current_messages), Some(20));
     }
 
     #[test]
@@ -500,7 +519,12 @@ mod tests {
             text: format!("Fixture message {index}."),
             timestamp: None,
         }));
-        let cursor = MessageEpochCursor::from_messages(&messages).unwrap();
+        let mut cursor = MessageEpochCursor::from_messages(&messages).unwrap();
+        cursor.version = 5;
+        let cursor = cursor
+            .encode()
+            .and_then(|encoded| MessageEpochCursor::decode(&encoded))
+            .unwrap();
         let mut reparsed_messages = messages.clone();
         reparsed_messages.remove(0);
 

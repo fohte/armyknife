@@ -2507,6 +2507,18 @@ const answeredProposal = {
   answer: { choice: 0, comment: 'Use the first option.' },
   resolved: true,
 }
+const ownProposalPendingCard: PendingCard = {
+  sessionId: session.id,
+  sessionTitle: session.title,
+  own: true,
+  item: { ...proposalMessage, createdAt: '2026-01-01T00:00:00Z' },
+}
+const ownTodoPendingCard: PendingCard = {
+  sessionId: session.id,
+  sessionTitle: session.title,
+  own: true,
+  item: { ...todoMessage, createdAt: '2026-01-01T00:00:00Z' },
+}
 const completedTodo = {
   ...todoMessage,
   completed: true,
@@ -2581,6 +2593,19 @@ const conversationConfirmationCases: [
     false,
   ],
   [
+    'keeps an own proposal answer pending while its card remains',
+    {
+      type: 'proposal_answer',
+      sessionId: session.id,
+      seq: proposalMessage.seq,
+      choice: 0,
+      comment: 'Use the first option.',
+    },
+    { ...conversation, pendingDescendantCards: [ownProposalPendingCard] },
+    allowedActions,
+    false,
+  ],
+  [
     'confirms a proposal answer from the resolved proposal',
     {
       type: 'proposal_answer',
@@ -2624,6 +2649,19 @@ const conversationConfirmationCases: [
       comment: 'Done.',
     },
     conversation,
+    allowedActions,
+    false,
+  ],
+  [
+    'keeps an own to-do resolution pending while its card remains',
+    {
+      type: 'todo_resolve',
+      sessionId: session.id,
+      seq: todoMessage.seq,
+      resolution: 'completed',
+      comment: 'Done.',
+    },
+    { ...conversation, pendingDescendantCards: [ownTodoPendingCard] },
     allowedActions,
     false,
   ],

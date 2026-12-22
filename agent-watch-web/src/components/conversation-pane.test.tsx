@@ -8609,6 +8609,7 @@ it('posts a proposal answer to its sequence route and refreshes the conversation
   expect(
     container.querySelector('.conversation-scroll .chat-proposal-card'),
   ).toBeNull()
+  expect(container.querySelector('.pending-cards-line')).toBeNull()
   proposalAnswered = true
   await act(async () => {
     resolveAnswerPost?.(new Response(null, { status: 204 }))

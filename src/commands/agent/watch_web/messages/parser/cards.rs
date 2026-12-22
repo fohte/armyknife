@@ -163,7 +163,7 @@ pub(in crate::commands::agent::watch_web::messages) fn cards_from_sources(
     cards.extend(proposals.iter().map(|proposal| {
         TimedCard::new(
             CardKind::Proposal,
-            Some(proposal.position_timestamp()),
+            Some(proposal.created_at),
             proposal.seq,
             is_pending_card(&proposal.item),
             proposal.item.clone(),

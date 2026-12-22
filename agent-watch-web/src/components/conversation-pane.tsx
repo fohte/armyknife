@@ -220,6 +220,19 @@ export function ConversationPane({
       }),
     [conversation.pendingDescendantCards, pendingOperations, session.id],
   )
+  const pendingCardOperationKeys = useMemo(
+    () =>
+      pendingConversationOperations.flatMap(({ operation }) => {
+        if (operation.type === 'proposal_answer') {
+          return [`${operation.sessionId}:proposal:${String(operation.seq)}`]
+        }
+        if (operation.type === 'todo_resolve') {
+          return [`${operation.sessionId}:todo:${String(operation.seq)}`]
+        }
+        return []
+      }),
+    [pendingConversationOperations],
+  )
   const nextMessageCountBefore = useRef<number | null>(null)
   useEffect(() => {
     nextMessageCountBefore.current = pendingConversationOperations.reduce(
@@ -373,6 +386,7 @@ export function ConversationPane({
       vibeMode={conversation.vibeMode ?? session.vibeMode}
       sessions={sessions}
       messages={messages}
+      pendingCardOperationKeys={pendingCardOperationKeys}
       {...(displayedConversation.pendingDescendantCards === undefined
         ? {}
         : {

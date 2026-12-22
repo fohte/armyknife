@@ -13,12 +13,6 @@ pub(super) struct ProposalItem {
     pub(super) item: ChatItem,
 }
 
-impl ProposalItem {
-    pub(super) fn position_timestamp(&self) -> DateTime<Utc> {
-        self.created_at
-    }
-}
-
 pub(super) fn proposal_chat_item(proposal: &AgentProposal) -> Result<ProposalItem> {
     let body: ProposalBody = serde_json::from_str(&proposal.body)
         .with_context(|| format!("parsing proposal {} body", proposal.seq))?;
