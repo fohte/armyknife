@@ -10,10 +10,10 @@ use chrono::{DateTime, Utc};
 use tokio::sync::mpsc;
 
 use super::super::dead_sessions::{self, Liveness};
+use super::super::merged_close::{self, MergedCheck};
 use super::super::pause::{RETRY_AFTER, after};
 use super::super::{
-    crit_cleanup, merged_close, review_marker_cleanup, tmpdir_cleanup, undelivered_redelivery,
-    with_live_probe,
+    crit_cleanup, review_marker_cleanup, tmpdir_cleanup, undelivered_redelivery, with_live_probe,
 };
 use super::jobs::{Jobs, Pass};
 use super::subscriptions::Subscriptions;
@@ -315,7 +315,18 @@ impl Followups {
             },
         )
         .await;
-        let checked = retry_if_failed(&mut self.jobs, checked, Pass::MergedClose, &due, now);
+        self.take_in_check(checked, &due, now);
+    }
+
+    /// Follows the pull requests a check of `due` found, or has them checked
+    /// again if it could not look.
+    fn take_in_check(&mut self, checked: Result<MergedCheck>, due: &[String], now: DateTime<Utc>) {
+        // Unlike `sweep run`, nothing else would come back to these sessions.
+        let checked = checked.and_then(|checked| {
+            anyhow::ensure!(!checked.unreached, "pull requests could not be fetched");
+            Ok(checked)
+        });
+        let checked = retry_if_failed(&mut self.jobs, checked, Pass::MergedClose, due, now);
         if let Some(checked) = checked {
             self.follow_open_prs(checked.open_prs, GitHubClient::get);
         }
@@ -930,6 +941,21 @@ mod tests {
         followups.jobs.run_at(Pass::Tmpdir, SESSION_ID, Some(now));
 
         followups.run_due(now, &[], &Config::default()).await;
+
+        assert_eq!(followups.next_deadline(), after(now, RETRY_AFTER));
+    }
+
+    #[rstest]
+    fn merge_check_that_could_not_reach_github_is_retried() {
+        let root = TempDir::new().expect("temp dir");
+        let mut followups = followups(root.path());
+        let now = Utc::now();
+        let unreached = MergedCheck {
+            unreached: true,
+            ..MergedCheck::default()
+        };
+
+        followups.take_in_check(Ok(unreached), &[SESSION_ID.to_string()], now);
 
         assert_eq!(followups.next_deadline(), after(now, RETRY_AFTER));
     }

@@ -41,7 +41,7 @@ Set `agent.auto_pause.enabled: false` to disable only the auto-pause pass. Dead-
 
 - **Auto-pause, Codex turn reconciliation, and unreported-stop notifications** run when their deadlines come. A process that ignores a shutdown request is asked again after five minutes.
 - **Dead-session recovery** runs a minute after the session's process exits, which leaves time for its end to be recorded.
-- **Merged-worktree close** runs at daemon start, when a session becomes `Stopped` or `Paused` with no background task, and when the open pull request of such a session changes on GitHub. A check that cannot reach GitHub waits for the next such event.
+- **Merged-worktree close** runs at daemon start, when a session becomes `Stopped` or `Paused` with no background task, and when the open pull request of such a session changes on GitHub. A check that cannot reach GitHub is retried after five minutes.
 - **Notification retries** run when a session's status changes or a background task's process exits. A failed retry waits for the next such event.
 - **Local link cleanup** runs five minutes after a link is added and when the Crit daemon serving one exits. Other web UI servers are not waited on, so their links are cleared only at those times or at daemon start.
 - **Review marker cleanup** runs when the processes holding a review exit.
