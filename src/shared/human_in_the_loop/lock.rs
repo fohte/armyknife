@@ -114,6 +114,25 @@ impl LockGuard {
         &self.lock_id
     }
 
+    pub(crate) fn review_child_pid(&self) -> Result<Option<u32>> {
+        let Some(file) = open_existing_lock(&self.lock_path)? else {
+            return Ok(None);
+        };
+        let _file_lock = AdvisoryLock::exclusive(&file)?;
+        if !same_file_at_path(&file, &self.lock_path) {
+            return Ok(None);
+        }
+
+        let Some(record) = read_record(&file)? else {
+            return Ok(None);
+        };
+        if record.id != self.lock_id {
+            return Ok(None);
+        }
+
+        Ok(record.pids.get(1).copied())
+    }
+
     /// Prevent this guard from removing the lock file on drop.
     pub fn disarm(&mut self) {
         self.disarmed = true;
