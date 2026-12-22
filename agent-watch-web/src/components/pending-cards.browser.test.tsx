@@ -5,9 +5,14 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
+import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { PendingCards } from '#components/pending-cards'
 import { sessionWaitingForCritReview } from '#components/pending-cards-fixtures.test'
 import { clearSessionAttachments } from '#components/use-attachments'
+import {
+  createReferencedItemStores,
+  ReferencedItemsContext,
+} from '#referenced-items'
 import type { PendingCard, Session, SessionActions } from '#types'
 
 vi.mock('#components/bang-command', () => ({
@@ -255,6 +260,7 @@ afterEach(() => {
   root = null
   container.remove()
   viewedFrom.hostname = null
+  vi.unstubAllGlobals()
   clearSessionAttachments(session.id)
   clearSessionAttachments('draft-session')
   clearSessionAttachments('attachment-session')
@@ -882,3 +888,65 @@ it.each([
     boundary.remove()
   },
 )
+
+it('opens a tq link from a sheet that leaves the phone list open', async () => {
+  const task = {
+    number: 2048,
+    title: 'Pass the retry limit through the config',
+    state: 'todo',
+    priority: 2,
+    labels: [],
+  }
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(() =>
+      Promise.resolve(
+        new Response(JSON.stringify({ tasks: { found: [task], failed: [] } })),
+      ),
+    ),
+  )
+  const card: PendingCard = {
+    ...todo,
+    item: { ...todoItem, detail: 'Check tq-2048 first.' },
+  }
+  const items = createReferencedItemStores()
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ReferencedItemsContext.Provider value={items}>
+        <MarkdownSessionLinksProvider sessions={[]} isMobile>
+          <PendingCards
+            {...props({ cards: [card], isMobile: true, defaultOpen: true })}
+          />
+        </MarkdownSessionLinksProvider>
+      </ReferencedItemsContext.Provider>,
+    )
+  })
+  // Lets the lookup answer. The link is renamed when it does, so clicking it
+  // before that loses it.
+  await act(async () => {
+    await new Promise((resolve) => window.setTimeout(resolve, 50))
+  })
+
+  await click('.pending-cards-sheet .reference-link')
+  const button = requireElement(
+    document.querySelector<HTMLAnchorElement>('.reference-card-action > a'),
+  )
+  // Records the press without opening a tab.
+  const press = vi.fn((event: Event) => {
+    event.preventDefault()
+  })
+  button.addEventListener('click', press)
+  await click('.reference-card-action > a')
+
+  const getActual = () => ({
+    presses: press.mock.calls.length,
+    sheets: Array.from(document.querySelectorAll('[role="dialog"]'), (sheet) =>
+      sheet.getAttribute('aria-label'),
+    ),
+  })
+  expect(getActual()).toEqual({
+    presses: 1,
+    sheets: ['1 waiting for you'],
+  })
+})

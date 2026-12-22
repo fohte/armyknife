@@ -186,7 +186,25 @@ export function ReviewDocumentPanel({
           ) : null
         }
       />
-      <div className="review-document-content">
+      <div
+        className="review-document-content"
+        onMouseDown={(event) => {
+          if (event.button !== 0 || event.defaultPrevented) return
+          const target = event.target
+          if (!(target instanceof Element)) return
+          if (target.closest('a, button, input[type="checkbox"]') === null)
+            return
+          const focusedElement = document.activeElement
+          event.preventDefault()
+          window.addEventListener(
+            'mouseup',
+            () => {
+              if (focusedElement instanceof HTMLElement) focusedElement.blur()
+            },
+            { capture: true, once: true },
+          )
+        }}
+      >
         {refreshError === null || conflict === 'compare' ? null : (
           <ReviewDocumentPanelConflictStatus
             status={{ type: 'refresh-error', message: refreshError }}

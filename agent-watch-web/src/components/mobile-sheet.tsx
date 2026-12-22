@@ -44,19 +44,33 @@ export function MobileSheet({
   useEffect(() => {
     if (!canDismiss) return
 
+    // A sheet opened from this one is in a portal, outside this one's DOM.
+    const isInAnotherSheet = (target: EventTarget | null) => {
+      const sheet =
+        target instanceof Element
+          ? target.closest('.mobile-sheet-overlay')
+          : null
+      return sheet !== null && sheet !== overlayRef.current
+    }
+
     const handlePointerDown = (event: PointerEvent) => {
       const overlay = overlayRef.current
       if (
         event.target instanceof Node &&
         overlay !== null &&
-        !overlay.contains(event.target)
+        !overlay.contains(event.target) &&
+        !isInAnotherSheet(event.target)
       ) {
         onClose()
       }
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) {
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        isInAnotherSheet(event.target)
+      ) {
         return
       }
       event.preventDefault()

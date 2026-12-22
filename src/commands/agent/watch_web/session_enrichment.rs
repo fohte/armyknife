@@ -659,8 +659,10 @@ mod tests {
             number: 1,
             title: "example task".to_string(),
             status: None,
+            status_reason: None,
             updated_at: None,
             priority,
+            labels: Vec::new(),
             project_id: None,
             github_links: Vec::new(),
         }

@@ -33,6 +33,8 @@ a gh pr-review reply push 42 -R example-org/example-repo
 
 The `--no-review` option for `a gh pr-review reply push` skips editor approval only when vibe mode is enabled and the target repository is allowed; see [vibe mode](../agent/vibe-mode.md) for the requirements on no-review operations. Push checks for conflicting remote changes on threads with a draft reply or resolution action. A successful push also asks an open review session for that file to finish. A successful watch-web `Post replies` action also ends the reply review. Dry runs and pushes with no changes do not need editor approval.
 
+If posting a reply returns an error, rerun the push with the draft unchanged. Push checks its saved per-thread post attempts and refreshes `threads.md` when it finds a matching reply, without posting it again. If a push stopped partway through several replies, the next run posts only replies that are still missing.
+
 While a reply review is open, it also finishes when the PR is merged or closed. It finishes too when at least one thread has a local reply draft and every thread with a draft or a ticked `resolve` box is resolved on GitHub. These automatic completions, like completion by a push, are reported separately from an explicit approval: `reply review` returns 5.
 
 Unsaved editor input can [defer these automatic completions](../human-in-the-loop.md). The GitHub state monitor retries on its next polling interval; a reply push reports a warning and succeeds without retrying the finish request.

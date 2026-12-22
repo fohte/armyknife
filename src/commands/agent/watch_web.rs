@@ -1083,7 +1083,8 @@ mod tests {
             (
                 StatusCode::OK,
                 Some("application/json".to_owned()),
-                r#"{"sessions":[]}"#.to_owned(),
+                r#"{"sessions":[],"tasks":{"found":[],"failed":[]},"github":{"found":[],"failed":[]}}"#
+                    .to_owned(),
             )
         );
     }

@@ -1,17 +1,17 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use super::client::GitHubClient;
 use super::error::Result;
 use super::pr::{PR_PROGRESS_FIELDS, PrProgressInfo, parse_pr_progress_node};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-/// Identifies a pull request by repository and number.
+/// Identifies a pull request or issue by repository and number.
 pub struct PrNumberQuery {
     /// GitHub repository owner.
     pub owner: String,
     /// GitHub repository name.
     pub repo: String,
-    /// Pull request number.
+    /// Pull request or issue number.
     pub number: u64,
 }
 
@@ -45,7 +45,7 @@ impl PrNumberQuery {
     }
 }
 
-const BATCH_SIZE: usize = 50;
+pub(super) const BATCH_SIZE: usize = 50;
 
 impl GitHubClient {
     /// Fetches pull request details and CI status for multiple PR numbers.
@@ -68,81 +68,87 @@ impl GitHubClient {
             return Ok(HashMap::new());
         }
 
-        let mut repo_queries: HashMap<(String, String), Vec<(usize, u64)>> = HashMap::new();
-        for (index, query) in queries.iter().enumerate() {
-            repo_queries
-                .entry((query.owner.clone(), query.repo.clone()))
-                .or_default()
-                .push((index, query.number));
-        }
+        let batch = number_batch(queries, |number| {
+            format!("pullRequest(number: {number}) {{ {PR_PROGRESS_FIELDS} }}")
+        });
+        let response: serde_json::Value = self
+            .graphql_with_partial_data(&batch.query, batch.variables)
+            .await?;
 
-        let mut variable_defs = Vec::new();
-        let mut variables = serde_json::Map::new();
-        let mut query_parts = Vec::new();
-        let mut aliases: HashMap<String, HashMap<String, PrNumberQuery>> = HashMap::new();
+        Ok(queries
+            .iter()
+            .zip(&batch.aliases)
+            .map(|(query, (repo_alias, item_alias))| {
+                let progress = parse_pr_progress_node(&response[repo_alias][item_alias]);
+                (query.key(), progress)
+            })
+            .collect())
+    }
+}
 
-        for (repo_index, ((owner, repo), pull_requests)) in repo_queries.iter().enumerate() {
-            let repo_alias = format!("repo{repo_index}");
-            let owner_var = format!("owner_{repo_index}");
-            let repo_var = format!("repoName_{repo_index}");
-            variable_defs.push(format!("${owner_var}: String!"));
-            variable_defs.push(format!("${repo_var}: String!"));
-            variables.insert(owner_var.clone(), serde_json::Value::String(owner.clone()));
-            variables.insert(repo_var.clone(), serde_json::Value::String(repo.clone()));
+/// A GraphQL query that looks up several numbers at once, grouped by repository.
+pub(super) struct NumberBatch {
+    pub(super) query: String,
+    pub(super) variables: serde_json::Value,
+    /// Repository and item aliases of each input query, in input order.
+    pub(super) aliases: Vec<(String, String)>,
+}
 
-            let mut pull_request_parts = Vec::new();
-            let mut repo_aliases = HashMap::new();
-            for (pull_request_index, (query_index, number)) in pull_requests.iter().enumerate() {
-                let pull_request_alias = format!("pr{pull_request_index}");
-                let number_var = format!("number_{repo_index}_{pull_request_index}");
-                variable_defs.push(format!("${number_var}: Int!"));
-                variables.insert(
-                    number_var.clone(),
-                    serde_json::Value::Number((*number).into()),
-                );
-                pull_request_parts.push(format!(
-                    "{pull_request_alias}: pullRequest(number: ${number_var}) {{ {PR_PROGRESS_FIELDS} }}"
-                ));
-                repo_aliases.insert(pull_request_alias, queries[*query_index].clone());
-            }
+/// Builds a [`NumberBatch`] whose `field` selects one item of a repository,
+/// given the GraphQL variable holding its number.
+pub(super) fn number_batch(
+    queries: &[PrNumberQuery],
+    field: impl Fn(&str) -> String,
+) -> NumberBatch {
+    let mut repos: BTreeMap<(&str, &str), Vec<usize>> = BTreeMap::new();
+    for (index, query) in queries.iter().enumerate() {
+        repos
+            .entry((&query.owner, &query.repo))
+            .or_default()
+            .push(index);
+    }
 
-            query_parts.push(format!(
-                "{}: repository(owner: {}{}, name: {}{}) {{ {} }}",
-                repo_alias,
-                "$",
-                owner_var,
-                "$",
-                repo_var,
-                pull_request_parts.join("\n    ")
+    let mut variable_defs = Vec::new();
+    let mut variables = serde_json::Map::new();
+    let mut query_parts = Vec::new();
+    let mut aliases = vec![(String::new(), String::new()); queries.len()];
+
+    for (repo_index, ((owner, repo), indexes)) in repos.into_iter().enumerate() {
+        let repo_alias = format!("repo{repo_index}");
+        let owner_var = format!("owner_{repo_index}");
+        let repo_var = format!("repoName_{repo_index}");
+        variable_defs.push(format!("${owner_var}: String!"));
+        variable_defs.push(format!("${repo_var}: String!"));
+        variables.insert(owner_var.clone(), owner.into());
+        variables.insert(repo_var.clone(), repo.into());
+
+        let mut item_parts = Vec::new();
+        for (item_index, query_index) in indexes.into_iter().enumerate() {
+            let item_alias = format!("item{item_index}");
+            let number_var = format!("number_{repo_index}_{item_index}");
+            variable_defs.push(format!("${number_var}: Int!"));
+            variables.insert(number_var.clone(), queries[query_index].number.into());
+            item_parts.push(format!(
+                "{item_alias}: {}",
+                field(&format!("${number_var}"))
             ));
-            aliases.insert(repo_alias, repo_aliases);
+            aliases[query_index] = (repo_alias.clone(), item_alias);
         }
 
-        let query = format!(
+        query_parts.push(format!(
+            "{repo_alias}: repository(owner: ${owner_var}, name: ${repo_var}) {{ {} }}",
+            item_parts.join("\n    ")
+        ));
+    }
+
+    NumberBatch {
+        query: format!(
             "query({}) {{ {} }}",
             variable_defs.join(", "),
             query_parts.join("\n  ")
-        );
-        let response: serde_json::Value = self
-            .graphql_with_partial_data(&query, serde_json::Value::Object(variables))
-            .await?;
-
-        let mut results = HashMap::new();
-        for (repo_alias, pull_request_aliases) in aliases {
-            for (pull_request_alias, query) in pull_request_aliases {
-                let progress = response
-                    .get(&repo_alias)
-                    .and_then(|repo| repo.get(&pull_request_alias))
-                    .and_then(parse_pr_progress_node);
-                results.insert(query.key(), progress);
-            }
-        }
-
-        for query in queries {
-            results.entry(query.key()).or_insert(None);
-        }
-
-        Ok(results)
+        ),
+        variables: variables.into(),
+        aliases,
     }
 }
 

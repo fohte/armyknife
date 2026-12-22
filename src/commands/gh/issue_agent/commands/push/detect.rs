@@ -8,9 +8,10 @@ mod three_way_conflicts;
 
 use std::collections::{HashMap, HashSet};
 
-use chrono::{DateTime, Utc};
+use crate::infra::github::post_attempt::PostAttempt;
 
-use crate::commands::gh::issue_agent::body_compare::{bodies_equal, comment_bodies_equal};
+use crate::commands::gh::body_compare::comment_bodies_equal;
+use crate::commands::gh::issue_agent::body_compare::bodies_equal;
 use crate::commands::gh::issue_agent::models::{Comment, Issue, IssueMetadata};
 use crate::commands::gh::issue_agent::storage::{CommentSnapshot, LocalComment};
 
@@ -43,7 +44,7 @@ pub(super) fn detect_comment_changes<'a>(
         current_user,
         edit_others,
         allow_delete,
-        None,
+        &HashMap::new(),
     )
 }
 
@@ -54,7 +55,7 @@ pub(super) fn detect_comment_changes_with_retry<'a>(
     current_user: &'a str,
     edit_others: bool,
     allow_delete: bool,
-    retry_started_at: Option<DateTime<Utc>>,
+    post_attempts: &std::collections::HashMap<String, PostAttempt>,
 ) -> anyhow::Result<Vec<CommentChange<'a>>> {
     let remote_comments_map: HashMap<&str, &Comment> =
         remote_comments.iter().map(|c| (c.id.as_str(), c)).collect();
@@ -70,12 +71,9 @@ pub(super) fn detect_comment_changes_with_retry<'a>(
 
     for local_comment in local_comments {
         if local_comment.is_new() {
-            if let Some(change) = new_comment_change(
-                local_comment,
-                remote_comments,
-                current_user,
-                retry_started_at,
-            ) {
+            if let Some(change) =
+                new_comment_change(local_comment, remote_comments, current_user, post_attempts)
+            {
                 changes.push(change);
             }
             continue;
@@ -992,10 +990,14 @@ mod tests {
                 .with_timezone(&chrono::Utc);
             let local_comments = vec![make_new_local_comment("Example comment")];
             let base_comments = Vec::new();
-            let retry_started_at = chrono::DateTime::parse_from_rfc3339("2024-01-01T00:00:00Z")
-                .expect("fixture retry timestamp should parse")
-                .with_timezone(&chrono::Utc)
-                + chrono::Duration::milliseconds(400);
+            let attempt = crate::infra::github::post_attempt::PostAttempt {
+                started_at: chrono::DateTime::parse_from_rfc3339("2024-01-01T00:00:00Z")
+                    .expect("fixture retry timestamp should parse")
+                    .with_timezone(&chrono::Utc)
+                    + chrono::Duration::milliseconds(400),
+                body: "Example comment".to_owned(),
+            };
+            let post_attempts = HashMap::from([("new_example_comment.md".to_owned(), attempt)]);
 
             let changes = detect_comment_changes_with_retry(
                 &local_comments,
@@ -1004,7 +1006,7 @@ mod tests {
                 "alice",
                 false,
                 false,
-                Some(retry_started_at),
+                &post_attempts,
             )
             .expect("direct retry detection should succeed");
 

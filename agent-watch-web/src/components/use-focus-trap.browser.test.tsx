@@ -1,6 +1,7 @@
 import { act, useRef, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { userEvent } from 'vitest/browser'
 
 import { useFocusTrap } from '#components/use-focus-trap'
 
@@ -203,4 +204,50 @@ it('returns focus to the container when focus leaves an iframe', () => {
   act(() => opener?.focus())
 
   expect(document.activeElement).toBe(firstAction)
+})
+
+function StackedTrap({ name }: { name: string }) {
+  const containerRef = useRef<HTMLDivElement>(null)
+  useFocusTrap({ containerRef, isActive: true })
+
+  return (
+    <div ref={containerRef} tabIndex={-1}>
+      <button type="button">{name} first</button>
+      <button type="button">{name} last</button>
+    </div>
+  )
+}
+
+it('leaves focus to the trap activated last until it is gone', async () => {
+  root = createRoot(container)
+  const renderTraps = (...names: string[]) => {
+    act(() => {
+      root?.render(names.map((name) => <StackedTrap key={name} name={name} />))
+    })
+  }
+  const focused: (string | null | undefined)[] = []
+  const recordFocus = () => {
+    focused.push(document.activeElement?.textContent)
+  }
+  const press = async (keys: string) => {
+    await act(async () => {
+      await userEvent.keyboard(keys)
+    })
+    recordFocus()
+  }
+
+  renderTraps('lower')
+  renderTraps('lower', 'upper')
+  recordFocus()
+  await press('{Tab}')
+  await press('{Tab}')
+  renderTraps('lower')
+  await press('{Shift>}{Tab}{/Shift}')
+
+  expect(focused).toEqual([
+    'upper first',
+    'upper last',
+    'upper first',
+    'lower last',
+  ])
 })

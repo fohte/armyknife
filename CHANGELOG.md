@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.1.1184](https://github.com/fohte/armyknife/compare/v0.1.1183...v0.1.1184) (2026-12-22)
+
+
+### Bug Fixes
+
+* **gh:** prevent duplicate comment and reply posts ([#2939](https://github.com/fohte/armyknife/issues/2939)) ([8b46c01](https://github.com/fohte/armyknife/commit/8b46c015f9e0479fc13b57b23c2c42a5c1b675c5))
+
+## [0.1.1183](https://github.com/fohte/armyknife/compare/v0.1.1182...v0.1.1183) (2026-12-22)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** keep title caret after paste ([#2937](https://github.com/fohte/armyknife/issues/2937)) ([cac7dbd](https://github.com/fohte/armyknife/commit/cac7dbd20e5543cdd1a4ffaa8418c37305d801eb))
+
+## [0.1.1182](https://github.com/fohte/armyknife/compare/v0.1.1181...v0.1.1182) (2026-12-22)
+
+
+### Features
+
+* **agent-watch-web:** link tq and GitHub references in conversations ([#2932](https://github.com/fohte/armyknife/issues/2932)) ([0161dda](https://github.com/fohte/armyknife/commit/0161dda9d26bbeb98558f53b8115efd06f8fcd92))
+
+## [0.1.1181](https://github.com/fohte/armyknife/compare/v0.1.1180...v0.1.1181) (2026-12-22)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** align draft heading spacing and notices ([#2933](https://github.com/fohte/armyknife/issues/2933)) ([3579644](https://github.com/fohte/armyknife/commit/3579644a260b9e97e3d8ed4386edaba03a501690))
+
 ## [0.1.1180](https://github.com/fohte/armyknife/compare/v0.1.1179...v0.1.1180) (2026-12-22)
 
 
