@@ -109,7 +109,7 @@ struct CreatedIssue {
     local_dir: anyhow::Result<PathBuf>,
 }
 
-/// An `Err` means GitHub returned no issue, so submitting the draft again is safe.
+/// An `Err` means no issue was received. A lost response may still have created one.
 async fn create_from_draft(
     client: &GitHubClient,
     draft_dir: &Path,
@@ -165,12 +165,8 @@ async fn sync_draft(
 ) -> anyhow::Result<PathBuf> {
     let issue_number = u64::try_from(created.number).context("invalid issue number returned")?;
 
-    // Reuse the edit path's ChangeSet::detect → apply pipeline to reconcile
-    // any field the create API does not accept (currently parent/sub-issue
-    // refs). Title / body / labels / assignees were sent via `create_issue`,
-    // so detect finds no diff for them and apply skips their update calls. New
-    // fields added to `EditableIssueFields` automatically flow through this
-    // same pipeline.
+    // Reuse the edit path to apply the fields the create API does not accept
+    // (currently parent/sub-issue refs).
     let local_metadata = build_local_metadata(new_issue, &created);
     let local_state = LocalState {
         metadata: &local_metadata,
