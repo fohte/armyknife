@@ -1,5 +1,5 @@
 use super::{DisplayStatus, Engine, Session, SessionStatus, StatusColor};
-use crate::shared::human_in_the_loop::is_live_review_marker;
+use crate::shared::human_in_the_loop::is_displayable_review_marker;
 
 impl Session {
     pub(crate) fn is_living(&self) -> bool {
@@ -50,14 +50,14 @@ impl Session {
 
     /// Presentation status for this session. A stopped main loop with pending
     /// background work is `WaitingInput` when the Crit client is waiting for a
-    /// review or a Human-in-the-Loop review is still live, and `Background`
-    /// otherwise. Codex hooks do not report background task IDs, so its review
-    /// markers also qualify for this display state.
+    /// review or a Human-in-the-Loop review is still live with its document in
+    /// place, and `Background` otherwise. Codex hooks do not report background
+    /// task IDs, so its review markers also qualify for this display state.
     /// Notifications, `auto_pause`, `auto_compact`, and `sweep` read persisted
     /// status or `has_pending_bg_tasks` directly and must not switch to this.
     pub fn display_status(&self) -> DisplayStatus {
-        // Checking a marker inspects a process and a lock file, and the TUI calls
-        // this for every session on each redraw.
+        // Checking a marker inspects a process, a lock file, and the document,
+        // and the TUI calls this for every session on each redraw.
         if self.status == SessionStatus::Stopped
             && (self.has_pending_bg_tasks() || self.engine == Engine::Codex)
         {
@@ -65,7 +65,7 @@ impl Session {
                 || self
                     .pending_human_review_ids
                     .iter()
-                    .any(|id| is_live_review_marker(id))
+                    .any(|id| is_displayable_review_marker(id))
             {
                 return DisplayStatus::WaitingInput;
             }
@@ -383,13 +383,26 @@ mod tests {
         HoldingLock,
     }
 
+    enum Draft {
+        Written,
+        Deleted,
+    }
+
     #[rstest]
-    #[case::codex_gone(Engine::Codex, false, Some(()), Editor::Gone, DisplayStatus::Stopped)]
+    #[case::codex_gone(
+        Engine::Codex,
+        false,
+        Some(()),
+        Editor::Gone,
+        Draft::Written,
+        DisplayStatus::Stopped
+    )]
     #[case::codex_gone_unread(
         Engine::Codex,
         false,
         None,
         Editor::Gone,
+        Draft::Written,
         DisplayStatus::UnreadStopped
     )]
     #[case::codex_gone_with_background_task(
@@ -397,6 +410,7 @@ mod tests {
         true,
         Some(()),
         Editor::Gone,
+        Draft::Written,
         DisplayStatus::Background
     )]
     #[case::claude_gone_with_background_task(
@@ -404,6 +418,7 @@ mod tests {
         true,
         Some(()),
         Editor::Gone,
+        Draft::Written,
         DisplayStatus::Background
     )]
     #[case::codex_owner_running(
@@ -411,6 +426,7 @@ mod tests {
         false,
         Some(()),
         Editor::OwnerRunning,
+        Draft::Written,
         DisplayStatus::WaitingInput
     )]
     #[case::claude_owner_running_with_background_task(
@@ -418,6 +434,7 @@ mod tests {
         true,
         Some(()),
         Editor::OwnerRunning,
+        Draft::Written,
         DisplayStatus::WaitingInput
     )]
     #[case::codex_holding_lock(
@@ -425,17 +442,46 @@ mod tests {
         false,
         Some(()),
         Editor::HoldingLock,
+        Draft::Written,
         DisplayStatus::WaitingInput
+    )]
+    #[case::codex_owner_running_without_draft(
+        Engine::Codex,
+        false,
+        Some(()),
+        Editor::OwnerRunning,
+        Draft::Deleted,
+        DisplayStatus::Stopped
+    )]
+    #[case::claude_owner_running_with_background_task_without_draft(
+        Engine::Claude,
+        true,
+        Some(()),
+        Editor::OwnerRunning,
+        Draft::Deleted,
+        DisplayStatus::Background
+    )]
+    #[case::codex_holding_lock_without_draft(
+        Engine::Codex,
+        false,
+        Some(()),
+        Editor::HoldingLock,
+        Draft::Deleted,
+        DisplayStatus::Stopped
     )]
     fn only_the_marker_of_an_open_review_keeps_a_stopped_session_waiting(
         #[case] engine: Engine,
         #[case] has_background_task: bool,
         #[case] read_marker: Option<()>,
         #[case] editor: Editor,
+        #[case] draft: Draft,
         #[case] expected: DisplayStatus,
     ) {
         let temp_dir = tempfile::TempDir::new().expect("temp dir creation should succeed");
         let draft_path = temp_dir.path().join("draft.md");
+        if matches!(draft, Draft::Written) {
+            std::fs::write(&draft_path, "Fixture draft.").expect("draft should be written");
+        }
         let pid = std::process::id();
         let process_started_at = match editor {
             Editor::OwnerRunning => crate::infra::process::process_start_time(pid)
