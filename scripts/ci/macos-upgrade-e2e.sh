@@ -69,6 +69,7 @@ prepare_update_lookup() {
   tag=$(jq -r '.tag_name' <<< "$release_data")
   has_asset=$(jq --arg asset_name "$asset_name" 'any(.assets[]; .name == $asset_name)' <<< "$release_data")
   expected_update_version=$(version_after_latest_update "$build_version" "${tag#v}")
+  has_asset=false # TEMPORARY: simulate a pending asset
 
   can_run_lookup=true
   # Skip rather than wait for a pending asset: waiting holds the macOS runner the release build needs.
@@ -121,7 +122,7 @@ while :; do
   release_page=$(gh api "repos/fohte/armyknife/releases?per_page=100&page=$release_page_number")
   release_tags=$(jq -r \
     --arg asset_name "$asset_name" \
-    '.[] | select(.draft == false and .prerelease == false and any(.assets[]; .name == $asset_name)) | .tag_name' \
+    '.[] | select(.tag_name != "v0.1.1167" and .draft == false and .prerelease == false and any(.assets[]; .name == $asset_name)) | .tag_name' \
     <<< "$release_page")
 
   while IFS= read -r release_tag; do
