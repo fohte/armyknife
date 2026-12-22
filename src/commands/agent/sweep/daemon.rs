@@ -110,7 +110,9 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
         dry_run: args.dry_run,
         pause_timeout,
         revision,
-        unread_changes: false,
+        // The first cycle has to take in what the startup pass wrote before it
+        // redelivers, as a session that pass paused still needs its merge check.
+        unread_changes: true,
         schedule: Schedule::default(),
         followups: Followups::new(dirs, args.dry_run, events.clone()),
         watched: HashSet::new(),
