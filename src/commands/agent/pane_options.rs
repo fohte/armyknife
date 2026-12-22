@@ -19,7 +19,11 @@ pub(crate) fn tmux_option_commands(
         .filter(|session| session.status != SessionStatus::Ended)
         .map(|session| session.display_symbol().to_string());
     let work_type = session
-        .and_then(|session| work_type_display(work_types, fallback, session.work_type.as_deref()))
+        .and_then(|session| {
+            // The pane outlives an ended session, so a fallback would mark a plain shell.
+            let fallback = fallback.filter(|_| session.status != SessionStatus::Ended);
+            work_type_display(work_types, fallback, session.work_type.as_deref())
+        })
         .map(|display| format!("#[fg={}]{}", tmux_color(display.color), display.glyph));
     let agent_status_kind = session
         .filter(|session| session.status != SessionStatus::Ended)
@@ -385,6 +389,51 @@ mod tests {
                     "%42",
                     "@armyknife-cc-pane-work-type",
                     "#[fg=#010203]\u{ea7c}",
+                ],
+            ],
+        );
+    }
+
+    #[rstest]
+    #[case::unknown_work_type(Some("missing"))]
+    #[case::no_work_type(None)]
+    fn tmux_options_leave_the_fallback_off_ended_sessions(#[case] work_type: Option<&str>) {
+        let fallback = AgentWorkTypeMarkerConfig {
+            icon: "ellipsis".to_string(),
+            color: AgentWorkTypeColor::Rgb([1, 2, 3]),
+        };
+
+        assert_eq!(
+            tmux_option_commands(
+                "%42",
+                Some(&session(SessionStatus::Ended, work_type)),
+                &config_with_work_type(AgentWorkTypeColor::Rgb([12, 34, 56])),
+                Some(&fallback),
+            ),
+            vec![
+                vec![
+                    "set-option",
+                    "-p",
+                    "-u",
+                    "-t",
+                    "%42",
+                    "@armyknife-cc-pane-status",
+                ],
+                vec![
+                    "set-option",
+                    "-p",
+                    "-u",
+                    "-t",
+                    "%42",
+                    "@armyknife-agent-status-kind",
+                ],
+                vec![
+                    "set-option",
+                    "-p",
+                    "-u",
+                    "-t",
+                    "%42",
+                    "@armyknife-cc-pane-work-type",
                 ],
             ],
         );
