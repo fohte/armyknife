@@ -100,18 +100,11 @@ it('loads labels for issue documents once per repository across document reloads
     await page.getByRole('combobox', { name: 'Add label' }).fill('se')
   })
   act(() => {
-    root?.render(
-      <LabelsHarness
-        summary={{
-          ...issue,
-          id: 'fixture-reloaded-issue',
-          target: {
-            repository: 'sample-owner/sample-repository',
-            issueNumber: 43,
-          },
-        }}
-      />,
-    )
+    root?.render(<LabelsHarness summary={undefined} />)
+  })
+  await flushFetch()
+  act(() => {
+    root?.render(<LabelsHarness summary={issue} />)
   })
   await flushFetch()
 
