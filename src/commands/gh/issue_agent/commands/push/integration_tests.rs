@@ -1398,8 +1398,13 @@ async fn retry_after_reloading_adopts_a_posted_comment(
 }
 
 #[rstest]
+#[case::cli(false)]
+#[case::watch_web(true)]
 #[tokio::test]
-async fn retry_after_a_lost_comment_response_adopts_the_post_without_reposting(test_dir: TempDir) {
+async fn retry_after_a_lost_comment_response_adopts_the_post_without_reposting(
+    test_dir: TempDir,
+    #[case] use_watch_web_scope: bool,
+) {
     let posted_comments = vec![make_remote_comment(
         "testuser",
         "IC_posted",
@@ -1422,6 +1427,11 @@ async fn retry_after_a_lost_comment_response_adopts_the_post_without_reposting(t
     let attempt_path = test_dir
         .path()
         .join("comments/new_lost_response.md.post-attempt");
+    let scope = || {
+        use_watch_web_scope.then(|| ReviewDocumentPushScope::Comment {
+            path: comment_path.clone(),
+        })
+    };
     let context = IssueContext {
         owner: "owner".to_owned(),
         repo_name: "repo".to_owned(),
@@ -1434,7 +1444,7 @@ async fn retry_after_a_lost_comment_response_adopts_the_post_without_reposting(t
         &make_args(false, false, false),
         &context,
         &mock.client(),
-        None,
+        scope(),
     )
     .await
     .map_err(|error| error.to_string());
@@ -1449,7 +1459,7 @@ async fn retry_after_a_lost_comment_response_adopts_the_post_without_reposting(t
         &make_args(false, false, false),
         &context,
         &mock.client(),
-        None,
+        scope(),
     )
     .await
     .map_err(|error| error.to_string());
@@ -1640,7 +1650,7 @@ async fn edited_comment_after_a_posted_attempt_stops_with_the_post_url(test_dir:
             attempt_path.exists(),
         ),
         (
-            Err("The previous comment was already posted (https://github.com/owner/repo/issues/123#issuecomment-99999), but its draft has changed. Pull the Issue with 'a gh issue-agent pull 123 -R owner/repo' to continue editing it, or run this command again to post a separate comment.".to_owned()),
+            Err("The previous comment was already posted (https://github.com/owner/repo/issues/123#issuecomment-99999), but its draft has changed. Run 'a gh issue-agent pull 123 -R owner/repo', move the desired edits into the fetched numbered comment file, and delete the new_*.md draft to continue editing it. Run this command again without pulling to post a separate comment.".to_owned()),
             Vec::new(),
             false,
         ),

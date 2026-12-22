@@ -34,11 +34,11 @@ pub(crate) struct RemoteState<'a> {
 }
 
 /// Options for change detection.
-pub(crate) struct DetectOptions<'a> {
+pub(crate) struct DetectOptions<'a, 'attempts> {
     pub(crate) current_user: &'a str,
     pub(crate) edit_others: bool,
     pub(crate) allow_delete: bool,
-    pub(crate) post_attempts: &'a std::collections::HashMap<String, PostAttempt>,
+    pub(crate) post_attempts: &'attempts std::collections::HashMap<String, PostAttempt>,
 }
 
 /// Represents all changes detected between local and remote state.
@@ -159,7 +159,7 @@ impl<'a> ChangeSet<'a> {
     pub(crate) fn detect_with_base(
         local: &LocalState<'a>,
         remote: &RemoteState<'a>,
-        options: &DetectOptions<'a>,
+        options: &DetectOptions<'a, '_>,
         base_issue: Option<&IssueContent>,
     ) -> anyhow::Result<Self> {
         let field_comparisons = base_issue
@@ -170,7 +170,7 @@ impl<'a> ChangeSet<'a> {
     pub(super) fn detect_with_comparisons(
         local: &LocalState<'a>,
         remote: &RemoteState<'a>,
-        options: &DetectOptions<'a>,
+        options: &DetectOptions<'a, '_>,
         field_comparisons: Option<IssueFieldComparisons>,
     ) -> anyhow::Result<Self> {
         let body = if field_comparisons.is_some_and(|fields| !fields.body.local_changed) {
@@ -467,8 +467,8 @@ impl<'a> ChangeSet<'a> {
                         super::comment_attempt::attempt_path_for_storage(storage, filename);
                     if let Some(attempts) = post_attempts.as_deref_mut() {
                         let attempt = PostAttempt::reuse_or_start(attempts.get(*filename), body);
-                        attempts.insert((*filename).to_owned(), attempt);
                         crate::infra::github::post_attempt::write(&attempt_path, &attempt)?;
+                        attempts.insert((*filename).to_owned(), attempt);
                     }
                     println!();
                     println!("Creating comment...");

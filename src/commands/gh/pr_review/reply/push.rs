@@ -21,7 +21,7 @@ use crate::shared::human_in_the_loop::{
 };
 
 #[derive(Args, Clone, PartialEq, Eq)]
-pub(super) struct ReplyPushArgs {
+pub(in crate::commands::gh::pr_review) struct ReplyPushArgs {
     /// PR number
     pub pr_number: u64,
 
@@ -129,7 +129,9 @@ where
 
     push().await
 }
-pub(super) async fn run_push(args: &ReplyPushArgs) -> anyhow::Result<()> {
+pub(in crate::commands::gh::pr_review) async fn run_push(
+    args: &ReplyPushArgs,
+) -> anyhow::Result<()> {
     let (owner, repo) = git::get_repo_owner_and_name(args.repo.as_deref())?;
 
     run_push_with_access(
@@ -194,8 +196,11 @@ async fn run_push_after_access_with_storage(
     let mut post_attempts =
         post_attempt::read::<HashMap<String, PostAttempt>>(&post_attempt_path)?.unwrap_or_default();
 
+    let include_resolved = local.threads.iter().any(|thread| thread.resolve);
+
     // Fetch latest remote state
-    let remote = fetch_pr_data_with_client(client, owner, repo, args.pr_number, true).await?;
+    let remote =
+        fetch_pr_data_with_client(client, owner, repo, args.pr_number, include_resolved).await?;
 
     let current_user = if local
         .threads
@@ -249,8 +254,9 @@ async fn run_push_after_access_with_storage(
     }
 
     if plan == PushPlan::NoChanges && !recovered_threads.is_empty() && !args.dry_run {
-        refresh_threads(
+        refresh_recovered_threads(
             &storage,
+            &content,
             &remote,
             owner,
             repo,
@@ -277,7 +283,6 @@ async fn run_push_after_access_with_storage(
                 )
                 .await?;
 
-            let include_resolved = local.threads.iter().any(|thread| thread.resolve);
             let updated_remote =
                 fetch_pr_data_with_client(client, owner, repo, args.pr_number, include_resolved)
                     .await?;
@@ -300,6 +305,19 @@ async fn run_push_after_access_with_storage(
     }
 
     Ok(())
+}
+
+fn refresh_recovered_threads(
+    storage: &ThreadStorage,
+    content: &str,
+    remote: &PrData,
+    owner: &str,
+    repo: &str,
+    pr_number: u64,
+    post_attempt_path: &std::path::Path,
+) -> anyhow::Result<()> {
+    verify_push_content_matches_file(&storage.threads_path(), content)?;
+    refresh_threads(storage, remote, owner, repo, pr_number, post_attempt_path)
 }
 
 fn refresh_threads(
@@ -517,44 +535,68 @@ mod tests {
         .expect("post attempt should be saved");
         let mock = GitHubMockServer::start().await;
         mock.current_user("testuser").await;
-        mock.graphql_pr_review_data(vec![serde_json::json!({
-            "id": "RT_example",
-            "isResolved": false,
-            "diffSide": "RIGHT",
-            "startDiffSide": null,
-            "comments": {
-                "nodes": [
-                    {
-                        "databaseId": 1,
+        mock.graphql_pr_review_data(vec![
+            serde_json::json!({
+                "id": "RT_example",
+                "isResolved": false,
+                "diffSide": "RIGHT",
+                "startDiffSide": null,
+                "comments": {
+                    "nodes": [
+                        {
+                            "databaseId": 1,
+                            "author": { "login": "reviewer" },
+                            "body": "Review comment",
+                            "createdAt": "2024-01-15T09:00:00Z",
+                            "path": "src/example.rs",
+                            "line": 9,
+                            "startLine": null,
+                            "originalLine": 9,
+                            "originalStartLine": null,
+                            "diffHunk": "@@ example @@",
+                            "replyTo": null,
+                            "pullRequestReview": { "databaseId": 1 }
+                        },
+                        {
+                            "databaseId": 2,
+                            "author": { "login": "testuser" },
+                            "body": "Draft reply",
+                            "createdAt": "2024-01-15T10:01:00Z",
+                            "path": "src/example.rs",
+                            "line": 9,
+                            "startLine": null,
+                            "originalLine": 9,
+                            "originalStartLine": null,
+                            "diffHunk": "@@ example @@",
+                            "replyTo": { "databaseId": 1 },
+                            "pullRequestReview": { "databaseId": 1 }
+                        }
+                    ]
+                }
+            }),
+            serde_json::json!({
+                "id": "RT_resolved",
+                "isResolved": true,
+                "diffSide": "RIGHT",
+                "startDiffSide": null,
+                "comments": {
+                    "nodes": [{
+                        "databaseId": 3,
                         "author": { "login": "reviewer" },
-                        "body": "Review comment",
-                        "createdAt": "2024-01-15T09:00:00Z",
-                        "path": "src/example.rs",
-                        "line": 9,
+                        "body": "Resolved review comment",
+                        "createdAt": "2024-01-15T08:00:00Z",
+                        "path": "src/other.rs",
+                        "line": 3,
                         "startLine": null,
-                        "originalLine": 9,
+                        "originalLine": 3,
                         "originalStartLine": null,
-                        "diffHunk": "@@ example @@",
+                        "diffHunk": "@@ other @@",
                         "replyTo": null,
                         "pullRequestReview": { "databaseId": 1 }
-                    },
-                    {
-                        "databaseId": 2,
-                        "author": { "login": "testuser" },
-                        "body": "Draft reply",
-                        "createdAt": "2024-01-15T10:01:00Z",
-                        "path": "src/example.rs",
-                        "line": 9,
-                        "startLine": null,
-                        "originalLine": 9,
-                        "originalStartLine": null,
-                        "diffHunk": "@@ example @@",
-                        "replyTo": { "databaseId": 1 },
-                        "pullRequestReview": { "databaseId": 1 }
-                    }
-                ]
-            }
-        })])
+                    }]
+                }
+            }),
+        ])
         .await;
         let client = mock.client();
 
@@ -573,8 +615,13 @@ mod tests {
         )
         .await
         .map_err(|error| error.to_string());
-        let draft_replies = MarkdownParser::parse(&storage.read_threads().unwrap())
-            .unwrap()
+        let refreshed_threads = MarkdownParser::parse(&storage.read_threads().unwrap()).unwrap();
+        let thread_ids = refreshed_threads
+            .threads
+            .iter()
+            .map(|thread| thread.id.clone())
+            .collect::<Vec<_>>();
+        let draft_replies = refreshed_threads
             .threads
             .into_iter()
             .map(|thread| thread.draft_reply)
@@ -593,10 +640,197 @@ mod tests {
             (
                 result,
                 draft_replies,
+                thread_ids,
                 post_attempt_path.exists(),
                 post_count,
             ),
-            (Ok(()), vec![None], false, 0),
+            (Ok(()), vec![None], vec!["RT_example".to_owned()], false, 0),
+        );
+    }
+
+    #[test]
+    fn recovered_reply_refresh_preserves_edits_made_after_reading_threads() {
+        let directory = TempDir::new().expect("fixture directory should be created");
+        let storage = ThreadStorage::with_dir(directory.path().join("owner/repository/42"));
+        let original_content = "original threads";
+        let changed_content = "edited threads";
+        storage
+            .write_threads(original_content)
+            .expect("original threads should be written");
+        storage
+            .write_threads(changed_content)
+            .expect("concurrent edit should be written");
+        let post_attempt_path = storage
+            .threads_path()
+            .with_file_name("threads.md.post-attempt");
+        post_attempt::write(&post_attempt_path, &HashMap::<String, PostAttempt>::new())
+            .expect("post attempt should be written");
+
+        let result = refresh_recovered_threads(
+            &storage,
+            original_content,
+            &PrData {
+                reviews: Vec::new(),
+                threads: Vec::new(),
+            },
+            "owner",
+            "repository",
+            42,
+            &post_attempt_path,
+        )
+        .map_err(|error| error.to_string());
+
+        assert_eq!(
+            (
+                result,
+                storage
+                    .read_threads()
+                    .expect("threads should remain readable"),
+                post_attempt_path.exists(),
+            ),
+            (
+                Err(
+                    "threads.md changed while preparing the push; no changes were applied"
+                        .to_owned()
+                ),
+                changed_content.to_owned(),
+                true,
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn retry_after_a_lost_reply_response_adopts_the_post_without_reposting() {
+        let directory = TempDir::new().expect("fixture directory should be created");
+        let storage = ThreadStorage::with_dir(directory.path().join("owner/repository/42"));
+        storage
+            .write_threads(indoc! {"
+                ---
+                pr: 42
+                repo: owner/repository
+                pulled_at: 2024-01-15T10:00:00Z
+                submit: true
+                ---
+
+                <!-- thread: RT_example path: src/example.rs:9 -->
+                - [ ] resolve
+                <!-- comment: @reviewer 2024-01-15T09:00:00Z -->
+                Review comment
+                <!-- /comment -->
+                Draft reply
+
+            "})
+            .expect("fixture threads should be written");
+        let post_attempt_path = storage
+            .threads_path()
+            .with_file_name("threads.md.post-attempt");
+        let root_comment = serde_json::json!({
+            "databaseId": 1,
+            "author": { "login": "reviewer" },
+            "body": "Review comment",
+            "createdAt": "2024-01-15T09:00:00Z",
+            "path": "src/example.rs",
+            "line": 9,
+            "startLine": null,
+            "originalLine": 9,
+            "originalStartLine": null,
+            "diffHunk": "@@ example @@",
+            "replyTo": null,
+            "pullRequestReview": { "databaseId": 1 }
+        });
+        let posted_reply = serde_json::json!({
+            "databaseId": 2,
+            "author": { "login": "testuser" },
+            "body": "Draft reply",
+            "createdAt": "2099-01-15T10:01:00Z",
+            "path": "src/example.rs",
+            "line": 9,
+            "startLine": null,
+            "originalLine": 9,
+            "originalStartLine": null,
+            "diffHunk": "@@ example @@",
+            "replyTo": { "databaseId": 1 },
+            "pullRequestReview": { "databaseId": 1 }
+        });
+        let thread = |comments| {
+            serde_json::json!({
+                "id": "RT_example",
+                "isResolved": false,
+                "diffSide": "RIGHT",
+                "startDiffSide": null,
+                "comments": { "nodes": comments }
+            })
+        };
+        let mock = GitHubMockServer::start().await;
+        mock.current_user("testuser").await;
+        mock.graphql_pr_review_data_sequence(vec![
+            vec![thread(vec![root_comment.clone()])],
+            vec![thread(vec![root_comment, posted_reply])],
+        ])
+        .await;
+        mock.repo("owner", "repository")
+            .pull_request(42)
+            .reply_comment_error(500)
+            .await;
+        let client = mock.client();
+        let args = ReplyPushArgs {
+            pr_number: 42,
+            repo: None,
+            dry_run: false,
+            force: false,
+            no_review: true,
+        };
+
+        let first_result = run_push_after_access_with_storage(
+            &args,
+            "owner",
+            "repository",
+            storage.clone(),
+            &client,
+        )
+        .await
+        .map_err(|error| error.to_string());
+        let attempt_saved_after_error = post_attempt_path.exists();
+        let second_result = run_push_after_access_with_storage(
+            &args,
+            "owner",
+            "repository",
+            storage.clone(),
+            &client,
+        )
+        .await
+        .map_err(|error| error.to_string());
+        let refreshed = MarkdownParser::parse(
+            &storage
+                .read_threads()
+                .expect("refreshed threads should be readable"),
+        )
+        .expect("refreshed threads should parse");
+        let draft_replies = refreshed
+            .threads
+            .into_iter()
+            .map(|thread| thread.draft_reply)
+            .collect::<Vec<_>>();
+        let post_count = mock
+            .received_requests()
+            .await
+            .into_iter()
+            .filter(|request| {
+                request.method.as_str() == "POST"
+                    && request.url.path() == "/repos/owner/repository/pulls/42/comments"
+            })
+            .count();
+
+        assert_eq!(
+            (
+                first_result.is_err(),
+                attempt_saved_after_error,
+                second_result,
+                post_count,
+                draft_replies,
+                post_attempt_path.exists(),
+            ),
+            (true, true, Ok(()), 1, vec![None], false),
         );
     }
 
