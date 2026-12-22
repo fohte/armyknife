@@ -195,23 +195,9 @@ pub(super) fn codex_process_exited_in(
     }
 
     // A signal, such as the OOM killer's, is not the user ending the session.
-    let mut paused_session = None;
-    store::update_session_in(sessions_dir, session_id, |session| {
-        if session.engine != Engine::Codex
-            || matches!(session.status, SessionStatus::Ended | SessionStatus::Paused)
-            || session.sweep_signaled
-        {
-            return false;
-        }
-
-        session.status = SessionStatus::Paused;
-        session.updated_at = Utc::now();
-        session.restore_from_archive();
-        paused_session = Some(session.clone());
-        true
-    })?;
-
-    if let Some(session) = paused_session {
+    if let Some(session) =
+        transition_codex_session(session_id, sessions_dir, SessionStatus::Paused, true)?
+    {
         sync_session_tmux(&session, sessions_dir, side_effects);
     }
 
