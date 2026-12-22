@@ -52,10 +52,8 @@ mod recent_ended;
 use self::recent_ended::recent_ended_session_ids;
 use super::blockers::SessionBlockerView;
 mod project;
-#[cfg(test)]
-use self::project::RepoNameCache;
 use self::project::{
-    repo_name_cache, resolve_parent_project, resolve_project, resolve_repo,
+    RepoNameCache, repo_name_cache, resolve_parent_project, resolve_project, resolve_repo,
     resolve_repos_for_sessions,
 };
 mod title_cache;
@@ -402,8 +400,7 @@ trait SessionSource: Clone + Send + Sync + 'static {
         async move { Ok(snapshot.repo_by_id.clone()) }
     }
 
-    /// tq and GitHub data for sessions that are asked for only once, so the first answer
-    /// has to be complete.
+    /// tq and GitHub data for referenced sessions, heard from both services before answering.
     fn fetch_referenced_enrichment<'a>(
         &'a self,
         sessions: &'a [Session],
@@ -419,6 +416,20 @@ trait SessionSource: Clone + Send + Sync + 'static {
             let pull_requests = self.fetch_pull_requests(sessions, &task_metadata).await;
             (task_metadata, pull_requests)
         }
+    }
+
+    /// Like [`Self::fetch_referenced_enrichment`], but only what is already cached.
+    fn cached_referenced_enrichment<'a>(
+        &'a self,
+        _sessions: &'a [Session],
+    ) -> impl Future<
+        Output = (
+            SessionTaskMetadata,
+            HashMap<String, Vec<SessionPullRequestInfo>>,
+        ),
+    > + Send
+    + 'a {
+        async { (SessionTaskMetadata::default(), HashMap::new()) }
     }
 
     fn fetch_wait_task_details<'a>(
@@ -523,7 +534,9 @@ impl SessionSource for LiveSessionSource {
         let sessions = sessions.to_vec();
         let all_sessions = snapshot.all_sessions.clone();
         tokio::task::spawn_blocking(move || {
-            resolve_repos_for_sessions(&sessions, &all_sessions, repo_name_cache(), resolve_repo)
+            // Old directories in the shared cache would push the list's repositories out of it.
+            let repo_cache = RepoNameCache::default();
+            resolve_repos_for_sessions(&sessions, &all_sessions, &repo_cache, resolve_repo)
         })
         .await
         .map_err(|error| {
@@ -543,6 +556,21 @@ impl SessionSource for LiveSessionSource {
         let pull_requests = self
             .enrichment
             .pull_requests_now(sessions, &task_metadata)
+            .await;
+        (task_metadata, pull_requests)
+    }
+
+    async fn cached_referenced_enrichment(
+        &self,
+        sessions: &[Session],
+    ) -> (
+        SessionTaskMetadata,
+        HashMap<String, Vec<SessionPullRequestInfo>>,
+    ) {
+        let task_metadata = self.enrichment.cached_task_metadata().await;
+        let pull_requests = self
+            .enrichment
+            .cached_pull_requests(sessions, &task_metadata)
             .await;
         (task_metadata, pull_requests)
     }
@@ -999,6 +1027,7 @@ mod tests {
         message_loaders: super::super::messages::RouteLoaders,
         vibe_config: Arc<Config>,
         question_preview_error: bool,
+        question_preview_reads: Arc<Mutex<Vec<String>>>,
         now: DateTime<Utc>,
     }
 
@@ -1072,6 +1101,10 @@ mod tests {
             &self,
             sessions: &[Session],
         ) -> anyhow::Result<HashMap<String, String>> {
+            self.question_preview_reads
+                .lock()
+                .unwrap()
+                .extend(sessions.iter().map(|session| session.session_id.clone()));
             if self.question_preview_error {
                 return Err(anyhow::anyhow!("synthetic question preview failure"));
             }
@@ -1442,6 +1475,7 @@ mod tests {
             ),
             vibe_config: Arc::new(Config::default()),
             question_preview_error: false,
+            question_preview_reads: Arc::default(),
             now: Utc.timestamp_opt(1_100, 0).unwrap(),
         }
     }
@@ -1984,10 +2018,36 @@ mod tests {
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
 
+    fn referenced_task_view() -> serde_json::Value {
+        serde_json::json!({
+            "id": "task-id",
+            "number": 17,
+            "title": "task title",
+            "priority": 1,
+            "isClosed": false,
+        })
+    }
+
     #[rstest]
+    #[case::after_tq_and_github_answer(
+        true,
+        referenced_task_view(),
+        serde_json::json!([referenced_task_view()]),
+        "task project"
+    )]
+    #[case::from_what_is_cached(
+        false,
+        serde_json::Value::Null,
+        serde_json::json!([]),
+        "example-org/closed-repository"
+    )]
     #[tokio::test]
     async fn references_return_list_items_for_recorded_sessions_only(
         mut source: TestSessionSource,
+        #[case] wait: bool,
+        #[case] task: serde_json::Value,
+        #[case] tasks: serde_json::Value,
+        #[case] project: &str,
     ) {
         let mut closed = session(SessionStatus::Ended);
         closed.session_id = "closed-session".to_string();
@@ -2016,17 +2076,11 @@ mod tests {
         let views = referenced::lookup(
             &source,
             &["CLOSED-SESSION".to_string(), "unknown-session".to_string()],
+            wait,
         )
         .await
         .expect("references should load");
 
-        let task = serde_json::json!({
-            "id": "task-id",
-            "number": 17,
-            "title": "task title",
-            "priority": 1,
-            "isClosed": false,
-        });
         let mut expected = serde_json::json!([{
             "id": "closed-session",
             "engine": "claude",
@@ -2038,7 +2092,7 @@ mod tests {
             "title": "closed title",
             "preview": null,
             "elapsedSeconds": 100,
-            "task": task.clone(),
+            "task": task,
             "repo": "example-org/closed-repository",
             "isPaused": false,
             "activityStatus": "stopped",
@@ -2047,11 +2101,11 @@ mod tests {
             "categoryWhenNotLater": "done",
             "updatedAt": "1970-01-01T00:16:40Z",
             "unread": false,
-            "tasks": [task],
+            "tasks": tasks,
             "branch": null,
             "worktreePath": null,
             "canOpenInTerminal": false,
-            "project": "task project",
+            "project": project,
             "parent": null,
             "hasSessionTree": false,
             "ancestorSessionIds": [],
@@ -2069,9 +2123,13 @@ mod tests {
         expected[0]["isEnded"] = serde_json::json!(true);
         expected[0]["isClosed"] = serde_json::json!(true);
         expected[0]["untilDone"] = serde_json::json!({ "waiting": false, "targets": [] });
+        let preview_reads = source.question_preview_reads.lock().unwrap().clone();
         assert_eq!(
-            serde_json::to_value(views).expect("views should serialize"),
-            expected,
+            (
+                serde_json::to_value(views).expect("views should serialize"),
+                preview_reads,
+            ),
+            (expected, Vec::<String>::new()),
         );
     }
 

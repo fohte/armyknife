@@ -8,6 +8,13 @@ use super::{
 };
 
 impl SessionEnrichmentCache {
+    /// What the cache holds now, without asking tq.
+    pub(in crate::commands::agent::watch_web) async fn cached_task_metadata(
+        &self,
+    ) -> SessionTaskMetadata {
+        self.tq.state.lock().await.value.clone()
+    }
+
     /// Like [`Self::task_metadata`], but fetches what the cache lacks before returning.
     /// The cache itself is left alone.
     pub(in crate::commands::agent::watch_web) async fn task_metadata_now(
@@ -15,7 +22,7 @@ impl SessionEnrichmentCache {
         sessions: &[Session],
     ) -> SessionTaskMetadata {
         let session_ids = ids_with_ancestors(sessions);
-        let mut metadata = self.tq.state.lock().await.value.clone();
+        let mut metadata = self.cached_task_metadata().await;
         let fetch = (self.task_fetcher)(
             session_ids.clone(),
             metadata.clone(),

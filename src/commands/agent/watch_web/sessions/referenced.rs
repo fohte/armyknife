@@ -22,15 +22,19 @@ impl ReferencedSessions {
     pub(in crate::commands::agent::watch_web) async fn lookup(
         &self,
         session_ids: &[String],
+        wait: bool,
     ) -> Result<Vec<SessionView>, StatusCode> {
-        lookup(&self.0, session_ids).await
+        lookup(&self.0, session_ids, wait).await
     }
 }
 
-/// Returns a list-shaped view for each requested ID that has a session record.
+/// Returns a list-shaped view for each requested ID that has a session record. With `wait`,
+/// tasks and pull requests are asked of tq and GitHub; without it only the caches are read,
+/// so that neither service delays the answer.
 pub(super) async fn lookup<S: SessionSource>(
     source: &S,
     session_ids: &[String],
+    wait: bool,
 ) -> Result<Vec<SessionView>, StatusCode> {
     if session_ids.is_empty() {
         return Ok(Vec::new());
@@ -57,14 +61,11 @@ pub(super) async fn lookup<S: SessionSource>(
         .await?;
     let until_done_state = until_done::load_state_or_default(source, &sessions).await;
     let interrupted_sessions = check_interrupts(&sessions);
-    let (task_metadata, pull_requests) = source.fetch_referenced_enrichment(&sessions).await;
-    let question_previews = source
-        .question_previews(&sessions)
-        .await
-        .unwrap_or_else(|error| {
-            tracing::warn!(%error, "failed to load session question previews");
-            HashMap::new()
-        });
+    let (task_metadata, pull_requests) = if wait {
+        source.fetch_referenced_enrichment(&sessions).await
+    } else {
+        source.cached_referenced_enrichment(&sessions).await
+    };
     let interrupted_session_ids = interrupted_sessions
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -78,7 +79,8 @@ pub(super) async fn lookup<S: SessionSource>(
             interrupted_session_ids,
             task_metadata,
             pull_requests,
-            question_previews,
+            // Reading previews would push the list's sessions out of their cache.
+            question_previews: HashMap::new(),
         },
     )
     .await

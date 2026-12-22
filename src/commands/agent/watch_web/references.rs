@@ -14,6 +14,10 @@ use super::sessions::{ReferencedSessions, SessionView};
 struct ReferencesRequest {
     #[serde(default)]
     sessions: Vec<String>,
+    /// Asks outside services before answering. Without it, the answer holds only what is
+    /// recorded or cached here.
+    #[serde(default)]
+    wait: bool,
 }
 
 #[derive(Serialize)]
@@ -32,6 +36,6 @@ async fn references(
     Json(request): Json<ReferencesRequest>,
 ) -> Result<Json<ReferencesResponse>, StatusCode> {
     Ok(Json(ReferencesResponse {
-        sessions: sessions.lookup(&request.sessions).await?,
+        sessions: sessions.lookup(&request.sessions, request.wait).await?,
     }))
 }

@@ -101,6 +101,16 @@ impl SessionEnrichmentCache {
         pull_requests_by_session(sessions, task_metadata, &cached)
     }
 
+    /// The pull requests the cache holds for the sessions, without asking GitHub.
+    pub(in crate::commands::agent::watch_web) async fn cached_pull_requests(
+        &self,
+        sessions: &[Session],
+        task_metadata: &SessionTaskMetadata,
+    ) -> HashMap<String, Vec<SessionPullRequestInfo>> {
+        let state = self.pull_requests.state.lock().await;
+        pull_requests_by_session(sessions, task_metadata, &state.value)
+    }
+
     /// Like [`Self::pull_requests`], but fetches before returning. Cached values stand in when
     /// the fetch fails, and the cache itself is left alone.
     pub(in crate::commands::agent::watch_web) async fn pull_requests_now(
@@ -458,6 +468,43 @@ mod tests {
     use std::collections::{HashMap, HashSet};
     use std::sync::Arc;
     use std::sync::atomic::Ordering;
+
+    #[rstest]
+    #[tokio::test]
+    async fn a_cached_lookup_asks_nothing_of_github(
+        pull_request_fetcher_harness: PullRequestFetcherHarness,
+    ) {
+        let task_fetcher: TaskMetadataFetcher =
+            Arc::new(|session_ids, _, _| Box::pin(async move { Ok(metadata(session_ids)) }));
+        let cache = cache_with_fetchers(
+            EnrichmentUpdates::new(),
+            FETCH_TIMEOUT,
+            task_fetcher,
+            pull_request_fetcher_harness.fetcher,
+        );
+        cache.tq.state.lock().await.value = metadata(HashSet::from(["session-a".to_string()]));
+        cache.pull_requests.state.lock().await.value = HashMap::from([(
+            branch_key("feature/example"),
+            Some(pull_request_progress(11, PrState::Open)),
+        )]);
+        let sessions = [session_with_branch("session-a")];
+
+        let task_metadata = cache.cached_task_metadata().await;
+        let pull_requests = cache.cached_pull_requests(&sessions, &task_metadata).await;
+        let fetch_count = pull_request_fetcher_harness.calls.load(Ordering::SeqCst);
+
+        assert_eq!(
+            (task_metadata, pull_requests, fetch_count),
+            (
+                metadata(HashSet::from(["session-a".to_string()])),
+                HashMap::from([(
+                    "session-a".to_string(),
+                    vec![session_pull_request_info(11, PrState::Open, true)],
+                )]),
+                0,
+            ),
+        );
+    }
 
     #[rstest]
     #[tokio::test]
