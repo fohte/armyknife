@@ -65,7 +65,7 @@ struct Daemon {
 
 pub(super) async fn run(args: &SweepArgs) -> Result<()> {
     let sessions_dir = store::sessions_dir()?;
-    let _daemon_lock = lock::lock_daemon(&sessions_dir)?;
+    let daemon_lock = lock::lock_daemon(&sessions_dir)?;
     let (events, mut received) = mpsc::unbounded_channel();
     let startup = tracing::info_span!("agent.sweep", run_id = %short_run_id());
     // Before the startup pass, so that a replacement during it is noticed.
@@ -185,6 +185,9 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
             let span = tracing::info_span!("agent.sweep", run_id = %short_run_id());
             span.in_scope(|| tracing::info!(event = "agent.sweep.executable_replaced"));
             run_journal::record_exec_handoff();
+            // The new daemon takes this lock, and exec alone would leave it held
+            // while a child that has not exec'd yet shares the file.
+            drop(daemon_lock);
             let error = exec_replace(&executable, std::env::args_os().skip(1));
             span.in_scope(|| tracing::warn!(event = "agent.sweep.restart_failed", %error));
             return Err(error).context("restarting as the replaced executable");
