@@ -124,19 +124,29 @@ fn reply_review_outcome(
     }
 }
 
-pub(super) fn drafted_thread_ids(path: &Path) -> HashSet<String> {
+/// Threads that must all be resolved on GitHub to finish an open review.
+///
+/// Empty without a reply draft: a resolved thread is pulled with `resolve` ticked,
+/// so ticks alone would finish such a review as soon as it opens.
+pub(super) fn thread_ids_awaiting_resolution(path: &Path) -> HashSet<String> {
     let result = std::fs::read_to_string(path)
         .map_err(anyhow::Error::from)
         .and_then(|content| MarkdownParser::parse(&content).map_err(Into::into));
     match result {
-        Ok(parsed) => parsed
-            .threads
-            .into_iter()
-            .filter(|thread| thread.draft_reply.is_some())
-            .map(|thread| thread.thread_id)
-            .collect(),
+        Ok(parsed) => {
+            let has_draft = parsed
+                .threads
+                .iter()
+                .any(|thread| thread.draft_reply.is_some());
+            parsed
+                .threads
+                .into_iter()
+                .filter(|thread| has_draft && (thread.draft_reply.is_some() || thread.resolve))
+                .map(|thread| thread.thread_id)
+                .collect()
+        }
         Err(error) => {
-            tracing::warn!(path = %path.display(), %error, "Failed to read drafted PR review threads");
+            tracing::warn!(path = %path.display(), %error, "Failed to read PR review threads");
             HashSet::new()
         }
     }
@@ -208,8 +218,8 @@ pub(super) async fn monitor_reply_review_completion_with<F, Fut, Finish, FinishF
                 continue;
             }
         };
-        let drafted_thread_ids = drafted_thread_ids(&threads_path);
-        let Some(reason) = status.completion_reason(&drafted_thread_ids) else {
+        let thread_ids = thread_ids_awaiting_resolution(&threads_path);
+        let Some(reason) = status.completion_reason(&thread_ids) else {
             continue;
         };
 
@@ -427,6 +437,15 @@ mod tests {
     use indoc::indoc;
 
     fn write_review_threads(path: &Path, thread_ids: &[&str]) {
+        let threads: Vec<_> = thread_ids
+            .iter()
+            .map(|id| (*id, "[ ]", "Draft response"))
+            .collect();
+        write_threads(path, &threads);
+    }
+
+    /// Each thread is `(thread_id, resolve_checkbox, draft_reply)`.
+    fn write_threads(path: &Path, threads: &[(&str, &str, &str)]) {
         let mut content = indoc! {"
             ---
             pr: 17
@@ -436,14 +455,14 @@ mod tests {
             ---
         "}
         .to_string();
-        for thread_id in thread_ids {
+        for (thread_id, checkbox, draft) in threads {
             content.push_str(&formatdoc! {"
                 <!-- thread: {thread_id} path: src/lib.rs:10 -->
-                - [ ] resolve
+                - {checkbox} resolve
                 <!-- comment: @reviewer 2024-01-15T10:30:00Z -->
                 Review comment
                 <!-- /comment -->
-                Draft response
+                {draft}
             "});
             content.push('\n');
         }
@@ -778,36 +797,43 @@ mod tests {
         );
     }
 
-    #[test]
-    fn drafted_thread_ids_excludes_threads_without_reply_drafts() {
+    #[rstest::rstest]
+    #[case::unresolved_resolve_only_thread(
+        &[("PRRT_fake_first", "[ ]", "Draft response"), ("PRRT_fake_second", "[x]", "")],
+        &["PRRT_fake_first"],
+        None
+    )]
+    #[case::resolved_resolve_only_thread(
+        &[("PRRT_fake_first", "[ ]", "Draft response"), ("PRRT_fake_second", "[x]", "")],
+        &["PRRT_fake_first", "PRRT_fake_second"],
+        Some(ReviewFinishReason::ReplyThreadsResolved)
+    )]
+    #[case::resolve_ticks_without_drafts(
+        &[("PRRT_fake_first", "[x]", "")],
+        &["PRRT_fake_first"],
+        None
+    )]
+    #[case::untouched_thread_is_ignored(
+        &[("PRRT_fake_first", "[ ]", "Draft response"), ("PRRT_fake_second", "[ ]", "")],
+        &["PRRT_fake_first"],
+        Some(ReviewFinishReason::ReplyThreadsResolved)
+    )]
+    fn reply_review_completion_waits_for_drafted_and_ticked_threads(
+        #[case] threads: &[(&str, &str, &str)],
+        #[case] resolved_ids: &[&str],
+        #[case] expected: Option<ReviewFinishReason>,
+    ) {
         let temp_dir = tempfile::TempDir::new().expect("temporary review directory");
         let path = temp_dir.path().join("threads.md");
-        let content = indoc! {"
-            ---
-            pr: 17
-            repo: sample-org/sample-repo
-            pulled_at: '2024-01-15T10:00:00Z'
-            submit: false
-            ---
-
-            <!-- thread: PRRT_fake_draft path: src/lib.rs:10 -->
-            - [ ] resolve
-            <!-- comment: @reviewer 2024-01-15T10:30:00Z -->
-            Review comment
-            <!-- /comment -->
-            Draft response
-
-            <!-- thread: PRRT_fake_empty path: src/lib.rs:20 -->
-            - [ ] resolve
-            <!-- comment: @reviewer 2024-01-15T10:30:00Z -->
-            Another review comment
-            <!-- /comment -->
-        "};
-        std::fs::write(&path, content).expect("write threads file");
+        write_threads(&path, threads);
+        let status = ReplyReviewStatus {
+            state: PrState::Open,
+            resolved_thread_ids: resolved_ids.iter().map(|id| (*id).to_string()).collect(),
+        };
 
         assert_eq!(
-            drafted_thread_ids(&path),
-            HashSet::from(["PRRT_fake_draft".to_string()]),
+            status.completion_reason(&thread_ids_awaiting_resolution(&path)),
+            expected,
         );
     }
 
