@@ -455,20 +455,29 @@ it('opens a referenced session through the app', () => {
   expect(open.mock.calls).toEqual([[referencedId]])
 })
 
-// The view also closes what covers the conversation, such as a new session form.
-it('opens a listed running session through the view', () => {
+// The view also closes what covers the conversation, such as a new session form,
+// but it opens only the sessions of its Inbox, which has no ended ones.
+it.each([
+  {
+    name: 'a listed running session through the view',
+    session: linkedSession,
+    opened: { app: [], view: [[linkedSession.id]] },
+  },
+  {
+    name: 'a listed session that has ended through the app',
+    session: { ...linkedSession, endedAt: '2026-11-09T22:00:00.000Z' },
+    opened: { app: [[linkedSession.id]], view: [] },
+  },
+])('opens $name', ({ session, opened }) => {
   const open = vi.fn()
   const onSelectSession = vi.fn()
   render(
     <ReferencedSessionsContext.Provider
       value={{ store: createReferencedSessionStore(), open }}
     >
-      <MarkdownSessionLinksProvider sessions={[linkedSession]}>
-        <SessionLink
-          sessionId={linkedSession.id}
-          onSelectSession={onSelectSession}
-        >
-          {linkedSession.id}
+      <MarkdownSessionLinksProvider sessions={[session]}>
+        <SessionLink sessionId={session.id} onSelectSession={onSelectSession}>
+          {session.id}
         </SessionLink>
       </MarkdownSessionLinksProvider>
     </ReferencedSessionsContext.Provider>,
@@ -482,7 +491,7 @@ it('opens a listed running session through the view', () => {
     app: open.mock.calls,
     view: onSelectSession.mock.calls,
   })
-  expect(getActual()).toEqual({ app: [], view: [[linkedSession.id]] })
+  expect(getActual()).toEqual(opened)
 })
 
 it('looks up a failed session again when its card is shown', async () => {
