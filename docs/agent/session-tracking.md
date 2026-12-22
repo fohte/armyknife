@@ -175,7 +175,7 @@ A Claude Code `Stop` normally records `Stopped`. If the stop is not classified, 
 
 On `SessionStart`, armyknife starts stale-session cleanup in the background and configures tmux pane lifecycle hooks when it can identify the tmux server. Cleanup archives sessions whose pane or working directory is gone. A pane on a stopped tmux server counts as unknown, not gone, because restoring tmux brings it back. A `Paused` session untouched for seven days is archived too, unless its pane may still belong to it.
 
-Archiving keeps unanswered proposals and todos, which can be answered once the session is restored. Cleanup deletes an archived record, along with its cards, seven days after archiving.
+Archiving keeps unanswered proposals and todos, which can be answered once the session is restored. Seven days after archiving, cleanup deletes the record along with its cards, unless it is a `Paused` record whose pane may still belong to it or an ancestor of a session that is still kept. See [`cleanup.rs`](../../src/commands/agent/store/cleanup.rs).
 
 ## Inspecting the current context
 
