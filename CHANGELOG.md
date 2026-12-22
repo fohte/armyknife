@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1180](https://github.com/fohte/armyknife/compare/v0.1.1179...v0.1.1180) (2026-12-22)
+
+
+### Bug Fixes
+
+* **file-lock:** unlock file locks explicitly ([#2930](https://github.com/fohte/armyknife/issues/2930)) ([9096e83](https://github.com/fohte/armyknife/commit/9096e83cbf8b8ac8cdd0a8b030d7a470d3adcb2f))
+
 ## [0.1.1179](https://github.com/fohte/armyknife/compare/v0.1.1178...v0.1.1179) (2026-12-22)
 
 
