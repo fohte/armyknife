@@ -470,16 +470,20 @@ mod tests {
         }
     }
 
+    fn event_log(events: &[&str]) -> Vec<String> {
+        events.iter().map(|event| (*event).to_owned()).collect()
+    }
+
     #[rstest]
-    #[case::finishes_within_grace(true, false, false, vec!["signal:15", "wait:60"])]
-    #[case::exits_after_second_signal(false, false, true, vec!["signal:15", "wait:60", "record:10", "signal:15", "wait:10"])]
-    #[case::escalates_to_kill(false, false, false, vec!["signal:15", "wait:60", "record:10", "signal:15", "wait:10", "signal:9"])]
-    #[case::loaded_threads_prevent_continuation(false, true, false, vec!["signal:15", "wait:60", "signal:15", "wait:10", "signal:9"])]
+    #[case::finishes_within_grace(true, false, false, event_log(&["signal:15", "wait:60"]))]
+    #[case::exits_after_second_signal(false, false, true, event_log(&["signal:15", "wait:60", "record:10", "signal:15", "wait:10"]))]
+    #[case::escalates_to_kill(false, false, false, event_log(&["signal:15", "wait:60", "record:10", "signal:15", "wait:10", "signal:9"]))]
+    #[case::loaded_threads_prevent_continuation(false, true, false, event_log(&["signal:15", "wait:60", "signal:15", "wait:10", "signal:9"]))]
     fn restart_escalates_only_after_grace_and_records_before_force(
         #[case] first_wait_exits: bool,
         #[case] loaded_threads: bool,
         #[case] second_wait_exits: bool,
-        #[case] expected: Vec<&str>,
+        #[case] expected: Vec<String>,
     ) {
         let mut backend = FakeBackend {
             first_wait_exits,
@@ -492,13 +496,13 @@ mod tests {
     }
 
     #[rstest]
-    #[case::after_sigkill("inProgress", false, vec!["signal:15", "wait:60", "record:10", "signal:15", "wait:10", "signal:9", "socket:60", "latest:session-a", "continue:session-a:The server restarted and interrupted the previous turn. Continue the unfinished work from the saved conversation. Check the current state before repeating actions that may already have completed."])]
-    #[case::second_sigterm_ends_unresponsive_request("inProgress", true, vec!["signal:15", "wait:60", "record:10", "signal:15", "wait:10", "socket:60", "latest:session-a", "continue:session-a:The server restarted and interrupted the previous turn. Continue the unfinished work from the saved conversation. Check the current state before repeating actions that may already have completed."])]
-    #[case::after_sigkill_with_interrupted_status("interrupted", false, vec!["signal:15", "wait:60", "record:10", "signal:15", "wait:10", "signal:9", "socket:60", "latest:session-a", "continue:session-a:The server restarted and interrupted the previous turn. Continue the unfinished work from the saved conversation. Check the current state before repeating actions that may already have completed."])]
+    #[case::after_sigkill("inProgress", false, event_log(&["signal:15", "wait:60", "record:10", "signal:15", "wait:10", "signal:9", "socket:60", "latest:session-a", "continue:session-a:The server restarted and interrupted the previous turn. Continue the unfinished work from the saved conversation. Check the current state before repeating actions that may already have completed."]))]
+    #[case::second_sigterm_ends_unresponsive_request("inProgress", true, event_log(&["signal:15", "wait:60", "record:10", "signal:15", "wait:10", "socket:60", "latest:session-a", "continue:session-a:The server restarted and interrupted the previous turn. Continue the unfinished work from the saved conversation. Check the current state before repeating actions that may already have completed."]))]
+    #[case::after_sigkill_with_interrupted_status("interrupted", false, event_log(&["signal:15", "wait:60", "record:10", "signal:15", "wait:10", "signal:9", "socket:60", "latest:session-a", "continue:session-a:The server restarted and interrupted the previous turn. Continue the unfinished work from the saved conversation. Check the current state before repeating actions that may already have completed."]))]
     fn unresponsive_request_continues_its_recorded_turn_once(
         #[case] status: &str,
         #[case] second_wait_exits: bool,
-        #[case] expected_events: Vec<&str>,
+        #[case] expected_events: Vec<String>,
     ) {
         let mut backend = FakeBackend {
             second_wait_exits,
@@ -534,7 +538,7 @@ mod tests {
             ),
             (
                 Ok(()),
-                vec![
+                event_log(&[
                     "signal:15",
                     "wait:60",
                     "record:10",
@@ -543,7 +547,7 @@ mod tests {
                     "signal:9",
                     "socket:60",
                     "latest:session-a",
-                ],
+                ]),
             )
         );
     }
@@ -567,14 +571,14 @@ mod tests {
                     "Codex app-server restart completed with recovery failures: session-a: read failed"
                         .to_owned()
                 ),
-                vec![
+                event_log(&[
                     "signal:15",
                     "wait:60",
                     "record:10",
                     "signal:15",
                     "wait:10",
                     "signal:9"
-                ],
+                ]),
             )
         );
     }
@@ -590,7 +594,7 @@ mod tests {
             (result, backend.events),
             (
                 Err("Codex app-server process exited before the initial SIGTERM".to_owned()),
-                vec!["signal:15"],
+                event_log(&["signal:15"]),
             )
         );
     }
@@ -662,7 +666,7 @@ mod tests {
             (result, backend.events),
             (
                 Err("Codex app-server restart completed with recovery failures: session-a: could not check latest turn: mock turn lookup failed; session-b: could not send continuation: mock continuation failed".to_owned()),
-                vec![
+                event_log(&[
                     "signal:15",
                     "wait:60",
                     "record:10",
@@ -675,7 +679,7 @@ mod tests {
                     "continue-error:session-b",
                     "latest:session-c",
                     "continue:session-c:The server restarted and interrupted the previous turn. Continue the unfinished work from the saved conversation. Check the current state before repeating actions that may already have completed.",
-                ],
+                ]),
             )
         );
     }
@@ -691,7 +695,7 @@ mod tests {
             (result, backend.events),
             (
                 Err("Codex app-server restart completed with recovery failures: session-a: Codex app-server control socket did not become available: mock socket unavailable".to_owned()),
-                vec![
+                event_log(&[
                     "signal:15",
                     "wait:60",
                     "record:10",
@@ -699,7 +703,7 @@ mod tests {
                     "wait:10",
                     "signal:9",
                     "socket:60",
-                ],
+                ]),
             )
         );
     }
