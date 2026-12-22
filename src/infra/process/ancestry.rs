@@ -1,4 +1,6 @@
 #[cfg(target_os = "linux")]
+use std::collections::HashMap;
+#[cfg(target_os = "linux")]
 use std::fs;
 use std::path::Path;
 
@@ -56,53 +58,60 @@ pub(crate) fn get_process_info(pid: u32) -> Option<ProcessInfo> {
     }
 }
 
-/// Lists the direct children of `pid` without spawning a process.
-pub(crate) fn get_child_pids(pid: u32) -> Vec<u32> {
+/// Returns a lookup for the direct children of a PID that does not spawn a process.
+pub(crate) fn child_pid_lookup() -> impl FnMut(u32) -> Vec<u32> {
     #[cfg(target_os = "linux")]
     {
-        // Each thread's `children` file lists only the processes that thread forked.
-        let Ok(tasks) = fs::read_dir(format!("/proc/{pid}/task")) else {
-            return Vec::new();
-        };
-        tasks
+        // `/proc/{pid}/task/*/children` needs `CONFIG_PROC_CHILDREN`, so group
+        // every process by its parent PID instead.
+        let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+        let pids = fs::read_dir("/proc")
+            .into_iter()
             .flatten()
-            .filter_map(|task| fs::read_to_string(task.path().join("children")).ok())
-            .flat_map(|children| {
-                children
-                    .split_whitespace()
-                    .filter_map(|child| child.parse().ok())
-                    .collect::<Vec<_>>()
-            })
-            .collect()
+            .flatten()
+            .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok());
+        for pid in pids {
+            if let Some(identity) = process_identity(pid) {
+                children.entry(identity.parent_pid).or_default().push(pid);
+            }
+        }
+        move |pid| children.get(&pid).cloned().unwrap_or_default()
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(not(target_os = "linux"))]
     {
-        let Ok(pid) = libc::pid_t::try_from(pid) else {
-            return Vec::new();
-        };
-        let mut children: [libc::pid_t; 256] = [0; 256];
-        // SAFETY: `children` provides the writable bytes passed as the buffer size.
-        let count = unsafe {
-            libc::proc_listchildpids(
-                pid,
-                children.as_mut_ptr().cast(),
-                std::mem::size_of_val(&children) as libc::c_int,
-            )
-        };
-        // Unlike `proc_listpids`, this returns a number of PIDs rather than of bytes.
-        children
-            .iter()
-            .take(usize::try_from(count).unwrap_or(0))
-            .filter_map(|&child| u32::try_from(child).ok())
-            .collect()
+        list_child_pids
     }
+}
 
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    {
-        let _ = pid;
-        Vec::new()
-    }
+#[cfg(target_os = "macos")]
+fn list_child_pids(pid: u32) -> Vec<u32> {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return Vec::new();
+    };
+    // Without a buffer, this returns a count large enough for every process on the system.
+    // SAFETY: a null buffer of size 0 only asks for that count.
+    let capacity = unsafe { libc::proc_listchildpids(pid, std::ptr::null_mut(), 0) };
+    let mut children: Vec<libc::pid_t> = vec![0; usize::try_from(capacity).unwrap_or(0)];
+    // SAFETY: `children` provides the writable bytes passed as the buffer size.
+    let count = unsafe {
+        libc::proc_listchildpids(
+            pid,
+            children.as_mut_ptr().cast(),
+            std::mem::size_of_val(children.as_slice()) as libc::c_int,
+        )
+    };
+    // Unlike `proc_listpids`, this returns a number of PIDs rather than of bytes.
+    children.truncate(usize::try_from(count).unwrap_or(0));
+    children
+        .into_iter()
+        .filter_map(|child| u32::try_from(child).ok())
+        .collect()
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn list_child_pids(_pid: u32) -> Vec<u32> {
+    Vec::new()
 }
 
 #[cfg(target_os = "macos")]
@@ -246,11 +255,11 @@ mod tests {
 
     #[test]
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    fn get_child_pids_lists_the_current_process_under_its_parent() {
+    fn child_pid_lookup_lists_the_current_process_under_its_parent() {
         let current_pid = std::process::id();
         // SAFETY: `getppid` has no preconditions and does not access memory through pointers.
         let parent_pid = unsafe { libc::getppid() };
-        let listed = super::get_child_pids(u32::try_from(parent_pid).expect("parent pid"))
+        let listed = super::child_pid_lookup()(u32::try_from(parent_pid).expect("parent pid"))
             .into_iter()
             // The test runner may have other children at the same time.
             .filter(|&pid| pid == current_pid)

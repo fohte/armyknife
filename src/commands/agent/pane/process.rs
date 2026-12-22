@@ -39,7 +39,7 @@ pub(crate) fn pane_tree_has_agent_process(pane_pid: u32, engine: Engine) -> bool
         pane_pid,
         engine,
         crate::infra::process::get_process_info,
-        crate::infra::process::get_child_pids,
+        crate::infra::process::child_pid_lookup(),
     )
 }
 
