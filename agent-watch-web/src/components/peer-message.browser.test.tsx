@@ -141,7 +141,7 @@ it.each([
 
     const label = container.querySelector<HTMLElement>('.chat-peer-label')
     const name = label?.querySelector<HTMLElement>(
-      '.session-link-trigger, .chat-peer-session-name',
+      '.reference-link, .chat-peer-session-name',
     )
     const time = label?.querySelector('time')
     const labelBounds = label?.getBoundingClientRect()
@@ -367,8 +367,8 @@ it.each([
 
     const getActual = () => ({
       label: container.querySelector('.chat-peer-label')?.textContent ?? null,
-      linkCount: container.querySelectorAll('.session-link-trigger').length,
-      card: document.querySelector('.session-link-card')?.textContent ?? null,
+      linkCount: container.querySelectorAll('.reference-link').length,
+      card: document.querySelector('.reference-card')?.textContent ?? null,
       contentRole:
         container.querySelector('.chat-peer-content')?.getAttribute('role') ??
         null,

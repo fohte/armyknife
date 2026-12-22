@@ -12,6 +12,7 @@ import { commandResultMatchesCommands } from '#components/command-result-message
 import { getConversationTimelineEndIndex } from '#components/conversation-message-timeline'
 import { ConversationPaneView } from '#components/conversation-pane-view'
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
+import { ReferencesAsWritten } from '#components/markdown-reference-links'
 import { ResizableColumns } from '#components/resizable-columns'
 import { ReviewDocumentFocus } from '#components/review-document-focus'
 import { SessionStatusPanel } from '#components/session-status-panel'
@@ -480,6 +481,7 @@ export function ConversationPane({
   return (
     <MarkdownSessionLinksProvider
       sessions={sessionLinkTargets}
+      isMobile={isMobile}
       onSelectSession={selectLinkedSession}
       {...(onSelectMessage === undefined ? {} : { onSelectMessage })}
       webUis={session.webUis ?? []}
@@ -490,11 +492,13 @@ export function ConversationPane({
     >
       <BackgroundTaskElapsedStartedAtProvider value={messagesLoadedAt}>
         {isReviewFocusOpen && reviewFocusBody !== null ? (
-          <ReviewDocumentFocus
-            sessionTitle={session.title}
-            body={reviewFocusBody}
-            onBack={onCloseReviewFocus}
-          />
+          <ReferencesAsWritten value>
+            <ReviewDocumentFocus
+              sessionTitle={session.title}
+              body={reviewFocusBody}
+              onBack={onCloseReviewFocus}
+            />
+          </ReferencesAsWritten>
         ) : (
           conversationLayout
         )}

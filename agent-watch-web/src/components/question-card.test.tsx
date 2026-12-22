@@ -214,15 +214,15 @@ it('links session IDs in question prompts, choice labels, and descriptions', () 
   expect(getActual()).toEqual({
     links: [
       {
-        text: linkedSessionId,
+        text: linkedSession.title,
         href: `?session=${linkedSessionId}`,
       },
       {
-        text: linkedSessionId,
+        text: linkedSession.title,
         href: `?session=${linkedSessionId}`,
       },
       {
-        text: linkedSessionId,
+        text: linkedSession.title,
         href: `?session=${linkedSessionId}`,
       },
     ],

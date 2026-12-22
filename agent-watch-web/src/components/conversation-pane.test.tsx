@@ -7967,7 +7967,7 @@ it('shows peer images and supports keyboard navigation', () => {
 
   const peerLink = requireElement(
     container.querySelector<HTMLAnchorElement>(
-      '.chat-peer-message-from .session-link-trigger',
+      '.chat-peer-message-from .reference-link',
     ),
   )
   const fromContent = requireElement(
@@ -8031,7 +8031,7 @@ it('shows peer images and supports keyboard navigation', () => {
   expect(snapshot()).toEqual(expected)
 })
 
-it('shows the linked task count in a peer session card', async () => {
+it('shows the primary task of a session in its peer heading card', async () => {
   const linkedSession: Session = {
     ...session,
     id: 'fictional-peer-session',
@@ -8089,7 +8089,7 @@ it('shows the linked task count in a peer session card', async () => {
 
   const peerLink = requireElement(
     container.querySelector<HTMLAnchorElement>(
-      '.chat-peer-message-from .session-link-trigger',
+      '.chat-peer-message-from .reference-link',
     ),
   )
   await act(async () => {
@@ -8102,14 +8102,11 @@ it('shows the linked task count in a peer session card', async () => {
       ? '⌘'
       : 'Ctrl'
   const card = requireElement(
-    document.querySelector<HTMLElement>('.session-link-card'),
+    document.querySelector<HTMLElement>('.reference-card'),
   )
-  const repository = requireElement(
-    card.querySelector('.session-link-card-repo'),
-  )
+  const repository = requireElement(card.querySelector('.reference-card-side'))
   expect(card.textContent.replace(repository.textContent, '[repository]')).toBe(
-    `Review task linksPM · claudeReview · Check the linked task summary. · 2m` +
-      `P1 #71Review the linked task +2[repository]` +
+    `P1 tq-71[repository]Review task linksWorkingCheck the linked task summary. · 2m` +
       `Click to open · ${openBesideModifier}-click to open beside`,
   )
 })
@@ -19431,14 +19428,13 @@ it('keeps message rows memoized when linked session metadata changes', async () 
   const getSessionLinkSnapshot = () => ({
     messageRowRenderCount: renderMessage.mock.calls.length,
     taskReference:
-      document.querySelector('.session-link-card-task-reference')
-        ?.textContent ?? null,
+      document.querySelector('.reference-card-reference')?.textContent ?? null,
   })
 
   renderPaneWithTargets(initialSession, initialSessions)
   const peerLink = requireElement(
     container.querySelector<HTMLAnchorElement>(
-      '.chat-peer-message-from .session-link-trigger',
+      '.chat-peer-message-from .reference-link',
     ),
   )
   await act(async () => {
@@ -19459,14 +19455,14 @@ it('keeps message rows memoized when linked session metadata changes', async () 
     afterLinkedTaskMetadataChange,
   })
   expect(getActual()).toEqual({
-    initial: { messageRowRenderCount: 1, taskReference: 'P1 #17' },
+    initial: { messageRowRenderCount: 1, taskReference: 'P1 tq-17' },
     afterUnrelatedRefresh: {
       messageRowRenderCount: 1,
-      taskReference: 'P1 #17',
+      taskReference: 'P1 tq-17',
     },
     afterLinkedTaskMetadataChange: {
       messageRowRenderCount: 1,
-      taskReference: 'P2 #17',
+      taskReference: 'P2 tq-17',
     },
   })
 })

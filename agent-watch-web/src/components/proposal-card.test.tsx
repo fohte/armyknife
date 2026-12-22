@@ -223,7 +223,7 @@ it('links session IDs in proposal summaries, options, and answers', () => {
   })
   expect(getActual()).toEqual({
     links: Array.from({ length: 3 }, () => ({
-      text: linkedSessionId,
+      text: linkedSession.title,
       href: `?session=${linkedSessionId}`,
     })),
     selectedSessions: Array.from({ length: 3 }, () => linkedSessionId),
