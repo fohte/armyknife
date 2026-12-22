@@ -35,7 +35,7 @@ export function FileLinkView({
   ...linkProps
 }: {
   reference: FileReference
-  // Absent until the card is first brought up.
+  // Absent until the content is first asked for.
   content: ReferenceEntry<string> | undefined
 } & Pick<
   ReferenceLinkProps,
