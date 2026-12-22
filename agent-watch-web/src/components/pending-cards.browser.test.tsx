@@ -244,6 +244,7 @@ async function pasteFile(textarea: HTMLTextAreaElement, file: File) {
 
 beforeEach(() => {
   container = document.createElement('div')
+  container.style.paddingTop = 'calc(100dvh - 80px)'
   document.body.append(container)
 })
 
@@ -269,13 +270,13 @@ it('counts mixed cards in one line and opens the oldest item first', async () =>
     return {
       lineParts,
       expandedTitle: document.querySelector(
-        '.pending-card-row[aria-expanded="true"] strong',
+        '.pending-card-row-trigger[aria-expanded="true"] strong',
       )?.textContent,
     }
   }
 
   expect(await getRenderedPendingState()).toEqual({
-    lineParts: ['', '2 waiting for you', '1 proposal · 1 to-do', ''],
+    lineParts: ['', '2 waiting for you', '1 proposal · 1 to-do', '▾'],
     expandedTitle: 'Choose a sample option',
   })
 })
@@ -410,7 +411,7 @@ it('removes an answered proposal and opens the next waiting card', async () => {
       proposal: document.querySelector('.chat-proposal-card') !== null,
       todo: document.querySelector('.chat-todo-card') !== null,
       openedTitle: document.querySelector(
-        '.pending-card-row[aria-expanded="true"] strong',
+        '.pending-card-row-trigger[aria-expanded="true"] strong',
       )?.textContent,
     }
   }
@@ -616,7 +617,7 @@ it('marks the line and a session-deferred to-do as later', () => {
 
   expect(getRenderedPendingState()).toEqual({
     laterOnly: 'true',
-    lineParts: ['', 'To-do · later', 'Check the sample result', ''],
+    lineParts: ['', 'To-do · later', 'Check the sample result', '▾'],
     rowHeading: 'Check the sample resultlater · set by the session',
     detail: 'Open the sample result and review it.',
     commentPlaceholder: 'Comment (optional)',
@@ -636,12 +637,16 @@ it('outlines the Later control and places it at the right of the desktop row', (
       document.querySelector<HTMLButtonElement>('.chat-todo-later'),
     )
     const style = getComputedStyle(laterButton)
+    const footer = requireElement(laterButton.closest('.chat-todo-footer'))
     return {
       pressed: laterButton.getAttribute('aria-pressed'),
       borderTopWidth: style.borderTopWidth,
       borderTopColor: style.borderTopColor,
       backgroundColor: style.backgroundColor,
-      marginLeft: style.marginLeft,
+      rightGap: Math.round(
+        footer.getBoundingClientRect().right -
+          laterButton.getBoundingClientRect().right,
+      ),
     }
   }
 
@@ -650,7 +655,7 @@ it('outlines the Later control and places it at the right of the desktop row', (
     borderTopWidth: '1px',
     borderTopColor: 'rgb(161, 161, 170)',
     backgroundColor: 'rgb(38, 38, 38)',
-    marginLeft: 'auto',
+    rightGap: 0,
   })
 })
 

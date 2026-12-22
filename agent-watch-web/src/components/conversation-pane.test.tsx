@@ -2194,6 +2194,7 @@ beforeEach(() => {
   )
   window.localStorage.clear()
   container = document.createElement('div')
+  container.style.height = '100dvh'
   document.body.append(container)
 })
 
@@ -2362,8 +2363,7 @@ it('keeps session IDs as written in a draft under review', async () => {
         session={{
           ...session,
           kind: 'Review',
-          reviewDocumentId: 'fixture-linked-draft',
-          reviewDocumentCount: 1,
+          reviewDocumentIds: ['fixture-linked-draft'],
           webUis: [],
         }}
         sessions={[linkedSession]}
@@ -4153,7 +4153,7 @@ it('updates latest-side status and proposal state while a linked window is open'
       'Review the fixture output · <elapsed>',
     ],
     vibeMode: 'Vibe on',
-    proposalPlaceholder: 'Choose an option above, or message the session',
+    proposalPlaceholder: 'Message session',
     unansweredQuestionCount: 1,
   })
 })
@@ -6844,7 +6844,7 @@ it('keeps the message composer available while a proposal waits for a choice', (
   })
 
   expect(snapshot()).toEqual({
-    placeholder: 'Choose an option above, or message the session',
+    placeholder: 'Message session',
     composerDisabled: false,
   })
 })
@@ -18358,7 +18358,7 @@ it('prunes to the latest 200 messages at the bottom and can load the discarded r
       startOfMessages: 'Message 101.',
       endOfMessages: 'Message 299.',
       questionChoicesDisabled: [false, false],
-      composerPlaceholder: 'Choose an option above, or message the session',
+      composerPlaceholder: 'Message session',
     },
     reloadedFirstMessage: 'Message 1.',
     retainedMessageReused: true,
@@ -18790,7 +18790,7 @@ it('uses full conversation metadata for questions and proposals', async () => {
       '/api/sessions/sample-session/actions',
     ],
     questionChoicesDisabled: [false, false, true, true],
-    composerPlaceholder: 'Choose an option above, or message the session',
+    composerPlaceholder: 'Message session',
   })
 })
 
