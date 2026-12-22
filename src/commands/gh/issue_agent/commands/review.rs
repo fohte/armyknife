@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::shared::config::load_config;
 use crate::shared::human_in_the_loop::{
     CleanupGuard, Document, DocumentSchema, FifoSignalGuard, Result as HilResult,
-    ReviewDocumentAction, ReviewDocumentActionResult, ReviewHandler, complete_review,
+    ReviewDocumentAction, ReviewDocumentActionResult, ReviewHandler, complete_review, exit_code,
     start_review_with_completion,
 };
 use crate::shared::yaml_frontmatter;
@@ -211,20 +211,19 @@ fn frontmatter_submit_is_truthy(content: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn review_was_approved(
+fn review_exit_code(
     approval_record_exists: bool,
     action_result: Option<&ReviewDocumentActionResult>,
-) -> bool {
-    approval_record_exists
-        || action_result.is_some_and(|result| {
-            result.succeeded
-                && matches!(
-                    result.action,
-                    ReviewDocumentAction::PostComment
-                        | ReviewDocumentAction::UpdateIssue
-                        | ReviewDocumentAction::CreateIssue
-                )
-        })
+) -> i32 {
+    exit_code::for_completed_review(
+        approval_record_exists,
+        action_result,
+        &[
+            ReviewDocumentAction::PostComment,
+            ReviewDocumentAction::UpdateIssue,
+            ReviewDocumentAction::CreateIssue,
+        ],
+    )
 }
 
 pub fn run(args: &ReviewArgs) -> anyhow::Result<()> {
@@ -253,8 +252,6 @@ pub fn run(args: &ReviewArgs) -> anyhow::Result<()> {
         .unwrap_or_else(|| "file".to_string());
     let window_title = format!("Review: {}", file_name);
 
-    use crate::shared::human_in_the_loop::exit_code;
-
     let review =
         exit_code::exit_on_review_failure(start_review_with_completion::<SubmitSchema, _>(
             &path,
@@ -273,10 +270,13 @@ pub fn run(args: &ReviewArgs) -> anyhow::Result<()> {
     // frontmatter, because on_review_complete may have stripped the temporary
     // frontmatter (for comment files), making the re-read document appear unapproved.
     let approval = crate::shared::human_in_the_loop::ApprovalManager::new(&path);
-    if !review_was_approved(approval.exists(), review.action_result.as_ref()) {
+    let code = review_exit_code(approval.exists(), review.action_result.as_ref());
+    if code == exit_code::NOT_APPROVED {
         eprintln!("Review not approved.");
-        crate::shared::run_journal::finish_exit_code(exit_code::NOT_APPROVED);
-        std::process::exit(exit_code::NOT_APPROVED);
+    }
+    if code != 0 {
+        crate::shared::run_journal::finish_exit_code(code);
+        std::process::exit(code);
     }
 
     Ok(())
@@ -317,7 +317,7 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
-    fn successful_watch_web_comment_stays_approved_after_push_removes_the_record() {
+    fn successful_watch_web_comment_leaves_nothing_to_push_after_the_record_is_removed() {
         crate::shared::testing::init_approval_dir();
         let directory = TempDir::new().expect("fixture directory should be created");
         let document_path = directory.path().join("comment.md");
@@ -347,50 +347,54 @@ mod tests {
             (
                 approval.exists(),
                 action_result.clone(),
-                review_was_approved(false, action_result.as_ref()),
+                review_exit_code(false, action_result.as_ref()),
             ),
-            (false, Some(expected_result), true),
+            (false, Some(expected_result), 5),
         );
     }
 
     #[rstest]
-    #[case::comment_posted_without_approval_record(
-        false,
-        Some(ReviewDocumentAction::PostComment),
-        true,
-        true
-    )]
-    #[case::issue_updated_without_approval_record(
-        false,
-        Some(ReviewDocumentAction::UpdateIssue),
-        true,
-        true
-    )]
-    #[case::issue_created_without_approval_record(
-        false,
-        Some(ReviewDocumentAction::CreateIssue),
-        true,
-        true
-    )]
+    #[case::comment_posted(true, Some(ReviewDocumentAction::PostComment), true, 5)]
+    #[case::issue_updated(true, Some(ReviewDocumentAction::UpdateIssue), true, 5)]
+    // Creating the issue consumes the approval record.
+    #[case::issue_created(false, Some(ReviewDocumentAction::CreateIssue), true, 5)]
     #[case::unrelated_successful_action_does_not_approve(
         false,
         Some(ReviewDocumentAction::CreatePr),
         true,
-        false
+        1
     )]
-    #[case::failed_action_does_not_approve(
+    #[case::unrelated_failed_action_keeps_editor_approval(
+        true,
+        Some(ReviewDocumentAction::CreatePr),
         false,
+        0
+    )]
+    #[case::failed_comment_post_with_approval_record(
+        true,
         Some(ReviewDocumentAction::PostComment),
         false,
-        false
+        1
     )]
-    #[case::missing_review_action_remains_unapproved(false, None, false, false)]
-    #[case::editor_approval_still_succeeds(true, None, false, true)]
-    fn review_was_approved_uses_issue_actions_and_preserves_editor_approval(
+    #[case::failed_issue_update_with_approval_record(
+        true,
+        Some(ReviewDocumentAction::UpdateIssue),
+        false,
+        1
+    )]
+    #[case::failed_issue_creation_with_approval_record(
+        true,
+        Some(ReviewDocumentAction::CreateIssue),
+        false,
+        1
+    )]
+    #[case::missing_review_action_remains_unapproved(false, None, false, 1)]
+    #[case::editor_approval_still_succeeds(true, None, false, 0)]
+    fn review_exit_code_tells_whether_a_push_is_left(
         #[case] approval_record_exists: bool,
         #[case] action: Option<ReviewDocumentAction>,
         #[case] action_succeeded: bool,
-        #[case] expected: bool,
+        #[case] expected: i32,
     ) {
         let action_result = action.map(|action| {
             ReviewDocumentActionResult::new(
@@ -403,7 +407,7 @@ mod tests {
         });
 
         assert_eq!(
-            review_was_approved(approval_record_exists, action_result.as_ref()),
+            review_exit_code(approval_record_exists, action_result.as_ref()),
             expected,
         );
     }
