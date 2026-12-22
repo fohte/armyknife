@@ -31,13 +31,16 @@ impl GitHubClient {
         let response = self.http.post(&self.graphql_url).json(&body).send().await?;
         let response: GraphQLResponse<T> = check_response(response).await?;
 
-        let not_found = response
-            .errors
-            .into_iter()
-            .flatten()
-            .filter(|error| error.kind.as_deref() == Some("NOT_FOUND"))
-            .filter_map(|error| error.path)
-            .collect();
+        let mut not_found = Vec::new();
+        for error in response.errors.into_iter().flatten() {
+            match error.path {
+                Some(path) if error.kind.as_deref() == Some("NOT_FOUND") => not_found.push(path),
+                // The caller only sees a null field, so the cause is kept here.
+                path => {
+                    tracing::warn!(error = %error.message, ?path, "GraphQL field lookup failed");
+                }
+            }
+        }
         let data = response
             .data
             .ok_or_else(|| GitHubError::GraphQLError("No data in response".to_string()))?;
