@@ -24,7 +24,7 @@ it('keeps line wrappers and whitespace when highlighting is unavailable', () => 
       />,
     ),
   ).toBe(
-    '<pre class="syntax-code-block" data-language="bash"><code class="language-bash"><span class="command-line">first line</span>\n<span class="command-line"></span>\n<span class="command-line">third line</span>\n<span class="command-line"></span></code></pre>',
+    '<pre class="syntax-code-block" data-language="bash"><code class="language-bash"><span class="command-line">first line</span>\n<span class="command-line"></span>\n<span class="command-line">third line</span>\n</code></pre>',
   )
 })
 

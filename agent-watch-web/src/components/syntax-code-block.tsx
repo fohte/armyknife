@@ -36,15 +36,19 @@ function renderLines(
   lineClassName: string,
   renderLine: (line: string, start: number) => ReactNode,
 ): ReactNode[] {
+  const lines = code.split('\n')
+  const hasTrailingNewline = code.endsWith('\n')
+  if (hasTrailingNewline) lines.pop()
+
   let offset = 0
-  return code.split('\n').flatMap((line, index, lines) => {
+  return lines.flatMap((line, index) => {
     const start = offset
     offset += line.length + 1
     return [
       <span className={lineClassName} key={String(index)}>
         {renderLine(line, start)}
       </span>,
-      ...(index < lines.length - 1 ? ['\n'] : []),
+      ...(index < lines.length - 1 || hasTrailingNewline ? ['\n'] : []),
     ]
   })
 }

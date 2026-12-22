@@ -52,10 +52,12 @@ type ToolOperationRowProps = {
 
 function ShellCommandTarget({
   command,
+  language,
   highlightingEnabled,
   showAllCommandLines,
 }: {
   command: string
+  language: string
   highlightingEnabled: boolean
   showAllCommandLines: boolean
 }) {
@@ -73,7 +75,7 @@ function ShellCommandTarget({
         className="chat-tool-shell-code"
         code={command}
         displayCode={displayCode}
-        language="bash"
+        language={language}
         lineClassName="chat-tool-shell-line"
         highlightingEnabled={highlightingEnabled}
       />
@@ -122,6 +124,7 @@ function ToolOperationRow({
         isShellCommand ? (
           <ShellCommandTarget
             command={target}
+            language={operation.tool === 'exec' ? 'javascript' : 'bash'}
             highlightingEnabled={isOpen}
             showAllCommandLines={showAllCommandLines}
           />

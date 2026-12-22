@@ -40,7 +40,7 @@ const meta = {
       { tool: 'Read', target: 'src/sample.rs', failed: false },
       {
         tool: 'exec',
-        target: "printf '%s\\n' 'hello' | grep hello",
+        target: 'const result = await run({cmd: "build preview"})',
         failed: false,
       },
       {
@@ -66,6 +66,21 @@ export const ExpandedSummaryShowsToolTargets: Story = {
   args: { open: true },
 }
 
+export const ExecInputUsesJavaScriptHighlighting: Story = {
+  name: 'the exec input stays intact with JavaScript syntax highlighting',
+  args: {
+    summary: 'exec ×1',
+    operations: [
+      {
+        tool: 'exec',
+        target: 'const result = await run({cmd: "build preview"})',
+        failed: false,
+      },
+    ],
+    open: true,
+  },
+}
+
 export const FailedSummaryHighlightsFailures: Story = {
   name: 'the failed operation is highlighted in red',
   args: {
@@ -73,7 +88,7 @@ export const FailedSummaryHighlightsFailures: Story = {
     operations: [
       { tool: 'Read', target: 'src/sample.rs', failed: false },
       { tool: 'Edit', target: 'src/sample.rs', failed: false },
-      { tool: 'exec', target: 'fictional failure command', failed: true },
+      { tool: 'Bash', target: 'echo fictional failure', failed: true },
     ],
   },
 }
@@ -241,6 +256,21 @@ export const NineShellLinesCanExpand: Story = {
   },
 }
 
+export const NineShellLinesCanExpandOnPhone: Story = {
+  name: 'nine shell lines show a touch sized expansion button on a phone',
+  args: {
+    open: true,
+    operations: [
+      {
+        tool: 'Bash',
+        target: nineLineShellCommand,
+        failed: false,
+      },
+    ],
+  },
+  decorators: [phoneWidthDecorator],
+}
+
 export const ExpandedNineShellLines: Story = {
   name: 'all nine shell lines are visible after expansion',
   args: {
@@ -295,6 +325,7 @@ export const ThoughtRowsUseTouchSizedTargetsOnIPhone: Story = {
       },
     ],
     open: true,
+    openThoughts: true,
   },
   parameters: { viewport: { defaultViewport: 'mobile2' } },
   decorators: [

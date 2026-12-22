@@ -68,6 +68,37 @@ function getShellCommandStates(container: HTMLDivElement) {
   )
 }
 
+function getShellCommandLanguageStates(container: HTMLDivElement) {
+  return [...container.querySelectorAll('.chat-tool-operations > li')].flatMap(
+    (row) => {
+      const code = row.querySelector('.chat-tool-shell-code')
+      return code === null
+        ? []
+        : [
+            {
+              tool: row.querySelector('.chat-tool-name')?.textContent ?? null,
+              language: code.getAttribute('data-language'),
+              commandText: code.textContent,
+            },
+          ]
+    },
+  )
+}
+
+function getShellLineGeometry(container: HTMLDivElement) {
+  const lines = [
+    ...container.querySelectorAll<HTMLElement>('.chat-tool-shell-line'),
+  ]
+  const firstTop = lines[0]?.getBoundingClientRect().top ?? 0
+  return lines.map((line) => {
+    const rect = line.getBoundingClientRect()
+    return {
+      top: Math.round(rect.top - firstTop),
+      height: Math.round(rect.height),
+    }
+  })
+}
+
 function getHighlightState(container: HTMLDivElement) {
   const details =
     container.querySelector<HTMLDetailsElement>('.chat-tool-summary')
@@ -86,6 +117,16 @@ function getPhoneWidthState(container: HTMLDivElement, command: string) {
     commandLength: command.length,
     codeFits: code !== null && code.scrollWidth <= code.clientWidth,
     containerFits: container.scrollWidth <= container.clientWidth,
+  }
+}
+
+function getPhoneExpansionButtonState(container: HTMLDivElement) {
+  const button = container.querySelector<HTMLElement>('.chat-tool-shell-expand')
+  return {
+    fontSize: button === null ? null : getComputedStyle(button).fontSize,
+    minHeight: button === null ? null : getComputedStyle(button).minHeight,
+    underlineColor:
+      button === null ? null : getComputedStyle(button).textDecorationColor,
   }
 }
 
@@ -189,6 +230,39 @@ it('recognizes the supported shell command tool names', () => {
   ])
 })
 
+it('keeps exec input intact and uses JavaScript highlighting for it', () => {
+  const execInput = 'const result = await run({cmd: "build preview"})'
+  const bashInput = 'printf "fixture output"'
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ToolSummary
+        summary="Shell ×7"
+        operations={[
+          { tool: 'Bash', target: bashInput, failed: false },
+          { tool: 'bash', target: bashInput, failed: false },
+          { tool: 'exec', target: execInput, failed: false },
+          { tool: 'shell', target: bashInput, failed: false },
+          { tool: 'Shell', target: bashInput, failed: false },
+          { tool: 'CommandExecution', target: bashInput, failed: false },
+          { tool: 'commandExecution', target: bashInput, failed: false },
+        ]}
+        open
+      />,
+    )
+  })
+
+  expect(getShellCommandLanguageStates(container)).toEqual([
+    { tool: 'Bash', language: 'bash', commandText: bashInput },
+    { tool: 'bash', language: 'bash', commandText: bashInput },
+    { tool: 'exec', language: 'javascript', commandText: execInput },
+    { tool: 'shell', language: 'bash', commandText: bashInput },
+    { tool: 'Shell', language: 'bash', commandText: bashInput },
+    { tool: 'CommandExecution', language: 'bash', commandText: bashInput },
+    { tool: 'commandExecution', language: 'bash', commandText: bashInput },
+  ])
+})
+
 it('uses a 56 pixel tool name column for shell and file rows', () => {
   root = createRoot(container)
   act(() => {
@@ -263,17 +337,18 @@ it('shows eight lines and expands a nine line shell command', async () => {
   ])
 })
 
-it('does not count a final newline as an extra shell command line', () => {
+it('preserves a final newline without rendering an extra command line', async () => {
   const nineLines = Array.from(
     { length: 9 },
     (_, index) => `line ${String(index + 1)}`,
   ).join('\n')
+  const command = `${nineLines}\n`
   root = createRoot(container)
   act(() => {
     root?.render(
       <ToolSummary
         summary="exec ×1"
-        operations={[{ tool: 'exec', target: `${nineLines}\n`, failed: false }]}
+        operations={[{ tool: 'exec', target: command, failed: false }]}
         open
       />,
     )
@@ -284,6 +359,20 @@ it('does not count a final newline as an extra shell command line', () => {
       lineTexts: nineLines.split('\n').slice(0, 8),
       commandText: nineLines.split('\n').slice(0, 8).join('\n'),
       expandButton: 'Show all 9 lines',
+    },
+  ])
+
+  const expandButton = container.querySelector(
+    '.chat-tool-operations li button',
+  )
+  if (!expandButton) throw new Error('Expected the command expansion button')
+  await act(async () => userEvent.click(expandButton))
+
+  expect(getShellCommandStates(container)).toEqual([
+    {
+      lineTexts: nineLines.split('\n'),
+      commandText: command,
+      expandButton: null,
     },
   ])
 })
@@ -386,10 +475,45 @@ it('highlights each line of an expanded multi line command without losing blank 
 
   expect(getShellCommandStates(container)).toEqual([
     {
-      lineTexts: [...commandLines, ''],
+      lineTexts: commandLines,
       commandText: command,
       expandButton: null,
     },
+  ])
+})
+
+it('keeps highlighted command rows 19 pixels apart including blank lines', async () => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ToolSummary
+        summary="Bash ×1"
+        operations={[
+          {
+            tool: 'Bash',
+            target: [
+              'printf "first fixture line"',
+              '',
+              'printf "third fixture line"',
+            ].join('\n'),
+            failed: false,
+          },
+        ]}
+        open
+      />,
+    )
+  })
+
+  await vi.waitFor(() => {
+    if (!container.querySelector('.chat-tool-shell-code span[style]')) {
+      throw new Error('Expected highlighted command tokens')
+    }
+  })
+
+  expect(getShellLineGeometry(container)).toEqual([
+    { top: 0, height: 19 },
+    { top: 19, height: 19 },
+    { top: 38, height: 19 },
   ])
 })
 
@@ -413,5 +537,31 @@ it('wraps a 300 character shell line at phone width', () => {
     commandLength: 300,
     codeFits: true,
     containerFits: true,
+  })
+})
+
+it('styles the phone expansion button with the design size and underline', () => {
+  container.className = 'conversation-pane'
+  container.dataset.mobile = 'true'
+  container.style.width = '390px'
+  const command = Array.from(
+    { length: 9 },
+    (_, index) => `line ${String(index + 1)}`,
+  ).join('\n')
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ToolSummary
+        summary="Bash ×1"
+        operations={[{ tool: 'Bash', target: command, failed: false }]}
+        open
+      />,
+    )
+  })
+
+  expect(getPhoneExpansionButtonState(container)).toEqual({
+    fontSize: '13px',
+    minHeight: '44px',
+    underlineColor: 'rgb(82, 82, 91)',
   })
 })
