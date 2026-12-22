@@ -460,7 +460,7 @@ mod tests {
                 .map_err(|error| std::io::Error::other(error.to_string()))?;
             let mut child = TimedFakeReviewEditor {
                 started_at: Instant::now(),
-                timeout: Duration::from_secs(1),
+                timeout: Duration::from_secs(10),
                 termination_count: self.termination_count.clone(),
             };
             editor::wait_for_editor_or_finish_request_with(

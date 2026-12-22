@@ -48,4 +48,4 @@ watch-web can save, finish, or act on any review whose editor is still running, 
 
 Finishing a review, or running one of its actions, kills the editor. watch-web checks for unsaved nvim input before saving and refuses the request if it finds any or nvim does not answer in time. The review process checks again before stopping the editor, so input entered after watch-web's check also keeps the editor open and returns `review_editor_unsaved`; in that race, the document may already have been saved. Save does not stop the editor, so it skips both checks. Editors other than nvim are not checked.
 
-Automatic finish requests also leave an nvim review editor running while it has unsaved input. The review stays open until the input is saved or discarded and a later finish request succeeds.
+Automatic finish requests also leave an nvim review editor running while it has unsaved input. The review stays open until the editor is closed, or until the input is saved or discarded and a later finish request succeeds.
