@@ -21,7 +21,7 @@ use crate::shared::human_in_the_loop::{
 };
 
 #[derive(Args, Clone, PartialEq, Eq)]
-pub(in crate::commands::gh::pr_review) struct ReplyPushArgs {
+pub struct ReplyPushArgs {
     /// PR number
     pub pr_number: u64,
 
@@ -129,9 +129,7 @@ where
 
     push().await
 }
-pub(in crate::commands::gh::pr_review) async fn run_push(
-    args: &ReplyPushArgs,
-) -> anyhow::Result<()> {
+pub async fn run_push(args: &ReplyPushArgs) -> anyhow::Result<()> {
     let (owner, repo) = git::get_repo_owner_and_name(args.repo.as_deref())?;
 
     run_push_with_access(
@@ -158,7 +156,7 @@ async fn run_push_after_access_with_remote_state(
     }
 
     let client = GitHubClient::get()?;
-    run_push_after_access_with_storage(args, owner, repo, storage, &client).await
+    run_push_after_access_with_storage(args, owner, repo, &storage, client).await
 }
 
 fn skip_completed_push(storage: &ThreadStorage) -> anyhow::Result<bool> {
@@ -176,7 +174,7 @@ async fn run_push_after_access_with_storage(
     args: &ReplyPushArgs,
     owner: &str,
     repo: &str,
-    storage: ThreadStorage,
+    storage: &ThreadStorage,
     client: &GitHubClient,
 ) -> anyhow::Result<()> {
     // Read and parse local data
@@ -184,7 +182,7 @@ async fn run_push_after_access_with_storage(
         return Err(PrReviewError::NoPulledData.into());
     }
 
-    if skip_completed_push(&storage)? {
+    if skip_completed_push(storage)? {
         return Ok(());
     }
 
@@ -254,11 +252,10 @@ async fn run_push_after_access_with_storage(
 
     if plan == PushPlan::NoChanges && !recovered_threads.is_empty() && !args.dry_run {
         refresh_recovered_threads(
-            &storage,
+            storage,
             &content,
             &remote,
-            owner,
-            repo,
+            (owner, repo),
             args.pr_number,
             &post_attempt_path,
             include_resolved,
@@ -288,7 +285,7 @@ async fn run_push_after_access_with_storage(
                     .await?;
 
             refresh_threads(
-                &storage,
+                storage,
                 &updated_remote,
                 owner,
                 repo,
@@ -311,8 +308,7 @@ fn refresh_recovered_threads(
     storage: &ThreadStorage,
     content: &str,
     remote: &PrData,
-    owner: &str,
-    repo: &str,
+    owner_repo: (&str, &str),
     pr_number: u64,
     post_attempt_path: &std::path::Path,
     include_resolved: bool,
@@ -331,7 +327,14 @@ fn refresh_recovered_threads(
                 .collect(),
         }
     };
-    refresh_threads(storage, &remote, owner, repo, pr_number, post_attempt_path)
+    refresh_threads(
+        storage,
+        &remote,
+        owner_repo.0,
+        owner_repo.1,
+        pr_number,
+        post_attempt_path,
+    )
 }
 
 fn refresh_threads(
@@ -498,7 +501,7 @@ mod tests {
             },
             "owner",
             "repository",
-            storage,
+            &storage,
             &client,
         )
         .await;
@@ -664,7 +667,7 @@ mod tests {
             },
             "owner",
             "repository",
-            storage.clone(),
+            &storage,
             &client,
         )
         .await
@@ -673,7 +676,7 @@ mod tests {
         let thread_ids = refreshed_threads
             .threads
             .iter()
-            .map(|thread| thread.id.clone())
+            .map(|thread| thread.thread_id.clone())
             .collect::<Vec<_>>();
         let draft_replies = refreshed_threads
             .threads
@@ -727,8 +730,7 @@ mod tests {
                 reviews: Vec::new(),
                 threads: Vec::new(),
             },
-            "owner",
-            "repository",
+            ("owner", "repository"),
             42,
             &post_attempt_path,
             false,
@@ -820,7 +822,7 @@ mod tests {
             },
             "owner",
             "repository",
-            storage.clone(),
+            &storage,
             &client,
         )
         .await
@@ -934,25 +936,15 @@ mod tests {
             no_review: true,
         };
 
-        let first_result = run_push_after_access_with_storage(
-            &args,
-            "owner",
-            "repository",
-            storage.clone(),
-            &client,
-        )
-        .await
-        .map_err(|error| error.to_string());
+        let first_result =
+            run_push_after_access_with_storage(&args, "owner", "repository", &storage, &client)
+                .await
+                .map_err(|error| error.to_string());
         let attempt_saved_after_error = post_attempt_path.exists();
-        let second_result = run_push_after_access_with_storage(
-            &args,
-            "owner",
-            "repository",
-            storage.clone(),
-            &client,
-        )
-        .await
-        .map_err(|error| error.to_string());
+        let second_result =
+            run_push_after_access_with_storage(&args, "owner", "repository", &storage, &client)
+                .await
+                .map_err(|error| error.to_string());
         let refreshed = MarkdownParser::parse(
             &storage
                 .read_threads()

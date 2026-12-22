@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use super::super::common::{self, IssueContext};
-use super::changeset::{ChangeSet, CommentChange};
+use super::changeset::ChangeSet;
 use crate::commands::gh::issue_agent::body_compare::comment_bodies_equal;
 use crate::commands::gh::issue_agent::models::Comment;
 use crate::commands::gh::issue_agent::storage::LocalComment;
