@@ -168,8 +168,12 @@ export function useReference<T>(
   store: Pick<ReferenceStore<T>, 'subscribe' | 'get'> | undefined,
   reference: string | null,
 ) {
-  return useSyncExternalStore(store?.subscribe ?? subscribeToNothing, () =>
-    reference === null ? undefined : store?.get(reference),
+  const getEntry = () =>
+    reference === null ? undefined : store?.get(reference)
+  return useSyncExternalStore(
+    store?.subscribe ?? subscribeToNothing,
+    getEntry,
+    getEntry,
   )
 }
 
