@@ -8,9 +8,9 @@ import { MarkdownSessionLinksProvider } from '#components/markdown-session-links
 import { SessionElapsedStartedAtProvider } from '#components/session-elapsed-context'
 import { SessionLink } from '#components/session-link'
 import { SessionLinkElapsedSecondsContext } from '#components/session-link-elapsed-seconds'
+import type { ReferenceEntry } from '#reference-store'
 import {
   createReferencedSessionStore,
-  type ReferencedSession,
   ReferencedSessionsContext,
 } from '#referenced-sessions'
 import type { Session, SessionLinkTarget } from '#types'
@@ -397,7 +397,7 @@ const closedSession: Session = {
 
 // A reference in text to a session the list does not show.
 function renderReference(
-  lookup: ReferencedSession,
+  lookup: ReferenceEntry<Session>,
   {
     open = () => undefined,
     retry = () => undefined,
@@ -420,7 +420,7 @@ function renderReference(
 it('describes a closed session as a conversation to read', async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-11-10T00:00:00.000Z'))
-  renderReference({ status: 'found', session: closedSession })
+  renderReference({ status: 'found', value: closedSession })
 
   await hover(renderedLink(), 250)
 
@@ -446,7 +446,7 @@ it('describes a closed session as a conversation to read', async () => {
 
 it('opens a referenced session through the app', () => {
   const open = vi.fn()
-  renderReference({ status: 'found', session: closedSession }, { open })
+  renderReference({ status: 'found', value: closedSession }, { open })
 
   act(() => {
     renderedLink().click()

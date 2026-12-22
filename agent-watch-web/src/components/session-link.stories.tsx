@@ -1,9 +1,9 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { SessionLink } from '#components/session-link'
+import type { ReferenceEntry } from '#reference-store'
 import {
   createReferencedSessionStore,
-  type ReferencedSession,
   ReferencedSessionsContext,
 } from '#referenced-sessions'
 import type { Session, SessionLinkTarget } from '#types'
@@ -41,7 +41,7 @@ const closedSession: Session = {
 
 // A reference in text to a session the list does not show.
 function textReference(
-  lookup: ReferencedSession,
+  lookup: ReferenceEntry<Session>,
 ): NonNullable<Story['render']> {
   return ({ titled, open, sheet }) => (
     <ReferencedSessionsContext.Provider
@@ -62,7 +62,7 @@ function textReference(
   )
 }
 
-const closed = textReference({ status: 'found', session: closedSession })
+const closed = textReference({ status: 'found', value: closedSession })
 const loading = textReference({ status: 'loading' })
 const failed = textReference({ status: 'failed' })
 

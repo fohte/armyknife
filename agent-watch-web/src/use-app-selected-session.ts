@@ -2,10 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { isSessionId } from '#components/markdown-references'
 import { useSessionMobileNavigation } from '#mobile-layout'
+import { useReference } from '#reference-store'
 import {
   createReferencedSessionStore,
   type ReferencedSessions,
-  useReferencedSession,
 } from '#referenced-sessions'
 import type { useSessionHistory } from '#session-history'
 import type { SessionNavigationRow } from '#session-navigation'
@@ -64,11 +64,11 @@ export function useAppSelectedSession({
     !sessions.some(({ id }) => id.toLowerCase() === selectedId.toLowerCase())
       ? selectedId
       : null
-  const lookup = useReferencedSession(store, lookupId)
+  const lookup = useReference(store, lookupId)
   const isLookingUp =
     lookupId !== null && (lookup === undefined || lookup.status === 'loading')
   const selectedSession =
-    listedSession ?? (lookup?.status === 'found' ? lookup.session : undefined)
+    listedSession ?? (lookup?.status === 'found' ? lookup.value : undefined)
 
   useEffect(() => {
     store.forget(sessions.map((session) => session.id))

@@ -20,10 +20,8 @@ import {
   sessionReferenceState,
   unknownSessionState,
 } from '#components/session-reference-state'
-import {
-  ReferencedSessionsContext,
-  useReferencedSession,
-} from '#referenced-sessions'
+import { useReference } from '#reference-store'
+import { ReferencedSessionsContext } from '#referenced-sessions'
 import { toSessionLinkTarget } from '#session-link-targets'
 import type { SessionLinkTarget } from '#types'
 import { useLiveElapsedOffsetSeconds } from '#use-live-elapsed-offset-seconds'
@@ -116,16 +114,14 @@ export function SessionLink(props: SessionLinkProps) {
   // The heading of a peer message passes its session, and only a reference in
   // text changes with the session being closed or missing from the list.
   const isTextReference = props.sessionId !== undefined
-  const lookup = useReferencedSession(
+  const lookup = useReference(
     references?.store,
     isTextReference && currentSession === undefined ? sessionId : null,
   )
   const session =
     currentSession ??
     fallback ??
-    (lookup?.status === 'found'
-      ? toSessionLinkTarget(lookup.session)
-      : undefined)
+    (lookup?.status === 'found' ? toSessionLinkTarget(lookup.value) : undefined)
   const pending =
     lookup?.status === 'loading' || lookup?.status === 'failed'
       ? lookup.status

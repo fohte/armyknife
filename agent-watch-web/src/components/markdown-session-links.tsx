@@ -7,10 +7,8 @@ import {
 } from 'react'
 
 import { reuseEqualValue } from '#components/conversation-message-sharing'
-import {
-  ReferencedSessionsContext,
-  useReferencedSessionIds,
-} from '#referenced-sessions'
+import { useReferenceKeys } from '#reference-store'
+import { ReferencedSessionsContext } from '#referenced-sessions'
 import type { SessionLinkTarget } from '#types'
 
 type MarkdownSessionLinksValue = {
@@ -65,7 +63,7 @@ export function MarkdownSessionLinksProvider({
   }
   const listedIds = sessionIdsRef.current
   const references = useContext(ReferencedSessionsContext)
-  const referencedIds = useReferencedSessionIds(references?.store)
+  const referencedIds = useReferenceKeys(references?.store)
   const sessionIds = useMemo(
     () =>
       referencedIds.size === 0
