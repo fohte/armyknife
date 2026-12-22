@@ -155,6 +155,9 @@ fn copy_config_files(source_dir: &Path, target_dir: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::{Duration, Instant};
 
     use indoc::indoc;
     use rstest::rstest;
@@ -335,6 +338,48 @@ mod tests {
             .expect("WAL row should be present in the copy");
 
         assert_eq!((source_value, copied_value), (42, 42));
+    }
+
+    #[test]
+    fn session_database_copy_finishes_while_another_connection_keeps_writing() {
+        let source_dir = tempfile::TempDir::new().expect("source directory should be created");
+        let target_dir = tempfile::TempDir::new().expect("target directory should be created");
+        let writer = Connection::open(source_dir.path().join("sessions.db"))
+            .expect("source database should open");
+        writer
+            .execute_batch(indoc! {"
+                PRAGMA journal_mode=WAL;
+                CREATE TABLE sample (data BLOB);
+                INSERT INTO sample VALUES (zeroblob(16777216));
+            "})
+            .expect("WAL database spanning thousands of pages should initialize");
+
+        let (committed_sender, committed) = mpsc::channel();
+        let (stop, stop_receiver) = mpsc::channel::<()>();
+        let writer_thread = thread::spawn(move || {
+            // Bounded so that a copy which keeps restarting fails the test instead of hanging it.
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while Instant::now() < deadline {
+                writer
+                    .execute("INSERT INTO sample VALUES (NULL)", [])
+                    .expect("concurrent write should commit");
+                let _ = committed_sender.send(());
+                if stop_receiver.recv_timeout(Duration::from_millis(1)).is_ok() {
+                    return true;
+                }
+            }
+            false
+        });
+        committed.recv().expect("writer should start committing");
+
+        prepare_session_copy(source_dir.path(), &target_dir.path().join("copy"))
+            .expect("database copy should be created");
+        let _ = stop.send(());
+
+        assert!(
+            writer_thread.join().expect("writer should not panic"),
+            "the copy only finished after the writes stopped"
+        );
     }
 
     #[test]
