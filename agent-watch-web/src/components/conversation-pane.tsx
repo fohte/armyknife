@@ -9,7 +9,6 @@ import {
 
 import { BackgroundTaskElapsedStartedAtProvider } from '#components/background-task-elapsed-context'
 import { commandResultMatchesCommands } from '#components/command-result-message'
-import { getConversationTimelineEndIndex } from '#components/conversation-message-timeline'
 import { ConversationPaneView } from '#components/conversation-pane-view'
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { ResizableColumns } from '#components/resizable-columns'
@@ -243,7 +242,6 @@ export function ConversationPane({
     useConversationPaneResumeRetry({
       sessionId: session.id,
       sessionTitle: session.title,
-      timelineIndex: conversation.total,
       refreshActions,
       setError: setPaneError,
       run,
@@ -302,15 +300,6 @@ export function ConversationPane({
       operation.sessionId === session.id && operation.type === 'interrupt',
   )
   const { messages, backgroundTasks } = displayedConversation
-  const actionTimelineIndex =
-    loading && messages.length === 0
-      ? undefined
-      : getConversationTimelineEndIndex(
-          messages,
-          displayedConversation.start,
-          session.category,
-          session.isCompacting === true,
-        )
   const editorReviewDocument = useEditorReviewDocument(session)
   const {
     activeTabId,
@@ -326,7 +315,6 @@ export function ConversationPane({
   } = useConversationStatusPanel({
     session,
     sessionRefreshRevision: refreshKey,
-    actionTimelineIndex,
     reviewDocumentSummaries: editorReviewDocument?.summaries ?? null,
     ...(editorReviewDocument?.retrySummaries === undefined
       ? {}
@@ -365,7 +353,6 @@ export function ConversationPane({
       onDismissLinkedMessageMissing={dismissLinkedMessageMissing}
       linkedMessageLookupPending={linkedMessageLookupPending}
       linkedMessageLookupFailed={linkedMessageLookupFailed}
-      actionTimelineIndex={actionTimelineIndex}
       vibeMode={conversation.vibeMode ?? session.vibeMode}
       sessions={sessions}
       messages={messages}

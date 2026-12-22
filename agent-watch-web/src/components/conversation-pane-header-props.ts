@@ -9,7 +9,6 @@ import type { WorkTypeOption, WorkTypeStatus } from '#work-type-api'
 
 export type ConversationPaneHeaderProps = {
   session: Session
-  timelineIndex?: number
   vibeMode?: VibeMode | undefined
   actions: SessionActions | null
   isMobile: boolean

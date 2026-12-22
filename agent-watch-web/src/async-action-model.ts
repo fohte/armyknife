@@ -79,7 +79,8 @@ export type AsyncAction = {
   pullRequestOwner?: string
   pullRequestRepo?: string
   pullRequestHeadSha?: string
-  timelineIndex?: number
+  // Epoch ms that places the result line in the conversation instead of createdAt.
+  positionedAt?: number
   untilDoneTarget?: string
   workTypeName?: string
   message?: string
@@ -178,7 +179,7 @@ type StartAsyncActionBaseOptions = {
   pullRequestOwner?: string
   pullRequestRepo?: string
   pullRequestHeadSha?: string
-  timelineIndex?: number
+  positionedAt?: number
   untilDoneTarget?: string
   workTypeName?: string
   createdAt?: number
