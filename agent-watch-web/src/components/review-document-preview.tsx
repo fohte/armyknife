@@ -144,15 +144,6 @@ function IssueFrontmatter({
     <section
       aria-label="Frontmatter"
       className="review-document-frontmatter review-document-issue-frontmatter"
-      onMouseDown={(event) => {
-        const target = event.target
-        if (
-          target instanceof Element &&
-          target.closest('a, button, input[type="checkbox"]') !== null
-        ) {
-          event.preventDefault()
-        }
-      }}
     >
       <h2>FRONTMATTER</h2>
       <ReviewDocumentTitleField

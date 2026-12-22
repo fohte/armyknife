@@ -97,9 +97,11 @@ function DismissibleReeditPanel({ onDismiss }: { onDismiss: () => void }) {
 function IssueMetadataHarness({
   initialFrontmatter,
   initialView = 'edit',
+  body = 'Sample issue body.',
 }: {
   initialFrontmatter: JsonValue
   initialView?: 'edit' | 'preview'
+  body?: string
 }) {
   const [frontmatter, setFrontmatter] = useState(initialFrontmatter)
   const [view, setView] = useState(initialView)
@@ -119,7 +121,7 @@ function IssueMetadataHarness({
           canFinish: true,
         }}
         frontmatter={frontmatter}
-        body="Sample issue body."
+        body={body}
         labelSuggestions={['sample-ops']}
         view={view}
         onFrontmatterChange={setFrontmatter}
@@ -2145,6 +2147,68 @@ it('preserves a label suggestion when removing a sub-issue', async () => {
     subIssueCount: 0,
     labelValue: 'sample',
     suggestionOpen: 'true',
+  })
+})
+
+it('opens body details while preserving a label suggestion', async () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <IssueMetadataHarness
+        initialFrontmatter={{
+          title: 'Sample issue',
+          labels: [],
+          assignees: [],
+          parentIssue: '',
+          subIssues: [],
+        }}
+        initialView="preview"
+        body={`<details>
+<summary>Sample section</summary>
+
+Sample body.
+
+</details>`}
+      />,
+    ),
+  )
+
+  await act(async () => {
+    await userEvent.fill(
+      queryRequiredElement('input[aria-label="Add label"]'),
+      'sample',
+    )
+    await userEvent.click(
+      queryRequiredElement(
+        '.review-document-preview-column .markdown-details-summary',
+      ),
+    )
+  })
+
+  const detailsExpanded = container
+    .querySelector('.review-document-preview-column .markdown-details-summary')
+    ?.getAttribute('aria-expanded')
+  const detailsBodyVisible =
+    container.querySelector(
+      '.review-document-preview-column .markdown-details-body',
+    ) !== null
+  const labelValue = container.querySelector<HTMLInputElement>(
+    'input[aria-label="Add label"]',
+  )?.value
+  const labelSuggestionsOpen = container
+    .querySelector<HTMLInputElement>('input[aria-label="Add label"]')
+    ?.getAttribute('aria-expanded')
+  const snapshot = () => ({
+    detailsExpanded,
+    detailsBodyVisible,
+    labelValue,
+    labelSuggestionsOpen,
+  })
+  expect(snapshot()).toEqual({
+    detailsExpanded: 'true',
+    detailsBodyVisible: true,
+    labelValue: 'sample',
+    labelSuggestionsOpen: 'true',
   })
 })
 

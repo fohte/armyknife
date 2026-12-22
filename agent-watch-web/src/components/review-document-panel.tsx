@@ -186,7 +186,17 @@ export function ReviewDocumentPanel({
           ) : null
         }
       />
-      <div className="review-document-content">
+      <div
+        className="review-document-content"
+        onMouseDown={(event) => {
+          const target = event.target
+          if (!(target instanceof Element)) return
+          if (target.closest('.review-document-full-width') !== null) return
+          if (target.closest('a, button, input[type="checkbox"]') !== null) {
+            event.preventDefault()
+          }
+        }}
+      >
         {refreshError === null || conflict === 'compare' ? null : (
           <ReviewDocumentPanelConflictStatus
             status={{ type: 'refresh-error', message: refreshError }}
@@ -286,9 +296,6 @@ export function ReviewDocumentPanel({
                   <div
                     className="review-document-view-toggle"
                     aria-label="Body view"
-                    onMouseDown={(event) => {
-                      event.preventDefault()
-                    }}
                   >
                     <button
                       aria-pressed={view === 'preview'}
