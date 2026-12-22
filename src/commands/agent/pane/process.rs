@@ -31,8 +31,9 @@ pub fn pane_has_live_agent_process(
         .is_some()
 }
 
-/// Like [`pane_has_live_agent_process`], but reads only the pane's process tree
-/// instead of spawning `ps` for the whole process table.
+/// Returns whether `pane_pid` or any of its descendants is running `engine`,
+/// without spawning `ps`. Unlike [`pane_has_live_agent_process`], does not fail
+/// closed: a process that cannot be inspected or listed counts as no agent.
 pub(crate) fn pane_tree_has_agent_process(pane_pid: u32, engine: Engine) -> bool {
     pane_tree_has_agent_process_with(
         pane_pid,

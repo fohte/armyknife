@@ -11,7 +11,8 @@ pub(crate) struct ProcessInfo {
 }
 
 impl ProcessInfo {
-    /// Basename of `argv[0]`, which is what `ps -o comm=` shows on macOS.
+    /// Basename of `argv[0]`. On Linux this can differ from the kernel `comm`
+    /// that `ps -o comm=` shows.
     pub(crate) fn name(&self) -> Option<&str> {
         Path::new(self.argv.first()?).file_name()?.to_str()
     }
