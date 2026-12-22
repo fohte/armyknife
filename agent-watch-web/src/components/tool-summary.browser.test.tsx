@@ -553,7 +553,7 @@ it('keeps highlighted command rows 19 pixels apart including blank lines', async
 
 it('wraps a 300 character shell line at phone width', () => {
   container.className = 'conversation-pane'
-  container.dataset.mobile = 'true'
+  container.dataset['mobile'] = 'true'
   container.style.width = '390px'
   const command = 'x'.repeat(300)
   root = createRoot(container)
@@ -576,7 +576,7 @@ it('wraps a 300 character shell line at phone width', () => {
 
 it('styles the phone expansion button with the design size and underline', () => {
   container.className = 'conversation-pane'
-  container.dataset.mobile = 'true'
+  container.dataset['mobile'] = 'true'
   container.style.width = '390px'
   const command = Array.from(
     { length: 9 },
