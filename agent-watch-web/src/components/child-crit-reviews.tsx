@@ -237,7 +237,8 @@ export function ChildCritReviews({
                 setCrit(null)
               }}
             />,
-            document.body,
+            // The app's button styles apply only inside the shell.
+            document.querySelector('.agent-watch-shell') ?? document.body,
           )}
     </>
   )

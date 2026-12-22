@@ -340,6 +340,19 @@ it('opens the exposed review page from another machine', async () => {
   })
 })
 
+it('gives the fullscreen review controls the app hover color', async () => {
+  container.className = 'agent-watch-shell'
+  render({ defaultOpen: true, sessions: [first] })
+  await click('.child-crit-review-open')
+  const close = requireElement(
+    document.querySelector('button[aria-label="Close web UI"]'),
+  )
+
+  await userEvent.hover(close)
+
+  expect(getComputedStyle(close).color).toBe('rgb(212, 212, 216)')
+})
+
 it('draws the phone close icon 20px wide', () => {
   render({ isMobile: true, defaultOpen: true, sessions: [first] })
 
