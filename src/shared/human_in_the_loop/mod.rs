@@ -1096,7 +1096,6 @@ mod tests {
 
                 let started_at = std::time::Instant::now();
                 while !ready_file.exists() && started_at.elapsed() < Duration::from_secs(5) {
-                    // ast-grep-ignore: no-polling-timer
                     std::thread::sleep(Duration::from_millis(10));
                 }
                 if !ready_file.exists() {
