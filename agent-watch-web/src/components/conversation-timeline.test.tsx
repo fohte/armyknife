@@ -101,6 +101,13 @@ function renderRows({
   )
 }
 
+const mixedRows = [
+  first,
+  card,
+  { label: 'Unreadable', timestamp: 'unknown' },
+  second,
+]
+
 it.each([
   {
     name: 'before the first later message, below untimed rows',
@@ -122,18 +129,16 @@ it.each([
     createdAt: at('09:00'),
     expected: ['Merged PR #1', 'First', 'Card', 'Unreadable', 'Second'],
   },
-])('places a result $name', ({ createdAt, expected }) => {
-  expect(
-    renderRows({
-      actions: [action(1, createdAt)],
-      messages: [
-        first,
-        card,
-        { label: 'Unreadable', timestamp: 'unknown' },
-        second,
-      ],
-    }),
-  ).toEqual(expected)
+  {
+    name: 'before a later message while a card stays at the end',
+    createdAt: at('10:05'),
+    messages: [first, second, card],
+    expected: ['First', 'Merged PR #1', 'Second', 'Card'],
+  },
+])('places a result $name', ({ createdAt, messages = mixedRows, expected }) => {
+  expect(renderRows({ actions: [action(1, createdAt)], messages })).toEqual(
+    expected,
+  )
 })
 
 it.each([

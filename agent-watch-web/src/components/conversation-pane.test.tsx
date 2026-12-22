@@ -11022,7 +11022,7 @@ it('opens the Review tab from the draft review band in one click', async () => {
   })
 })
 
-it('keeps a review action result at the conversation boundary where it started', async () => {
+it('keeps a review action result where it started after an epoch reset renumbers the messages', async () => {
   const firstMessage: ChatItem = {
     type: 'assistant',
     text: 'The draft is ready for review.',
@@ -11067,11 +11067,22 @@ it('keeps a review action result at the conversation boundary where it started',
     if (url.includes('/messages?')) {
       return Promise.resolve(
         jsonResponse(
-          messagesResponse(
-            showLaterMessage
-              ? [...messagesAfterToolCompletes, laterMessage]
-              : initialMessages,
-          ),
+          showLaterMessage
+            ? messagesResponse(
+                [...messagesAfterToolCompletes, laterMessage],
+                [],
+                {
+                  start: 0,
+                  total: 3,
+                  epoch: 'fixture-epoch-cobalt',
+                  epochReset: true,
+                },
+              )
+            : messagesResponse(initialMessages, [], {
+                start: 40,
+                total: 43,
+                epoch: 'fixture-epoch-amber',
+              }),
         ),
       )
     }
