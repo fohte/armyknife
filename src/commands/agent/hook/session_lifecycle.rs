@@ -378,7 +378,28 @@ fn end_codex_session_with_policy(
     side_effects: &SideEffects,
     preserve_sweep_pause: bool,
 ) -> Result<()> {
-    let mut ended_session = None;
+    if let Some(session) = transition_codex_session(
+        session_id,
+        sessions_dir,
+        SessionStatus::Ended,
+        preserve_sweep_pause,
+    )? {
+        finish_ended_session(session_id, &session, sessions_dir, side_effects);
+    }
+
+    Ok(())
+}
+
+/// Moves a Codex session that has not ended to `status`, returning the saved
+/// record. `preserve_sweep_pause` also leaves alone a session that sweep paused
+/// or asked to stop.
+fn transition_codex_session(
+    session_id: &str,
+    sessions_dir: &Path,
+    status: SessionStatus,
+    preserve_sweep_pause: bool,
+) -> Result<Option<Session>> {
+    let mut transitioned = None;
     store::update_session_in(sessions_dir, session_id, |session| {
         if session.engine != Engine::Codex
             || session.status == SessionStatus::Ended
@@ -388,19 +409,15 @@ fn end_codex_session_with_policy(
             return false;
         }
 
-        session.status = SessionStatus::Ended;
+        session.status = status;
         session.sweep_signaled = false;
         session.updated_at = Utc::now();
         session.restore_from_archive();
-        ended_session = Some(session.clone());
+        transitioned = Some(session.clone());
         true
     })?;
 
-    if let Some(session) = ended_session {
-        finish_ended_session(session_id, &session, sessions_dir, side_effects);
-    }
-
-    Ok(())
+    Ok(transitioned)
 }
 
 #[cfg(test)]
