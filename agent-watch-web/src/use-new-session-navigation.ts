@@ -15,9 +15,8 @@ type NewSessionNavigationOptions = {
     sessionId: string,
     conversationOpen: boolean,
   ) => void
-  resetNewSession: () => void
   setCommandPaletteOpen: (isOpen: boolean) => void
-  setPendingLaunchId: (sessionId: string | null) => void
+  handOffSessionLaunch: () => boolean
   requestComposerFocus: (sessionId: string) => void
 }
 
@@ -26,15 +25,13 @@ export function useNewSessionNavigation({
   closeMobileNav,
   navigate,
   replaceNewSessionWithSession,
-  resetNewSession,
   setCommandPaletteOpen,
-  setPendingLaunchId,
+  handOffSessionLaunch,
   requestComposerFocus,
 }: NewSessionNavigationOptions) {
   const openNewSession = useCallback(
     (mode: NewSessionMode) => {
-      resetNewSession()
-      setPendingLaunchId(null)
+      handOffSessionLaunch()
       setCommandPaletteOpen(false)
       closeMobileNav()
       navigate((current) => ({
@@ -49,32 +46,19 @@ export function useNewSessionNavigation({
         newSessionMode: mode,
       }))
     },
-    [
-      closeMobileNav,
-      navigate,
-      resetNewSession,
-      setCommandPaletteOpen,
-      setPendingLaunchId,
-    ],
+    [closeMobileNav, handOffSessionLaunch, navigate, setCommandPaletteOpen],
   )
   const closeNewSession = useCallback(() => {
-    resetNewSession()
-    setPendingLaunchId(null)
+    handOffSessionLaunch()
     backFromNewSession()
-  }, [backFromNewSession, resetNewSession, setPendingLaunchId])
+  }, [backFromNewSession, handOffSessionLaunch])
   const switchFromNewSessionToSession = useCallback(
     (sessionId: string, conversationOpen: boolean) => {
-      resetNewSession()
-      setPendingLaunchId(null)
+      handOffSessionLaunch()
       replaceNewSessionWithSession(sessionId, conversationOpen)
       requestComposerFocus(sessionId)
     },
-    [
-      replaceNewSessionWithSession,
-      requestComposerFocus,
-      resetNewSession,
-      setPendingLaunchId,
-    ],
+    [handOffSessionLaunch, replaceNewSessionWithSession, requestComposerFocus],
   )
 
   return { closeNewSession, openNewSession, switchFromNewSessionToSession }

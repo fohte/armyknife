@@ -25,9 +25,8 @@ pub fn load_plan_if_present(task_id: &str) -> Result<Option<PrSeriesPlan>> {
 
 fn plan_storage() -> Result<PrSeriesPlanStorage> {
     Ok(PrSeriesPlanStorage::new(
-        crate::shared::dirs::state_dir()
+        crate::shared::dirs::armyknife_state_dir()
             .context("user state directory is unavailable")?
-            .join("armyknife")
             .join(PLAN_DIRECTORY),
     ))
 }

@@ -94,6 +94,8 @@ fn acquire_inner(
         if started_at.elapsed() >= WAKE_WAIT_TIMEOUT {
             anyhow::bail!("timed out waiting for session wake lock: {session_id}");
         }
+        // This polls for a session-store lease; a watcher on the store directory can wake the next claim.
+        // ast-grep-ignore: no-polling-timer
         thread::sleep(WAKE_RETRY_DELAY);
     }
 }

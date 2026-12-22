@@ -5,6 +5,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react'
 
 import type { BoardProject } from '#board-model'
 import { MobileNavigationActions } from '#components/mobile-navigation-actions'
+import { RepositoryLabel } from '#components/repository-label'
 import { SessionPausedBadge } from '#components/session-paused-badge'
 import { SessionRow } from '#components/session-row'
 
@@ -29,6 +30,7 @@ const GROUPS = [
     title: 'Needs action',
     className: 'needs-action',
   },
+  { category: 'waiting', title: 'Waiting', className: 'waiting' },
   { category: 'in_progress', title: 'In progress', className: 'in-progress' },
   { category: 'done', title: 'Done', className: 'done' },
 ] as const
@@ -53,7 +55,12 @@ function ProjectCard({
         onSelectSession(session.id)
       }}
     >
-      <SessionRow session={session} density="compact" isMobile={isMobile} />
+      <SessionRow
+        session={session}
+        density="compact"
+        isMobile={isMobile}
+        showWaitingReason
+      />
     </Button>
   )
 }
@@ -79,7 +86,15 @@ function ProjectColumn({
           <div className="board-project-quiet">Nothing needed</div>
         )}
         {project.repos.length > 0 ? (
-          <p className="board-project-repos">{project.repos.join(', ')}</p>
+          <p className="board-project-repos">
+            {project.repos.map((repository) => (
+              <RepositoryLabel
+                key={repository}
+                className="board-project-repo"
+                repository={repository}
+              />
+            ))}
+          </p>
         ) : null}
       </header>
       {GROUPS.map(({ category, title, className }) => {

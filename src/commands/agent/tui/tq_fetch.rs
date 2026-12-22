@@ -114,6 +114,7 @@ mod tests {
             id: task_id.to_string(),
             number: 1,
             title: task_id.to_string(),
+            status: None,
             updated_at: None,
             priority,
             project_id: None,

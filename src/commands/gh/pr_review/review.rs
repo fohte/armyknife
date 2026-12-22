@@ -179,6 +179,8 @@ pub(super) async fn monitor_reply_review_completion_with<F, Fut, Finish, FinishF
     FinishFut: Future<Output = anyhow::Result<bool>>,
 {
     loop {
+        // This polls GitHub review status; a pull_request_review webhook could wake the wait.
+        // ast-grep-ignore: no-polling-timer
         tokio::time::sleep(poll_interval).await;
         let status = match fetch_status().await {
             Ok(status) => status,
@@ -340,6 +342,7 @@ pub async fn run_review(args: &ReviewArgs) -> anyhow::Result<()> {
     completion_monitor.abort();
 
     let Some(review) = review else {
+        crate::shared::run_journal::finish_exit_code(exit_code::ALREADY_OPEN);
         std::process::exit(exit_code::ALREADY_OPEN);
     };
 
@@ -371,6 +374,7 @@ pub async fn run_review(args: &ReviewArgs) -> anyhow::Result<()> {
         ReplyReviewOutcome::Approved => Ok(()),
         ReplyReviewOutcome::NotApproved => {
             eprintln!("Review not approved.");
+            crate::shared::run_journal::finish_exit_code(exit_code::NOT_APPROVED);
             std::process::exit(exit_code::NOT_APPROVED);
         }
     }

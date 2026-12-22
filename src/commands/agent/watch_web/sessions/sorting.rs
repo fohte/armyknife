@@ -47,10 +47,14 @@ mod tests {
             priority_order,
         });
         SessionView {
+            is_archived: false,
+            is_closed: false,
+            is_sweep_signaled: false,
             row: super::super::SessionRowView {
                 id: id.to_string(),
                 engine: Engine::Claude,
                 work_type: None,
+                work_type_nav_label: None,
                 category,
                 kind: None,
                 title: id.to_string(),
@@ -59,9 +63,9 @@ mod tests {
                 task: task.clone(),
                 repo: String::new(),
                 vibe_mode: crate::commands::agent::vibe::VibeState::RepoDisabled,
-                decision_count: 0,
             },
             is_paused: false,
+            is_ended: None,
             activity_status: if category == SessionCategory::InProgress {
                 SessionActivityStatus::Working
             } else {
@@ -75,6 +79,7 @@ mod tests {
             unread: false,
             tasks: task.into_iter().collect(),
             branch: None,
+            worktree_path: None,
             can_open_in_terminal: false,
             project: "Unsorted".to_string(),
             parent: None,
@@ -83,15 +88,24 @@ mod tests {
             launch_id: None,
             pull_request: None,
             pull_requests: Vec::new(),
+            blockers: Vec::new(),
+            waiting_for_blocker_count: None,
             crit_url: None,
             is_waiting_for_crit_review: false,
             web_uis: Vec::new(),
             later_until: None,
+            until_done_needs_action: false,
+            until_done: super::super::until_done::SessionUntilDoneView::new(
+                None,
+                &std::collections::HashMap::new(),
+                None,
+            ),
             is_today: false,
             is_compacting: false,
-            unreviewed_decision_count: 0,
+            restart_when_idle: false,
             todo_later_count: 0,
             todo_later_title: None,
+            pending_card_revision: None,
             review_document_id: None,
             review_document_count: 0,
             rev: 0,
@@ -129,11 +143,13 @@ mod tests {
         vec![
             row("done", SessionCategory::Done, Some((Some(0), Some(0), 1)), 1),
             row("working", SessionCategory::InProgress, Some((Some(0), Some(0), 2)), 1),
+            row("waiting", SessionCategory::Waiting, Some((Some(0), Some(0), 3)), 1),
+            row("later", SessionCategory::Later, Some((Some(0), Some(0), 4)), 1),
             row("needs_low", SessionCategory::NeedsAction, Some((Some(2), Some(1), 3)), 1),
             row("needs_high", SessionCategory::NeedsAction, Some((Some(1), Some(0), 4)), 1),
             row("needs_without_task", SessionCategory::NeedsAction, None, 0),
         ],
-        vec!["needs_high", "needs_low", "needs_without_task", "working", "done"]
+        vec!["needs_high", "needs_low", "needs_without_task", "later", "waiting", "working", "done"]
     )]
     #[case::unset_priority_between_regular_and_deferred(
         vec![

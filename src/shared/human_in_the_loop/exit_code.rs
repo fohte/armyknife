@@ -29,6 +29,8 @@ where
         Err(error) => match review_error_exit_code(&error) {
             Some(code) => {
                 eprintln!("{error}");
+                let error: anyhow::Error = error.into();
+                crate::shared::run_journal::finish_error_with_exit_code(&error, code);
                 std::process::exit(code);
             }
             None => Err(error.into()),

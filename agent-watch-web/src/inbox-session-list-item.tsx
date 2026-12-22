@@ -1,6 +1,7 @@
 import { Button } from '@fohte/ui/button'
 import { Clock3, X } from 'lucide-react'
 import {
+  memo,
   type PointerEvent as ReactPointerEvent,
   useEffect,
   useRef,
@@ -12,9 +13,11 @@ import { AsyncActionItem } from '#components/async-action-item'
 import { SessionRow } from '#components/session-row'
 import type { Session } from '#types'
 
-export function InboxSessionListItem({
+export const InboxSessionListItem = memo(function InboxSessionListItem({
   session,
   selectedId,
+  selectedGroupId = null,
+  rowGroupId = null,
   onSelect,
   isMobile,
   onLater,
@@ -25,7 +28,9 @@ export function InboxSessionListItem({
 }: {
   session: Session
   selectedId: string | null
-  onSelect: (id: string) => void
+  selectedGroupId?: string | null
+  rowGroupId?: string | null
+  onSelect: (id: string, groupId?: string | null) => void
   isMobile: boolean
   onLater?: ((id: string) => void) | undefined
   onCloseSession?: ((id: string) => void) | undefined
@@ -33,6 +38,7 @@ export function InboxSessionListItem({
   defaultSwiped?: boolean
   defaultDragOffset?: number
 }) {
+  const selected = session.id === selectedId && rowGroupId === selectedGroupId
   const showLaterAction = onLater !== undefined
   const showCloseAction =
     onCloseSession !== undefined && session.category !== 'done'
@@ -56,7 +62,9 @@ export function InboxSessionListItem({
   const suppressClick = useRef(false)
   const feedback = useOptionalAsyncActionFeedback()
   const closeAction = feedback?.actions.find(
-    (action) => action.kind === 'close' && action.sessionId === session.id,
+    (action) =>
+      (action.kind === 'close' || action.kind === 'discard') &&
+      action.sessionId === session.id,
   )
   const canShowActions =
     isMobile &&
@@ -206,7 +214,7 @@ export function InboxSessionListItem({
       <Button
         type="button"
         variant="plain"
-        className={`session-row cursor-pointer category-${session.category}${session.id === selectedId ? ' is-selected' : ''}`}
+        className={`session-row cursor-pointer category-${session.category}${selected ? ' is-selected' : ''}`}
         data-session-row=""
         onContextMenu={(event) => {
           if (!canShowActions || onOpenActions === undefined) return
@@ -231,13 +239,13 @@ export function InboxSessionListItem({
             ? { transform: `translateX(${String(dragOffset)}px)` }
             : undefined
         }
-        aria-current={session.id === selectedId ? 'true' : undefined}
+        aria-current={selected ? 'true' : undefined}
         onClick={() => {
           if (suppressClick.current) {
             suppressClick.current = false
             return
           }
-          onSelect(session.id)
+          onSelect(session.id, rowGroupId)
         }}
       >
         <SessionRow session={session} density="full" isMobile={isMobile} />
@@ -249,9 +257,15 @@ export function InboxSessionListItem({
           onCloseKeepWorktree={() =>
             feedback?.closeWithWorktree(closeAction.id)
           }
+          onDiscardChanges={() => feedback?.discardChanges(closeAction.id)}
+          onReviewDiscardAgain={() =>
+            feedback?.reviewDiscardAgain(closeAction.id)
+          }
+          onOpenInTerminal={() => feedback?.openInTerminal(closeAction.id)}
+          onDetails={() => feedback?.openActivity(closeAction.id)}
           onRetry={() => feedback?.retry(closeAction.id)}
         />
       )}
     </li>
   )
-}
+})

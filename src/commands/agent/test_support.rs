@@ -6,6 +6,149 @@ use rstest::fixture;
 
 use super::types::{Engine, Session, SessionStatus};
 
+pub(super) type AgentCardState = (
+    Vec<(
+        i64,
+        Option<super::store::TodoResolution>,
+        Option<super::store::WithdrawalReason>,
+        Option<String>,
+    )>,
+    Vec<(
+        i64,
+        Option<super::store::ProposalResolution>,
+        bool,
+        Option<super::store::WithdrawalReason>,
+        Option<String>,
+    )>,
+);
+
+pub(super) fn save_paused_parent_and_delegated_child(
+    sessions_dir: &std::path::Path,
+    child_session_id: &str,
+) -> anyhow::Result<()> {
+    save_child_with_parent_state(
+        sessions_dir,
+        child_session_id,
+        super::types::ChildLaunchPermission::Deny,
+        &["parent-session"],
+        Some("paused"),
+    )
+}
+
+pub(super) fn save_child_with_parent_state(
+    sessions_dir: &std::path::Path,
+    child_session_id: &str,
+    child_launch: super::types::ChildLaunchPermission,
+    ancestors: &[&str],
+    parent_status: Option<&str>,
+) -> anyhow::Result<()> {
+    if let Some(status) = parent_status {
+        let parent = serde_json::from_value(serde_json::json!({
+            "session_id": "parent-session",
+            "cwd": "/tmp/fixture-parent",
+            "status": status,
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z",
+        }))?;
+        super::store::save_session_to(sessions_dir, &parent)?;
+    }
+    let child = serde_json::from_value(serde_json::json!({
+        "session_id": child_session_id,
+        "cwd": "/tmp/fixture-worktree",
+        "status": "running",
+        "created_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-01-01T00:00:00Z",
+        "child_launch": child_launch,
+        "ancestor_session_ids": ancestors,
+    }))?;
+    super::store::save_session_to(sessions_dir, &child)?;
+    Ok(())
+}
+
+pub(super) fn agent_card_state(
+    sessions_dir: &std::path::Path,
+    session_id: &str,
+) -> anyhow::Result<AgentCardState> {
+    let todos = super::store::agent_todos_from(sessions_dir, session_id)?;
+    let proposals = super::store::agent_proposals_from(sessions_dir, session_id)?;
+    Ok((
+        todos
+            .into_iter()
+            .map(|todo| {
+                (
+                    todo.seq,
+                    todo.resolution,
+                    todo.withdrawal_reason,
+                    todo.comment,
+                )
+            })
+            .collect(),
+        proposals
+            .into_iter()
+            .map(|proposal| {
+                (
+                    proposal.seq,
+                    proposal.resolution,
+                    proposal.resolved_at.is_some(),
+                    proposal.withdrawal_reason,
+                    proposal.comment,
+                )
+            })
+            .collect(),
+    ))
+}
+
+pub(super) struct SessionEndCardFixture;
+
+#[fixture]
+pub(super) fn session_end_cards() -> SessionEndCardFixture {
+    SessionEndCardFixture
+}
+
+impl SessionEndCardFixture {
+    pub(super) fn add_to(&self, sessions_dir: &std::path::Path, session_id: &str) {
+        let completed_todo = super::store::add_agent_todo_in(
+            sessions_dir,
+            session_id,
+            "A finished task",
+            None,
+            false,
+        )
+        .expect("completed todo should be recorded");
+        super::store::resolve_agent_todo_from(
+            sessions_dir,
+            session_id,
+            completed_todo,
+            super::store::TodoResolution::Completed,
+            None,
+        )
+        .expect("todo should be completed");
+        super::store::add_agent_todo_in(sessions_dir, session_id, "A pending task", None, false)
+            .expect("pending todo should be recorded");
+
+        let answered_proposal = super::store::add_agent_proposal_in(
+            sessions_dir,
+            session_id,
+            "{\"title\":\"An answered choice\"}",
+        )
+        .expect("answered proposal should be recorded");
+        super::store::write_agent_proposal_answer_at_from(
+            sessions_dir,
+            session_id,
+            answered_proposal,
+            "Selected an option.",
+            Utc::now(),
+        )
+        .expect("proposal should be answered");
+        super::store::add_agent_proposal_in(
+            sessions_dir,
+            session_id,
+            "{\"title\":\"A pending choice\"}",
+        )
+        .expect("pending proposal should be recorded");
+    }
+}
+
 #[fixture]
 pub(super) fn deferred_stop_delegate() -> Session {
     let timestamp = Utc.with_ymd_and_hms(2026, 10, 1, 9, 0, 0).unwrap();
@@ -49,5 +192,6 @@ pub(super) fn deferred_stop_delegate() -> Session {
         engine: Engine::Codex,
         model: None,
         effort: None,
+        persistent_skill: None,
     }
 }

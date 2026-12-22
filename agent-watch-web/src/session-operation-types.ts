@@ -12,6 +12,8 @@ const REVIEW_DOCUMENT_ACTIONS = [
 
 export type ReviewDocumentAction = (typeof REVIEW_DOCUMENT_ACTIONS)[number]
 
+export type NonEmptyStringArray = readonly [string, ...string[]]
+
 export type ExpectedPullRequestTarget =
   { kind: 'new' } | { kind: 'existing'; number: number } | { kind: 'unknown' }
 
@@ -32,15 +34,29 @@ export type SessionOperation =
       preset: LaterPreset
       expectedDeadline: string | null
     }
+  | {
+      type: 'later_until_done'
+      sessionId: string
+      targets: NonEmptyStringArray
+    }
   | { type: 'back_now'; sessionId: string }
   | {
       type: 'close'
       sessionId: string
       keepWorktree: boolean
       stopAndClose?: boolean
+      closeChildren?: boolean
+      discard?: Record<string, ConfirmedDiscard>
     }
   | { type: 'focus'; sessionId: string }
   | { type: 'resume'; sessionId: string }
+  | { type: 'resume_retry'; sessionId: string }
+  | {
+      type: 'restart'
+      sessionId: string
+      mode?: 'immediate' | 'whenIdle'
+    }
+  | { type: 'restart_cancel'; sessionId: string }
   | { type: 'interrupt'; sessionId: string }
   | { type: 'vibe'; sessionId: string; enabled: boolean }
   | { type: 'title'; sessionId: string; title: string }
@@ -65,13 +81,6 @@ export type SessionOperation =
       requestId: string
       answers?: Record<string, string>
       skip?: boolean
-    }
-  | { type: 'decision_ok'; sessionId: string; seq: number }
-  | {
-      type: 'decision_change'
-      sessionId: string
-      seq: number
-      comment: string
     }
   | {
       type: 'proposal_answer'
@@ -140,14 +149,47 @@ export type SessionOperation =
       expectedPullRequestTarget?: ExpectedPullRequestTarget
     }
 
+export type CloseChangeStatus = 'M' | 'A' | 'D' | 'R' | '??'
+
+type ConfirmedDiscard = {
+  path: string
+  branch: string | null
+  changes: { status: CloseChangeStatus; path: string }[]
+  commits: string[]
+}
+
+type CloseDiscardWorktree = {
+  sessionId: string
+  path: string
+  changes: { status: CloseChangeStatus; path: string }[]
+  commits: { sha: string; subject: string }[]
+  commitInspectionUnavailable: boolean
+  branch: string | null
+}
+
 export type CloseWorktreeChecks = {
   path: string
   files: string[]
+  changes: { status: CloseChangeStatus; path: string }[]
+  commits: { sha: string; subject: string }[]
+  commitInspectionUnavailable: boolean
   branch: string | null
   merged: boolean | null
   reason: string | null
   processes: { pid: number; name: string }[]
   processInspectionUnavailable: boolean
+  worktrees: CloseDiscardWorktree[]
+}
+
+export function canDiscardWorktrees(
+  checks: Pick<CloseWorktreeChecks, 'worktrees'>,
+): boolean {
+  return (
+    checks.worktrees.length > 0 &&
+    checks.worktrees.every(
+      ({ commitInspectionUnavailable }) => !commitInspectionUnavailable,
+    )
+  )
 }
 
 export type SessionOperationError = Error & {
@@ -166,12 +208,6 @@ function operationKey(operation: SessionOperation) {
   if (operation.type === 'permission_dismiss') {
     return `${operation.sessionId}:permission_dismiss:${String(operation.seq)}`
   }
-  if (
-    operation.type === 'decision_ok' ||
-    operation.type === 'decision_change'
-  ) {
-    return `${operation.sessionId}:${operation.type}:${String(operation.seq)}`
-  }
   if (operation.type === 'merge') {
     return `${operation.sessionId}:merge:${String(operation.number)}:${operation.owner}/${operation.repo}`
   }
@@ -180,6 +216,12 @@ function operationKey(operation: SessionOperation) {
   }
   if (operation.type === 'later') {
     return `${operation.sessionId}:later:${operation.preset}:${operation.expectedDeadline ?? 'none'}`
+  }
+  if (operation.type === 'later_until_done') {
+    const targets = [
+      ...new Set(operation.targets.map((target) => target.trim())),
+    ].sort()
+    return `${operation.sessionId}:later_until_done:${JSON.stringify(targets)}`
   }
   if (operation.type === 'primary_task') {
     return `${operation.sessionId}:primary_task:${operation.taskId}`

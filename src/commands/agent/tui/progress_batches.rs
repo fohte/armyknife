@@ -664,9 +664,11 @@ mod tests {
                 title: "Add a sample feature".to_string(),
                 state: PrState::Merged,
                 url: "https://github.com/sample-org/sample-project/pull/17".to_string(),
+                merged_at: None,
             },
             ci_state: PrCiState::Successful,
             head_sha: None,
+            mergeable: None,
         }
     }
 
@@ -677,9 +679,11 @@ mod tests {
                 title: "Add a sample design".to_string(),
                 state: PrState::Open,
                 url: "https://github.com/sample-org/sample-project/pull/23".to_string(),
+                merged_at: None,
             },
             ci_state: PrCiState::Unknown,
             head_sha: None,
+            mergeable: None,
         }
     }
 
@@ -963,9 +967,11 @@ mod tests {
                         title: "Unplanned delegated change".to_string(),
                         state: PrState::Open,
                         url: "https://github.com/sample-org/sample-project/pull/23".to_string(),
+                        merged_at: None,
                     },
                     ci_state: PrCiState::InProgress,
                     head_sha: None,
+                    mergeable: None,
                 }),
                 lookup_unavailable: false,
             }],
@@ -1099,9 +1105,11 @@ mod tests {
                 title: "Add a sample feature".to_string(),
                 state: PrState::Open,
                 url: "https://github.com/sample-org/sample-project/pull/17".to_string(),
+                merged_at: None,
             },
             ci_state: PrCiState::Successful,
             head_sha: None,
+            mergeable: None,
         };
         let plan = build_implementation_plan(
             &checklist,

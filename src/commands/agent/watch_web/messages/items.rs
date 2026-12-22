@@ -5,7 +5,7 @@ use serde::Serialize;
 
 use crate::commands::agent::proposal::{ProposalAnswer, ProposalOption};
 use crate::commands::agent::store::{
-    AgentDecision, PermissionDeniedResolution, ProposalResolution, TodoResolution,
+    PermissionDeniedResolution, ProposalResolution, TodoResolution,
 };
 
 use super::questions::QuestionPrompt;
@@ -20,6 +20,8 @@ pub(super) enum FileAttachmentOrigin {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(super) enum ChatItem {
     User {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
         text: String,
         #[serde(rename = "rewindId", skip_serializing_if = "Option::is_none")]
         rewind_id: Option<String>,
@@ -34,6 +36,8 @@ pub(super) enum ChatItem {
         content: Vec<UserContentPart>,
         #[serde(rename = "queuedPromptId", skip_serializing_if = "Option::is_none")]
         queued_prompt_id: Option<String>,
+        #[serde(skip_serializing_if = "is_false")]
+        undelivered: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         timestamp: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -41,6 +45,8 @@ pub(super) enum ChatItem {
     },
     UserWithContent {
         content: Vec<UserContentPart>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
         #[serde(rename = "rewindId", skip_serializing_if = "Option::is_none")]
         rewind_id: Option<String>,
         #[serde(rename = "queuedPromptId", skip_serializing_if = "Option::is_none")]
@@ -75,6 +81,26 @@ pub(super) enum ChatItem {
         #[serde(skip_serializing_if = "Option::is_none")]
         timestamp: Option<String>,
     },
+    #[serde(rename = "event")]
+    UntilDoneResultEvent {
+        kind: EventKind,
+        text: String,
+        failed: bool,
+        timestamp: Option<String>,
+        #[serde(rename = "untilDoneResult")]
+        result: crate::commands::agent::store::WatchWebUntilDoneResult,
+    },
+    #[serde(rename = "event")]
+    LaterUntilDoneEvent {
+        kind: EventKind,
+        text: String,
+        failed: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        timestamp: Option<String>,
+        targets: Vec<crate::commands::agent::store::WatchWebWaitTarget>,
+        #[serde(rename = "setAt")]
+        set_at: String,
+    },
     FileAttachment {
         files: Vec<super::super::file_attachments::ChatFile>,
         caption: Option<String>,
@@ -84,6 +110,8 @@ pub(super) enum ChatItem {
         timestamp: Option<String>,
     },
     Assistant {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
         text: String,
     },
     Narration {
@@ -140,6 +168,8 @@ pub(super) enum ChatItem {
         answer: Option<ProposalAnswer>,
         resolved: bool,
         resolution: Option<ProposalResolution>,
+        #[serde(rename = "sessionEndedAt", skip_serializing_if = "Option::is_none")]
+        session_ended_at: Option<String>,
         comment: Option<String>,
     },
     Todo {
@@ -152,6 +182,8 @@ pub(super) enum ChatItem {
         added_folded: bool,
         completed: bool,
         resolution: Option<TodoResolution>,
+        #[serde(rename = "sessionEndedAt", skip_serializing_if = "Option::is_none")]
+        session_ended_at: Option<String>,
         comment: Option<String>,
     },
     Permission {
@@ -186,17 +218,6 @@ pub(super) enum ChatItem {
         resolved: bool,
         resolution: Option<PermissionDeniedResolution>,
     },
-    Decision {
-        seq: i64,
-        title: String,
-        why: String,
-        considered: Vec<String>,
-        #[serde(rename = "easyToChange")]
-        easy_to_change: String,
-        review: Option<String>,
-        #[serde(rename = "createdAt")]
-        created_at: String,
-    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -218,20 +239,6 @@ pub(super) enum ToolGroupItem {
 
 fn is_false(value: &bool) -> bool {
     !value
-}
-
-impl From<AgentDecision> for ChatItem {
-    fn from(decision: AgentDecision) -> Self {
-        Self::Decision {
-            seq: decision.seq,
-            title: decision.title,
-            why: decision.why,
-            considered: decision.considered,
-            easy_to_change: decision.easy_to_change,
-            review: decision.review,
-            created_at: decision.created_at,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -267,7 +274,6 @@ pub(super) struct ConversationResponse {
     pub(super) skill_suggestions_are_fallback: bool,
     pub(super) start: usize,
     pub(super) total: usize,
-    pub(super) decisions: Vec<ChatItem>,
     pub(super) has_unanswered_proposal: bool,
     pub(super) active_question_index: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -280,6 +286,8 @@ pub(super) struct ConversationResponse {
     pub(super) epoch: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) older_cursor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) newer_count: Option<usize>,
     #[serde(skip_serializing_if = "is_false")]
     pub(super) epoch_reset: bool,
     #[serde(skip)]

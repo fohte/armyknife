@@ -1,4 +1,5 @@
 use anyhow::Context;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::commands::agent::types::{Engine, ReasoningEffort};
@@ -7,7 +8,7 @@ use super::{AgentConfig, format_sorted_names};
 
 /// Engines accepted in profiles, including values that cannot launch agent sessions.
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, clap::ValueEnum)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentProfileTypeEngine {
     Claude,
@@ -39,8 +40,8 @@ impl AgentProfileTypeEngine {
         }
     }]))
 )]
+#[cfg_attr(feature = "schema-gen", schemars(extend("additionalProperties" = false)))]
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct AgentProfileTypeConfig {
     /// Coding agent CLI configured for this type.
     pub engine: AgentProfileTypeEngine,
@@ -61,6 +62,8 @@ pub struct ResolvedAgentProfileType {
     pub profile_name: String,
     pub type_name: String,
     pub settings: AgentProfileTypeConfig,
+    /// Set when `settings` come from an unexpired `agent.profile_overrides` entry.
+    pub override_expires_at: Option<DateTime<Utc>>,
 }
 
 impl AgentConfig {
@@ -87,14 +90,18 @@ impl AgentConfig {
             profile_name: profile_name.to_string(),
             type_name: type_name.to_string(),
             settings: settings.clone(),
+            override_expires_at: self
+                .profile_overrides
+                .get(type_name)
+                .map(|profile_override| profile_override.expires_at),
         })
     }
 }
 
 /// Per-engine defaults selected by an `agent.launch_profiles` entry.
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema-gen", schemars(extend("additionalProperties" = false)))]
 #[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct AgentLaunchEngineConfig {
     /// Model passed to the selected engine when `--model` is omitted.
     #[serde(default)]
@@ -107,8 +114,8 @@ pub struct AgentLaunchEngineConfig {
 
 /// Launch defaults for one `--kind` value.
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema-gen", schemars(extend("additionalProperties" = false)))]
 #[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct AgentLaunchProfileConfig {
     /// Engine selected when `a agent new --engine` is omitted.
     #[serde(default)]
@@ -374,6 +381,49 @@ mod tests {
     }
 
     #[test]
+    fn resolves_active_override_with_its_expiry() {
+        let mut config: Config = serde_yaml::from_str(indoc! {"
+            agent:
+              active_profile: profile-one
+              profiles:
+                profile-one:
+                  review-type:
+                    engine: codex
+                    model: model-ember
+                    reasoning_effort: high
+              profile_overrides:
+                review-type:
+                  engine: claude
+                  model: model-slate
+                  expires_at: 2030-01-01T00:00:00Z
+        "})
+        .unwrap();
+        config.agent.apply_profile_overrides(
+            DateTime::parse_from_rfc3339("2029-12-31T00:00:00Z")
+                .unwrap()
+                .with_timezone(&Utc),
+        );
+
+        assert_eq!(
+            config.agent.resolve_profile_type("review-type").unwrap(),
+            ResolvedAgentProfileType {
+                profile_name: "profile-one".to_string(),
+                type_name: "review-type".to_string(),
+                settings: AgentProfileTypeConfig {
+                    engine: AgentProfileTypeEngine::Claude,
+                    model: Some("model-slate".to_string()),
+                    reasoning_effort: None,
+                },
+                override_expires_at: Some(
+                    DateTime::parse_from_rfc3339("2030-01-01T00:00:00Z")
+                        .unwrap()
+                        .with_timezone(&Utc),
+                ),
+            },
+        );
+    }
+
+    #[test]
     fn resolves_arbitrary_profile_and_type_names_to_exact_settings() {
         let config: Config = serde_yaml::from_str(indoc! {"
             agent:
@@ -397,6 +447,7 @@ mod tests {
                     model: Some("model-ember".to_string()),
                     reasoning_effort: Some(ReasoningEffort::High),
                 },
+                override_expires_at: None,
             },
         );
     }
@@ -468,12 +519,6 @@ mod tests {
     "})]
     #[case::unknown_engine(indoc! {"
         engine: unknown
-    "})]
-    #[case::unknown_field(indoc! {"
-        engine: codex
-        model: model-ember
-        reasoning_effort: high
-        extra: true
     "})]
     fn rejects_invalid_profile_type_settings(#[case] yaml: &str) {
         let result = serde_yaml::from_str::<AgentProfileTypeConfig>(yaml)

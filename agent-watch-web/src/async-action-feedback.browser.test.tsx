@@ -50,6 +50,98 @@ function FeedbackHarness({ run }: { run: () => Promise<AsyncActionOutcome> }) {
   )
 }
 
+function LaunchFeedbackHarness({
+  run,
+  onOpenSession,
+}: {
+  run: () => Promise<AsyncActionOutcome>
+  onOpenSession: () => void
+}) {
+  const feedback = useOptionalAsyncActionFeedback()
+  const startAsyncAction = useAsyncActionStarter(() => {})
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          startAsyncAction({
+            kind: 'launch',
+            sessionId: 'example-session',
+            sessionTitle: 'Review the example rollout',
+            initialMessage:
+              'Review the rollout plan.\nCompare the fallback options.',
+            repo: 'example-org/example-service',
+            run,
+            onOpenSession,
+          })
+        }}
+      >
+        Start session
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          feedback?.openActivity()
+        }}
+      >
+        Show activity
+      </button>
+      <output>
+        {JSON.stringify({
+          actions: feedback?.actions.map(({ status }) => status),
+          toastIds: feedback?.toastIds,
+        })}
+      </output>
+    </>
+  )
+}
+
+function LaunchHandoffTimestampHarness() {
+  const feedback = useOptionalAsyncActionFeedback()
+  const startAsyncAction = useAsyncActionStarter(() => {})
+  const [launchStartedAt] = useState(() => Date.now())
+  const addLaunch = (message: string, createdAt: number) => {
+    startAsyncAction({
+      kind: 'launch',
+      sessionId: `launch-${message}`,
+      sessionTitle: 'Sample directory',
+      initialMessage: message,
+      repo: 'example-org/example-service',
+      createdAt,
+      run: () => new Promise<AsyncActionOutcome>(() => undefined),
+      onOpenSession: () => undefined,
+    })
+  }
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          addLaunch('Later launch', Date.now())
+        }}
+      >
+        Start later launch
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          addLaunch('Earlier launch', launchStartedAt)
+        }}
+      >
+        Hand off earlier launch
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          feedback?.openActivity()
+        }}
+      >
+        Show activity
+      </button>
+    </>
+  )
+}
+
 function MissingProviderHarness({
   run,
 }: {
@@ -252,6 +344,199 @@ it('keeps a command in the toast while it runs and reports its success', async (
     },
     completedStatus: '["ranCommand"]',
     completedToast: "Ran commandprintf 'sample output'",
+  })
+})
+
+it('dismisses a successful launch toast after five seconds and keeps its Activity row', async () => {
+  vi.useFakeTimers()
+  let finishLaunch: (outcome: AsyncActionOutcome) => void = () => undefined
+  const run = vi.fn(
+    () =>
+      new Promise<AsyncActionOutcome>((resolve) => {
+        finishLaunch = resolve
+      }),
+  )
+  act(() => {
+    root?.render(
+      <AsyncActionFeedbackProvider>
+        <LaunchFeedbackHarness run={run} onOpenSession={() => undefined} />
+      </AsyncActionFeedbackProvider>,
+    )
+  })
+
+  act(() => {
+    container.querySelector<HTMLButtonElement>('button')?.click()
+  })
+  await act(async () => {
+    finishLaunch({ status: 'launched' })
+    await Promise.resolve()
+  })
+  const beforeDismiss = textContent('.async-action-toast-stack')
+
+  act(() => {
+    vi.advanceTimersByTime(4_999)
+  })
+  const beforeDeadline = {
+    toastIds: textContent('output'),
+    toast: textContent('.async-action-toast-stack'),
+  }
+  act(() => {
+    vi.advanceTimersByTime(1)
+  })
+  act(() => {
+    Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent === 'Show activity')
+      ?.click()
+  })
+  const afterDismiss = {
+    toast: textContent('.async-action-toast-stack'),
+    activity: textContent('.async-action-activity-list'),
+  }
+  act(() => {
+    Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent === 'Clear finished')
+      ?.click()
+  })
+
+  const snapshot = () => ({
+    beforeDismiss,
+    beforeDeadline,
+    afterDismiss,
+    afterClear: textContent('output'),
+  })
+  expect(snapshot()).toEqual({
+    beforeDismiss:
+      'Session startedReview the rollout plan.example-org/example-serviceOpen',
+    beforeDeadline: {
+      toastIds: '{"actions":["launched"],"toastIds":[0]}',
+      toast:
+        'Session startedReview the rollout plan.example-org/example-serviceOpen',
+    },
+    afterDismiss: {
+      toast: '',
+      activity:
+        'Session startedReview the rollout plan.example-org/example-serviceOpen14:13',
+    },
+    afterClear: '{"actions":[],"toastIds":[]}',
+  })
+})
+
+it('opens a launched session through its registered handler', async () => {
+  const run = vi.fn(() => Promise.resolve({ status: 'launched' as const }))
+  const onOpenSession = vi.fn()
+  act(() => {
+    root?.render(
+      <AsyncActionFeedbackProvider>
+        <LaunchFeedbackHarness run={run} onOpenSession={onOpenSession} />
+      </AsyncActionFeedbackProvider>,
+    )
+  })
+
+  await act(async () => {
+    container.querySelector<HTMLButtonElement>('button')?.click()
+    await Promise.resolve()
+  })
+  act(() => {
+    Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent === 'Open')
+      ?.click()
+  })
+
+  const snapshot = () => ({
+    openCalls: onOpenSession.mock.calls.length,
+    status: textContent('output'),
+  })
+  expect(snapshot()).toEqual({
+    openCalls: 1,
+    status: '{"actions":["launched"],"toastIds":[0]}',
+  })
+})
+
+it('orders a handed-off launch by its original start time', () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date(2026, 10, 20, 14, 13))
+  act(() => {
+    root?.render(
+      <AsyncActionFeedbackProvider>
+        <LaunchHandoffTimestampHarness />
+      </AsyncActionFeedbackProvider>,
+    )
+  })
+  vi.setSystemTime(new Date(2026, 10, 20, 14, 14))
+  act(() => {
+    Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent === 'Start later launch')
+      ?.click()
+    Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent === 'Hand off earlier launch')
+      ?.click()
+    Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent === 'Show activity')
+      ?.click()
+  })
+
+  const snapshot = () =>
+    Array.from(
+      container.querySelectorAll(
+        '.async-action-activity-list .async-action-launch-message',
+      ),
+      (message) => message.textContent,
+    )
+  expect(snapshot()).toEqual(['Later launch', 'Earlier launch'])
+})
+
+it('reports a failed launch and retries it successfully', async () => {
+  const run = vi
+    .fn<() => Promise<AsyncActionOutcome>>()
+    .mockResolvedValueOnce({
+      status: 'launchFailed',
+      error: 'The example session could not be started.',
+    })
+    .mockResolvedValueOnce({ status: 'launched' })
+  act(() => {
+    root?.render(
+      <AsyncActionFeedbackProvider>
+        <LaunchFeedbackHarness run={run} onOpenSession={() => undefined} />
+      </AsyncActionFeedbackProvider>,
+    )
+  })
+
+  await act(async () => {
+    container.querySelector<HTMLButtonElement>('button')?.click()
+    await Promise.resolve()
+  })
+  const failure = {
+    alert: textContent('[role="alert"]'),
+    buttons: Array.from(
+      container.querySelectorAll<HTMLButtonElement>(
+        '.async-action-toast-stack .async-action-controls button',
+      ),
+      (button) => button.textContent,
+    ),
+  }
+  await act(async () => {
+    Array.from(container.querySelectorAll<HTMLButtonElement>('button'))
+      .find((button) => button.textContent === 'Retry')
+      ?.click()
+    await Promise.resolve()
+  })
+
+  const snapshot = () => ({
+    failure,
+    retryCalls: run.mock.calls.length,
+    status: textContent('output'),
+    successToast: textContent('.async-action-toast-stack'),
+  })
+  expect(snapshot()).toEqual({
+    failure: {
+      alert:
+        'Could not start sessionReview the rollout plan.example-org/example-serviceThe example session could not be started.RetryDetails',
+      buttons: ['Retry', 'Details'],
+    },
+    retryCalls: 2,
+    status: '{"actions":["launched"],"toastIds":[0]}',
+    successToast:
+      'Session startedReview the rollout plan.example-org/example-serviceOpen',
   })
 })
 

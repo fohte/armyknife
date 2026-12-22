@@ -6,9 +6,9 @@ import type {
   CommandOutputRefresh,
   CommandOutputStart,
 } from '#components/command-result-message'
-import { DecisionCard } from '#components/decision-card'
 import { FileAttachmentCard } from '#components/file-attachment-card'
 import { MarkdownMessage } from '#components/markdown-message'
+import { MessageActions } from '#components/message-actions'
 import { formatMessageTime } from '#components/message-time'
 import { PeerMessage } from '#components/peer-message'
 import {
@@ -22,25 +22,72 @@ import { QuestionCard } from '#components/question-card'
 import { SubagentReport } from '#components/subagent-report'
 import { TodoCard } from '#components/todo-card'
 import { summarizeToolGroupItems, ToolSummary } from '#components/tool-summary'
-import { UserWithContent } from '#components/user-with-content'
+import {
+  type UndeliveredMessageProps,
+  UserWithContent,
+} from '#components/user-with-content'
 import type {
   ChatItem,
   OpenInTerminalStatus,
   RewindMode,
   Session,
   SessionActions,
-  SessionLinkTarget,
 } from '#types'
+import {
+  untilDoneTargetHref,
+  untilDoneTargetReference,
+} from '#until-done-presentation'
 
 const EMPTY_IMAGE_SOURCES: Readonly<Record<string, string | null>> = {}
+
+function untilDoneEventText(message: Extract<ChatItem, { type: 'event' }>) {
+  const result = message.untilDoneResult
+  if (result === undefined) return message.text
+
+  const parts: ReactNode[] = []
+  let cursor = 0
+  for (const [index, target] of result.targets.entries()) {
+    if (target.state === 'waiting' || target.title.length === 0) continue
+    const start = message.text.indexOf(target.title, cursor)
+    if (start < 0) continue
+    if (start > cursor) {
+      parts.push(
+        <span key={`text-${String(index)}`}>
+          {message.text.slice(cursor, start)}
+        </span>,
+      )
+    }
+    parts.push(
+      <a
+        className="chat-event-target"
+        href={untilDoneTargetHref(target)}
+        key={`target-${target.id}-${String(index)}`}
+        title={target.reference}
+      >
+        <span
+          className={
+            target.kind === 'github_pull_request'
+              ? 'chat-event-pr-reference'
+              : undefined
+          }
+        >
+          {untilDoneTargetReference(target)}
+        </span>{' '}
+        {target.title}
+      </a>,
+    )
+    cursor = start + target.title.length
+  }
+  if (cursor < message.text.length) {
+    parts.push(<span key="text-end">{message.text.slice(cursor)}</span>)
+  }
+  return parts.length > 0 ? parts : message.text
+}
 
 export type ConversationMessageRowProps = {
   actions: SessionActions | null
   actionsReady: boolean
   isMobile: boolean
-  selected: boolean
-  decisionPosition: string | undefined
-  onSelectDecision: (seq: number) => void
   message: ChatItem
   imageSources?: Readonly<Record<string, string | null>>
   pendingAction: PendingPermissionActionState
@@ -49,6 +96,7 @@ export type ConversationMessageRowProps = {
     action: string,
     payload?: Record<string, unknown>,
     permissionIdentity?: PermissionRequestIdentity,
+    targetSessionId?: string,
   ) => Promise<boolean>
   onCommandExecuted?: CommandOutputRefresh
   onCommandStarted?: CommandOutputStart
@@ -63,17 +111,17 @@ export type ConversationMessageRowProps = {
   ) => Promise<boolean>
   sessionEngine: Session['engine']
   sessionId?: string
-  sessions: readonly SessionLinkTarget[]
   now?: Date
+  messageActionsOpen?: boolean
+  messageActionsIndex?: number
+  onMobileMessageTap?: (index: number | null) => void
+  undelivered?: UndeliveredMessageProps
 }
 
 export function renderConversationMessage({
   actions,
   actionsReady,
   isMobile,
-  selected,
-  decisionPosition,
-  onSelectDecision,
   message,
   imageSources,
   conversationIndex,
@@ -87,8 +135,11 @@ export function renderConversationMessage({
   onRewind = () => Promise.resolve(false),
   sessionEngine,
   sessionId,
-  sessions,
   now,
+  messageActionsOpen = false,
+  messageActionsIndex,
+  onMobileMessageTap,
+  undelivered,
 }: ConversationMessageRowProps): ReactNode {
   if (message.type === 'file_attachment') {
     return (
@@ -106,9 +157,15 @@ export function renderConversationMessage({
     return (
       <UserWithContent
         message={message}
+        isMobile={isMobile}
+        {...(sessionId === undefined ? {} : { sessionId })}
         canRewind={actions?.rewind === true}
         sessionEngine={sessionEngine}
         onRewind={onRewind}
+        messageActionsOpen={messageActionsOpen}
+        {...(messageActionsIndex === undefined ? {} : { messageActionsIndex })}
+        {...(onMobileMessageTap === undefined ? {} : { onMobileMessageTap })}
+        {...(undelivered === undefined ? {} : { undelivered })}
         {...(conversationIndex === undefined ? {} : { conversationIndex })}
         {...(now === undefined ? {} : { now })}
       />
@@ -119,7 +176,6 @@ export function renderConversationMessage({
       <PeerMessage
         message={message}
         onSelectSession={onSelectSession}
-        sessions={sessions}
         {...(now === undefined ? {} : { now })}
       />
     )
@@ -134,9 +190,12 @@ export function renderConversationMessage({
         className="chat-event"
         data-failed={message.failed ? 'true' : undefined}
         data-kind={message.kind}
+        data-until-done={
+          message.untilDoneResult === undefined ? undefined : 'true'
+        }
         title={message.text}
       >
-        <span className="chat-event-text">{message.text}</span>
+        <span className="chat-event-text">{untilDoneEventText(message)}</span>
         {time !== null && (
           <>
             <span aria-hidden="true" className="chat-event-separator">
@@ -149,6 +208,7 @@ export function renderConversationMessage({
     )
   }
   if (message.type === 'assistant' || message.type === 'narration') {
+    const messageId = message.type === 'assistant' ? message.id : undefined
     const effectiveImageSources =
       message.type === 'assistant'
         ? (imageSources ?? EMPTY_IMAGE_SOURCES)
@@ -158,18 +218,31 @@ export function renderConversationMessage({
         ? 'chat-assistant-message chat-narration-message'
         : 'chat-assistant-message'
     return (
-      <article className={className}>
-        <MarkdownMessage
-          {...(effectiveImageSources === undefined
-            ? {}
-            : { imageSources: effectiveImageSources })}
-          {...(sessionId === undefined ? {} : { sessionId })}
-          {...(onCommandExecuted === undefined ? {} : { onCommandExecuted })}
-          {...(onCommandStarted === undefined ? {} : { onCommandStarted })}
-          mobile={isMobile}
+      <article
+        className={className}
+        data-message-id={message.type === 'assistant' ? message.id : undefined}
+      >
+        <MessageActions
+          isMobile={isMobile}
+          messageId={messageId}
+          sessionId={sessionId}
+          text={message.type === 'assistant' ? message.text : ''}
+          menuOpen={messageActionsOpen}
+          messageActionsIndex={messageActionsIndex}
+          {...(onMobileMessageTap === undefined ? {} : { onMobileMessageTap })}
         >
-          {message.text}
-        </MarkdownMessage>
+          <MarkdownMessage
+            {...(effectiveImageSources === undefined
+              ? {}
+              : { imageSources: effectiveImageSources })}
+            {...(sessionId === undefined ? {} : { sessionId })}
+            {...(onCommandExecuted === undefined ? {} : { onCommandExecuted })}
+            {...(onCommandStarted === undefined ? {} : { onCommandStarted })}
+            mobile={isMobile}
+          >
+            {message.text}
+          </MarkdownMessage>
+        </MessageActions>
       </article>
     )
   }
@@ -239,79 +312,100 @@ export function renderConversationMessage({
       />
     )
   }
-  if (message.type === 'decision') {
-    return (
-      <DecisionCard
-        {...(sessionId === undefined ? {} : { sessionId })}
-        decision={message}
-        variant="conversation"
-        selected={selected}
-        {...(decisionPosition === undefined
-          ? {}
-          : { position: decisionPosition })}
-        onSelect={() => {
-          onSelectDecision(message.seq)
-        }}
-        onOk={() => onAction(`decisions/${String(message.seq)}/ok`)}
-        onRequestChange={(comment) =>
-          onAction(`decisions/${String(message.seq)}/change`, { comment })
-        }
-      />
-    )
-  }
   if (message.type === 'proposal') {
-    return (
+    const cardSessionId = message.sourceSession?.id ?? sessionId
+    const card = (
       <ProposalCard
-        {...(sessionId === undefined ? {} : { sessionId })}
+        {...(cardSessionId === undefined ? {} : { sessionId: cardSessionId })}
         seq={message.seq}
         title={message.title}
         summary={message.summary}
+        {...(message.sourceSession === undefined
+          ? {}
+          : {
+              sourceSession: message.sourceSession,
+              onSelectSession,
+            })}
         options={message.options}
         answer={message.answer}
         resolved={message.resolved}
         resolution={message.resolution}
-        withdrawalComment={message.comment}
+        {...(message.sessionEndedAt === undefined
+          ? {}
+          : { sessionEndedAt: message.sessionEndedAt })}
+        {...(now === undefined ? {} : { now })}
+        {...(imageSources === undefined ? {} : { imageSources })}
         isMobile={isMobile}
         onAnswer={(answer, attachments) =>
-          onAction(`proposals/${String(message.seq)}/answer`, {
-            choice: answer.choice,
-            comment: answer.comment,
-            expectedBody: {
-              title: message.title,
-              summary: message.summary,
-              options: message.options,
+          onAction(
+            `proposals/${String(message.seq)}/answer`,
+            {
+              choice: answer.choice,
+              comment: answer.comment,
+              expectedBody: {
+                title: message.title,
+                summary: message.summary,
+                options: message.options,
+              },
+              ...(attachments === undefined ? {} : { attachments }),
             },
-            ...(attachments === undefined ? {} : { attachments }),
-          })
+            undefined,
+            message.sourceSession?.id,
+          )
         }
       />
     )
+    return card
   }
   if (message.type === 'todo') {
-    return (
+    const cardSessionId = message.sourceSession?.id ?? sessionId
+    const card = (
       <TodoCard
         seq={message.seq}
-        {...(sessionId === undefined ? {} : { sessionId })}
+        {...(cardSessionId === undefined ? {} : { sessionId: cardSessionId })}
+        isMobile={isMobile}
+        {...(message.sourceSession === undefined
+          ? {}
+          : {
+              sourceSession: message.sourceSession,
+              onSelectSession,
+            })}
         title={message.title}
         detail={message.detail}
+        {...(imageSources === undefined ? {} : { imageSources })}
         folded={message.folded ?? false}
         addedFolded={message.addedFolded ?? false}
         resolution={message.resolution}
+        {...(message.sessionEndedAt === undefined
+          ? {}
+          : { sessionEndedAt: message.sessionEndedAt })}
+        {...(now === undefined ? {} : { now })}
         defaultComment={message.comment ?? ''}
         onResolve={(resolution, comment, attachments) =>
-          onAction(`todos/${String(message.seq)}/resolve`, {
-            resolution,
-            comment,
-            expectedTitle: message.title,
-            expectedDetail: message.detail,
-            ...(attachments === undefined ? {} : { attachments }),
-          })
+          onAction(
+            `todos/${String(message.seq)}/resolve`,
+            {
+              resolution,
+              comment,
+              expectedTitle: message.title,
+              expectedDetail: message.detail,
+              ...(attachments === undefined ? {} : { attachments }),
+            },
+            undefined,
+            message.sourceSession?.id,
+          )
         }
         onFold={(folded) =>
-          onAction(`todos/${String(message.seq)}/fold`, { folded })
+          onAction(
+            `todos/${String(message.seq)}/fold`,
+            { folded },
+            undefined,
+            message.sourceSession?.id,
+          )
         }
       />
     )
+    return card
   }
   if (message.type === 'permission_denied') {
     const identity = { requestId: `permission-denied-${String(message.seq)}` }

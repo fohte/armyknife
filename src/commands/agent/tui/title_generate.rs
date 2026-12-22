@@ -3,7 +3,7 @@
 //!
 //! Generation itself never runs inside `agent watch`: pressing Ctrl+g builds
 //! the prompt and returns to `AppMode::Normal` immediately, and the actual
-//! LLM call happens in a fully detached `a agent generate-title-detached`
+//! LLM call happens in a fully detached `a agent internal generate-title-detached`
 //! process (see `spawn_detached_title_generation`) that keeps running even
 //! if the whole TUI is closed. There is deliberately no in-process
 //! progress tracking or result channel -- the detached process applies the
@@ -95,8 +95,8 @@ pub(in crate::commands::agent) fn build_prompt(
         IMPORTANT: Output ONLY the title. Do not explain."#}
 }
 
-/// Spawns `a agent generate-title-detached` as a fully detached process,
-/// mirroring `clean_progress::spawn_detached_clean` (own session via
+/// Spawns `a agent internal generate-title-detached` as a fully detached
+/// process, mirroring `clean_progress::spawn_detached_clean` (own session via
 /// `setsid`, cwd `/`, stdio to `/dev/null`) so title generation survives
 /// `agent watch` exiting. The prompt is written to a persisted temp file
 /// (never unlinked -- relies on OS `/tmp` GC, same policy as the
@@ -126,6 +126,7 @@ pub(in crate::commands::agent) fn spawn_detached_title_generation(
 
     let mut args = vec![
         OsString::from("agent"),
+        OsString::from("internal"),
         OsString::from("generate-title-detached"),
         OsString::from(&request.session_id),
         OsString::from("--prompt-file"),
@@ -199,6 +200,7 @@ mod tests {
             engine: Engine::Claude,
             model: None,
             effort: None,
+            persistent_skill: None,
         }
     }
 

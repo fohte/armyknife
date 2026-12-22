@@ -1,11 +1,12 @@
 import '#components/mobile-layout.css'
 
-import { act, type ComponentProps } from 'react'
+import { act, type ComponentProps, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { InboxView } from '#components/inbox-view'
-import type { Session } from '#types'
+import { type InboxSort, readInboxSort, writeInboxSort } from '#inbox-sort'
+import type { Session, UntilDoneTarget } from '#types'
 
 let container: HTMLDivElement
 let root: Root | null = null
@@ -93,35 +94,116 @@ const sessions: Session[] = [
   },
 ]
 
+function InboxHarness({
+  props,
+}: {
+  props: Partial<ComponentProps<typeof InboxView>>
+}) {
+  const [sortState, setSortState] = useState(() => readInboxSort())
+  const [showAllWaiting, setShowAllWaiting] = useState(
+    props.showAllWaiting ?? false,
+  )
+  const [waitingExpanded, setWaitingExpanded] = useState(
+    props.waitingExpanded ?? true,
+  )
+  const handleSortChange = (sort: InboxSort) => {
+    const storageAvailable = writeInboxSort(undefined, sort)
+    setSortState({ sort, storageAvailable })
+    props.onSortChange?.(sort)
+  }
+
+  return (
+    <InboxView
+      sessions={sessions}
+      selectedId={null}
+      loaded
+      error={null}
+      connectionError={null}
+      lastUpdatedAt={new Date(2026, 0, 1, 22, 0).getTime()}
+      showAllInProgress
+      onShowMore={() => undefined}
+      onSelect={() => undefined}
+      laterExpanded
+      onToggleLater={() => undefined}
+      onToggleToday={() => undefined}
+      todaySessions={[]}
+      onSelectToday={() => undefined}
+      isMobile={false}
+      inProgressExpanded
+      onToggleInProgress={() => undefined}
+      doneExpanded
+      onToggleDone={() => undefined}
+      onCloseDone={() => undefined}
+      {...props}
+      showAllWaiting={showAllWaiting}
+      onShowMoreWaiting={() => {
+        setShowAllWaiting(true)
+      }}
+      waitingExpanded={waitingExpanded}
+      onToggleWaiting={() => {
+        setWaitingExpanded((expanded) => !expanded)
+      }}
+      sort={props.sort ?? sortState.sort}
+      sortStorageAvailable={
+        props.sortStorageAvailable ?? sortState.storageAvailable
+      }
+      onSortChange={handleSortChange}
+    />
+  )
+}
+
 function renderInbox(props: Partial<ComponentProps<typeof InboxView>> = {}) {
   root = createRoot(container)
   act(() => {
-    root?.render(
-      <InboxView
-        sessions={sessions}
-        selectedId={null}
-        loaded
-        error={null}
-        connectionError={null}
-        lastUpdatedAt={new Date(2026, 0, 1, 22, 0).getTime()}
-        showAllInProgress
-        onShowMore={() => undefined}
-        onSelect={() => undefined}
-        laterExpanded
-        onToggleLater={() => undefined}
-        onToggleToday={() => undefined}
-        todaySessions={[]}
-        onSelectToday={() => undefined}
-        isMobile={false}
-        inProgressExpanded
-        onToggleInProgress={() => undefined}
-        doneExpanded
-        onToggleDone={() => undefined}
-        onCloseDone={() => undefined}
-        {...props}
-      />,
-    )
+    root?.render(<InboxHarness props={props} />)
   })
+}
+
+function waitingSession(
+  id: string,
+  title = 'Wait for the integration check',
+): Session {
+  return {
+    id,
+    category: 'waiting',
+    isPaused: false,
+    kind: null,
+    title,
+    preview: null,
+    waitingReason: 'Waiting for CI to finish',
+    elapsedSeconds: 30,
+    unread: false,
+    task: null,
+    repo: 'sample-org/service',
+    project: 'web-app',
+    parent: null,
+    ancestorSessionIds: [],
+    pullRequest: null,
+  }
+}
+
+function laterSessionWithWait(
+  id: string,
+  title: string,
+  targets: UntilDoneTarget[],
+): Session {
+  return {
+    id,
+    category: 'later',
+    isPaused: false,
+    kind: null,
+    title,
+    preview: null,
+    elapsedSeconds: 30,
+    unread: false,
+    task: null,
+    repo: 'sample-org/service',
+    project: 'web-app',
+    parent: null,
+    ancestorSessionIds: [],
+    pullRequest: null,
+    untilDone: { waiting: true, taskId: 'fixture-wait-task', targets },
+  }
 }
 
 function sectionSnapshot() {
@@ -278,6 +360,7 @@ function checkboxSnapshot() {
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  localStorage.removeItem('agent-watch-web:inbox-sort')
   container = document.createElement('div')
   document.body.append(container)
 })
@@ -303,6 +386,621 @@ it('filters each inbox section and updates the visible counts', () => {
       'Document request limits',
     ],
     resultCount: '1 of 2',
+  })
+})
+
+it('shows waiting sessions in their own inbox section with the status note', () => {
+  renderInbox({ sessions: [waitingSession('sample-waiting')] })
+
+  const snapshot = () => ({
+    heading: container.querySelector('.waiting-section .section-heading')
+      ?.textContent,
+    title: container.querySelector('.waiting-section .session-title')
+      ?.textContent,
+    reason: container.querySelector('.waiting-section .session-preview')
+      ?.textContent,
+    statusLabel: container
+      .querySelector('.waiting-section .session-row-status')
+      ?.getAttribute('aria-label'),
+  })
+
+  expect(snapshot()).toEqual({
+    heading: 'Waiting1',
+    title: 'Wait for the integration check',
+    reason: 'Waiting for CI to finish',
+    statusLabel: 'Waiting',
+  })
+})
+
+it('shows wait groups before timed Later sessions', () => {
+  const pullRequest: UntilDoneTarget = {
+    id: 'https://example.test/org/service/pull/6817',
+    kind: 'github_pull_request',
+    reference: 'https://example.test/org/service/pull/6817',
+    title: 'Retry uploads after a rate limit',
+    url: 'https://example.test/org/service/pull/6817',
+    state: 'resolved',
+  }
+  const task: UntilDoneTarget = {
+    id: 'fixture-task-6818',
+    kind: 'tq_task',
+    reference: '6818',
+    title: 'Set a retry limit',
+    url: null,
+    state: 'waiting',
+  }
+  renderInbox({
+    sessions: [
+      laterSessionWithWait('sample-wait-group', 'Continue after the check', [
+        pullRequest,
+        task,
+      ]),
+      laterSessionWithWait(
+        'sample-wait-group-secondary',
+        'Add retry coverage',
+        [pullRequest, task],
+      ),
+      {
+        ...laterSessionWithWait(
+          'sample-timed-later',
+          'Check the next window',
+          [],
+        ),
+        untilDone: { waiting: false, targets: [] },
+      },
+    ],
+  })
+
+  const snapshot = () => ({
+    groups: Array.from(container.querySelectorAll('.later-group'), (group) => ({
+      label: group.getAttribute('aria-label'),
+      targets: Array.from(
+        group.querySelectorAll('.later-group-item'),
+        (item) => ({
+          reference: item.querySelector('.later-group-reference')?.textContent,
+          state: item.querySelector('.later-group-state')?.textContent,
+          href: item.querySelector('.later-group-link')?.getAttribute('href'),
+        }),
+      ),
+      sessionTitles: Array.from(
+        group.querySelectorAll('.session-title'),
+        (title) => title.textContent,
+      ),
+      sessionCount: group.querySelector('.later-group-session-count')
+        ?.textContent,
+    })),
+    laterContentOrder: Array.from(
+      container.querySelectorAll('.later-group, .later-session-list'),
+      (element) =>
+        element.classList.contains('later-group')
+          ? 'wait-group'
+          : 'timed-later',
+    ),
+    timedLaterTitles: Array.from(
+      container.querySelectorAll('.later-session-list .session-title'),
+      (title) => title.textContent,
+    ),
+  })
+
+  expect(snapshot()).toEqual({
+    groups: [
+      {
+        label: 'Waiting for tq #6818',
+        targets: [
+          {
+            reference: 'tq #6818',
+            state: 'Waiting',
+            href: 'https://tq.fohte.net/tasks/fixture-task-6818',
+          },
+        ],
+        sessionTitles: ['Continue after the check', 'Add retry coverage'],
+        sessionCount: '2 sessions',
+      },
+    ],
+    laterContentOrder: ['wait-group', 'timed-later'],
+    timedLaterTitles: ['Check the next window'],
+  })
+})
+
+it('shows a multi-target session in each target-specific Later group', () => {
+  const pullRequest: UntilDoneTarget = {
+    id: 'https://example.test/fixture-org/service/pull/68',
+    kind: 'github_pull_request',
+    reference: 'https://example.test/fixture-org/service/pull/68',
+    title: 'Update the retry policy',
+    url: 'https://example.test/fixture-org/service/pull/68',
+    state: 'waiting',
+  }
+  const issue: UntilDoneTarget = {
+    id: 'https://example.test/fixture-org/service/issues/42',
+    kind: 'github_issue',
+    reference: 'https://example.test/fixture-org/service/issues/42',
+    title: 'Document delivery behavior',
+    url: 'https://example.test/fixture-org/service/issues/42',
+    state: 'waiting',
+  }
+  renderInbox({
+    sessions: [
+      laterSessionWithWait('sample-pr-wait', 'Review the retry policy', [
+        pullRequest,
+      ]),
+      laterSessionWithWait(
+        'sample-pr-and-issue-wait',
+        'Review and document the change',
+        [pullRequest, issue],
+      ),
+    ],
+  })
+
+  const snapshot = () =>
+    Array.from(container.querySelectorAll('.later-group'), (group) => ({
+      label: group.getAttribute('aria-label'),
+      state: group.querySelector('.later-group-state')?.textContent,
+      sessions: Array.from(
+        group.querySelectorAll('.session-title'),
+        (title) => title.textContent,
+      ),
+    }))
+
+  expect(snapshot()).toEqual([
+    {
+      label: 'Waiting for PR #68',
+      state: 'Waiting',
+      sessions: ['Review the retry policy', 'Review and document the change'],
+    },
+    {
+      label: 'Waiting for issue #42',
+      state: 'Waiting',
+      sessions: ['Review and document the change'],
+    },
+  ])
+})
+
+it('counts aliases of the same waiting target once in its Later group', () => {
+  const taskByNumber: UntilDoneTarget = {
+    id: 'fixture-task-42',
+    kind: 'tq_task',
+    reference: '42',
+    title: 'Set a retry limit',
+    url: null,
+    state: 'waiting',
+  }
+  const taskById: UntilDoneTarget = {
+    ...taskByNumber,
+    reference: '00000000-0000-4000-8000-000000000042',
+  }
+  renderInbox({
+    sessions: [
+      laterSessionWithWait(
+        'sample-aliased-task-wait',
+        'Review the retry limit',
+        [taskByNumber, taskById],
+      ),
+    ],
+  })
+
+  const snapshot = () =>
+    Array.from(container.querySelectorAll('.later-group'), (group) => ({
+      label: group.getAttribute('aria-label'),
+      targetCount: group.querySelectorAll('.later-group-item').length,
+      targetReference: group.querySelector('.later-group-reference')
+        ?.textContent,
+      sessionTitles: Array.from(
+        group.querySelectorAll('.session-title'),
+        (title) => title.textContent,
+      ),
+      sessionCount: group.querySelector('.later-group-session-count')
+        ?.textContent,
+    }))
+
+  expect(snapshot()).toEqual([
+    {
+      label: 'Waiting for tq #42',
+      targetCount: 1,
+      targetReference: 'tq #42',
+      sessionTitles: ['Review the retry limit'],
+      sessionCount: '1 session',
+    },
+  ])
+})
+
+it('disambiguates same-number pull requests from different repositories', () => {
+  const firstPullRequest: UntilDoneTarget = {
+    id: 'https://example.test/fixture-org/alpha/pull/12',
+    kind: 'github_pull_request',
+    reference: 'https://example.test/fixture-org/alpha/pull/12',
+    title: 'Update the alpha service',
+    url: 'https://example.test/fixture-org/alpha/pull/12',
+    state: 'waiting',
+  }
+  const secondPullRequest: UntilDoneTarget = {
+    id: 'https://example.test/fixture-org/beta/pull/12',
+    kind: 'github_pull_request',
+    reference: 'https://example.test/fixture-org/beta/pull/12',
+    title: 'Update the beta service',
+    url: 'https://example.test/fixture-org/beta/pull/12',
+    state: 'waiting',
+  }
+  renderInbox({
+    sessions: [
+      laterSessionWithWait('sample-duplicate-pr-wait', 'Review both changes', [
+        firstPullRequest,
+        secondPullRequest,
+      ]),
+    ],
+  })
+
+  const snapshot = () => ({
+    groups: Array.from(container.querySelectorAll('.later-group'), (group) => ({
+      label: group.getAttribute('aria-label'),
+      reference: group.querySelector('.later-group-reference')?.textContent,
+    })),
+  })
+
+  expect(snapshot()).toEqual({
+    groups: [
+      {
+        label: 'Waiting for PR #12 (fixture-org/alpha)',
+        reference: 'PR #12 (fixture-org/alpha)',
+      },
+      {
+        label: 'Waiting for PR #12 (fixture-org/beta)',
+        reference: 'PR #12 (fixture-org/beta)',
+      },
+    ],
+  })
+})
+
+it('keeps project headings inside wait groups when Inbox uses project sort', () => {
+  const target: UntilDoneTarget = {
+    id: 'https://example.test/org/service/issues/6821',
+    kind: 'github_issue',
+    reference: 'https://example.test/org/service/issues/6821',
+    title: 'Track retry behavior',
+    url: 'https://example.test/org/service/issues/6821',
+    state: 'waiting',
+  }
+
+  renderInbox({
+    sessions: [
+      {
+        ...laterSessionWithWait(
+          'sample-zeta-wait',
+          'Update zeta retry handling',
+          [target],
+        ),
+        project: 'zeta',
+      },
+      {
+        ...laterSessionWithWait(
+          'sample-alpha-wait',
+          'Update alpha retry handling',
+          [target],
+        ),
+        project: 'alpha',
+      },
+    ],
+    sort: 'project',
+  })
+
+  const snapshot = () =>
+    Array.from(
+      container.querySelectorAll('.later-group-project'),
+      (projectGroup) => ({
+        project: projectGroup.querySelector('.inbox-project-heading')
+          ?.textContent,
+        sessions: Array.from(
+          projectGroup.querySelectorAll('.session-title'),
+          (title) => title.textContent,
+        ),
+      }),
+    )
+
+  expect(snapshot()).toEqual([
+    { project: 'alpha', sessions: ['Update alpha retry handling'] },
+    { project: 'zeta', sessions: ['Update zeta retry handling'] },
+  ])
+})
+
+it('returns a failed wait to Needs action with its result preview', () => {
+  const failedTarget: UntilDoneTarget = {
+    id: 'https://example.test/org/service/pull/6820',
+    kind: 'github_pull_request',
+    reference: 'https://example.test/org/service/pull/6820',
+    title: 'Handle a retry limit',
+    url: 'https://example.test/org/service/pull/6820',
+    state: 'failed',
+  }
+  const failedSession: Session = {
+    ...waitingSession('sample-failed-wait', 'Review the failed change'),
+    category: 'needs_action',
+    untilDoneNeedsAction: true,
+    untilDoneResult: {
+      outcome: 'failed',
+      taskId: 'fixture-wait-task',
+      targets: [failedTarget],
+      occurredAt: '2030-05-02T10:00:00.000Z',
+      reason: 'The pull request closed before merging.',
+    },
+  }
+
+  renderInbox({ sessions: [failedSession] })
+
+  const snapshot = () => ({
+    title: container.querySelector('.needs-action-section .session-title')
+      ?.textContent,
+    preview: container.querySelector('.needs-action-section .session-preview')
+      ?.textContent,
+    outcome: container
+      .querySelector('.needs-action-section [data-until-done-outcome]')
+      ?.getAttribute('data-until-done-outcome'),
+  })
+
+  expect(snapshot()).toEqual({
+    title: 'Review the failed change',
+    preview: '! PR #6820 was closed without merging · Wait failed',
+    outcome: 'failed',
+  })
+})
+
+it('sorts Waiting rows with the selected Inbox sort', () => {
+  renderInbox({
+    sessions: [
+      { ...waitingSession('waiting-zeta', 'Zeta waiting'), project: 'zeta' },
+      { ...waitingSession('waiting-beta', 'Beta waiting'), project: 'beta' },
+      { ...waitingSession('waiting-alpha', 'Alpha waiting'), project: 'alpha' },
+    ],
+    sort: 'project',
+    showAllWaiting: true,
+  })
+
+  expect(
+    Array.from(
+      container.querySelectorAll('.waiting-section .session-title'),
+      (title) => title.textContent,
+    ),
+  ).toEqual(['Alpha waiting', 'Beta waiting', 'Zeta waiting'])
+})
+
+it('shows the Waiting count and sessions in the iPhone inbox', () => {
+  renderInbox({
+    sessions: [waitingSession('sample-waiting-phone')],
+    isMobile: true,
+  })
+
+  const snapshot = () => ({
+    toggle: container.querySelector('.mobile-waiting-row')?.textContent,
+    expanded: container
+      .querySelector('.mobile-waiting-row')
+      ?.getAttribute('aria-expanded'),
+    title: container.querySelector('.waiting-section .session-title')
+      ?.textContent,
+    reason: container.querySelector('.waiting-section .session-preview')
+      ?.textContent,
+  })
+
+  expect(snapshot()).toEqual({
+    toggle: 'Waiting1⌄',
+    expanded: 'true',
+    title: 'Wait for the integration check',
+    reason: 'Waiting for CI to finish',
+  })
+})
+
+it('expands and collapses waiting sessions from the iPhone inbox control', () => {
+  renderInbox({
+    sessions: [
+      waitingSession('waiting-one', 'First waiting session'),
+      waitingSession('waiting-two', 'Second waiting session'),
+    ],
+    isMobile: true,
+  })
+
+  const snapshot = () => ({
+    expanded: container
+      .querySelector('.mobile-waiting-row')
+      ?.getAttribute('aria-expanded'),
+    visibleTitles: Array.from(
+      container.querySelectorAll('.waiting-section .session-title'),
+      (title) => title.textContent,
+    ),
+  })
+
+  const states = [snapshot()]
+
+  const toggle = container.querySelector<HTMLButtonElement>(
+    '.mobile-waiting-row',
+  )
+  if (toggle === null) throw new Error('Waiting toggle was not rendered')
+  act(() => {
+    toggle.click()
+  })
+
+  states.push(snapshot())
+
+  act(() => {
+    toggle.click()
+  })
+
+  states.push(snapshot())
+
+  expect(states).toEqual([
+    {
+      expanded: 'true',
+      visibleTitles: ['First waiting session', 'Second waiting session'],
+    },
+    { expanded: 'false', visibleTitles: [] },
+    {
+      expanded: 'true',
+      visibleTitles: ['First waiting session', 'Second waiting session'],
+    },
+  ])
+})
+
+it('shows more waiting sessions from the desktop show-more button', () => {
+  renderInbox({
+    sessions: [
+      waitingSession('waiting-one', 'First waiting session'),
+      waitingSession('waiting-two', 'Second waiting session'),
+      waitingSession('waiting-three', 'Third waiting session'),
+    ],
+  })
+
+  const snapshot = () => ({
+    visibleTitles: Array.from(
+      container.querySelectorAll('.waiting-section .session-title'),
+      (title) => title.textContent,
+    ),
+    showMore: container.querySelector('.show-more-button')?.textContent,
+  })
+
+  const states = [snapshot()]
+
+  const showMore =
+    container.querySelector<HTMLButtonElement>('.show-more-button')
+  if (showMore === null) throw new Error('Show more button was not rendered')
+  act(() => {
+    showMore.click()
+  })
+
+  states.push(snapshot())
+
+  expect(states).toEqual([
+    {
+      visibleTitles: ['First waiting session', 'Second waiting session'],
+      showMore: '1 more ▸',
+    },
+    {
+      visibleTitles: [
+        'First waiting session',
+        'Second waiting session',
+        'Third waiting session',
+      ],
+      showMore: undefined,
+    },
+  ])
+})
+
+it('keeps Inbox categories and groups their sessions by project when selected', () => {
+  renderInbox()
+
+  const trigger = container.querySelector<HTMLButtonElement>(
+    '[aria-label="Sort Priority"]',
+  )
+  if (trigger === null) throw new Error('Expected sort trigger')
+  act(() => {
+    trigger.click()
+  })
+  const projectOption = Array.from(
+    container.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'),
+  ).find((option) => option.textContent.includes('Project'))
+  if (projectOption === undefined) throw new Error('Expected Project option')
+  act(() => {
+    projectOption.click()
+  })
+
+  const projectSortSnapshot = () => ({
+    headings: Array.from(container.querySelectorAll('.section-heading')).map(
+      (heading) =>
+        Array.from(heading.children)
+          .filter((child) => !child.matches('button'))
+          .map((child) => child.textContent)
+          .join(''),
+    ),
+    projectHeadings: Array.from(
+      container.querySelectorAll('.inbox-project-heading'),
+      (heading) => heading.textContent,
+    ),
+    categorySessionCounts: [
+      container.querySelectorAll('.needs-action-section .session-row').length,
+      container.querySelectorAll('.in-progress-section .session-row').length,
+      container.querySelectorAll('.done-section .session-row').length,
+      container.querySelectorAll('.later-session-list .session-row').length,
+    ],
+    savedSort: localStorage.getItem('agent-watch-web:inbox-sort'),
+  })
+  expect(projectSortSnapshot()).toEqual({
+    headings: ['Needs action2', 'In progress1', 'Done1'],
+    projectHeadings: ['web-app', 'worker', 'web-app', 'web-app', 'web-app'],
+    categorySessionCounts: [2, 1, 1, 1],
+    savedSort: 'project',
+  })
+})
+
+it('saves and restores the selected sort from the iPhone sheet', () => {
+  renderInbox({ isMobile: true })
+
+  const initialTrigger = container.querySelector<HTMLButtonElement>(
+    '[aria-label="Sort Priority"]',
+  )
+  if (initialTrigger === null) throw new Error('Expected sort trigger')
+  act(() => {
+    initialTrigger.click()
+  })
+
+  const updatedOption = Array.from(
+    container.querySelectorAll<HTMLButtonElement>(
+      '.inbox-sort-sheet [role="menuitemradio"]',
+    ),
+  ).find((option) => option.textContent.includes('Updated'))
+  if (updatedOption === undefined) throw new Error('Expected Updated option')
+  const openedDialog = container.querySelector(
+    '[role="dialog"][aria-label="Sort"]',
+  )
+  act(() => {
+    updatedOption.click()
+  })
+
+  const afterSelection = {
+    dialogOpen:
+      container.querySelector('[role="dialog"][aria-label="Sort"]') !== null,
+    triggerLabel: container
+      .querySelector<HTMLButtonElement>('[aria-label="Sort Updated"]')
+      ?.getAttribute('aria-label'),
+    savedSort: localStorage.getItem('agent-watch-web:inbox-sort'),
+  }
+
+  act(() => root?.unmount())
+  root = null
+  renderInbox({ isMobile: true })
+
+  const restoredTrigger = container.querySelector<HTMLButtonElement>(
+    '[aria-label="Sort Updated"]',
+  )
+  if (restoredTrigger === null)
+    throw new Error('Expected restored sort trigger')
+  act(() => {
+    restoredTrigger.click()
+  })
+  const selectedOption = container.querySelector<HTMLButtonElement>(
+    '.inbox-sort-sheet [role="menuitemradio"][aria-checked="true"]',
+  )
+  if (selectedOption === null) throw new Error('Expected selected sort option')
+  const cancelButton =
+    container.querySelector<HTMLButtonElement>('.inbox-sort-cancel')
+  if (cancelButton === null) throw new Error('Expected Cancel button')
+  act(() => {
+    cancelButton.click()
+  })
+
+  const snapshot = () => ({
+    openedDialog: openedDialog !== null,
+    afterSelection,
+    restoredSort: restoredTrigger.getAttribute('aria-label'),
+    restoredSelectedOption: selectedOption.textContent.trim(),
+    closedByCancel:
+      container.querySelector('[role="dialog"][aria-label="Sort"]') === null,
+  })
+  expect(snapshot()).toEqual({
+    openedDialog: true,
+    afterSelection: {
+      dialogOpen: false,
+      triggerLabel: 'Sort Updated',
+      savedSort: 'updated',
+    },
+    restoredSort: 'Sort Updated',
+    restoredSelectedOption: 'UpdatedNewest first',
+    closedByCancel: true,
   })
 })
 
@@ -551,7 +1249,7 @@ it('keeps a connected status when saved view storage fails', () => {
   })
 })
 
-it('shows the combined review count in the collapsed iPhone Done row', () => {
+it('shows the session count and chevron in the collapsed iPhone Done row', () => {
   const secondDoneSession: Session = {
     id: 'sample-done-secondary',
     category: 'done',
@@ -568,41 +1266,29 @@ it('shows the combined review count in the collapsed iPhone Done row', () => {
     parent: null,
     ancestorSessionIds: [],
     pullRequest: null,
-    unreviewedDecisionCount: 1,
   }
   renderInbox({
     isMobile: true,
     doneExpanded: false,
-    sessions: [
-      ...sessions.map((session) =>
-        session.id === 'sample-done'
-          ? { ...session, unreviewedDecisionCount: 1 }
-          : session,
-      ),
-      secondDoneSession,
-    ],
+    sessions: [...sessions, secondDoneSession],
   })
 
   expect(doneRowSnapshot()).toEqual({
-    text: 'Done2◇ 2 to review›',
+    text: 'Done2›',
     expanded: 'false',
     chevronHidden: 'true',
   })
 })
 
-it('shows the downward chevron for expanded iPhone Done rows with pending reviews', () => {
+it('shows the downward chevron for expanded iPhone Done rows', () => {
   renderInbox({
     isMobile: true,
     doneExpanded: true,
-    sessions: sessions.map((session) =>
-      session.id === 'sample-done'
-        ? { ...session, unreviewedDecisionCount: 1 }
-        : session,
-    ),
+    sessions,
   })
 
   expect(doneRowSnapshot()).toEqual({
-    text: 'Done1◇ 1 to review⌄',
+    text: 'Done1⌄',
     expanded: 'true',
     chevronHidden: 'true',
   })

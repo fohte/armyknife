@@ -24,7 +24,7 @@ use super::super::SkillSuggestion;
 use super::super::proposals::ProposalItem;
 use super::cards::TimedCard;
 use crate::commands::agent::store::{
-    AgentDecision, AgentTodo, PermissionRequestData, WatchWebPeerOutMessage, WatchWebQueuedPrompt,
+    AgentTodo, PermissionRequestData, WatchWebPeerOutMessage, WatchWebQueuedPrompt,
 };
 
 pub(in crate::commands::agent::watch_web::messages) struct MatchingPermissionToolUse {
@@ -44,7 +44,7 @@ pub(in crate::commands::agent::watch_web::messages) fn matching_pending_tool_use
         let Ok(record) = serde_json::from_str(&line) else {
             continue;
         };
-        state.process_record(record, Utc::now());
+        state.process_record(&record, Utc::now());
         // Permission matching needs unresolved tool uses, not the render timelines.
         state.events.clear();
         state.queue_events.clear();
@@ -73,7 +73,6 @@ pub(in crate::commands::agent::watch_web::messages) struct ParserAdditions<'a> {
     pub(in crate::commands::agent::watch_web::messages) pending_tool:
         Option<&'a PermissionRequestData>,
     pub(in crate::commands::agent::watch_web::messages) user_marker: Option<&'a str>,
-    pub(in crate::commands::agent::watch_web::messages) decisions: &'a [AgentDecision],
     pub(in crate::commands::agent::watch_web::messages) queued_prompts:
         &'a [WatchWebQueuedPrompt],
     pub(in crate::commands::agent::watch_web::messages) peer_out_messages:
@@ -119,7 +118,6 @@ fn parse_with_image_directory(
             user_marker,
             queued_prompts: &[],
             peer_out_messages: &[],
-            decisions: &[],
             proposals: &[],
             todos: &[],
             additional_cards: &[],
@@ -129,33 +127,6 @@ fn parse_with_image_directory(
 }
 
 #[cfg(test)]
-fn parse_with_decisions_and_queued_prompts(
-    reader: impl BufRead + Seek,
-    parent: Option<&ParentSession>,
-    pending_tool: Option<&PermissionRequestData>,
-    user_marker: Option<&str>,
-    now: DateTime<Utc>,
-    decisions: &[AgentDecision],
-    queued_prompts: &[WatchWebQueuedPrompt],
-) -> std::io::Result<(Vec<ChatItem>, Vec<BackgroundTask>, Vec<i64>)> {
-    parse_with_queued_prompts_and_peer_out_messages_and_proposals(
-        reader,
-        now,
-        ParserAdditions {
-            session_id: "fixture-session",
-            parent,
-            pending_tool,
-            user_marker,
-            decisions,
-            queued_prompts,
-            peer_out_messages: &[],
-            proposals: &[],
-            todos: &[],
-            additional_cards: &[],
-        },
-    )
-}
-
 #[cfg(test)]
 fn parse_with_background_tasks_and_peer_out_messages(
     reader: impl BufRead + Seek,
@@ -173,7 +144,6 @@ fn parse_with_background_tasks_and_peer_out_messages(
             parent,
             pending_tool,
             user_marker,
-            decisions: &[],
             queued_prompts: &[],
             peer_out_messages,
             proposals: &[],
@@ -202,7 +172,6 @@ fn parse_with_queued_prompts_and_proposals(
             parent,
             pending_tool,
             user_marker,
-            decisions: &[],
             queued_prompts,
             peer_out_messages: &[],
             proposals,
@@ -257,14 +226,12 @@ mod tests {
     use rstest::rstest;
     use serde_json::json;
 
-    use crate::commands::agent::file_attachment_support::FilePreviewType;
-
     use super::{
-        ParserAdditions, ProposalItem, parse, parse_with_decisions_and_queued_prompts,
-        parse_with_image_directory,
+        ParserAdditions, ProposalItem, parse, parse_with_image_directory,
         parse_with_queued_prompts_and_peer_out_messages_and_proposals_and_skills,
         parse_with_queued_prompts_and_proposals,
     };
+    use crate::commands::agent::file_attachment_support::FilePreviewType;
     #[test]
     fn renders_send_user_file_as_a_conversation_attachment() {
         let directory = tempfile::tempdir().unwrap();
@@ -335,13 +302,81 @@ mod tests {
     }
     use crate::commands::agent::proposal::ProposalOption;
     use crate::commands::agent::store::{
-        AgentDecision, AgentTodo, PermissionRequestData, TodoResolution, WatchWebActionEventKind,
+        AgentTodo, PermissionRequestData, TodoResolution, WatchWebActionEventKind,
         WatchWebQueuedAttachment, WatchWebQueuedPrompt,
     };
     use crate::commands::agent::watch_web::messages::{
         ChatItem, ParentSession, PeerDirection, QuestionChoice, SkillSuggestion, ToolOperation,
         UserContentPart,
     };
+
+    #[rstest]
+    #[case::user_record(
+        json!({
+            "type": "user",
+            "uuid": "fixture-user-record",
+            "parentUuid": null,
+            "message": {"content": "A fictional request."},
+        }),
+        json!([{
+            "type": "user",
+            "id": "fixture-user-record",
+            "text": "A fictional request.",
+            "rewindId": "fixture-user-record",
+        }]),
+    )]
+    #[case::assistant_record(
+        json!({
+            "type": "assistant",
+            "uuid": "fixture-assistant-record",
+            "parentUuid": "fixture-user-record",
+            "message": {"content": [{"type": "text", "text": "A fictional response."}]},
+        }),
+        json!([{
+            "type": "assistant",
+            "id": "fixture-assistant-record",
+            "text": "A fictional response.",
+        }]),
+    )]
+    #[case::multiple_text_blocks(
+        json!({
+            "type": "assistant",
+            "uuid": "fixture-mixed-content-record",
+            "parentUuid": "fixture-user-record",
+            "message": {"content": [
+                {"type": "text", "text": "First fictional response."},
+                {"type": "tool_use", "id": "fixture-tool-call", "name": "Read", "input": {"file_path": "fixture/source.rs"}},
+                {"type": "text", "text": "Second fictional response."},
+            ]},
+        }),
+        json!([
+            {
+                "type": "assistant",
+                "id": "fixture-mixed-content-record",
+                "text": "First fictional response.",
+            },
+            {
+                "type": "assistant",
+                "id": "fixture-mixed-content-record:2",
+                "text": "Second fictional response.",
+            },
+            {
+                "type": "tool_in_progress",
+                "tool": "Read",
+                "target": "fixture/source.rs",
+            },
+        ]),
+    )]
+    fn claude_text_items_have_unique_record_based_ids(
+        #[case] record: serde_json::Value,
+        #[case] expected: serde_json::Value,
+    ) {
+        assert_eq!(
+            serde_json::to_value(parse(Cursor::new(record.to_string()), None, None, None).unwrap())
+                .unwrap(),
+            expected,
+        );
+    }
 
     fn signature_with_block_kind(block_kind: &str) -> String {
         fn length_delimited_field(field_number: u8, value: &[u8]) -> Vec<u8> {
@@ -761,7 +796,8 @@ mod tests {
         assert_eq!(
             parse(Cursor::new(transcript), None, None, None).unwrap(),
             vec![ChatItem::User {
-                rewind_id: Some("fixture-user-message".to_string()),
+                id: Some("fixture-user-message".to_owned()),
+                rewind_id: Some("fixture-user-message".to_owned()),
                 text: "Selected request.".to_string(),
                 timestamp: Some("2026-06-01T12:00:00+00:00".to_string()),
                 from: None,
@@ -791,6 +827,7 @@ mod tests {
             created_at,
             completed_at: is_completed.then(|| created_at + chrono::Duration::minutes(1)),
             resolution: is_completed.then_some(TodoResolution::Completed),
+            withdrawal_reason: None,
             comment: is_completed.then(|| "The sample is ready.".to_string()),
         };
 
@@ -803,7 +840,6 @@ mod tests {
                     parent: None,
                     pending_tool: None,
                     user_marker: None,
-                    decisions: &[],
                     queued_prompts: &[],
                     peer_out_messages: &[],
                     proposals: &[],
@@ -821,24 +857,29 @@ mod tests {
             added_folded: false,
             completed: is_completed,
             resolution: is_completed.then_some(TodoResolution::Completed),
+            session_ended_at: None,
             comment: is_completed.then(|| "The sample is ready.".to_string()),
         };
         let expected = if is_completed {
             vec![
                 ChatItem::Assistant {
+                    id: Some("fixture-before".to_owned()),
                     text: "before".to_string(),
                 },
                 todo_item,
                 ChatItem::Assistant {
+                    id: Some("fixture-after".to_owned()),
                     text: "after".to_string(),
                 },
             ]
         } else {
             vec![
                 ChatItem::Assistant {
+                    id: Some("fixture-before".to_owned()),
                     text: "before".to_string(),
                 },
                 ChatItem::Assistant {
+                    id: Some("fixture-after".to_owned()),
                     text: "after".to_string(),
                 },
                 todo_item,
@@ -863,7 +904,6 @@ mod tests {
                     parent: None,
                     pending_tool: None,
                     user_marker: None,
-                    decisions: &[],
                     queued_prompts: &[],
                     peer_out_messages: &[],
                     proposals: &[],
@@ -915,7 +955,6 @@ mod tests {
                     parent: None,
                     pending_tool: None,
                     user_marker: None,
-                    decisions: &[],
                     queued_prompts: &[],
                     peer_out_messages: &[],
                     proposals: &[],
@@ -995,6 +1034,7 @@ mod tests {
             answer: None,
             resolved: true,
             resolution: None,
+            session_ended_at: None,
             comment: None,
         };
 
@@ -1022,6 +1062,7 @@ mod tests {
             (
                 vec![
                     ChatItem::Assistant {
+                        id: Some("fixture-assistant-before".to_owned()),
                         text: "before".to_string(),
                     },
                     ChatItem::ToolSummary {
@@ -1034,6 +1075,7 @@ mod tests {
                     },
                     proposal,
                     ChatItem::Assistant {
+                        id: Some("fixture-assistant-after".to_owned()),
                         text: "after".to_string(),
                     },
                 ],
@@ -1115,6 +1157,7 @@ mod tests {
             answer: None,
             resolved: true,
             resolution: None,
+            session_ended_at: None,
             comment: None,
         };
         let recorded_proposal = ChatItem::Proposal {
@@ -1131,6 +1174,7 @@ mod tests {
             answer: None,
             resolved: false,
             resolution: None,
+            session_ended_at: None,
             comment: None,
         };
 
@@ -1164,9 +1208,11 @@ mod tests {
             (
                 vec![
                     ChatItem::Assistant {
+                        id: Some("fixture-assistant-before".to_owned()),
                         text: "before".to_string(),
                     },
                     ChatItem::Assistant {
+                        id: Some("fixture-assistant-middle".to_owned()),
                         text: "middle".to_string(),
                     },
                     ChatItem::ToolSummary {
@@ -1178,6 +1224,7 @@ mod tests {
                         }],
                     },
                     ChatItem::Assistant {
+                        id: Some("fixture-assistant-after".to_owned()),
                         text: "after".to_string(),
                     },
                     unplaced_proposal,
@@ -1213,6 +1260,7 @@ mod tests {
             answer: None,
             resolved: false,
             resolution: None,
+            session_ended_at: None,
             comment: None,
         };
         let proposal_item = ProposalItem {
@@ -1241,6 +1289,7 @@ mod tests {
             (
                 vec![
                     ChatItem::Assistant {
+                        id: Some("fixture-before".to_owned()),
                         text: "before".to_string(),
                     },
                     question_group(vec![super::super::super::QuestionPrompt {
@@ -1259,6 +1308,7 @@ mod tests {
                         }],
                     },
                     ChatItem::Assistant {
+                        id: Some("fixture-after".to_owned()),
                         text: "after".to_string(),
                     },
                     proposal,
@@ -1267,145 +1317,6 @@ mod tests {
                 Vec::new(),
             ),
         );
-    }
-
-    const FAILED_ADD_TRANSCRIPT: &str = indoc! {r#"
-        {"type":"assistant","message":{"content":[{"type":"tool_use","id":"fixture-decision-call","name":"Bash","input":{"command":"a agent decision add 'Decision 1'"}}]}}
-        {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"fixture-decision-call","is_error":true,"content":"could not record the decision"}]}}
-    "#};
-    const UNRECOGNIZED_ADD_TRANSCRIPT: &str = indoc! {r#"
-        {"type":"assistant","message":{"content":[{"type":"tool_use","id":"fixture-decision-call","name":"Bash","input":{"command":"a agent decision add 'Decision 1'"}}]}}
-        {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"fixture-decision-call","content":"Recorded proposal 1"}]}}
-    "#};
-
-    fn decision(seq: i64) -> AgentDecision {
-        decision_at(seq, "2026-11-11T00:00:00Z")
-    }
-
-    fn decision_at(seq: i64, created_at: &str) -> AgentDecision {
-        AgentDecision {
-            session_id: "fixture-session".to_string(),
-            seq,
-            title: format!("Decision {seq}"),
-            why: "The fixture keeps the example reversible.".to_string(),
-            considered: vec!["The other fixture option".to_string()],
-            easy_to_change: "Change one fixture value.".to_string(),
-            created_at: created_at.to_string(),
-            review: Some("ok".to_string()),
-            reviewed_at: Some("2026-11-11T00:00:00Z".to_string()),
-        }
-    }
-
-    fn decision_item(seq: i64) -> ChatItem {
-        decision_item_at(seq, "2026-11-11T00:00:00Z")
-    }
-
-    fn decision_item_at(seq: i64, created_at: &str) -> ChatItem {
-        ChatItem::Decision {
-            seq,
-            title: format!("Decision {seq}"),
-            why: "The fixture keeps the example reversible.".to_string(),
-            considered: vec!["The other fixture option".to_string()],
-            easy_to_change: "Change one fixture value.".to_string(),
-            review: Some("ok".to_string()),
-            created_at: created_at.to_string(),
-        }
-    }
-
-    #[rstest]
-    #[case::current_output(
-        indoc! {"
-            Decision recorded for this session.
-            Session-local sequence: 1
-            To refer to it in another session or task, describe its contents; this sequence only works in this session.
-        "}
-    )]
-    #[case::legacy_output("Recorded decision 1")]
-    fn places_a_decision_by_creation_time_regardless_of_tool_output(#[case] result: &str) {
-        let transcript = indoc! {r#"
-            {"uuid":"fixture-before","parentUuid":null,"type":"assistant","timestamp":"2026-11-11T10:00:00Z","message":{"content":[{"type":"text","text":"Before the decision."}]}}
-            {"uuid":"fixture-decision-call","parentUuid":"fixture-before","type":"assistant","timestamp":"2026-11-11T11:00:00Z","message":{"content":[{"type":"tool_use","id":"fixture-decision-call","name":"Bash","input":{"command":"a agent decision add 'Decision 1'"}}]}}
-            {"uuid":"fixture-decision-result","parentUuid":"fixture-decision-call","type":"user","timestamp":"2026-11-11T12:00:00Z","message":{"content":[{"type":"tool_result","tool_use_id":"fixture-decision-call","content":"__RESULT__"}]}}
-            {"uuid":"fixture-after","parentUuid":"fixture-decision-result","type":"assistant","timestamp":"2026-11-11T13:00:00Z","message":{"content":[{"type":"text","text":"After the decision."}]}}
-        "#}
-        .replace(
-            "\"__RESULT__\"",
-            &serde_json::to_string(result).expect("result should serialize"),
-        );
-        let decision = decision_at(1, "2026-11-11T12:30:00Z");
-
-        assert_eq!(
-            parse_with_decisions_and_queued_prompts(
-                Cursor::new(transcript),
-                None,
-                None,
-                None,
-                Utc.timestamp_opt(1_000, 0).unwrap(),
-                &[decision],
-                &[],
-            )
-            .unwrap()
-            .0,
-            vec![
-                ChatItem::Assistant {
-                    text: "Before the decision.".to_string(),
-                },
-                ChatItem::ToolSummary {
-                    summary: "Bash ×1".to_string(),
-                    operations: vec![ToolOperation {
-                        tool: "Bash".to_string(),
-                        target: Some("a agent decision add 'Decision 1'".to_string()),
-                        failed: false,
-                    }],
-                },
-                decision_item_at(1, "2026-11-11T12:30:00Z"),
-                ChatItem::Assistant {
-                    text: "After the decision.".to_string(),
-                },
-            ],
-        );
-    }
-
-    fn assert_unplaced_decisions(transcript: &str, failed: bool) {
-        assert_eq!(
-            parse_with_decisions_and_queued_prompts(
-                Cursor::new(transcript),
-                None,
-                None,
-                None,
-                Utc.timestamp_opt(1_000, 0).unwrap(),
-                &[decision(1), decision(2)],
-                &[],
-            )
-            .unwrap()
-            .0,
-            vec![
-                ChatItem::ToolSummary {
-                    summary: if failed {
-                        "Bash ×1 · 1 failed".to_string()
-                    } else {
-                        "Bash ×1".to_string()
-                    },
-                    operations: vec![ToolOperation {
-                        tool: "Bash".to_string(),
-                        target: Some("a agent decision add 'Decision 1'".to_string()),
-                        failed,
-                    }],
-                },
-                decision_item(1),
-                decision_item(2),
-            ],
-        );
-    }
-
-    #[rstest]
-    #[case::failed_add(FAILED_ADD_TRANSCRIPT, true)]
-    #[case::unrecognized_result(UNRECOGNIZED_ADD_TRANSCRIPT, false)]
-    fn appends_decisions_without_a_successful_recorded_result(
-        #[case] transcript: &str,
-        #[case] failed: bool,
-    ) {
-        assert_unplaced_decisions(transcript, failed);
     }
 
     #[test]
@@ -1421,6 +1332,7 @@ mod tests {
             parse(Cursor::new(transcript), None, None, None).unwrap(),
             vec![
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "Human request.".to_string(),
                     from: None,
@@ -1444,6 +1356,7 @@ mod tests {
                     timestamp: Some("2026-11-11T10:02:00+00:00".to_string()),
                 },
                 ChatItem::Assistant {
+                    id: None,
                     text: "Assistant response.".to_string(),
                 },
             ],
@@ -1480,20 +1393,22 @@ mod tests {
             message_id: Some(message_id.to_owned()),
             content: "Vibe mode turned on".to_owned(),
             action_event_kind: Some(WatchWebActionEventKind::VibeModeOn),
+            action_event_data: None,
             attachments: Vec::<WatchWebQueuedAttachment>::new(),
             resolved: false,
+            receiver_pid: None,
             sent_at: Utc.timestamp_opt(1_000, 0).unwrap(),
         };
         let queued_prompts = [queued_prompt];
         let (mut messages, background_tasks, mut resolved_ids) =
-            parse_with_decisions_and_queued_prompts(
+            parse_with_queued_prompts_and_proposals(
                 Cursor::new(transcript),
                 None,
                 None,
                 Some(user_marker),
                 Utc.timestamp_opt(1_000, 0).unwrap(),
-                &[],
                 &queued_prompts,
+                &[],
             )
             .unwrap();
         resolved_ids.extend(
@@ -1543,19 +1458,21 @@ mod tests {
             message_id: Some(message_id.to_owned()),
             content: queued_content.to_owned(),
             action_event_kind: None,
+            action_event_data: None,
             attachments: Vec::<WatchWebQueuedAttachment>::new(),
             resolved: false,
+            receiver_pid: None,
             sent_at: Utc.timestamp_opt(1_000, 0).unwrap(),
         }];
         let (mut messages, background_tasks, mut resolved_ids) =
-            parse_with_decisions_and_queued_prompts(
+            parse_with_queued_prompts_and_proposals(
                 Cursor::new(transcript),
                 None,
                 None,
                 Some(user_marker),
                 Utc.timestamp_opt(1_000, 0).unwrap(),
-                &[],
                 &queued_prompts,
+                &[],
             )
             .unwrap();
         resolved_ids.extend(
@@ -1571,6 +1488,7 @@ mod tests {
             (messages, background_tasks, resolved_ids),
             (
                 vec![ChatItem::User {
+                    id: Some("fixture-user-message".to_owned()),
                     rewind_id: Some("fixture-user-message".to_owned()),
                     text: queued_content.to_owned(),
                     timestamp: Some("2026-06-01T12:05:00+00:00".to_owned()),
@@ -1580,209 +1498,6 @@ mod tests {
                 Vec::new(),
                 vec![9],
             ),
-        );
-    }
-
-    #[test]
-    fn places_unrecorded_decisions_before_the_first_later_transcript_record() {
-        let transcript = indoc! {r#"
-            {"uuid":"fixture-before","parentUuid":null,"type":"assistant","timestamp":"2026-11-11T10:00:00Z","message":{"content":[{"type":"text","text":"Before the decision."}]}}
-            {"uuid":"fixture-after","parentUuid":"fixture-before","type":"assistant","timestamp":"2026-11-11T11:00:00Z","message":{"content":[{"type":"text","text":"After the decision."}]}}
-        "#};
-        let decision = decision_at(1, "2026-11-11T10:30:00Z");
-
-        assert_eq!(
-            parse_with_decisions_and_queued_prompts(
-                Cursor::new(transcript),
-                None,
-                None,
-                None,
-                Utc.timestamp_opt(1_000, 0).unwrap(),
-                &[decision],
-                &[],
-            )
-            .unwrap()
-            .0,
-            vec![
-                ChatItem::Assistant {
-                    text: "Before the decision.".to_string(),
-                },
-                decision_item_at(1, "2026-11-11T10:30:00Z"),
-                ChatItem::Assistant {
-                    text: "After the decision.".to_string(),
-                },
-            ],
-        );
-    }
-
-    #[test]
-    fn appends_unrecorded_decisions_newer_than_every_transcript_record() {
-        let transcript = indoc! {r#"
-            {"uuid":"fixture-before","parentUuid":null,"type":"assistant","timestamp":"2026-11-11T10:00:00Z","message":{"content":[{"type":"text","text":"Earlier message."}]}}
-        "#};
-        let decision = decision_at(1, "2026-11-11T10:30:00Z");
-
-        assert_eq!(
-            parse_with_decisions_and_queued_prompts(
-                Cursor::new(transcript),
-                None,
-                None,
-                None,
-                Utc.timestamp_opt(1_000, 0).unwrap(),
-                &[decision],
-                &[],
-            )
-            .unwrap()
-            .0,
-            vec![
-                ChatItem::Assistant {
-                    text: "Earlier message.".to_string(),
-                },
-                decision_item_at(1, "2026-11-11T10:30:00Z"),
-            ],
-        );
-    }
-
-    #[test]
-    fn abandoned_decision_adds_do_not_count_as_active_transcript_positions() {
-        let transcript = indoc! {r#"
-            {"uuid":"fixture-root","parentUuid":null,"type":"user","timestamp":"2026-11-11T10:00:00Z","message":{"content":"Earlier message."}}
-            {"uuid":"fixture-abandoned","parentUuid":"fixture-root","type":"assistant","timestamp":"2026-11-11T11:00:00Z","message":{"content":[{"type":"tool_use","id":"fixture-decision-call-a","name":"Bash","input":{"command":"a agent decision add 'Decision 1'"}},{"type":"tool_use","id":"fixture-decision-call-b","name":"Bash","input":{"command":"a agent decision add 'Decision 2'"}}]}}
-            {"uuid":"fixture-abandoned-result","parentUuid":"fixture-abandoned","type":"user","timestamp":"2026-11-11T12:00:00Z","sourceToolAssistantUUID":"fixture-abandoned","message":{"content":[{"type":"tool_result","tool_use_id":"fixture-decision-call-a","content":"Recorded decision 1"},{"type":"tool_result","tool_use_id":"fixture-decision-call-b","content":"Recorded decision 2"}]}}
-            {"uuid":"fixture-current","parentUuid":"fixture-root","type":"assistant","timestamp":"2026-11-11T13:00:00Z","message":{"content":[{"type":"text","text":"Current message."}]}}
-        "#};
-        let decisions = [
-            decision_at(1, "2026-11-11T10:30:00Z"),
-            decision_at(2, "2026-11-11T10:30:00Z"),
-        ];
-
-        assert_eq!(
-            parse_with_decisions_and_queued_prompts(
-                Cursor::new(transcript),
-                None,
-                None,
-                None,
-                Utc.timestamp_opt(1_000, 0).unwrap(),
-                &decisions,
-                &[],
-            )
-            .unwrap()
-            .0,
-            vec![
-                ChatItem::User {
-                    rewind_id: Some("fixture-root".to_string()),
-                    text: "Earlier message.".to_string(),
-                    timestamp: Some("2026-11-11T10:00:00+00:00".to_string()),
-                    from: None,
-                    queued_prompt_id: None,
-                },
-                decision_item_at(1, "2026-11-11T10:30:00Z"),
-                decision_item_at(2, "2026-11-11T10:30:00Z"),
-                ChatItem::Assistant {
-                    text: "Current message.".to_string(),
-                },
-            ],
-        );
-    }
-
-    #[rstest]
-    #[case::permission_requested(
-        "a agent decision add 'Decision 1'",
-        Some(serde_json::json!({"command": "a agent decision add 'Decision 1'"})),
-        ChatItem::Permission {
-            request_id: None,
-            tool: "Bash".to_string(),
-            description: String::new(),
-            command: Some("a agent decision add 'Decision 1'".to_string()),
-        }
-    )]
-    #[case::compound_bash_permission_requested(
-        "cd ./fixture && a agent decision add 'Decision 1'",
-        Some(serde_json::json!({"command": "cd ./fixture && a agent decision add 'Decision 1'"})),
-        ChatItem::Permission {
-            request_id: None,
-            tool: "Bash".to_string(),
-            description: String::new(),
-            command: Some("cd ./fixture && a agent decision add 'Decision 1'".to_string()),
-        }
-    )]
-    #[case::still_running(
-        "a agent decision add 'Decision 1'",
-        None,
-        ChatItem::ToolInProgress {
-            tool: "Bash".to_string(),
-            target: Some("a agent decision add 'Decision 1'".to_string()),
-        }
-    )]
-    fn pending_decision_add_keeps_normal_bash_status(
-        #[case] decision_command: &str,
-        #[case] pending_tool_input: Option<serde_json::Value>,
-        #[case] pending_item: ChatItem,
-    ) {
-        let transcript = [
-            json!({
-                "type": "assistant",
-                "message": {"content": [{
-                    "type": "tool_use",
-                    "id": "fixture-completed-bash",
-                    "name": "Bash",
-                    "input": {"command": "echo prior work"},
-                }]},
-            })
-            .to_string(),
-            json!({
-                "type": "user",
-                "message": {"content": [{
-                    "type": "tool_result",
-                    "tool_use_id": "fixture-completed-bash",
-                    "content": "prior result",
-                }]},
-            })
-            .to_string(),
-            json!({
-                "type": "assistant",
-                "message": {"content": [{
-                    "type": "tool_use",
-                    "id": "fixture-decision-call",
-                    "name": "Bash",
-                    "input": {"command": decision_command},
-                }]},
-            })
-            .to_string(),
-        ]
-        .join("\n");
-
-        let pending_tool = pending_tool_input.map(|tool_input| PermissionRequestData {
-            tool_name: Some("Bash".to_string()),
-            tool_input,
-            pending: true,
-        });
-        assert_eq!(
-            parse(Cursor::new(transcript), None, pending_tool.as_ref(), None).unwrap(),
-            vec![
-                ChatItem::ToolSummary {
-                    summary: "Bash ×1".to_string(),
-                    operations: vec![operation("Bash", Some("echo prior work"))],
-                },
-                pending_item,
-            ],
-        );
-    }
-
-    #[test]
-    fn serializes_decision_fields_using_the_api_contract_names() {
-        assert_eq!(
-            serde_json::to_value(decision_item(1)).unwrap(),
-            json!({
-                "type": "decision",
-                "seq": 1,
-                "title": "Decision 1",
-                "why": "The fixture keeps the example reversible.",
-                "considered": ["The other fixture option"],
-                "easyToChange": "Change one fixture value.",
-                "review": "ok",
-                "createdAt": "2026-11-11T00:00:00Z",
-            }),
         );
     }
 
@@ -1853,6 +1568,7 @@ mod tests {
             parse_with_image_directory(Cursor::new(transcript), None, None, Some(marker), None)
                 .unwrap(),
             vec![ChatItem::User {
+                id: None,
                 rewind_id: None,
                 text: attachment_text.to_owned(),
                 timestamp: None,
@@ -1884,6 +1600,7 @@ mod tests {
                     text: content.to_owned(),
                 },],
                 queued_prompt_id: None,
+                undelivered: false,
                 timestamp: None,
                 from: None,
             }],
@@ -2211,6 +1928,7 @@ mod tests {
             parse(Cursor::new(transcript), None, None, None).unwrap(),
             vec![
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "Before the queued prompt.".to_string(),
                     timestamp: None,
@@ -2222,6 +1940,7 @@ mod tests {
                     operations: vec![operation("Read", None)],
                 },
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: queued_text.to_string(),
                     timestamp: None,
@@ -2229,6 +1948,7 @@ mod tests {
                     queued_prompt_id: None,
                 },
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "After the queued prompt.".to_string(),
                     timestamp: None,
@@ -2276,6 +1996,7 @@ mod tests {
             parse(Cursor::new(transcript), None, None, Some(marker)).unwrap(),
             vec![
                 ChatItem::UserWithContent {
+                    id: None,
                     rewind_id: None,
                     content: vec![
                         UserContentPart::Text {
@@ -2294,6 +2015,7 @@ mod tests {
                     queued_prompt_id: None,
                 },
                 ChatItem::UserWithContent {
+                    id: None,
                     rewind_id: None,
                     content: vec![
                         UserContentPart::Text {
@@ -2338,6 +2060,7 @@ mod tests {
             parse(Cursor::new(transcript), Some(&parent), None, None).unwrap(),
             vec![
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "Review the notification flow.".to_string(),
                     timestamp: None,
@@ -2345,6 +2068,7 @@ mod tests {
                     queued_prompt_id: None,
                 },
                 ChatItem::Assistant {
+                    id: None,
                     text: "I will inspect the event handler.".to_string(),
                 },
                 ChatItem::ToolSummary {
@@ -2620,6 +2344,7 @@ mod tests {
         assert_eq!(
             parse(Cursor::new(transcript), None, None, None).unwrap(),
             vec![ChatItem::User {
+                id: None,
                 rewind_id: None,
                 text: "Visible user message.".to_string(),
                 timestamp: None,
@@ -2660,6 +2385,7 @@ mod tests {
                     failed: false,
                 },
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "/inspect fixture-argument".to_string(),
                     timestamp: None,
@@ -2671,6 +2397,7 @@ mod tests {
                     operations: vec![operation("Edit", Some("fixture/notes.txt"))],
                 },
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "A visible user message.".to_string(),
                     timestamp: None,
@@ -2757,13 +2484,15 @@ mod tests {
             parse(Cursor::new(transcript), None, None, None).unwrap(),
             vec![
                 ChatItem::User {
-                    rewind_id: Some("fixture-root-id".to_string()),
+                    id: Some("fixture-root-id".to_owned()),
+                    rewind_id: Some("fixture-root-id".to_owned()),
                     text: "Keep this earlier message.".to_string(),
                     timestamp: None,
                     from: None,
                     queued_prompt_id: None,
                 },
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "Show this queued text.".to_string(),
                     timestamp: None,
@@ -2771,7 +2500,8 @@ mod tests {
                     queued_prompt_id: None,
                 },
                 ChatItem::User {
-                    rewind_id: Some("fixture-active-id".to_string()),
+                    id: Some("fixture-active-id".to_owned()),
+                    rewind_id: Some("fixture-active-id".to_owned()),
                     text: "Keep this replacement message.".to_string(),
                     timestamp: None,
                     from: None,
@@ -2795,7 +2525,8 @@ mod tests {
             parse(Cursor::new(transcript), None, None, None).unwrap(),
             vec![
                 ChatItem::User {
-                    rewind_id: Some("fixture-root-id".to_string()),
+                    id: Some("fixture-root-id".to_owned()),
+                    rewind_id: Some("fixture-root-id".to_owned()),
                     text: "Update the fixture.".to_string(),
                     timestamp: None,
                     from: None,
@@ -2809,9 +2540,176 @@ mod tests {
                     ],
                 },
                 ChatItem::Assistant {
+                    id: Some("fixture-current-id".to_owned()),
                     text: "The fixture is updated.".to_string(),
                 },
             ]
+        );
+    }
+
+    #[rstest]
+    #[case::rewound_tool_use_results_do_not_escape_the_discarded_branch(
+        indoc! {r#"
+            {"uuid":"fixture-root-id","parentUuid":null,"type":"user","message":{"content":"Keep the root request."}}
+            {"uuid":"fixture-active-assistant-id","parentUuid":"fixture-root-id","type":"assistant","message":{"content":[{"type":"text","text":"Keep the shared response."}]}}
+            {"uuid":"fixture-old-assistant-id","parentUuid":"fixture-active-assistant-id","type":"assistant","message":{"content":[{"type":"tool_use","id":"fixture-old-first-call-id","name":"Read","input":{"file_path":"/fixture/old-first.md"}},{"type":"tool_use","id":"fixture-old-second-call-id","name":"Read","input":{"file_path":"/fixture/old-second.md"}}]}}
+            {"uuid":"fixture-old-first-result-id","parentUuid":"fixture-old-assistant-id","type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"fixture-old-first-call-id","content":"Discard this first result."}]}}
+            {"uuid":"fixture-old-second-result-id","parentUuid":"fixture-old-first-result-id","type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"fixture-old-second-call-id","content":"Discard this chained result."}]}}
+            {"uuid":"fixture-old-followup-id","parentUuid":"fixture-old-second-result-id","type":"assistant","message":{"content":[{"type":"text","text":"Discard this old follow-up."}]}}
+            {"uuid":"fixture-replacement-user-id","parentUuid":"fixture-active-assistant-id","type":"user","message":{"content":"Keep the replacement request."}}
+            {"uuid":"fixture-replacement-assistant-id","parentUuid":"fixture-replacement-user-id","type":"assistant","message":{"content":[{"type":"text","text":"Keep the replacement response."}]}}
+        "#},
+        vec![
+            ChatItem::User {
+                id: Some("fixture-root-id".to_owned()),
+                rewind_id: Some("fixture-root-id".to_owned()),
+                text: "Keep the root request.".to_string(),
+                timestamp: None,
+                from: None,
+                queued_prompt_id: None,
+            },
+            ChatItem::Assistant {
+                    id: Some("fixture-active-assistant-id".to_owned()),
+                text: "Keep the shared response.".to_string(),
+            },
+            ChatItem::User {
+                id: Some("fixture-replacement-user-id".to_owned()),
+                rewind_id: Some("fixture-replacement-user-id".to_owned()),
+                text: "Keep the replacement request.".to_string(),
+                timestamp: None,
+                from: None,
+                queued_prompt_id: None,
+            },
+            ChatItem::Assistant {
+                    id: Some("fixture-replacement-assistant-id".to_owned()),
+                text: "Keep the replacement response.".to_string(),
+            },
+        ],
+    )]
+    #[case::rewound_question_results_do_not_escape_the_discarded_branch(
+        indoc! {r#"
+            {"uuid":"fixture-root-id","parentUuid":null,"type":"user","message":{"content":"Keep the root request."}}
+            {"uuid":"fixture-active-assistant-id","parentUuid":"fixture-root-id","type":"assistant","message":{"content":[{"type":"text","text":"Keep the shared response."}]}}
+            {"uuid":"fixture-old-assistant-id","parentUuid":"fixture-active-assistant-id","type":"assistant","message":{"content":[{"type":"tool_use","id":"fixture-old-question-id","name":"AskUserQuestion","input":{"questions":[{"question":"Which display mode?","header":"Display","multiSelect":false,"options":[{"label":"Option A"},{"label":"Option B"}]}]}},{"type":"tool_use","id":"fixture-old-tool-id","name":"Read","input":{"file_path":"/fixture/old.md"}}]}}
+            {"uuid":"fixture-old-tool-result-id","parentUuid":"fixture-old-assistant-id","type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"fixture-old-tool-id","content":"Discard this result."}]}}
+            {"uuid":"fixture-old-question-result-id","parentUuid":"fixture-old-tool-result-id","type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"fixture-old-question-id","content":"Your questions have been answered: \"Which display mode?\"=\"Option A\""}]}}
+            {"uuid":"fixture-old-followup-id","parentUuid":"fixture-old-question-result-id","type":"assistant","message":{"content":[{"type":"text","text":"Discard this old follow-up."}]}}
+            {"uuid":"fixture-replacement-user-id","parentUuid":"fixture-active-assistant-id","type":"user","message":{"content":"Keep the replacement request."}}
+            {"uuid":"fixture-replacement-assistant-id","parentUuid":"fixture-replacement-user-id","type":"assistant","message":{"content":[{"type":"text","text":"Keep the replacement response."}]}}
+        "#},
+        vec![
+            ChatItem::User {
+                id: Some("fixture-root-id".to_owned()),
+                rewind_id: Some("fixture-root-id".to_owned()),
+                text: "Keep the root request.".to_string(),
+                timestamp: None,
+                from: None,
+                queued_prompt_id: None,
+            },
+            ChatItem::Assistant {
+                    id: Some("fixture-active-assistant-id".to_owned()),
+                text: "Keep the shared response.".to_string(),
+            },
+            ChatItem::User {
+                id: Some("fixture-replacement-user-id".to_owned()),
+                rewind_id: Some("fixture-replacement-user-id".to_owned()),
+                text: "Keep the replacement request.".to_string(),
+                timestamp: None,
+                from: None,
+                queued_prompt_id: None,
+            },
+            ChatItem::Assistant {
+                    id: Some("fixture-replacement-assistant-id".to_owned()),
+                text: "Keep the replacement response.".to_string(),
+            },
+        ],
+    )]
+    fn full_parse_does_not_resolve_results_from_rewound_branches(
+        #[case] transcript: &str,
+        #[case] expected: Vec<ChatItem>,
+    ) {
+        assert_eq!(
+            parse(Cursor::new(transcript), None, None, None).unwrap(),
+            expected,
+        );
+    }
+
+    #[rstest]
+    #[case::rewind_discards_an_old_text_branch(
+        indoc! {r#"
+            {"uuid":"fixture-root-id","parentUuid":null,"type":"user","message":{"content":"Keep the root request."}}
+            {"uuid":"fixture-active-assistant-id","parentUuid":"fixture-root-id","type":"assistant","message":{"content":[{"type":"text","text":"Keep the shared response."}]}}
+            {"uuid":"fixture-old-user-id","parentUuid":"fixture-active-assistant-id","type":"user","message":{"content":"Discard this old request."}}
+            {"uuid":"fixture-old-assistant-id","parentUuid":"fixture-old-user-id","type":"assistant","message":{"content":[{"type":"text","text":"Discard this old response."}]}}
+            {"uuid":"fixture-replacement-user-id","parentUuid":"fixture-active-assistant-id","type":"user","message":{"content":"Keep the replacement request."}}
+            {"uuid":"fixture-replacement-assistant-id","parentUuid":"fixture-replacement-user-id","type":"assistant","message":{"content":[{"type":"text","text":"Keep the replacement response."}]}}
+        "#},
+        vec![
+            ChatItem::User {
+                id: Some("fixture-root-id".to_owned()),
+                rewind_id: Some("fixture-root-id".to_owned()),
+                text: "Keep the root request.".to_string(),
+                timestamp: None,
+                from: None,
+                queued_prompt_id: None,
+            },
+            ChatItem::Assistant {
+                    id: Some("fixture-active-assistant-id".to_owned()),
+                text: "Keep the shared response.".to_string(),
+            },
+            ChatItem::User {
+                id: Some("fixture-replacement-user-id".to_owned()),
+                rewind_id: Some("fixture-replacement-user-id".to_owned()),
+                text: "Keep the replacement request.".to_string(),
+                timestamp: None,
+                from: None,
+                queued_prompt_id: None,
+            },
+            ChatItem::Assistant {
+                    id: Some("fixture-replacement-assistant-id".to_owned()),
+                text: "Keep the replacement response.".to_string(),
+            },
+        ],
+    )]
+    #[case::rewind_discards_an_old_tool_branch(
+        indoc! {r#"
+            {"uuid":"fixture-root-id","parentUuid":null,"type":"user","message":{"content":"Keep the root request."}}
+            {"uuid":"fixture-active-assistant-id","parentUuid":"fixture-root-id","type":"assistant","message":{"content":[{"type":"text","text":"Keep the shared response."}]}}
+            {"uuid":"fixture-old-tool-id","parentUuid":"fixture-active-assistant-id","type":"assistant","message":{"content":[{"type":"tool_use","id":"fixture-old-call-id","name":"Read","input":{"file_path":"/fixture/old-branch.md"}}]}}
+            {"uuid":"fixture-old-result-id","parentUuid":"fixture-old-tool-id","type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"fixture-old-call-id","content":"Old branch result."}]}}
+            {"uuid":"fixture-old-followup-id","parentUuid":"fixture-old-result-id","type":"assistant","message":{"content":[{"type":"text","text":"Discard this old follow-up."}]}}
+            {"uuid":"fixture-replacement-user-id","parentUuid":"fixture-active-assistant-id","type":"user","message":{"content":"Keep the replacement request."}}
+        "#},
+        vec![
+            ChatItem::User {
+                id: Some("fixture-root-id".to_owned()),
+                rewind_id: Some("fixture-root-id".to_owned()),
+                text: "Keep the root request.".to_string(),
+                timestamp: None,
+                from: None,
+                queued_prompt_id: None,
+            },
+            ChatItem::Assistant {
+                    id: Some("fixture-active-assistant-id".to_owned()),
+                text: "Keep the shared response.".to_string(),
+            },
+            ChatItem::User {
+                id: Some("fixture-replacement-user-id".to_owned()),
+                rewind_id: Some("fixture-replacement-user-id".to_owned()),
+                text: "Keep the replacement request.".to_string(),
+                timestamp: None,
+                from: None,
+                queued_prompt_id: None,
+            },
+        ],
+    )]
+    fn full_parse_omits_rewound_assistant_branches(
+        #[case] transcript: &str,
+        #[case] expected: Vec<ChatItem>,
+    ) {
+        assert_eq!(
+            parse(Cursor::new(transcript), None, None, None).unwrap(),
+            expected,
         );
     }
 
@@ -2827,7 +2725,8 @@ mod tests {
             parse(Cursor::new(transcript), None, None, None).unwrap(),
             vec![
                 ChatItem::User {
-                    rewind_id: Some("fixture-before-compact-id".to_string()),
+                    id: Some("fixture-before-compact-id".to_owned()),
+                    rewind_id: Some("fixture-before-compact-id".to_owned()),
                     text: "Keep this pre-compact message.".to_string(),
                     timestamp: None,
                     from: None,
@@ -2840,7 +2739,8 @@ mod tests {
                     failed: false,
                 },
                 ChatItem::User {
-                    rewind_id: Some("fixture-after-compact-id".to_string()),
+                    id: Some("fixture-after-compact-id".to_owned()),
+                    rewind_id: Some("fixture-after-compact-id".to_owned()),
                     text: "Keep this post-compact message.".to_string(),
                     timestamp: None,
                     from: None,
@@ -2864,7 +2764,8 @@ mod tests {
             parse(Cursor::new(transcript), None, None, None).unwrap(),
             vec![
                 ChatItem::User {
-                    rewind_id: Some("fixture-earlier-history-id".to_string()),
+                    id: Some("fixture-earlier-history-id".to_owned()),
+                    rewind_id: Some("fixture-earlier-history-id".to_owned()),
                     text: "Keep the earlier history.".to_string(),
                     timestamp: None,
                     from: None,
@@ -2877,14 +2778,16 @@ mod tests {
                     failed: false,
                 },
                 ChatItem::User {
-                    rewind_id: Some("fixture-post-compact-context-id".to_string()),
+                    id: Some("fixture-post-compact-context-id".to_owned()),
+                    rewind_id: Some("fixture-post-compact-context-id".to_owned()),
                     text: "Keep the post-compact context.".to_string(),
                     timestamp: None,
                     from: None,
                     queued_prompt_id: None,
                 },
                 ChatItem::User {
-                    rewind_id: Some("fixture-current-id".to_string()),
+                    id: Some("fixture-current-id".to_owned()),
+                    rewind_id: Some("fixture-current-id".to_owned()),
                     text: "Keep this replacement message.".to_string(),
                     timestamp: None,
                     from: None,
@@ -2915,14 +2818,16 @@ mod tests {
             parse(reader, None, None, None).unwrap(),
             vec![
                 ChatItem::User {
-                    rewind_id: Some("fixture-root-id".to_string()),
+                    id: Some("fixture-root-id".to_owned()),
+                    rewind_id: Some("fixture-root-id".to_owned()),
                     text: "Keep this earlier message.".to_string(),
                     timestamp: None,
                     from: None,
                     queued_prompt_id: None,
                 },
                 ChatItem::User {
-                    rewind_id: Some("fixture-current-id".to_string()),
+                    id: Some("fixture-current-id".to_owned()),
+                    rewind_id: Some("fixture-current-id".to_owned()),
                     text: "Keep this current message.".to_string(),
                     timestamp: None,
                     from: None,
@@ -2953,7 +2858,8 @@ mod tests {
             parse(reader, None, None, None).unwrap(),
             vec![
                 ChatItem::User {
-                    rewind_id: Some("fixture-root-id".to_string()),
+                    id: Some("fixture-root-id".to_owned()),
+                    rewind_id: Some("fixture-root-id".to_owned()),
                     text: "Read the plan.".to_string(),
                     timestamp: None,
                     from: None,
@@ -2978,6 +2884,7 @@ mod tests {
             parse(Cursor::new(transcript), None, None, None).unwrap(),
             vec![
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "Keep the first legacy message.".to_string(),
                     timestamp: None,
@@ -2985,6 +2892,7 @@ mod tests {
                     queued_prompt_id: None,
                 },
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "Keep the second legacy message.".to_string(),
                     timestamp: None,
@@ -3008,21 +2916,24 @@ mod tests {
             parse(Cursor::new(transcript), None, None, None).unwrap(),
             vec![
                 ChatItem::User {
-                    rewind_id: Some("fixture-root-id".to_string()),
+                    id: Some("fixture-root-id".to_owned()),
+                    rewind_id: Some("fixture-root-id".to_owned()),
                     text: "Keep the first legacy message.".to_string(),
                     timestamp: None,
                     from: None,
                     queued_prompt_id: None,
                 },
                 ChatItem::User {
-                    rewind_id: Some("fixture-unreachable-id".to_string()),
+                    id: Some("fixture-unreachable-id".to_owned()),
+                    rewind_id: Some("fixture-unreachable-id".to_owned()),
                     text: "Keep the second legacy message.".to_string(),
                     timestamp: None,
                     from: None,
                     queued_prompt_id: None,
                 },
                 ChatItem::User {
-                    rewind_id: Some("fixture-active-id".to_string()),
+                    id: Some("fixture-active-id".to_owned()),
+                    rewind_id: Some("fixture-active-id".to_owned()),
                     text: "Keep this current message.".to_string(),
                     timestamp: None,
                     from: None,
@@ -3056,6 +2967,7 @@ mod tests {
             parse(Cursor::new(transcript), Some(&parent), None, Some(marker)).unwrap(),
             vec![
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "Direct user request.".to_string(),
                     timestamp: None,
@@ -3063,6 +2975,7 @@ mod tests {
                     queued_prompt_id: None,
                 },
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "Queued user request.".to_string(),
                     timestamp: None,
@@ -3091,6 +3004,7 @@ mod tests {
                     }],
                 },
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "Direct user request.".to_string(),
                     timestamp: None,
@@ -3098,6 +3012,7 @@ mod tests {
                     queued_prompt_id: None,
                 },
                 ChatItem::User {
+                    id: None,
                     rewind_id: None,
                     text: "Queued user request.".to_string(),
                     timestamp: None,

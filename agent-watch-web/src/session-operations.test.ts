@@ -8,6 +8,7 @@ import {
   isSessionOperationConfirmed,
   requiresStateConfirmation,
   type SessionOperation,
+  type SessionOperationError,
   sessionOperationKey,
   submitSessionOperation,
 } from '#session-operations'
@@ -51,16 +52,6 @@ const questionMessage: Extract<ChatItem, { type: 'question' }> = {
     },
   ],
 }
-const decisionMessage: Extract<ChatItem, { type: 'decision' }> = {
-  type: 'decision',
-  seq: 2,
-  title: 'Decision',
-  why: 'Reason',
-  considered: [],
-  easyToChange: 'Yes',
-  review: null,
-  createdAt: '2026-01-01T00:00:00Z',
-}
 const proposalMessage: Extract<ChatItem, { type: 'proposal' }> = {
   type: 'proposal',
   seq: 3,
@@ -92,17 +83,10 @@ const deniedMessage: Extract<ChatItem, { type: 'permission_denied' }> = {
   resolution: null,
 }
 const conversation: ConversationResponse = {
-  messages: [
-    questionMessage,
-    decisionMessage,
-    proposalMessage,
-    todoMessage,
-    deniedMessage,
-  ],
+  messages: [questionMessage, proposalMessage, todoMessage, deniedMessage],
   backgroundTasks: [],
   start: 0,
-  total: 5,
-  decisions: [decisionMessage],
+  total: 4,
   hasUnansweredProposal: true,
   activeQuestionIndex: 0,
 }
@@ -114,7 +98,6 @@ const conversationWithTrailingItems: ConversationResponse = {
   ...conversation,
   messages: [messageBeforeTrailingItems, todoMessage, deniedMessage],
   total: 3,
-  decisions: [],
   hasUnansweredProposal: false,
   activeQuestionIndex: null,
 }
@@ -147,6 +130,25 @@ const requests: {
     },
   },
   {
+    name: 'wait for selected blockers before returning a session',
+    operation: {
+      type: 'later_until_done',
+      sessionId: 'test-session',
+      targets: [
+        'task-dependency',
+        'https://github.com/example-org/sample-repository/pull/23',
+      ],
+    },
+    path: 'later',
+    body: {
+      preset: 'until_done',
+      targets: [
+        'task-dependency',
+        'https://github.com/example-org/sample-repository/pull/23',
+      ],
+    },
+  },
+  {
     name: 'return session now',
     operation: { type: 'back_now', sessionId: 'test-session' },
     path: 'later',
@@ -163,6 +165,47 @@ const requests: {
     body: { keepWorktree: false },
   },
   {
+    name: 'keep child sessions running while closing a parent',
+    operation: {
+      type: 'close',
+      sessionId: 'test-session',
+      keepWorktree: false,
+      closeChildren: false,
+    },
+    path: 'close',
+    body: { keepWorktree: false, closeChildren: false },
+  },
+  {
+    name: 'discard a confirmed worktree snapshot while closing a session',
+    operation: {
+      type: 'close',
+      sessionId: 'test-session',
+      keepWorktree: false,
+      stopAndClose: true,
+      discard: {
+        'test-session': {
+          path: '/workspace/sample-worktree',
+          branch: 'feature/sample-change',
+          changes: [{ status: 'M', path: 'src/sample.ts' }],
+          commits: ['sample-sha'],
+        },
+      },
+    },
+    path: 'close',
+    body: {
+      keepWorktree: false,
+      stopAndClose: true,
+      discard: {
+        'test-session': {
+          path: '/workspace/sample-worktree',
+          branch: 'feature/sample-change',
+          changes: [{ status: 'M', path: 'src/sample.ts' }],
+          commits: ['sample-sha'],
+        },
+      },
+    },
+  },
+  {
     name: 'focus terminal',
     operation: { type: 'focus', sessionId: 'test-session' },
     path: 'focus',
@@ -171,6 +214,31 @@ const requests: {
     name: 'resume session',
     operation: { type: 'resume', sessionId: 'test-session' },
     path: 'resume',
+  },
+  {
+    name: 'restart session',
+    operation: { type: 'restart', sessionId: 'test-session' },
+    path: 'restart',
+  },
+  {
+    name: 'restart session when idle',
+    operation: {
+      type: 'restart',
+      sessionId: 'test-session',
+      mode: 'whenIdle',
+    },
+    path: 'restart',
+    body: { mode: 'whenIdle' },
+  },
+  {
+    name: 'cancel a pending restart',
+    operation: { type: 'restart_cancel', sessionId: 'test-session' },
+    path: 'restart/cancel',
+  },
+  {
+    name: 'retry a stuck session resume',
+    operation: { type: 'resume_retry', sessionId: 'test-session' },
+    path: 'resume/retry',
   },
   {
     name: 'interrupt session',
@@ -259,22 +327,6 @@ const requests: {
     },
     path: 'answer',
     body: { requestId: 'question-request', skip: true },
-  },
-  {
-    name: 'approve decision',
-    operation: { type: 'decision_ok', sessionId: 'test-session', seq: 2 },
-    path: 'decisions/2/ok',
-  },
-  {
-    name: 'request decision change',
-    operation: {
-      type: 'decision_change',
-      sessionId: 'test-session',
-      seq: 2,
-      comment: 'Change this decision',
-    },
-    path: 'decisions/2/change',
-    body: { comment: 'Change this decision' },
   },
   {
     name: 'answer proposal',
@@ -623,6 +675,25 @@ const operationFactories: [
     },
   ],
   [
+    'Later until done',
+    'later',
+    {
+      preset: 'until_done',
+      targets: [
+        'task-dependency',
+        'https://github.com/example-org/sample-repository/pull/23',
+      ],
+    },
+    {
+      type: 'later_until_done',
+      sessionId: session.id,
+      targets: [
+        'task-dependency',
+        'https://github.com/example-org/sample-repository/pull/23',
+      ],
+    },
+  ],
+  [
     'Back now',
     'later',
     { preset: 'back_now' },
@@ -636,6 +707,25 @@ const operationFactories: [
   ],
   ['terminal focus', 'focus', {}, { type: 'focus', sessionId: session.id }],
   ['resume', 'resume', {}, { type: 'resume', sessionId: session.id }],
+  ['restart', 'restart', {}, { type: 'restart', sessionId: session.id }],
+  [
+    'restart when idle',
+    'restart',
+    { mode: 'whenIdle' },
+    { type: 'restart', sessionId: session.id, mode: 'whenIdle' },
+  ],
+  [
+    'cancel restart',
+    'restart/cancel',
+    {},
+    { type: 'restart_cancel', sessionId: session.id },
+  ],
+  [
+    'retry resume',
+    'resume/retry',
+    {},
+    { type: 'resume_retry', sessionId: session.id },
+  ],
   ['interrupt', 'interrupt', {}, { type: 'interrupt', sessionId: session.id }],
   [
     'title change',
@@ -706,23 +796,6 @@ const operationFactories: [
       sessionId: session.id,
       requestId: 'question-request',
       skip: true,
-    },
-  ],
-  [
-    'decision approval',
-    'decisions/2/ok',
-    {},
-    { type: 'decision_ok', sessionId: session.id, seq: 2 },
-  ],
-  [
-    'decision change',
-    'decisions/2/change',
-    { comment: 'Change this decision' },
-    {
-      type: 'decision_change',
-      sessionId: session.id,
-      seq: 2,
-      comment: 'Change this decision',
     },
   ],
   [
@@ -914,6 +987,22 @@ it.each(operationFactories)(
   },
 )
 
+it.each([
+  { name: 'empty', targets: [] },
+  { name: 'blank', targets: ['   '] },
+  { name: 'non-string', targets: [42] },
+])('rejects Later until done with $name targets', ({ targets }) => {
+  const actual = createSessionOperation(session.id, 'later', {
+    preset: 'until_done',
+    targets,
+  }).match(
+    (operation) => ({ operation }),
+    (error) => ({ error: error.message }),
+  )
+
+  expect(actual).toEqual({ error: 'Invalid Later until done operation' })
+})
+
 it('keeps confirmation waiters distinct for different target values', () => {
   const taskA: SessionOperation = {
     type: 'primary_task',
@@ -955,6 +1044,28 @@ it('keeps confirmation waiters distinct for different target values', () => {
     ...previewA,
     commands: ['printf b'],
   }
+  const waitTargetsA: SessionOperation = {
+    type: 'later_until_done',
+    sessionId: session.id,
+    targets: [
+      'task-a',
+      'https://github.com/example-org/sample-repository/pull/23',
+    ],
+  }
+  const waitTargetsSameInDifferentOrder: SessionOperation = {
+    ...waitTargetsA,
+    targets: [
+      'https://github.com/example-org/sample-repository/pull/23',
+      'task-a',
+    ],
+  }
+  const waitTargetsB: SessionOperation = {
+    ...waitTargetsA,
+    targets: [
+      'task-b',
+      'https://github.com/example-org/sample-repository/pull/23',
+    ],
+  }
   const keys = () => [
     sessionOperationKey(taskA),
     sessionOperationKey(taskB),
@@ -966,6 +1077,9 @@ it('keeps confirmation waiters distinct for different target values', () => {
     sessionOperationKey(unfoldedTodo),
     sessionOperationKey(previewA),
     sessionOperationKey(previewB),
+    sessionOperationKey(waitTargetsA),
+    sessionOperationKey(waitTargetsSameInDifferentOrder),
+    sessionOperationKey(waitTargetsB),
   ]
 
   expect(keys()).toEqual([
@@ -979,6 +1093,9 @@ it('keeps confirmation waiters distinct for different target values', () => {
     'test-session:todo_fold:4:false',
     'test-session:command_preview:["Run `! printf a`.",["printf a"]]',
     'test-session:command_preview:["Run `! printf a`.",["printf b"]]',
+    `${session.id}:later_until_done:["https://github.com/example-org/sample-repository/pull/23","task-a"]`,
+    `${session.id}:later_until_done:["https://github.com/example-org/sample-repository/pull/23","task-a"]`,
+    `${session.id}:later_until_done:["https://github.com/example-org/sample-repository/pull/23","task-b"]`,
   ])
 })
 
@@ -1061,6 +1178,92 @@ it.each(requests.filter(({ response }) => response !== undefined))(
   },
 )
 
+it('returns current close checks when a confirmed discard no longer matches', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>().mockResolvedValue(
+      Response.json(
+        {
+          error: 'The worktree changed after confirmation.',
+          code: 'close_checks_changed',
+          checks: {
+            path: '/workspace/sample-worktree',
+            files: ['src/sample.ts', 'tmp/new-output.log'],
+            changes: [
+              { status: 'M', path: 'src/sample.ts' },
+              { status: '??', path: 'tmp/new-output.log' },
+            ],
+            commits: [
+              { sha: 'sample-sha', subject: 'add sample behavior' },
+              { sha: 'new-sample-sha', subject: 'add another sample behavior' },
+            ],
+            commitInspectionUnavailable: false,
+            branch: 'feature/sample-change',
+            merged: true,
+            reason: null,
+            processes: [],
+            processInspectionUnavailable: false,
+            worktrees: [],
+          },
+        },
+        { status: 409 },
+      ),
+    ),
+  )
+
+  const result = await submitSessionOperation({
+    type: 'close',
+    sessionId: session.id,
+    keepWorktree: false,
+    stopAndClose: true,
+    discard: {
+      'test-session': {
+        path: '/workspace/sample-worktree',
+        branch: 'feature/sample-change',
+        changes: [{ status: 'M', path: 'src/sample.ts' }],
+        commits: ['sample-sha'],
+      },
+    },
+  })
+  const actual = result.match(
+    () => ({ type: 'success' as const }),
+    (error) => {
+      const operationError = error as SessionOperationError
+      return {
+        type: 'error' as const,
+        message: operationError.message,
+        code: operationError.code,
+        checks: operationError.checks,
+      }
+    },
+  )
+
+  expect(actual).toEqual({
+    type: 'error',
+    message: 'The worktree changed after confirmation.',
+    code: 'close_checks_changed',
+    checks: {
+      path: '/workspace/sample-worktree',
+      files: ['src/sample.ts', 'tmp/new-output.log'],
+      changes: [
+        { status: 'M', path: 'src/sample.ts' },
+        { status: '??', path: 'tmp/new-output.log' },
+      ],
+      commits: [
+        { sha: 'sample-sha', subject: 'add sample behavior' },
+        { sha: 'new-sample-sha', subject: 'add another sample behavior' },
+      ],
+      commitInspectionUnavailable: false,
+      branch: 'feature/sample-change',
+      merged: true,
+      reason: null,
+      processes: [],
+      processInspectionUnavailable: false,
+      worktrees: [],
+    },
+  })
+})
+
 it('returns a direct review action failure with its updated revision', async () => {
   const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
     Response.json({
@@ -1098,6 +1301,101 @@ it('returns a direct review action failure with its updated revision', async () 
     revision: 'fixture-updated-revision',
   })
 })
+
+it.each([
+  {
+    code: 'review_document_changed',
+    responseError:
+      'This draft changed after it was opened. Refresh the draft and try the action again.',
+    expected:
+      'This draft changed after it was opened. Refresh the draft and try the action again.',
+  },
+  {
+    code: 'review_action_conflict',
+    responseError:
+      'This review action conflicts with the current action state. Wait for it to finish, then retry.',
+    expected:
+      'This review action conflicts with the current action state. Wait for it to finish, then retry.',
+  },
+])('explains a review document action conflict ($code)', async (testCase) => {
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(
+        Response.json(
+          { code: testCase.code, error: testCase.responseError },
+          { status: 409 },
+        ),
+      ),
+  )
+
+  const result = await submitSessionOperation({
+    type: 'review_document_action',
+    sessionId: session.id,
+    id: 'fixture-review-document',
+    revision: 'fixture-original-revision',
+    frontmatter: { submit: true },
+    body: 'Example pull request',
+    action: 'create_pr',
+  })
+  const actual = result.match(
+    () => ({ type: 'success' as const }),
+    (error) => ({ type: 'error' as const, message: error.message }),
+  )
+
+  expect(actual).toEqual({ type: 'error', message: testCase.expected })
+})
+
+it.each([
+  {
+    name: 'save',
+    type: 'review_document_save' as const,
+  },
+  {
+    name: 'finish',
+    type: 'review_document_finish' as const,
+  },
+])(
+  'preserves the revision conflict code when $name fails',
+  async ({ type }) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>().mockResolvedValue(
+        Response.json(
+          {
+            code: 'review_document_changed',
+            error: 'The saved draft has a newer revision.',
+          },
+          { status: 409 },
+        ),
+      ),
+    )
+
+    const result = await submitSessionOperation({
+      type,
+      sessionId: session.id,
+      id: 'fixture-review-document',
+      revision: 'fixture-original-revision',
+      frontmatter: { submit: true },
+      body: 'Example draft',
+    })
+    const actual = result.match(
+      () => ({ type: 'success' as const }),
+      (error) => ({
+        type: 'error' as const,
+        code: 'code' in error ? (error.code ?? null) : null,
+        message: error.message,
+      }),
+    )
+
+    expect(actual).toEqual({
+      type: 'error',
+      code: 'review_document_changed',
+      message: 'The saved draft has a newer revision.',
+    })
+  },
+)
 
 it('marks a stale PR target failure as non-retryable', async () => {
   vi.stubGlobal(
@@ -1174,6 +1472,23 @@ const sessionReducerCases: [
     ],
   ],
   [
+    'waits in Later until selected blockers are resolved',
+    {
+      type: 'later_until_done',
+      sessionId: session.id,
+      targets: ['task-dependency'],
+    },
+    [session],
+    [
+      {
+        ...session,
+        category: 'later',
+        categoryWhenNotLater: 'needs_action',
+        laterUntil: null,
+      },
+    ],
+  ],
+  [
     'returns from Later',
     { type: 'back_now', sessionId: session.id },
     [
@@ -1225,7 +1540,22 @@ it.each(sessionReducerCases)(
   },
 )
 
-const decisionList = [decisionMessage]
+it('keeps unaffected session objects during an optimistic session operation', () => {
+  const untouchedSession = { ...session, id: 'untouched-session' }
+  const sessions = [session, untouchedSession]
+  const projectedSessions = applySessionOperation(sessions, {
+    type: 'title',
+    sessionId: session.id,
+    title: 'Updated task',
+  })
+
+  const identity = () => [
+    projectedSessions[0] === sessions[0],
+    projectedSessions[1] === sessions[1],
+  ]
+  expect(identity()).toEqual([false, true])
+})
+
 const conversationReducerCases: [
   string,
   SessionOperation,
@@ -1245,7 +1575,7 @@ const conversationReducerCases: [
           size: 3,
         },
       ],
-      messageCountBefore: 5,
+      messageCountBefore: 4,
     },
     {
       ...conversation,
@@ -1263,7 +1593,7 @@ const conversationReducerCases: [
           ],
         },
       ],
-      total: 6,
+      total: 5,
     },
   ],
   [
@@ -1284,12 +1614,10 @@ const conversationReducerCases: [
             answer: 'Option A',
           })),
         },
-        decisionMessage,
         proposalMessage,
         todoMessage,
         deniedMessage,
       ],
-      decisions: decisionList,
     },
   ],
   [
@@ -1302,44 +1630,8 @@ const conversationReducerCases: [
     },
     {
       ...conversation,
-      messages: [decisionMessage, proposalMessage, todoMessage, deniedMessage],
-      decisions: decisionList,
+      messages: [proposalMessage, todoMessage, deniedMessage],
       activeQuestionIndex: null,
-    },
-  ],
-  [
-    'approves a decision',
-    { type: 'decision_ok', sessionId: session.id, seq: 2 },
-    {
-      ...conversation,
-      messages: [
-        questionMessage,
-        { ...decisionMessage, review: 'ok' },
-        proposalMessage,
-        todoMessage,
-        deniedMessage,
-      ],
-      decisions: [{ ...decisionMessage, review: 'ok' }],
-    },
-  ],
-  [
-    'requests a decision change',
-    {
-      type: 'decision_change',
-      sessionId: session.id,
-      seq: 2,
-      comment: 'Change this decision',
-    },
-    {
-      ...conversation,
-      messages: [
-        questionMessage,
-        { ...decisionMessage, review: 'change' },
-        proposalMessage,
-        todoMessage,
-        deniedMessage,
-      ],
-      decisions: [{ ...decisionMessage, review: 'change' }],
     },
   ],
   [
@@ -1355,7 +1647,6 @@ const conversationReducerCases: [
       ...conversation,
       messages: [
         questionMessage,
-        decisionMessage,
         {
           ...proposalMessage,
           answer: { choice: 0, comment: null },
@@ -1364,7 +1655,6 @@ const conversationReducerCases: [
         todoMessage,
         deniedMessage,
       ],
-      decisions: decisionList,
       hasUnansweredProposal: false,
     },
   ],
@@ -1381,7 +1671,6 @@ const conversationReducerCases: [
       ...conversation,
       messages: [
         questionMessage,
-        decisionMessage,
         proposalMessage,
         {
           ...todoMessage,
@@ -1391,7 +1680,6 @@ const conversationReducerCases: [
         },
         deniedMessage,
       ],
-      decisions: decisionList,
     },
   ],
   [
@@ -1407,7 +1695,6 @@ const conversationReducerCases: [
       ...conversation,
       messages: [
         questionMessage,
-        decisionMessage,
         proposalMessage,
         {
           ...todoMessage,
@@ -1417,7 +1704,6 @@ const conversationReducerCases: [
         },
         deniedMessage,
       ],
-      decisions: decisionList,
       hasUnansweredProposal: true,
     },
   ],
@@ -1433,12 +1719,10 @@ const conversationReducerCases: [
       ...conversation,
       messages: [
         questionMessage,
-        decisionMessage,
         proposalMessage,
         { ...todoMessage, folded: true },
         deniedMessage,
       ],
-      decisions: decisionList,
     },
   ],
   [
@@ -1448,12 +1732,10 @@ const conversationReducerCases: [
       ...conversation,
       messages: [
         questionMessage,
-        decisionMessage,
         proposalMessage,
         todoMessage,
         { ...deniedMessage, resolved: true, resolution: 'approved' },
       ],
-      decisions: decisionList,
     },
   ],
   [
@@ -1463,12 +1745,10 @@ const conversationReducerCases: [
       ...conversation,
       messages: [
         questionMessage,
-        decisionMessage,
         proposalMessage,
         todoMessage,
         { ...deniedMessage, resolved: true, resolution: 'dismissed' },
       ],
-      decisions: decisionList,
     },
   ],
 ]
@@ -1509,7 +1789,7 @@ function readTodoFoldConfirmationState(
 ) {
   return {
     optimisticTodo: applyConversationOperation(conversation, operation)
-      .messages[3],
+      .messages[2],
     confirmed: isConversationOperationConfirmed(
       serverConversation,
       operation,
@@ -1592,7 +1872,6 @@ const conversationWithInProgressTool: ConversationResponse = {
   ...conversation,
   messages: [{ type: 'tool_in_progress', tool: 'exec' }],
   total: 1,
-  decisions: [],
   hasUnansweredProposal: false,
   activeQuestionIndex: null,
 }
@@ -1621,7 +1900,6 @@ it('shows the queued message before delivery while a tool is in progress', () =>
       },
     ],
     total: 2,
-    decisions: [],
     hasUnansweredProposal: false,
     activeQuestionIndex: null,
   })
@@ -1763,6 +2041,33 @@ const sessionListConfirmationCases: [
     false,
   ],
   [
+    'confirms Later until done from a session with no deadline',
+    {
+      type: 'later_until_done',
+      sessionId: session.id,
+      targets: ['task-dependency'],
+    },
+    [
+      {
+        ...session,
+        category: 'later',
+        categoryWhenNotLater: 'needs_action',
+        laterUntil: null,
+      },
+    ],
+    true,
+  ],
+  [
+    'keeps Later until done pending while the session remains active',
+    {
+      type: 'later_until_done',
+      sessionId: session.id,
+      targets: ['task-dependency'],
+    },
+    [session],
+    false,
+  ],
+  [
     'confirms Back now after the session leaves Later',
     { type: 'back_now', sessionId: session.id },
     [session],
@@ -1842,6 +2147,16 @@ it('does not wait for state confirmation when clearing a manual title', () => {
       title: '  ',
     }),
   ).toEqual(false)
+})
+
+it('waits for session list confirmation when applying Later until done', () => {
+  expect(
+    requiresStateConfirmation({
+      type: 'later_until_done',
+      sessionId: session.id,
+      targets: ['task-dependency'],
+    }),
+  ).toEqual(true)
 })
 
 it.each([
@@ -1925,8 +2240,6 @@ const answeredQuestion: Extract<ChatItem, { type: 'question' }> = {
     answer: 'Option A',
   })),
 }
-const approvedDecision = { ...decisionMessage, review: 'ok' as const }
-const changedDecision = { ...decisionMessage, review: 'change' as const }
 const answeredProposal = {
   ...proposalMessage,
   answer: { choice: 0, comment: 'Use the first option.' },
@@ -1993,48 +2306,6 @@ const conversationConfirmationCases: [
     true,
   ],
   [
-    'keeps a decision review pending on the old decision',
-    { type: 'decision_ok', sessionId: session.id, seq: decisionMessage.seq },
-    conversation,
-    allowedActions,
-    false,
-  ],
-  [
-    'confirms a decision review from the updated decision',
-    { type: 'decision_ok', sessionId: session.id, seq: decisionMessage.seq },
-    {
-      ...conversation,
-      messages: [
-        questionMessage,
-        approvedDecision,
-        ...conversation.messages.slice(2),
-      ],
-      decisions: [approvedDecision],
-    },
-    allowedActions,
-    true,
-  ],
-  [
-    'confirms a decision change from the updated decision',
-    {
-      type: 'decision_change',
-      sessionId: session.id,
-      seq: decisionMessage.seq,
-      comment: 'Change the retry limit.',
-    },
-    {
-      ...conversation,
-      messages: [
-        questionMessage,
-        changedDecision,
-        ...conversation.messages.slice(2),
-      ],
-      decisions: [changedDecision],
-    },
-    allowedActions,
-    true,
-  ],
-  [
     'keeps a proposal answer pending while the proposal is unresolved',
     {
       type: 'proposal_answer',
@@ -2060,9 +2331,8 @@ const conversationConfirmationCases: [
       ...conversation,
       messages: [
         questionMessage,
-        decisionMessage,
         answeredProposal,
-        ...conversation.messages.slice(3),
+        ...conversation.messages.slice(2),
       ],
       hasUnansweredProposal: false,
     },

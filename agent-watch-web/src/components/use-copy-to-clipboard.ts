@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 export type CopyStatus = 'idle' | 'copied' | 'failed'
 
 function copyWithExecCommand(text: string): boolean {
+  const previouslyFocused = document.activeElement
   const textarea = document.createElement('textarea')
   textarea.value = text
   textarea.setAttribute('readonly', '')
@@ -28,6 +29,12 @@ function copyWithExecCommand(text: string): boolean {
     () => false,
   )
   textarea.remove()
+  if (
+    previouslyFocused instanceof HTMLElement &&
+    previouslyFocused.isConnected
+  ) {
+    previouslyFocused.focus({ preventScroll: true })
+  }
   return copied
 }
 
@@ -53,12 +60,14 @@ function copyTextToClipboard(text: string): Promise<boolean> {
     )
 }
 
-export function useCopyToClipboard(text: string) {
+export function useCopyToClipboard(defaultText = '') {
   const [status, setStatus] = useState<CopyStatus>('idle')
   const resetTimeoutRef = useRef<number | null>(null)
+  const requestIdRef = useRef(0)
 
   useEffect(
     () => () => {
+      requestIdRef.current += 1
       if (resetTimeoutRef.current !== null) {
         window.clearTimeout(resetTimeoutRef.current)
       }
@@ -66,12 +75,17 @@ export function useCopyToClipboard(text: string) {
     [],
   )
 
-  const copy = () => {
+  const copyText = (text: string) => {
+    requestIdRef.current += 1
+    const requestId = requestIdRef.current
+    if (resetTimeoutRef.current !== null) {
+      window.clearTimeout(resetTimeoutRef.current)
+      resetTimeoutRef.current = null
+    }
+    setStatus('idle')
     void copyTextToClipboard(text).then((copied) => {
+      if (requestIdRef.current !== requestId) return
       setStatus(copied ? 'copied' : 'failed')
-      if (resetTimeoutRef.current !== null) {
-        window.clearTimeout(resetTimeoutRef.current)
-      }
       resetTimeoutRef.current = window.setTimeout(() => {
         setStatus('idle')
         resetTimeoutRef.current = null
@@ -79,5 +93,9 @@ export function useCopyToClipboard(text: string) {
     })
   }
 
-  return { status, copy }
+  const copy = () => {
+    copyText(defaultText)
+  }
+
+  return { status, copy, copyText }
 }

@@ -10,7 +10,10 @@ mod agent_status;
 mod session;
 mod status;
 pub use agent_status::AgentStatus;
-pub use session::{ChildLaunchPermission, Session, SessionPrContext, WebUiRegistration};
+pub use session::{
+    ChildLaunchPermission, PersistentSkillDelivery, PersistentSkillState, Session,
+    SessionPrContext, WebUiRegistration,
+};
 
 /// Which coding agent CLI hosts a session. Determines the process name to
 /// look for in a tmux pane, and which binary/subcommand `a agent new` /
@@ -83,13 +86,25 @@ pub const TMUX_SESSION_OPTION_LEGACY: &str = "@armyknife-last-claude-code-sessio
 /// `peer::wake`'s `Host` trait) share the same fallback order instead of
 /// each re-deriving it.
 pub fn resolve_session_option(read: impl Fn(&str) -> Option<String>) -> Option<String> {
-    read(TMUX_SESSION_OPTION).or_else(|| read(TMUX_SESSION_OPTION_LEGACY))
+    resolve_session_option_with(|option| Ok(read(option)))
+        .ok()
+        .flatten()
+}
+
+/// Resolves the pane options while preserving errors from the underlying read.
+pub(crate) fn resolve_session_option_with(
+    mut read: impl FnMut(&str) -> Result<Option<String>>,
+) -> Result<Option<String>> {
+    match read(TMUX_SESSION_OPTION)? {
+        Some(session_id) => Ok(Some(session_id)),
+        None => read(TMUX_SESSION_OPTION_LEGACY),
+    }
 }
 
 /// Tmux window-scoped user option holding the aggregated Claude Code status
-/// symbols for the window. `a agent hook` writes it whenever a session's state
+/// symbols for the window. `a agent hook event` writes it whenever a session's state
 /// changes, so tmux's `window-status-format` can read `#{@armyknife-cc-window-status}`
-/// directly instead of re-running `a agent window-status` on every redraw.
+/// directly instead of re-running `a agent tmux window-status` on every redraw.
 pub const TMUX_WINDOW_STATUS_OPTION: &str = "@armyknife-cc-window-status";
 
 /// Tmux window-scoped user option mirroring the `label` of the window's
@@ -177,12 +192,14 @@ pub enum DisplayStatus {
 }
 
 /// Common fields present in all hook events.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct HookInput {
     pub session_id: String,
     pub cwd: PathBuf,
     #[serde(default)]
     pub transcript_path: Option<PathBuf>,
+    #[serde(default)]
+    pub turn_id: Option<String>,
 
     /// Which coding agent CLI fired this hook. Never present in the JSON
     /// payload itself (`#[serde(default)]` -- neither Claude Code nor Codex
@@ -230,13 +247,10 @@ pub struct HookInput {
     #[serde(default)]
     pub reason: Option<String>,
 
-    /// Identifies which agent fired this hook event. Present only when the
-    /// event fires inside a subagent (per
-    /// https://code.claude.com/docs/en/hooks.md); absent for main-thread
-    /// events. `Stop`'s `background_tasks[].id` uses the same value for a
-    /// `type == "subagent"` entry, which is what lets the `Stop` handler in
-    /// `hook.rs` reconcile `Session::pending_permission_agent_ids` against
-    /// still-live subagents.
+    /// Identifies which subagent fired this hook event. `Stop`'s
+    /// `background_tasks[].id` uses the same value for a `type == "subagent"`
+    /// entry, which lets the `Stop` handler reconcile
+    /// `Session::pending_permission_agent_ids` against still-live subagents.
     #[serde(default)]
     pub agent_id: Option<String>,
 
@@ -268,13 +282,21 @@ pub struct HookInput {
     #[serde(default)]
     pub last_assistant_message: Option<String>,
 
+    /// Claude Code's StopFailure error type. See https://code.claude.com/docs/en/hooks.
+    #[serde(default)]
+    pub error: Option<String>,
+
+    /// Additional details included in Claude Code's StopFailure hook input.
+    #[serde(default)]
+    pub error_details: Option<String>,
+
     // Ignore other fields from Claude Code / Codex hooks
     #[serde(flatten)]
     _extra: serde_json::Value,
 }
 
 /// Effort payload included by Claude Code hooks.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct HookEffort {
     #[serde(default)]
     pub level: Option<String>,
@@ -331,7 +353,7 @@ impl HookInput {
 /// One entry of `HookInput::background_tasks`. Only `id` and `type` are
 /// consumed by armyknife; `status`, `description`, `command`, `agent_type`
 /// are accepted implicitly (serde ignores unlisted JSON keys).
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct BackgroundTask {
     pub id: String,
     #[serde(rename = "type")]
@@ -339,7 +361,7 @@ pub struct BackgroundTask {
 }
 
 /// Tool input data from tool-use hook events.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolInput {
     /// Command for Bash tool
     pub command: Option<String>,

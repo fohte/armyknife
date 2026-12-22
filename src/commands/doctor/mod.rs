@@ -7,10 +7,20 @@ use clap::Args;
 use crate::infra::external_tool::ExternalTool;
 use crate::shared::config::{Config, Terminal, load_config_or_default};
 
-#[derive(Args, Clone, PartialEq, Eq)]
-pub struct DoctorArgs {}
+mod self_check;
 
-pub fn run(_args: &DoctorArgs) -> Result<()> {
+#[derive(Args, Clone, PartialEq, Eq)]
+pub struct DoctorArgs {
+    /// Check that this binary can start with the current session database and configuration.
+    #[arg(long)]
+    pub self_check: bool,
+}
+
+pub fn run(args: &DoctorArgs) -> Result<()> {
+    if args.self_check {
+        return self_check::run();
+    }
+
     let config = load_config_or_default();
     let tools = selected_tools(&config);
     let rows: Vec<Row> = tools.iter().map(|t| check(*t)).collect();

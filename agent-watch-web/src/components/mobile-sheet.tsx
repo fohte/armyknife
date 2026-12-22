@@ -1,7 +1,7 @@
 import '#components/mobile-sheet.css'
 
-import type { ReactNode, RefObject } from 'react'
-import { useEffect, useRef } from 'react'
+import { type ReactNode, type RefObject, useEffect, useRef } from 'react'
+import { createPortal } from 'react-dom'
 
 import { useFocusTrap } from '#components/use-focus-trap'
 
@@ -14,6 +14,8 @@ type MobileSheetProps = {
   focusContainer?: boolean | undefined
   presentation?: 'bottom' | 'fullscreen' | undefined
   canDismiss?: boolean | undefined
+  portal?: boolean | undefined
+  stopPropagation?: boolean | undefined
 }
 
 export function MobileSheet({
@@ -25,6 +27,8 @@ export function MobileSheet({
   focusContainer = false,
   presentation = 'bottom',
   canDismiss = true,
+  portal = false,
+  stopPropagation = false,
 }: MobileSheetProps) {
   const overlayRef = useRef<HTMLDivElement>(null)
   const sheetRef = useRef<HTMLElement>(null)
@@ -67,13 +71,29 @@ export function MobileSheet({
     }
   }, [canDismiss, onClose])
 
-  return (
+  const sheet = (
     <div
       className="mobile-sheet-overlay"
       data-presentation={presentation}
       ref={overlayRef}
       onClick={(event) => {
+        if (stopPropagation) event.stopPropagation()
         if (canDismiss && event.target === event.currentTarget) onClose()
+      }}
+      onContextMenu={(event) => {
+        if (stopPropagation) event.stopPropagation()
+      }}
+      onPointerCancel={(event) => {
+        if (stopPropagation) event.stopPropagation()
+      }}
+      onPointerDown={(event) => {
+        if (stopPropagation) event.stopPropagation()
+      }}
+      onPointerMove={(event) => {
+        if (stopPropagation) event.stopPropagation()
+      }}
+      onPointerUp={(event) => {
+        if (stopPropagation) event.stopPropagation()
       }}
     >
       <section
@@ -88,4 +108,8 @@ export function MobileSheet({
       </section>
     </div>
   )
+
+  return portal && typeof document !== 'undefined'
+    ? createPortal(sheet, document.body)
+    : sheet
 }

@@ -14,24 +14,34 @@ use std::time::{Duration, Instant};
 
 use crate::shared::command;
 
+mod ancestry;
 mod exit_wait;
 mod identity;
 mod output_tail;
+mod signal;
 mod snapshot;
 
 use snapshot::list_process_cwds;
 
+pub use ancestry::get_parent_pid;
+pub(crate) use ancestry::{ProcessInfo, get_process_info};
+pub(crate) use exit_wait::process_exit_event_unavailable;
+pub(crate) use exit_wait::wait_for_process_exit_event;
 pub(crate) use exit_wait::{
     FdWake, Wake, dir_entry_names, wait_for_exit_or_dir_change, wait_for_exit_or_readable_fd,
 };
-pub(crate) use identity::{process_start_time, process_start_time_matches};
+pub(crate) use identity::{
+    process_start_time, process_start_time_matches, process_start_time_resolution,
+    process_started_at,
+};
+pub(crate) use signal::send_signal_to_process;
 
 pub(crate) use output_tail::{
     DrainDeadlineCheck, OutputTail, OutputTailOptions, read_output_tail, set_nonblocking,
 };
 pub use snapshot::{
     ProcessInPath, ProcessSnapshot, SHELL_COMMANDS, find_caller_pids_in_path,
-    find_non_shell_processes_in_path, get_parent_pid,
+    find_non_shell_processes_in_path,
 };
 pub(crate) use snapshot::{
     WorktreeProcessInspection, current_caller_pane_pid, inspect_worktree_processes,
@@ -72,6 +82,8 @@ pub fn wait_for_process_exit(pid: u32, timeout: Duration) -> bool {
         if Instant::now() >= deadline {
             return false;
         }
+        // This polls kill(pid, 0); the kqueue process-exit wait in exit_wait can wake on macOS.
+        // ast-grep-ignore: no-polling-timer
         thread::sleep(Duration::from_millis(50));
     }
     true
@@ -130,6 +142,8 @@ pub fn run_with_timeout(mut command: Command, timeout: Duration) -> io::Result<O
                 format!("command timed out after {timeout:?}"),
             ));
         }
+        // This polls Child::try_wait; Child::wait on a helper thread and a deadline channel can wake on exit.
+        // ast-grep-ignore: no-polling-timer
         thread::sleep(poll_interval);
         poll_interval = std::cmp::min(poll_interval * 2, MAX_POLL_INTERVAL);
     };
@@ -235,6 +249,34 @@ where
     detached_command(program, args, cwd, extra_env, &[])
         .spawn()
         .map(|child| child.id())
+}
+
+/// Spawns a detached process with a bidirectional stdin/stdout pipe for a
+/// short-lived caller to hand off control while the child keeps running.
+pub fn spawn_detached_with_piped_stdio<P, I, S>(program: P, args: I) -> io::Result<Child>
+where
+    P: AsRef<OsStr>,
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    let mut command = command::new(program);
+    command
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+
+    // SAFETY: setsid only changes the child process's session membership.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+
+    command.spawn()
 }
 
 fn detached_command<P, I, S>(

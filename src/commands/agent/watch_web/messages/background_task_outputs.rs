@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
+use std::future;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -10,8 +11,13 @@ use axum::body::Body;
 use axum::extract::{Path as AxumPath, State};
 use axum::http::StatusCode;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS};
+use axum::response::sse::Event;
 use axum::response::{IntoResponse, Response};
+use futures_util::StreamExt;
+use futures_util::stream::{self, Stream};
+use tokio::sync::watch;
 
+use super::file_events::{sse_response, stop_on_shutdown};
 use super::{BackgroundTaskKind, MessagesRouteState};
 use crate::commands::agent::types::{Engine, Session};
 
@@ -32,42 +38,92 @@ struct CachedOutputPaths {
     paths: HashMap<String, PathBuf>,
 }
 
-pub(super) async fn get_background_task_output(
+pub(super) async fn get_background_task_output_events(
     State((load_session, _, loaders)): State<MessagesRouteState>,
     AxumPath((session_id, task_id)): AxumPath<(String, String)>,
 ) -> Response {
-    let output = match tokio::task::spawn_blocking(move || -> Result<Option<String>> {
-        let Some(session) = load_session(&session_id)? else {
-            return Ok(None);
-        };
-        let Some(path) = output_path_for_task(&session, &task_id, &loaders)? else {
-            return Ok(None);
-        };
-        Ok(read_output_tail(&path)?)
-    })
+    let shutdown_signal = loaders.shutdown_signal.clone();
+    let create_event_stream = loaders.background_task_output_event_stream.clone();
+    let (output_path, output_events) = match tokio::task::spawn_blocking(
+        move || -> Result<Option<(PathBuf, super::file_events::FileEventStream)>> {
+            let Some(session) = load_session(&session_id)? else {
+                return Ok(None);
+            };
+            let Some(output_path) = output_path_for_task(&session, &task_id, &loaders)? else {
+                return Ok(None);
+            };
+            let events = create_event_stream(output_path.clone())?;
+            Ok(Some((output_path, events)))
+        },
+    )
     .await
     {
-        Ok(Ok(Some(output))) => output,
-        Ok(Ok(None)) => OUTPUT_UNAVAILABLE.to_owned(),
+        Ok(Ok(Some((path, events)))) => (path, events),
+        Ok(Ok(None)) => return output_unavailable_event_response(shutdown_signal),
         Ok(Err(error)) => {
-            tracing::warn!(%error, "failed to read background task output");
-            OUTPUT_UNAVAILABLE.to_owned()
+            tracing::warn!(%error, "failed to prepare background task output event stream");
+            return output_unavailable_response(StatusCode::INTERNAL_SERVER_ERROR);
         }
         Err(error) => {
-            tracing::error!(%error, "background task output worker failed");
-            OUTPUT_UNAVAILABLE.to_owned()
+            tracing::error!(%error, "background task output event stream worker failed");
+            return output_unavailable_response(StatusCode::INTERNAL_SERVER_ERROR);
         }
     };
+
+    let changes = output_events.map(|_| ());
+    let events = output_updates(output_path, changes)
+        .map(|output| Ok::<Event, std::convert::Infallible>(output_event(output)));
+    sse_response(stop_on_shutdown(events, shutdown_signal))
+}
+
+fn output_unavailable_event_response(shutdown_signal: Option<watch::Receiver<bool>>) -> Response {
+    let events = stream::once(future::ready(Ok::<_, std::convert::Infallible>(
+        output_event(OUTPUT_UNAVAILABLE.to_owned()),
+    )))
+    .chain(stream::pending());
+    sse_response(stop_on_shutdown(events, shutdown_signal))
+}
+
+fn output_event(output: String) -> Event {
+    Event::default().data(serde_json::json!({"output": output}).to_string())
+}
+
+fn output_unavailable_response(status: StatusCode) -> Response {
     (
-        StatusCode::OK,
+        status,
         [
             (CONTENT_TYPE, "text/plain; charset=utf-8"),
             (X_CONTENT_TYPE_OPTIONS, "nosniff"),
             (CACHE_CONTROL, "no-store"),
         ],
-        Body::from(output),
+        Body::from(OUTPUT_UNAVAILABLE),
     )
         .into_response()
+}
+
+fn output_updates(
+    path: PathBuf,
+    changes: impl Stream<Item = ()> + Send + 'static,
+) -> impl Stream<Item = String> + Send {
+    let initial_path = path.clone();
+    stream::once(output_for_event(initial_path))
+        .chain(changes.then(move |_| output_for_event(path.clone())))
+}
+
+async fn output_for_event(path: PathBuf) -> String {
+    let log_path = path.clone();
+    match tokio::task::spawn_blocking(move || read_output_tail(&path)).await {
+        Ok(Ok(Some(output))) => output,
+        Ok(Ok(None)) => OUTPUT_UNAVAILABLE.to_owned(),
+        Ok(Err(error)) => {
+            tracing::warn!(%error, path = %log_path.display(), "failed to read background task output update");
+            OUTPUT_UNAVAILABLE.to_owned()
+        }
+        Err(error) => {
+            tracing::error!(%error, path = %log_path.display(), "background task output reader failed");
+            OUTPUT_UNAVAILABLE.to_owned()
+        }
+    }
 }
 
 fn output_path_for_task(
@@ -114,7 +170,6 @@ fn output_path_for_task(
     let Some(reader) = super::open_seekable_transcript(transcript_path)? else {
         return Ok(None);
     };
-    let decisions = Vec::new();
     let queued_prompts = Vec::new();
     let peer_out_messages = Vec::new();
     let proposals = Vec::new();
@@ -127,7 +182,6 @@ fn output_path_for_task(
                 parent: None,
                 pending_tool: None,
                 user_marker: None,
-                decisions: &decisions,
                 queued_prompts: &queued_prompts,
                 peer_out_messages: &peer_out_messages,
                 proposals: &proposals,
@@ -199,7 +253,31 @@ fn read_output_tail(path: &Path) -> std::io::Result<Option<String>> {
 mod tests {
     use std::fs;
 
-    use super::{MAX_OUTPUT_BYTES, read_output_tail};
+    use futures_util::StreamExt;
+    use futures_util::stream;
+    use rstest::rstest;
+    use tokio::sync::watch;
+
+    use super::{MAX_OUTPUT_BYTES, read_output_tail, stop_on_shutdown};
+
+    #[tokio::test]
+    async fn background_task_output_stream_ends_when_shutdown_is_signaled() {
+        let (shutdown_sender, shutdown_receiver) = watch::channel(false);
+        let events =
+            stream::once(std::future::ready("initial output".to_owned())).chain(stream::pending());
+        let mut events = Box::pin(stop_on_shutdown(events, Some(shutdown_receiver)));
+
+        let initial_output = events.next().await;
+        shutdown_sender.send_replace(true);
+        let after_shutdown = tokio::time::timeout(std::time::Duration::from_secs(1), events.next())
+            .await
+            .map_err(|_| "shutdown timed out");
+
+        assert_eq!(
+            (initial_output, after_shutdown),
+            (Some("initial output".to_owned()), Ok(None)),
+        );
+    }
 
     #[test]
     fn reads_only_the_last_twenty_lines() {
@@ -216,7 +294,7 @@ mod tests {
         );
     }
 
-    #[test]
+    #[rstest]
     fn caps_the_read_size_for_large_output_files() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("output.log");

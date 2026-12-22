@@ -1,16 +1,38 @@
 use std::io::Write;
 
 use anyhow::Result;
-use indoc::formatdoc;
 
 use super::stop;
-use crate::commands::agent::types::{Engine, HookEvent};
+use crate::commands::agent::types::{BG_RUN_PENDING_TASK_MARKER, Engine, HookEvent, Session};
+
+pub(super) fn clear_pending_tasks_for_new_process(
+    session: &mut Session,
+    engine: Engine,
+    source: Option<&str>,
+) -> bool {
+    if engine != Engine::Claude || !matches!(source, Some("startup" | "resume")) {
+        return false;
+    }
+
+    let had_claude_tasks = session
+        .pending_bg_task_ids
+        .iter()
+        .any(|task_id| task_id.as_str() != BG_RUN_PENDING_TASK_MARKER)
+        || !session.pending_agent_task_ids.is_empty();
+    // The detached armyknife run outlives Claude and is tracked separately.
+    session
+        .pending_bg_task_ids
+        .retain(|task_id| task_id.as_str() == BG_RUN_PENDING_TASK_MARKER);
+    session.pending_agent_task_ids.clear();
+    had_claude_tasks
+}
 
 pub(super) fn write_hook_response(
     event: HookEvent,
     engine: Engine,
     block_reason: Option<&str>,
     marker: Option<&str>,
+    hook_context: Option<&str>,
     output: impl Write,
 ) -> Result<()> {
     if event == HookEvent::SessionStart {
@@ -19,7 +41,19 @@ pub(super) fn write_hook_response(
         } else {
             None
         };
-        return stop::write_session_start_response(&session_start_context(marker), output);
+        let context = if let Some(hook_context) = hook_context {
+            hook_context
+        } else {
+            let base_context = session_start_context(marker);
+            return stop::write_session_start_response(&base_context, output);
+        };
+        return stop::write_session_start_response(context, output);
+    }
+    if let Some(additional_context) = hook_context
+        && engine == Engine::Claude
+        && matches!(event, HookEvent::UserPromptSubmit | HookEvent::PostToolUse)
+    {
+        return stop::write_additional_context_response(event, additional_context, output);
     }
     stop::write_response(engine, event, block_reason, output)
 }
@@ -28,14 +62,9 @@ pub(super) fn write_without_instruction(output: impl Write) -> Result<()> {
     stop::write_session_start_response("", output)
 }
 
-fn session_start_context(marker: Option<&str>) -> String {
-    let decision_instruction = super::super::decision::session_start_instruction();
+pub(super) fn session_start_context(marker: Option<&str>) -> String {
     let web_ui_instruction = super::super::web_ui::session_start_instruction();
-    let mut context = formatdoc! {"
-        {decision_instruction}
-
-        {web_ui_instruction}"
-    };
+    let mut context = web_ui_instruction.to_string();
     if let Some(marker) = marker {
         context.push('\n');
         context.push('\n');
@@ -59,22 +88,24 @@ mod tests {
         Some("⟦armyknife-user:fixture-marker-cobalt⟧")
     )]
     #[case::codex(Engine::Codex, None)]
-    fn session_start_response_includes_the_decision_and_web_ui_instructions(
+    fn session_start_response_includes_the_web_ui_instruction_without_the_decision_instruction(
         #[case] engine: Engine,
         #[case] marker: Option<&str>,
     ) {
         let mut output = Vec::new();
 
-        write_hook_response(HookEvent::SessionStart, engine, None, marker, &mut output)
-            .expect("SessionStart response should serialize");
+        write_hook_response(
+            HookEvent::SessionStart,
+            engine,
+            None,
+            marker,
+            None,
+            &mut output,
+        )
+        .expect("SessionStart response should serialize");
 
-        let decision_instruction = crate::commands::agent::decision::session_start_instruction();
         let web_ui_instruction = "When you start a local web UI (an HTTP server with a port), register it with `a agent web-ui add <URL> --name <NAME>`.";
-        let mut expected_context = indoc::formatdoc! {"
-            {decision_instruction}
-
-            {web_ui_instruction}"
-        };
+        let mut expected_context = web_ui_instruction.to_string();
         if let Some(marker) = marker {
             expected_context.push('\n');
             expected_context.push('\n');
@@ -104,10 +135,42 @@ mod tests {
             Engine::Codex,
             None,
             None,
+            None,
             &mut output,
         )
         .expect("Codex response should write");
 
         assert_eq!(output, b"");
+    }
+
+    #[rstest]
+    #[case::user_prompt_submit(HookEvent::UserPromptSubmit, "UserPromptSubmit")]
+    #[case::post_tool_use(HookEvent::PostToolUse, "PostToolUse")]
+    fn response_adds_persistent_context(
+        #[case] event: HookEvent,
+        #[case] expected_event_name: &str,
+    ) {
+        let mut output = Vec::new();
+
+        write_hook_response(
+            event,
+            Engine::Claude,
+            None,
+            None,
+            Some("Persistent role instructions."),
+            &mut output,
+        )
+        .expect("additional context should write");
+
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&output)
+                .expect("response should be valid JSON"),
+            serde_json::json!({
+                "hookSpecificOutput": {
+                    "hookEventName": expected_event_name,
+                    "additionalContext": "Persistent role instructions.",
+                }
+            }),
+        );
     }
 }

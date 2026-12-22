@@ -1,4 +1,4 @@
-//! `a agent archive-tq-session-detached` (hidden) subcommand.
+//! `a agent internal archive-tq-session-detached` command.
 //!
 //! Spawned once a session is confirmed `Ended` (never `Paused` — a paused
 //! session must stay resumable), after a confirmed session end or when a
@@ -21,8 +21,8 @@ pub struct ArchiveTqSessionDetachedArgs {
     pub session: String,
 }
 
-/// Spawns a detached `a agent archive-tq-session-detached --session <id>` so
-/// lifecycle handlers can return immediately. Errors are logged, not surfaced —
+/// Spawns a detached `a agent internal archive-tq-session-detached --session <id>`
+/// so lifecycle handlers can return immediately. Errors are logged, not surfaced —
 /// failing the hook over an opportunistic archive is the wrong trade.
 #[cfg(not(test))]
 pub fn spawn_in_background(session_id: &str) {
@@ -32,6 +32,7 @@ pub fn spawn_in_background(session_id: &str) {
         session_id,
         &[
             "agent",
+            "internal",
             "archive-tq-session-detached",
             "--session",
             session_id,

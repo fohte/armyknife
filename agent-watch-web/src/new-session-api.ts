@@ -1,10 +1,12 @@
 import { requestJson } from '#api-requests'
+import type { EncodedAttachment } from '#components/use-attachments'
 import { postNewSession } from '#new-session-http'
 import type { SkillSuggestion } from '#types'
 
 export type SessionDirectory = {
   path: string
   source: 'recent' | 'repo' | 'path'
+  lastUsedAt?: string
 }
 
 export type SessionEngine = 'claude' | 'codex'
@@ -29,6 +31,7 @@ export type LaunchSessionRequest = {
   model?: string
   reasoningEffort?: string
   initialMessage?: string
+  attachments?: EncodedAttachment[]
 }
 
 type LaunchSessionResponse = { launchId: string }
@@ -37,10 +40,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
 
-function isSessionDirectory(value: unknown): value is SessionDirectory {
+export function isSessionDirectory(value: unknown): value is SessionDirectory {
   return (
     isRecord(value) &&
     typeof value['path'] === 'string' &&
+    (value['lastUsedAt'] === undefined ||
+      typeof value['lastUsedAt'] === 'string') &&
     (value['source'] === 'recent' ||
       value['source'] === 'repo' ||
       value['source'] === 'path')
@@ -129,7 +134,8 @@ export function getSessionModelOptions(engine: SessionEngine) {
 }
 
 export function launchSession(request: LaunchSessionRequest) {
-  const { initialMessage, model, reasoningEffort, ...fields } = request
+  const { initialMessage, model, reasoningEffort, attachments, ...fields } =
+    request
   const body = {
     ...fields,
     ...(model === undefined ? {} : { model }),
@@ -137,6 +143,9 @@ export function launchSession(request: LaunchSessionRequest) {
     ...(initialMessage === undefined || initialMessage.trim().length === 0
       ? {}
       : { initialMessage }),
+    ...(attachments === undefined || attachments.length === 0
+      ? {}
+      : { attachments }),
   }
   return postNewSession(body, isLaunchSessionResponse)
 }

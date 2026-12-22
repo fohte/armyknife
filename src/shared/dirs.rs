@@ -23,6 +23,22 @@ pub fn cache_dir() -> Option<PathBuf> {
     home_dir().map(|home| home.join(".cache"))
 }
 
+/// Returns armyknife's cache directory, isolated from release builds for development builds.
+pub fn armyknife_cache_dir() -> Option<PathBuf> {
+    cache_dir().map(|dir| armyknife_data_dir(dir, is_release_build()))
+}
+
+/// Returns the release cache root for coordination shared across builds.
+pub fn armyknife_shared_cache_dir() -> Option<PathBuf> {
+    cache_dir().map(|dir| dir.join("armyknife"))
+}
+
+/// Returns armyknife's cache directory or a profile-specific path under `fallback_base_dir`.
+pub fn armyknife_cache_dir_or(fallback_base_dir: PathBuf) -> PathBuf {
+    armyknife_cache_dir()
+        .unwrap_or_else(|| armyknife_data_dir(fallback_base_dir, is_release_build()))
+}
+
 /// Returns the XDG config directory (~/.config or $XDG_CONFIG_HOME).
 /// Empty values are treated as unset per XDG Base Directory Specification.
 pub fn config_dir() -> Option<PathBuf> {
@@ -49,6 +65,29 @@ pub fn state_dir() -> Option<PathBuf> {
     home_dir().map(|home| home.join(".local").join("state"))
 }
 
+/// Returns armyknife's state directory, isolated from release builds for development builds.
+pub fn armyknife_state_dir() -> Option<PathBuf> {
+    state_dir().map(|dir| armyknife_data_dir(dir, is_release_build()))
+}
+
+/// Returns armyknife's state directory or a profile-specific path under `fallback_base_dir`.
+pub fn armyknife_state_dir_or(fallback_base_dir: PathBuf) -> PathBuf {
+    armyknife_state_dir()
+        .unwrap_or_else(|| armyknife_data_dir(fallback_base_dir, is_release_build()))
+}
+
+pub fn is_release_build() -> bool {
+    matches!(option_env!("ARMYKNIFE_RELEASE_BUILD"), Some("1"))
+}
+
+fn armyknife_data_dir(base_dir: PathBuf, release_build: bool) -> PathBuf {
+    base_dir.join(if release_build {
+        "armyknife"
+    } else {
+        "armyknife-dev"
+    })
+}
+
 /// Returns the value of an environment variable, treating empty strings as unset.
 fn non_empty_env(key: &str) -> Option<String> {
     std::env::var(key).ok().filter(|v| !v.is_empty())
@@ -57,8 +96,91 @@ fn non_empty_env(key: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(not(target_os = "macos"))]
     use rstest::rstest;
+
+    #[rstest]
+    #[case::release_build(true, "/example/state/armyknife")]
+    #[case::development_build(false, "/example/state/armyknife-dev")]
+    fn armyknife_data_dir_separates_development_builds(
+        #[case] release_build: bool,
+        #[case] expected: &str,
+    ) {
+        assert_eq!(
+            armyknife_data_dir(PathBuf::from("/example/state"), release_build),
+            PathBuf::from(expected),
+        );
+    }
+
+    #[test]
+    fn armyknife_data_directories_use_the_current_build_profile() {
+        let profile_dir = if is_release_build() {
+            "armyknife"
+        } else {
+            "armyknife-dev"
+        };
+
+        temp_env::with_vars(
+            [
+                ("HOME", Some("/example/home")),
+                ("XDG_CACHE_HOME", Some("/example/cache")),
+                ("XDG_STATE_HOME", Some("/example/state")),
+            ],
+            || {
+                assert_eq!(
+                    (armyknife_cache_dir(), armyknife_state_dir()),
+                    (
+                        Some(PathBuf::from("/example/cache").join(profile_dir)),
+                        state_dir().map(|dir| dir.join(profile_dir)),
+                    ),
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn armyknife_data_directory_fallbacks_use_the_current_build_profile() {
+        let profile_dir = if is_release_build() {
+            "armyknife"
+        } else {
+            "armyknife-dev"
+        };
+
+        temp_env::with_vars(
+            [
+                ("HOME", None::<&str>),
+                ("XDG_CACHE_HOME", None),
+                ("XDG_STATE_HOME", None),
+            ],
+            || {
+                assert_eq!(
+                    (
+                        armyknife_cache_dir_or(PathBuf::from("/example/cache")),
+                        armyknife_state_dir_or(PathBuf::from("/example/state")),
+                    ),
+                    (
+                        PathBuf::from("/example/cache").join(profile_dir),
+                        PathBuf::from("/example/state").join(profile_dir),
+                    ),
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn armyknife_shared_cache_dir_uses_the_release_root() {
+        temp_env::with_vars(
+            [
+                ("HOME", Some("/example/home")),
+                ("XDG_CACHE_HOME", Some("/example/cache")),
+            ],
+            || {
+                assert_eq!(
+                    armyknife_shared_cache_dir(),
+                    Some(PathBuf::from("/example/cache/armyknife")),
+                );
+            },
+        );
+    }
 
     #[test]
     fn home_dir_returns_home_env() {

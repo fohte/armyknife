@@ -4,24 +4,44 @@ import {
   Bug,
   Code2,
   Ellipsis,
+  Hourglass,
   Palette,
   Search,
   UsersRound,
   Workflow,
 } from 'lucide-react'
+import { memo } from 'react'
 
+import { BranchLabel, RepositoryLabel } from '#components/repository-label'
 import { useSessionElapsedStartedAt } from '#components/session-elapsed-context'
 import { VibeIndicator } from '#components/vibe-indicator'
-import { formatSessionDecisionCount } from '#session-decision-count'
+import { getPageClockTime } from '#page-clock'
 import { sessionKindIcon } from '#session-kind-label'
+import {
+  sessionRowStatusClassName,
+  sessionRowStatusLabel,
+} from '#session-row-status'
 import { formatLinkedTaskCount } from '#session-task-count'
 import type { Session, SessionTask } from '#types'
+import {
+  shouldShowUntilDoneResultPreview,
+  untilDoneResultPreview,
+} from '#until-done-presentation'
 import { useLiveElapsedOffsetSeconds } from '#use-live-elapsed-offset-seconds'
+import { usePageClockTime } from '#use-page-clock-time'
 
-type SessionRowData = Pick<
+export type SessionRowData = Pick<
   Session,
-  'title' | 'category' | 'kind' | 'elapsedSeconds' | 'preview' | 'task' | 'repo'
+  | 'title'
+  | 'category'
+  | 'kind'
+  | 'elapsedSeconds'
+  | 'preview'
+  | 'task'
+  | 'repo'
+  | 'branch'
 > &
+  Partial<Pick<Session, 'id'>> &
   Partial<
     Pick<
       Session,
@@ -29,12 +49,12 @@ type SessionRowData = Pick<
       | 'workType'
       | 'unread'
       | 'tasks'
-      | 'decisionCount'
-      | 'unreviewedDecisionCount'
       | 'pullRequest'
       | 'vibeMode'
       | 'isWaitingForCritReview'
       | 'waitingReason'
+      | 'untilDoneResult'
+      | 'untilDoneNeedsAction'
       | 'todoLaterCount'
       | 'todoLaterTitle'
     >
@@ -44,7 +64,13 @@ type SessionRowProps = {
   session: SessionRowData
   density?: 'full' | 'compact' | 'compact-phone'
   isMobile?: boolean
-  branch?: string | null
+  showWaitingReason?: boolean
+  showAge?: boolean
+  showStatus?: boolean
+  showRole?: boolean
+  showEmptyTask?: boolean
+  showEmptyRepo?: boolean
+  metaSuffix?: string
 }
 
 function formatElapsedTime(totalSeconds: number) {
@@ -56,8 +82,14 @@ function formatElapsedTime(totalSeconds: number) {
   return `${String(Math.floor(hours / 24))}d`
 }
 
-function SessionAge({ elapsedSeconds }: { elapsedSeconds: number }) {
-  const startedAt = useSessionElapsedStartedAt()
+export function SessionAge({
+  elapsedSeconds,
+  sessionId,
+}: {
+  elapsedSeconds: number
+  sessionId?: string | undefined
+}) {
+  const startedAt = useSessionElapsedStartedAt(sessionId)
   if (startedAt === null) {
     return (
       <span className="session-age">{formatElapsedTime(elapsedSeconds)}</span>
@@ -111,8 +143,11 @@ function taskReference(task: SessionTask) {
 }
 
 function statusIcon(session: SessionRowData) {
+  if (session.category === 'waiting') {
+    return <Hourglass aria-hidden="true" size={14} />
+  }
   if (session.category === 'in_progress') {
-    return <span className="session-row-working-dot" />
+    return <span className="session-row-status-mark" />
   }
   if (session.category === 'done') return <span aria-hidden="true">✓</span>
 
@@ -127,30 +162,58 @@ function statusIcon(session: SessionRowData) {
   )
 }
 
-export function SessionRow({
+export const SessionRow = memo(function SessionRow({
   session,
   density = 'full',
   isMobile = false,
-  branch,
+  showWaitingReason = false,
+  showAge = true,
+  showStatus = true,
+  showRole = true,
+  showEmptyTask = true,
+  showEmptyRepo = true,
+  metaSuffix,
 }: SessionRowProps) {
   const role = rolePresentation(session.workType)
   const RoleIcon = role.Icon
   const task = session.task
   const repo = session.repo.trim() || '—'
-  const trimmedBranch = branch?.trim() ?? ''
+  const showTask = task !== null || showEmptyTask
+  const showRepository = session.repo.trim().length > 0 || showEmptyRepo
+  const trimmedBranch = session.branch?.trim() ?? ''
   const isCompact = density !== 'full'
   const linkedTaskCount = isCompact ? formatLinkedTaskCount(session.tasks) : ''
-  const decisionLabel = formatSessionDecisionCount(session)
-  const decisionPreview =
-    session.category === 'done' && (session.unreviewedDecisionCount ?? 0) > 0
-      ? decisionLabel
-      : null
   const critReviewReason =
     session.isWaitingForCritReview === true &&
     session.kind === 'Review' &&
     (session.waitingReason?.trim().length ?? 0) > 0
       ? session.waitingReason
       : null
+  const untilDoneResult = session.untilDoneResult
+  const resumedUntilDoneResult =
+    untilDoneResult?.outcome === 'resumed' ? untilDoneResult : null
+  const pageClockSnapshotMs = getPageClockTime()
+  const tracksResumedUntilDoneResult =
+    resumedUntilDoneResult !== null &&
+    shouldShowUntilDoneResultPreview(
+      resumedUntilDoneResult,
+      session,
+      pageClockSnapshotMs,
+    )
+  const nowMs = usePageClockTime(1_000, 0, tracksResumedUntilDoneResult)
+  const untilDoneResultNowMs = tracksResumedUntilDoneResult
+    ? nowMs
+    : pageClockSnapshotMs
+  const untilDonePreview =
+    untilDoneResult !== undefined &&
+    shouldShowUntilDoneResultPreview(
+      untilDoneResult,
+      session,
+      untilDoneResultNowMs,
+    )
+      ? untilDoneResultPreview(untilDoneResult)
+      : null
+  const showUntilDoneResult = untilDonePreview !== null
   const todoLaterPreview =
     (session.todoLaterCount ?? 0) > 0 && !isMobile
       ? ['To-do · later', session.todoLaterTitle]
@@ -159,109 +222,154 @@ export function SessionRow({
           )
           .join(' · ')
       : null
-  const rowPreview = [
-    critReviewReason ?? decisionPreview ?? session.preview,
-    todoLaterPreview,
-  ]
-    .filter((part) => part !== null && part.length > 0)
+  const waitingReasonPreview =
+    session.category === 'waiting' && (density === 'full' || showWaitingReason)
+      ? session.waitingReason
+      : null
+  const livePreview =
+    critReviewReason ?? waitingReasonPreview ?? session.preview ?? null
+  const primaryPreview = untilDonePreview ?? livePreview
+  const showsUntilDonePreview = untilDonePreview !== null
+  const rowPreview = [primaryPreview, todoLaterPreview]
+    .filter((part): part is string => part !== null && part.length > 0)
     .join(' · ')
+  const showPreview =
+    density === 'full' || (session.category === 'waiting' && showWaitingReason)
+  const showMetaLine =
+    showRole ||
+    session.engine !== undefined ||
+    showTask ||
+    (metaSuffix !== undefined && metaSuffix.length > 0)
 
   return (
     <div
-      className={`session-row-content density-${density}${isMobile ? ' is-mobile' : ''}`}
+      className={`session-row-content density-${density}${isMobile ? ' is-mobile' : ''}${showStatus ? '' : ' without-status'}`}
       data-session-row-content=""
+      data-until-done-outcome={
+        showUntilDoneResult ? session.untilDoneResult?.outcome : undefined
+      }
     >
-      <span
-        className={`session-row-status category-${session.category}`}
-        role="img"
-        aria-label={
-          session.category === 'in_progress'
-            ? 'Working'
-            : session.category === 'done'
-              ? 'Done'
-              : (session.kind ?? 'Stopped')
-        }
-        title={session.category === 'in_progress' ? 'Working' : undefined}
-      >
-        {statusIcon(session)}
-      </span>
+      {showStatus ? (
+        <span
+          className={sessionRowStatusClassName(session)}
+          role="img"
+          aria-label={sessionRowStatusLabel(session)}
+          title={
+            session.category === 'in_progress'
+              ? 'Working'
+              : session.category === 'waiting'
+                ? 'Waiting'
+                : undefined
+          }
+        >
+          {statusIcon(session)}
+        </span>
+      ) : null}
       <span className="session-content">
         <span className="session-title-line">
           <span
             className={`session-title${session.unread === true ? ' is-unread' : ''}`}
+            title={session.title}
           >
             {session.title}
           </span>
           {session.vibeMode === undefined ? null : (
             <VibeIndicator mode={session.vibeMode} />
           )}
-          <SessionAge elapsedSeconds={session.elapsedSeconds} />
+          {showAge ? (
+            <SessionAge
+              elapsedSeconds={session.elapsedSeconds}
+              sessionId={session.id}
+            />
+          ) : null}
         </span>
-        {density === 'full' && rowPreview.length > 0 ? (
+        {showPreview && rowPreview.length > 0 ? (
           <span
-            className={`session-preview${decisionPreview === null ? '' : ' is-decision-preview'}`}
+            className="session-preview"
+            data-until-done-outcome={
+              showsUntilDonePreview
+                ? session.untilDoneResult?.outcome
+                : undefined
+            }
           >
             {rowPreview}
           </span>
         ) : null}
-        <span className="session-meta-line">
-          <span
-            className="session-role-icon"
-            role="img"
-            aria-label={role.label}
-            title={role.label}
-          >
-            <RoleIcon aria-hidden="true" size={13} />
-          </span>
-          {session.engine ? (
-            <>
-              <span className="session-engine">{session.engine}</span>
-              <span className="session-meta-separator" aria-hidden="true">
-                ·
+        {showMetaLine ? (
+          <span className="session-meta-line">
+            {showRole ? (
+              <span
+                className="session-role-icon"
+                role="img"
+                aria-label={role.label}
+                title={role.label}
+              >
+                <RoleIcon aria-hidden="true" size={13} />
               </span>
-            </>
-          ) : null}
-          <span className="session-task">
-            {task === null ? (
-              '— No task'
-            ) : (
+            ) : null}
+            {session.engine ? (
               <>
-                <span className="session-task-reference">
-                  {taskReference(task)}
-                </span>{' '}
-                <span className="session-task-title">
-                  {task.title}
-                  {linkedTaskCount}
-                </span>
+                <span className="session-engine">{session.engine}</span>
+                {showTask ? (
+                  <span className="session-meta-separator" aria-hidden="true">
+                    ·
+                  </span>
+                ) : null}
               </>
-            )}
-          </span>
-          {!isCompact ? (
-            <>
-              <span className="session-repo-separator" aria-hidden="true">
-                ·
+            ) : null}
+            {showTask ? (
+              <span
+                className="session-task"
+                title={
+                  task === null
+                    ? undefined
+                    : `${taskReference(task)} ${task.title}${linkedTaskCount}`
+                }
+              >
+                {task === null ? (
+                  '— No task'
+                ) : (
+                  <>
+                    <span className="session-task-reference">
+                      {taskReference(task)}
+                    </span>{' '}
+                    <span className="session-task-title">
+                      {task.title}
+                      {linkedTaskCount}
+                    </span>
+                  </>
+                )}
               </span>
-              <span className="session-repo">{repo}</span>
-            </>
-          ) : null}
-          {isCompact && decisionLabel !== null ? (
-            <span className="session-decision-count">{decisionLabel}</span>
-          ) : null}
-        </span>
-        {isCompact ? (
-          <span className="session-repo-line">
-            <span className="session-repo">{repo}</span>
-            {trimmedBranch.length > 0 ? (
+            ) : null}
+            {!isCompact && showRepository ? (
               <>
                 <span className="session-repo-separator" aria-hidden="true">
                   ·
                 </span>
-                <span className="session-branch">{trimmedBranch}</span>
+                <RepositoryLabel repository={repo} />
               </>
             ) : null}
+            {metaSuffix !== undefined && metaSuffix.length > 0 ? (
+              <span className="session-row-meta-suffix">· {metaSuffix}</span>
+            ) : null}
           </span>
+        ) : null}
+        {isCompact ? (
+          showRepository || trimmedBranch.length > 0 ? (
+            <span className="session-repo-line">
+              {showRepository ? <RepositoryLabel repository={repo} /> : null}
+              {trimmedBranch.length > 0 ? (
+                <>
+                  <span className="session-branch-separator" aria-hidden="true">
+                    ⑂
+                  </span>
+                  <BranchLabel branch={trimmedBranch} />
+                </>
+              ) : null}
+            </span>
+          ) : null
         ) : null}
       </span>
     </div>
   )
-}
+})

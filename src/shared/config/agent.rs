@@ -5,14 +5,15 @@ use serde::{Deserialize, Serialize};
 use crate::commands::agent::types::Engine;
 
 use super::{
-    AgentLaunchProfileConfig, AgentProfileTypeConfig, AgentStatusConfig, AgentWorkTypeConfig,
-    AgentWorkTypeMarkerConfig, AutoCompactConfig, AutoPauseConfig, CodexConfig, WorktreeConfig,
+    AgentLaunchProfileConfig, AgentProfileTypeConfig, AgentProfileTypeOverride, AgentStatusConfig,
+    AgentWorkTypeConfig, AgentWorkTypeMarkerConfig, AutoCompactConfig, AutoPauseConfig,
+    CodexConfig, WorktreeConfig,
 };
 
 /// Configuration for reminders sent when a background task exceeds its timeout.
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema-gen", schemars(extend("additionalProperties" = false)))]
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct BgTaskReminderConfig {
     /// How long a background task may run before a reminder is sent.
     /// Accepts human-friendly durations such as "13m". When omitted, reminders are disabled.
@@ -56,8 +57,8 @@ fn default_bg_task_reminder_excluded_commands() -> Vec<String> {
 
 /// `a agent` settings.
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema-gen", schemars(extend("additionalProperties" = false)))]
 #[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct AgentConfig {
     /// Fallback CLI when `--type` and `--engine` are omitted and the matching
     /// launch profile's engine is unset (default: "claude"). Overridable for a
@@ -73,6 +74,11 @@ pub struct AgentConfig {
     #[serde(default)]
     pub profiles: HashMap<String, HashMap<String, AgentProfileTypeConfig>>,
 
+    /// Temporary replacements for types of the selected profile, keyed by type name.
+    /// Written by `a agent profile override`; an entry past its `expires_at` is ignored.
+    #[serde(default)]
+    pub profile_overrides: HashMap<String, AgentProfileTypeOverride>,
+
     /// Message template sent to the delegator when a delegated branch's PR merges.
     /// Supports `{branch}` and `{pr_url}` placeholders. When unset, no notification is sent.
     #[serde(default)]
@@ -82,6 +88,19 @@ pub struct AgentConfig {
     /// Supports `{session_id}` and `{last_message}`. When unset, no notification is sent.
     #[serde(default)]
     pub unreported_stop_notification: Option<String>,
+
+    /// Message template sent to the delegator when a delegate turn fails.
+    /// Supports `{session_id}` and `{error}`. When unset, no notification is sent.
+    #[serde(default)]
+    pub failed_stop_notification: Option<String>,
+
+    /// Message template sent to the delegator when a delegate adds a todo or proposal,
+    /// or calls Claude Code's `AskUserQuestion` or Codex's `request_user_input_async`.
+    /// Supports `{session_id}` and `{request}`. Forwarded questions are denied with
+    /// instructions to wait for the parent's response, then end the turn. If forwarding
+    /// is unavailable, questions proceed normally; todos and proposals are recorded for the user.
+    #[serde(default)]
+    pub delegated_request_notification: Option<String>,
 
     /// Instruction returned by the Stop hook when it blocks a session.
     /// At least one status must be configured.

@@ -27,11 +27,16 @@ pub(super) fn mark_session_ended_after_close(session_id: &str) -> Result<()> {
 
 pub(super) fn mark_session_ended_after_close_if_unchanged(
     expected_session: &Session,
+    recheck_pending_work: bool,
 ) -> Result<bool> {
     let sessions_dir = store::sessions_dir()?;
+    let tasks_root = recheck_pending_work
+        .then(super::super::bg_tasks::tasks_dir)
+        .transpose()?;
     mark_session_ended_after_close_if_unchanged_in(
         expected_session,
         &sessions_dir,
+        tasks_root.as_deref(),
         &SideEffects::all(),
     )
 }
@@ -39,17 +44,52 @@ pub(super) fn mark_session_ended_after_close_if_unchanged(
 fn mark_session_ended_after_close_if_unchanged_in(
     expected_session: &Session,
     sessions_dir: &Path,
+    tasks_root: Option<&Path>,
     side_effects: &SideEffects,
 ) -> Result<bool> {
+    let (matched, ended_session) = if let Some(tasks_root) = tasks_root {
+        super::super::bg_tasks::with_pending_scan_in(
+            tasks_root,
+            &expected_session.session_id,
+            |scan| {
+                if scan.stale_cleared {
+                    store::touch_session_in(sessions_dir, &expected_session.session_id)?;
+                }
+                if scan.pending {
+                    return Ok((false, None));
+                }
+                end_session_if_unchanged(expected_session, sessions_dir, true)
+            },
+        )?
+    } else {
+        end_session_if_unchanged(expected_session, sessions_dir, false)?
+    };
+
+    if matched {
+        store::mark_session_closed_from(sessions_dir, &expected_session.session_id)?;
+    }
+
+    if let Some(session) = ended_session {
+        finish_ended_session(&session.session_id, &session, sessions_dir, side_effects);
+    }
+
+    Ok(matched)
+}
+
+fn end_session_if_unchanged(
+    expected_session: &Session,
+    sessions_dir: &Path,
+    recheck_pending_work: bool,
+) -> Result<(bool, Option<Session>)> {
     let Some(current_session) =
         store::load_session_from(sessions_dir, &expected_session.session_id)?
     else {
-        return Ok(false);
+        return Ok((false, None));
     };
     if current_session.status != expected_session.status
         || current_session.updated_at != expected_session.updated_at
     {
-        return Ok(false);
+        return Ok((false, None));
     }
     if current_session.engine == Engine::Claude {
         store::set_watch_web_compacting(sessions_dir, &expected_session.session_id, false)?;
@@ -60,6 +100,8 @@ fn mark_session_ended_after_close_if_unchanged_in(
     store::update_session_in(sessions_dir, &expected_session.session_id, |session| {
         if session.status != expected_session.status
             || session.updated_at != expected_session.updated_at
+            || (recheck_pending_work
+                && (session.has_pending_bg_tasks() || session.has_pending_permission_requests()))
         {
             return false;
         }
@@ -75,11 +117,7 @@ fn mark_session_ended_after_close_if_unchanged_in(
         true
     })?;
 
-    if let Some(session) = ended_session {
-        finish_ended_session(&session.session_id, &session, sessions_dir, side_effects);
-    }
-
-    Ok(matched)
+    Ok((matched, ended_session))
 }
 
 pub(super) fn mark_session_ended_after_close_in(
@@ -121,17 +159,21 @@ fn finish_ended_session(
     sessions_dir: &Path,
     side_effects: &SideEffects,
 ) {
+    crate::shared::cleanup::withdraw_ended_session_cards(sessions_dir, session_id);
     side_effects.remove_notification_group(session_id);
     side_effects.archive_tq_session(session_id);
     let work_type_config = session
         .work_type
         .as_ref()
         .map(|_| config::load_config_or_default());
+    let effective_work_types = work_type_config.as_ref().map(|config| {
+        crate::commands::agent::work_types::resolve_for_session(config, &session.cwd)
+    });
     side_effects.sync_tmux(
         session.tmux_info.as_ref().map(|info| info.pane_id.as_str()),
         Some(SessionStatus::Ended),
         Some(session),
-        work_type_config.as_ref().map(|config| &config.agent),
+        effective_work_types.as_ref(),
         sessions_dir,
     );
 }
@@ -185,11 +227,14 @@ pub(super) fn codex_session_end_hook_in(
             .work_type
             .as_ref()
             .map(|_| config::load_config_or_default());
+        let effective_work_types = work_type_config.as_ref().map(|config| {
+            crate::commands::agent::work_types::resolve_for_session(config, &session.cwd)
+        });
         side_effects.sync_tmux(
             session.tmux_info.as_ref().map(|info| info.pane_id.as_str()),
             Some(session.status),
             Some(&session),
-            work_type_config.as_ref().map(|config| &config.agent),
+            effective_work_types.as_ref(),
             sessions_dir,
         );
     }
@@ -290,6 +335,7 @@ mod tests {
     struct LifecycleTestContext {
         temp_dir: TempDir,
         sinks: RecordingSideEffects,
+        session_end_cards: crate::commands::agent::test_support::SessionEndCardFixture,
     }
 
     #[fixture]
@@ -297,6 +343,7 @@ mod tests {
         LifecycleTestContext {
             temp_dir: TempDir::new().expect("temp dir"),
             sinks: recording_side_effects(),
+            session_end_cards: crate::commands::agent::test_support::session_end_cards(),
         }
     }
 
@@ -348,6 +395,7 @@ mod tests {
             engine,
             model: None,
             effort: None,
+            persistent_skill: None,
         }
     }
 
@@ -382,6 +430,69 @@ mod tests {
     }
 
     #[rstest]
+    #[case::close_ends_claude_session(Engine::Claude, true)]
+    #[case::codex_end_ends_codex_session(Engine::Codex, false)]
+    fn ended_lifecycle_paths_withdraw_only_unanswered_cards(
+        lifecycle_test_context: LifecycleTestContext,
+        #[case] engine: Engine,
+        #[case] is_close: bool,
+    ) {
+        let LifecycleTestContext {
+            temp_dir,
+            sinks,
+            session_end_cards,
+        } = lifecycle_test_context;
+        store::save_session_to(
+            temp_dir.path(),
+            &session(engine, SessionStatus::Stopped, false),
+        )
+        .expect("save session");
+        session_end_cards.add_to(temp_dir.path(), "thread-one");
+
+        if is_close {
+            mark_session_ended_after_close_in("thread-one", temp_dir.path(), &sinks.side_effects)
+                .expect("close should end the session");
+        } else {
+            end_codex_session_in("thread-one", temp_dir.path(), &sinks.side_effects)
+                .expect("Codex end should end the session");
+        }
+
+        let updated = store::load_session_from(temp_dir.path(), "thread-one")
+            .expect("load session")
+            .expect("session exists");
+        let actual_cards =
+            crate::commands::agent::test_support::agent_card_state(temp_dir.path(), "thread-one")
+                .expect("cards should load");
+        assert_eq!(
+            (updated.status, actual_cards),
+            (
+                SessionStatus::Ended,
+                (
+                    vec![
+                        (1, Some(store::TodoResolution::Completed), None, None,),
+                        (
+                            2,
+                            Some(store::TodoResolution::Withdrawn),
+                            Some(store::WithdrawalReason::SessionEnded),
+                            Some("Withdrawn because the session ended.".to_string()),
+                        ),
+                    ],
+                    vec![
+                        (1, None, true, None, None),
+                        (
+                            2,
+                            Some(store::ProposalResolution::Withdrawn),
+                            true,
+                            Some(store::WithdrawalReason::SessionEnded),
+                            Some("Withdrawn because the session ended.".to_string()),
+                        ),
+                    ],
+                ),
+            ),
+        );
+    }
+
+    #[rstest]
     #[case::codex_stopped(Engine::Codex, SessionStatus::Stopped, false, SessionStatus::Ended, vec!["thread-one"], vec!["thread-one"])]
     #[case::codex_paused(Engine::Codex, SessionStatus::Paused, false, SessionStatus::Paused, Vec::<&str>::new(), Vec::<&str>::new())]
     #[case::codex_sweep_signaled(Engine::Codex, SessionStatus::Stopped, true, SessionStatus::Stopped, Vec::<&str>::new(), Vec::<&str>::new())]
@@ -395,7 +506,9 @@ mod tests {
         #[case] expected_removed: Vec<&str>,
         #[case] expected_archived: Vec<&str>,
     ) {
-        let LifecycleTestContext { temp_dir, sinks } = lifecycle_test_context;
+        let LifecycleTestContext {
+            temp_dir, sinks, ..
+        } = lifecycle_test_context;
         store::save_session_to(
             temp_dir.path(),
             &session(engine, initial_status, sweep_signaled),
@@ -439,7 +552,9 @@ mod tests {
 
     #[rstest]
     fn process_exit_restores_archived_codex_session(lifecycle_test_context: LifecycleTestContext) {
-        let LifecycleTestContext { temp_dir, sinks } = lifecycle_test_context;
+        let LifecycleTestContext {
+            temp_dir, sinks, ..
+        } = lifecycle_test_context;
         let mut archived = session(Engine::Codex, SessionStatus::Stopped, false);
         archived.archived_at = Some(Utc::now());
         store::save_session_to(temp_dir.path(), &archived).expect("save session");
@@ -458,7 +573,9 @@ mod tests {
 
     #[rstest]
     fn explicit_close_ends_a_paused_codex_session(lifecycle_test_context: LifecycleTestContext) {
-        let LifecycleTestContext { temp_dir, sinks } = lifecycle_test_context;
+        let LifecycleTestContext {
+            temp_dir, sinks, ..
+        } = lifecycle_test_context;
         let mut closing_session = session(Engine::Codex, SessionStatus::Paused, false);
         closing_session.web_uis = vec![crate::commands::agent::types::WebUiRegistration {
             name: "Editor".to_owned(),
@@ -496,7 +613,9 @@ mod tests {
         lifecycle_test_context: LifecycleTestContext,
         #[case] engine: Engine,
     ) {
-        let LifecycleTestContext { temp_dir, sinks } = lifecycle_test_context;
+        let LifecycleTestContext {
+            temp_dir, sinks, ..
+        } = lifecycle_test_context;
         let mut paused = session(engine, SessionStatus::Paused, true);
         paused.ancestor_session_ids = vec!["fixture-parent-session".to_string()];
         store::save_session_to(temp_dir.path(), &paused).expect("save session");
@@ -521,7 +640,9 @@ mod tests {
                 updated.status,
                 updated.sweep_signaled,
                 updated.archived_at,
-                store::closed_session_ids_from(temp_dir.path()).expect("load closed session ids"),
+                store::WatchWebReadStore::open(temp_dir.path())
+                    .closed_session_ids()
+                    .expect("load closed session ids"),
                 compacting_state(temp_dir.path(), "thread-one"),
                 retained_sessions,
                 sinks.removed.lock().expect("removed lock").clone(),
@@ -560,7 +681,9 @@ mod tests {
         #[case] newer_activity: bool,
         #[case] expected_transition: bool,
     ) {
-        let LifecycleTestContext { temp_dir, sinks } = lifecycle_test_context;
+        let LifecycleTestContext {
+            temp_dir, sinks, ..
+        } = lifecycle_test_context;
         let expected_session = session(Engine::Claude, SessionStatus::Stopped, true);
         let mut current_session = expected_session.clone();
         current_session.status = current_status;
@@ -572,6 +695,7 @@ mod tests {
         let result = mark_session_ended_after_close_if_unchanged_in(
             &expected_session,
             temp_dir.path(),
+            None,
             &sinks.side_effects,
         );
         let updated = store::load_session_from(temp_dir.path(), "thread-one")
@@ -620,10 +744,191 @@ mod tests {
     }
 
     #[rstest]
+    fn paneless_close_clears_wait_for_an_already_ended_session(
+        lifecycle_test_context: LifecycleTestContext,
+    ) {
+        let LifecycleTestContext {
+            temp_dir, sinks, ..
+        } = lifecycle_test_context;
+        let already_ended = session(Engine::Claude, SessionStatus::Ended, false);
+        let targets = vec!["sample-target-reference".to_owned()];
+        store::save_session_to(temp_dir.path(), &already_ended).expect("session should save");
+        store::set_watch_web_later_after_until_done_in(
+            temp_dir.path(),
+            &already_ended.session_id,
+            "sample-task-id",
+            &targets,
+            already_ended.updated_at,
+        )
+        .expect("until-done wait should save");
+        store::set_watch_web_until_done_needs_action_from(
+            temp_dir.path(),
+            &already_ended.session_id,
+            "sample-task-id",
+            true,
+        )
+        .expect("needs-action state should save");
+
+        let result = mark_session_ended_after_close_if_unchanged_in(
+            &already_ended,
+            temp_dir.path(),
+            None,
+            &sinks.side_effects,
+        );
+
+        assert_eq!(
+            (
+                result.map_err(|error| error.to_string()),
+                store::WatchWebReadStore::open(temp_dir.path())
+                    .closed_session_ids()
+                    .expect("closed sessions should load"),
+                store::WatchWebReadStore::open(temp_dir.path())
+                    .watch_web_until_done_waits()
+                    .expect("until-done waits should load"),
+                store::watch_web_until_done_needs_action_from(
+                    temp_dir.path(),
+                    std::slice::from_ref(&already_ended.session_id),
+                )
+                .expect("needs-action state should load"),
+            ),
+            (
+                Ok(true),
+                std::collections::HashSet::from([already_ended.session_id.clone()]),
+                Vec::new(),
+                Vec::new(),
+            ),
+        );
+    }
+
+    #[rstest]
+    fn guarded_close_keeps_a_codex_session_with_a_registered_background_run(
+        lifecycle_test_context: LifecycleTestContext,
+    ) {
+        let LifecycleTestContext {
+            temp_dir, sinks, ..
+        } = lifecycle_test_context;
+        let mut expected_session = session(Engine::Codex, SessionStatus::Running, false);
+        expected_session.tmux_info = None;
+        store::save_session_to(temp_dir.path(), &expected_session).expect("save session");
+
+        let tasks_root = temp_dir.path().join("agent-bg").join("tasks");
+        let task_id = uuid::Uuid::new_v4().to_string();
+        let task_directory = tasks_root.join(crate::shared::hex::encode(
+            expected_session.session_id.as_bytes(),
+        ));
+        std::fs::create_dir_all(&task_directory).expect("task directory should be created");
+        std::fs::write(
+            task_directory.join(format!("{task_id}.pending")),
+            serde_json::json!({
+                "parent_pid": null,
+                "worker_pid": null,
+                "command_pid": null,
+            })
+            .to_string(),
+        )
+        .expect("pending task marker should be written");
+
+        let result = mark_session_ended_after_close_if_unchanged_in(
+            &expected_session,
+            temp_dir.path(),
+            Some(&tasks_root),
+            &sinks.side_effects,
+        );
+        let updated = store::load_session_from(temp_dir.path(), &expected_session.session_id)
+            .expect("load session")
+            .expect("session exists");
+
+        assert_eq!(
+            (
+                result.map_err(|error| error.to_string()),
+                updated.status,
+                sinks.removed.lock().expect("removed lock").clone(),
+                sinks.archived.lock().expect("archive lock").clone(),
+                sinks.synced.lock().expect("sync lock").clone(),
+            ),
+            (Ok(false), SessionStatus::Running, vec![], vec![], vec![]),
+        );
+    }
+
+    #[rstest]
+    #[case::no_pending_work(
+        BTreeSet::new(),
+        SessionStatus::Ended,
+        true,
+        vec!["thread-one".to_string()],
+        vec!["thread-one".to_string()],
+        Some(SessionStatus::Ended),
+    )]
+    #[case::permission_request_pending(
+        BTreeSet::from(["fixture-agent".to_string()]),
+        SessionStatus::Running,
+        false,
+        Vec::<String>::new(),
+        Vec::<String>::new(),
+        None,
+    )]
+    fn orphan_close_rechecks_pending_permission_requests(
+        lifecycle_test_context: LifecycleTestContext,
+        #[case] pending_permission_agent_ids: BTreeSet<String>,
+        #[case] expected_status: SessionStatus,
+        #[case] expected_ended: bool,
+        #[case] expected_removed: Vec<String>,
+        #[case] expected_archived: Vec<String>,
+        #[case] expected_sync_status: Option<SessionStatus>,
+    ) {
+        let LifecycleTestContext {
+            temp_dir, sinks, ..
+        } = lifecycle_test_context;
+        let mut expected_session = session(Engine::Codex, SessionStatus::Running, false);
+        expected_session.tmux_info = None;
+        expected_session.pending_permission_agent_ids = pending_permission_agent_ids;
+        store::save_session_to(temp_dir.path(), &expected_session).expect("save session");
+
+        let tasks_root = temp_dir.path().join("agent-bg").join("tasks");
+        let result = mark_session_ended_after_close_if_unchanged_in(
+            &expected_session,
+            temp_dir.path(),
+            Some(&tasks_root),
+            &sinks.side_effects,
+        );
+        let updated = store::load_session_from(temp_dir.path(), &expected_session.session_id)
+            .expect("load session")
+            .expect("session exists");
+        let expected_synced = expected_sync_status
+            .map(|status| {
+                vec![(
+                    None,
+                    Some(status),
+                    Some(expected_session.session_id.clone()),
+                    temp_dir.path().to_path_buf(),
+                )]
+            })
+            .unwrap_or_default();
+        assert_eq!(
+            (
+                result.map_err(|error| error.to_string()),
+                updated.status,
+                sinks.removed.lock().expect("removed lock").clone(),
+                sinks.archived.lock().expect("archive lock").clone(),
+                sinks.synced.lock().expect("sync lock").clone(),
+            ),
+            (
+                Ok(expected_ended),
+                expected_status,
+                expected_removed,
+                expected_archived,
+                expected_synced,
+            ),
+        );
+    }
+
+    #[rstest]
     fn explicit_close_retries_when_compacting_state_cannot_be_cleared(
         lifecycle_test_context: LifecycleTestContext,
     ) {
-        let LifecycleTestContext { temp_dir, sinks } = lifecycle_test_context;
+        let LifecycleTestContext {
+            temp_dir, sinks, ..
+        } = lifecycle_test_context;
         store::save_session_to(
             temp_dir.path(),
             &session(Engine::Claude, SessionStatus::Paused, false),

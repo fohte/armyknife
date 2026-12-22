@@ -11,6 +11,7 @@ use serde::Deserialize;
 use thiserror::Error;
 
 use super::super::file_attachment_support::{image_format_from_bytes, sanitize_filename};
+use super::super::store::WatchWebQueuedAttachment;
 pub(super) use super::limits::MAX_REQUEST_BODY_BYTES as MAX_ATTACHMENT_BYTES;
 pub(super) const MAX_ATTACHMENTS_PER_MESSAGE: usize = 16;
 const MAX_STORAGE_BYTES: u64 = 1024 * 1024 * 1024;
@@ -49,6 +50,22 @@ pub(super) struct SavedAttachment {
     pub(super) path: PathBuf,
     pub(super) name: String,
     pub(super) image_source: Option<String>,
+}
+
+pub(super) fn queued_attachments(attachments: &[SavedAttachment]) -> Vec<WatchWebQueuedAttachment> {
+    attachments
+        .iter()
+        .map(|attachment| match &attachment.image_source {
+            Some(source) => WatchWebQueuedAttachment::Image {
+                source: source.clone(),
+                path: Some(attachment.path.to_string_lossy().into_owned()),
+            },
+            None => WatchWebQueuedAttachment::File {
+                name: attachment.name.clone(),
+                path: Some(attachment.path.to_string_lossy().into_owned()),
+            },
+        })
+        .collect()
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -183,9 +200,8 @@ pub(super) fn save(
         .lock()
         .map_err(|_| anyhow::anyhow!("file attachment storage lock is poisoned"))?;
     let directory = directory.unwrap_or(
-        crate::shared::dirs::state_dir()
+        crate::shared::dirs::armyknife_state_dir()
             .context("user state directory is unavailable")?
-            .join("armyknife")
             .join("agent-watch-images"),
     );
     create_private_directory(&directory)?;

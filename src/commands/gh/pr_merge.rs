@@ -21,10 +21,13 @@ use crate::shared::{
 };
 
 mod checks;
+mod cli_merge_aftercare;
+mod linked_tasks;
 mod merge_flow;
 mod watch_web;
 
-use watch_web::run_merge_and_close;
+#[cfg(test)]
+use watch_web::run_merge_and_close_with_expected_head;
 pub(crate) use watch_web::{WatchWebPrMergeResult, run_watch_web_pr_merge};
 
 #[cfg(test)]
@@ -49,13 +52,18 @@ pub async fn run(args: &PrMergeArgs) -> anyhow::Result<()> {
     ensure_repo_vibe_access_for_session(in_agent_session, load_config, &owner, &repo)?;
 
     let client = GhCli;
-    run_merge_and_close(
+    cli_merge_aftercare::run_cli_merge_with_aftercare(
         &client,
         &mut |env| hooks::run_hook("pre-pr-merge", env),
-        &owner,
-        &repo,
-        args.pr_number,
+        cli_merge_aftercare::CliMergeContext {
+            owner: &owner,
+            repo: &repo,
+            pr_number: args.pr_number,
+        },
         |merged_pr| async move { close_merged_head_worktree(&merged_pr).await },
+        linked_tasks::report_linked_task_for_url,
+        &mut |hook_name, env| hooks::run_hook(hook_name, env),
+        |error| eprintln!("Warning: post-pr-merge hook failed: {error:#}"),
     )
     .await?;
     Ok(())
@@ -1026,12 +1034,13 @@ mod tests {
             Ok(())
         };
 
-        let result = run_merge_and_close(
+        let result = run_merge_and_close_with_expected_head(
             &client,
             &mut hook,
             "example-org",
             "example-repo",
             42,
+            None,
             |_| {
                 let close_events = Rc::clone(&events);
                 async move {
@@ -1163,12 +1172,13 @@ mod tests {
         );
         let mut hook = |_: &[(&str, &str)]| Ok(());
 
-        let result = run_merge_and_close(
+        let result = run_merge_and_close_with_expected_head(
             &client,
             &mut hook,
             "example-org",
             "example-repo",
             42,
+            None,
             |_| {
                 let close_events = Rc::clone(&events);
                 async move {
@@ -1182,7 +1192,14 @@ mod tests {
 
         assert_eq!(
             (result, events.borrow().clone()),
-            (Ok(()), vec!["view".to_string()]),
+            (
+                Ok(MergeOutcome::AlreadyMerged(snapshot(
+                    PrState::Merged,
+                    "head-a",
+                    "CLEAN"
+                ))),
+                vec!["view".to_string()],
+            ),
         );
     }
 
@@ -1214,8 +1231,16 @@ mod tests {
             }
         };
 
-        let result =
-            run_merge_and_close(&client, &mut hook, "sample-org", "sample-repo", 42, close).await;
+        let result = run_merge_and_close_with_expected_head(
+            &client,
+            &mut hook,
+            "sample-org",
+            "sample-repo",
+            42,
+            None,
+            close,
+        )
+        .await;
 
         assert_eq!(
             (result.is_ok(), events.borrow().clone()),
@@ -1265,8 +1290,16 @@ mod tests {
             }
         };
 
-        let result =
-            run_merge_and_close(&client, &mut hook, "sample-org", "sample-repo", 42, close).await;
+        let result = run_merge_and_close_with_expected_head(
+            &client,
+            &mut hook,
+            "sample-org",
+            "sample-repo",
+            42,
+            None,
+            close,
+        )
+        .await;
 
         assert_eq!(
             (result.is_ok(), events.borrow().clone()),
@@ -1312,8 +1345,16 @@ mod tests {
             }
         };
 
-        let result =
-            run_merge_and_close(&client, &mut hook, "sample-org", "sample-repo", 42, close).await;
+        let result = run_merge_and_close_with_expected_head(
+            &client,
+            &mut hook,
+            "sample-org",
+            "sample-repo",
+            42,
+            None,
+            close,
+        )
+        .await;
 
         assert_eq!(
             (result.is_ok(), events.borrow().clone()),
@@ -1355,8 +1396,16 @@ mod tests {
             }
         };
 
-        let result =
-            run_merge_and_close(&client, &mut hook, "sample-org", "sample-repo", 42, close).await;
+        let result = run_merge_and_close_with_expected_head(
+            &client,
+            &mut hook,
+            "sample-org",
+            "sample-repo",
+            42,
+            None,
+            close,
+        )
+        .await;
 
         assert_eq!(
             (result.is_err(), events.borrow().clone()),
@@ -1597,8 +1646,16 @@ mod tests {
             }
         };
 
-        let result =
-            run_merge_and_close(&client, &mut hook, "sample-org", "sample-repo", 42, close).await;
+        let result = run_merge_and_close_with_expected_head(
+            &client,
+            &mut hook,
+            "sample-org",
+            "sample-repo",
+            42,
+            None,
+            close,
+        )
+        .await;
 
         assert_eq!(
             (result.is_ok(), events.borrow().clone()),
@@ -1641,8 +1698,16 @@ mod tests {
             }
         };
 
-        let result =
-            run_merge_and_close(&client, &mut hook, "sample-org", "sample-repo", 42, close).await;
+        let result = run_merge_and_close_with_expected_head(
+            &client,
+            &mut hook,
+            "sample-org",
+            "sample-repo",
+            42,
+            None,
+            close,
+        )
+        .await;
 
         assert_eq!(
             (result.is_ok(), events.borrow().clone()),
@@ -1685,8 +1750,16 @@ mod tests {
             }
         };
 
-        let result =
-            run_merge_and_close(&client, &mut hook, "sample-org", "sample-repo", 42, close).await;
+        let result = run_merge_and_close_with_expected_head(
+            &client,
+            &mut hook,
+            "sample-org",
+            "sample-repo",
+            42,
+            None,
+            close,
+        )
+        .await;
 
         assert_eq!(
             (

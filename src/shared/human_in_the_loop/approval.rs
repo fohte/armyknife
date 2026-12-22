@@ -222,10 +222,7 @@ fn approvals_dir() -> PathBuf {
     {
         return PathBuf::from(v);
     }
-    crate::shared::dirs::state_dir()
-        .unwrap_or_else(|| PathBuf::from("/tmp"))
-        .join("armyknife")
-        .join("approvals")
+    crate::shared::dirs::armyknife_state_dir_or(PathBuf::from("/tmp")).join("approvals")
 }
 
 #[cfg(unix)]

@@ -20,6 +20,7 @@
 
 .chat-peer-label {
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: 8px;
   padding: 6px 12px;
@@ -43,6 +44,7 @@
 }
 
 .chat-peer-label time {
+  flex: none;
   margin-left: auto;
   color: var(--aw-text-muted);
   font-size: 11px;
@@ -56,6 +58,7 @@
 }
 
 .chat-peer-status {
+  flex: none;
   color: var(--aw-text-muted);
   font-size: 10px;
   font-weight: 700;
@@ -67,6 +70,15 @@
 
 .chat-peer-message-to[data-failed='true'] .chat-peer-status {
   color: var(--aw-color-error);
+}
+
+.chat-peer-label .session-link-trigger,
+.chat-peer-label .chat-peer-session-name {
+  min-width: 0;
+  overflow: hidden;
+  flex: 1 1 auto;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .chat-peer-label .session-link-trigger {
@@ -145,6 +157,43 @@
 
 .chat-event[data-failed='true'] {
   color: var(--aw-color-error);
+}
+
+.chat-event[data-until-done='true'] {
+  width: 100%;
+  align-self: stretch;
+  color: var(--aw-text-secondary);
+}
+
+.chat-event[data-until-done='true']::before,
+.chat-event[data-until-done='true']::after {
+  content: '';
+  flex: 1 1 auto;
+  border-top: 1px solid var(--aw-border);
+}
+
+.chat-event[data-until-done='true'] .chat-event-text {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.chat-event[data-until-done='true'] time {
+  font-size: inherit;
+}
+
+.chat-event[data-until-done='true'][data-failed='true'] {
+  color: var(--aw-color-error);
+}
+
+.chat-event-target {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: currentColor;
+  text-underline-offset: 2px;
+}
+
+.chat-event-pr-reference {
+  font-family: var(--font-mono);
 }
 
 .chat-event[data-kind='compact_boundary'] {

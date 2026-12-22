@@ -37,6 +37,17 @@ export const CardIsOpen: Story = {
   name: 'The open card shows session activity and linked tasks',
 }
 
+export const LongRepositoryOwner: Story = {
+  args: {
+    open: true,
+    session: {
+      ...session,
+      repo: 'an-extraordinarily-long-owner-name-for-the-hover-card/repository-name',
+    },
+  },
+  name: 'The open card shortens a long repository owner',
+}
+
 export const SessionHasNoTask: Story = {
   args: {
     open: true,

@@ -29,6 +29,61 @@
   white-space: nowrap;
 }
 
+.session-close-confirmation-children {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 10px;
+  border: 1px solid var(--aw-border-row);
+  border-radius: 8px;
+}
+
+.session-close-confirmation-children > legend {
+  padding: 0 4px;
+  color: var(--aw-text-secondary);
+  font-size: 12px;
+}
+
+.session-close-confirmation-children > ul {
+  display: grid;
+  gap: 4px;
+  max-height: 120px;
+  overflow: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.session-close-confirmation-children > ul > li,
+.session-close-confirmation-children > label {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.session-close-confirmation-children > ul > li > strong {
+  overflow: hidden;
+  color: var(--aw-text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-close-confirmation-children > ul > li > span {
+  flex: none;
+  color: var(--aw-text-muted);
+  font-size: 11px;
+}
+
+.session-close-confirmation-children > label {
+  color: var(--aw-text-primary);
+  cursor: pointer;
+}
+
+.session-close-confirmation-children input {
+  accent-color: var(--aw-color-brand);
+}
+
 .session-close-confirmation .session-close-confirmation-shortcuts {
   margin-right: auto;
   color: var(--aw-text-muted);

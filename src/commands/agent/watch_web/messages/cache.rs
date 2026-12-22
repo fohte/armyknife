@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use crate::commands::agent::store::{
-    AgentDecision, AgentFile, AgentProposal, AgentTodo, PermissionDeniedOperation,
-    WatchWebPeerOutMessage, WatchWebQueuedPrompt,
+    AgentFile, AgentProposal, AgentTodo, PermissionDeniedOperation, WatchWebPeerOutMessage,
+    WatchWebQueuedPrompt,
 };
 use crate::commands::agent::types::{Engine, Session};
 
@@ -41,8 +41,8 @@ pub(super) struct MessageCacheKey {
     pub(super) current_tool: Option<String>,
     pub(super) current_tool_name: Option<String>,
     pub(super) user_marker: Option<String>,
-    pub(super) decisions: Vec<AgentDecision>,
     pub(super) queued_prompts: Vec<WatchWebQueuedPrompt>,
+    pub(super) undelivered_queued_prompt_ids: Vec<i64>,
     pub(super) peer_out_messages: Vec<WatchWebPeerOutMessage>,
     pub(super) proposals: Vec<AgentProposal>,
     pub(super) todos: Vec<AgentTodo>,
@@ -55,8 +55,8 @@ impl MessageCacheKey {
         session: &Session,
         parent: Option<ParentSession>,
         user_marker: Option<String>,
-        decisions: Vec<AgentDecision>,
         queued_prompts: Vec<WatchWebQueuedPrompt>,
+        undelivered_queued_prompt_ids: Vec<i64>,
         peer_out_messages: Vec<WatchWebPeerOutMessage>,
         records: MessageCacheRecords,
     ) -> anyhow::Result<Self> {
@@ -94,8 +94,8 @@ impl MessageCacheKey {
             current_tool: session.current_tool.clone(),
             current_tool_name: session.current_tool_name.clone(),
             user_marker,
-            decisions,
             queued_prompts,
+            undelivered_queued_prompt_ids,
             peer_out_messages,
             proposals: records.proposals,
             todos: records.todos,
@@ -337,6 +337,7 @@ where
 #[cfg(test)]
 mod tests {
     use indoc::indoc;
+    use rstest::rstest;
     use serde_json::json;
     use std::sync::Arc;
 
@@ -516,6 +517,49 @@ mod tests {
         assert!(first_key != next_key);
     }
 
+    #[rstest]
+    fn message_cache_key_changes_when_undelivered_prompt_ids_change() {
+        let session: Session = serde_json::from_value(json!({
+            "session_id": "fixture-session",
+            "cwd": "/fixture/project",
+            "status": "ended",
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z",
+        }))
+        .unwrap();
+        let queued_prompts = Vec::new();
+        let peer_out_messages = Vec::new();
+        let first_key = MessageCacheKey::new(
+            &session,
+            None,
+            None,
+            queued_prompts.clone(),
+            Vec::new(),
+            peer_out_messages.clone(),
+            MessageCacheRecords::default(),
+        )
+        .unwrap();
+        let next_key = MessageCacheKey::new(
+            &session,
+            None,
+            None,
+            queued_prompts,
+            vec![12],
+            peer_out_messages,
+            MessageCacheRecords::default(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            (
+                first_key == next_key,
+                first_key.undelivered_queued_prompt_ids,
+                next_key.undelivered_queued_prompt_ids,
+            ),
+            (false, Vec::new(), vec![12]),
+        );
+    }
+
     #[test]
     fn message_cache_key_changes_when_a_pending_subagent_transcript_changes() {
         let directory = tempfile::tempdir().unwrap();
@@ -611,10 +655,16 @@ mod tests {
         assert!(first_key != next_key);
     }
 
-    #[test]
-    fn refreshes_external_image_status_but_keeps_inline_images_available() {
+    #[rstest]
+    #[case::without_id(None)]
+    #[case::with_id(Some("fixture-user-with-image"))]
+    fn refreshes_external_image_status_but_keeps_inline_images_available(
+        #[case] user_id: Option<&str>,
+    ) {
+        let user_id = user_id.map(str::to_owned);
         let mut conversation = ConversationResponse {
             messages: vec![ChatItem::UserWithContent {
+                id: user_id.clone(),
                 rewind_id: None,
                 content: vec![
                     UserContentPart::Image {
@@ -640,6 +690,7 @@ mod tests {
             conversation,
             ConversationResponse {
                 messages: vec![ChatItem::UserWithContent {
+                    id: user_id,
                     rewind_id: None,
                     content: vec![
                         UserContentPart::Image {

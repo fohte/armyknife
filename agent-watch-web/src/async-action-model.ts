@@ -1,9 +1,12 @@
+import type { SessionEngine } from '#new-session-api'
 import type { CloseWorktreeChecks } from '#session-operation-types'
 
 export type AsyncActionStatus =
   | 'reviewDocumentActionRunning'
   | 'reviewDocumentActionSucceeded'
   | 'reviewDocumentActionFailed'
+  | 'prConflict'
+  | 'draftConflict'
   | 'runningCommand'
   | 'ranCommand'
   | 'commandFailed'
@@ -16,17 +19,59 @@ export type AsyncActionStatus =
   | 'closing'
   | 'closed'
   | 'closeFailed'
+  | 'deleting'
+  | 'deleteChanged'
+  | 'deleteBlocked'
+  | 'deleteFailed'
   | 'rewinding'
   | 'rewound'
   | 'rewindFailed'
+  | 'retryingResume'
+  | 'resumeRetried'
+  | 'resumeRetryFailed'
+  | 'undeliveredMessageActionRunning'
+  | 'undeliveredMessageActionFailed'
+  | 'launching'
+  | 'launched'
+  | 'launchFailed'
+  | 'untilDoneResumed'
+  | 'untilDoneFailed'
+  | 'untilDoneNotifying'
+  | 'restartingAll'
+  | 'restartedAll'
+  | 'restartAllPartial'
+  | 'restartAllFailed'
+  | 'cancelingAllRestarts'
+  | 'canceledAllRestarts'
+  | 'cancelAllRestartsPartial'
+  | 'cancelAllRestartsFailed'
+  | 'settingWorkType'
+  | 'workTypeSet'
+  | 'workTypeFailed'
 
 export type AsyncAction = {
   id: number
   sessionId: string
   sessionTitle: string
-  kind: 'merge' | 'close' | 'command' | 'rewind' | 'review_document'
+  kind:
+    | 'merge'
+    | 'close'
+    | 'discard'
+    | 'command'
+    | 'rewind'
+    | 'resume_retry'
+    | 'undelivered_message'
+    | 'review_document'
+    | 'launch'
+    | 'until_done'
+    | 'restart_all'
+    | 'cancel_all_restarts'
+    | 'work_type'
   status: AsyncActionStatus
   command?: string
+  initialMessage?: string
+  engine?: SessionEngine
+  repo?: string
   reviewDocumentAction?: string
   commandOutputIndex?: number
   exitCode?: number
@@ -35,12 +80,33 @@ export type AsyncAction = {
   pullRequestRepo?: string
   pullRequestHeadSha?: string
   timelineIndex?: number
+  untilDoneTarget?: string
+  workTypeName?: string
   message?: string
   error?: string
   retryable?: boolean
+  discardable?: boolean
   checks?: CloseWorktreeChecks
   createdAt: number
   completedAt?: number
+}
+
+export type UntilDoneActionRecord = Pick<
+  AsyncAction,
+  | 'sessionId'
+  | 'sessionTitle'
+  | 'untilDoneTarget'
+  | 'status'
+  | 'createdAt'
+  | 'error'
+> & {
+  kind: 'until_done'
+  status: 'untilDoneResumed' | 'untilDoneFailed'
+  onOpenSession: () => void
+}
+
+export type RecordUntilDoneActionsOptions = {
+  showToast?: boolean
 }
 
 export type AsyncActionOutcome =
@@ -50,6 +116,8 @@ export type AsyncActionOutcome =
       error: string
       retryable?: boolean
     }
+  | { status: 'prConflict'; message: string }
+  | { status: 'draftConflict'; message: string }
   | {
       status: 'ranCommand' | 'commandTimedOut'
       commandOutputIndex?: number
@@ -62,37 +130,101 @@ export type AsyncActionOutcome =
     }
   | { status: 'merged' | 'alreadyMerged' | 'queued'; message?: string }
   | { status: 'closed' | 'rewound' }
+  | { status: 'resumeRetried' }
   | {
-      status: 'mergeFailed' | 'closeFailed' | 'rewindFailed'
+      status: 'undeliveredMessageActionFailed'
+      error: string
+      retryable?: boolean
+    }
+  | { status: 'launched' }
+  | { status: 'launchFailed'; error: string }
+  | { status: 'untilDoneResumed' }
+  | { status: 'untilDoneFailed'; error: string }
+  | { status: 'restartedAll' | 'canceledAllRestarts'; message: string }
+  | { status: 'workTypeSet' }
+  | { status: 'workTypeFailed'; error: string }
+  | {
+      status: 'restartAllPartial' | 'cancelAllRestartsPartial'
+      message: string
+      error: string
+      retryable: false
+    }
+  | {
+      status: 'restartAllFailed' | 'cancelAllRestartsFailed'
+      error: string
+    }
+  | {
+      status:
+        'mergeFailed' | 'closeFailed' | 'rewindFailed' | 'resumeRetryFailed'
       error: string
       checks?: CloseWorktreeChecks
     }
+  | {
+      status: 'deleteChanged' | 'deleteBlocked' | 'deleteFailed'
+      error: string
+      message?: string
+      checks?: CloseWorktreeChecks
+    }
 
-export type StartAsyncActionOptions = {
-  kind: 'merge' | 'close' | 'command' | 'rewind' | 'review_document'
+type StartAsyncActionBaseOptions = {
   sessionId: string
   sessionTitle: string
   command?: string
+  initialMessage?: string
+  engine?: SessionEngine
+  repo?: string
   reviewDocumentAction?: AsyncAction['reviewDocumentAction']
   pullRequestNumber?: number
   pullRequestOwner?: string
   pullRequestRepo?: string
   pullRequestHeadSha?: string
   timelineIndex?: number
+  untilDoneTarget?: string
+  workTypeName?: string
+  createdAt?: number
+  showToast?: boolean
   run: () => Promise<AsyncActionOutcome>
   onRetry?: (retry: () => void, actionId: number) => void
   onCloseKeepWorktree?: () => void
   onOpenInTerminal?: () => void
+  replacesActionId?: number
+  discardable?: boolean
+  onDiscardChanges?: (action: AsyncAction) => void
+  onReviewDiscardAgain?: (action: AsyncAction) => void
+  onOpenDraftConflict?: () => void
 }
+
+export type StartAsyncActionOptions =
+  | (StartAsyncActionBaseOptions & {
+      kind: 'launch' | 'until_done'
+      onOpenSession: () => void
+    })
+  | (StartAsyncActionBaseOptions & {
+      kind: Exclude<AsyncAction['kind'], 'launch' | 'until_done'>
+    })
 
 export function isAsyncActionFailureStatus(status: AsyncActionStatus) {
   return (
     status === 'mergeFailed' ||
     status === 'closeFailed' ||
+    status === 'deleteChanged' ||
+    status === 'deleteBlocked' ||
+    status === 'deleteFailed' ||
     status === 'rewindFailed' ||
+    status === 'resumeRetryFailed' ||
+    status === 'undeliveredMessageActionFailed' ||
     status === 'commandFailed' ||
     status === 'commandTimedOut' ||
-    status === 'reviewDocumentActionFailed'
+    status === 'reviewDocumentActionFailed' ||
+    status === 'prConflict' ||
+    status === 'draftConflict' ||
+    status === 'launchFailed' ||
+    status === 'untilDoneFailed' ||
+    status === 'restartAllPartial' ||
+    status === 'restartAllFailed' ||
+    status === 'cancelAllRestartsPartial' ||
+    status === 'cancelAllRestartsFailed' ||
+    status === 'workTypeFailed'
   )
 }
 
@@ -100,9 +232,17 @@ export function isAsyncActionRunningStatus(status: AsyncActionStatus) {
   return (
     status === 'merging' ||
     status === 'closing' ||
+    status === 'deleting' ||
     status === 'rewinding' ||
+    status === 'retryingResume' ||
+    status === 'undeliveredMessageActionRunning' ||
     status === 'runningCommand' ||
-    status === 'reviewDocumentActionRunning'
+    status === 'reviewDocumentActionRunning' ||
+    status === 'launching' ||
+    status === 'untilDoneNotifying' ||
+    status === 'restartingAll' ||
+    status === 'cancelingAllRestarts' ||
+    status === 'settingWorkType'
   )
 }
 
@@ -117,11 +257,27 @@ export function runningStatusFor(kind: AsyncAction['kind']): AsyncActionStatus {
       return 'merging'
     case 'close':
       return 'closing'
+    case 'discard':
+      return 'deleting'
     case 'command':
       return 'runningCommand'
     case 'rewind':
       return 'rewinding'
+    case 'resume_retry':
+      return 'retryingResume'
+    case 'undelivered_message':
+      return 'undeliveredMessageActionRunning'
     case 'review_document':
       return 'reviewDocumentActionRunning'
+    case 'launch':
+      return 'launching'
+    case 'until_done':
+      return 'untilDoneNotifying'
+    case 'restart_all':
+      return 'restartingAll'
+    case 'cancel_all_restarts':
+      return 'cancelingAllRestarts'
+    case 'work_type':
+      return 'settingWorkType'
   }
 }

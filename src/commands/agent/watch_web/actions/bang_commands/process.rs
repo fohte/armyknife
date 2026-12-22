@@ -151,6 +151,8 @@ fn wait_for_completion<T>(
         if Instant::now() >= deadline {
             return stop().map(|status| (status, true));
         }
+        // This polls child status through try_wait; a child-exit notification and deadline timer can wake it.
+        // ast-grep-ignore: no-polling-timer
         thread::sleep(PROCESS_CHECK_INTERVAL);
     }
 }

@@ -65,6 +65,45 @@ pub(crate) struct EngineQuotas {
 pub(crate) struct UsageResponse {
     pub(crate) sessions: Vec<SessionUsage>,
     pub(crate) quotas: EngineQuotas,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) cli_proxy_api: Option<CliproxyApiUsage>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CliproxyApiUsage {
+    pub(crate) accounts: Vec<CliproxyApiAccount>,
+    pub(crate) error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CliproxyApiAccount {
+    pub(crate) id: String,
+    pub(crate) label: Option<String>,
+    pub(crate) status: Option<String>,
+    pub(crate) status_message: Option<String>,
+    pub(crate) disabled: bool,
+    pub(crate) unavailable: bool,
+    pub(crate) next_retry_after: Option<serde_json::Value>,
+    pub(crate) cooldowns: Option<serde_json::Value>,
+    pub(crate) quota: CliproxyApiQuota,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CliproxyApiQuota {
+    pub(crate) observed_at: Option<DateTime<Utc>>,
+    pub(crate) five_hour: CliproxyApiQuotaWindow,
+    pub(crate) seven_day: CliproxyApiQuotaWindow,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CliproxyApiQuotaWindow {
+    pub(crate) status: Option<String>,
+    pub(crate) used_percentage: Option<f64>,
+    pub(crate) resets_at: Option<i64>,
 }
 
 impl EngineQuotas {

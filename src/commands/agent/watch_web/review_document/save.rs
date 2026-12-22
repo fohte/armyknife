@@ -10,13 +10,34 @@ use super::{
     review_document_revision, select_review_document,
 };
 
+#[derive(Debug)]
+pub(super) enum ReviewDocumentSaveError {
+    Status(StatusCode),
+    RevisionConflict,
+}
+
+impl ReviewDocumentSaveError {
+    pub(super) fn status_code(self) -> StatusCode {
+        match self {
+            Self::Status(status) => status,
+            Self::RevisionConflict => StatusCode::CONFLICT,
+        }
+    }
+}
+
+impl From<StatusCode> for ReviewDocumentSaveError {
+    fn from(status: StatusCode) -> Self {
+        Self::Status(status)
+    }
+}
+
 pub(super) async fn save_document_for_session(
     load_session: SessionLoader,
     load_review_queue: ReviewQueueLoader,
     session_id: String,
     request: ReviewDocumentEditRequest,
     finish_signal: Option<u8>,
-) -> Result<String, StatusCode> {
+) -> Result<String, ReviewDocumentSaveError> {
     tokio::task::spawn_blocking(move || {
         let session = load_session(&session_id)
             .map_err(|error| {
@@ -27,7 +48,7 @@ pub(super) async fn save_document_for_session(
         let queue = load_review_queue(&session);
         let marker = active_review_document(&session, queue).ok_or(StatusCode::NOT_FOUND)?;
         if marker.id != request.id {
-            return Err(StatusCode::CONFLICT);
+            return Err(StatusCode::CONFLICT.into());
         }
         let review_lock = ReviewDocumentOperationLock::acquire(&marker.path).map_err(|error| {
             tracing::warn!(%error, "failed to lock active review document for editing");
@@ -50,7 +71,7 @@ pub(super) async fn save_document_for_session(
             || current_marker.path != marker.path
             || !review_lock.is_active(&marker.path)
         {
-            return Err(StatusCode::CONFLICT);
+            return Err(StatusCode::CONFLICT.into());
         }
         let current_content = std::fs::read(&marker.path).map_err(|error| {
             tracing::warn!(%error, "failed to read active review document before saving");
@@ -61,11 +82,11 @@ pub(super) async fn save_document_for_session(
             }
         })?;
         if request.revision != review_document_revision(&current_content) {
-            return Err(StatusCode::CONFLICT);
+            return Err(ReviewDocumentSaveError::RevisionConflict);
         }
         let fifo_path = finish_request_fifo_path(&marker.path);
         if !is_fifo(&fifo_path) {
-            return Err(StatusCode::CONFLICT);
+            return Err(StatusCode::CONFLICT.into());
         }
         let mut ack_reader = if finish_signal.is_some() {
             Some(
@@ -96,7 +117,7 @@ pub(super) async fn save_document_for_session(
                     })?;
             if acknowledgement != b'0' {
                 tracing::warn!("review completion handler rejected the finish request");
-                return Err(StatusCode::INTERNAL_SERVER_ERROR);
+                return Err(StatusCode::INTERNAL_SERVER_ERROR.into());
             }
         } else {
             drop(review_lock);
@@ -114,7 +135,7 @@ fn overwrite_review_document(
     path: &std::path::Path,
     content: &[u8],
     expected_revision: &str,
-) -> Result<(), StatusCode> {
+) -> Result<(), ReviewDocumentSaveError> {
     use std::fs;
     use std::io::Write;
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -124,7 +145,7 @@ fn overwrite_review_document(
         StatusCode::INTERNAL_SERVER_ERROR
     })?;
     if !metadata.file_type().is_file() {
-        return Err(StatusCode::CONFLICT);
+        return Err(StatusCode::CONFLICT.into());
     }
 
     let mut staging_name = path.as_os_str().to_os_string();
@@ -164,7 +185,7 @@ fn overwrite_review_document(
             }
         })?;
         if review_document_revision(&current_content) != expected_revision {
-            return Err(StatusCode::CONFLICT);
+            return Err(ReviewDocumentSaveError::RevisionConflict);
         }
 
         let current_metadata = fs::symlink_metadata(path).map_err(|error| {
@@ -175,7 +196,7 @@ fn overwrite_review_document(
             || current_metadata.dev() != metadata.dev()
             || current_metadata.ino() != metadata.ino()
         {
-            return Err(StatusCode::CONFLICT);
+            return Err(StatusCode::CONFLICT.into());
         }
 
         fs::rename(&staging_path, path).map_err(|error| {
@@ -188,7 +209,8 @@ fn overwrite_review_document(
             .map_err(|error| {
                 tracing::warn!(%error, "failed to sync active review document directory");
                 StatusCode::INTERNAL_SERVER_ERROR
-            })
+            })?;
+        Ok(())
     })();
 
     if result.is_err() {

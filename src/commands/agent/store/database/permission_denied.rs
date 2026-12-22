@@ -2,7 +2,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -139,6 +139,14 @@ pub(crate) fn permission_denied_operations(
         return Ok(Vec::new());
     }
     let connection = open_connection(sessions_dir)?;
+    permission_denied_operations_from_connection(&connection, session_id)
+}
+
+pub(super) fn permission_denied_operations_from_connection(
+    connection: &Connection,
+    session_id: &str,
+) -> Result<Vec<PermissionDeniedOperation>> {
+    validate_session_id(session_id)?;
     let mut statement = connection.prepare(
         "SELECT session_id, seq, tool_use_id, tool_name, tool_input, reason, created_at, resolved_at, resolution
          FROM agent_permission_denied WHERE session_id = ?1 ORDER BY seq",

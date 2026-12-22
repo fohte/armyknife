@@ -1,4 +1,11 @@
-import { act, type ReactNode, useState } from 'react'
+import {
+  act,
+  type ReactNode,
+  StrictMode,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
@@ -21,14 +28,23 @@ import {
 import { InboxConversationPanes } from '#components/inbox-conversation-panes'
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { formatMessageTime } from '#components/message-time'
+import { renderConversationAsyncActionItems } from '#components/render-conversation-async-action-items'
 import { SessionConversationCacheProvider } from '#components/session-conversation-cache'
+import { UNTITLED_SESSION_TITLE } from '#components/session-heading'
 import { SessionStatusPanel } from '#components/session-status-panel'
 import { clearSessionAttachments } from '#components/use-composer-message'
+import { useConversationMessageHighlight } from '#components/use-conversation-message-highlight'
+import { useConversationPaneResumeRetry } from '#components/use-conversation-pane-resume-retry'
 import { useConversationStatusPanel } from '#components/use-conversation-status-panel'
 import { useSessionLinkTargets } from '#session-link-targets'
+import {
+  SessionOperationProvider,
+  useSessionOperations,
+} from '#session-operation-context'
 import type {
   BackgroundTask,
   ChatItem,
+  PendingDescendantCard,
   RewindMode,
   Session,
   SessionActions,
@@ -57,6 +73,40 @@ vi.mock('#components/conversation-message', async (importOriginal) => {
   }
 })
 
+vi.mock('#components/use-session-work-type', async () => {
+  const { createEmptySessionWorkType } =
+    await import('#components/use-session-work-type-fixtures.test')
+  return { useSessionWorkType: createEmptySessionWorkType }
+})
+
+class FakeTranscriptEventSource {
+  private readonly listeners = new Map<string, Set<EventListener>>()
+  closed = false
+
+  constructor(readonly url: string) {}
+
+  addEventListener(type: string, listener: EventListener) {
+    const listeners = this.listeners.get(type) ?? new Set<EventListener>()
+    listeners.add(listener)
+    this.listeners.set(type, listeners)
+  }
+
+  removeEventListener(type: string, listener: EventListener) {
+    this.listeners.get(type)?.delete(listener)
+  }
+
+  close() {
+    this.closed = true
+  }
+
+  emitMessage() {
+    const event = new MessageEvent('message', { data: '' })
+    for (const listener of this.listeners.get('message') ?? []) {
+      listener(event)
+    }
+  }
+}
+
 const session: Session = {
   id: 'sample-session',
   category: 'needs_action',
@@ -83,6 +133,203 @@ const actions: SessionActions = {
   rewind: false,
 }
 
+it('retries a stuck resume through the session operation and Activity flow', async () => {
+  let startup: 'stuck' | 'pending' = 'stuck'
+  const retryCompletions: Array<() => void> = []
+  const fetchMock = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.endsWith('/messages?limit=100')) {
+      return Promise.resolve(jsonResponse(messagesResponse([])))
+    }
+    if (url.endsWith('/actions')) {
+      return Promise.resolve(
+        jsonResponse({
+          ...endedActions,
+          startup,
+          startupAt: '2026-01-01T05:32:00.000Z',
+        }),
+      )
+    }
+    if (url.endsWith('/resume/retry')) {
+      return new Promise<Response>((resolve) => {
+        retryCompletions.push(() => {
+          startup = 'pending'
+          resolve(jsonResponse({ ok: true }))
+        })
+      })
+    }
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetchMock)
+
+  function RetryHarness() {
+    const feedback = useOptionalAsyncActionFeedback()
+    const { pendingOperations } = useSessionOperations()
+    return (
+      <>
+        <output data-testid="retry-operation">
+          {feedback?.actions
+            .map(({ kind, status }) => `${kind}:${status}`)
+            .join('|') ?? ''}
+        </output>
+        <output data-testid="pending-operation">
+          {pendingOperations.map(({ operation }) => operation.type).join('|')}
+        </output>
+        <ConversationPane
+          session={endedSession}
+          refreshKey={0}
+          sessionTreeRefreshKey={0}
+          shouldSkipSessionTreeFetch
+          onSelectSession={() => undefined}
+          onClose={() => undefined}
+        />
+      </>
+    )
+  }
+
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <AsyncActionFeedbackProvider>
+        <SessionOperationProvider>
+          <RetryHarness />
+        </SessionOperationProvider>
+      </AsyncActionFeedbackProvider>,
+    )
+  })
+  const retryReady = await waitForState(() =>
+    Array.from(
+      container.querySelectorAll<HTMLButtonElement>(
+        '.stuck-session-band-actions button',
+      ),
+    ).some((button) => button.textContent === 'Retry'),
+  )
+  if (!retryReady) throw new Error('Expected the stuck session Retry button')
+  const retryButton = requireElement(
+    Array.from(
+      container.querySelectorAll<HTMLButtonElement>(
+        '.stuck-session-band-actions button',
+      ),
+    ).find((button) => button.textContent === 'Retry') ?? null,
+  )
+  await userEvent.click(retryButton)
+  const requestStarted = await waitForState(() =>
+    fetchMock.mock.calls.some(([input]) =>
+      requestUrl(input).endsWith('/resume/retry'),
+    ),
+  )
+  if (!requestStarted) throw new Error('Expected the resume retry request')
+  const retryDisabledDuringRequest = retryButton.disabled
+  if (retryCompletions.length === 0) {
+    throw new Error('Expected a pending retry request')
+  }
+  for (const complete of retryCompletions) complete()
+  const retryCompleted = await waitForState(
+    () =>
+      container.querySelector('[data-testid="retry-operation"]')
+        ?.textContent === 'resume_retry:resumeRetried',
+  )
+  if (!retryCompleted) throw new Error('Expected the resume retry result')
+
+  const retryResult = () => ({
+    retryRequests: fetchMock.mock.calls
+      .map(([input, init]) => ({
+        url: requestUrl(input),
+        method: init?.method ?? 'GET',
+      }))
+      .filter(({ url }) => url.endsWith('/resume/retry')),
+    activity: container.querySelector('[data-testid="retry-operation"]')
+      ?.textContent,
+    pendingOperation: container.querySelector(
+      '[data-testid="pending-operation"]',
+    )?.textContent,
+    retryDisabledDuringRequest,
+  })
+  expect(retryResult()).toEqual({
+    retryRequests: [
+      { url: '/api/sessions/sample-session/resume/retry', method: 'POST' },
+    ],
+    activity: 'resume_retry:resumeRetried',
+    pendingOperation: '',
+    retryDisabledDuringRequest: true,
+  })
+})
+
+it('refreshes actions when the retry request fails', async () => {
+  const fetchMock = vi.fn<typeof fetch>(() =>
+    Promise.resolve(
+      jsonResponse({ error: 'session startup is not stuck' }, 409),
+    ),
+  )
+  vi.stubGlobal('fetch', fetchMock)
+  const refreshActions = vi.fn<() => Promise<boolean>>().mockResolvedValue(true)
+
+  function RetryFailureHarness() {
+    const { run } = useSessionOperations()
+    const [outcome, setOutcome] = useState('pending')
+    const { retryResume } = useConversationPaneResumeRetry({
+      sessionId: 'sample-session',
+      sessionTitle: 'Choose a retry policy',
+      timelineIndex: 0,
+      refreshActions,
+      setError: () => {},
+      run,
+    })
+
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => {
+            void retryResume().then((result) => {
+              setOutcome(String(result))
+            })
+          }}
+        >
+          Retry
+        </button>
+        <output data-testid="retry-outcome">{outcome}</output>
+      </>
+    )
+  }
+
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionOperationProvider>
+        <RetryFailureHarness />
+      </SessionOperationProvider>,
+    )
+  })
+  const retryButton = requireElement(
+    container.querySelector<HTMLButtonElement>('button'),
+  )
+  await userEvent.click(retryButton)
+  const completed = await waitForState(
+    () =>
+      container.querySelector('[data-testid="retry-outcome"]')?.textContent ===
+      'false',
+  )
+  if (!completed) throw new Error('Expected the failed retry result')
+
+  const retryFailureResult = () => ({
+    requests: fetchMock.mock.calls.map(([input, init]) => ({
+      url: requestUrl(input),
+      method: init?.method ?? 'GET',
+    })),
+    refreshCalls: refreshActions.mock.calls.length,
+    outcome: container.querySelector('[data-testid="retry-outcome"]')
+      ?.textContent,
+  })
+  expect(retryFailureResult()).toEqual({
+    requests: [
+      { url: '/api/sessions/sample-session/resume/retry', method: 'POST' },
+    ],
+    refreshCalls: 1,
+    outcome: 'false',
+  })
+})
+
 const codexTerminalActions: SessionActions = {
   message: true,
   answerQuestion: false,
@@ -102,6 +349,13 @@ const endedActions: SessionActions = {
   message: false,
   answerQuestion: false,
   resume: true,
+  interrupt: false,
+}
+
+const legacyEndedActions: SessionActions = {
+  ...actions,
+  message: false,
+  answerQuestion: false,
   interrupt: false,
 }
 
@@ -158,9 +412,10 @@ function messagesResponse(
     stableStart?: number
     stableEnd?: number
     stableDigest?: string
-    decisions?: Extract<ChatItem, { type: 'decision' }>[]
     hasUnansweredProposal?: boolean
     activeQuestionIndex?: number | null
+    messageImageSources?: Record<string, Record<string, string | null>>
+    pendingDescendantCards?: PendingDescendantCard[]
   } = { start: 0, total: messages.length },
 ) {
   const activeQuestionIndex = messages.findLastIndex(
@@ -168,6 +423,9 @@ function messagesResponse(
   )
   return {
     messages,
+    ...(metadata.pendingDescendantCards === undefined
+      ? {}
+      : { pendingDescendantCards: metadata.pendingDescendantCards }),
     backgroundTasks,
     ...(metadata.epoch === undefined ? {} : { epoch: metadata.epoch }),
     ...(metadata.olderCursor === undefined
@@ -187,12 +445,9 @@ function messagesResponse(
     ...(metadata.stableDigest === undefined
       ? {}
       : { stableDigest: metadata.stableDigest }),
-    decisions:
-      metadata.decisions ??
-      messages.filter(
-        (message): message is Extract<ChatItem, { type: 'decision' }> =>
-          message.type === 'decision',
-      ),
+    ...(metadata.messageImageSources === undefined
+      ? {}
+      : { messageImageSources: metadata.messageImageSources }),
     hasUnansweredProposal:
       metadata.hasUnansweredProposal ??
       messages.some(
@@ -283,6 +538,75 @@ function requireElement<T extends Element>(element: T | null): T {
   return element
 }
 
+function LinkedMessageHighlightHarness({
+  messages,
+  onConsumed,
+  linkedMessageLookupFailed = false,
+  linkedMessageLookupPending = false,
+}: {
+  messages: readonly ChatItem[]
+  onConsumed: () => void
+  linkedMessageLookupFailed?: boolean
+  linkedMessageLookupPending?: boolean
+}) {
+  const scrollRef = useRef<HTMLDivElement>(null)
+  useConversationMessageHighlight({
+    loading: false,
+    linkedMessageLookupFailed,
+    linkedMessageLookupPending,
+    linkedMessage: {
+      id: 'fixture-linked-message',
+      onConsumed,
+    },
+    messages,
+    scrollRef,
+  })
+  return (
+    <div ref={scrollRef}>
+      {messages.map((message) =>
+        'id' in message ? (
+          <article key={message.id} data-message-id={message.id} />
+        ) : null,
+      )}
+    </div>
+  )
+}
+
+function renderLinkedMessageHighlight(
+  messages: readonly ChatItem[],
+  onConsumed: () => void,
+  strictMode = false,
+  linkedMessageLookupFailed = false,
+  linkedMessageLookupPending = false,
+) {
+  root ??= createRoot(container)
+  act(() => {
+    const harness = (
+      <LinkedMessageHighlightHarness
+        messages={messages}
+        onConsumed={onConsumed}
+        linkedMessageLookupFailed={linkedMessageLookupFailed}
+        linkedMessageLookupPending={linkedMessageLookupPending}
+      />
+    )
+    root?.render(strictMode ? <StrictMode>{harness}</StrictMode> : harness)
+  })
+}
+
+function repositoryNameMinimumMatchesTextLimit(repositoryName: HTMLElement) {
+  const text = repositoryName.firstChild
+  if (!(text instanceof Text)) return false
+
+  const expectedMinimum = document.createElement('span')
+  expectedMinimum.style.font = window.getComputedStyle(repositoryName).font
+  expectedMinimum.style.minWidth = `${String(Math.min(text.length, 10))}ch`
+  document.body.append(expectedMinimum)
+  const expectedWidth = window.getComputedStyle(expectedMinimum).minWidth
+  expectedMinimum.remove()
+
+  return window.getComputedStyle(repositoryName).minWidth === expectedWidth
+}
+
 function stubResizeObserver() {
   const observers: Array<{
     callback: ResizeObserverCallback
@@ -360,14 +684,45 @@ function scrollToPosition(scroll: HTMLDivElement, scrollTop: number) {
   })
 }
 
+function scrollMessageGapIntoView() {
+  const gap = container.querySelector<HTMLElement>('.conversation-message-gap')
+  const scrollRoot = gap?.closest('.conversation-scroll')
+  if (gap === null || scrollRoot === null || scrollRoot === undefined) {
+    throw new Error('The conversation gap is not mounted')
+  }
+  Object.defineProperty(gap, 'getBoundingClientRect', {
+    configurable: true,
+    value: () => new DOMRect(0, 0, 200, 40),
+  })
+  Object.defineProperty(scrollRoot, 'getBoundingClientRect', {
+    configurable: true,
+    value: () => new DOMRect(0, 0, 200, 100),
+  })
+  act(() => {
+    scrollRoot.dispatchEvent(new Event('scroll'))
+  })
+}
+
 async function waitForState(condition: () => boolean) {
   const deadline = Date.now() + 1000
-  await act(async () => {
-    while (!condition() && Date.now() < deadline) {
+  while (!condition() && Date.now() < deadline) {
+    await act(async () => {
       await new Promise((resolve) => window.setTimeout(resolve, 10))
-    }
-  })
+    })
+  }
   return condition()
+}
+
+async function waitForMessagePage(
+  prerequisiteMet: () => boolean,
+  messageId: string,
+) {
+  const pageLoaded = await waitForState(
+    () =>
+      prerequisiteMet() &&
+      container.querySelector(`[data-message-id="${messageId}"]`) !== null,
+  )
+  if (!pageLoaded) throw new Error(`Message page did not load: ${messageId}`)
 }
 
 function normalizeAsyncActionLineTime(text: string | null | undefined) {
@@ -475,6 +830,200 @@ function renderView(
   })
 }
 
+function LinkedMessageMissingNoticeHarness({
+  isMobile = false,
+}: {
+  isMobile?: boolean
+}) {
+  const [visible, setVisible] = useState(true)
+  return (
+    <ConversationPaneView
+      session={session}
+      messages={[]}
+      actions={actions}
+      loading={false}
+      error={null}
+      linkedMessageMissing={visible}
+      onDismissLinkedMessageMissing={() => {
+        setVisible(false)
+      }}
+      onAction={() => Promise.resolve(true)}
+      onSelectSession={() => undefined}
+      isMobile={isMobile}
+    />
+  )
+}
+
+it.each([
+  { input: 'dismiss', isMobile: false },
+  { input: 'wheel', isMobile: false },
+  { input: 'touch', isMobile: true },
+  { input: 'keyboard', isMobile: false },
+])(
+  'hides the missing linked message notice on $input input',
+  async ({ input, isMobile }) => {
+    root ??= createRoot(container)
+    act(() => {
+      root?.render(<LinkedMessageMissingNoticeHarness isMobile={isMobile} />)
+    })
+
+    const snapshot = () => ({
+      notice: container.querySelector('.conversation-link-missing-notice')
+        ?.textContent,
+      composerDisabled:
+        container.querySelector<HTMLTextAreaElement>('[aria-label="Message"]')
+          ?.disabled ?? null,
+    })
+    expect(snapshot()).toEqual({
+      notice:
+        'The linked message is no longer in this sessionShowing the latest messages.',
+      composerDisabled: false,
+    })
+
+    if (input === 'dismiss') {
+      await userEvent.click(
+        requireElement(
+          container.querySelector<HTMLButtonElement>(
+            '.conversation-link-missing-dismiss',
+          ),
+        ),
+      )
+    } else if (input === 'wheel') {
+      act(() => {
+        requireElement(
+          container.querySelector<HTMLElement>('.conversation-scroll'),
+        ).dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 24 }))
+      })
+    } else if (input === 'touch') {
+      act(() => {
+        requireElement(
+          container.querySelector<HTMLElement>('.conversation-scroll'),
+        ).dispatchEvent(new Event('touchmove', { bubbles: true }))
+      })
+    } else {
+      act(() => {
+        const scroll = requireElement(
+          container.querySelector<HTMLElement>('.conversation-scroll'),
+        )
+        scroll.focus()
+        scroll.dispatchEvent(
+          new KeyboardEvent('keydown', { bubbles: true, key: 'PageDown' }),
+        )
+      })
+    }
+
+    expect(snapshot()).toEqual({ notice: undefined, composerDisabled: false })
+  },
+)
+
+it('opens phone message actions on tap and closes them on an outside tap', () => {
+  renderView(
+    vi.fn().mockResolvedValue(true),
+    session,
+    () => undefined,
+    [{ type: 'user', id: 'fixture-message', text: 'A fictional request.' }],
+    actions,
+    true,
+  )
+  const message = requireElement(
+    container.querySelector<HTMLElement>('.chat-user-group .message-actions'),
+  )
+  act(() => {
+    message.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerType: 'touch',
+        button: 0,
+      }),
+    )
+    message.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  })
+  const menuAfterMessageTap = message.getAttribute('data-menu-open')
+  const outside = requireElement(
+    container.querySelector('.conversation-header'),
+  )
+  act(() => {
+    outside.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerType: 'touch',
+        button: 0,
+      }),
+    )
+  })
+
+  const actual = `${menuAfterMessageTap ?? ''}\n${message.getAttribute('data-menu-open') ?? ''}`
+  expect(actual).toEqual('true\n')
+})
+
+function renderHeaderWithWorktreePath(
+  worktreePath: string | null,
+  isMobile = true,
+) {
+  renderView(
+    vi.fn().mockResolvedValue(true),
+    {
+      ...session,
+      branch: 'feature/queue-recovery',
+      worktreePath,
+    },
+    undefined,
+    [],
+    actions,
+    isMobile,
+  )
+  return requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-worktree-path-trigger, .session-branch',
+    ),
+  )
+}
+
+function renderLinkedWindowView(
+  messages: readonly ChatItem[],
+  latestMessages: readonly ChatItem[],
+  onBackToLatest: () => void,
+) {
+  renderedSessionIds.add(session.id)
+  root ??= createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionLinkContextHarness
+        sessions={[]}
+        onSelectSession={() => undefined}
+      >
+        <ConversationPaneView
+          session={session}
+          messages={latestMessages}
+          start={0}
+          latestStart={100}
+          linkedWindowMessages={messages}
+          linkedWindowStart={0}
+          newerStart={messages.length}
+          linkedWindow
+          onBackToLatest={onBackToLatest}
+          actions={actions}
+          loading={false}
+          error={null}
+          onAction={() => Promise.resolve(true)}
+          onSelectSession={() => undefined}
+        />
+      </SessionLinkContextHarness>,
+    )
+  })
+}
+
+function getCompactingStatusSnapshot() {
+  return {
+    workingStatus: container.querySelector('.conversation-status-band-label')
+      ?.textContent,
+    detail:
+      container.querySelector('.conversation-status-band-inline-detail')
+        ?.textContent ?? null,
+    inProgressItems: container.querySelectorAll('.tool-in-progress').length,
+  }
+}
+
 it('keeps the phone composer reachable when several merge rows fill the viewport', () => {
   container.style.cssText =
     'position: fixed; inset: 0 auto auto 0; width: 390px; height: 260px'
@@ -527,6 +1076,57 @@ it('keeps the phone composer reachable when several merge rows fill the viewport
     sendButtonVisible: true,
   })
 })
+
+it.each([
+  {
+    description: 'a conflicting pull request',
+    mergeable: 'CONFLICTING' as const,
+    expectedRows: 0,
+  },
+  {
+    description: 'a mergeable pull request',
+    mergeable: 'MERGEABLE' as const,
+    expectedRows: 1,
+  },
+  {
+    description: 'a pull request with unknown mergeability',
+    mergeable: 'UNKNOWN' as const,
+    expectedRows: 1,
+  },
+])(
+  'shows $expectedRows merge band rows for $description',
+  ({ mergeable, expectedRows }) => {
+    const pullRequest = {
+      number: 42,
+      state: 'Open' as const,
+      owner: 'example-org',
+      repo: 'example-service',
+      title: 'Update service behavior',
+      url: 'https://github.com/example-org/example-service/pull/42',
+      headSha: 'fixture-head-sha',
+      mergeable,
+      ciState: 'Successful' as const,
+      isCurrentBranch: true,
+    }
+    renderView(
+      () => Promise.resolve(true),
+      { ...session, pullRequest, pullRequests: [pullRequest] },
+      undefined,
+      [],
+      actions,
+      true,
+    )
+
+    const snapshot = () => ({
+      mergeRows: container.querySelectorAll('.merge-band-row').length,
+      mergeButtons: container.querySelectorAll('.merge-band button').length,
+    })
+    expect(snapshot()).toEqual({
+      mergeRows: expectedRows,
+      mergeButtons: expectedRows,
+    })
+  },
+)
 
 it('resumes an ended session and restores the composer after it becomes active', async () => {
   let resolveResume: ((success: boolean) => void) | undefined
@@ -597,6 +1197,25 @@ it('resumes an ended session and restores the composer after it becomes active',
   expect(getActual()).toEqual(expected)
 })
 
+it('keeps legacy ended sessions resumable when actions omit resume', () => {
+  renderView(
+    () => Promise.resolve(true),
+    endedSession,
+    () => undefined,
+    [],
+    legacyEndedActions,
+  )
+
+  const resumeButton = requireElement(
+    container.querySelector<HTMLButtonElement>('.conversation-ended-resume'),
+  )
+  const actual = () => ({
+    label: resumeButton.textContent,
+    disabled: resumeButton.disabled,
+  })
+  expect(actual()).toEqual({ label: 'Resume', disabled: false })
+})
+
 it('disables Resume when the session has no tmux location', () => {
   renderView(
     () => Promise.resolve(true),
@@ -613,13 +1232,88 @@ it('disables Resume when the session has no tmux location', () => {
     label: resumeButton.textContent,
     disabled: resumeButton.disabled,
     title: resumeButton.title,
+    hint: container.querySelector('.conversation-ended-hint')?.textContent,
   })
   expect(actual()).toEqual({
     label: 'Resume',
     disabled: true,
     title: 'This session has no tmux location',
+    hint: ' · Resume is unavailable because this session has no tmux location',
   })
 })
+
+it('explains why Resume is disabled when the working directory is missing', () => {
+  renderView(
+    () => Promise.resolve(true),
+    endedSession,
+    () => undefined,
+    [],
+    {
+      ...endedActions,
+      resume: false,
+      resumeDisabledReason: 'workingDirectoryMissing',
+    },
+  )
+
+  const resumeButton = requireElement(
+    container.querySelector<HTMLButtonElement>('.conversation-ended-resume'),
+  )
+  const actual = () => ({
+    label: resumeButton.textContent,
+    disabled: resumeButton.disabled,
+    title: resumeButton.title,
+    hint: container.querySelector('.conversation-ended-hint')?.textContent,
+  })
+  expect(actual()).toEqual({
+    label: 'Resume',
+    disabled: true,
+    title: 'This session’s working directory does not exist',
+    hint: ' · Resume is unavailable because this session’s working directory does not exist',
+  })
+})
+
+it.each([
+  [
+    'no tmux location',
+    'noTmux',
+    'Resume is unavailable because this session has no tmux location',
+  ],
+  [
+    'a missing working directory',
+    'workingDirectoryMissing',
+    'Resume is unavailable because this session’s working directory does not exist',
+  ],
+] as const)(
+  'shows the disabled reason on mobile with %s',
+  (_condition, reason, hint) => {
+    renderView(
+      () => Promise.resolve(true),
+      endedSession,
+      () => undefined,
+      [],
+      { ...endedActions, resume: false, resumeDisabledReason: reason },
+      true,
+    )
+
+    const resumeButton = requireElement(
+      container.querySelector<HTMLButtonElement>('.conversation-ended-resume'),
+    )
+    const actual = () => ({
+      mobile: container
+        .querySelector('.conversation-pane')
+        ?.getAttribute('data-mobile'),
+      label: resumeButton.textContent,
+      disabled: resumeButton.disabled,
+      hint: container.querySelector('.conversation-ended-hint')?.textContent,
+    })
+    expect(actual()).toEqual({
+      mobile: 'true',
+      label: 'Resume session',
+      disabled: true,
+      hint: ` · ${hint}`,
+    })
+  },
+)
 
 type SettleResumeRequest = (
   resolve: (success: boolean) => void,
@@ -796,7 +1490,6 @@ function treeNode(
     task: null,
     repo: session.repo,
     vibeMode: { mode: 'disabled' },
-    decisionCount: 0,
     pullRequest: null,
   }
 }
@@ -828,6 +1521,8 @@ function renderInboxPanes(
     lastUpdatedAt: 0,
     showAllInProgress: false,
     onShowMore: () => undefined,
+    showAllWaiting: false,
+    onShowMoreWaiting: () => undefined,
     onSelect: () => undefined,
     laterExpanded: false,
     onToggleLater: () => undefined,
@@ -837,6 +1532,8 @@ function renderInboxPanes(
     onSelectToday: () => undefined,
     inProgressExpanded: false,
     onToggleInProgress: () => undefined,
+    waitingExpanded: true,
+    onToggleWaiting: () => undefined,
     doneExpanded: false,
     onToggleDone: () => undefined,
   }
@@ -1369,6 +2066,7 @@ function mockConversationMessageBounds(
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('EventSource', FakeTranscriptEventSource)
   optimizeImageAttachmentMock.mockReset()
   optimizeImageAttachmentMock.mockImplementation((file) =>
     Promise.resolve(file),
@@ -1535,6 +2233,2759 @@ it('posts a message when randomUUID is unavailable', async () => {
       },
     ],
     alert: null,
+  })
+})
+
+it('shows the normal latest conversation when a replacement linked lookup fails', async () => {
+  const firstMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-first-linked-message',
+    text: 'The first linked message.',
+  }
+  const tailMessages = Array.from({ length: 100 }, (_, index) => ({
+    type: 'assistant' as const,
+    id: `fixture-window-tail-${String(index)}`,
+    text: `Tail message ${String(index)}.`,
+  }))
+  let setSecondLink: (() => void) | undefined
+  let clearSecondLink: (() => void) | undefined
+  let reopenSecondLink: (() => void) | undefined
+  let refreshLatestAgain: (() => void) | undefined
+  const latestRefreshRequests: string[] = []
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('stableDigest=fixture-latest-digest')) {
+      latestRefreshRequests.push(url)
+    }
+    if (
+      url.endsWith('/messages?limit=100') ||
+      url.includes('stableDigest=fixture-latest-digest')
+    ) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse(tailMessages, [], {
+            start: 20,
+            total: 120,
+            epoch: 'fixture-window-epoch',
+            stableStart: 20,
+            stableEnd: 120,
+            stableDigest: 'fixture-latest-digest',
+          }),
+        ),
+      )
+    }
+    if (
+      url ===
+      '/api/sessions/sample-session/messages?around=fixture-first-linked-message'
+    ) {
+      return Promise.resolve(
+        jsonResponse({
+          messages: [firstMessage],
+          backgroundTasks: [],
+          start: 0,
+          total: 120,
+          hasUnansweredProposal: false,
+          activeQuestionIndex: null,
+          epoch: 'fixture-window-epoch',
+        }),
+      )
+    }
+    if (
+      url ===
+      '/api/sessions/sample-session/messages?from=20&limit=100&epoch=fixture-window-epoch'
+    ) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse(tailMessages, [], {
+            start: 20,
+            total: 120,
+            epoch: 'fixture-window-epoch',
+          }),
+        ),
+      )
+    }
+    if (
+      url ===
+      '/api/sessions/sample-session/messages?around=fixture-second-linked-message'
+    ) {
+      return Promise.resolve(
+        jsonResponse({ error: 'Temporary message lookup failure.' }, 503),
+      )
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+
+  function LinkedLookupHarness() {
+    const [linkedMessageId, setLinkedMessageId] = useState<string | null>(
+      'fixture-first-linked-message',
+    )
+    const [refreshKey, setRefreshKey] = useState(0)
+    setSecondLink = () => {
+      setLinkedMessageId('fixture-second-linked-message')
+      setRefreshKey(1)
+    }
+    clearSecondLink = () => {
+      setLinkedMessageId(null)
+      setRefreshKey(3)
+    }
+    reopenSecondLink = () => {
+      setLinkedMessageId('fixture-second-linked-message')
+      setRefreshKey(4)
+    }
+    refreshLatestAgain = () => {
+      setRefreshKey(2)
+    }
+    return (
+      <ConversationPane
+        session={session}
+        refreshKey={refreshKey}
+        sessionTreeRefreshKey={0}
+        linkedMessage={
+          linkedMessageId === null
+            ? null
+            : { id: linkedMessageId, onConsumed: () => {} }
+        }
+        onSelectSession={() => {}}
+      />
+    )
+  }
+
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionOperationProvider>
+        <LinkedLookupHarness />
+      </SessionOperationProvider>,
+    )
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.conversation-back-to-latest') !== null &&
+      container.querySelector('[data-message-id="fixture-window-tail-0"]') !==
+        null,
+  )
+  act(() => {
+    setSecondLink?.()
+  })
+  await waitForState(() =>
+    fetcher.mock.calls.some(([input]) =>
+      requestUrl(input).endsWith(
+        '/messages?around=fixture-second-linked-message',
+      ),
+    ),
+  )
+  await waitForState(
+    () =>
+      container.querySelector('.conversation-back-to-latest') === null &&
+      container.querySelector(
+        '[data-message-id="fixture-first-linked-message"]',
+      ) === null &&
+      container.querySelector('[data-message-id="fixture-window-tail-0"]') !==
+        null,
+  )
+  act(() => {
+    refreshLatestAgain?.()
+  })
+  await waitForState(() => latestRefreshRequests.length === 2)
+  act(() => {
+    clearSecondLink?.()
+  })
+  await waitForState(() => latestRefreshRequests.length === 3)
+  act(() => {
+    reopenSecondLink?.()
+  })
+  await waitForState(
+    () =>
+      fetcher.mock.calls.filter(([input]) =>
+        requestUrl(input).endsWith(
+          '/messages?around=fixture-second-linked-message',
+        ),
+      ).length === 2 && latestRefreshRequests.length === 4,
+  )
+
+  const snapshot = () => ({
+    backToLatest: container.querySelector('.conversation-back-to-latest'),
+    linkedWindowMessageCount: container.querySelectorAll(
+      '[data-message-id="fixture-first-linked-message"]',
+    ).length,
+    latestMessages: {
+      count: container.querySelectorAll(
+        '[data-message-id^="fixture-window-tail-"]',
+      ).length,
+      first: container
+        .querySelector('[data-message-id="fixture-window-tail-0"]')
+        ?.textContent.replace('Copy link', ''),
+      last: container
+        .querySelector('[data-message-id="fixture-window-tail-99"]')
+        ?.textContent.replace('Copy link', ''),
+    },
+    lookupFailures: fetcher.mock.calls
+      .map(([input]) => requestUrl(input))
+      .filter((url) => url.includes('around=fixture-second-linked-message'))
+      .length,
+    latestRefreshCount: latestRefreshRequests.length,
+    alert: container.querySelector('[role="alert"]')?.textContent ?? null,
+  })
+  expect(snapshot()).toEqual({
+    backToLatest: null,
+    linkedWindowMessageCount: 0,
+    latestMessages: {
+      count: 100,
+      first: 'Tail message 0.',
+      last: 'Tail message 99.',
+    },
+    lookupFailures: 2,
+    latestRefreshCount: 4,
+    alert: 'Could not open the linked message. Reopen the link to retry.',
+  })
+})
+
+it.each([
+  {
+    scenario: 'the latest poll has added messages since the prior refresh',
+    additionalLatestMessages: 3,
+    includesQueuedUser: false,
+  },
+  {
+    scenario: 'a queued user item sits outside transcript offsets',
+    additionalLatestMessages: 0,
+    includesQueuedUser: true,
+  },
+])(
+  'keeps the linked window and latest boundary contiguous when $scenario',
+  async ({ additionalLatestMessages, includesQueuedUser }) => {
+    const linkedMessageId = 'fixture-boundary-message-20'
+    const epoch = 'fixture-boundary-epoch'
+    const queuedUser: ChatItem = {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'A pending transcript item.' }],
+      queuedPromptId: 'fixture-boundary-queued-prompt',
+    }
+    const makeLatestMessages = (count: number) => [
+      ...Array.from({ length: count }, (_, offset) => ({
+        type: 'assistant' as const,
+        id: `fixture-boundary-message-${String(100 + offset)}`,
+        text: `Latest message ${String(100 + offset)}.`,
+      })),
+      ...(includesQueuedUser ? [queuedUser] : []),
+    ]
+    const staleLatestMessages = makeLatestMessages(100)
+    const refreshedLatestMessages = makeLatestMessages(
+      100 + additionalLatestMessages,
+    )
+    const aroundTotal = 200 + additionalLatestMessages
+    const staleTotal = 200 + (includesQueuedUser ? 1 : 0)
+    const aroundMessages = Array.from({ length: 41 }, (_, index) => ({
+      type: 'assistant' as const,
+      id: `fixture-boundary-message-${String(index)}`,
+      text: `Around message ${String(index)}.`,
+    }))
+    const gapMessages = Array.from({ length: 59 }, (_, offset) => ({
+      type: 'assistant' as const,
+      id: `fixture-boundary-message-${String(41 + offset)}`,
+      text: `Gap message ${String(41 + offset)}.`,
+    }))
+    const fetcher = vi.fn<typeof fetch>((input) => {
+      const url = requestUrl(input)
+      if (url.includes('around=fixture-boundary-message-20')) {
+        return Promise.resolve(
+          jsonResponse({
+            ...messagesResponse(aroundMessages, [], {
+              start: 0,
+              total: aroundTotal,
+              epoch,
+            }),
+            newerCount: aroundTotal - aroundMessages.length,
+          }),
+        )
+      }
+      if (url.endsWith('/messages?limit=100')) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse(staleLatestMessages, [], {
+              start: 100,
+              total: staleTotal,
+              epoch,
+              stableStart: 100,
+              stableEnd: staleTotal,
+              stableDigest: 'fixture-boundary-digest-before',
+            }),
+          ),
+        )
+      }
+      if (url.includes('stableDigest=fixture-boundary-digest-before')) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse(refreshedLatestMessages, [], {
+              start: 100,
+              total: aroundTotal + (includesQueuedUser ? 1 : 0),
+              epoch,
+              stableStart: 100,
+              stableEnd: aroundTotal + (includesQueuedUser ? 1 : 0),
+              stableDigest: 'fixture-boundary-digest-after',
+            }),
+          ),
+        )
+      }
+      if (url.includes('from=41&limit=100')) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse(gapMessages, [], {
+              start: 41,
+              total: aroundTotal,
+              epoch,
+            }),
+          ),
+        )
+      }
+      if (url.endsWith('/actions'))
+        return Promise.resolve(jsonResponse(actions))
+      return Promise.resolve(jsonResponse({}))
+    })
+    vi.stubGlobal('fetch', fetcher)
+    vi.stubGlobal('IntersectionObserver', undefined)
+    let openLinkedMessage: (() => void) | undefined
+
+    function LinkedBoundaryHarness() {
+      const [messageId, setMessageId] = useState<string | null>(null)
+      const [refreshKey, setRefreshKey] = useState(0)
+      openLinkedMessage = () => {
+        setMessageId(linkedMessageId)
+        setRefreshKey(1)
+      }
+      return (
+        <ConversationPane
+          session={session}
+          refreshKey={refreshKey}
+          sessionTreeRefreshKey={0}
+          linkedMessage={
+            messageId === null
+              ? null
+              : { id: messageId, onConsumed: () => undefined }
+          }
+          onSelectSession={() => undefined}
+        />
+      )
+    }
+
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <SessionOperationProvider>
+          <LinkedBoundaryHarness />
+        </SessionOperationProvider>,
+      )
+    })
+    await waitForState(
+      () =>
+        container.querySelector(
+          '[data-message-id="fixture-boundary-message-199"]',
+        ) !== null,
+    )
+    act(() => {
+      openLinkedMessage?.()
+    })
+    await waitForState(
+      () =>
+        container.querySelector(`[data-message-id="${linkedMessageId}"]`) !==
+          null &&
+        container.querySelector(
+          `[data-message-id="fixture-boundary-message-${String(199 + additionalLatestMessages)}"]`,
+        ) !== null,
+    )
+    if (
+      !fetcher.mock.calls.some(([input]) =>
+        requestUrl(input).includes('from=41&limit=100'),
+      ) &&
+      container.querySelector('.conversation-message-gap') !== null
+    ) {
+      scrollMessageGapIntoView()
+    }
+    await waitForState(
+      () => container.querySelector('.conversation-message-gap') === null,
+    )
+
+    const expectedTranscriptCount = 200 + additionalLatestMessages
+    const expectedIds = Array.from(
+      { length: expectedTranscriptCount },
+      (_, index) => `fixture-boundary-message-${String(index)}`,
+    )
+    const snapshot = () => ({
+      gap:
+        container.querySelector('.conversation-message-gap')?.textContent ??
+        null,
+      messageIds: Array.from(
+        container.querySelectorAll<HTMLElement>(
+          '[data-message-id^="fixture-boundary-message-"]',
+        ),
+        (element) => element.dataset['messageId'],
+      ),
+      queuedUserCount: container.querySelectorAll('.chat-user-group').length,
+      gapRequests: fetcher.mock.calls
+        .map(([input]) => requestUrl(input))
+        .filter((url) => url.includes('from=41&limit=100')),
+    })
+    expect(snapshot()).toEqual({
+      gap: null,
+      messageIds: expectedIds,
+      queuedUserCount: includesQueuedUser ? 1 : 0,
+      gapRequests: [
+        `/api/sessions/sample-session/messages?from=41&limit=100&epoch=${epoch}`,
+      ],
+    })
+  },
+)
+
+it('shows the requested page count and singular gap labels while loading', async () => {
+  const epoch = 'fixture-gap-loading-count-epoch'
+  const targetId = 'fixture-gap-loading-count-linked-message'
+  const target = {
+    type: 'assistant' as const,
+    id: targetId,
+    text: 'The linked message.',
+  }
+  const latestMessages = Array.from({ length: 100 }, (_, offset) => {
+    const index = 102 + offset
+    return {
+      type: 'assistant' as const,
+      id: `fixture-gap-loading-count-message-${String(index)}`,
+      text: `Latest message ${String(index)}.`,
+    }
+  })
+  const firstGapPage = Array.from({ length: 100 }, (_, offset) => {
+    const index = 1 + offset
+    return {
+      type: 'assistant' as const,
+      id: `fixture-gap-loading-count-message-${String(index)}`,
+      text: `Gap message ${String(index)}.`,
+    }
+  })
+  const lastGapPage = [
+    {
+      type: 'assistant' as const,
+      id: 'fixture-gap-loading-count-message-101',
+      text: 'Gap message 101.',
+    },
+  ]
+  let finishFirstPage: ((response: Response) => void) | undefined
+  let finishLastPage: ((response: Response) => void) | undefined
+  const messageRequestPaths: string[] = []
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('/messages?')) messageRequestPaths.push(url)
+    if (url.endsWith(`/messages?around=${targetId}`)) {
+      return Promise.resolve(
+        jsonResponse({
+          ...messagesResponse([target], [], { start: 0, total: 202, epoch }),
+          newerCount: 201,
+        }),
+      )
+    }
+    if (url.endsWith('/messages?limit=100')) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse(latestMessages, [], {
+            start: 102,
+            total: 202,
+            epoch,
+            stableStart: 102,
+            stableEnd: 202,
+            stableDigest: 'fixture-gap-loading-count-digest',
+          }),
+        ),
+      )
+    }
+    if (url.includes('from=1&limit=100')) {
+      return new Promise<Response>((resolve) => {
+        finishFirstPage = resolve
+      })
+    }
+    if (url.includes('from=101&limit=100')) {
+      return new Promise<Response>((resolve) => {
+        finishLastPage = resolve
+      })
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  vi.stubGlobal('IntersectionObserver', undefined)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionOperationProvider>
+        <ConversationPane
+          session={session}
+          refreshKey={0}
+          sessionTreeRefreshKey={0}
+          linkedMessage={{ id: targetId, onConsumed: () => undefined }}
+          onSelectSession={() => undefined}
+        />
+      </SessionOperationProvider>,
+    )
+  })
+
+  await waitForState(
+    () =>
+      container.querySelector('.conversation-message-gap-copy')?.textContent ===
+      '101 messages not loaded · they load when you scroll here',
+  )
+  const labels = [
+    container.querySelector('.conversation-message-gap-copy')?.textContent ??
+      null,
+  ]
+  scrollMessageGapIntoView()
+  await waitForState(() => finishFirstPage !== undefined)
+  labels.push(
+    container.querySelector('.conversation-message-gap-copy')?.textContent ??
+      null,
+  )
+  await act(async () => {
+    finishFirstPage?.(
+      jsonResponse(
+        messagesResponse(firstGapPage, [], { start: 1, total: 202, epoch }),
+      ),
+    )
+    await new Promise((resolve) => window.setTimeout(resolve, 0))
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.conversation-message-gap-copy')?.textContent ===
+      '1 message not loaded · they load when you scroll here',
+  )
+  labels.push(
+    container.querySelector('.conversation-message-gap-copy')?.textContent ??
+      null,
+  )
+  scrollMessageGapIntoView()
+  await waitForState(() => finishLastPage !== undefined)
+  labels.push(
+    container.querySelector('.conversation-message-gap-copy')?.textContent ??
+      null,
+  )
+  await act(async () => {
+    finishLastPage?.(
+      jsonResponse(
+        messagesResponse(lastGapPage, [], { start: 101, total: 202, epoch }),
+      ),
+    )
+    await new Promise((resolve) => window.setTimeout(resolve, 0))
+  })
+  await waitForState(
+    () => container.querySelector('.conversation-message-gap') === null,
+  )
+
+  const snapshot = () => ({
+    labels,
+    pageRequests: messageRequestPaths.filter((url) => url.includes('from=')),
+  })
+  expect(snapshot()).toEqual({
+    labels: [
+      '101 messages not loaded · they load when you scroll here',
+      'Loading 100 messages…',
+      '1 message not loaded · they load when you scroll here',
+      'Loading 1 message…',
+    ],
+    pageRequests: [
+      `/api/sessions/sample-session/messages?from=1&limit=100&epoch=${epoch}`,
+      `/api/sessions/sample-session/messages?from=101&limit=100&epoch=${epoch}`,
+    ],
+  })
+})
+
+it('bounds older pages in the linked message window', async () => {
+  const epoch = 'fixture-retained-window-epoch'
+  const linkedMessages = Array.from({ length: 41 }, (_, offset) => {
+    const index = 300 + offset
+    return {
+      type: 'assistant' as const,
+      id: `fixture-retained-message-${String(index)}`,
+      text: `Linked message ${String(index)}.`,
+    }
+  })
+  const latestMessages = [
+    {
+      type: 'assistant' as const,
+      id: 'fixture-retained-message-999',
+      text: 'Latest message.',
+    },
+  ]
+  const olderPageSpecs = [
+    {
+      before: 300,
+      start: 200,
+      cursor: 'fixture-retained-cursor-0',
+      next: 'fixture-retained-cursor-1',
+    },
+    {
+      before: 200,
+      start: 100,
+      cursor: 'fixture-retained-cursor-1',
+      next: 'fixture-retained-cursor-2',
+    },
+    {
+      before: 100,
+      start: 0,
+      cursor: 'fixture-retained-cursor-2',
+      next: 'fixture-retained-cursor-3',
+    },
+  ]
+  const oldestPageCursor = olderPageSpecs[0]?.cursor
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('around=fixture-retained-message-320')) {
+      return Promise.resolve(
+        jsonResponse({
+          ...messagesResponse(linkedMessages, [], {
+            start: 300,
+            total: 1000,
+            epoch,
+            ...(oldestPageCursor === undefined
+              ? {}
+              : { olderCursor: oldestPageCursor }),
+          }),
+          newerCount: 659,
+        }),
+      )
+    }
+    if (url.endsWith('/messages?limit=100')) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse(latestMessages, [], {
+            start: 999,
+            total: 1000,
+            epoch,
+            stableStart: 999,
+            stableEnd: 1000,
+            stableDigest: 'fixture-retained-latest-digest',
+          }),
+        ),
+      )
+    }
+    const olderPage = olderPageSpecs.find(
+      ({ before, cursor }) =>
+        url.includes(`before=${String(before)}&`) &&
+        url.includes(`olderCursor=${cursor}`),
+    )
+    if (olderPage !== undefined) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse(
+            Array.from({ length: 100 }, (_, offset) => {
+              const index = olderPage.start + offset
+              return {
+                type: 'assistant' as const,
+                id: `fixture-retained-message-${String(index)}`,
+                text: `Older message ${String(index)}.`,
+              }
+            }),
+            [],
+            {
+              start: olderPage.start,
+              total: 1000,
+              epoch,
+              olderCursor: olderPage.next,
+            },
+          ),
+        ),
+      )
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  vi.stubGlobal('IntersectionObserver', undefined)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionOperationProvider>
+        <ConversationPane
+          session={session}
+          refreshKey={0}
+          sessionTreeRefreshKey={0}
+          linkedMessage={{
+            id: 'fixture-retained-message-320',
+            onConsumed: () => undefined,
+          }}
+          onSelectSession={() => undefined}
+        />
+      </SessionOperationProvider>,
+    )
+  })
+  await waitForMessagePage(
+    () => container.querySelector('.conversation-load-older') !== null,
+    'fixture-retained-message-999',
+  )
+
+  for (const { before, start, cursor } of olderPageSpecs) {
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('.conversation-load-older')
+        ?.click()
+    })
+    await waitForMessagePage(
+      () =>
+        fetcher.mock.calls.some(([input]) =>
+          requestUrl(input).includes(
+            `before=${String(before)}&limit=100&epoch=${epoch}&olderCursor=${cursor}`,
+          ),
+        ),
+      `fixture-retained-message-${String(start + 99)}`,
+    )
+  }
+
+  const snapshot = () => {
+    const messageIds = Array.from(
+      container.querySelectorAll<HTMLElement>(
+        '[data-message-id^="fixture-retained-message-"]',
+      ),
+      (element) => element.dataset['messageId'],
+    )
+    return {
+      messageCount: messageIds.length,
+      linkedMessageVisible:
+        container.querySelector(
+          '[data-message-id="fixture-retained-message-320"]',
+        ) !== null,
+      oldestVisibleMessageId: messageIds[0],
+      latestVisibleMessageId: messageIds.at(-1),
+      linkedWindowMessageCount: messageIds.filter((id) => {
+        const index = Number(id?.replace('fixture-retained-message-', ''))
+        return index >= 41 && index <= 340
+      }).length,
+      olderControlVisible:
+        container.querySelector('.conversation-load-older') !== null,
+    }
+  }
+  expect(snapshot()).toEqual({
+    messageCount: 301,
+    linkedMessageVisible: true,
+    oldestVisibleMessageId: 'fixture-retained-message-41',
+    latestVisibleMessageId: 'fixture-retained-message-999',
+    linkedWindowMessageCount: 300,
+    olderControlVisible: false,
+  })
+})
+
+it('bounds loaded gap messages while approaching the latest range', async () => {
+  const epoch = 'fixture-retained-gap-epoch'
+  const aroundMessages = Array.from({ length: 41 }, (_, offset) => {
+    const index = 300 + offset
+    return {
+      type: 'assistant' as const,
+      id: `fixture-retained-gap-message-${String(index)}`,
+      text: `Linked message ${String(index)}.`,
+    }
+  })
+  const latestMessages = [
+    {
+      type: 'assistant' as const,
+      id: 'fixture-retained-gap-message-999',
+      text: 'Latest message.',
+    },
+  ]
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('around=fixture-retained-gap-message-320')) {
+      return Promise.resolve(
+        jsonResponse({
+          ...messagesResponse(aroundMessages, [], {
+            start: 300,
+            total: 1000,
+            epoch,
+          }),
+          newerCount: 659,
+        }),
+      )
+    }
+    if (url.endsWith('/messages?limit=100')) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse(latestMessages, [], {
+            start: 999,
+            total: 1000,
+            epoch,
+            stableStart: 999,
+            stableEnd: 1000,
+            stableDigest: 'fixture-retained-gap-latest-digest',
+          }),
+        ),
+      )
+    }
+    const from = Number(url.match(/from=(\d+)&/)?.[1])
+    if (Number.isInteger(from) && from >= 341 && from < 999) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse(
+            Array.from({ length: 100 }, (_, offset) => {
+              const index = from + offset
+              return {
+                type: 'assistant' as const,
+                id: `fixture-retained-gap-message-${String(index)}`,
+                text: `Gap message ${String(index)}.`,
+              }
+            }),
+            [],
+            { start: from, total: 1000, epoch },
+          ),
+        ),
+      )
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  vi.stubGlobal('IntersectionObserver', undefined)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionOperationProvider>
+        <ConversationPane
+          session={session}
+          refreshKey={0}
+          sessionTreeRefreshKey={0}
+          linkedMessage={{
+            id: 'fixture-retained-gap-message-320',
+            onConsumed: () => undefined,
+          }}
+          onSelectSession={() => undefined}
+        />
+      </SessionOperationProvider>,
+    )
+  })
+  await waitForMessagePage(
+    () =>
+      fetcher.mock.calls.some(([input]) =>
+        requestUrl(input).includes('around=fixture-retained-gap-message-320'),
+      ),
+    'fixture-retained-gap-message-999',
+  )
+
+  for (const from of [341, 441, 541, 641, 741, 841]) {
+    if (
+      !fetcher.mock.calls.some(([input]) =>
+        requestUrl(input).includes(`from=${String(from)}&limit=100`),
+      ) &&
+      container.querySelector('.conversation-message-gap') !== null
+    ) {
+      scrollMessageGapIntoView()
+    }
+    await waitForMessagePage(
+      () =>
+        fetcher.mock.calls.some(([input]) =>
+          requestUrl(input).includes(
+            `from=${String(from)}&limit=100&epoch=${epoch}`,
+          ),
+        ),
+      `fixture-retained-gap-message-${String(from + 99)}`,
+    )
+  }
+
+  const snapshot = () => {
+    const messageIds = Array.from(
+      container.querySelectorAll<HTMLElement>(
+        '[data-message-id^="fixture-retained-gap-message-"]',
+      ),
+      (element) => element.dataset['messageId'] ?? '',
+    )
+    const indexOf = (id: string) =>
+      Number(id.replace('fixture-retained-gap-message-', ''))
+    return {
+      messageCount: messageIds.length,
+      windowMessageCount: messageIds.filter((id) => {
+        const index = indexOf(id)
+        return index >= 341 && index <= 640
+      }).length,
+      gapMessageCount: messageIds.filter((id) => {
+        const index = indexOf(id)
+        return index >= 641 && index <= 940
+      }).length,
+      firstWindowMessageId: messageIds.find((id) => indexOf(id) === 341),
+      lastWindowMessageId: messageIds.find((id) => indexOf(id) === 640),
+      firstGapMessageId: messageIds.find((id) => indexOf(id) === 641),
+      lastGapMessageId: messageIds.find((id) => indexOf(id) === 940),
+      latestMessageId: messageIds.at(-1),
+      gapCopy:
+        container.querySelector('.conversation-message-gap-copy')
+          ?.textContent ?? null,
+    }
+  }
+  expect(snapshot()).toEqual({
+    messageCount: 601,
+    windowMessageCount: 300,
+    gapMessageCount: 300,
+    firstWindowMessageId: 'fixture-retained-gap-message-341',
+    lastWindowMessageId: 'fixture-retained-gap-message-640',
+    firstGapMessageId: 'fixture-retained-gap-message-641',
+    lastGapMessageId: 'fixture-retained-gap-message-940',
+    latestMessageId: 'fixture-retained-gap-message-999',
+    gapCopy: '58 messages not loaded · they load when you scroll here',
+  })
+}, 30_000)
+
+it('keeps gap image sources aligned after an older page changes epoch', async () => {
+  const aroundEpoch = 'fixture-gap-image-around-epoch'
+  const imagePath = '/fixture/gap-image.png'
+  const servedImagePath =
+    '/api/sessions/sample-session/answer-images/fixture-gap-image'
+  const targetId = 'fixture-gap-image-linked-message'
+  const aroundMessages = Array.from({ length: 41 }, (_, offset) => {
+    const index = 100 + offset
+    return {
+      type: 'assistant' as const,
+      id:
+        index === 110 ? targetId : `fixture-gap-image-message-${String(index)}`,
+      text: `Around message ${String(index)}.`,
+    }
+  })
+  const latestMessages = Array.from({ length: 100 }, (_, offset) => {
+    const index = 300 + offset
+    return {
+      type: 'assistant' as const,
+      id: `fixture-gap-image-message-${String(index)}`,
+      text: `Latest message ${String(index)}.`,
+    }
+  })
+  const olderMessages = Array.from({ length: 100 }, (_, index) => ({
+    type: 'assistant' as const,
+    id: `fixture-gap-image-older-${String(index)}`,
+    text: `Older message ${String(index)}.`,
+  }))
+  const gapMessages = Array.from({ length: 159 }, (_, offset) => {
+    const index = 141 + offset
+    return {
+      type: 'assistant' as const,
+      id: `fixture-gap-image-message-${String(index)}`,
+      text:
+        index === 141
+          ? `![fixture](${imagePath})`
+          : `Gap message ${String(index)}.`,
+    }
+  })
+  const messageRequestPaths: string[] = []
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('/messages?')) messageRequestPaths.push(url)
+    if (url.endsWith(`messages?around=${targetId}`)) {
+      return Promise.resolve(
+        jsonResponse({
+          ...messagesResponse(aroundMessages, [], {
+            start: 100,
+            total: 400,
+            epoch: aroundEpoch,
+            olderCursor: 'fixture-gap-image-older-cursor',
+          }),
+          newerCount: 259,
+        }),
+      )
+    }
+    if (url.endsWith('/messages?limit=100')) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse(latestMessages, [], {
+            start: 300,
+            total: 400,
+            epoch: aroundEpoch,
+            stableStart: 300,
+            stableEnd: 400,
+            stableDigest: 'fixture-gap-image-latest-digest',
+          }),
+        ),
+      )
+    }
+    if (url.includes('olderCursor=fixture-gap-image-older-cursor')) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse(olderMessages, [], {
+            start: 0,
+            total: 400,
+            epoch: 'fixture-gap-image-older-epoch',
+          }),
+        ),
+      )
+    }
+    if (url.includes(`from=141&limit=100&epoch=${aroundEpoch}`)) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse(gapMessages, [], {
+            start: 141,
+            total: 400,
+            epoch: aroundEpoch,
+            messageImageSources: {
+              '141': { [imagePath]: servedImagePath },
+            },
+          }),
+        ),
+      )
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  vi.stubGlobal('IntersectionObserver', undefined)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPane
+        session={session}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        linkedMessage={{ id: targetId, onConsumed: () => undefined }}
+        onSelectSession={() => undefined}
+      />,
+    )
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.conversation-load-older') !== null &&
+      container.querySelector(`[data-message-id="${targetId}"]`) !== null &&
+      container.querySelector(
+        '[data-message-id="fixture-gap-image-message-399"]',
+      ) !== null,
+  )
+  act(() => {
+    container
+      .querySelector<HTMLButtonElement>('.conversation-load-older')
+      ?.click()
+  })
+  await waitForState(
+    () =>
+      container.querySelector(
+        '[data-message-id="fixture-gap-image-older-0"]',
+      ) !== null,
+  )
+  if (
+    !messageRequestPaths.some((url) => url.includes('from=141&limit=100')) &&
+    container.querySelector('.conversation-message-gap') !== null
+  ) {
+    scrollMessageGapIntoView()
+  }
+  await waitForState(
+    () =>
+      container
+        .querySelector<HTMLImageElement>('.conversation-scroll img')
+        ?.getAttribute('src') === servedImagePath,
+  )
+
+  const snapshot = () => ({
+    messageRequestPaths,
+    targetVisible:
+      container.querySelector(`[data-message-id="${targetId}"]`) !== null,
+    gapVisible: container.querySelector('.conversation-message-gap') !== null,
+    imageSource: container
+      .querySelector<HTMLImageElement>('.conversation-scroll img')
+      ?.getAttribute('src'),
+  })
+  expect(snapshot()).toEqual({
+    messageRequestPaths: [
+      `/api/sessions/sample-session/messages?around=${targetId}`,
+      '/api/sessions/sample-session/messages?limit=100',
+      `/api/sessions/sample-session/messages?before=100&limit=100&epoch=${aroundEpoch}&olderCursor=fixture-gap-image-older-cursor`,
+      `/api/sessions/sample-session/messages?from=141&limit=100&epoch=${aroundEpoch}`,
+    ],
+    targetVisible: true,
+    gapVisible: false,
+    imageSource: servedImagePath,
+  })
+})
+
+it('ignores an older page that finishes after gap messages fill the linked window', async () => {
+  const aroundEpoch = 'fixture-racing-around-epoch'
+  const targetId = 'fixture-racing-linked-message-320'
+  const aroundMessages = Array.from({ length: 41 }, (_, offset) => {
+    const index = 300 + offset
+    return {
+      type: 'assistant' as const,
+      id: index === 320 ? targetId : `fixture-racing-message-${String(index)}`,
+      text: `Around message ${String(index)}.`,
+    }
+  })
+  const latestMessages = Array.from({ length: 100 }, (_, offset) => {
+    const index = 900 + offset
+    return {
+      type: 'assistant' as const,
+      id: `fixture-racing-message-${String(index)}`,
+      text: `Latest message ${String(index)}.`,
+    }
+  })
+  let finishOlderPage: ((response: Response) => void) | undefined
+  const messageRequestPaths: string[] = []
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('/messages?')) messageRequestPaths.push(url)
+    if (url.endsWith(`messages?around=${targetId}`)) {
+      return Promise.resolve(
+        jsonResponse({
+          ...messagesResponse(aroundMessages, [], {
+            start: 300,
+            total: 1000,
+            epoch: aroundEpoch,
+            olderCursor: 'fixture-racing-older-cursor',
+          }),
+          newerCount: 659,
+        }),
+      )
+    }
+    if (url.endsWith('/messages?limit=100')) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse(latestMessages, [], {
+            start: 900,
+            total: 1000,
+            epoch: aroundEpoch,
+            stableStart: 900,
+            stableEnd: 1000,
+            stableDigest: 'fixture-racing-latest-digest',
+          }),
+        ),
+      )
+    }
+    if (url.includes('olderCursor=fixture-racing-older-cursor')) {
+      return new Promise<Response>((resolve) => {
+        finishOlderPage = resolve
+      })
+    }
+    const from = Number(url.match(/from=(\d+)&/)?.[1])
+    if (Number.isInteger(from) && from >= 341 && from < 900) {
+      const count = Math.min(100, 900 - from)
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse(
+            Array.from({ length: count }, (_, offset) => {
+              const index = from + offset
+              return {
+                type: 'assistant' as const,
+                id: `fixture-racing-message-${String(index)}`,
+                text: `Gap message ${String(index)}.`,
+              }
+            }),
+            [],
+            { start: from, total: 1000, epoch: aroundEpoch },
+          ),
+        ),
+      )
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  vi.stubGlobal('IntersectionObserver', undefined)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPane
+        session={session}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        linkedMessage={{ id: targetId, onConsumed: () => undefined }}
+        onSelectSession={() => undefined}
+      />,
+    )
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.conversation-load-older') !== null &&
+      container.querySelector(
+        '[data-message-id="fixture-racing-message-999"]',
+      ) !== null,
+  )
+  act(() => {
+    container
+      .querySelector<HTMLButtonElement>('.conversation-load-older')
+      ?.click()
+  })
+  await waitForState(() => finishOlderPage !== undefined)
+
+  for (const from of [341, 441, 541, 641, 741, 841]) {
+    if (
+      !messageRequestPaths.some((url) =>
+        url.includes(`from=${String(from)}&limit=100`),
+      ) &&
+      container.querySelector('.conversation-message-gap') !== null
+    ) {
+      scrollMessageGapIntoView()
+    }
+    await waitForMessagePage(
+      () =>
+        messageRequestPaths.some((url) =>
+          url.includes(`from=${String(from)}&limit=100&epoch=${aroundEpoch}`),
+        ),
+      `fixture-racing-message-${String(Math.min(from + 99, 899))}`,
+    )
+  }
+  const staleOlderMessages = Array.from({ length: 100 }, (_, offset) => {
+    const index = 200 + offset
+    return {
+      type: 'assistant' as const,
+      id: `fixture-racing-message-${String(index)}`,
+      text: `Stale older message ${String(index)}.`,
+    }
+  })
+  await act(async () => {
+    finishOlderPage?.(
+      jsonResponse(
+        messagesResponse(staleOlderMessages, [], {
+          start: 200,
+          total: 1000,
+          epoch: 'fixture-racing-older-epoch',
+        }),
+      ),
+    )
+    await new Promise((resolve) => window.setTimeout(resolve, 0))
+  })
+
+  const expectedMessageIds = Array.from({ length: 700 }, (_, offset) => {
+    const index = 300 + offset
+    return index === 320 ? targetId : `fixture-racing-message-${String(index)}`
+  })
+  const snapshot = () => ({
+    olderPageRequests: messageRequestPaths.filter((url) =>
+      url.includes('olderCursor=fixture-racing-older-cursor'),
+    ),
+    gapPageRequests: messageRequestPaths.filter((url) => url.includes('from=')),
+    messageIds: Array.from(
+      container.querySelectorAll<HTMLElement>(
+        '[data-message-id^="fixture-racing-"]',
+      ),
+      (element) => element.dataset['messageId'],
+    ),
+    gapVisible: container.querySelector('.conversation-message-gap') !== null,
+    olderControlVisible:
+      container.querySelector('.conversation-load-older') !== null,
+    linkedTargetVisible:
+      container.querySelector(`[data-message-id="${targetId}"]`) !== null,
+  })
+  expect(snapshot()).toEqual({
+    olderPageRequests: [
+      `/api/sessions/sample-session/messages?before=300&limit=100&epoch=${aroundEpoch}&olderCursor=fixture-racing-older-cursor`,
+    ],
+    gapPageRequests: [
+      ...[341, 441, 541, 641, 741, 841].map(
+        (from) =>
+          `/api/sessions/sample-session/messages?from=${String(from)}&limit=100&epoch=${aroundEpoch}`,
+      ),
+    ],
+    messageIds: expectedMessageIds,
+    gapVisible: false,
+    olderControlVisible: false,
+    linkedTargetVisible: true,
+  })
+}, 30_000)
+
+it('refreshes an existing latest message while a linked window is open', async () => {
+  const linkedMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-refresh-linked-message',
+    text: 'The linked message.',
+  }
+  const latestMessages = Array.from({ length: 100 }, (_, index) => ({
+    type: 'assistant' as const,
+    id: `fixture-refresh-latest-${String(index)}`,
+    text: `Latest message ${String(index)}.`,
+  }))
+  const refreshedMessages = latestMessages.map((message, index) =>
+    index === latestMessages.length - 1
+      ? { ...message, text: 'The latest tool result is now visible.' }
+      : message,
+  )
+  const latestRefreshRequests: string[] = []
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('/messages?')) {
+      if (url.includes('around=fixture-refresh-linked-message')) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse(
+              [linkedMessage, ...latestMessages.slice(0, 1)],
+              [],
+              {
+                start: 9,
+                total: 110,
+                epoch: 'fixture-refresh-around-epoch',
+              },
+            ),
+          ),
+        )
+      }
+      if (url.endsWith('/messages?limit=100')) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse(latestMessages, [], {
+              start: 10,
+              total: 110,
+              epoch: 'fixture-refresh-epoch',
+              stableStart: 10,
+              stableEnd: 110,
+              stableDigest: 'fixture-refresh-digest-before',
+            }),
+          ),
+        )
+      }
+      if (url.includes('stableDigest=fixture-refresh-digest-before')) {
+        latestRefreshRequests.push(url)
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse(refreshedMessages, [], {
+              start: 10,
+              total: 110,
+              epoch: 'fixture-refresh-epoch',
+              stableStart: 10,
+              stableEnd: 110,
+              stableDigest: 'fixture-refresh-digest-after',
+            }),
+          ),
+        )
+      }
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  root = createRoot(container)
+  const renderConversation = (refreshKey: number) => {
+    root?.render(
+      <ConversationPane
+        session={session}
+        refreshKey={refreshKey}
+        sessionTreeRefreshKey={0}
+        linkedMessage={{
+          id: 'fixture-refresh-linked-message',
+          onConsumed: () => {},
+        }}
+        onSelectSession={() => {}}
+      />,
+    )
+  }
+  act(() => {
+    renderConversation(0)
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.conversation-back-to-latest') !== null &&
+      container.querySelector('[data-message-id="fixture-refresh-latest-99"]')
+        ?.textContent === 'Latest message 99.',
+  )
+
+  act(() => {
+    renderConversation(1)
+  })
+  await waitForState(
+    () =>
+      container.querySelector('[data-message-id="fixture-refresh-latest-99"]')
+        ?.textContent === 'The latest tool result is now visible.',
+  )
+
+  const snapshot = () => ({
+    latestRefreshRequests,
+    latestMessageCount: container.querySelectorAll(
+      '[data-message-id="fixture-refresh-latest-0"]',
+    ).length,
+    latestMessage: container
+      .querySelector('[data-message-id="fixture-refresh-latest-99"]')
+      ?.textContent.replace('Copy link', ''),
+  })
+  expect(snapshot()).toEqual({
+    latestRefreshRequests: [
+      '/api/sessions/sample-session/messages?from=10&epoch=fixture-refresh-epoch&stableStart=10&stableEnd=110&stableDigest=fixture-refresh-digest-before',
+    ],
+    latestMessageCount: 1,
+    latestMessage: 'The latest tool result is now visible.',
+  })
+})
+
+it('drops a linked window when the normal latest poll resets its epoch', async () => {
+  const linkedMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-epoch-poll-linked-message',
+    text: 'The linked message.',
+  }
+  const latestMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-epoch-poll-latest-message',
+    text: 'The latest message.',
+  }
+  let latestEpochChanged = false
+  let refreshConversation: (() => void) | undefined
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('/messages?')) {
+      if (url.includes('around=fixture-epoch-poll-linked-message')) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse([linkedMessage], [], {
+              start: 0,
+              total: 2,
+              epoch: 'fixture-poll-epoch-old',
+            }),
+          ),
+        )
+      }
+      const epoch = latestEpochChanged
+        ? 'fixture-poll-epoch-new'
+        : 'fixture-poll-epoch-old'
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse([latestMessage], [], {
+            start: 1,
+            total: 2,
+            epoch,
+            epochReset: latestEpochChanged,
+            stableStart: 1,
+            stableEnd: 2,
+            stableDigest: 'fixture-poll-latest-digest',
+          }),
+        ),
+      )
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+
+  function LinkedEpochPollHarness() {
+    const [linkedMessageId, setLinkedMessageId] = useState<string | null>(
+      'fixture-epoch-poll-linked-message',
+    )
+    const [refreshKey, setRefreshKey] = useState(0)
+    refreshConversation = () => {
+      latestEpochChanged = true
+      setRefreshKey(1)
+    }
+    return (
+      <ConversationPane
+        session={session}
+        refreshKey={refreshKey}
+        sessionTreeRefreshKey={0}
+        linkedMessage={
+          linkedMessageId === null
+            ? null
+            : {
+                id: linkedMessageId,
+                onConsumed: () => {
+                  setLinkedMessageId(null)
+                },
+              }
+        }
+        onSelectSession={() => {}}
+      />
+    )
+  }
+
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionOperationProvider>
+        <LinkedEpochPollHarness />
+      </SessionOperationProvider>,
+    )
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.conversation-back-to-latest') !== null &&
+      container.querySelector(
+        '[data-message-id="fixture-epoch-poll-latest-message"]',
+      ) !== null,
+  )
+  act(() => {
+    refreshConversation?.()
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.conversation-back-to-latest') === null &&
+      container.querySelector(
+        '[data-message-id="fixture-epoch-poll-linked-message"]',
+      ) === null &&
+      container.querySelector(
+        '[data-message-id="fixture-epoch-poll-latest-message"]',
+      ) !== null,
+  )
+
+  const snapshot = () => ({
+    linkedWindowVisible:
+      container.querySelector(
+        '[data-message-id="fixture-epoch-poll-linked-message"]',
+      ) !== null,
+    latestMessageVisible:
+      container.querySelector(
+        '[data-message-id="fixture-epoch-poll-latest-message"]',
+      ) !== null,
+    backToLatestVisible:
+      container.querySelector('.conversation-back-to-latest') !== null,
+  })
+  expect(snapshot()).toEqual({
+    linkedWindowVisible: false,
+    latestMessageVisible: true,
+    backToLatestVisible: false,
+  })
+})
+
+it('updates latest-side status and proposal state while a linked window is open', async () => {
+  const linkedMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-state-linked-message',
+    text: 'The linked message.',
+  }
+  const initialLatestMessages: ChatItem[] = [
+    { type: 'assistant', id: 'fixture-state-one', text: 'Latest one.' },
+    { type: 'assistant', id: 'fixture-state-two', text: 'Latest two.' },
+    { type: 'assistant', id: 'fixture-state-three', text: 'Latest three.' },
+  ]
+  const refreshedLatestMessages: ChatItem[] = [
+    {
+      type: 'tool_in_progress',
+      tool: 'exec',
+      target: 'fixture status command',
+    },
+    proposal,
+    question,
+  ]
+  const latestRefreshRequests: string[] = []
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('/messages?')) {
+      if (url.includes('around=fixture-state-linked-message')) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse([linkedMessage], [], {
+              start: 0,
+              total: 110,
+              epoch: 'fixture-state-epoch',
+            }),
+          ),
+        )
+      }
+      if (url.endsWith('/messages?limit=100')) {
+        return Promise.resolve(
+          jsonResponse({
+            ...messagesResponse(initialLatestMessages, [], {
+              start: 107,
+              total: 110,
+              epoch: 'fixture-state-epoch',
+              stableStart: 107,
+              stableEnd: 110,
+              stableDigest: 'fixture-state-digest-before',
+            }),
+            vibeMode: { mode: 'disabled' },
+          }),
+        )
+      }
+      if (url.includes('stableDigest=fixture-state-digest-before')) {
+        latestRefreshRequests.push(url)
+        return Promise.resolve(
+          jsonResponse({
+            ...messagesResponse(
+              refreshedLatestMessages,
+              [
+                {
+                  id: 'fixture-state-task',
+                  description: 'Review the fixture output',
+                  elapsedSeconds: 128,
+                  kind: 'background_task',
+                },
+              ],
+              {
+                start: 107,
+                total: 110,
+                epoch: 'fixture-state-epoch',
+                stableStart: 107,
+                stableEnd: 110,
+                stableDigest: 'fixture-state-digest-after',
+                hasUnansweredProposal: true,
+                activeQuestionIndex: 109,
+              },
+            ),
+            vibeMode: { mode: 'enabled' },
+          }),
+        )
+      }
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  root = createRoot(container)
+  const renderConversation = (refreshKey: number) => {
+    root?.render(
+      <ConversationPane
+        session={{ ...session, category: 'in_progress' }}
+        refreshKey={refreshKey}
+        sessionTreeRefreshKey={0}
+        linkedMessage={{
+          id: 'fixture-state-linked-message',
+          onConsumed: () => {},
+        }}
+        onSelectSession={() => {}}
+      />,
+    )
+  }
+  act(() => {
+    renderConversation(0)
+  })
+  await waitForState(
+    () => container.querySelector('.conversation-back-to-latest') !== null,
+  )
+
+  act(() => {
+    renderConversation(1)
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.chat-proposal-card') !== null &&
+      container.querySelector('.chat-question-card') !== null &&
+      container.querySelector('.vibe-indicator') !== null,
+  )
+  act(() => {
+    container
+      .querySelector<HTMLButtonElement>('.conversation-status-band-toggle')
+      ?.click()
+  })
+
+  const snapshot = () => ({
+    latestRefreshRequests,
+    status: container.querySelector('.conversation-status-band-label')
+      ?.textContent,
+    activeTool: container.querySelector(
+      '.conversation-status-band-inline-detail',
+    )?.textContent,
+    backgroundTaskDetails: Array.from(
+      container.querySelectorAll('.conversation-status-band-expanded p'),
+      (element) => element.textContent.replace(/ · .+$/, ' · <elapsed>'),
+    ),
+    vibeMode: container
+      .querySelector('.vibe-indicator')
+      ?.getAttribute('aria-label'),
+    proposalPlaceholder: container
+      .querySelector<HTMLTextAreaElement>('.conversation-composer textarea')
+      ?.getAttribute('placeholder'),
+    unansweredQuestionCount: container.querySelectorAll(
+      '.chat-question-card[data-has-unanswered-question="true"]',
+    ).length,
+  })
+  expect(snapshot()).toEqual({
+    latestRefreshRequests: [
+      '/api/sessions/sample-session/messages?from=107&epoch=fixture-state-epoch&stableStart=107&stableEnd=110&stableDigest=fixture-state-digest-before',
+    ],
+    status: 'Working · 0s',
+    activeTool: 'Bash  fixture status command',
+    backgroundTaskDetails: [
+      'Bash  fixture status command',
+      'Review the fixture output · <elapsed>',
+    ],
+    vibeMode: 'Vibe on',
+    proposalPlaceholder: 'Choose an option above, or message the session',
+    unansweredQuestionCount: 1,
+  })
+})
+
+it('keeps the loaded latest range ahead of the gap as it grows', async () => {
+  const linkedMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-growing-linked-message',
+    text: 'The linked message.',
+  }
+  const initialLatestMessages: ChatItem[] = Array.from(
+    { length: 100 },
+    (_, index) => ({
+      type: 'assistant',
+      id: `fixture-growing-latest-${String(index)}`,
+      text: `Latest message ${String(index)}.`,
+    }),
+  )
+  const refreshedLatestMessages: ChatItem[] = [
+    ...initialLatestMessages,
+    {
+      type: 'assistant',
+      id: 'fixture-growing-latest-100',
+      text: 'Latest message 100.',
+    },
+  ]
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('/messages?')) {
+      if (url.includes('around=fixture-growing-linked-message')) {
+        return Promise.resolve(
+          jsonResponse({
+            ...messagesResponse([linkedMessage], [], {
+              start: 0,
+              total: 300,
+              epoch: 'fixture-growing-shared-epoch',
+            }),
+            newerCount: 299,
+          }),
+        )
+      }
+      if (url.endsWith('/messages?limit=100')) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse(initialLatestMessages, [], {
+              start: 200,
+              total: 300,
+              epoch: 'fixture-growing-shared-epoch',
+              stableStart: 200,
+              stableEnd: 300,
+              stableDigest: 'fixture-growing-digest-before',
+            }),
+          ),
+        )
+      }
+      if (url.includes('stableDigest=fixture-growing-digest-before')) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse(refreshedLatestMessages, [], {
+              start: 200,
+              total: 301,
+              epoch: 'fixture-growing-shared-epoch',
+              stableStart: 200,
+              stableEnd: 301,
+              stableDigest: 'fixture-growing-digest-after',
+            }),
+          ),
+        )
+      }
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  vi.stubGlobal('IntersectionObserver', undefined)
+  root = createRoot(container)
+  const renderConversation = (refreshKey: number) => {
+    root?.render(
+      <ConversationPane
+        session={session}
+        refreshKey={refreshKey}
+        sessionTreeRefreshKey={0}
+        linkedMessage={{
+          id: 'fixture-growing-linked-message',
+          onConsumed: () => {},
+        }}
+        onSelectSession={() => {}}
+      />,
+    )
+  }
+  act(() => {
+    renderConversation(0)
+  })
+  await waitForMessagePage(
+    () => container.querySelector('.conversation-message-gap') !== null,
+    'fixture-growing-latest-99',
+  )
+
+  act(() => {
+    renderConversation(1)
+  })
+  await waitForMessagePage(
+    () =>
+      fetcher.mock.calls.some(([input]) =>
+        requestUrl(input).includes(
+          'stableDigest=fixture-growing-digest-before',
+        ),
+      ),
+    'fixture-growing-latest-100',
+  )
+
+  const snapshot = () => ({
+    backToLatestVisible:
+      container.querySelector('.conversation-back-to-latest') !== null,
+    gapVisible: container.querySelector('.conversation-message-gap') !== null,
+    firstLatestCount: container.querySelectorAll(
+      '[data-message-id="fixture-growing-latest-0"]',
+    ).length,
+    lastLatestCount: container.querySelectorAll(
+      '[data-message-id="fixture-growing-latest-100"]',
+    ).length,
+    latestMessageCount: container.querySelectorAll(
+      '[data-message-id^="fixture-growing-latest-"]',
+    ).length,
+  })
+  expect(snapshot()).toEqual({
+    backToLatestVisible: true,
+    gapVisible: true,
+    firstLatestCount: 1,
+    lastLatestCount: 1,
+    latestMessageCount: 101,
+  })
+})
+
+it('places a queued message after the latest range while a linked window is open', async () => {
+  const linkedMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-queued-linked-message',
+    text: 'The linked message.',
+  }
+  const latestMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-queued-latest-message',
+    text: 'The latest message.',
+  }
+  const aroundMessages: ChatItem[] = Array.from({ length: 41 }, (_, index) =>
+    index === 20
+      ? linkedMessage
+      : {
+          type: 'assistant' as const,
+          id: `fixture-queued-around-${String(index)}`,
+          text: `Around message ${String(index)}.`,
+        },
+  )
+  const latestMessages: ChatItem[] = [
+    ...Array.from({ length: 99 }, (_, index) => ({
+      type: 'assistant' as const,
+      id: `fixture-queued-latest-${String(index)}`,
+      text: `Latest message ${String(index)}.`,
+    })),
+    latestMessage,
+  ]
+  const queuedMessage = 'A message sent while following the linked window.'
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('/messages?')) {
+      if (url.includes('around=fixture-queued-linked-message')) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse(aroundMessages, [], {
+              start: 40,
+              total: 200,
+              epoch: 'fixture-queued-epoch',
+            }),
+          ),
+        )
+      }
+      if (url.endsWith('/messages?limit=100')) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse(latestMessages, [], {
+              start: 100,
+              total: 200,
+              epoch: 'fixture-queued-epoch',
+              stableStart: 100,
+              stableEnd: 200,
+              stableDigest: 'fixture-queued-digest',
+            }),
+          ),
+        )
+      }
+    }
+    if (url === '/api/sessions/sample-session/messages') {
+      return new Promise<Response>(() => undefined)
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionOperationProvider>
+        <ConversationPane
+          session={session}
+          refreshKey={0}
+          sessionTreeRefreshKey={0}
+          linkedMessage={{
+            id: 'fixture-queued-linked-message',
+            onConsumed: () => {},
+          }}
+          onSelectSession={() => {}}
+        />
+      </SessionOperationProvider>,
+    )
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.conversation-back-to-latest') !== null &&
+      container.querySelector(
+        '[data-message-id="fixture-queued-latest-message"]',
+      ) !== null,
+  )
+  const composer = requireElement(
+    container.querySelector<HTMLTextAreaElement>(
+      '.conversation-composer textarea',
+    ),
+  )
+  setTextareaValue(composer, queuedMessage)
+  act(() => {
+    dispatchKey(composer, 'Enter')
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.chat-user-message')?.textContent ===
+      queuedMessage,
+  )
+
+  const snapshot = () => ({
+    messages: Array.from(
+      container.querySelectorAll(
+        '.conversation-scroll .chat-assistant-message, .conversation-scroll .chat-user-group, .conversation-scroll .conversation-message-gap',
+      ),
+      (element): string | null => {
+        if (element.matches('.conversation-message-gap')) return 'gap'
+        if (element.getAttribute('data-message-id') === linkedMessage.id) {
+          return 'linked'
+        }
+        if (element.getAttribute('data-message-id') === latestMessage.id) {
+          return 'latest'
+        }
+        if (
+          element.querySelector('.chat-user-message')?.textContent ===
+          queuedMessage
+        ) {
+          return 'queued'
+        }
+        return null
+      },
+    ).filter((message): message is string => message !== null),
+    queuedOperationPosted: fetcher.mock.calls.some(
+      ([input, init]) =>
+        requestUrl(input) === '/api/sessions/sample-session/messages' &&
+        init?.method === 'POST',
+    ),
+  })
+  expect(snapshot()).toEqual({
+    messages: ['linked', 'gap', 'latest', 'queued'],
+    queuedOperationPosted: true,
+  })
+})
+
+it('applies an optimistic answer to a question in the latest range', async () => {
+  const linkedMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-answer-linked-message',
+    text: 'The linked message.',
+  }
+  const latestQuestion: ChatItem = {
+    ...question,
+    requestId: 'fixture-latest-question',
+  }
+  const answerRequests: Array<{ url: string; method: string }> = []
+  const fetcher = vi.fn<typeof fetch>((input, init) => {
+    const url = requestUrl(input)
+    if (url.includes('/messages?')) {
+      if (url.includes('around=fixture-answer-linked-message')) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse([linkedMessage], [], {
+              start: 0,
+              total: 11,
+              epoch: 'fixture-answer-epoch',
+            }),
+          ),
+        )
+      }
+      if (url.endsWith('/messages?limit=100')) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse([latestQuestion], [], {
+              start: 10,
+              total: 11,
+              epoch: 'fixture-answer-epoch',
+              stableStart: 10,
+              stableEnd: 11,
+              stableDigest: 'fixture-answer-digest',
+            }),
+          ),
+        )
+      }
+    }
+    if (url.endsWith('/answer') && init?.method === 'POST') {
+      answerRequests.push({ url, method: init.method })
+      return new Promise<Response>(() => undefined)
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionOperationProvider>
+        <ConversationPane
+          session={session}
+          refreshKey={0}
+          sessionTreeRefreshKey={0}
+          linkedMessage={{
+            id: 'fixture-answer-linked-message',
+            onConsumed: () => undefined,
+          }}
+          onSelectSession={() => undefined}
+        />
+      </SessionOperationProvider>,
+    )
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.conversation-back-to-latest') !== null &&
+      container.querySelector('.chat-question-card') !== null,
+  )
+  setTextareaValue(
+    requireElement(
+      container.querySelector<HTMLTextAreaElement>(
+        '.chat-question-card textarea',
+      ),
+    ),
+    'Free-form response',
+  )
+  act(() => {
+    container
+      .querySelector<HTMLButtonElement>(
+        '.chat-question-actions .aw-button--primary',
+      )
+      ?.click()
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.chat-question-answer')?.textContent ===
+      'Answer: Free-form response',
+  )
+
+  const snapshot = () => ({
+    linkedMessage: container
+      .querySelector('[data-message-id="fixture-answer-linked-message"]')
+      ?.textContent.replace('Copy link', ''),
+    latestQuestionAnswer: container.querySelector('.chat-question-answer')
+      ?.textContent,
+    answerRequests,
+  })
+  expect(snapshot()).toEqual({
+    linkedMessage: 'The linked message.',
+    latestQuestionAnswer: 'Answer: Free-form response',
+    answerRequests: [
+      {
+        url: '/api/sessions/sample-session/answer',
+        method: 'POST',
+      },
+    ],
+  })
+})
+
+it('drops the linked window when loading its gap resets the epoch', async () => {
+  const linkedMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-epoch-linked-message',
+    text: 'The linked message.',
+  }
+  const latestMessages: ChatItem[] = [
+    { type: 'assistant', id: 'fixture-rebased-latest', text: 'Latest view.' },
+  ]
+  const messageRequestPaths: string[] = []
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('/messages?')) {
+      messageRequestPaths.push(url)
+      if (
+        url ===
+        '/api/sessions/sample-session/messages?around=fixture-epoch-linked-message'
+      ) {
+        return Promise.resolve(
+          jsonResponse({
+            messages: [linkedMessage],
+            backgroundTasks: [],
+            start: 0,
+            total: 3,
+            hasUnansweredProposal: false,
+            activeQuestionIndex: null,
+            epoch: 'fixture-old-epoch',
+          }),
+        )
+      }
+      if (url.endsWith('/messages?limit=100')) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse(latestMessages, [], {
+              start: 2,
+              total: 3,
+              epoch: 'fixture-old-epoch',
+              stableStart: 2,
+              stableEnd: 3,
+              stableDigest: 'fixture-new-digest',
+            }),
+          ),
+        )
+      }
+      if (
+        url ===
+        '/api/sessions/sample-session/messages?from=1&limit=100&epoch=fixture-old-epoch'
+      ) {
+        return Promise.resolve(
+          jsonResponse({
+            messages: [],
+            backgroundTasks: [],
+            start: 0,
+            total: 3,
+            hasUnansweredProposal: false,
+            activeQuestionIndex: null,
+            epoch: 'fixture-new-epoch',
+            epochReset: true,
+          }),
+        )
+      }
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  vi.stubGlobal('IntersectionObserver', undefined)
+
+  function LinkedEpochHarness() {
+    return (
+      <ConversationPane
+        session={session}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        linkedMessage={{
+          id: 'fixture-epoch-linked-message',
+          onConsumed: () => {},
+        }}
+        onSelectSession={() => {}}
+      />
+    )
+  }
+
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionOperationProvider>
+        <LinkedEpochHarness />
+      </SessionOperationProvider>,
+    )
+  })
+  await waitForMessagePage(
+    () => container.querySelector('.conversation-message-gap') !== null,
+    'fixture-rebased-latest',
+  )
+  scrollMessageGapIntoView()
+  await waitForState(
+    () =>
+      container.querySelector('.conversation-back-to-latest') === null &&
+      container.querySelector(
+        '[data-message-id="fixture-epoch-linked-message"]',
+      ) === null,
+  )
+
+  const snapshot = () => ({
+    messageRequestPaths,
+    linkedAnchorVisible:
+      container.querySelector(
+        '[data-message-id="fixture-epoch-linked-message"]',
+      ) !== null,
+    latestMessageVisible:
+      container.querySelector('[data-message-id="fixture-rebased-latest"]') !==
+      null,
+    backToLatestVisible:
+      container.querySelector('.conversation-back-to-latest') !== null,
+  })
+  expect(snapshot()).toEqual({
+    messageRequestPaths: [
+      '/api/sessions/sample-session/messages?around=fixture-epoch-linked-message',
+      '/api/sessions/sample-session/messages?limit=100',
+      '/api/sessions/sample-session/messages?from=1&limit=100&epoch=fixture-old-epoch',
+    ],
+    linkedAnchorVisible: false,
+    latestMessageVisible: true,
+    backToLatestVisible: false,
+  })
+})
+
+it('loads older linked-window messages with the positive start cursor', async () => {
+  const linkedMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-positive-start-linked-message',
+    text: 'The linked message.',
+  }
+  const olderMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-positive-start-older-message',
+    text: 'An older linked-window message.',
+  }
+  const gapMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-positive-start-gap-message',
+    text: 'A message from the gap.',
+  }
+  const latestMessages: ChatItem[] = Array.from(
+    { length: 100 },
+    (_, index) => ({
+      type: 'assistant',
+      id: `fixture-positive-start-latest-${String(index)}`,
+      text: `Latest message ${String(index)}.`,
+    }),
+  )
+  const messageRequestPaths: string[] = []
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('/messages?')) {
+      messageRequestPaths.push(url)
+      if (url.includes('around=fixture-positive-start-linked-message')) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse([linkedMessage], [], {
+              start: 10,
+              total: 250,
+              epoch: 'fixture-positive-start-around-epoch',
+              olderCursor: 'fixture-positive-start-around-cursor',
+            }),
+          ),
+        )
+      }
+      if (url.endsWith('/messages?limit=100')) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse(latestMessages, [], {
+              start: 150,
+              total: 250,
+              epoch: 'fixture-positive-start-latest-epoch',
+            }),
+          ),
+        )
+      }
+      if (
+        url.endsWith(
+          '/messages?from=11&limit=100&epoch=fixture-positive-start-around-epoch',
+        )
+      ) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse([gapMessage], [], {
+              start: 11,
+              total: 250,
+              epoch: 'fixture-positive-start-around-epoch',
+            }),
+          ),
+        )
+      }
+      if (
+        url.endsWith(
+          '/messages?before=10&limit=100&epoch=fixture-positive-start-around-epoch&olderCursor=fixture-positive-start-around-cursor',
+        )
+      ) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse([olderMessage], [], {
+              start: 0,
+              total: 11,
+              epoch: 'fixture-positive-start-older-page-epoch',
+              olderCursor: 'fixture-positive-start-next-cursor',
+            }),
+          ),
+        )
+      }
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPane
+        session={session}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        linkedMessage={{
+          id: 'fixture-positive-start-linked-message',
+          onConsumed: () => {},
+        }}
+        onSelectSession={() => {}}
+      />,
+    )
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.conversation-back-to-latest') !== null &&
+      container.querySelector(
+        '[data-message-id="fixture-positive-start-linked-message"]',
+      ) !== null,
+  )
+  act(() => {
+    container
+      .querySelector<HTMLButtonElement>('.conversation-load-older')
+      ?.click()
+  })
+  await waitForState(
+    () =>
+      container.querySelector(
+        '[data-message-id="fixture-positive-start-older-message"]',
+      ) !== null,
+  )
+
+  const snapshot = () => ({
+    olderPageRequests: messageRequestPaths.filter((url) =>
+      url.includes('before='),
+    ),
+    linkedMessages: [
+      container
+        .querySelector(
+          '[data-message-id="fixture-positive-start-older-message"]',
+        )
+        ?.textContent.replace('Copy link', ''),
+      container
+        .querySelector(
+          '[data-message-id="fixture-positive-start-linked-message"]',
+        )
+        ?.textContent.replace('Copy link', ''),
+    ],
+    backToLatestVisible:
+      container.querySelector('.conversation-back-to-latest') !== null,
+  })
+  expect(snapshot()).toEqual({
+    olderPageRequests: [
+      '/api/sessions/sample-session/messages?before=10&limit=100&epoch=fixture-positive-start-around-epoch&olderCursor=fixture-positive-start-around-cursor',
+    ],
+    linkedMessages: ['An older linked-window message.', 'The linked message.'],
+    backToLatestVisible: true,
+  })
+})
+
+it('refreshes the normal latest conversation after the message link is consumed', async () => {
+  const linkedMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-consumed-linked-message',
+    text: 'The linked message.',
+  }
+  const tailMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-consumed-tail-message',
+    text: 'A latest message.',
+  }
+  const polledMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-consumed-polled-message',
+    text: 'A refreshed latest message.',
+  }
+  const messageRequestPaths: string[] = []
+  const consumedLinkedMessageIds: string[] = []
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('/messages?')) {
+      messageRequestPaths.push(url)
+      if (
+        url ===
+        '/api/sessions/sample-session/messages?around=fixture-consumed-linked-message'
+      ) {
+        return Promise.resolve(
+          jsonResponse({
+            messages: [linkedMessage],
+            backgroundTasks: [],
+            start: 0,
+            total: 2,
+            hasUnansweredProposal: false,
+            activeQuestionIndex: null,
+            epoch: 'fixture-consumed-epoch',
+          }),
+        )
+      }
+      if (url === '/api/sessions/sample-session/messages?limit=100') {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse([tailMessage], [], {
+              start: 1,
+              total: 2,
+              epoch: 'fixture-consumed-epoch',
+              stableStart: 1,
+              stableEnd: 2,
+              stableDigest: 'fixture-consumed-digest-before',
+            }),
+          ),
+        )
+      }
+      if (
+        url ===
+        '/api/sessions/sample-session/messages?from=1&epoch=fixture-consumed-epoch&stableStart=1&stableEnd=2&stableDigest=fixture-consumed-digest-before'
+      ) {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse([tailMessage, polledMessage], [], {
+              start: 1,
+              total: 3,
+              epoch: 'fixture-consumed-epoch',
+              stableStart: 1,
+              stableEnd: 3,
+              stableDigest: 'fixture-consumed-digest-after',
+            }),
+          ),
+        )
+      }
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+
+  function ConsumedMessageHarness() {
+    const [linkedMessageId, setLinkedMessageId] = useState<string | null>(
+      'fixture-consumed-linked-message',
+    )
+    const [refreshKey, setRefreshKey] = useState(0)
+    return (
+      <ConversationPane
+        session={session}
+        refreshKey={refreshKey}
+        sessionTreeRefreshKey={0}
+        linkedMessage={
+          linkedMessageId === null
+            ? null
+            : {
+                id: linkedMessageId,
+                onConsumed: () => {
+                  consumedLinkedMessageIds.push(linkedMessageId)
+                  setLinkedMessageId(null)
+                  setRefreshKey((current) => current + 1)
+                },
+              }
+        }
+        onSelectSession={() => undefined}
+      />
+    )
+  }
+
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionOperationProvider>
+        <ConsumedMessageHarness />
+      </SessionOperationProvider>,
+    )
+  })
+  await waitForState(() => messageRequestPaths.length === 3)
+  act(() => {
+    container
+      .querySelector<HTMLButtonElement>('.conversation-back-to-latest')
+      ?.click()
+  })
+  await waitForState(
+    () =>
+      container.querySelector(
+        '[data-message-id="fixture-consumed-polled-message"]',
+      ) !== null,
+  )
+
+  const snapshot = () => ({
+    messageRequestPaths,
+    consumedLinkedMessageIds,
+    refreshedLatestMessageVisible:
+      container.querySelector(
+        '[data-message-id="fixture-consumed-polled-message"]',
+      ) !== null,
+    backToLatestVisible:
+      container.querySelector('.conversation-back-to-latest') !== null,
+  })
+  expect(snapshot()).toEqual({
+    messageRequestPaths: [
+      '/api/sessions/sample-session/messages?around=fixture-consumed-linked-message',
+      '/api/sessions/sample-session/messages?limit=100',
+      '/api/sessions/sample-session/messages?from=1&epoch=fixture-consumed-epoch&stableStart=1&stableEnd=2&stableDigest=fixture-consumed-digest-before',
+    ],
+    consumedLinkedMessageIds: ['fixture-consumed-linked-message'],
+    refreshedLatestMessageVisible: true,
+    backToLatestVisible: false,
+  })
+})
+
+it('confirms a linked-window message from the normal latest conversation', async () => {
+  const queuedPromptId = 'fixture-queued-prompt'
+  const linkedMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-linked-message',
+    text: 'The linked message.',
+  }
+  const latestMessages: ChatItem[] = [
+    ...Array.from({ length: 99 }, (_, index) => ({
+      type: 'assistant' as const,
+      id: `fixture-latest-${String(index)}`,
+      text: `Latest message ${String(index)}.`,
+    })),
+    {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'A prompt already sent.' }],
+      queuedPromptId,
+    },
+  ]
+  const messageRequestPaths: string[] = []
+  const fetcher = vi.fn<typeof fetch>((input, init) => {
+    const url = requestUrl(input)
+    if (init?.method === 'POST' && url.endsWith('/messages')) {
+      return Promise.resolve(jsonResponse({ queuedPromptId }))
+    }
+    if (url.includes('/messages?')) {
+      messageRequestPaths.push(url)
+      if (url.includes('around=fixture-linked-message')) {
+        return Promise.resolve(
+          jsonResponse({
+            messages: [linkedMessage],
+            backgroundTasks: [],
+            start: 0,
+            total: 101,
+            hasUnansweredProposal: false,
+            activeQuestionIndex: null,
+            epoch: 'fixture-linked-epoch',
+          }),
+        )
+      }
+      if (
+        url.endsWith(`messages?limit=100&pendingPromptIds=${queuedPromptId}`)
+      ) {
+        return Promise.resolve(
+          jsonResponse({
+            ...messagesResponse(latestMessages, [], {
+              start: 1,
+              total: 101,
+              epoch: 'fixture-linked-epoch',
+              stableStart: 1,
+              stableEnd: 101,
+              stableDigest: 'fixture-linked-digest',
+            }),
+          }),
+        )
+      }
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+
+  function PendingMessageHarness() {
+    const { pendingOperations, run } = useSessionOperations()
+    const [openConversation, setOpenConversation] = useState(false)
+    useEffect(() => {
+      void run({
+        type: 'message',
+        sessionId: session.id,
+        content: 'A prompt already queued before opening this link.',
+        queuedPromptId,
+      }).then(() => {
+        setOpenConversation(true)
+      })
+    }, [run])
+    return (
+      <>
+        <output data-testid="pending-message-operations">
+          {pendingOperations.map(({ operation }) => operation.type).join('|')}
+        </output>
+        {openConversation ? (
+          <ConversationPane
+            session={session}
+            refreshKey={0}
+            sessionTreeRefreshKey={0}
+            linkedMessage={{
+              id: 'fixture-linked-message',
+              onConsumed: () => undefined,
+            }}
+            onSelectSession={() => undefined}
+          />
+        ) : null}
+      </>
+    )
+  }
+
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionOperationProvider>
+        <PendingMessageHarness />
+      </SessionOperationProvider>,
+    )
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.conversation-back-to-latest') !== null &&
+      container.querySelector('[data-testid="pending-message-operations"]')
+        ?.textContent === '',
+  )
+
+  const snapshot = () => ({
+    messageRequestPaths,
+    pendingOperations: container.querySelector(
+      '[data-testid="pending-message-operations"]',
+    )?.textContent,
+  })
+  expect(snapshot()).toEqual({
+    messageRequestPaths: [
+      `/api/sessions/sample-session/messages?around=fixture-linked-message&pendingPromptIds=${queuedPromptId}`,
+      `/api/sessions/sample-session/messages?limit=100&pendingPromptIds=${queuedPromptId}`,
+    ],
+    pendingOperations: '',
+  })
+})
+
+it('confirms a message sent in a linked window from the latest refresh', async () => {
+  const queuedPromptId = 'fixture-window-prompt'
+  const linkedMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-linked-message',
+    text: 'The linked message.',
+  }
+  const initialLatestMessages = Array.from({ length: 100 }, (_, index) => ({
+    type: 'assistant' as const,
+    id: `fixture-window-latest-${String(index)}`,
+    text: `Latest message ${String(index)}.`,
+  }))
+  const queuedMessage: ChatItem = {
+    type: 'queued_user',
+    content: [{ type: 'text', text: 'A prompt sent from the linked window.' }],
+    queuedPromptId,
+  }
+  const messageRequestPaths: string[] = []
+  let finishLatestRefresh: (response: Response) => void = () => {
+    throw new Error('The latest conversation refresh did not start')
+  }
+  const fetcher = vi.fn<typeof fetch>((input, init) => {
+    const url = requestUrl(input)
+    if (
+      url === '/api/sessions/sample-session/messages' &&
+      init?.method === 'POST'
+    ) {
+      return Promise.resolve(jsonResponse({ queuedPromptId }))
+    }
+    if (url.includes('/messages?')) {
+      messageRequestPaths.push(url)
+      if (
+        url ===
+        '/api/sessions/sample-session/messages?around=fixture-linked-message'
+      ) {
+        return Promise.resolve(
+          jsonResponse({
+            messages: [linkedMessage],
+            backgroundTasks: [],
+            start: 0,
+            total: 101,
+            hasUnansweredProposal: false,
+            activeQuestionIndex: null,
+            epoch: 'fixture-linked-epoch',
+          }),
+        )
+      }
+      if (url === '/api/sessions/sample-session/messages?limit=100') {
+        return Promise.resolve(
+          jsonResponse(
+            messagesResponse(initialLatestMessages, [], {
+              start: 1,
+              total: 101,
+              epoch: 'fixture-linked-epoch',
+              stableStart: 1,
+              stableEnd: 101,
+              stableDigest: 'fixture-linked-digest',
+            }),
+          ),
+        )
+      }
+      if (
+        url.includes(
+          'from=1&epoch=fixture-linked-epoch&stableStart=1&stableEnd=101&stableDigest=fixture-linked-digest&pendingPromptIds=',
+        )
+      ) {
+        return new Promise((resolve) => {
+          finishLatestRefresh = resolve
+        })
+      }
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+
+  function PendingOperationsSnapshot() {
+    const { pendingOperations } = useSessionOperations()
+    return (
+      <output data-testid="pending-window-operations">
+        {pendingOperations
+          .map(({ status, operation }) => `${operation.type}:${status}`)
+          .join('|')}
+      </output>
+    )
+  }
+
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionOperationProvider>
+        <>
+          <PendingOperationsSnapshot />
+          <ConversationPane
+            session={session}
+            refreshKey={0}
+            sessionTreeRefreshKey={0}
+            linkedMessage={{
+              id: 'fixture-linked-message',
+              onConsumed: () => undefined,
+            }}
+            onSelectSession={() => undefined}
+          />
+        </>
+      </SessionOperationProvider>,
+    )
+  })
+  await waitForState(() => {
+    const composer = container.querySelector<HTMLTextAreaElement>(
+      '.conversation-composer textarea',
+    )
+    return (
+      container.querySelector('.conversation-back-to-latest') !== null &&
+      composer instanceof HTMLTextAreaElement &&
+      !composer.disabled
+    )
+  })
+
+  const textarea = requireElement(
+    container.querySelector<HTMLTextAreaElement>(
+      '.conversation-composer textarea',
+    ),
+  )
+  setTextareaValue(textarea, 'A prompt sent from the linked window.')
+  act(() => {
+    dispatchKey(textarea, 'Enter')
+  })
+  await waitForState(
+    () =>
+      container.querySelector('[data-testid="pending-window-operations"]')
+        ?.textContent === 'message:sent' &&
+      messageRequestPaths.some((url) => url.includes('pendingPromptIds=')),
+  )
+  const pollRequest = messageRequestPaths.at(-1)
+  const completePoll = finishLatestRefresh
+  await act(async () => {
+    completePoll(
+      jsonResponse({
+        messages: [...initialLatestMessages, queuedMessage],
+        backgroundTasks: [],
+        start: 1,
+        total: 102,
+        hasUnansweredProposal: false,
+        activeQuestionIndex: null,
+        epoch: 'fixture-linked-epoch',
+        stableStart: 1,
+        stableEnd: 102,
+        stableDigest: 'fixture-linked-digest-after',
+        confirmedQueuedPromptIds: [queuedPromptId],
+      }),
+    )
+    await Promise.resolve()
+  })
+  await waitForState(
+    () =>
+      container.querySelector('[data-testid="pending-window-operations"]')
+        ?.textContent === '',
+  )
+
+  const snapshot = () => ({
+    requestPaths: messageRequestPaths,
+    pollRequest,
+    pendingOperations: container.querySelector(
+      '[data-testid="pending-window-operations"]',
+    )?.textContent,
+    queuedMessageTexts: Array.from(
+      container.querySelectorAll('.chat-user-group .chat-user-message'),
+      (element) => element.textContent,
+    ),
+  })
+  expect(snapshot()).toEqual({
+    requestPaths: [
+      '/api/sessions/sample-session/messages?around=fixture-linked-message',
+      '/api/sessions/sample-session/messages?limit=100',
+      `/api/sessions/sample-session/messages?from=1&epoch=fixture-linked-epoch&stableStart=1&stableEnd=101&stableDigest=fixture-linked-digest&pendingPromptIds=${queuedPromptId}`,
+    ],
+    pollRequest: `/api/sessions/sample-session/messages?from=1&epoch=fixture-linked-epoch&stableStart=1&stableEnd=101&stableDigest=fixture-linked-digest&pendingPromptIds=${queuedPromptId}`,
+    pendingOperations: '',
+    queuedMessageTexts: ['A prompt sent from the linked window.'],
   })
 })
 
@@ -1936,7 +5387,6 @@ it('loads and shows the session tree from the tree endpoint', async () => {
       task: null,
       repo: session.repo,
       vibeMode: { mode: 'disabled' },
-      decisionCount: 0,
       pullRequest: null,
     },
     {
@@ -1951,7 +5401,6 @@ it('loads and shows the session tree from the tree endpoint', async () => {
       task: null,
       repo: session.repo,
       vibeMode: { mode: 'disabled' },
-      decisionCount: 0,
       pullRequest: null,
     },
   ]
@@ -2078,7 +5527,6 @@ it('shows an error when the returned tree omits the selected session', async () 
               task: null,
               repo: session.repo,
               vibeMode: { mode: 'disabled' },
-              decisionCount: 0,
               pullRequest: null,
             },
             {
@@ -2093,7 +5541,6 @@ it('shows an error when the returned tree omits the selected session', async () 
               task: null,
               repo: session.repo,
               vibeMode: { mode: 'disabled' },
-              decisionCount: 0,
               pullRequest: null,
             },
           ],
@@ -3315,6 +6762,11 @@ it('jumps between own messages with Alt-arrow shortcuts', () => {
   renderView(onAction, session, undefined, [
     { type: 'user', text: 'An earlier message.' },
     {
+      type: 'assistant',
+      id: 'fixture-assistant-message',
+      text: 'An assistant message.',
+    },
+    {
       type: 'user_with_content',
       from: 'A linked session',
       content: [{ type: 'text', text: 'A message from another session.' }],
@@ -3380,6 +6832,170 @@ it('jumps between own messages with Alt-arrow shortcuts', () => {
   })
 })
 
+it('opens one message toolbar from the keyboard-focused conversation with arrow keys', async () => {
+  const onAction = vi.fn(() => Promise.resolve(true))
+  renderView(onAction, session, undefined, [
+    { type: 'user', text: 'First message.' },
+    {
+      type: 'assistant',
+      id: 'fixture-second-message',
+      text: 'Second message.',
+    },
+    {
+      type: 'assistant',
+      text: 'Third message.',
+    },
+    {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Fourth message.' }],
+    },
+  ])
+
+  const scrollContainer = requireElement(
+    container.querySelector<HTMLElement>('.conversation-scroll'),
+  )
+  const messages = Array.from(
+    container.querySelectorAll<HTMLElement>(
+      '.chat-user-group, .chat-assistant-message',
+    ),
+  ).filter(
+    (message) =>
+      message.querySelector('.message-actions-toolbar button') !== null,
+  )
+  vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(
+    () => undefined,
+  )
+  mockConversationMessageBounds(scrollContainer, messages, [
+    { top: 150, height: 30 },
+    { top: 150, height: 30 },
+    { top: 250, height: 30 },
+    { top: 500, height: 30 },
+  ])
+
+  const sentinel = document.createElement('button')
+  document.body.insertBefore(sentinel, container)
+  for (const element of container.querySelectorAll<HTMLElement>(
+    'button, a, input, select, textarea, [tabindex]',
+  )) {
+    if (element !== scrollContainer) element.tabIndex = -1
+  }
+  try {
+    sentinel.focus()
+    await act(async () => userEvent.tab())
+    const listReceivedKeyboardFocus =
+      document.activeElement === scrollContainer &&
+      scrollContainer.matches(':focus-visible')
+    const firstEvent = dispatchKeyInAct(scrollContainer, 'ArrowDown')
+    const selectedAfterFirst = messages.findIndex((message) =>
+      message.contains(document.activeElement),
+    )
+    const tabIndexesAfterFirst = messages.map((message) =>
+      Array.from(
+        message.querySelectorAll<HTMLButtonElement>(
+          '.message-actions-toolbar button',
+        ),
+      ).map((button) => String(button.tabIndex)),
+    )
+    const nextEvent = dispatchKeyInAct(
+      requireElement(document.activeElement),
+      'ArrowDown',
+    )
+    const selectedAfterNext = messages.findIndex((message) =>
+      message.contains(document.activeElement),
+    )
+    const tabIndexesAfterNext = messages.map((message) =>
+      Array.from(
+        message.querySelectorAll<HTMLButtonElement>(
+          '.message-actions-toolbar button',
+        ),
+      ).map((button) => String(button.tabIndex)),
+    )
+    const secondNextEvent = dispatchKeyInAct(
+      requireElement(document.activeElement),
+      'ArrowDown',
+    )
+
+    const snapshot = () => ({
+      conversationTabIndex: scrollContainer.tabIndex,
+      listReceivedKeyboardFocus,
+      selectedAfterFirst,
+      tabIndexesAfterFirst,
+      selectedAfterNext,
+      tabIndexesAfterNext,
+      selectedAfterSecondNext: messages.findIndex((message) =>
+        message.contains(document.activeElement),
+      ),
+      tabIndexesAfterSecondNext: messages.map((message) =>
+        Array.from(
+          message.querySelectorAll<HTMLButtonElement>(
+            '.message-actions-toolbar button',
+          ),
+        ).map((button) => String(button.tabIndex)),
+      ),
+      messageTabIndexes: messages.map(
+        (message) =>
+          message.querySelector('.message-actions')?.getAttribute('tabindex') ??
+          'none',
+      ),
+      defaultPrevented: [
+        firstEvent.defaultPrevented,
+        nextEvent.defaultPrevented,
+        secondNextEvent.defaultPrevented,
+      ],
+    })
+    expect(snapshot()).toEqual({
+      conversationTabIndex: 0,
+      listReceivedKeyboardFocus: true,
+      selectedAfterFirst: 0,
+      tabIndexesAfterFirst: [['0'], ['-1', '-1'], ['-1'], ['-1']],
+      selectedAfterNext: 1,
+      tabIndexesAfterNext: [['-1'], ['0', '0'], ['-1'], ['-1']],
+      selectedAfterSecondNext: 2,
+      tabIndexesAfterSecondNext: [['-1'], ['-1', '-1'], ['0'], ['-1']],
+      messageTabIndexes: ['none', 'none', 'none', 'none'],
+      defaultPrevented: [true, true, true],
+    })
+  } finally {
+    sentinel.remove()
+  }
+})
+
+it('leaves arrow keys to scroll after pointer focus on the conversation', async () => {
+  const onAction = vi.fn(() => Promise.resolve(true))
+  renderView(onAction, session, undefined, [
+    { type: 'user', text: 'A message.' },
+    {
+      type: 'assistant',
+      id: 'fixture-message-id',
+      text: 'Another message.',
+    },
+  ])
+
+  const scrollContainer = requireElement(
+    container.querySelector<HTMLElement>('.conversation-scroll'),
+  )
+  const message = requireElement(
+    container.querySelector<HTMLElement>('.chat-user-group'),
+  )
+  const scrollIntoView = vi
+    .spyOn(HTMLElement.prototype, 'scrollIntoView')
+    .mockImplementation(() => undefined)
+  await userEvent.click(scrollContainer)
+  const listReceivedPointerFocus = document.activeElement === scrollContainer
+  const listFocusVisible = scrollContainer.matches(':focus-visible')
+
+  const downEvent = dispatchKeyInAct(scrollContainer, 'ArrowDown')
+
+  const actual = [
+    String(listReceivedPointerFocus),
+    String(listFocusVisible),
+    String(downEvent.defaultPrevented),
+    String(message.contains(document.activeElement)),
+    String(scrollIntoView.mock.calls.length),
+  ].join('\n')
+  expect(actual).toEqual('true\nfalse\nfalse\nfalse\n0')
+})
+
 it('removes the navigation highlight after one and a half seconds', async () => {
   vi.useFakeTimers()
   const onAction = vi.fn(() => Promise.resolve(true))
@@ -3418,6 +7034,199 @@ it('removes the navigation highlight after one and a half seconds', async () => 
   expect(snapshot()).toEqual({
     highlightedBeforeTimeout: true,
     highlightedAfterTimeout: false,
+  })
+})
+
+it.each([{ source: 'poll' }, { source: 'older load' }])(
+  'does not jump when the linked message arrives from a later $source',
+  ({ source }) => {
+    const onConsumed = vi.fn()
+    const scrollIntoView = vi
+      .spyOn(HTMLElement.prototype, 'scrollIntoView')
+      .mockImplementation(() => undefined)
+    const currentMessage: ChatItem = {
+      type: 'assistant',
+      id: 'fixture-current-message',
+      text: 'The current message.',
+    }
+    const linkedMessage: ChatItem = {
+      type: 'assistant',
+      id: 'fixture-linked-message',
+      text: 'A linked message loaded later.',
+    }
+    renderLinkedMessageHighlight([currentMessage], onConsumed)
+    const messagesAfterArrival =
+      source === 'poll'
+        ? [currentMessage, linkedMessage]
+        : [linkedMessage, currentMessage]
+    renderLinkedMessageHighlight(messagesAfterArrival, onConsumed)
+
+    const target = requireElement(
+      container.querySelector<HTMLElement>(
+        '[data-message-id="fixture-linked-message"]',
+      ),
+    )
+    const snapshot = () => ({
+      highlighted:
+        target.getAttribute('data-conversation-message-highlighted') ?? null,
+      scrollOptions: scrollIntoView.mock.calls.map(([options]) => options),
+      consumedCalls: onConsumed.mock.calls,
+    })
+
+    expect(snapshot()).toEqual({
+      highlighted: null,
+      scrollOptions: [],
+      consumedCalls: [[]],
+    })
+  },
+)
+
+it('keeps the linked message pending after a transient lookup failure', () => {
+  const onConsumed = vi.fn<() => void>()
+  const scrollIntoView = vi
+    .spyOn(HTMLElement.prototype, 'scrollIntoView')
+    .mockImplementation(() => undefined)
+  const currentMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-current-message',
+    text: 'The current message.',
+  }
+  const linkedMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-linked-message',
+    text: 'A linked message loaded after retry.',
+  }
+  renderLinkedMessageHighlight([currentMessage], onConsumed, false, true)
+  const failedLookupSnapshot = () => ({
+    highlighted:
+      container
+        .querySelector('[data-message-id="fixture-current-message"]')
+        ?.getAttribute('data-conversation-message-highlighted') ?? null,
+    scrollOptions: scrollIntoView.mock.calls.map(([options]) => options),
+    consumedCalls: onConsumed.mock.calls.map((call) => [...call]),
+  })
+  const failedLookup = failedLookupSnapshot()
+
+  renderLinkedMessageHighlight([currentMessage, linkedMessage], onConsumed)
+  const target = requireElement(
+    container.querySelector<HTMLElement>(
+      '[data-message-id="fixture-linked-message"]',
+    ),
+  )
+  const recoveredLookup = () => ({
+    highlighted:
+      target.getAttribute('data-conversation-message-highlighted') ?? null,
+    scrollOptions: scrollIntoView.mock.calls.map(([options]) => options),
+    consumedCalls: onConsumed.mock.calls.map((call) => [...call]),
+  })
+
+  const snapshot = () => ({
+    failedLookup,
+    recoveredLookup: recoveredLookup(),
+  })
+
+  expect(snapshot()).toEqual({
+    failedLookup: {
+      highlighted: null,
+      scrollOptions: [],
+      consumedCalls: [],
+    },
+    recoveredLookup: {
+      highlighted: 'true',
+      scrollOptions: [{ block: 'center', behavior: 'instant' }],
+      consumedCalls: [[]],
+    },
+  })
+})
+
+it('keeps an unloaded linked message while its lookup is pending', () => {
+  const onConsumed = vi.fn<() => void>()
+  const currentMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-current-message',
+    text: 'The current message.',
+  }
+  renderLinkedMessageHighlight([currentMessage], onConsumed, false, false, true)
+
+  const snapshot = () => ({
+    highlighted:
+      container
+        .querySelector('[data-message-id="fixture-current-message"]')
+        ?.getAttribute('data-conversation-message-highlighted') ?? null,
+    consumedCalls: onConsumed.mock.calls.map((call) => [...call]),
+  })
+
+  expect(snapshot()).toEqual({
+    highlighted: null,
+    consumedCalls: [],
+  })
+})
+
+it('keeps the linked message highlight through StrictMode effect replay', () => {
+  const onConsumed = vi.fn()
+  const scrollIntoView = vi
+    .spyOn(HTMLElement.prototype, 'scrollIntoView')
+    .mockImplementation(() => undefined)
+  const message: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-linked-message',
+    text: 'A linked message.',
+  }
+  renderLinkedMessageHighlight([message], onConsumed, true)
+  const target = requireElement(
+    container.querySelector<HTMLElement>(
+      '[data-message-id="fixture-linked-message"]',
+    ),
+  )
+
+  const snapshot = () => ({
+    highlighted:
+      target.getAttribute('data-conversation-message-highlighted') ?? null,
+    scrollOptions: scrollIntoView.mock.calls.map(([options]) => options),
+    consumedCalls: onConsumed.mock.calls,
+  })
+  expect(snapshot()).toEqual({
+    highlighted: 'true',
+    scrollOptions: [{ block: 'center', behavior: 'instant' }],
+    consumedCalls: [[]],
+  })
+})
+
+it('removes the linked message highlight after one and a half seconds', async () => {
+  vi.useFakeTimers()
+  const onConsumed = vi.fn()
+  const scrollIntoView = vi
+    .spyOn(HTMLElement.prototype, 'scrollIntoView')
+    .mockImplementation(() => undefined)
+  const message: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-linked-message',
+    text: 'A linked message.',
+  }
+  renderLinkedMessageHighlight([message], onConsumed)
+  const target = requireElement(
+    container.querySelector<HTMLElement>(
+      '[data-message-id="fixture-linked-message"]',
+    ),
+  )
+  const highlightedBeforeTimeout =
+    target.getAttribute('data-conversation-message-highlighted') === 'true'
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1_500)
+  })
+
+  const snapshot = () => ({
+    highlightedBeforeTimeout,
+    highlightedAfterTimeout:
+      target.getAttribute('data-conversation-message-highlighted') === 'true',
+    scrollOptions: scrollIntoView.mock.calls.map(([options]) => options),
+    consumedCalls: onConsumed.mock.calls,
+  })
+  expect(snapshot()).toEqual({
+    highlightedBeforeTimeout: true,
+    highlightedAfterTimeout: false,
+    scrollOptions: [{ block: 'center', behavior: 'instant' }],
+    consumedCalls: [[]],
   })
 })
 
@@ -3575,6 +7384,7 @@ it('leaves populated text fields alone and allows empty or unfocused shortcuts',
     altKey: true,
   })
   setTextareaValue(textarea, '')
+  textarea.focus()
   const emptyEvent = dispatchKeyInAct(textarea, 'ArrowUp', { altKey: true })
   const unfocusedEvent = dispatchKeyInAct(window, 'ArrowDown', {
     altKey: true,
@@ -3582,6 +7392,7 @@ it('leaves populated text fields alone and allows empty or unfocused shortcuts',
 
   const actual = () => ({
     scrollTargets: scrollIntoView.mock.contexts,
+    focusRemainsInComposer: document.activeElement === textarea,
     defaultPrevented: [
       populatedInputEvent.defaultPrevented,
       populatedEvent.defaultPrevented,
@@ -3591,6 +7402,7 @@ it('leaves populated text fields alone and allows empty or unfocused shortcuts',
   })
   expect(actual()).toEqual({
     scrollTargets: [earlierMessage, laterMessage],
+    focusRemainsInComposer: true,
     defaultPrevented: [false, false, true, true],
   })
 })
@@ -3608,12 +7420,16 @@ it('ignores Alt-arrow shortcuts on mobile', () => {
   const scrollIntoView = vi
     .spyOn(HTMLElement.prototype, 'scrollIntoView')
     .mockImplementation(() => undefined)
+  const scrollContainer = requireElement(
+    container.querySelector<HTMLElement>('.conversation-scroll'),
+  )
 
   const previousEvent = dispatchKeyInAct(window, 'ArrowUp', { altKey: true })
   const nextEvent = dispatchKeyInAct(window, 'ArrowDown', { altKey: true })
 
   const actual = () => ({
     scrollTargets: scrollIntoView.mock.contexts,
+    conversationTabIndex: scrollContainer.getAttribute('tabindex'),
     defaultPrevented: [
       previousEvent.defaultPrevented,
       nextEvent.defaultPrevented,
@@ -3621,6 +7437,7 @@ it('ignores Alt-arrow shortcuts on mobile', () => {
   })
   expect(actual()).toEqual({
     scrollTargets: [],
+    conversationTabIndex: null,
     defaultPrevented: [false, false],
   })
 })
@@ -3628,16 +7445,14 @@ it('ignores Alt-arrow shortcuts on mobile', () => {
 it('shows desktop newline shortcuts with the applicable interrupt hint', () => {
   const onAction = () => Promise.resolve(true)
   renderView(onAction)
-  const interruptibleHint = container.querySelector(
-    '.composer-footer > span',
+  const interruptibleHint =
+    container.querySelector('.composer-key-hint')?.textContent
+  const ownMessageHint = container.querySelector(
+    '.composer-key-hint2',
   )?.textContent
   renderView(onAction, session, undefined, [], { ...actions, interrupt: false })
-  const nonInterruptibleHint = container.querySelector(
-    '.composer-footer > span',
-  )?.textContent
-  const ownMessageHint = container.querySelectorAll(
-    '.composer-footer > span',
-  )[1]?.textContent
+  const nonInterruptibleHint =
+    container.querySelector('.composer-key-hint')?.textContent
 
   const snapshot = () => ({
     interruptibleHint,
@@ -3674,8 +7489,9 @@ it('keeps Enter for newlines and exposes mobile conversation actions', async () 
       enterEvent.defaultPrevented,
       shiftEnterEvent.defaultPrevented,
     ],
-    keyboardHint: container.querySelector('.composer-footer > span')
-      ?.textContent,
+    keyboardHint: container.querySelector('.composer-key-hint')?.textContent,
+    keyboardHint2:
+      container.querySelector('.composer-key-hint2')?.textContent ?? null,
     choiceShortcutBadges: container.querySelectorAll(
       '.chat-question-choices kbd',
     ).length,
@@ -3693,7 +7509,8 @@ it('keeps Enter for newlines and exposes mobile conversation actions', async () 
   expect(duringInterrupt).toEqual({
     actions: [['interrupt']],
     defaultPrevented: [false, false],
-    keyboardHint: undefined,
+    keyboardHint: '',
+    keyboardHint2: null,
     choiceShortcutBadges: 0,
     interruptLabel: 'Interrupting…',
     interruptBusy: 'true',
@@ -3803,22 +7620,88 @@ it('does not use question shortcuts while typing', () => {
   expect(actual).toBe(expected)
 })
 
-it('selects the parent session from its link', () => {
-  const onAction = vi.fn(() => Promise.resolve(true))
-  const onSelectSession = vi.fn<(id: string) => void>()
-  renderView(
-    onAction,
-    { ...session, parent: { id: 'parent-session', title: 'Parent session' } },
-    onSelectSession,
-  )
+it.each([
+  { layout: 'desktop', isMobile: false },
+  { layout: 'iPhone', isMobile: true },
+])(
+  'selects the parent session from the $layout header link',
+  ({ isMobile }) => {
+    const onAction = vi.fn(() => Promise.resolve(true))
+    const onSelectSession = vi.fn<(id: string) => void>()
+    renderView(
+      onAction,
+      { ...session, parent: { id: 'parent-session', title: 'Parent session' } },
+      onSelectSession,
+      [],
+      actions,
+      isMobile,
+    )
 
-  act(() => {
-    requireElement(
-      container.querySelector<HTMLAnchorElement>('.conversation-parent'),
-    ).click()
+    const parentLink = requireElement(
+      container.querySelector<HTMLAnchorElement>(
+        '.conversation-parent, .mobile-conversation-parent',
+      ),
+    )
+    act(() => {
+      parentLink.click()
+    })
+
+    const snapshot = () => ({
+      selectedSessions: onSelectSession.mock.calls,
+      title: parentLink.getAttribute('title'),
+      ariaLabel: parentLink.getAttribute('aria-label'),
+    })
+    expect(snapshot()).toEqual({
+      selectedSessions: [['parent-session']],
+      title: 'Parent session',
+      ariaLabel: 'Parent session: Parent session',
+    })
+  },
+)
+
+it.each([
+  { layout: 'desktop', isMobile: false },
+  { layout: 'iPhone', isMobile: true },
+])(
+  'does not render a parent link without a parent on $layout',
+  ({ isMobile }) => {
+    renderView(
+      vi.fn().mockResolvedValue(true),
+      session,
+      undefined,
+      [],
+      actions,
+      isMobile,
+    )
+
+    const snapshot = () =>
+      container.querySelector(
+        '.conversation-parent, .mobile-conversation-parent',
+      )
+
+    expect(snapshot()).toBeNull()
+  },
+)
+
+it('uses the session heading fallback for an untitled parent', () => {
+  renderView(vi.fn().mockResolvedValue(true), {
+    ...session,
+    parent: { id: 'parent-session', title: null },
   })
 
-  expect(onSelectSession.mock.calls).toEqual([['parent-session']])
+  const parentLink = requireElement(
+    container.querySelector<HTMLAnchorElement>('.conversation-parent'),
+  )
+  const snapshot = () => ({
+    text: parentLink.querySelector('span:first-child')?.textContent ?? null,
+    title: parentLink.getAttribute('title'),
+    ariaLabel: parentLink.getAttribute('aria-label'),
+  })
+  expect(snapshot()).toEqual({
+    text: UNTITLED_SESSION_TITLE,
+    title: UNTITLED_SESSION_TITLE,
+    ariaLabel: `Parent session: ${UNTITLED_SESSION_TITLE}`,
+  })
 })
 
 it('links known session IDs in user, rich user, and assistant messages', () => {
@@ -4210,9 +8093,12 @@ it('shows the linked task count in a peer session card', async () => {
   const card = requireElement(
     document.querySelector<HTMLElement>('.session-link-card'),
   )
-  expect(card.textContent).toBe(
+  const repository = requireElement(
+    card.querySelector('.session-link-card-repo'),
+  )
+  expect(card.textContent.replace(repository.textContent, '[repository]')).toBe(
     `Review task linksPM · claudeReview · Check the linked task summary. · 2m` +
-      `P1 #71Review the linked task +2sample-org/example-repo` +
+      `P1 #71Review the linked task +2[repository]` +
       `Click to open · ${openBesideModifier}-click to open beside`,
   )
 })
@@ -4414,6 +8300,557 @@ it('posts a proposal answer to its sequence route and refreshes the conversation
   })
 })
 
+it('answers a descendant proposal through its owning session and removes it after refresh', async () => {
+  const childProposal: PendingDescendantCard = {
+    sessionId: 'child-session',
+    sessionTitle: 'Update retry strategy',
+    item: proposal,
+  }
+  let proposalAnswered = false
+  let selectedSessionId: string | null = null
+  const requests: Array<{ url: string; method: string }> = []
+  const fetcher = vi.fn<typeof fetch>((input, init) => {
+    const url = requestUrl(input)
+    const method = init?.method ?? 'GET'
+    requests.push({ url, method })
+    if (method === 'POST') {
+      if (url.includes('/proposals/')) proposalAnswered = true
+      return Promise.resolve(new Response(null, { status: 204 }))
+    }
+    return Promise.resolve(
+      jsonResponse(
+        url.split('?')[0]?.endsWith('/messages') === true
+          ? messagesResponse([], [], {
+              start: 0,
+              total: 0,
+              hasUnansweredProposal: !proposalAnswered,
+              pendingDescendantCards: proposalAnswered ? [] : [childProposal],
+            })
+          : actions,
+      ),
+    )
+  })
+  vi.stubGlobal('fetch', fetcher)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPane
+        session={session}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        onSelectSession={(id) => {
+          selectedSessionId = id
+        }}
+      />,
+    )
+  })
+  const sourceLinkReady = await waitForState(
+    () =>
+      container
+        .querySelector('.chat-proposal-heading a')
+        ?.getAttribute('aria-label') ===
+      `Open session: ${childProposal.sessionTitle}`,
+  )
+  if (!sourceLinkReady) throw new Error('Expected the child session label')
+  await userEvent.click(
+    requireElement(
+      container.querySelector<HTMLAnchorElement>('.chat-proposal-heading a'),
+    ),
+  )
+  const selectFirstOption = requireElement(
+    container.querySelector<HTMLInputElement>(
+      '.chat-proposal-card .chat-proposal-option input',
+    ),
+  )
+  await userEvent.click(selectFirstOption)
+  await userEvent.click(
+    requireElement(
+      container.querySelector<HTMLButtonElement>(
+        '.chat-proposal-card .chat-proposal-actions .aw-button--primary',
+      ),
+    ),
+  )
+  const childAnswerSent = await waitForState(
+    () =>
+      requests.some(
+        ({ url, method }) =>
+          method === 'POST' &&
+          url === '/api/sessions/child-session/proposals/3/answer',
+      ) && !container.querySelector('.chat-proposal-card'),
+  )
+  if (!childAnswerSent)
+    throw new Error('Expected the child proposal to disappear')
+
+  const snapshot = () => ({
+    selectedSessionId,
+    answerRequests: requests.filter(({ method }) => method === 'POST'),
+    descendantCardVisible:
+      container.querySelector('.chat-proposal-card') !== null,
+  })
+  expect(snapshot()).toEqual({
+    selectedSessionId: 'child-session',
+    answerRequests: [
+      {
+        url: '/api/sessions/child-session/proposals/3/answer',
+        method: 'POST',
+      },
+    ],
+    descendantCardVisible: false,
+  })
+})
+
+it('resolves a descendant to-do through its owning session and removes it after refresh', async () => {
+  const childTodo: PendingDescendantCard = {
+    sessionId: 'child-session',
+    sessionTitle: 'Update retry strategy',
+    item: {
+      type: 'todo',
+      seq: 5,
+      title: 'Check the retry flow',
+      detail: 'Confirm one retry reaches the fallback.',
+      folded: false,
+      addedFolded: false,
+      completed: false,
+      resolution: null,
+      comment: null,
+    },
+  }
+  let todoCompleted = false
+  const requests: Array<{ url: string; method: string }> = []
+  const fetcher = vi.fn<typeof fetch>((input, init) => {
+    const url = requestUrl(input)
+    const method = init?.method ?? 'GET'
+    requests.push({ url, method })
+    if (method === 'POST') {
+      todoCompleted = true
+      return Promise.resolve(new Response(null, { status: 204 }))
+    }
+    return Promise.resolve(
+      jsonResponse(
+        url.split('?')[0]?.endsWith('/messages') === true
+          ? messagesResponse([], [], {
+              start: 0,
+              total: 0,
+              pendingDescendantCards: todoCompleted ? [] : [childTodo],
+            })
+          : actions,
+      ),
+    )
+  })
+  vi.stubGlobal('fetch', fetcher)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPane
+        session={session}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        onSelectSession={() => undefined}
+      />,
+    )
+  })
+  const todoReady = await waitForState(
+    () => container.querySelector('.chat-todo-card') !== null,
+  )
+  if (!todoReady) throw new Error('Expected the child to-do card')
+  await userEvent.click(
+    requireElement(
+      container.querySelector<HTMLButtonElement>(
+        '.chat-todo-card .aw-button--primary',
+      ),
+    ),
+  )
+  const childTodoCompleted = await waitForState(
+    () =>
+      requests.some(
+        ({ url, method }) =>
+          method === 'POST' &&
+          url === '/api/sessions/child-session/todos/5/resolve',
+      ) && !container.querySelector('.chat-todo-card'),
+  )
+  if (!childTodoCompleted)
+    throw new Error('Expected the child to-do to disappear')
+
+  const snapshot = () => ({
+    resolutionRequests: requests.filter(({ method }) => method === 'POST'),
+    descendantCardVisible: container.querySelector('.chat-todo-card') !== null,
+  })
+  expect(snapshot()).toEqual({
+    resolutionRequests: [
+      {
+        url: '/api/sessions/child-session/todos/5/resolve',
+        method: 'POST',
+      },
+    ],
+    descendantCardVisible: false,
+  })
+})
+
+it('runs a descendant to-do command in its owning session', async () => {
+  const markdown = 'Check `! printf child-only`.'
+  const childTodo: PendingDescendantCard = {
+    sessionId: 'child-session',
+    sessionTitle: 'Update retry strategy',
+    item: {
+      type: 'todo',
+      seq: 5,
+      title: 'Check the retry flow',
+      detail: markdown,
+      folded: false,
+      addedFolded: false,
+      completed: false,
+      resolution: null,
+      comment: null,
+    },
+  }
+  const requests: Array<{ url: string; method: string; body?: unknown }> = []
+  const fetcher = vi.fn<typeof fetch>((input, init) => {
+    const url = requestUrl(input)
+    const method = init?.method ?? 'GET'
+    const body =
+      typeof init?.body === 'string'
+        ? (JSON.parse(init.body) as unknown)
+        : undefined
+    requests.push({ url, method, ...(body === undefined ? {} : { body }) })
+    if (url.endsWith('/commands/preview'))
+      return Promise.resolve(jsonResponse({ cwd: '/workspace/child' }))
+    if (url.endsWith('/commands/execute'))
+      return Promise.resolve(
+        jsonResponse({ exitCode: 0, succeeded: true, timedOut: false }),
+      )
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(
+      jsonResponse(
+        url.split('?')[0]?.endsWith('/messages') === true
+          ? messagesResponse([], [], {
+              start: 0,
+              total: 0,
+              pendingDescendantCards: [childTodo],
+            })
+          : actions,
+      ),
+    )
+  })
+  vi.stubGlobal('fetch', fetcher)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPane
+        session={session}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        onSelectSession={() => undefined}
+      />,
+    )
+  })
+
+  const runButton = requireElement(
+    (await waitForState(() =>
+      Boolean(container.querySelector('.chat-todo-detail button')),
+    ))
+      ? container.querySelector<HTMLButtonElement>('.chat-todo-detail button')
+      : null,
+  )
+  await userEvent.click(runButton)
+  const dialog = requireElement(
+    (await waitForState(() =>
+      Boolean(document.body.querySelector('[role="dialog"]')),
+    ))
+      ? document.body.querySelector<HTMLElement>('[role="dialog"]')
+      : null,
+  )
+  const confirmButton = Array.from(dialog.querySelectorAll('button')).find(
+    (button) => button.textContent === 'Run command',
+  )
+  if (!(confirmButton instanceof HTMLButtonElement)) {
+    throw new Error('Expected the confirmation button')
+  }
+  await userEvent.click(confirmButton)
+  const commandRequestsSent = await waitForState(
+    () => requests.filter(({ url }) => url.includes('/commands/')).length === 2,
+  )
+  if (!commandRequestsSent)
+    throw new Error('Expected preview and execution requests')
+
+  expect(requests.filter(({ url }) => url.includes('/commands/'))).toEqual([
+    {
+      url: '/api/sessions/child-session/commands/preview',
+      method: 'POST',
+      body: { messageText: markdown, commands: ['printf child-only'] },
+    },
+    {
+      url: '/api/sessions/child-session/commands/execute',
+      method: 'POST',
+      body: { messageText: markdown, commands: ['printf child-only'] },
+    },
+  ])
+})
+
+it('shows images attached to a descendant proposal', async () => {
+  const imagePath = '/fixture/child-proposal.png'
+  const servedImagePath =
+    '/api/sessions/child-session/answer-images/fixture-child-image'
+  const childProposal: PendingDescendantCard = {
+    sessionId: 'child-session',
+    sessionTitle: 'Prepare the service overview',
+    item: {
+      type: 'proposal',
+      seq: 7,
+      title: 'Choose a documentation example',
+      summary: `![Service overview](${imagePath})`,
+      options: [
+        {
+          label: 'Use the request flow',
+          description: null,
+          pros: [],
+          cons: [],
+          recommended: true,
+        },
+      ],
+      answer: null,
+      resolved: false,
+      resolution: null,
+      comment: null,
+    },
+    imageSources: { [imagePath]: servedImagePath },
+  }
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    return Promise.resolve(
+      jsonResponse(
+        url.split('?')[0]?.endsWith('/messages') === true
+          ? messagesResponse([], [], {
+              start: 0,
+              total: 0,
+              hasUnansweredProposal: false,
+              pendingDescendantCards: [childProposal],
+            })
+          : actions,
+      ),
+    )
+  })
+  vi.stubGlobal('fetch', fetcher)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPane
+        session={session}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        onSelectSession={() => undefined}
+      />,
+    )
+  })
+
+  const imageReady = await waitForState(
+    () =>
+      container
+        .querySelector<HTMLImageElement>('.chat-proposal-card img')
+        ?.getAttribute('src') === servedImagePath,
+  )
+  if (!imageReady) throw new Error('Expected the descendant image to be served')
+
+  const snapshot = () => ({
+    image: {
+      alt: container
+        .querySelector<HTMLImageElement>('.chat-proposal-card img')
+        ?.getAttribute('alt'),
+      src: container
+        .querySelector<HTMLImageElement>('.chat-proposal-card img')
+        ?.getAttribute('src'),
+    },
+  })
+  expect(snapshot()).toEqual({
+    image: { alt: 'Service overview', src: servedImagePath },
+  })
+})
+
+it('keeps descendant cards after async actions without counting them as messages', async () => {
+  const childProposal: PendingDescendantCard = {
+    sessionId: 'child-session',
+    sessionTitle: 'Sample child session',
+    item: {
+      type: 'proposal',
+      seq: 7,
+      title: 'Choose a sample option',
+      summary: null,
+      options: [
+        {
+          label: 'Continue',
+          description: null,
+          pros: [],
+          cons: [],
+          recommended: false,
+        },
+      ],
+      answer: null,
+      resolved: false,
+      resolution: null,
+      comment: null,
+    },
+  }
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    return Promise.resolve(
+      jsonResponse(
+        url.split('?')[0]?.endsWith('/messages') === true
+          ? messagesResponse([], [], {
+              start: 0,
+              total: 0,
+              hasUnansweredProposal: false,
+              pendingDescendantCards: [childProposal],
+            })
+          : actions,
+      ),
+    )
+  })
+  vi.stubGlobal('fetch', fetcher)
+
+  function TimelineActionStarter() {
+    const feedback = useOptionalAsyncActionFeedback()
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          feedback?.start({
+            kind: 'merge',
+            sessionId: session.id,
+            sessionTitle: session.title,
+            pullRequestNumber: 12345,
+            timelineIndex: 0,
+            run: () => Promise.resolve({ status: 'merged' as const }),
+          })
+        }}
+      >
+        Start async action
+      </button>
+    )
+  }
+
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <AsyncActionFeedbackProvider>
+        <TimelineActionStarter />
+        <ConversationPane
+          session={session}
+          shouldSkipSessionTreeFetch
+          initialSessionTree={[]}
+          refreshKey={0}
+          sessionTreeRefreshKey={0}
+          onSelectSession={() => undefined}
+        />
+      </AsyncActionFeedbackProvider>,
+    )
+  })
+  const descendantReady = await waitForState(
+    () => container.querySelector('.chat-proposal-card') !== null,
+  )
+  if (!descendantReady) throw new Error('Expected the descendant proposal')
+  await userEvent.click(
+    requireElement(
+      [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+        (button) => button.textContent === 'Start async action',
+      ) ?? null,
+    ),
+  )
+  const actionReady = await waitForState(
+    () => container.querySelector('.async-action-item--line') !== null,
+  )
+  if (!actionReady) throw new Error('Expected the async action')
+
+  const snapshot = () => {
+    const action = requireElement(
+      container.querySelector('.async-action-item--line'),
+    )
+    const proposalCard = requireElement(
+      container.querySelector('.chat-proposal-card'),
+    )
+    return {
+      asyncActionBeforeDescendant: Boolean(
+        action.compareDocumentPosition(proposalCard) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+      emptyConversationState:
+        container.querySelector('.conversation-status')?.textContent ?? null,
+      descendantProposalCount: container.querySelectorAll('.chat-proposal-card')
+        .length,
+    }
+  }
+  expect(snapshot()).toEqual({
+    asyncActionBeforeDescendant: true,
+    emptyConversationState: 'No messages yet.',
+    descendantProposalCount: 1,
+  })
+})
+
+it('keeps the parent composer hint when only a descendant proposal is pending', async () => {
+  const childProposal: PendingDescendantCard = {
+    sessionId: 'child-session',
+    sessionTitle: 'Sample child session',
+    item: {
+      type: 'proposal',
+      seq: 7,
+      title: 'Choose a sample option',
+      summary: null,
+      options: [
+        {
+          label: 'Continue',
+          description: null,
+          pros: [],
+          cons: [],
+          recommended: false,
+        },
+      ],
+      answer: null,
+      resolved: false,
+      resolution: null,
+      comment: null,
+    },
+  }
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    return Promise.resolve(
+      jsonResponse(
+        url.split('?')[0]?.endsWith('/messages') === true
+          ? messagesResponse([], [], {
+              start: 0,
+              total: 0,
+              hasUnansweredProposal: false,
+              pendingDescendantCards: [childProposal],
+            })
+          : actions,
+      ),
+    )
+  })
+  vi.stubGlobal('fetch', fetcher)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPane
+        session={session}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        onSelectSession={() => undefined}
+      />,
+    )
+  })
+
+  const descendantReady = await waitForState(
+    () => container.querySelector('.chat-proposal-card') !== null,
+  )
+  if (!descendantReady) throw new Error('Expected the descendant proposal')
+
+  const snapshot = () => ({
+    composerPlaceholder: container
+      .querySelector<HTMLTextAreaElement>(
+        'form.conversation-composer:not(.chat-question-composer) textarea',
+      )
+      ?.getAttribute('placeholder'),
+  })
+  expect(snapshot()).toEqual({ composerPlaceholder: 'Message session' })
+})
+
 it('posts a todo rejection to its resolution route with the comment', async () => {
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:todo-action-image')
   const todo: ChatItem = {
@@ -4603,16 +9040,16 @@ it('shows the agent status reason while the stopped session is waiting', () => {
       ?.textContent,
     detail: container.querySelector('.conversation-status-band-inline-detail')
       ?.textContent,
-    waitingDotVisible:
+    waitingHourglassVisible:
       container.querySelector(
-        '.conversation-status-band--waiting .conversation-status-band-dot',
+        '.conversation-status-band--waiting .conversation-status-band-hourglass',
       ) !== null,
   })
 
   expect(snapshot()).toEqual({
     status: 'Waiting',
     detail: 'waiting for an external build',
-    waitingDotVisible: true,
+    waitingHourglassVisible: true,
   })
 })
 
@@ -4800,17 +9237,36 @@ it('shows the compacting status and summary instead of stale tool details', () =
     ],
   )
 
-  const getSnapshot = () => ({
-    workingStatus: container.querySelector('.conversation-status-band-label')
-      ?.textContent,
-    detail:
-      container.querySelector('.conversation-status-band-inline-detail')
-        ?.textContent ?? null,
-    inProgressItems: container.querySelectorAll('.tool-in-progress').length,
-  })
-  expect(getSnapshot()).toEqual({
+  expect(getCompactingStatusSnapshot()).toEqual({
     workingStatus: 'Compacting…',
     detail: '古い会話を要約しています',
+    inProgressItems: 0,
+  })
+})
+
+it('shows an active tool while a working session is marked as compacting', () => {
+  renderView(
+    vi.fn().mockResolvedValue(true),
+    {
+      ...session,
+      category: 'in_progress',
+      activityStatus: 'working',
+      isCompacting: true,
+      elapsedSeconds: 92,
+    },
+    undefined,
+    [
+      {
+        type: 'tool_in_progress',
+        tool: 'exec',
+        target: 'cargo check --package fixture',
+      },
+    ],
+  )
+
+  expect(getCompactingStatusSnapshot()).toEqual({
+    workingStatus: 'Working · 1m 32s',
+    detail: 'Bash  cargo check --package fixture',
     inProgressItems: 0,
   })
 })
@@ -4911,9 +9367,9 @@ it('keeps background tasks visible while the session waits for input', () => {
   const snapshot = () => ({
     status: container.querySelector('.conversation-status-band-label')
       ?.textContent,
-    waitingDotVisible:
+    waitingHourglassVisible:
       container.querySelector(
-        '.conversation-status-band--waiting .conversation-status-band-dot',
+        '.conversation-status-band--waiting .conversation-status-band-hourglass',
       ) !== null,
     backgroundTasks: container.querySelector(
       '.conversation-status-band-inline-detail',
@@ -4923,7 +9379,7 @@ it('keeps background tasks visible while the session waits for input', () => {
 
   expect(snapshot()).toEqual({
     status: 'Waiting',
-    waitingDotVisible: true,
+    waitingHourglassVisible: true,
     backgroundTasks: 'Background tasks (1)',
     expanded: 'false',
   })
@@ -5214,742 +9670,7 @@ it('updates running task elapsed time from the loaded conversation timestamp', a
   expect(snapshot()).toEqual({ before: '1m 1s', after: '1m 2s' })
 })
 
-it('keeps the Decisions tab active when running tasks appear', async () => {
-  const jsonResponse = (body: unknown) =>
-    new Response(JSON.stringify(body), {
-      headers: { 'Content-Type': 'application/json' },
-    })
-  const decision: ChatItem = {
-    type: 'decision',
-    seq: 1,
-    title: 'Choose a retry policy',
-    why: 'The service needs a predictable recovery path.',
-    considered: ['Retry using a fixed limit'],
-    easyToChange: 'One configuration value.',
-    review: null,
-    createdAt: '2026-11-11T03:25:59Z',
-  }
-  const runningTask: BackgroundTask = {
-    id: 'fixture-started-subagent',
-    description: 'Inspect the synthetic module',
-    elapsedSeconds: 7,
-    kind: 'subagent',
-    agentType: 'FixtureExplorer',
-  }
-  const fetcher = vi
-    .fn<typeof fetch>()
-    .mockResolvedValueOnce(jsonResponse(messagesResponse([decision])))
-    .mockResolvedValueOnce(jsonResponse(actions))
-    .mockResolvedValueOnce(
-      jsonResponse(messagesResponse([decision], [runningTask])),
-    )
-    .mockResolvedValueOnce(jsonResponse(actions))
-  vi.stubGlobal('fetch', fetcher)
-  root = createRoot(container)
-  const renderConversation = (refreshKey: number) => {
-    root?.render(
-      <ConversationPane
-        session={{
-          ...session,
-          category: 'needs_action',
-          decisionCount: 1,
-          unreviewedDecisionCount: 1,
-        }}
-        refreshKey={refreshKey}
-        sessionTreeRefreshKey={0}
-        onSelectSession={() => undefined}
-        statusPanelOpen
-      />,
-    )
-  }
-  act(() => {
-    renderConversation(0)
-  })
-  await act(async () => {
-    for (let index = 0; index < 12; index += 1) await Promise.resolve()
-  })
-
-  const snapshot = () => ({
-    tabs: Array.from(container.querySelectorAll('[role="tab"]'), (tab) => ({
-      label: tab.textContent,
-      selected: tab.getAttribute('aria-selected'),
-    })),
-    selectedTab: container.querySelector('[role="tab"][aria-selected="true"]')
-      ?.textContent,
-    decisionHeading: container.querySelector('.decisions-panel-header h2')
-      ?.textContent,
-  })
-  const beforeTaskStarts = snapshot()
-  act(() => {
-    renderConversation(1)
-  })
-  await act(async () => {
-    for (let index = 0; index < 12; index += 1) await Promise.resolve()
-  })
-
-  const states = () => ({ beforeTaskStarts, afterTaskStarts: snapshot() })
-  expect(states()).toEqual({
-    beforeTaskStarts: {
-      tabs: [{ label: 'Decisions1', selected: 'true' }],
-      selectedTab: 'Decisions1',
-      decisionHeading: 'Decisions in this session',
-    },
-    afterTaskStarts: {
-      tabs: [
-        { label: 'Running1', selected: 'false' },
-        { label: 'Decisions1', selected: 'true' },
-      ],
-      selectedTab: 'Decisions1',
-      decisionHeading: 'Decisions in this session',
-    },
-  })
-})
-
-it('jumps from a mobile Decisions tab to the selected conversation message', async () => {
-  const decision: ChatItem = {
-    type: 'decision',
-    seq: 12,
-    title: 'Keep retry limits predictable',
-    why: 'A fixed limit prevents repeated delivery attempts.',
-    considered: ['Retry until the request succeeds'],
-    easyToChange: 'Update one worker setting.',
-    review: null,
-    createdAt: '2026-11-11T03:25:59Z',
-  }
-  const fetcher = vi.fn<typeof fetch>((input) => {
-    const url = requestUrl(input)
-    if (url.endsWith('/messages?limit=100')) {
-      return Promise.resolve(jsonResponse(messagesResponse([decision])))
-    }
-    if (url.endsWith('/actions')) {
-      return Promise.resolve(jsonResponse(actions))
-    }
-    return Promise.resolve(jsonResponse({}))
-  })
-  vi.stubGlobal('fetch', fetcher)
-
-  function MobileConversationHarness() {
-    const [statusPanelOpen, setStatusPanelOpen] = useState(true)
-    return (
-      <ConversationPane
-        session={{ ...session, decisionCount: 1, unreviewedDecisionCount: 1 }}
-        shouldSkipSessionTreeFetch
-        initialSessionTree={[]}
-        refreshKey={0}
-        sessionTreeRefreshKey={0}
-        onSelectSession={() => undefined}
-        isMobile
-        statusPanelOpen={statusPanelOpen}
-        onCloseStatusPanel={() => {
-          setStatusPanelOpen(false)
-        }}
-      />
-    )
-  }
-
-  root = createRoot(container)
-  act(() => root?.render(<MobileConversationHarness />))
-  await waitForState(
-    () => container.querySelector('.decision-card--panel') !== null,
-  )
-  const decisionRow = requireElement(
-    container.querySelector<HTMLElement>('#decision-row-12'),
-  )
-  const scrollIntoView = vi.spyOn(decisionRow, 'scrollIntoView')
-  await act(async () => {
-    await userEvent.click(
-      requireElement(
-        container.querySelector<HTMLButtonElement>(
-          '.decision-card--panel .decision-panel-card-heading',
-        ),
-      ),
-    )
-  })
-
-  const snapshot = () => ({
-    statusPanelVisible:
-      container.querySelector('.mobile-session-status-overlay') !== null,
-    selected: decisionRow.getAttribute('data-selected'),
-    scrollCalls: scrollIntoView.mock.calls,
-  })
-  expect(snapshot()).toEqual({
-    statusPanelVisible: false,
-    selected: 'true',
-    scrollCalls: [[{ block: 'center' }]],
-  })
-})
-
-it('loads older messages before jumping to a pruned mobile decision', async () => {
-  const decision: ChatItem = {
-    type: 'decision',
-    seq: 12,
-    title: 'Keep retry limits predictable',
-    why: 'A fixed limit prevents repeated delivery attempts.',
-    considered: ['Retry until the request succeeds'],
-    easyToChange: 'Update one worker setting.',
-    review: null,
-    createdAt: '2026-11-11T03:25:59Z',
-  }
-  const assistantMessage = (index: number): ChatItem => ({
-    type: 'assistant',
-    text: `Message ${String(index)}.`,
-  })
-  const latestPage = Array.from({ length: 100 }, (_, index) =>
-    assistantMessage(index + 200),
-  )
-  const middlePage = Array.from({ length: 100 }, (_, index) =>
-    assistantMessage(index + 100),
-  )
-  const oldestPage = Array.from({ length: 100 }, (_, index) =>
-    assistantMessage(index),
-  )
-  oldestPage[99] = decision
-  const fetcher = vi.fn<typeof fetch>((input) => {
-    const url = requestUrl(input)
-    if (url.endsWith('/messages?before=200&limit=100')) {
-      return Promise.resolve(
-        jsonResponse(
-          messagesResponse(middlePage, [], {
-            start: 100,
-            total: 300,
-            decisions: [decision],
-          }),
-        ),
-      )
-    }
-    if (url.endsWith('/messages?before=100&limit=100')) {
-      return Promise.resolve(
-        jsonResponse(
-          messagesResponse(oldestPage, [], {
-            start: 0,
-            total: 300,
-            decisions: [decision],
-          }),
-        ),
-      )
-    }
-    if (url.endsWith('/messages?limit=100')) {
-      return Promise.resolve(
-        jsonResponse(
-          messagesResponse(latestPage, [], {
-            start: 200,
-            total: 300,
-            decisions: [decision],
-          }),
-        ),
-      )
-    }
-    if (url.endsWith('/actions')) {
-      return Promise.resolve(jsonResponse(actions))
-    }
-    return Promise.resolve(jsonResponse({}))
-  })
-  vi.stubGlobal('fetch', fetcher)
-
-  function MobileConversationHarness() {
-    const [statusPanelOpen, setStatusPanelOpen] = useState(true)
-    return (
-      <ConversationPane
-        session={{ ...session, decisionCount: 1, unreviewedDecisionCount: 1 }}
-        shouldSkipSessionTreeFetch
-        initialSessionTree={[]}
-        refreshKey={0}
-        sessionTreeRefreshKey={0}
-        onSelectSession={() => undefined}
-        isMobile
-        statusPanelOpen={statusPanelOpen}
-        onCloseStatusPanel={() => {
-          setStatusPanelOpen(false)
-        }}
-      />
-    )
-  }
-
-  root = createRoot(container)
-  act(() => root?.render(<MobileConversationHarness />))
-  await waitForState(
-    () => container.querySelector('.decision-card--panel') !== null,
-  )
-  await act(async () => {
-    await userEvent.click(
-      requireElement(
-        container.querySelector<HTMLButtonElement>(
-          '.decision-card--panel .decision-panel-card-heading',
-        ),
-      ),
-    )
-  })
-  await waitForState(() => container.querySelector('#decision-row-12') !== null)
-
-  const snapshot = () => ({
-    statusPanelVisible:
-      container.querySelector('.mobile-session-status-overlay') !== null,
-    decisionVisible: container.querySelector('#decision-row-12') !== null,
-    olderRequests: fetcher.mock.calls
-      .map(([input]) => requestUrl(input))
-      .filter((url) => url.includes('/messages?before=')),
-  })
-  expect(snapshot()).toEqual({
-    statusPanelVisible: false,
-    decisionVisible: true,
-    olderRequests: [
-      '/api/sessions/sample-session/messages?before=200&limit=100',
-      '/api/sessions/sample-session/messages?before=100&limit=100',
-    ],
-  })
-})
-
-it('clears a mobile decision jump when no older messages remain', async () => {
-  const decision: ChatItem = {
-    type: 'decision',
-    seq: 12,
-    title: 'Keep retry limits predictable',
-    why: 'A fixed limit prevents repeated delivery attempts.',
-    considered: ['Retry until the request succeeds'],
-    easyToChange: 'Update one worker setting.',
-    review: null,
-    createdAt: '2026-11-11T03:25:59Z',
-  }
-  const message: ChatItem = { type: 'assistant', text: 'A current message.' }
-  let showDecisionInConversation = false
-  const fetcher = vi.fn<typeof fetch>((input) => {
-    const url = requestUrl(input)
-    if (url.endsWith('/messages?limit=100')) {
-      return Promise.resolve(
-        jsonResponse(
-          messagesResponse(
-            showDecisionInConversation ? [message, decision] : [message],
-            [],
-            { start: 0, total: 2, decisions: [decision] },
-          ),
-        ),
-      )
-    }
-    if (url.includes('/messages?from=0')) {
-      showDecisionInConversation = true
-      return Promise.resolve(
-        jsonResponse(
-          messagesResponse([message, decision], [], {
-            start: 0,
-            total: 2,
-            decisions: [decision],
-          }),
-        ),
-      )
-    }
-    if (url.endsWith('/actions')) {
-      return Promise.resolve(jsonResponse(actions))
-    }
-    return Promise.resolve(jsonResponse({}))
-  })
-  vi.stubGlobal('fetch', fetcher)
-  const scrollIntoView = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
-
-  function MobileConversationHarness() {
-    const [statusPanelOpen, setStatusPanelOpen] = useState(true)
-    const [refreshKey, setRefreshKey] = useState(0)
-    return (
-      <>
-        <button
-          type="button"
-          aria-label="Refresh conversation"
-          onClick={() => {
-            setRefreshKey((current) => current + 1)
-          }}
-        />
-        <ConversationPane
-          session={{ ...session, decisionCount: 1, unreviewedDecisionCount: 1 }}
-          shouldSkipSessionTreeFetch
-          initialSessionTree={[]}
-          refreshKey={refreshKey}
-          sessionTreeRefreshKey={0}
-          onSelectSession={() => undefined}
-          isMobile
-          statusPanelOpen={statusPanelOpen}
-          onCloseStatusPanel={() => {
-            setStatusPanelOpen(false)
-          }}
-        />
-      </>
-    )
-  }
-
-  root = createRoot(container)
-  act(() => root?.render(<MobileConversationHarness />))
-  await waitForState(
-    () => container.querySelector('.decision-card--panel') !== null,
-  )
-  await act(async () => {
-    await userEvent.click(
-      requireElement(
-        container.querySelector<HTMLButtonElement>(
-          '.decision-card--panel .decision-panel-card-heading',
-        ),
-      ),
-    )
-  })
-  await act(async () => {
-    await userEvent.click(
-      requireElement(
-        container.querySelector<HTMLButtonElement>(
-          'button[aria-label="Refresh conversation"]',
-        ),
-      ),
-    )
-  })
-  await waitForState(() => container.querySelector('#decision-row-12') !== null)
-
-  const snapshot = () => ({
-    statusPanelVisible:
-      container.querySelector('.mobile-session-status-overlay') !== null,
-    decisionVisible: container.querySelector('#decision-row-12') !== null,
-    scrollCalls: scrollIntoView.mock.calls,
-  })
-  expect(snapshot()).toEqual({
-    statusPanelVisible: true,
-    decisionVisible: true,
-    scrollCalls: [],
-  })
-})
-
-it('does not retry a mobile decision jump after older history fails', async () => {
-  const decision: ChatItem = {
-    type: 'decision',
-    seq: 12,
-    title: 'Keep retry limits predictable',
-    why: 'A fixed limit prevents repeated delivery attempts.',
-    considered: ['Retry until the request succeeds'],
-    easyToChange: 'Update one worker setting.',
-    review: null,
-    createdAt: '2026-11-11T03:25:59Z',
-  }
-  const message: ChatItem = { type: 'assistant', text: 'A current message.' }
-  let olderRequestCount = 0
-  const fetcher = vi.fn<typeof fetch>((input) => {
-    const url = requestUrl(input)
-    if (url.endsWith('/messages?before=100&limit=100')) {
-      olderRequestCount += 1
-      if (olderRequestCount === 1) {
-        return Promise.reject(new Error('History unavailable'))
-      }
-      return Promise.resolve(
-        jsonResponse(
-          messagesResponse([], [], {
-            start: 0,
-            total: 101,
-            decisions: [decision],
-          }),
-        ),
-      )
-    }
-    if (url.endsWith('/messages?limit=100')) {
-      return Promise.resolve(
-        jsonResponse(
-          messagesResponse([message], [], {
-            start: 100,
-            total: 101,
-            decisions: [decision],
-          }),
-        ),
-      )
-    }
-    if (url.includes('/messages?from=')) {
-      return Promise.resolve(
-        jsonResponse(
-          messagesResponse([message, decision], [], {
-            start: 100,
-            total: 102,
-            decisions: [decision],
-          }),
-        ),
-      )
-    }
-    if (url.endsWith('/actions')) {
-      return Promise.resolve(jsonResponse(actions))
-    }
-    return Promise.resolve(jsonResponse({}))
-  })
-  vi.stubGlobal('fetch', fetcher)
-  const scrollIntoView = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
-
-  function MobileConversationHarness() {
-    const [statusPanelOpen, setStatusPanelOpen] = useState(true)
-    const [refreshKey, setRefreshKey] = useState(0)
-    return (
-      <>
-        <button
-          type="button"
-          aria-label="Refresh conversation"
-          onClick={() => {
-            setRefreshKey((current) => current + 1)
-          }}
-        />
-        <ConversationPane
-          session={{ ...session, decisionCount: 1, unreviewedDecisionCount: 1 }}
-          shouldSkipSessionTreeFetch
-          initialSessionTree={[]}
-          refreshKey={refreshKey}
-          sessionTreeRefreshKey={0}
-          onSelectSession={() => undefined}
-          isMobile
-          statusPanelOpen={statusPanelOpen}
-          onCloseStatusPanel={() => {
-            setStatusPanelOpen(false)
-          }}
-        />
-      </>
-    )
-  }
-
-  root = createRoot(container)
-  act(() => root?.render(<MobileConversationHarness />))
-  await waitForState(
-    () => container.querySelector('.decision-card--panel') !== null,
-  )
-  await act(async () => {
-    await userEvent.click(
-      requireElement(
-        container.querySelector<HTMLButtonElement>(
-          '.decision-card--panel .decision-panel-card-heading',
-        ),
-      ),
-    )
-  })
-  await waitForState(() => {
-    const loadOlderButton = container.querySelector<HTMLButtonElement>(
-      '.conversation-load-older',
-    )
-    return (
-      loadOlderButton !== null &&
-      !loadOlderButton.disabled &&
-      loadOlderButton.textContent === 'Load older messages' &&
-      container.querySelector('[role="alert"]')?.textContent ===
-        'History unavailable'
-    )
-  })
-  const afterFailure = {
-    statusPanelVisible:
-      container.querySelector('.mobile-session-status-overlay') !== null,
-    olderRequestCount,
-    loadOlderButton: container.querySelector('.conversation-load-older')
-      ?.textContent,
-  }
-  await act(async () => {
-    await userEvent.click(
-      requireElement(
-        container.querySelector<HTMLButtonElement>(
-          'button[aria-label="Refresh conversation"]',
-        ),
-      ),
-    )
-  })
-  await waitForState(() => container.querySelector('#decision-row-12') !== null)
-
-  const afterRefresh = {
-    statusPanelVisible:
-      container.querySelector('.mobile-session-status-overlay') !== null,
-    decisionVisible: container.querySelector('#decision-row-12') !== null,
-    olderRequestCount,
-    scrollCalls: scrollIntoView.mock.calls,
-  }
-  const expected = {
-    afterFailure: {
-      statusPanelVisible: true,
-      olderRequestCount: 1,
-      loadOlderButton: 'Load older messages',
-    },
-    afterRefresh: {
-      statusPanelVisible: true,
-      decisionVisible: true,
-      olderRequestCount: 1,
-      scrollCalls: [],
-    },
-  }
-  const snapshot = () => ({ afterFailure, afterRefresh })
-  expect(snapshot()).toEqual(expected)
-})
-
-it('selects Running by default and switches to Decisions from its tab', () => {
-  const decision: ChatItem = {
-    type: 'decision',
-    seq: 1,
-    title: 'Choose a retry policy',
-    why: 'The service needs a predictable recovery path.',
-    considered: ['Retry using a fixed limit'],
-    easyToChange: 'One configuration value.',
-    review: null,
-    createdAt: '2026-11-11T03:25:59Z',
-  }
-  const runningTask: BackgroundTask = {
-    id: 'fixture-running-subagent',
-    description: 'Inspect the synthetic module',
-    elapsedSeconds: 7,
-    kind: 'subagent',
-    agentType: 'FixtureExplorer',
-  }
-  const reviewSession: Session = {
-    ...session,
-    category: 'needs_action',
-    decisionCount: 1,
-    unreviewedDecisionCount: 1,
-  }
-  function StatusPanelHarness() {
-    const statusPanel = useConversationStatusPanel({
-      session: reviewSession,
-      messages: [decision],
-      backgroundTasks: [runningTask],
-      onAction: () => Promise.resolve(true),
-      onCloseStatusPanel: () => undefined,
-    })
-    return (
-      <>
-        <ConversationPaneView
-          session={reviewSession}
-          messages={[decision]}
-          backgroundTasks={[runningTask]}
-          actions={actions}
-          loading={false}
-          error={null}
-          onAction={() => Promise.resolve(true)}
-          onSelectSession={() => undefined}
-          statusPanelOpen
-          selectedDecisionSeq={statusPanel.selectedDecisionSeq}
-          onSelectDecision={statusPanel.onSelectDecision}
-        />
-        <SessionStatusPanel
-          tabs={statusPanel.tabs}
-          activeTabId={statusPanel.activeTabId}
-          onTabChange={statusPanel.onTabChange}
-          onClose={() => undefined}
-        />
-      </>
-    )
-  }
-  root = createRoot(container)
-  act(() => {
-    root?.render(<StatusPanelHarness />)
-  })
-
-  const snapshot = () => ({
-    tabs: Array.from(container.querySelectorAll('[role="tab"]'), (tab) => ({
-      label: tab.textContent,
-      selected: tab.getAttribute('aria-selected'),
-    })),
-    selectedTab: container.querySelector('[role="tab"][aria-selected="true"]')
-      ?.textContent,
-    sections: Array.from(
-      container.querySelectorAll('.running-tasks-group h2'),
-      (heading) => heading.textContent,
-    ),
-    decisionHeading: container.querySelector('.decisions-panel-header h2')
-      ?.textContent,
-  })
-  const runningState = snapshot()
-  act(() => {
-    requireElement(
-      container.querySelectorAll<HTMLButtonElement>('[role="tab"]').item(1),
-    ).click()
-  })
-  const states = () => ({ runningState, decisionsState: snapshot() })
-  expect(states()).toEqual({
-    runningState: {
-      tabs: [
-        { label: 'Running1', selected: 'true' },
-        { label: 'Decisions1', selected: 'false' },
-      ],
-      selectedTab: 'Running1',
-      sections: ['SUBAGENTS'],
-      decisionHeading: undefined,
-    },
-    decisionsState: {
-      tabs: [
-        { label: 'Running1', selected: 'false' },
-        { label: 'Decisions1', selected: 'true' },
-      ],
-      selectedTab: 'Decisions1',
-      sections: [],
-      decisionHeading: 'Decisions in this session',
-    },
-  })
-})
-
-it('shows the unreviewed count instead of the total on the Decisions tab', () => {
-  const decisions: ChatItem[] = [
-    {
-      type: 'decision',
-      seq: 1,
-      title: 'Choose a retry limit',
-      why: 'Keep recovery bounded.',
-      considered: ['Retry indefinitely'],
-      easyToChange: 'Update one setting.',
-      review: null,
-      createdAt: '2026-11-11T03:25:59Z',
-    },
-    {
-      type: 'decision',
-      seq: 2,
-      title: 'Keep the current interval',
-      why: 'It already meets the service limit.',
-      considered: ['Use a shorter interval'],
-      easyToChange: 'Update one setting.',
-      review: 'ok',
-      createdAt: '2026-11-11T03:27:59Z',
-    },
-  ]
-  const reviewSession: Session = {
-    ...session,
-    decisionCount: 2,
-    unreviewedDecisionCount: 1,
-  }
-  function StatusPanelHarness() {
-    const statusPanel = useConversationStatusPanel({
-      session: reviewSession,
-      messages: decisions,
-      backgroundTasks: [],
-      onAction: () => Promise.resolve(true),
-      onCloseStatusPanel: () => undefined,
-    })
-    return (
-      <SessionStatusPanel
-        tabs={statusPanel.tabs}
-        activeTabId={statusPanel.activeTabId}
-        onTabChange={statusPanel.onTabChange}
-        onClose={() => undefined}
-      />
-    )
-  }
-  root = createRoot(container)
-  act(() => {
-    root?.render(<StatusPanelHarness />)
-  })
-
-  const snapshot = () => ({
-    tab: container.querySelector('[role="tab"]')?.textContent,
-    decisions: Array.from(
-      container.querySelectorAll('.decision-card--panel'),
-      (card) => card.getAttribute('data-review'),
-    ),
-    progress: container.querySelector('.decisions-panel-header span')
-      ?.textContent,
-  })
-  expect(snapshot()).toEqual({
-    tab: 'Decisions1',
-    decisions: ['unreviewed', 'ok'],
-    progress: '1 / 2 reviewed',
-  })
-})
-
 it('opens a registered web UI when other status tabs are available', () => {
-  const decision: ChatItem = {
-    type: 'decision',
-    seq: 1,
-    title: 'Choose a retry policy',
-    why: 'The service needs a predictable recovery path.',
-    considered: ['Retry using a fixed limit'],
-    easyToChange: 'One configuration value.',
-    review: null,
-    createdAt: '2026-11-11T03:25:59Z',
-  }
   const runningTask: BackgroundTask = {
     id: 'fixture-running-subagent',
     description: 'Inspect the synthetic module',
@@ -5969,10 +9690,7 @@ it('opens a registered web UI when other status tabs are available', () => {
             url: 'http://127.0.0.1:5000/design/sample/',
           },
         ],
-        decisionCount: 1,
-        unreviewedDecisionCount: 1,
       },
-      messages: [decision],
       backgroundTasks: [runningTask],
       onAction: () => Promise.resolve(true),
       onCloseStatusPanel: () => undefined,
@@ -6004,7 +9722,6 @@ it('opens a registered web UI when other status tabs are available', () => {
   expect(snapshot()).toEqual({
     tabs: [
       { label: 'Running1', selected: 'false' },
-      { label: 'Decisions1', selected: 'false' },
       { label: 'Design editor', selected: 'true' },
     ],
     selectedTab: 'Design editor',
@@ -6083,151 +9800,6 @@ it('opens a registered deep link when the desktop status panel starts closed', a
   })
 })
 
-it('posts decision reviews and reflects the refreshed review state', async () => {
-  const jsonResponse = (body: unknown) =>
-    new Response(JSON.stringify(body), {
-      headers: { 'Content-Type': 'application/json' },
-    })
-  const firstDecision: ChatItem = {
-    type: 'decision',
-    seq: 1,
-    title: 'Use a fixed retry limit',
-    why: 'The current service has no reliable timing data.',
-    considered: ['Retry using the latest duration'],
-    easyToChange: 'One configuration value in the CI workflow.',
-    review: null,
-    createdAt: '2026-11-11T03:25:59Z',
-  }
-  const secondDecision: ChatItem = {
-    ...firstDecision,
-    seq: 2,
-    title: 'Keep the current backoff interval',
-    review: null,
-  }
-  const fetcher = vi
-    .fn<typeof fetch>()
-    .mockResolvedValueOnce(
-      jsonResponse(messagesResponse([firstDecision, secondDecision])),
-    )
-    .mockResolvedValueOnce(jsonResponse(actions))
-    .mockResolvedValueOnce(new Response(null, { status: 204 }))
-    .mockResolvedValueOnce(
-      jsonResponse(
-        messagesResponse([{ ...firstDecision, review: 'ok' }, secondDecision]),
-      ),
-    )
-    .mockResolvedValueOnce(jsonResponse(actions))
-    .mockResolvedValueOnce(new Response(null, { status: 204 }))
-    .mockResolvedValueOnce(
-      jsonResponse(
-        messagesResponse([
-          { ...firstDecision, review: 'ok' },
-          { ...secondDecision, review: 'change' },
-        ]),
-      ),
-    )
-    .mockResolvedValueOnce(jsonResponse(actions))
-  vi.stubGlobal('fetch', fetcher)
-  root = createRoot(container)
-  act(() => {
-    root?.render(
-      <ConversationPane
-        session={{ ...session, decisionCount: 2, unreviewedDecisionCount: 2 }}
-        refreshKey={0}
-        sessionTreeRefreshKey={0}
-        onSelectSession={() => undefined}
-      />,
-    )
-  })
-  await act(async () => {
-    for (let index = 0; index < 12; index += 1) await Promise.resolve()
-  })
-
-  const cards = () => container.querySelectorAll<HTMLElement>('.decision-card')
-  const summary = (index: number) =>
-    requireElement(
-      container
-        .querySelectorAll<HTMLButtonElement>('.decision-card-summary')
-        .item(index),
-    )
-  act(() => {
-    summary(0).click()
-  })
-  act(() => {
-    requireElement(
-      cards()
-        .item(0)
-        .querySelector<HTMLButtonElement>('.decision-card-buttons button'),
-    ).click()
-  })
-  await act(async () => {
-    for (let index = 0; index < 12; index += 1) await Promise.resolve()
-  })
-
-  act(() => {
-    summary(1).click()
-  })
-  act(() => {
-    requireElement(
-      cards()
-        .item(1)
-        .querySelector<HTMLButtonElement>(
-          '.decision-card-buttons button + button',
-        ),
-    ).click()
-  })
-  setTextareaValue(
-    requireElement(container.querySelector<HTMLTextAreaElement>('textarea')),
-    'Add a timing sample first',
-  )
-  await act(async () => {
-    requireElement(
-      cards()
-        .item(1)
-        .querySelector<HTMLButtonElement>('.decision-card-change-form button'),
-    ).click()
-    for (let index = 0; index < 12; index += 1) await Promise.resolve()
-  })
-
-  const postRequests = fetcher.mock.calls
-    .filter(([, init]) => init?.method === 'POST')
-    .map(([input, init]) => ({
-      url:
-        typeof input === 'string'
-          ? input
-          : input instanceof URL
-            ? input.href
-            : input.url,
-      method: init?.method,
-      body: init?.body ?? null,
-    }))
-  const reviewState = Array.from(
-    container.querySelectorAll('.decision-card-review-state'),
-    (element) => element.textContent,
-  )
-  const positions = Array.from(
-    container.querySelectorAll('.decision-card-position'),
-    (element) => element.textContent,
-  )
-  const snapshot = () => ({ postRequests, reviewState, positions })
-  expect(snapshot()).toEqual({
-    postRequests: [
-      {
-        url: '/api/sessions/sample-session/decisions/1/ok',
-        method: 'POST',
-        body: null,
-      },
-      {
-        url: '/api/sessions/sample-session/decisions/2/change',
-        method: 'POST',
-        body: JSON.stringify({ comment: 'Add a timing sample first' }),
-      },
-    ],
-    reviewState: ['Reviewed · OK', 'Change requested'],
-    positions: ['1 of 2', '2 of 2'],
-  })
-})
-
 it('shows the status panel toggle and reports its open state', () => {
   const onToggleStatusPanel = vi.fn<() => void>()
   renderView(
@@ -6287,14 +9859,12 @@ it('shows the open action when the status panel is closed', () => {
   })
 })
 
-it('keeps Decisions in the status panel and toggles Starred from the header', () => {
+it('toggles Starred from the header', () => {
   const onToggleToday = vi.fn<(isToday: boolean) => void>()
   renderView(
     vi.fn(() => Promise.resolve(true)),
     {
       ...session,
-      decisionCount: 2,
-      unreviewedDecisionCount: 0,
     },
     undefined,
     [],
@@ -6315,9 +9885,6 @@ it('keeps Decisions in the status panel and toggles Starred from the header', ()
   })
 
   const snapshot = () => ({
-    noDecisionsAction: container.querySelector(
-      '.conversation-decisions-toggle',
-    ),
     label: toggle.getAttribute('aria-label'),
     icon: toggle.textContent,
     pressed: toggle.getAttribute('aria-pressed'),
@@ -6325,23 +9892,12 @@ it('keeps Decisions in the status panel and toggles Starred from the header', ()
     calls: onToggleToday.mock.calls,
   })
   expect(snapshot()).toEqual({
-    noDecisionsAction: null,
     label: 'Add to Starred',
     icon: '☆',
     pressed: 'false',
     title: 'Add to Starred',
     calls: [[true]],
   })
-})
-
-it('keeps the Starred toggle available when a session has no decisions', () => {
-  renderView(vi.fn(() => Promise.resolve(true)))
-
-  const snapshot = () => ({
-    star: container.querySelector('.conversation-today-toggle') !== null,
-    decisions: container.querySelector('.conversation-decisions-toggle'),
-  })
-  expect(snapshot()).toEqual({ star: true, decisions: null })
 })
 
 it('removes a session from Starred from the desktop header', () => {
@@ -6386,16 +9942,6 @@ it('opens and closes the existing status panel over the mobile conversation', as
     new Response(JSON.stringify(body), {
       headers: { 'Content-Type': 'application/json' },
     })
-  const decision: ChatItem = {
-    type: 'decision',
-    seq: 1,
-    title: 'Use a bounded retry limit',
-    why: 'The service does not expose reliable timing data yet.',
-    considered: ['Retry until the service recovers'],
-    easyToChange: 'Update the retry limit configuration.',
-    review: null,
-    createdAt: '2026-11-11T03:25:59Z',
-  }
   const pullRequests = [
     {
       number: 42,
@@ -6427,7 +9973,7 @@ it('opens and closes the existing status panel over the mobile conversation', as
     'fetch',
     vi
       .fn<typeof fetch>()
-      .mockResolvedValueOnce(jsonResponse(messagesResponse([decision])))
+      .mockResolvedValueOnce(jsonResponse(messagesResponse([])))
       .mockResolvedValueOnce(jsonResponse(actions)),
   )
   function ToggleHarness() {
@@ -6470,8 +10016,6 @@ it('opens and closes the existing status panel over the mobile conversation', as
       document.activeElement ===
       container.querySelector('.mobile-session-status-overlay [role="dialog"]'),
     selectedTab: container.querySelector('[role="tab"][aria-selected="true"]')
-      ?.textContent,
-    decisionHeading: container.querySelector('.decisions-panel-header h2')
       ?.textContent,
     backButtonFocused:
       document.activeElement ===
@@ -6530,11 +10074,13 @@ it('opens and closes the existing status panel over the mobile conversation', as
     opened: {
       overlay: true,
       dialogFocused: true,
-      selectedTab: 'Decisions1',
-      decisionHeading: 'Decisions in this session',
+      selectedTab: 'PRs2',
       backButtonFocused: false,
-      pullRequestTabs: ['PRs2', 'Decisions1'],
-      pullRequestRows: [],
+      pullRequestTabs: ['PRs2'],
+      pullRequestRows: [
+        { title: '#42 Allow a bounded retry policy', action: 'Merge' },
+        { title: '#43 Record retry outcomes', action: 'CI failing' },
+      ],
     },
     pullRequestTab: {
       selectedTab: 'PRs2',
@@ -6677,7 +10223,306 @@ it('omits the paused badge from the mobile conversation header', () => {
   })
 })
 
-it('shows only the task and short repository name in the mobile context row', () => {
+it.each([
+  {
+    description: 'desktop has a worktree branch',
+    isMobile: false,
+    branch: 'feature/queue-recovery',
+    expectedBranch: 'feature/queue-recovery',
+  },
+  {
+    description: 'desktop has no branch',
+    isMobile: false,
+    branch: null,
+    expectedBranch: null,
+  },
+  {
+    description: 'iPhone has a worktree branch',
+    isMobile: true,
+    branch: 'feature/queue-recovery',
+    expectedBranch: 'feature/queue-recovery',
+  },
+  {
+    description: 'iPhone has no branch',
+    isMobile: true,
+    branch: null,
+    expectedBranch: null,
+  },
+])(
+  'shows the branch only when $description',
+  ({ branch, expectedBranch, isMobile }) => {
+    renderView(
+      vi.fn().mockResolvedValue(true),
+      { ...session, branch },
+      undefined,
+      [],
+      actions,
+      isMobile,
+    )
+
+    const snapshot = () =>
+      container.querySelector(
+        `${isMobile ? '.mobile-conversation-context' : '.conversation-context-line'} .session-branch`,
+      )?.textContent ?? null
+    expect(snapshot()).toBe(expectedBranch)
+  },
+)
+
+it('opens the worktree path after a touch long press and release', () => {
+  vi.useFakeTimers()
+  const trigger = renderHeaderWithWorktreePath(
+    '/workspace/sample/project/.worktrees/queue-recovery',
+  )
+
+  act(() => {
+    trigger.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerType: 'touch',
+      }),
+    )
+    vi.advanceTimersByTime(500)
+    trigger.dispatchEvent(
+      new PointerEvent('pointerup', {
+        bubbles: true,
+        pointerType: 'touch',
+      }),
+    )
+    trigger.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  })
+
+  const snapshot = () => ({
+    lines: Array.from(
+      document.body.querySelector('.conversation-worktree-path-popup')
+        ?.children ?? [],
+      (line) => line.textContent,
+    ),
+    branchTitle:
+      trigger.querySelector('.session-branch')?.getAttribute('title') ?? null,
+  })
+  expect(snapshot()).toEqual({
+    lines: [
+      'example/service · feature/queue-recovery',
+      '/workspace/sample/project/.worktrees/queue-recovery',
+    ],
+    branchTitle: null,
+  })
+})
+
+it('cancels the worktree path popup when touch ends before a long press', () => {
+  vi.useFakeTimers()
+  const trigger = renderHeaderWithWorktreePath(
+    '/workspace/sample/project/.worktrees/queue-recovery',
+  )
+
+  act(() => {
+    trigger.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerType: 'touch',
+      }),
+    )
+    vi.advanceTimersByTime(300)
+    trigger.dispatchEvent(
+      new PointerEvent('pointerup', {
+        bubbles: true,
+        pointerType: 'touch',
+      }),
+    )
+    vi.advanceTimersByTime(200)
+    trigger.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  })
+
+  const snapshot = () =>
+    document.body.querySelector('.conversation-worktree-path-popup')
+      ?.textContent ?? null
+  expect(snapshot()).toBeNull()
+})
+
+it.each([
+  { input: 'touch tap', pointerType: 'touch', isMobile: true },
+  { input: 'PC mouse click', pointerType: 'mouse', isMobile: false },
+])(
+  'does not open the worktree path popup on a short $input',
+  ({ pointerType, isMobile }) => {
+    const trigger = renderHeaderWithWorktreePath(
+      '/workspace/sample/project/.worktrees/queue-recovery',
+      isMobile,
+    )
+
+    act(() => {
+      trigger.dispatchEvent(
+        new PointerEvent('pointerdown', {
+          bubbles: true,
+          pointerType,
+        }),
+      )
+      trigger.focus()
+      trigger.dispatchEvent(
+        new PointerEvent('pointerup', {
+          bubbles: true,
+          pointerType,
+        }),
+      )
+      trigger.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    })
+
+    const snapshot = () => ({
+      focused: document.activeElement === trigger,
+      popup: document.body.querySelector('.conversation-worktree-path-popup'),
+    })
+    expect(snapshot()).toEqual({ focused: true, popup: null })
+  },
+)
+
+it('cancels the worktree path popup when touch moves before a long press', () => {
+  vi.useFakeTimers()
+  const trigger = renderHeaderWithWorktreePath(
+    '/workspace/sample/project/.worktrees/queue-recovery',
+  )
+
+  act(() => {
+    trigger.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerId: 1,
+        pointerType: 'touch',
+        clientX: 0,
+        clientY: 0,
+      }),
+    )
+    trigger.dispatchEvent(
+      new PointerEvent('pointermove', {
+        bubbles: true,
+        pointerId: 1,
+        pointerType: 'touch',
+        clientX: 11,
+        clientY: 0,
+      }),
+    )
+    vi.advanceTimersByTime(500)
+    trigger.dispatchEvent(
+      new PointerEvent('pointerup', {
+        bubbles: true,
+        pointerId: 1,
+        pointerType: 'touch',
+      }),
+    )
+  })
+
+  const snapshot = () =>
+    document.body.querySelector('.conversation-worktree-path-popup')
+      ?.textContent ?? null
+  expect(snapshot()).toBeNull()
+})
+
+it('prevents the context menu only for touch input', () => {
+  const trigger = renderHeaderWithWorktreePath(
+    '/workspace/sample/project/.worktrees/queue-recovery',
+  )
+  const touchMenu = new MouseEvent('contextmenu', {
+    bubbles: true,
+    cancelable: true,
+  })
+  const mouseMenu = new MouseEvent('contextmenu', {
+    bubbles: true,
+    cancelable: true,
+  })
+
+  act(() => {
+    trigger.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerType: 'touch',
+      }),
+    )
+    trigger.dispatchEvent(touchMenu)
+    trigger.dispatchEvent(
+      new PointerEvent('pointerup', {
+        bubbles: true,
+        pointerType: 'touch',
+      }),
+    )
+    trigger.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        bubbles: true,
+        pointerType: 'mouse',
+        button: 2,
+      }),
+    )
+    trigger.dispatchEvent(mouseMenu)
+    trigger.dispatchEvent(
+      new PointerEvent('pointerup', {
+        bubbles: true,
+        pointerType: 'mouse',
+        button: 2,
+      }),
+    )
+  })
+
+  const snapshot = () => ({
+    touchPrevented: touchMenu.defaultPrevented,
+    mousePrevented: mouseMenu.defaultPrevented,
+  })
+  expect(snapshot()).toEqual({ touchPrevented: true, mousePrevented: false })
+})
+
+it('does not render a worktree path popup when its path is null', () => {
+  const trigger = renderHeaderWithWorktreePath(null)
+
+  const snapshot = () => ({
+    triggerTabIndex: trigger.tabIndex,
+    branchTitle: trigger.title,
+    popup: document.body.querySelector('.conversation-worktree-path-popup'),
+  })
+  expect(snapshot()).toEqual({
+    triggerTabIndex: -1,
+    branchTitle: 'feature/queue-recovery',
+    popup: null,
+  })
+})
+
+it('opens the worktree path popup when its branch receives keyboard focus', async () => {
+  const trigger = renderHeaderWithWorktreePath(
+    '/workspace/sample/project/.worktrees/queue-recovery',
+  )
+  const sentinel = document.createElement('button')
+  sentinel.type = 'button'
+  document.body.insertBefore(sentinel, container)
+  for (const element of container.querySelectorAll<HTMLElement>(
+    'button, a, input, select, textarea, [tabindex]',
+  )) {
+    if (element !== trigger) element.tabIndex = -1
+  }
+  try {
+    sentinel.focus()
+    await act(async () => userEvent.tab())
+
+    const snapshot = () => ({
+      tabIndex: trigger.tabIndex,
+      focused: document.activeElement === trigger,
+      focusVisible: trigger.matches(':focus-visible'),
+      popupLines: Array.from(
+        document.body.querySelector('.conversation-worktree-path-popup')
+          ?.children ?? [],
+        (line) => line.textContent,
+      ),
+    })
+    expect(snapshot()).toEqual({
+      tabIndex: 0,
+      focused: true,
+      focusVisible: true,
+      popupLines: [
+        'example/service · feature/queue-recovery',
+        '/workspace/sample/project/.worktrees/queue-recovery',
+      ],
+    })
+  } finally {
+    sentinel.remove()
+  }
+})
+
+it('shows the task and repository label without shortening a fitting owner', () => {
   const task = {
     id: 'example-open-task',
     number: 2048,
@@ -6699,18 +10544,42 @@ it('shows only the task and short repository name in the mobile context row', ()
   )
 
   const taskLink = container.querySelector<HTMLElement>(
-    '.mobile-conversation-context a',
+    '.mobile-conversation-context .session-task-line a',
   )
-  const repo = container.querySelector<HTMLElement>('.mobile-conversation-repo')
+  const taskId = taskLink?.querySelector<HTMLElement>('.session-task-link-id')
+  const taskTitle = taskLink?.querySelector<HTMLElement>('.session-task-title')
+  const context = container.querySelector<HTMLElement>(
+    '.mobile-conversation-context',
+  )
+  const repo = container.querySelector<HTMLElement>(
+    '.mobile-conversation-context .session-repo-label',
+  )
+  const repoName = requireElement(
+    container.querySelector<HTMLElement>(
+      '.mobile-conversation-context .session-repo-name',
+    ),
+  )
   const snapshot = () => ({
-    task: taskLink?.textContent,
+    taskId: taskId?.textContent,
+    taskTitle: taskTitle?.textContent,
     repo: repo?.textContent,
     disclosure: container.querySelector('.mobile-conversation-context summary')
       ?.textContent,
     taskTextOverflow:
-      taskLink === null ? null : window.getComputedStyle(taskLink).textOverflow,
+      taskTitle === null || taskTitle === undefined
+        ? null
+        : window.getComputedStyle(taskTitle).textOverflow,
     repoFlexShrink:
       repo === null ? null : window.getComputedStyle(repo).flexShrink,
+    repositoryNameMinimumMatchesTextLimit:
+      repositoryNameMinimumMatchesTextLimit(repoName),
+    contextOrder:
+      context === null
+        ? null
+        : Array.from(context.children, (child) => {
+            if (!(child instanceof HTMLElement)) return child.textContent
+            return child.className || child.textContent
+          }),
     separators: Array.from(
       container.querySelectorAll(
         '.mobile-conversation-context > span[aria-hidden="true"]',
@@ -6720,12 +10589,147 @@ it('shows only the task and short repository name in the mobile context row', ()
   })
 
   expect(snapshot()).toEqual({
-    task: 'P1 #2048 Improve request reliability across several delivery paths',
-    repo: 'long-running-service-name',
+    taskId: '#2048',
+    taskTitle: 'Improve request reliability across several delivery paths',
+    repo: 'example/long-running-service-name',
     disclosure: undefined,
     taskTextOverflow: 'ellipsis',
-    repoFlexShrink: '0',
+    repoFlexShrink: '1',
+    repositoryNameMinimumMatchesTextLimit: true,
+    contextOrder: [
+      'conversation-repo-line session-repo-line',
+      '·',
+      'session-task-line',
+    ],
     separators: ['·'],
+  })
+})
+
+it('shrinks task and branch labels while preserving task ID and session title', () => {
+  container.style.width = '480px'
+  const task = {
+    id: 'example-open-task',
+    number: 2048,
+    title: 'Keep retry handling clear across every delivery path',
+    priority: 1,
+  }
+  renderView(vi.fn().mockResolvedValue(true), {
+    ...session,
+    title: 'Review the retry flow',
+    task,
+    tasks: [task],
+    repo: 'example/service',
+    parent: {
+      id: 'example-parent-session',
+      title: 'Coordinate delivery across dependent services and workflows',
+    },
+    branch: 'feature/preserve-task-reference-before-branch-tail',
+    worktreePath: '/workspace/example/service/.worktrees/retry-flow',
+  })
+
+  const taskId = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-context-line .session-task-link-id',
+    ),
+  )
+  const taskTitle = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-context-line .session-task-title',
+    ),
+  )
+  const branch = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-context-line .session-branch',
+    ),
+  )
+  const taskLink = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-context-line .conversation-task-link',
+    ),
+  )
+  const repositoryLine = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-context-line .conversation-repo-line',
+    ),
+  )
+  const repositoryLink = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-context-line .conversation-repo-link',
+    ),
+  )
+  const branchTrigger = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-context-line .conversation-worktree-path-trigger',
+    ),
+  )
+  const repositoryOwner = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-context-line .session-repo-owner',
+    ),
+  )
+  const repositoryName = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-context-line .session-repo-name',
+    ),
+  )
+  const parentTitle = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-desktop-title > .conversation-parent > span:first-child',
+    ),
+  )
+  const parentLink = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-desktop-title > .conversation-parent',
+    ),
+  )
+  const sessionTitle = requireElement(
+    container.querySelector<HTMLElement>(
+      '.conversation-desktop-title .session-heading-title-row h1',
+    ),
+  )
+  const sessionTitleHeading = requireElement(
+    sessionTitle.closest<HTMLElement>('.session-title-heading'),
+  )
+  const context = requireElement(
+    container.querySelector<HTMLElement>('.conversation-context-line'),
+  )
+  const snapshot = () => ({
+    taskId: taskId.textContent,
+    taskIdIsVisible: taskId.scrollWidth <= taskId.clientWidth,
+    taskIdIsInsideContext: context.contains(taskId),
+    taskTitleIsShortened: taskTitle.scrollWidth > taskTitle.clientWidth,
+    branchTailIsShortened: branch.scrollWidth > branch.clientWidth,
+    repositoryOwner: repositoryOwner.textContent,
+    repositoryNameMinimumMatchesTextLimit:
+      repositoryNameMinimumMatchesTextLimit(repositoryName),
+    taskNameShrinksBeforeBranchTail:
+      Number.parseFloat(window.getComputedStyle(taskLink).flexShrink) >
+      Number.parseFloat(window.getComputedStyle(repositoryLine).flexShrink),
+    branchTailShrinksBeforeRepository:
+      Number.parseFloat(window.getComputedStyle(branchTrigger).flexShrink) >
+      Number.parseFloat(window.getComputedStyle(repositoryLink).flexShrink),
+    parentTitleIsShortened: parentTitle.scrollWidth > parentTitle.clientWidth,
+    parentShrinksBeforeSessionTitle:
+      Number.parseFloat(window.getComputedStyle(parentLink).flexShrink) >
+      Number.parseFloat(
+        window.getComputedStyle(sessionTitleHeading).flexShrink,
+      ),
+    sessionTitleIsShortened:
+      sessionTitle.scrollWidth > sessionTitle.clientWidth,
+  })
+  expect(snapshot()).toEqual({
+    taskId: 'P1 #2048',
+    taskIdIsVisible: true,
+    taskIdIsInsideContext: true,
+    taskTitleIsShortened: true,
+    branchTailIsShortened: true,
+    repositoryOwner: 'example',
+    repositoryNameMinimumMatchesTextLimit: true,
+    taskNameShrinksBeforeBranchTail: true,
+    branchTailShrinksBeforeRepository: true,
+    parentTitleIsShortened: true,
+    parentShrinksBeforeSessionTitle: true,
+    sessionTitleIsShortened: false,
   })
 })
 
@@ -8078,8 +12082,8 @@ it('sends pasted file data with the message and keeps it when sending fails', as
   expect(
     await waitForState(
       () =>
-        container.querySelector('.attachment-preview-item span')
-          ?.textContent === file.name,
+        container.querySelector('.composer-attachment-name')?.textContent ===
+        file.name,
     ),
   ).toBe(true)
   act(() => {
@@ -8090,7 +12094,7 @@ it('sends pasted file data with the message and keeps it when sending fails', as
   const snapshot = () => ({
     actionCalls: onAction.mock.calls,
     attachmentNames: Array.from(
-      container.querySelectorAll('.attachment-preview-item span'),
+      container.querySelectorAll('.composer-attachment-name'),
       (element) => element.textContent,
     ),
   })
@@ -8142,7 +12146,7 @@ it('warns before leaving after its conversation pane unmounts', async () => {
   })
   expect(
     await waitForState(
-      () => container.querySelector('.attachment-preview-item') !== null,
+      () => container.querySelector('.composer-attachment') !== null,
     ),
   ).toBe(true)
   const event = new Event('beforeunload', { cancelable: true })
@@ -8198,7 +12202,7 @@ it('warns before leaving while an attachment is being processed', async () => {
     await Promise.resolve()
   })
   await waitForState(
-    () => container.querySelector('.attachment-preview-item') !== null,
+    () => container.querySelector('.composer-attachment') !== null,
   )
   const whileQueued = new Event('beforeunload', { cancelable: true })
   act(() => {
@@ -8234,8 +12238,9 @@ it('attaches dropped files through the composer and sends their data', async () 
   expect(
     await waitForState(
       () =>
-        container.querySelector('.attachment-preview-item span')
-          ?.textContent === file.name,
+        container
+          .querySelector('.composer-attachment-image')
+          ?.getAttribute('alt') === file.name,
     ),
   ).toBe(true)
   const textarea = requireElement(
@@ -8248,7 +12253,7 @@ it('attaches dropped files through the composer and sends their data', async () 
     await waitForState(
       () =>
         onAction.mock.calls.length === 1 &&
-        container.querySelector('.attachment-preview-item') === null,
+        container.querySelector('.composer-attachment') === null,
     ),
   ).toBe(true)
 
@@ -8258,13 +12263,13 @@ it('attaches dropped files through the composer and sends their data', async () 
       container.querySelector('.conversation-drop-target')?.textContent ?? null,
     dropPrevented: drop.defaultPrevented,
     attachmentNames: Array.from(
-      container.querySelectorAll('.attachment-preview-item span'),
+      container.querySelectorAll('.composer-attachment-name'),
       (element) => element.textContent,
     ),
     actionCalls: onAction.mock.calls,
   })
   expect(snapshot()).toEqual({
-    targetVisibleDuringDrag: 'Drop files to attach',
+    targetVisibleDuringDrag: 'Drop images to attach',
     targetAfterDrop: null,
     dropPrevented: true,
     attachmentNames: [],
@@ -8347,12 +12352,9 @@ it('attaches files dropped on a proposal comment without activating the conversa
       ),
       (element) => element.textContent,
     ),
-    composerAttachmentNames: Array.from(
-      container.querySelectorAll(
-        '.conversation-composer .attachment-preview-item span',
-      ),
-      (element) => element.textContent,
-    ),
+    composerAttachmentCount: container.querySelectorAll(
+      '.conversation-composer .composer-attachment',
+    ).length,
     actionCalls: onAction.mock.calls,
   })
   expect(snapshot()).toEqual({
@@ -8365,7 +12367,7 @@ it('attaches files dropped on a proposal comment without activating the conversa
     targetAfterDragOver: 'Drop files to attach',
     targetAfterDrop: null,
     commentAttachmentNames: ['dropped.png'],
-    composerAttachmentNames: [],
+    composerAttachmentCount: 0,
     actionCalls: [],
   })
 })
@@ -8395,7 +12397,7 @@ it('hides the drop target when a file drag leaves the conversation', () => {
       container.querySelector('.conversation-drop-target')?.textContent ?? null,
   })
   expect(snapshot()).toEqual({
-    targetAfterEnter: 'Drop files to attach',
+    targetAfterEnter: 'Drop images to attach',
     targetAfterLeave: null,
   })
 })
@@ -8419,8 +12421,8 @@ it('clears pasted attachments after a successful send', async () => {
   expect(
     await waitForState(
       () =>
-        container.querySelector('.attachment-preview-item span')
-          ?.textContent === file.name,
+        container.querySelector('.composer-attachment-name')?.textContent ===
+        file.name,
     ),
   ).toBe(true)
   act(() => {
@@ -8430,14 +12432,14 @@ it('clears pasted attachments after a successful send', async () => {
     await waitForState(
       () =>
         onAction.mock.calls.length === 1 &&
-        container.querySelector('.attachment-preview-item') === null,
+        container.querySelector('.composer-attachment') === null,
     ),
   ).toBe(true)
 
   const snapshot = () => ({
     actionCalls: onAction.mock.calls,
     attachmentNames: Array.from(
-      container.querySelectorAll('.attachment-preview-item span'),
+      container.querySelectorAll('.composer-attachment-name'),
       (element) => element.textContent,
     ),
   })
@@ -8489,7 +12491,7 @@ it('names the attachment that crosses the message size limit before sending', as
   })
   expect(
     await waitForState(
-      () => container.querySelectorAll('.attachment-preview-item').length === 2,
+      () => container.querySelectorAll('.composer-attachment').length === 2,
     ),
   ).toBe(true)
   act(() => {
@@ -8506,7 +12508,7 @@ it('names the attachment that crosses the message size limit before sending', as
   const snapshot = () => ({
     error: container.querySelector('[role="alert"]')?.textContent ?? null,
     attachmentNames: Array.from(
-      container.querySelectorAll('.attachment-preview-item span'),
+      container.querySelectorAll('.composer-attachment-name'),
       (element) => element.textContent,
     ),
     actionCalls: onAction.mock.calls,
@@ -8538,7 +12540,7 @@ it('names and blocks the attachment that crosses the attachment count limit', as
   expect(
     await waitForState(
       () =>
-        container.querySelectorAll('.attachment-preview-item').length ===
+        container.querySelectorAll('.composer-attachment').length ===
         files.length,
     ),
   ).toBe(true)
@@ -8556,7 +12558,7 @@ it('names and blocks the attachment that crosses the attachment count limit', as
   const snapshot = () => ({
     error: container.querySelector('[role="alert"]')?.textContent ?? null,
     attachmentNames: Array.from(
-      container.querySelectorAll('.attachment-preview-item span'),
+      container.querySelectorAll('.composer-attachment-name'),
       (element) => element.textContent,
     ),
     actionCalls: onAction.mock.calls,
@@ -8593,21 +12595,25 @@ it('shows a server attachment validation error and retains the rejected attachme
       status,
       headers: { 'Content-Type': 'application/json' },
     })
-  const fetcher = vi
-    .fn<typeof fetch>()
-    .mockResolvedValueOnce(jsonResponse(messagesResponse([])))
-    .mockResolvedValueOnce(
-      jsonResponse({
-        message: true,
-        answerQuestion: false,
-        interrupt: false,
-        openInTerminal: true,
-        rewind: false,
-      }),
-    )
-    .mockResolvedValueOnce(
-      jsonResponse({ error: 'file attachment data is invalid' }, 400),
-    )
+  const fetcher = vi.fn<typeof fetch>((input, init) => {
+    if (requestUrl(input).endsWith('/actions')) {
+      return Promise.resolve(
+        jsonResponse({
+          message: true,
+          answerQuestion: false,
+          interrupt: false,
+          openInTerminal: true,
+          rewind: false,
+        }),
+      )
+    }
+    if (init?.method === 'POST') {
+      return Promise.resolve(
+        jsonResponse({ error: 'file attachment data is invalid' }, 400),
+      )
+    }
+    return Promise.resolve(jsonResponse(messagesResponse([])))
+  })
   vi.stubGlobal('fetch', fetcher)
   root = createRoot(container)
   act(() => {
@@ -8623,8 +12629,9 @@ it('shows a server attachment validation error and retains the rejected attachme
   expect(
     await waitForState(
       () =>
-        container.querySelector<HTMLTextAreaElement>('textarea')?.disabled ===
-        false,
+        container
+          .querySelector('.conversation-composer')
+          ?.getAttribute('data-actions-settled') === 'true',
     ),
   ).toBe(true)
 
@@ -8644,8 +12651,8 @@ it('shows a server attachment validation error and retains the rejected attachme
   expect(
     await waitForState(
       () =>
-        container.querySelector('.attachment-preview-item span')
-          ?.textContent === file.name,
+        container.querySelector('.composer-attachment-name')?.textContent ===
+        file.name,
     ),
   ).toBe(true)
   act(() => {
@@ -8657,14 +12664,14 @@ it('shows a server attachment validation error and retains the rejected attachme
         container.querySelector('[role="alert"]')?.textContent ===
           'file attachment data is invalid' &&
         fetcher.mock.calls.length === 3 &&
-        container.querySelector('.attachment-preview-item span')
-          ?.textContent === file.name,
+        container.querySelector('.composer-attachment-name')?.textContent ===
+          file.name,
     ),
   ).toBe(true)
 
   const snapshot = () => ({
     error: container.querySelector('[role="alert"]')?.textContent ?? null,
-    attachmentName: container.querySelector('.attachment-preview-item span')
+    attachmentName: container.querySelector('.composer-attachment-name')
       ?.textContent,
     postBody: normalizeQueuedMessagePostBody(fetcher.mock.calls[2]?.[1]?.body),
   })
@@ -8768,8 +12775,9 @@ it('waits for pasted image optimization and sends the optimized attachment', asy
   expect(
     await waitForState(
       () =>
-        container.querySelector('.attachment-preview-item span')
-          ?.textContent === 'photo.jpg' && !sendButton.disabled,
+        container
+          .querySelector('.composer-attachment-image')
+          ?.getAttribute('alt') === 'photo.jpg' && !sendButton.disabled,
     ),
   ).toBe(true)
   act(() => {
@@ -9052,9 +13060,7 @@ it('blocks duplicate sends and shows their pending status', async () => {
     buttonDisabled: sendButton.disabled,
     defaultPrevented: events.map((event) => event.defaultPrevented),
     draft: textarea.value,
-    status:
-      container.querySelector('.composer-footer [role="status"]')
-        ?.textContent ?? null,
+    status: container.querySelector('.composer-status')?.textContent ?? null,
   })
   const pendingSnapshot = duringSend()
 
@@ -9068,9 +13074,7 @@ it('blocks duplicate sends and shows their pending status', async () => {
     afterSend: {
       buttonDisabled: sendButton.disabled,
       draft: textarea.value,
-      status:
-        container.querySelector('.composer-footer [role="status"]')
-          ?.textContent ?? null,
+      status: container.querySelector('.composer-status')?.textContent ?? null,
     },
   })
   const expected = {
@@ -9150,6 +13154,99 @@ it('follows new messages at the bottom without moving a reader who scrolled up',
     afterNewMessage: 400,
     whileReadingEarlierMessages: 40,
     afterReturningToBottom: 600,
+  })
+})
+
+it('follows linked-window updates and resumes after returning to latest', () => {
+  const anchorMessage: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-window-anchor',
+    text: 'Linked context.',
+  }
+  const latestMessages: ChatItem[] = [
+    {
+      type: 'assistant',
+      id: 'fixture-window-latest-1',
+      text: 'The latest response.',
+    },
+  ]
+  const onBackToLatest = vi.fn()
+  renderLinkedWindowView([anchorMessage], latestMessages, onBackToLatest)
+  const scroll = requireElement(
+    container.querySelector<HTMLDivElement>('.conversation-scroll'),
+  )
+  const setHeight = mockScrollDimensions(scroll, 300, 100)
+  renderLinkedWindowView([anchorMessage], latestMessages, onBackToLatest)
+  scrollToPosition(scroll, 200)
+
+  setHeight(400)
+  const afterPoll = [
+    ...latestMessages,
+    {
+      type: 'assistant' as const,
+      id: 'fixture-window-latest-2',
+      text: 'A new response arrived.',
+    },
+  ]
+  renderLinkedWindowView([anchorMessage], afterPoll, onBackToLatest)
+  const followedPoll = scroll.scrollTop
+
+  scrollToPosition(scroll, 40)
+  setHeight(500)
+  renderLinkedWindowView(
+    [anchorMessage],
+    [
+      ...afterPoll,
+      {
+        type: 'assistant',
+        id: 'fixture-window-latest-3',
+        text: 'Another response arrived.',
+      },
+    ],
+    onBackToLatest,
+  )
+  const preservedReadingPosition = scroll.scrollTop
+  act(() => {
+    requireElement(
+      container.querySelector<HTMLButtonElement>(
+        '.conversation-back-to-latest',
+      ),
+    ).click()
+  })
+  const returnedToLatest = scroll.scrollTop
+
+  setHeight(600)
+  renderLinkedWindowView(
+    [anchorMessage],
+    [
+      ...afterPoll,
+      {
+        type: 'assistant',
+        id: 'fixture-window-latest-3',
+        text: 'Another response arrived.',
+      },
+      {
+        type: 'assistant',
+        id: 'fixture-window-latest-4',
+        text: 'The next response arrived.',
+      },
+    ],
+    onBackToLatest,
+  )
+
+  const snapshot = () => ({
+    followedPoll,
+    preservedReadingPosition,
+    returnedToLatest,
+    followsAfterReturning: scroll.scrollTop,
+    backCalls: onBackToLatest.mock.calls,
+  })
+  expect(snapshot()).toEqual({
+    followedPoll: 300,
+    preservedReadingPosition: 40,
+    returnedToLatest: 400,
+    followsAfterReturning: 500,
+    backCalls: [[]],
   })
 })
 
@@ -10312,7 +14409,7 @@ it('shows an attachment size warning over a retained message send error', async 
     'limit-crossing.bin would exceed the 50 MiB attachment limit'
   const warningDisplayed = await waitForState(
     () =>
-      container.querySelectorAll('.attachment-preview-item').length === 2 &&
+      container.querySelectorAll('.composer-attachment').length === 2 &&
       container.querySelector('[role="alert"]')?.textContent === limitWarning,
   )
 
@@ -10327,7 +14424,7 @@ it('shows an attachment size warning over a retained message send error', async 
   })
   const retainedErrorRestored = await waitForState(
     () =>
-      container.querySelectorAll('.attachment-preview-item').length === 1 &&
+      container.querySelectorAll('.composer-attachment').length === 1 &&
       container.querySelector('[role="alert"]')?.textContent ===
         'The message could not be sent.',
   )
@@ -10421,7 +14518,7 @@ it('keeps a retained message error visible after an empty attachment error', asy
     void textarea.dispatchEvent(pasteEvent)
   })
   await waitForState(
-    () => container.querySelector('.attachment-preview-item') !== null,
+    () => container.querySelector('.composer-attachment') !== null,
   )
   await waitForState(
     () =>
@@ -11826,6 +15923,148 @@ it('keeps unchanged message DOM nodes across a conversation refresh', async () =
   })
 })
 
+it('refetches messages from transcript events without a session revision change', async () => {
+  const eventSources: FakeTranscriptEventSource[] = []
+  vi.stubGlobal(
+    'EventSource',
+    class extends FakeTranscriptEventSource {
+      constructor(url: string) {
+        super(url)
+        eventSources.push(this)
+      }
+    },
+  )
+  const messageResponses: Array<(response: Response) => void> = []
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('/messages?')) {
+      return new Promise<Response>((resolve) => {
+        messageResponses.push(resolve)
+      })
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPane
+        session={session}
+        shouldSkipSessionTreeFetch
+        initialSessionTree={[]}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        onSelectSession={() => undefined}
+      />,
+    )
+  })
+  const initialRequestStarted = await waitForState(
+    () => messageResponses.length === 1 && eventSources.length === 1,
+  )
+  if (!initialRequestStarted) {
+    throw new Error('Expected the conversation and transcript event requests')
+  }
+  const initialResponse = messageResponses[0]
+  const eventSource = eventSources[0]
+  if (initialResponse === undefined || eventSource === undefined) {
+    throw new Error('Expected the initial message response and event source')
+  }
+  await act(async () => {
+    initialResponse(
+      jsonResponse(
+        messagesResponse([{ type: 'assistant', text: 'First message.' }]),
+      ),
+    )
+    await Promise.resolve()
+  })
+  const initialMessageLoaded = await waitForState(
+    () =>
+      container.querySelector('.chat-assistant-message')?.textContent ===
+      'First message.',
+  )
+  if (!initialMessageLoaded) throw new Error('Expected the initial message')
+
+  act(() => {
+    eventSource.emitMessage()
+    eventSource.emitMessage()
+  })
+  const transcriptRefreshStarted = await waitForState(
+    () => messageResponses.length === 2,
+  )
+  if (!transcriptRefreshStarted) {
+    throw new Error('Expected the transcript event to refetch messages')
+  }
+  const transcriptResponse = messageResponses[1]
+  if (transcriptResponse === undefined) {
+    throw new Error('Expected the transcript refresh response')
+  }
+  await act(async () => {
+    transcriptResponse(
+      jsonResponse(
+        messagesResponse([{ type: 'assistant', text: 'Final message.' }]),
+      ),
+    )
+    await Promise.resolve()
+  })
+  await act(async () => {
+    await new Promise((resolve) => window.setTimeout(resolve, 150))
+  })
+  const visibleMessages = Array.from(
+    container.querySelectorAll('.chat-assistant-message'),
+    (element) => element.textContent,
+  )
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    value: 'hidden',
+  })
+  act(() => {
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    value: 'visible',
+  })
+  act(() => {
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+  const reconnectedEventSource = eventSources[1]
+  if (reconnectedEventSource === undefined) {
+    throw new Error('Expected the transcript event source to reconnect')
+  }
+  act(() => {
+    reconnectedEventSource.emitMessage()
+    root?.unmount()
+    root = null
+  })
+  await act(async () => {
+    await new Promise((resolve) => window.setTimeout(resolve, 150))
+  })
+
+  const snapshot = () => ({
+    sourceUrl: eventSource.url,
+    sourceUrls: eventSources.map((source) => source.url),
+    sourcesClosed: eventSources.map((source) => source.closed),
+    messageRequests: fetcher.mock.calls
+      .map(([input]) => requestUrl(input))
+      .filter((url) => url.includes('/messages?')),
+    visibleMessages,
+  })
+  expect(snapshot()).toEqual({
+    sourceUrl: '/api/sessions/sample-session/messages/events',
+    sourceUrls: [
+      '/api/sessions/sample-session/messages/events',
+      '/api/sessions/sample-session/messages/events',
+    ],
+    sourcesClosed: [true, true],
+    messageRequests: [
+      '/api/sessions/sample-session/messages?limit=100',
+      '/api/sessions/sample-session/messages?from=0',
+    ],
+    visibleMessages: ['Final message.'],
+  })
+})
+
 it('loads only the latest page initially and refreshes from the loaded start', async () => {
   const jsonResponse = (body: unknown) =>
     new Response(JSON.stringify(body), {
@@ -12547,6 +16786,76 @@ it('keeps a merge result after the messages present when an older page is prepen
   })
 })
 
+it('omits until-done outcomes from the conversation line list', async () => {
+  function UntilDoneResultStarter() {
+    const feedback = useOptionalAsyncActionFeedback()
+    const resultAction = feedback?.actions.find(
+      (action) => action.kind === 'until_done',
+    )
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => {
+            feedback?.start({
+              kind: 'until_done',
+              sessionId: session.id,
+              sessionTitle: session.title,
+              untilDoneTarget: 'PR #42 was merged',
+              onOpenSession: () => undefined,
+              run: () =>
+                Promise.resolve({ status: 'untilDoneResumed' as const }),
+            })
+          }}
+        >
+          Start until-done result
+        </button>
+        <output data-action-status={resultAction?.status ?? ''} />
+        <div>
+          {renderConversationAsyncActionItems({
+            feedback,
+            sessionId: session.id,
+          })}
+        </div>
+      </>
+    )
+  }
+
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <AsyncActionFeedbackProvider>
+        <UntilDoneResultStarter />
+      </AsyncActionFeedbackProvider>,
+    )
+  })
+  await act(async () => {
+    await userEvent.click(
+      requireElement(
+        [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+          (button) => button.textContent === 'Start until-done result',
+        ) ?? null,
+      ),
+    )
+  })
+  await waitForState(
+    () =>
+      container.querySelector('output')?.getAttribute('data-action-status') ===
+      'untilDoneResumed',
+  )
+
+  const snapshot = () => ({
+    status: container
+      .querySelector('output')
+      ?.getAttribute('data-action-status'),
+    lineItems: Array.from(
+      container.querySelectorAll('.async-action-item--line'),
+      (element) => element.textContent,
+    ),
+  })
+  expect(snapshot()).toEqual({ status: 'untilDoneResumed', lineItems: [] })
+})
+
 it('coalesces refresh-key changes while keeping the in-flight response', async () => {
   const messageResponses: Array<(response: Response) => void> = []
   let refreshKey = 0
@@ -12628,6 +16937,147 @@ it('coalesces refresh-key changes while keeping the in-flight response', async (
     actionsRequestCount: 4,
     visibleMessages: ['Initial message.'],
     loadingStatus: null,
+  })
+})
+
+it('releases resend after its queued refresh while polling queues another', async () => {
+  const messageResponses: Array<(response: Response) => void> = []
+  let pendingMessageRequestCount = 0
+  let requestPollingRefresh: (() => void) | undefined
+  const undeliveredMessage: ChatItem = {
+    type: 'queued_user',
+    content: [{ type: 'text', text: 'Retry the fixture operation.' }],
+    queuedPromptId: 'fixture-undelivered-prompt',
+    undelivered: true,
+  }
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('/messages?')) {
+      pendingMessageRequestCount += 1
+      return new Promise<Response>((resolve) => {
+        messageResponses.push((response) => {
+          pendingMessageRequestCount -= 1
+          resolve(response)
+        })
+      })
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    if (url.endsWith('/queued-prompts/fixture-undelivered-prompt/resend')) {
+      return Promise.resolve(
+        jsonResponse({
+          ok: true,
+          queuedPromptId: 'fixture-replacement-prompt',
+        }),
+      )
+    }
+    return Promise.resolve(jsonResponse({}))
+  })
+  const resolveMessages = (index: number) => {
+    const resolve = messageResponses[index]
+    if (resolve === undefined) {
+      throw new Error('Expected a pending message request')
+    }
+    resolve(jsonResponse(messagesResponse([undeliveredMessage])))
+  }
+  const triggerPollingRefresh = () => {
+    if (requestPollingRefresh === undefined) {
+      throw new Error('Expected the conversation refresh callback')
+    }
+    requestPollingRefresh()
+  }
+  vi.stubGlobal('fetch', fetcher)
+  root = createRoot(container)
+
+  function RecoveryHarness() {
+    const [refreshKey, setRefreshKey] = useState(0)
+    requestPollingRefresh = () => {
+      setRefreshKey((current) => current + 1)
+    }
+    return (
+      <AsyncActionFeedbackProvider>
+        <SessionOperationProvider>
+          <ConversationPane
+            session={session}
+            shouldSkipSessionTreeFetch
+            initialSessionTree={[]}
+            refreshKey={refreshKey}
+            sessionTreeRefreshKey={0}
+            onSelectSession={() => undefined}
+          />
+        </SessionOperationProvider>
+      </AsyncActionFeedbackProvider>
+    )
+  }
+
+  act(() => root?.render(<RecoveryHarness />))
+  await waitForState(() => messageResponses.length === 1)
+  await act(async () => {
+    resolveMessages(0)
+    await Promise.resolve()
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.chat-undelivered-primary')?.textContent ===
+      'Resend',
+  )
+  act(() => {
+    triggerPollingRefresh()
+  })
+  await waitForState(() => messageResponses.length === 2)
+  await userEvent.click(
+    requireElement(
+      container.querySelector<HTMLButtonElement>('.chat-undelivered-primary'),
+    ),
+  )
+  await waitForState(() =>
+    fetcher.mock.calls.some(([input]) =>
+      requestUrl(input).endsWith(
+        '/queued-prompts/fixture-undelivered-prompt/resend',
+      ),
+    ),
+  )
+  await waitForState(
+    () => container.querySelector('.chat-undelivered-primary') === null,
+  )
+
+  await act(async () => {
+    resolveMessages(1)
+    await Promise.resolve()
+  })
+  await waitForState(() => messageResponses.length === 3)
+  act(() => {
+    triggerPollingRefresh()
+  })
+  await act(async () => {
+    resolveMessages(2)
+    await Promise.resolve()
+  })
+  await waitForState(() => messageResponses.length === 4)
+  await waitForState(
+    () =>
+      container.querySelector('.chat-undelivered-primary')?.textContent ===
+      'Resend',
+  )
+
+  const snapshot = () => ({
+    messageRequestCount: messageResponses.length,
+    pendingMessageRequestCount,
+    resendButtonText:
+      container.querySelector<HTMLButtonElement>('.chat-undelivered-primary')
+        ?.textContent ?? null,
+    resendButtonDisabled:
+      container.querySelector<HTMLButtonElement>('.chat-undelivered-primary')
+        ?.disabled ?? null,
+  })
+  expect(snapshot()).toEqual({
+    messageRequestCount: 4,
+    pendingMessageRequestCount: 1,
+    resendButtonText: 'Resend',
+    resendButtonDisabled: false,
+  })
+  await act(async () => {
+    resolveMessages(3)
+    await Promise.resolve()
   })
 })
 
@@ -13134,16 +17584,6 @@ it('prunes to the latest 200 messages at the bottom and can load the discarded r
     type: 'assistant',
     text: `Message ${String(index)}.`,
   })
-  const decision = (seq: number): Extract<ChatItem, { type: 'decision' }> => ({
-    type: 'decision',
-    seq,
-    title: `Decision ${String(seq)}`,
-    why: 'Keep the behavior predictable.',
-    considered: ['Use the existing flow'],
-    easyToChange: 'Change one setting.',
-    review: null,
-    createdAt: '2026-11-11T03:25:59Z',
-  })
   const firstPage = Array.from({ length: 100 }, (_, index) =>
     assistantMessage(index + 200),
   )
@@ -13153,19 +17593,17 @@ it('prunes to the latest 200 messages at the bottom and can load the discarded r
   const thirdPage = Array.from({ length: 100 }, (_, index) =>
     assistantMessage(index),
   )
-  const allDecisions = [decision(1), decision(2), decision(3)]
   const refreshedMessages = Array.from({ length: 301 }, (_, index) =>
     assistantMessage(index),
   )
   refreshedMessages[150] = proposal
   refreshedMessages[300] = question
-  refreshedMessages[250] = decision(2)
   const refetchedOlderMessages = Array.from({ length: 100 }, (_, index) =>
     assistantMessage(index + 1),
   )
   const conversationMessageCount = () =>
     container.querySelectorAll(
-      '.chat-assistant-message, .chat-question-card, .chat-proposal-card, .decision-card--conversation',
+      '.chat-assistant-message, .chat-question-card, .chat-proposal-card',
     ).length
   let refreshKey = 0
   const fetcher = vi.fn<typeof fetch>((input) => {
@@ -13198,7 +17636,6 @@ it('prunes to the latest 200 messages at the bottom and can load the discarded r
           messagesResponse(refreshedMessages, [], {
             start: 0,
             total: 301,
-            decisions: allDecisions,
             hasUnansweredProposal: true,
             activeQuestionIndex: 300,
           }),
@@ -13234,7 +17671,7 @@ it('prunes to the latest 200 messages at the bottom and can load the discarded r
       get: () =>
         100 +
         container.querySelectorAll(
-          '.chat-assistant-message, .chat-question-card, .chat-proposal-card, .decision-card--conversation',
+          '.chat-assistant-message, .chat-question-card, .chat-proposal-card',
         ).length *
           10,
     },
@@ -13269,17 +17706,12 @@ it('prunes to the latest 200 messages at the bottom and can load the discarded r
     endOfMessages: Array.from(
       container.querySelectorAll('.chat-assistant-message'),
     ).at(-1)?.textContent,
-    decisionPosition: container.querySelector(
-      '.decision-card--conversation .decision-card-position',
-    )?.textContent,
     questionChoicesDisabled: Array.from(
       container.querySelectorAll<HTMLButtonElement>(
         '.chat-question-choices button',
       ),
       (button) => button.disabled,
     ),
-    statusPanelDecisions: container.querySelectorAll('.decision-card--panel')
-      .length,
     composerPlaceholder: container
       .querySelector<HTMLTextAreaElement>(
         'form.conversation-composer:not(.chat-question-composer) textarea',
@@ -13315,9 +17747,7 @@ it('prunes to the latest 200 messages at the bottom and can load the discarded r
     prunedState: {
       startOfMessages: 'Message 101.',
       endOfMessages: 'Message 299.',
-      decisionPosition: '2 of 3',
       questionChoicesDisabled: [false, false],
-      statusPanelDecisions: 3,
       composerPlaceholder: 'Choose an option above, or message the session',
     },
     reloadedFirstMessage: 'Message 1.',
@@ -13678,24 +18108,11 @@ it('discards an older page after a refresh changes the conversation epoch', asyn
   })
 })
 
-it('uses full conversation metadata for questions, proposals, and decisions', async () => {
+it('uses full conversation metadata for questions and proposals', async () => {
   const jsonResponse = (body: unknown) =>
     new Response(JSON.stringify(body), {
       headers: { 'Content-Type': 'application/json' },
     })
-  const decision = (
-    seq: number,
-    title: string,
-  ): Extract<ChatItem, { type: 'decision' }> => ({
-    type: 'decision',
-    seq,
-    title,
-    why: 'Keep behavior predictable.',
-    considered: ['Use the simpler path'],
-    easyToChange: 'Change one setting.',
-    review: null,
-    createdAt: '2026-11-11T03:25:59Z',
-  })
   const firstQuestion: ChatItem = {
     ...question,
     questions: [
@@ -13715,23 +18132,12 @@ it('uses full conversation metadata for questions, proposals, and decisions', as
       },
     ],
   }
-  const visibleDecision = decision(2, 'Visible decision')
-  const fullDecisions = [
-    decision(1, 'Earlier decision'),
-    visibleDecision,
-    decision(3, 'Later decision'),
-  ]
-  const page = messagesResponse(
-    [firstQuestion, visibleDecision, laterQuestion],
-    [],
-    {
-      start: 10,
-      total: 20,
-      decisions: fullDecisions,
-      hasUnansweredProposal: true,
-      activeQuestionIndex: 10,
-    },
-  )
+  const page = messagesResponse([firstQuestion, laterQuestion], [], {
+    start: 10,
+    total: 20,
+    hasUnansweredProposal: true,
+    activeQuestionIndex: 10,
+  })
   const fetcher = vi
     .fn<typeof fetch>()
     .mockResolvedValueOnce(jsonResponse(page))
@@ -13762,12 +18168,6 @@ it('uses full conversation metadata for questions, proposals, and decisions', as
       ),
       (button) => button.disabled,
     ),
-    conversationDecisionPosition: container.querySelector(
-      '.decision-card--conversation .decision-card-position',
-    )?.textContent,
-    statusPanelDecisionCount: container.querySelectorAll(
-      '.decision-card--panel',
-    ).length,
     composerPlaceholder: container
       .querySelector<HTMLTextAreaElement>(
         'form.conversation-composer:not(.chat-question-composer) textarea',
@@ -13780,8 +18180,6 @@ it('uses full conversation metadata for questions, proposals, and decisions', as
       '/api/sessions/sample-session/actions',
     ],
     questionChoicesDisabled: [false, false, true, true],
-    conversationDecisionPosition: '2 of 3',
-    statusPanelDecisionCount: 3,
     composerPlaceholder: 'Choose an option above, or message the session',
   })
 })
@@ -13794,7 +18192,6 @@ it('skips committing an unchanged memoized conversation row', () => {
   const sessions: Session[] = []
   const onAction = () => Promise.resolve(true)
   const onOpenInTerminal = () => undefined
-  const onSelectDecision = () => undefined
   const onSelectSession = () => undefined
   const renderMessage = vi.mocked(renderConversationMessage)
   renderMessage.mockClear()
@@ -13802,8 +18199,6 @@ it('skips committing an unchanged memoized conversation row', () => {
     actions,
     actionsReady: true,
     isMobile: false,
-    selected: false,
-    decisionPosition: undefined,
     message,
     pendingAction: null,
     openInTerminalStatus: null,
@@ -13811,7 +18206,6 @@ it('skips committing an unchanged memoized conversation row', () => {
     sessions,
     onAction,
     onOpenInTerminal,
-    onSelectDecision,
     onSelectSession,
   }
   root = createRoot(container)
@@ -13834,7 +18228,6 @@ it('rerenders a user message when rewind becomes available', () => {
   const sessions: Session[] = []
   const onAction = () => Promise.resolve(true)
   const onOpenInTerminal = () => undefined
-  const onSelectDecision = () => undefined
   const onSelectSession = () => undefined
   const onRewind = () => Promise.resolve(true)
   const renderMessage = vi.mocked(renderConversationMessage)
@@ -13843,8 +18236,6 @@ it('rerenders a user message when rewind becomes available', () => {
     actions,
     actionsReady: true,
     isMobile: false,
-    selected: false,
-    decisionPosition: undefined,
     message,
     pendingAction: null,
     openInTerminalStatus: null,
@@ -13852,7 +18243,6 @@ it('rerenders a user message when rewind becomes available', () => {
     sessions,
     onAction,
     onOpenInTerminal,
-    onSelectDecision,
     onSelectSession,
     onRewind,
   }
@@ -13892,7 +18282,6 @@ it('refreshes a memoized message time when the local day changes', () => {
   const sessions: Session[] = []
   const onAction = () => Promise.resolve(true)
   const onOpenInTerminal = () => undefined
-  const onSelectDecision = () => undefined
   const onSelectSession = () => undefined
   const renderMessage = vi.mocked(renderConversationMessage)
   renderMessage.mockClear()
@@ -13901,8 +18290,6 @@ it('refreshes a memoized message time when the local day changes', () => {
     actions,
     actionsReady: true,
     isMobile: false,
-    selected: false,
-    decisionPosition: undefined,
     message,
     now: beforeMidnight,
     pendingAction: null,
@@ -13911,7 +18298,6 @@ it('refreshes a memoized message time when the local day changes', () => {
     sessions,
     onAction,
     onOpenInTerminal,
-    onSelectDecision,
     onSelectSession,
   }
   const afterMidnight = new Date(2030, 8, 12, 0, 1)
@@ -13951,7 +18337,6 @@ it('passes the changed local day through the memoized message elements', () => {
   const sessions: Session[] = []
   const pendingPermissionActions = {}
   const onAction = () => Promise.resolve(true)
-  const onSelectDecision = () => undefined
   const onSelectSession = () => undefined
   const render = () => {
     root ??= createRoot(container)
@@ -13967,7 +18352,6 @@ it('passes the changed local day through the memoized message elements', () => {
           error={null}
           onAction={onAction}
           onSelectSession={onSelectSession}
-          onSelectDecision={onSelectDecision}
         />,
       )
     })
@@ -14008,49 +18392,6 @@ it('keeps a todo comment when a preceding conversation row arrives', () => {
   )
 
   expectDraftRetained(textarea, '.chat-todo-comment', 'Keep the rollback step')
-})
-
-it('keeps a decision change comment when a preceding conversation row arrives', () => {
-  const decision: ChatItem = {
-    type: 'decision',
-    seq: 14,
-    title: 'Use a bounded retry policy',
-    why: 'The service has no reliable duration estimate.',
-    considered: ['Retry using the latest duration'],
-    easyToChange: 'Adjust one configuration value.',
-    review: null,
-    createdAt: '2026-11-11T12:00:00Z',
-  }
-  renderConversationMessages([decision], 0)
-  act(() => {
-    requireElement(
-      container.querySelector<HTMLButtonElement>('.decision-card-summary'),
-    ).click()
-  })
-  act(() => {
-    requireElement(
-      Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
-        (button) => button.textContent.trim() === 'Change…',
-      ) ?? null,
-    ).click()
-  })
-  const textarea = requireElement(
-    container.querySelector<HTMLTextAreaElement>(
-      '.decision-card-change-form textarea',
-    ),
-  )
-  setTextareaValue(textarea, 'Include a timeout limit')
-
-  renderConversationMessages(
-    [{ type: 'assistant', text: 'A new reply arrived.' }, decision],
-    1,
-  )
-
-  expectDraftRetained(
-    textarea,
-    '.decision-card-change-form textarea',
-    'Include a timeout limit',
-  )
 })
 
 it('keeps a question answer draft when a preceding conversation row arrives', () => {
@@ -14133,6 +18474,14 @@ it.each([
     atBottom: true,
     nearBottom: false,
     resolution: 'rejected',
+    resolvedSeq: 62,
+    cleanupTrigger: 'response',
+  },
+  {
+    cardType: 'todo',
+    atBottom: false,
+    nearBottom: false,
+    resolution: 'withdrawn',
     resolvedSeq: 62,
     cleanupTrigger: 'response',
   },
@@ -14781,7 +19130,7 @@ it.each([
         ),
         (element) => {
           if (element.classList.contains('chat-assistant-message')) {
-            return `assistant:${element.textContent.trim()}`
+            return `assistant:${element.querySelector('.markdown-message')?.textContent.trim() ?? ''}`
           }
           if (element.classList.contains('chat-question-card')) {
             return `question:${element.querySelector('.chat-question-text')?.textContent ?? ''}`
@@ -15001,10 +19350,12 @@ it('keeps repeated tool summaries attached to their batch when older rows arrive
   ])
 })
 
-it('keeps message rows memoized for elapsed and closed-task updates', () => {
+it('keeps message rows memoized when linked session metadata changes', async () => {
   const message: ChatItem = {
-    type: 'assistant',
-    text: 'The conversation is unchanged.',
+    type: 'peer',
+    direction: 'from',
+    session_id: session.id,
+    content: [],
   }
   const messages = [message]
   const initialSession = {
@@ -15041,60 +19392,71 @@ it('keeps message rows memoized for elapsed and closed-task updates', () => {
   renderMessage.mockClear()
   root = createRoot(container)
 
-  act(() => {
-    root?.render(
-      <ConversationPaneView
-        session={initialSession}
-        sessions={initialSessions}
-        messages={messages}
-        actions={null}
-        loading={false}
-        error={null}
-        onAction={onAction}
-        onSelectSession={onSelectSession}
-        isMobile
-      />,
-    )
-  })
-  act(() => {
-    root?.render(
-      <ConversationPaneView
-        session={refreshedSession}
-        sessions={[refreshedSession]}
-        messages={messages}
-        actions={null}
-        loading={false}
-        error={null}
-        onAction={onAction}
-        onSelectSession={onSelectSession}
-        isMobile
-      />,
-    )
-  })
-  const renderCountAfterUnrelatedRefresh = renderMessage.mock.calls.length
-  act(() => {
-    root?.render(
-      <ConversationPaneView
-        session={priorityChangedSession}
-        sessions={priorityChangedSessions}
-        messages={messages}
-        actions={null}
-        loading={false}
-        error={null}
-        onAction={onAction}
-        onSelectSession={onSelectSession}
-        isMobile
-      />,
-    )
+  const renderPaneWithTargets = (
+    viewSession: Session,
+    linkedSessions: readonly Session[],
+  ) => {
+    act(() => {
+      root?.render(
+        <SessionLinkContextHarness
+          sessions={linkedSessions}
+          onSelectSession={onSelectSession}
+        >
+          <ConversationPaneView
+            session={viewSession}
+            sessions={linkedSessions}
+            messages={messages}
+            actions={null}
+            loading={false}
+            error={null}
+            onAction={onAction}
+            onSelectSession={onSelectSession}
+            isMobile
+          />
+        </SessionLinkContextHarness>,
+      )
+    })
+  }
+  const getSessionLinkSnapshot = () => ({
+    messageRowRenderCount: renderMessage.mock.calls.length,
+    taskReference:
+      document.querySelector('.session-link-card-task-reference')
+        ?.textContent ?? null,
   })
 
+  renderPaneWithTargets(initialSession, initialSessions)
+  const peerLink = requireElement(
+    container.querySelector<HTMLAnchorElement>(
+      '.chat-peer-message-from .session-link-trigger',
+    ),
+  )
+  await act(async () => {
+    await userEvent.hover(peerLink)
+    await new Promise((resolve) => setTimeout(resolve, 250))
+  })
+  const initial = getSessionLinkSnapshot()
+
+  renderPaneWithTargets(refreshedSession, [refreshedSession])
+  const afterUnrelatedRefresh = getSessionLinkSnapshot()
+
+  renderPaneWithTargets(priorityChangedSession, priorityChangedSessions)
+  const afterLinkedTaskMetadataChange = getSessionLinkSnapshot()
+
   const getActual = () => ({
-    afterUnrelatedRefresh: renderCountAfterUnrelatedRefresh,
-    afterPriorityChange: renderMessage.mock.calls.length,
+    initial,
+    afterUnrelatedRefresh,
+    afterLinkedTaskMetadataChange,
   })
   expect(getActual()).toEqual({
-    afterUnrelatedRefresh: 1,
-    afterPriorityChange: 2,
+    initial: { messageRowRenderCount: 1, taskReference: 'P1 #17' },
+    afterUnrelatedRefresh: {
+      messageRowRenderCount: 1,
+      taskReference: 'P1 #17',
+    },
+    afterLinkedTaskMetadataChange: {
+      messageRowRenderCount: 1,
+      taskReference: 'P2 #17',
+    },
   })
 })
 

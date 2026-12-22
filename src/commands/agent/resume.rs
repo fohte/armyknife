@@ -3,19 +3,25 @@ use std::process::ExitStatus;
 
 use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Utc};
-use clap::Args;
+use clap::{Args, ValueEnum};
 use thiserror::Error;
 
 use super::store;
 use super::types::{
-    Engine, Session, SessionStatus, TMUX_SESSION_OPTION, TmuxInfo, resolve_session_option,
+    Engine, ReasoningEffort, Session, SessionStatus, TMUX_SESSION_OPTION, TmuxInfo,
+    resolve_session_option,
 };
 use crate::infra::process::{self, SHELL_COMMANDS};
 use crate::infra::tmux;
 use crate::shared::command::{self, find_command_path};
 use crate::shared::env_var::EnvVars;
 
+mod restarted_session;
+mod resume_command;
 mod session_metadata;
+
+pub(crate) use restarted_session::respawn_restarted_session;
+use resume_command::{build_resume_command, build_resume_command_for_session};
 
 #[derive(Args, Clone, PartialEq, Eq)]
 pub struct ResumeArgs {
@@ -23,11 +29,11 @@ pub struct ResumeArgs {
     /// current tmux pane's `@armyknife-last-agent-session-id` user option.
     pub session_id: Option<String>,
 
-    /// Comma-separated ancestor session IDs (root to immediate parent) to restore.
-    /// `a agent resurrect restore` passes this because a respawned pane otherwise
-    /// carries no ancestor information. Codex records it before resuming because
-    /// a shared daemon cannot inherit this process's environment; Claude and an
-    /// embedded Codex process also receive it via `ARMYKNIFE_ANCESTOR_SESSION_IDS`.
+    /// Comma-separated ancestor session IDs (root to immediate parent) to restore
+    /// when the caller has them but the session row does not. Codex records them
+    /// before resuming because a shared daemon cannot inherit this process's
+    /// environment; Claude and an embedded Codex process also receive them via
+    /// `ARMYKNIFE_ANCESTOR_SESSION_IDS`.
     #[arg(long)]
     pub ancestor_session_ids: Option<String>,
 
@@ -59,7 +65,10 @@ pub fn run(args: &ResumeArgs) -> Result<()> {
     let stored_engine = stored_session.as_ref().map(|session| session.engine);
     let engine = resolve_resume_engine(args.engine, stored_engine);
 
-    let (binary_name, resume_args) = resume_binary_and_args(engine, &session_id);
+    let effort = stored_session
+        .as_ref()
+        .and_then(|session| session.effort.as_deref());
+    let (binary_name, resume_args) = resume_binary_and_args(engine, &session_id, effort);
 
     let binary_path = find_command_path(binary_name)
         .ok_or_else(|| anyhow::anyhow!("Could not find '{binary_name}' command in PATH"))?;
@@ -99,6 +108,7 @@ pub fn run(args: &ResumeArgs) -> Result<()> {
         session_metadata::mark_vibe_launch_if_session_exists(&store::sessions_dir()?, &session_id)?;
     }
     let env_vars = resume_environment_variables(ancestor_session_ids, args.launched_with_vibe);
+    crate::shared::run_journal::record_exec_handoff();
     let err = process::exec_replace_with_env(&binary_path, resume_args, &env_vars);
 
     bail!("Failed to exec {}: {}", binary_name, err)
@@ -317,12 +327,21 @@ fn restore_failed_codex_resume_in(
 /// Binary name and CLI args needed to resume `session_id` for `engine`.
 /// Codex's resume is a subcommand (`codex resume <id>`), not a flag like
 /// Claude Code's `--resume`.
-fn resume_binary_and_args(engine: Engine, session_id: &str) -> (&'static str, Vec<String>) {
+fn resume_binary_and_args(
+    engine: Engine,
+    session_id: &str,
+    effort: Option<&str>,
+) -> (&'static str, Vec<String>) {
     match engine {
-        Engine::Claude => (
-            "claude",
-            vec!["--resume".to_string(), session_id.to_string()],
-        ),
+        Engine::Claude => {
+            let mut args = vec!["--resume".to_string(), session_id.to_string()];
+            if let Some(effort) =
+                effort.and_then(|value| ReasoningEffort::from_str(value, false).ok())
+            {
+                args.extend(["--effort".to_string(), effort.as_str().to_string()]);
+            }
+            ("claude", args)
+        }
         Engine::Codex => ("codex", vec!["resume".to_string(), session_id.to_string()]),
     }
 }
@@ -375,6 +394,8 @@ pub(crate) enum RespawnError {
     NotPaused,
     #[error("Pane is running `{0}`, cannot resume")]
     PaneBusy(String),
+    #[error("Pane is no longer bound to this session")]
+    PaneSessionMismatch,
     #[error("Cannot read pane state")]
     PaneStateUnreadable,
     #[error("Failed to build resume command")]
@@ -426,8 +447,43 @@ fn respawn_paused_session_with(
     let pane_current_command = get_pane_current_command(socket_path, &tmux_info.pane_id);
     check_idle_at_shell_prompt(pane_current_command.as_deref())?;
 
-    let wrapped = build_resume_command().ok_or(RespawnError::CommandBuildFailed)?;
-    respawn_pane(socket_path, &tmux_info.pane_id, &session.cwd, &wrapped)
+    let command = build_resume_command().ok_or(RespawnError::CommandBuildFailed)?;
+    respawn_session_pane(session, tmux_info, &command, respawn_pane)
+}
+
+/// Replaces a stuck session's pane with a resume command for its recorded ID.
+/// Unlike paused-session recovery, a stuck pane is expected to still run the agent.
+pub(crate) fn respawn_stuck_session(session: &Session) -> Result<String, RespawnError> {
+    respawn_stuck_session_with(session, |socket_path, pane_id, cwd, command| {
+        tmux::respawn_pane_for_socket(socket_path, pane_id, cwd, command)
+            .map_err(|error| error.to_string())
+    })
+}
+
+fn respawn_stuck_session_with(
+    session: &Session,
+    respawn_pane: impl FnOnce(Option<&str>, &str, &Path, &str) -> std::result::Result<(), String>,
+) -> Result<String, RespawnError> {
+    let tmux_info = session.tmux_info.as_ref().ok_or(RespawnError::NoTmuxPane)?;
+    if !session.cwd.is_dir() {
+        return Err(RespawnError::WorkingDirectoryUnavailable(
+            session.cwd.clone(),
+        ));
+    }
+
+    let command =
+        build_resume_command_for_session(session).ok_or(RespawnError::CommandBuildFailed)?;
+    respawn_session_pane(session, tmux_info, &command, respawn_pane)
+}
+
+fn respawn_session_pane(
+    session: &Session,
+    tmux_info: &TmuxInfo,
+    command: &str,
+    respawn_pane: impl FnOnce(Option<&str>, &str, &Path, &str) -> std::result::Result<(), String>,
+) -> Result<String, RespawnError> {
+    let socket_path = tmux_info.socket_path.as_deref();
+    respawn_pane(socket_path, &tmux_info.pane_id, &session.cwd, command)
         .map_err(RespawnError::RespawnFailed)?;
 
     Ok(tmux_info.pane_id.clone())
@@ -442,26 +498,6 @@ fn check_idle_at_shell_prompt(pane_current_command: Option<&str>) -> Result<(), 
         Some(cmd) => Err(RespawnError::PaneBusy(cmd.to_string())),
         None => Err(RespawnError::PaneStateUnreadable),
     }
-}
-
-/// Wraps `a agent resume` in the user's login shell so that when claude exits
-/// normally, control returns to a shell prompt instead of tmux closing the
-/// pane (`respawn-pane` replaces the pane's root process).
-///
-/// `-i` is required on the outer shell: `a agent resume` looks up the selected
-/// agent CLI in $PATH via `find_command_path`, and many users only extend
-/// $PATH in their interactive rc file (e.g. `.zshrc`). Running without `-i`
-/// would inherit tmux's pre-rc $PATH and fail to locate the CLI.
-fn build_resume_command() -> Option<String> {
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string());
-    let exe = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.to_str().map(String::from))
-        .unwrap_or_else(|| "a".to_string());
-    let inner = shlex::try_join([exe.as_str(), "agent", "resume"]).ok()?;
-    let exec_shell = shlex::try_join([shell.as_str(), "-i"]).ok()?;
-    let script = format!("{inner}; exec {exec_shell}");
-    shlex::try_join([shell.as_str(), "-i", "-c", &script]).ok()
 }
 
 #[cfg(test)]
@@ -518,6 +554,62 @@ mod tests {
         temp_env::with_vars([("TMUX_PANE", env_value)], || {
             assert_eq!(current_pane_id().map_err(|e| e.to_string()), expected);
         });
+    }
+
+    #[rstest]
+    #[case::ended(SessionStatus::Ended)]
+    #[case::paused(SessionStatus::Paused)]
+    fn respawn_stuck_session_uses_the_recorded_pane_without_checking_status(
+        #[case] status: SessionStatus,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let mut session: Session = serde_json::from_value(serde_json::json!({
+            "session_id": "fixture-session",
+            "cwd": directory.path(),
+            "transcript_path": null,
+            "tmux_info": null,
+            "status": status,
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z",
+            "last_message": null,
+        }))
+        .unwrap();
+        session.tmux_info = Some(TmuxInfo {
+            session_name: "fixture-tmux-session".to_string(),
+            window_name: "fixture-window".to_string(),
+            window_index: 0,
+            pane_id: "%17".to_string(),
+            socket_path: Some("/fixture/tmux.sock".to_string()),
+        });
+        session.engine = Engine::Codex;
+        session.ancestor_session_ids = vec!["fixture-parent".to_string()];
+        session.launched_with_vibe = true;
+        let mut respawn_calls = Vec::new();
+
+        let result = temp_env::with_vars([("SHELL", Some("/bin/sh"))], || {
+            respawn_stuck_session_with(&session, |socket_path, pane_id, cwd, command| {
+                respawn_calls.push((
+                    socket_path.map(str::to_string),
+                    pane_id.to_string(),
+                    cwd.to_path_buf(),
+                    command.to_string(),
+                ));
+                Ok(())
+            })
+        });
+
+        assert_eq!(
+            (result, respawn_calls),
+            (
+                Ok("%17".to_string()),
+                vec![(
+                    Some("/fixture/tmux.sock".to_string()),
+                    "%17".to_string(),
+                    directory.path().to_path_buf(),
+                    "/bin/sh -i -c 'a agent resume fixture-session --engine codex --ancestor-session-ids fixture-parent --launched-with-vibe; exec /bin/sh -i'".to_string(),
+                )],
+            ),
+        );
     }
 
     mod session_id_from_pane_option_tests {
@@ -627,19 +719,34 @@ mod tests {
         #[case::claude(
             Engine::Claude,
             "session-1",
+            Some("xhigh"),
+            ("claude", vec!["--resume".to_string(), "session-1".to_string(), "--effort".to_string(), "xhigh".to_string()])
+        )]
+        #[case::claude_without_effort(
+            Engine::Claude,
+            "session-1",
+            None,
+            ("claude", vec!["--resume".to_string(), "session-1".to_string()])
+        )]
+        #[case::claude_with_unrecognized_effort(
+            Engine::Claude,
+            "session-1",
+            Some("unexpected"),
             ("claude", vec!["--resume".to_string(), "session-1".to_string()])
         )]
         #[case::codex(
             Engine::Codex,
             "session-1",
+            Some("xhigh"),
             ("codex", vec!["resume".to_string(), "session-1".to_string()])
         )]
         fn cases(
             #[case] engine: Engine,
             #[case] session_id: &str,
+            #[case] effort: Option<&str>,
             #[case] expected: (&str, Vec<String>),
         ) {
-            assert_eq!(resume_binary_and_args(engine, session_id), expected);
+            assert_eq!(resume_binary_and_args(engine, session_id, effort), expected);
         }
     }
 
@@ -698,6 +805,7 @@ mod tests {
                 engine,
                 model: None,
                 effort: None,
+                persistent_skill: None,
             }
         }
 
@@ -850,7 +958,8 @@ mod tests {
                     reloaded.read_at,
                     reloaded.tmux_info,
                     reloaded.launched_with_vibe,
-                    store::closed_session_ids_from(temp_dir.path())
+                    store::WatchWebReadStore::open(temp_dir.path())
+                        .closed_session_ids()
                         .expect("close markers should load"),
                 ),
                 (
@@ -996,6 +1105,7 @@ mod tests {
                 engine: Engine::Claude,
                 model: None,
                 effort: None,
+                persistent_skill: None,
             }
         }
 

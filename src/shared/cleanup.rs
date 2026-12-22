@@ -81,7 +81,12 @@ fn cleanup_sessions_in_path_with_policy(
             send_sigterm: tmux::send_sigterm_to_pane_for_socket,
             delete_session: store::delete_session_without_archive,
             withdraw_pending_cards: |session_id: &str| match store::sessions_dir() {
-                Ok(sessions_dir) => withdraw_pending_cards(&sessions_dir, session_id),
+                Ok(sessions_dir) => withdraw_pending_cards(
+                    &sessions_dir,
+                    session_id,
+                    "Withdrawn during worktree cleanup.",
+                    store::WithdrawalReason::WorktreeCleanup,
+                ),
                 Err(error) => PendingCardCleanup::failed(error),
             },
             remove_notification_group: crate::infra::notification::remove_group,
@@ -313,17 +318,23 @@ fn cleanup_sessions(
     cleaned
 }
 
-fn withdraw_pending_todos(sessions_dir: &Path, session_id: &str) -> anyhow::Result<()> {
+fn withdraw_pending_todos(
+    sessions_dir: &Path,
+    session_id: &str,
+    comment: &str,
+    reason: store::WithdrawalReason,
+) -> anyhow::Result<()> {
     let todos = store::agent_todos_from(sessions_dir, session_id)?;
     let mut errors = Vec::new();
 
     for todo in todos.into_iter().filter(|todo| todo.resolution.is_none()) {
-        if let Err(error) = store::resolve_agent_todo_from(
+        if let Err(error) = store::resolve_agent_todo_from_with_reason(
             sessions_dir,
             session_id,
             todo.seq,
             store::TodoResolution::Withdrawn,
-            Some("Withdrawn during worktree cleanup."),
+            Some(comment),
+            reason,
         ) {
             errors.push(format!("todo {}: {error:#}", todo.seq));
         }
@@ -336,7 +347,12 @@ fn withdraw_pending_todos(sessions_dir: &Path, session_id: &str) -> anyhow::Resu
     }
 }
 
-fn withdraw_pending_proposals(sessions_dir: &Path, session_id: &str) -> anyhow::Result<()> {
+fn withdraw_pending_proposals(
+    sessions_dir: &Path,
+    session_id: &str,
+    comment: &str,
+    reason: store::WithdrawalReason,
+) -> anyhow::Result<()> {
     let proposals = store::agent_proposals_from(sessions_dir, session_id)?;
     let mut errors = Vec::new();
 
@@ -347,11 +363,12 @@ fn withdraw_pending_proposals(sessions_dir: &Path, session_id: &str) -> anyhow::
         let result = (|| {
             let _lock =
                 store::lock_agent_proposal_resolution_from(sessions_dir, session_id, proposal.seq)?;
-            store::resolve_agent_proposal_from(
+            store::resolve_agent_proposal_from_with_reason(
                 sessions_dir,
                 session_id,
                 proposal.seq,
-                Some("Withdrawn during worktree cleanup."),
+                Some(comment),
+                reason,
             )?;
             anyhow::Ok(())
         })();
@@ -368,13 +385,18 @@ fn withdraw_pending_proposals(sessions_dir: &Path, session_id: &str) -> anyhow::
     }
 }
 
-fn withdraw_pending_cards(sessions_dir: &Path, session_id: &str) -> PendingCardCleanup {
+fn withdraw_pending_cards(
+    sessions_dir: &Path,
+    session_id: &str,
+    comment: &str,
+    reason: store::WithdrawalReason,
+) -> PendingCardCleanup {
     let todo_resolution_lock = match store::lock_agent_todo_resolution(sessions_dir, session_id) {
         Ok(lock) => lock,
         Err(error) => return PendingCardCleanup::failed(error),
     };
-    let todo_result = withdraw_pending_todos(sessions_dir, session_id);
-    let proposal_result = withdraw_pending_proposals(sessions_dir, session_id);
+    let todo_result = withdraw_pending_todos(sessions_dir, session_id, comment, reason);
+    let proposal_result = withdraw_pending_proposals(sessions_dir, session_id, comment, reason);
     let errors = [todo_result.err(), proposal_result.err()]
         .into_iter()
         .flatten()
@@ -388,6 +410,25 @@ fn withdraw_pending_cards(sessions_dir: &Path, session_id: &str) -> PendingCardC
             _todo_resolution_lock: Some(todo_resolution_lock),
             error: Some(anyhow::anyhow!(errors.join("; "))),
         }
+    }
+}
+
+pub(crate) fn withdraw_ended_session_cards(sessions_dir: &Path, session_id: &str) {
+    let cleanup = withdraw_pending_cards(
+        sessions_dir,
+        session_id,
+        "Withdrawn because the session ended.",
+        store::WithdrawalReason::SessionEnded,
+    );
+    let PendingCardCleanup { error, .. } = cleanup;
+
+    if let Some(error) = error {
+        tracing::warn!(
+            target: "armyknife::shared::cleanup",
+            event = "cleanup.ended_session_card_withdrawal.err",
+            session = %session_id,
+            msg = format!("failed to withdraw pending cards: {error:#}"),
+        );
     }
 }
 
@@ -442,6 +483,7 @@ mod tests {
             engine,
             model: None,
             effort: None,
+            persistent_skill: None,
         }
     }
 
@@ -543,7 +585,14 @@ mod tests {
             },
             |_, _| {},
             |_| Ok(true),
-            |session_id| withdraw_pending_cards(sessions_dir.path(), session_id),
+            |session_id| {
+                withdraw_pending_cards(
+                    sessions_dir.path(),
+                    session_id,
+                    "Withdrawn during worktree cleanup.",
+                    store::WithdrawalReason::WorktreeCleanup,
+                )
+            },
             |_| Ok(()),
             |_| Ok(()),
         );
@@ -553,11 +602,19 @@ mod tests {
         let proposals = store::agent_proposals_from(sessions_dir.path(), &session.session_id)
             .expect("proposals should remain queryable");
         let session_ids = vec![session.session_id];
+        let read_store = store::WatchWebReadStore::open(sessions_dir.path());
         assert_eq!(
             (
                 todos
                     .iter()
-                    .map(|todo| (todo.seq, todo.resolution, todo.comment.as_deref()))
+                    .map(|todo| {
+                        (
+                            todo.seq,
+                            todo.resolution,
+                            todo.withdrawal_reason,
+                            todo.comment.as_deref(),
+                        )
+                    })
                     .collect::<Vec<_>>(),
                 proposals
                     .iter()
@@ -566,30 +623,35 @@ mod tests {
                             proposal.seq,
                             proposal.resolution,
                             proposal.resolved_at.is_some(),
+                            proposal.withdrawal_reason,
                             proposal.comment.as_deref(),
                         )
                     })
                     .collect::<Vec<_>>(),
-                store::incomplete_agent_todo_titles_from(sessions_dir.path(), &session_ids)
+                read_store
+                    .incomplete_agent_todo_titles(&session_ids)
                     .expect("incomplete todo titles should be queryable"),
-                store::unanswered_agent_proposal_bodies_from(sessions_dir.path(), &session_ids)
+                read_store
+                    .unanswered_agent_proposal_bodies(&session_ids)
                     .expect("unanswered proposal bodies should be queryable"),
             ),
             (
                 vec![
-                    (1, Some(store::TodoResolution::Completed), None),
+                    (1, Some(store::TodoResolution::Completed), None, None),
                     (
                         2,
                         Some(store::TodoResolution::Withdrawn),
+                        Some(store::WithdrawalReason::WorktreeCleanup),
                         Some("Withdrawn during worktree cleanup."),
                     ),
                 ],
                 vec![
-                    (1, None, true, None),
+                    (1, None, true, None, None),
                     (
                         2,
                         Some(store::ProposalResolution::Withdrawn),
                         true,
+                        Some(store::WithdrawalReason::WorktreeCleanup),
                         Some("Withdrawn during worktree cleanup."),
                     ),
                 ],

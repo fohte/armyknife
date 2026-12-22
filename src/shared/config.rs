@@ -13,6 +13,8 @@ mod codex;
 mod editor_focus;
 mod env_overlay;
 mod launch_profile;
+mod profile_override;
+mod unknown_keys;
 #[cfg(test)]
 pub(crate) mod test_support {
     use std::collections::HashMap;
@@ -60,12 +62,12 @@ pub use launch_profile::{
     AgentLaunchEngineConfig, AgentLaunchProfileConfig, AgentProfileTypeConfig,
     AgentProfileTypeEngine, ResolvedAgentProfileType, ResolvedLaunchOptions,
 };
+pub use profile_override::AgentProfileTypeOverride;
 #[cfg(feature = "schema-gen")]
 pub use schema::generate_schema;
 pub use work_type::{
     AgentWorkTypeColor, AgentWorkTypeConfig, AgentWorkTypeMarkerConfig, AgentWorkTypeNamedColor,
 };
-
 pub(crate) fn format_sorted_names<'a>(names: impl Iterator<Item = &'a String>) -> String {
     let mut names = names.map(String::as_str).collect::<Vec<_>>();
     names.sort_unstable();
@@ -78,7 +80,6 @@ pub(crate) fn format_sorted_names<'a>(names: impl Iterator<Item = &'a String>) -
 
 /// Top-level configuration for armyknife.
 #[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct Config {
     /// `a agent` settings.
     #[serde(default)]
@@ -207,8 +208,8 @@ fn resolve_json_path(value: &serde_json::Value, path: &str) -> Option<serde_json
 
 /// Worktree configuration.
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema-gen", schemars(extend("additionalProperties" = false)))]
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct WorktreeConfig {
     /// Worktree directory name (default: ".worktrees").
     #[serde(default = "default_worktrees_dir")]
@@ -271,8 +272,8 @@ impl Default for LayoutNode {
 
 /// Split configuration with direction and two child nodes.
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema-gen", schemars(extend("additionalProperties" = false)))]
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct SplitConfig {
     /// Split direction ("horizontal" or "vertical").
     pub direction: SplitDirection,
@@ -295,8 +296,8 @@ pub enum SplitDirection {
 
 /// Configuration for a single tmux pane.
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema-gen", schemars(extend("additionalProperties" = false)))]
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct PaneConfig {
     /// Command to run in the pane.
     pub command: String,
@@ -329,8 +330,8 @@ impl Terminal {
 
 /// Terminal/editor configuration for human-in-the-loop reviews.
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema-gen", schemars(extend("additionalProperties" = false)))]
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct EditorConfig {
     /// Terminal emulator (default: "wezterm").
     #[serde(default)]
@@ -369,8 +370,8 @@ impl Default for EditorConfig {
 
 /// Notification configuration.
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema-gen", schemars(extend("additionalProperties" = false)))]
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct NotificationConfig {
     /// Whether notifications are enabled (default: true).
     #[serde(default = "default_true")]
@@ -397,8 +398,8 @@ impl Default for NotificationConfig {
 
 /// Per-repository configuration.
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema-gen", schemars(extend("additionalProperties" = false)))]
 #[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct RepoConfig {
     /// Language for commit messages and PR content (e.g., "ja", "en").
     #[serde(default)]
@@ -423,12 +424,26 @@ pub struct RepoConfig {
     /// AI-related per-repo overrides (e.g., reviewer set for `a ai review wait`).
     #[serde(default)]
     pub ai: AiConfig,
+
+    /// Agent settings scoped to this repository.
+    #[serde(default)]
+    pub agent: RepoAgentConfig,
+}
+
+/// Agent settings that can be overridden for one repository.
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema-gen", schemars(extend("additionalProperties" = false)))]
+#[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
+pub struct RepoAgentConfig {
+    /// Display configuration for work types available in this repository.
+    #[serde(default)]
+    pub work_types: HashMap<String, AgentWorkTypeConfig>,
 }
 
 /// Per-organization (GitHub owner) configuration.
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema-gen", schemars(extend("additionalProperties" = false)))]
 #[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct OrgConfig {
     /// Whether vibe mode is allowed for repositories owned by this organization (default: false).
     #[serde(default)]
@@ -442,8 +457,8 @@ pub struct OrgConfig {
 
 /// Settings under the `ai` key (used in both org and repo scopes).
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema-gen", schemars(extend("additionalProperties" = false)))]
 #[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct AiConfig {
     /// Settings for `a ai review` commands.
     #[serde(default)]
@@ -452,8 +467,8 @@ pub struct AiConfig {
 
 /// Settings for `a ai review` commands.
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema-gen", schemars(extend("additionalProperties" = false)))]
 #[derive(Debug, Default, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct AiReviewConfig {
     /// Default reviewers for `a ai review wait` and `a ai review request`.
     /// `None` means "fall back to the next layer" (org -> built-in default).
@@ -469,8 +484,8 @@ pub struct AiReviewConfig {
 /// longer than `timeout`, and flips the session status to Paused so that
 /// `a agent resume` can restore it later.
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema-gen", schemars(extend("additionalProperties" = false)))]
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct AutoPauseConfig {
     /// Whether automatic pausing is enabled (default: true).
     #[serde(default = "default_true")]
@@ -505,14 +520,14 @@ fn default_auto_pause_timeout() -> String {
 /// Configuration for automatically running `/compact` against sessions that
 /// have been idle for `idle_timeout` while the prompt cache is still warm.
 ///
-/// The Stop hook spawns a detached `a agent auto-compact schedule` process for
+/// The Stop hook spawns a detached `a agent internal auto-compact schedule` process for
 /// each Stop event. After `idle_timeout` of inactivity (anchored on the Stop
 /// hook fire time), it SIGTERMs the live `claude` process and then re-runs
 /// `claude -r <id> -p "/compact"` so that the compaction itself benefits from
 /// the still-warm prompt cache.
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema-gen", schemars(extend("additionalProperties" = false)))]
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
-#[serde(deny_unknown_fields)]
 pub struct AutoCompactConfig {
     /// Whether automatic compaction is enabled (default: true).
     #[serde(default = "default_true")]
@@ -610,15 +625,26 @@ pub enum ConfigError {
 /// Returns Config::default() if there is no config directory, no YAML files,
 /// and no relevant environment variables.
 pub fn load_config() -> anyhow::Result<Config> {
-    load_config_excluding_file(None)
+    let (config, unknown_paths) = load_config_with_unknown_keys()?;
+    unknown_keys::log_unknown_config_keys(&unknown_paths);
+    Ok(config)
+}
+
+/// Load config without logging unknown keys so an interactive command can show them.
+pub(crate) fn load_config_with_unknown_keys() -> anyhow::Result<(Config, Vec<String>)> {
+    load_config_excluding_file_with_unknown_keys(None)
 }
 
 /// Prevent a local overlay from making an otherwise unknown launch kind appear configured.
 pub(crate) fn load_config_without_file(file_name: &str) -> anyhow::Result<Config> {
-    load_config_excluding_file(Some(file_name))
+    let (config, unknown_paths) = load_config_excluding_file_with_unknown_keys(Some(file_name))?;
+    unknown_keys::log_unknown_config_keys(&unknown_paths);
+    Ok(config)
 }
 
-fn load_config_excluding_file(excluded_file: Option<&str>) -> anyhow::Result<Config> {
+fn load_config_excluding_file_with_unknown_keys(
+    excluded_file: Option<&str>,
+) -> anyhow::Result<(Config, Vec<String>)> {
     let dir = super::dirs::config_dir().map(|d| d.join("armyknife"));
     let yaml_merged = match &dir {
         Some(dir) => merged_yaml_from_dir_excluding(dir, excluded_file)?,
@@ -628,8 +654,7 @@ fn load_config_excluding_file(excluded_file: Option<&str>) -> anyhow::Result<Con
     // and `deserialize_config(None, _)` never looks at `blame_path`.
     let blame_path = dir.unwrap_or_default();
 
-    let config = deserialize_config_with_overlay(yaml_merged, &blame_path, env_overlay())?;
-    Ok(config)
+    deserialize_config_with_overlay(yaml_merged, &blame_path, env_overlay())
 }
 
 /// Load configuration and warn before falling back to defaults on failure.
@@ -644,7 +669,7 @@ fn deserialize_config_with_overlay(
     yaml_merged: Option<serde_yaml::Value>,
     blame_path: &Path,
     overlay: Option<serde_yaml::Value>,
-) -> anyhow::Result<Config> {
+) -> anyhow::Result<(Config, Vec<String>)> {
     let Some(overlay) = overlay else {
         return deserialize_config(yaml_merged, blame_path);
     };
@@ -652,14 +677,14 @@ fn deserialize_config_with_overlay(
         Some(base) => merge_yaml(base, overlay),
         None => overlay,
     };
-    match serde_yaml::from_value::<Config>(combined) {
+    match unknown_keys::deserialize_config_value(combined) {
         Ok(config) => Ok(config),
         // The env overlay merges cleanly into the YAML document, so a single
         // deserialize error can't tell which side caused it. Re-deserialize
         // the YAML-only value to find out: if that succeeds, the environment
         // is at fault.
         Err(error) => {
-            if deserialize_config(yaml_merged, blame_path).is_ok() {
+            if unknown_keys::deserialize_config_without_warnings(yaml_merged).is_ok() {
                 Err(ConfigError::EnvParseError {
                     message: error.to_string(),
                 }
@@ -679,9 +704,8 @@ fn deserialize_config_with_overlay(
 ///
 /// Reads every `*.yaml` / `*.yml` file directly under `dir` (subdirectories are
 /// ignored), sorts them by file name (case-sensitive), and deep-merges them in
-/// order so that later files override earlier ones. The merged value is then
-/// deserialized into `Config`, applying `deny_unknown_fields` over the merged
-/// document.
+/// order so that later files override earlier ones. Unknown keys are ignored
+/// with a warning naming their paths.
 ///
 /// Returns `Config::default()` if `dir` does not exist or contains no matching
 /// files.
@@ -691,7 +715,24 @@ fn deserialize_config_with_overlay(
 /// be sensitive to the process environment.
 pub fn load_config_from_dir(dir: &Path) -> anyhow::Result<Config> {
     let merged = merged_yaml_from_dir(dir)?;
-    deserialize_config(merged, dir)
+    let (config, unknown_paths) = deserialize_config(merged, dir)?;
+    unknown_keys::log_unknown_config_keys(&unknown_paths);
+    Ok(config)
+}
+
+/// Load configuration from a copied directory and apply the current environment overlay.
+pub(crate) fn load_config_from_dir_with_env(dir: &Path) -> anyhow::Result<Config> {
+    load_config_from_dir_with_overlay(dir, env_overlay())
+}
+
+fn load_config_from_dir_with_overlay(
+    dir: &Path,
+    overlay: Option<serde_yaml::Value>,
+) -> anyhow::Result<Config> {
+    let merged = merged_yaml_from_dir(dir)?;
+    let (config, unknown_paths) = deserialize_config_with_overlay(merged, dir, overlay)?;
+    unknown_keys::log_unknown_config_keys(&unknown_paths);
+    Ok(config)
 }
 
 /// Read and deep-merge every `*.yaml` / `*.yml` file directly under `dir`, in
@@ -779,12 +820,12 @@ fn merged_yaml_from_dir_excluding(
 fn deserialize_config(
     merged: Option<serde_yaml::Value>,
     blame_path: &Path,
-) -> anyhow::Result<Config> {
+) -> anyhow::Result<(Config, Vec<String>)> {
     let Some(value) = merged else {
-        return Ok(Config::default());
+        return Ok((Config::default(), Vec::new()));
     };
 
-    serde_yaml::from_value::<Config>(value)
+    unknown_keys::deserialize_config_value(value)
         .map_err(|e| ConfigError::ParseError {
             path: blame_path.to_path_buf(),
             message: e.to_string(),
@@ -836,7 +877,9 @@ mod tests {
             vars.iter()
                 .map(|(name, value)| (name.to_string(), value.to_string())),
         );
-        deserialize_config_with_overlay(yaml_merged, dir, overlay)
+        let (config, unknown_paths) = deserialize_config_with_overlay(yaml_merged, dir, overlay)?;
+        unknown_keys::log_unknown_config_keys(&unknown_paths);
+        Ok(config)
     }
 
     #[fixture]
@@ -869,8 +912,11 @@ mod tests {
                     default_engine: Engine::Claude,
                     active_profile: None,
                     profiles: HashMap::new(),
+                    profile_overrides: HashMap::new(),
                     merge_notification: None,
                     unreported_stop_notification: None,
+                    failed_stop_notification: None,
+                    delegated_request_notification: None,
                     stop_hook_instruction: None,
                     bg_task_reminder: BgTaskReminderConfig::default(),
                     codex: CodexConfig {
@@ -1018,6 +1064,41 @@ mod tests {
         assert_eq!(
             config.agent.unreported_stop_notification,
             Some("Delegate {session_id} stopped: {last_message}\n".to_string()),
+        );
+    }
+
+    #[test]
+    fn parse_agent_failed_stop_notification_yaml() {
+        let yaml = indoc! {"
+            agent:
+              failed_stop_notification: |
+                Delegate {session_id} failed: {error}
+        "};
+        let config: Config = serde_yaml::from_str(yaml).unwrap();
+
+        assert_eq!(
+            config.agent.failed_stop_notification,
+            Some(
+                indoc! {"
+                    Delegate {session_id} failed: {error}
+                "}
+                .to_string(),
+            ),
+        );
+    }
+
+    #[test]
+    fn parse_agent_delegated_request_notification_yaml() {
+        let yaml = indoc! {"
+            agent:
+              delegated_request_notification: |
+                Delegate {session_id}: {request}
+        "};
+        let config: Config = serde_yaml::from_str(yaml).unwrap();
+
+        assert_eq!(
+            config.agent.delegated_request_notification,
+            Some("Delegate {session_id}: {request}\n".to_string()),
         );
     }
 
@@ -1173,6 +1254,7 @@ mod tests {
                             icon: "◇".to_string(),
                             color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Cyan),
                             nav_label: None,
+                            persistent: false,
                         },
                     ),
                     (
@@ -1181,6 +1263,7 @@ mod tests {
                             icon: "◆".to_string(),
                             color: AgentWorkTypeColor::Rgb([12, 34, 56]),
                             nav_label: None,
+                            persistent: false,
                         },
                     ),
                     (
@@ -1189,6 +1272,7 @@ mod tests {
                             icon: "○".to_string(),
                             color: AgentWorkTypeColor::Indexed(123),
                             nav_label: None,
+                            persistent: false,
                         },
                     ),
                 ])
@@ -1221,6 +1305,7 @@ mod tests {
                         icon: "◇".to_string(),
                         color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Cyan),
                         nav_label: None,
+                        persistent: false,
                     },
                 ),
                 (
@@ -1229,6 +1314,7 @@ mod tests {
                         icon: "∅".to_string(),
                         color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Yellow),
                         nav_label: None,
+                        persistent: false,
                     },
                 ),
             ]),
@@ -1311,21 +1397,6 @@ mod tests {
                 },
                 ..Default::default()
             }
-        );
-    }
-
-    #[rstest]
-    #[case::wm(indoc! {"wm: {}"}, "wm")]
-    #[case::cc(indoc! {"cc: {}"}, "cc")]
-    fn parse_legacy_config_sections_reject_unknown_fields(#[case] yaml: &str, #[case] key: &str) {
-        let value: serde_yaml::Value = serde_yaml::from_str(yaml).unwrap();
-        let error = serde_yaml::from_value::<Config>(value).unwrap_err();
-
-        assert_eq!(
-            error.to_string(),
-            format!(
-                "unknown field `{key}`, expected one of `agent`, `editor`, `notification`, `repos`, `orgs`"
-            )
         );
     }
 
@@ -1579,41 +1650,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn repos_config_denies_unknown_fields() {
-        let yaml = indoc! {"
-            repos:
-              fohte/repo:
-                unknown_key: value
-        "};
-        let result: Result<Config, _> = serde_yaml::from_str(yaml);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("unknown field"));
-    }
-
-    #[rstest]
-    #[case::legacy_wm(indoc! {"wm: {}"}, "unknown field")]
-    #[case::legacy_cc(indoc! {"cc: {}"}, "unknown field")]
-    #[case::editor(indoc! {"
-        editor:
-          bad_field: value
-    "}, "unknown field")]
-    #[case::notification(indoc! {"
-        notification:
-          extra: true
-    "}, "unknown field")]
-    #[case::unknown_section(indoc! {"unknown_section: {}"}, "unknown field")]
-    fn deny_unknown_fields(#[case] yaml: &str, #[case] expected_error: &str) {
-        let result: Result<Config, _> = serde_yaml::from_str(yaml);
-        let err = result.unwrap_err();
-        assert!(
-            err.to_string().contains(expected_error),
-            "expected error containing '{}', got: {}",
-            expected_error,
-            err
-        );
-    }
-
     #[rstest]
     #[case::yaml("config.yaml")]
     #[case::yml("config.yml")]
@@ -1679,11 +1715,10 @@ mod tests {
         notification:
           enabled: [broken
     "}, true)]
-    #[case::legacy_wm(indoc! {"wm: {}"}, false)]
-    #[case::legacy_cc(indoc! {"cc: {}"}, false)]
-    // Merged-document level errors (e.g., unknown fields) blame the directory
-    // because they only surface after combining every file.
-    #[case::unknown_field("unknown_top_level_key: true\n", false)]
+    #[case::known_value_type_error(indoc! {"
+        notification:
+          enabled: invalid
+    "}, false)]
     fn load_config_from_dir_parse_error(#[case] yaml: &str, #[case] blame_file: bool) {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("config.yaml");
@@ -1975,7 +2010,41 @@ mod tests {
                     model: Some("model-ember".to_string()),
                     reasoning_effort: Some(ReasoningEffort::High),
                 },
+                override_expires_at: None,
             },
+        );
+    }
+
+    #[rstest]
+    #[case::active("2100-01-01T00:00:00Z", serde_json::json!({"engine": "claude", "model": "model-slate"}))]
+    #[case::expired(
+        "2000-01-01T00:00:00Z",
+        serde_json::json!({"engine": "codex", "model": "model-ember", "reasoning_effort": "high"})
+    )]
+    fn load_config_applies_profile_override_only_until_expiry(
+        profile_config_dir: TempDir,
+        #[case] expires_at: &str,
+        #[case] expected: serde_json::Value,
+    ) {
+        fs::write(
+            profile_config_dir.path().join("zz-local.yaml"),
+            formatdoc! {"
+                agent:
+                  active_profile: selected-profile
+                  profile_overrides:
+                    review-type:
+                      engine: claude
+                      model: model-slate
+                      expires_at: {expires_at}
+            "},
+        )
+        .unwrap();
+
+        let config = load_config_from_dir(profile_config_dir.path()).unwrap();
+
+        assert_eq!(
+            config.get_value("agent.profile.review-type", None),
+            Some(expected),
         );
     }
 
@@ -2003,18 +2072,24 @@ mod tests {
     #[rstest]
     #[case::wm("ARMYKNIFE_WM__WORKTREES_DIR", "wm")]
     #[case::cc("ARMYKNIFE_CC__AUTO_PAUSE__TIMEOUT", "cc")]
-    fn load_config_rejects_legacy_env_sections(#[case] name: &str, #[case] key: &str) {
+    fn load_config_ignores_legacy_env_sections(#[case] name: &str, #[case] key: &str) {
         let dir = TempDir::new().unwrap();
 
-        let error = config_with_env_vars(dir.path(), &[(name, "30m")]).unwrap_err();
-        let config_error = error.downcast_ref::<ConfigError>().unwrap();
-        let expected = format!(
-            "unknown field `{key}`, expected one of `agent`, `editor`, `notification`, `repos`, `orgs`"
+        let (config, warnings) =
+            crate::shared::testing::capture_json_events(tracing::Level::WARN, || {
+                config_with_env_vars(dir.path(), &[(name, "30m")])
+            });
+
+        assert_eq!(
+            (config.unwrap(), warnings),
+            (
+                Config::default(),
+                vec![serde_json::json!({
+                    "message": "Ignoring unknown configuration keys",
+                    "unknown_key_paths": key,
+                })],
+            )
         );
-        match config_error {
-            ConfigError::EnvParseError { message } => assert_eq!(message, &expected),
-            other => panic!("expected EnvParseError, got: {other:?}"),
-        }
     }
 
     #[test]
@@ -2038,22 +2113,215 @@ mod tests {
     }
 
     #[test]
-    fn load_config_unknown_env_key_errors_and_blames_environment() {
+    fn load_config_ignores_unknown_env_key_and_applies_known_overlay() {
         let dir = TempDir::new().unwrap();
 
-        let err = config_with_env_vars(dir.path(), &[("ARMYKNIFE_AGENT__WORKTREE__TYPO", "1")])
-            .unwrap_err();
+        let (config, warnings) =
+            crate::shared::testing::capture_json_events(tracing::Level::WARN, || {
+                config_with_env_vars(
+                    dir.path(),
+                    &[
+                        ("ARMYKNIFE_NOTIFICATION__SOUND", "Ping"),
+                        ("ARMYKNIFE_AGENT__WORKTREE__TYPO", "1"),
+                    ],
+                )
+            });
 
-        let config_err = err.downcast_ref::<ConfigError>().unwrap();
-        match config_err {
-            ConfigError::EnvParseError { message } => {
-                assert_eq!(
-                    message,
-                    "unknown field `typo`, expected one of `dir`, `branch_prefix`, `layout`, `repos_root`"
-                );
-            }
-            other => panic!("expected EnvParseError, got: {other:?}"),
-        }
+        assert_eq!(
+            (config.unwrap(), warnings),
+            (
+                Config {
+                    notification: NotificationConfig {
+                        sound: "Ping".to_string(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                vec![serde_json::json!({
+                    "message": "Ignoring unknown configuration keys",
+                    "unknown_key_paths": "agent.worktree.typo",
+                })],
+            )
+        );
+    }
+
+    #[test]
+    fn load_config_from_dir_ignores_unknown_keys_and_preserves_known_settings() {
+        let dir = TempDir::new().unwrap();
+        fs::write(
+            dir.path().join("config.yaml"),
+            indoc! {"
+                agent:
+                  launch_profiles:
+                    sample-kind:
+                      engine: codex
+                      extra_launch: true
+                  statuses:
+                    finished:
+                      state: done
+                      extra_status: true
+                  work_types:
+                    sample-skill:
+                      icon: S
+                      color: cyan
+                      extra_work_type: true
+                  worktree:
+                    layout:
+                      direction: horizontal
+                      first:
+                        direction: vertical
+                        first:
+                          command: editor
+                          focus: true
+                          extra_pane: true
+                        second:
+                          command: preview
+                        extra_nested_split: true
+                      second:
+                        command: shell
+                        direction: vertical
+                        extra_pane: true
+                      extra_split: true
+                notification:
+                  enabled: false
+                  extra: true
+                repos:
+                  sample-org/sample-repo:
+                    direct_commit: true
+                    agent:
+                      work_types:
+                        sample-role:
+                          icon: R
+                          color: red
+                          extra_work_type: true
+                    extra: true
+                unknown_section: {}
+            "},
+        )
+        .unwrap();
+
+        let (config, warnings) =
+            crate::shared::testing::capture_json_events(tracing::Level::WARN, || {
+                load_config_from_dir(dir.path())
+            });
+
+        assert_eq!(
+            (config.unwrap(), warnings),
+            (
+                Config {
+                    agent: AgentConfig {
+                        launch_profiles: HashMap::from([(
+                            "sample-kind".to_string(),
+                            AgentLaunchProfileConfig {
+                                engine: Some(Engine::Codex),
+                                ..Default::default()
+                            },
+                        )]),
+                        statuses: HashMap::from([(
+                            "finished".to_string(),
+                            AgentStatusConfig {
+                                state: AgentStatusState::Done,
+                            },
+                        )]),
+                        work_types: HashMap::from([(
+                            "sample-skill".to_string(),
+                            AgentWorkTypeConfig {
+                                icon: "S".to_string(),
+                                color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Cyan),
+                                nav_label: None,
+                                persistent: false,
+                            },
+                        )]),
+                        worktree: WorktreeConfig {
+                            layout: LayoutNode::Split(SplitConfig {
+                                direction: SplitDirection::Horizontal,
+                                first: Box::new(LayoutNode::Split(SplitConfig {
+                                    direction: SplitDirection::Vertical,
+                                    first: Box::new(LayoutNode::Pane(PaneConfig {
+                                        command: "editor".to_string(),
+                                        focus: true,
+                                    })),
+                                    second: Box::new(LayoutNode::Pane(PaneConfig {
+                                        command: "preview".to_string(),
+                                        focus: false,
+                                    })),
+                                })),
+                                second: Box::new(LayoutNode::Pane(PaneConfig {
+                                    command: "shell".to_string(),
+                                    focus: false,
+                                })),
+                            }),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                    notification: NotificationConfig {
+                        enabled: false,
+                        ..Default::default()
+                    },
+                    repos: HashMap::from([(
+                        "sample-org/sample-repo".to_string(),
+                        RepoConfig {
+                            direct_commit: true,
+                            agent: RepoAgentConfig {
+                                work_types: HashMap::from([(
+                                    "sample-role".to_string(),
+                                    AgentWorkTypeConfig {
+                                        icon: "R".to_string(),
+                                        color: AgentWorkTypeColor::Named(
+                                            AgentWorkTypeNamedColor::Red,
+                                        ),
+                                        nav_label: None,
+                                        persistent: false,
+                                    },
+                                )]),
+                            },
+                            ..Default::default()
+                        },
+                    )]),
+                    ..Default::default()
+                },
+                vec![serde_json::json!({
+                    "message": "Ignoring unknown configuration keys",
+                    "unknown_key_paths": "agent.launch_profiles.sample-kind.extra_launch, agent.statuses.finished.extra_status, agent.work_types.sample-skill.extra_work_type, agent.worktree.layout.extra_split, agent.worktree.layout.first.extra_nested_split, agent.worktree.layout.first.first.extra_pane, agent.worktree.layout.second.direction, agent.worktree.layout.second.extra_pane, notification.extra, repos.sample-org/sample-repo.agent.work_types.sample-role.extra_work_type, repos.sample-org/sample-repo.extra, unknown_section",
+                }),],
+            )
+        );
+    }
+
+    #[test]
+    fn load_config_from_dir_with_env_warns_about_unknown_keys() {
+        let dir = TempDir::new().unwrap();
+        fs::write(
+            dir.path().join("config.yaml"),
+            indoc! {"
+                notification:
+                  enabled: false
+                  extra: true
+            "},
+        )
+        .unwrap();
+        let (config, warnings) =
+            crate::shared::testing::capture_json_events(tracing::Level::WARN, || {
+                load_config_from_dir_with_overlay(dir.path(), None)
+            });
+
+        assert_eq!(
+            (config.unwrap(), warnings),
+            (
+                Config {
+                    notification: NotificationConfig {
+                        enabled: false,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                vec![serde_json::json!({
+                    "message": "Ignoring unknown configuration keys",
+                    "unknown_key_paths": "notification.extra",
+                })],
+            )
+        );
     }
 
     #[rstest]
@@ -2158,6 +2426,43 @@ mod tests {
                 "description": indoc! {"
                     Message template sent to the delegator when a delegate stops without reporting.
                     Supports `{session_id}` and `{last_message}`. When unset, no notification is sent."},
+                "type": ["string", "null"],
+                "default": null,
+            })
+        );
+    }
+
+    #[cfg(feature = "schema-gen")]
+    #[rstest]
+    fn generate_schema_contains_failed_stop_notification_description(
+        schema_value: serde_json::Value,
+    ) {
+        assert_eq!(
+            schema_value["$defs"]["AgentConfig"]["properties"]["failed_stop_notification"],
+            serde_json::json!({
+                "description": indoc! {"
+                    Message template sent to the delegator when a delegate turn fails.
+                    Supports `{session_id}` and `{error}`. When unset, no notification is sent."},
+                "type": ["string", "null"],
+                "default": null,
+            })
+        );
+    }
+
+    #[cfg(feature = "schema-gen")]
+    #[rstest]
+    fn generate_schema_contains_delegated_request_notification_description(
+        schema_value: serde_json::Value,
+    ) {
+        assert_eq!(
+            schema_value["$defs"]["AgentConfig"]["properties"]["delegated_request_notification"],
+            serde_json::json!({
+                "description": indoc! {"
+                    Message template sent to the delegator when a delegate adds a todo or proposal,
+                    or calls Claude Code's `AskUserQuestion` or Codex's `request_user_input_async`.
+                    Supports `{session_id}` and `{request}`. Forwarded questions are denied with
+                    instructions to wait for the parent's response, then end the turn. If forwarding
+                    is unavailable, questions proceed normally; todos and proposals are recorded for the user."},
                 "type": ["string", "null"],
                 "default": null,
             })

@@ -1,14 +1,12 @@
-import { err, ok, type Result } from 'neverthrow'
-import type { ReactNode, RefObject } from 'react'
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-} from 'react'
+import type { ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { createCloseActionHandlers } from '#async-action-close-handlers'
+import {
+  AsyncActionFeedbackContext,
+  type AsyncActionRetryUpdate,
+} from '#async-action-feedback-context'
+import { useRecordUntilDoneActions } from '#async-action-feedback-record-until-done'
 import {
   type AsyncAction,
   type AsyncActionOutcome,
@@ -22,54 +20,23 @@ import {
 } from '#async-action-timeline'
 import { AsyncActionFeedbackHost } from '#components/async-action-feedback-host'
 
+export {
+  useAsyncActionStarter,
+  useOptionalAsyncActionFeedback,
+} from '#async-action-feedback-hooks'
 export type {
   AsyncAction,
   AsyncActionOutcome,
   AsyncActionStatus,
+  RecordUntilDoneActionsOptions,
   StartAsyncActionOptions,
+  UntilDoneActionRecord,
 } from '#async-action-model'
 export {
   formatAsyncActionTime,
   isAsyncActionFailureStatus,
   isAsyncActionRunningStatus,
 } from '#async-action-model'
-
-type AsyncActionRetryUpdate = Pick<
-  StartAsyncActionOptions,
-  'run' | 'onRetry' | 'pullRequestHeadSha'
->
-type AsyncActionFeedbackValue = {
-  actions: readonly AsyncAction[]
-  toastIds: readonly number[]
-  toastRef: RefObject<HTMLDivElement | null>
-  activityOpen: boolean
-  activityPosition: { left: number; bottom: number } | null
-  toastBottomOffset: number | null
-  setToastBottomOffset: (offset: number | null) => void
-  pendingMergeRetryActionIds: readonly number[]
-  pendingCommandOutputActionIds: readonly number[]
-  activeMergeRetryConfirmationActionId: number | null
-  start: (options: StartAsyncActionOptions) => number
-  retry: (id: number) => void
-  retryWith: (id: number, update: AsyncActionRetryUpdate) => void
-  shiftActionTimelineIndices: (
-    options: ShiftActionTimelineIndicesOptions,
-  ) => void
-  requestMergeRetryConfirmation: (id: number) => void
-  consumeMergeRetryConfirmation: (id: number) => void
-  finishMergeRetryConfirmation: (id: number) => void
-  requestCommandOutput: (id: number) => void
-  consumeCommandOutput: (id: number) => void
-  dismissToast: (id: number) => void
-  clearFinished: () => void
-  openActivity: (actionId?: number, anchor?: HTMLElement) => void
-  closeActivity: () => void
-  closeWithWorktree: (id: number) => void
-  openInTerminal: (id: number) => void
-}
-
-const AsyncActionFeedbackContext =
-  createContext<AsyncActionFeedbackValue | null>(null)
 
 const AUTO_DISMISS_MS = 5_000
 
@@ -104,9 +71,21 @@ export function AsyncActionFeedbackProvider({
   const retryHandlers = useRef(
     new Map<number, (retry: () => void, actionId: number) => void>(),
   )
-  const closeWithWorktreeHandlers = useRef(new Map<number, () => void>())
-  const openInTerminalHandlers = useRef(new Map<number, () => void>())
+  const closeActionHandlers = useRef(createCloseActionHandlers())
+  const openSessionHandlers = useRef(new Map<number, () => void>())
+  const draftConflictHandlers = useRef(new Map<number, () => void>())
   const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>())
+
+  const removeActionResources = useCallback((id: number) => {
+    runs.current.delete(id)
+    const timer = timers.current.get(id)
+    if (timer !== undefined) clearTimeout(timer)
+    timers.current.delete(id)
+    retryHandlers.current.delete(id)
+    closeActionHandlers.current.delete(id)
+    openSessionHandlers.current.delete(id)
+    draftConflictHandlers.current.delete(id)
+  }, [])
 
   const dismissToast = useCallback((id: number) => {
     const timer = timers.current.get(id)
@@ -116,13 +95,19 @@ export function AsyncActionFeedbackProvider({
   }, [])
 
   const runAction = useCallback(
-    async (id: number, run: () => Promise<AsyncActionOutcome>) => {
+    async (
+      id: number,
+      run: () => Promise<AsyncActionOutcome>,
+      showToast = true,
+    ) => {
       const timer = timers.current.get(id)
       if (timer !== undefined) clearTimeout(timer)
       timers.current.delete(id)
-      setToastIds((current) =>
-        current.includes(id) ? current : [id, ...current],
-      )
+      if (showToast) {
+        setToastIds((current) =>
+          current.includes(id) ? current : [id, ...current],
+        )
+      }
       setActions((current) =>
         current.map((action) => {
           if (action.id !== id) return action
@@ -175,13 +160,20 @@ export function AsyncActionFeedbackProvider({
         }),
       )
       if (
-        outcome.status === 'merged' ||
-        outcome.status === 'alreadyMerged' ||
-        outcome.status === 'queued' ||
-        outcome.status === 'closed' ||
-        outcome.status === 'rewound' ||
-        outcome.status === 'ranCommand' ||
-        outcome.status === 'reviewDocumentActionSucceeded'
+        showToast &&
+        (outcome.status === 'merged' ||
+          outcome.status === 'alreadyMerged' ||
+          outcome.status === 'queued' ||
+          outcome.status === 'closed' ||
+          outcome.status === 'rewound' ||
+          outcome.status === 'resumeRetried' ||
+          outcome.status === 'ranCommand' ||
+          outcome.status === 'reviewDocumentActionSucceeded' ||
+          outcome.status === 'untilDoneResumed' ||
+          outcome.status === 'launched' ||
+          outcome.status === 'restartedAll' ||
+          outcome.status === 'canceledAllRestarts' ||
+          outcome.status === 'workTypeSet')
       ) {
         const timer = setTimeout(() => {
           dismissToast(id)
@@ -195,15 +187,20 @@ export function AsyncActionFeedbackProvider({
   const start = useCallback(
     (options: StartAsyncActionOptions) => {
       const id = nextId.current++
+      const replacedActionId = options.replacesActionId
+      if (replacedActionId !== undefined) {
+        removeActionResources(replacedActionId)
+      }
       runs.current.set(id, options.run)
       if (options.onRetry !== undefined) {
         retryHandlers.current.set(id, options.onRetry)
       }
-      if (options.onCloseKeepWorktree !== undefined) {
-        closeWithWorktreeHandlers.current.set(id, options.onCloseKeepWorktree)
+      closeActionHandlers.current.register(id, options)
+      if (options.kind === 'launch' || options.kind === 'until_done') {
+        openSessionHandlers.current.set(id, options.onOpenSession)
       }
-      if (options.onOpenInTerminal !== undefined) {
-        openInTerminalHandlers.current.set(id, options.onOpenInTerminal)
+      if (options.onOpenDraftConflict !== undefined) {
+        draftConflictHandlers.current.set(id, options.onOpenDraftConflict)
       }
       setActions((current) => [
         {
@@ -215,6 +212,12 @@ export function AsyncActionFeedbackProvider({
           ...(options.command === undefined
             ? {}
             : { command: options.command }),
+          ...(options.initialMessage === undefined
+            ? {}
+            : { initialMessage: options.initialMessage }),
+          ...(options.engine === undefined ? {} : { engine: options.engine }),
+          ...(options.repo === undefined ? {} : { repo: options.repo }),
+          ...(options.discardable === true ? { discardable: true } : {}),
           ...(options.reviewDocumentAction === undefined
             ? {}
             : { reviewDocumentAction: options.reviewDocumentAction }),
@@ -233,16 +236,41 @@ export function AsyncActionFeedbackProvider({
           ...(options.timelineIndex === undefined
             ? {}
             : { timelineIndex: options.timelineIndex }),
-          createdAt: Date.now(),
+          ...(options.untilDoneTarget === undefined
+            ? {}
+            : { untilDoneTarget: options.untilDoneTarget }),
+          ...(options.workTypeName === undefined
+            ? {}
+            : { workTypeName: options.workTypeName }),
+          createdAt: options.createdAt ?? Date.now(),
         },
-        ...current,
+        ...current.filter((action) => action.id !== replacedActionId),
       ])
-      setToastIds((current) => [id, ...current])
-      void runAction(id, options.run)
+      if (options.showToast !== false) {
+        setToastIds((current) => [
+          id,
+          ...current.filter((toastId) => toastId !== replacedActionId),
+        ])
+      } else if (replacedActionId !== undefined) {
+        setToastIds((current) =>
+          current.filter((toastId) => toastId !== replacedActionId),
+        )
+      }
+      void runAction(id, options.run, options.showToast ?? true)
       return id
     },
-    [runAction],
+    [removeActionResources, runAction],
   )
+
+  const recordUntilDoneActions = useRecordUntilDoneActions({
+    autoDismissMs: AUTO_DISMISS_MS,
+    dismissToast,
+    nextId,
+    openSessionHandlers: openSessionHandlers.current,
+    setActions,
+    setToastIds,
+    timers: timers.current,
+  })
 
   const retry = useCallback(
     (id: number) => {
@@ -335,15 +363,9 @@ export function AsyncActionFeedbackProvider({
       current.filter((id) => !finished.has(id)),
     )
     for (const id of finished) {
-      runs.current.delete(id)
-      const timer = timers.current.get(id)
-      if (timer !== undefined) clearTimeout(timer)
-      timers.current.delete(id)
-      retryHandlers.current.delete(id)
-      closeWithWorktreeHandlers.current.delete(id)
-      openInTerminalHandlers.current.delete(id)
+      removeActionResources(id)
     }
-  }, [actions])
+  }, [actions, removeActionResources])
 
   const openActivity = useCallback(
     (actionId?: number, anchor?: HTMLElement) => {
@@ -369,11 +391,33 @@ export function AsyncActionFeedbackProvider({
   }, [])
 
   const closeWithWorktree = useCallback((id: number) => {
-    closeWithWorktreeHandlers.current.get(id)?.()
+    closeActionHandlers.current.closeWithWorktree(id)
   }, [])
 
+  const discardChanges = useCallback(
+    (id: number) => {
+      closeActionHandlers.current.discardChanges(id, actions)
+    },
+    [actions],
+  )
+
+  const reviewDiscardAgain = useCallback(
+    (id: number) => {
+      closeActionHandlers.current.reviewDiscardAgain(id, actions)
+    },
+    [actions],
+  )
+
   const openInTerminal = useCallback((id: number) => {
-    openInTerminalHandlers.current.get(id)?.()
+    closeActionHandlers.current.openInTerminal(id)
+  }, [])
+
+  const openSession = useCallback((id: number) => {
+    openSessionHandlers.current.get(id)?.()
+  }, [])
+
+  const openDraftConflict = useCallback((id: number) => {
+    draftConflictHandlers.current.get(id)?.()
   }, [])
 
   useEffect(
@@ -398,6 +442,7 @@ export function AsyncActionFeedbackProvider({
         pendingCommandOutputActionIds,
         activeMergeRetryConfirmationActionId,
         start,
+        recordUntilDoneActions,
         retry,
         retryWith,
         shiftActionTimelineIndices,
@@ -411,7 +456,11 @@ export function AsyncActionFeedbackProvider({
         openActivity,
         closeActivity,
         closeWithWorktree,
+        discardChanges,
+        reviewDiscardAgain,
         openInTerminal,
+        openSession,
+        openDraftConflict,
       }}
     >
       {children}
@@ -429,36 +478,13 @@ export function AsyncActionFeedbackProvider({
         openActivity={openActivity}
         closeActivity={closeActivity}
         closeWithWorktree={closeWithWorktree}
+        discardChanges={discardChanges}
+        reviewDiscardAgain={reviewDiscardAgain}
         openInTerminal={openInTerminal}
+        openSession={openSession}
         showCommandOutput={requestCommandOutput}
+        openDraftConflict={openDraftConflict}
       />
     </AsyncActionFeedbackContext.Provider>
   )
-}
-
-function useAsyncActionFeedback(): Result<AsyncActionFeedbackValue, Error> {
-  const context = useContext(AsyncActionFeedbackContext)
-  return context === null
-    ? err(
-        new Error(
-          'useAsyncActionFeedback must be used inside AsyncActionFeedbackProvider',
-        ),
-      )
-    : ok(context)
-}
-
-export function useAsyncActionStarter(onProviderError: (error: Error) => void) {
-  const feedback = useAsyncActionFeedback()
-  return feedback.match(
-    ({ start }) => start,
-    (error) => (options: StartAsyncActionOptions) => {
-      onProviderError(error)
-      void options.run()
-      return -1
-    },
-  )
-}
-
-export function useOptionalAsyncActionFeedback() {
-  return useContext(AsyncActionFeedbackContext)
 }

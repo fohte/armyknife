@@ -5,7 +5,8 @@ import {
   getLaterPresetShortcut,
   getSessionShortcutAction,
   type LaterPreset,
-  moveSelection,
+  moveSessionNavigationRow,
+  type SessionNavigationRow,
   type SessionView,
 } from '#session-navigation'
 import type { Session } from '#types'
@@ -17,9 +18,19 @@ type SessionKeyboardNavigationOptions = {
   closeLater: () => void
   closeSession: (sessionId: string) => void
   submitLater: (sessionId: string, preset: LaterPreset) => void
+  openWaitPalette: (sessionId: string) => void
   navigableSessions: readonly Session[]
+  navigationRows: readonly SessionNavigationRow[]
+  navigationAnchorRows: readonly SessionNavigationRow[]
   openLater: (sessionId: string) => void
   selectedId: string | null
+  selectedGroupId: string | null
+  setSelectedInboxRow: (
+    row: {
+      sessionId: string
+      groupId: string | null
+    } | null,
+  ) => void
   view: SessionView
   navigate: (
     update: (current: SessionHistoryState) => SessionHistoryState,
@@ -38,9 +49,14 @@ export function useSessionKeyboardNavigation({
   closeLater,
   closeSession,
   submitLater,
+  openWaitPalette,
   navigableSessions,
+  navigationRows,
+  navigationAnchorRows,
   openLater,
   selectedId,
+  selectedGroupId,
+  setSelectedInboxRow,
   view,
   navigate,
   toggleInbox,
@@ -81,10 +97,16 @@ export function useSessionKeyboardNavigation({
           }
           return
         }
+        if (laterSubmissionInFlight.current) return
         if (isMobile) {
           return
         }
         if (event.ctrlKey || event.metaKey) return
+        if (event.key === '6') {
+          event.preventDefault()
+          openWaitPalette(laterSessionId)
+          return
+        }
         const preset = getLaterPresetShortcut(event.key)
         if (preset !== null) {
           event.preventDefault()
@@ -109,14 +131,25 @@ export function useSessionKeyboardNavigation({
         navigate((current) => ({ ...current, view: action.view }))
       } else if (action?.type === 'move' && view === 'inbox') {
         event.preventDefault()
+        const selectedRow = moveSessionNavigationRow(
+          navigationRows,
+          selectedId,
+          selectedGroupId,
+          action.key,
+          navigationAnchorRows,
+        )
+        if (selectedRow === null) {
+          setSelectedInboxRow(null)
+        } else {
+          setSelectedInboxRow({
+            sessionId: selectedRow.session.id,
+            groupId: selectedRow.groupId,
+          })
+        }
         navigate(
           (current) => ({
             ...current,
-            selectedId: moveSelection(
-              navigableSessions,
-              current.selectedId,
-              action.key,
-            ),
+            selectedId: selectedRow?.session.id ?? null,
           }),
           'replace',
         )
@@ -154,9 +187,14 @@ export function useSessionKeyboardNavigation({
     laterSessionId,
     laterSubmissionInFlight,
     navigate,
+    navigationRows,
+    navigationAnchorRows,
     navigableSessions,
     openLater,
+    openWaitPalette,
     selectedId,
+    selectedGroupId,
+    setSelectedInboxRow,
     submitLater,
     toggleInbox,
     toggleStatusPanel,

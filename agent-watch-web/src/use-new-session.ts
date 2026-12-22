@@ -1,128 +1,172 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import {
+  clearSessionAttachments,
+  useAttachments,
+} from '#components/use-attachments'
+import { useDraft } from '#components/use-composer-draft'
+import {
   getSessionDirectories,
-  getSessionModelOptions,
   getSessionSkillSuggestions,
-  launchSession,
+  type LaunchSessionRequest,
   type SessionDirectory,
   type SessionEngine,
-  type SessionModelOptions,
 } from '#new-session-api'
 import {
-  defaultEffortModelOption,
-  type NewSessionModelSelection,
-  reconcileModelSelection,
-} from '#new-session-selection'
+  decodeNewSessionDraft,
+  emptyNewSessionDraftFields,
+  encodeNewSessionDraft,
+  isDefaultNewSessionDraft,
+  NEW_SESSION_DRAFT_STORAGE_KEY,
+  type NewSessionDraftFields,
+} from '#new-session-draft'
+import type { NewSessionModelSelection } from '#new-session-selection'
 import type { SkillSuggestion } from '#types'
+import { useNewSessionModelOptions } from '#use-new-session-model-options'
+
+const NEW_SESSION_ATTACHMENT_SCOPE = 'new-session'
 
 export function useNewSession(active: boolean) {
-  const [directoryQuery, setDirectoryQuery] = useState('')
+  const {
+    attachments,
+    error: attachmentError,
+    hasLimitError,
+    isProcessingAttachments,
+    onPasteFiles,
+    removeAttachment,
+    sendWithAttachments,
+    clearError: clearAttachmentError,
+  } = useAttachments(NEW_SESSION_ATTACHMENT_SCOPE)
+  const [isPreparingLaunch, setIsPreparingLaunch] = useState(false)
+  const isPreparingLaunchRef = useRef(false)
+  const { draft: storedDraft, updateDraft } = useDraft(
+    NEW_SESSION_DRAFT_STORAGE_KEY,
+  )
+  const [initialDraft] = useState(() => decodeNewSessionDraft(storedDraft))
+  const [directoryQuery, setDirectoryQuery] = useState(
+    () => initialDraft?.directoryQuery ?? '',
+  )
   const [directories, setDirectories] = useState<SessionDirectory[]>([])
   const [selectedDirectory, setSelectedDirectory] =
-    useState<SessionDirectory | null>(null)
-  const [engine, setEngine] = useState<SessionEngine>('claude')
-  const [modelOptions, setModelOptions] = useState<SessionModelOptions | null>(
-    null,
+    useState<SessionDirectory | null>(() => initialDraft?.directory ?? null)
+  const [engine, setEngine] = useState<SessionEngine>(
+    () => initialDraft?.engine ?? 'claude',
   )
-  const [isLoadingModelOptions, setIsLoadingModelOptions] = useState(false)
-  const [modelOptionsError, setModelOptionsError] = useState<string | null>(
-    null,
+  const [selections, setSelections] = useState<
+    Record<SessionEngine, NewSessionModelSelection>
+  >(
+    () =>
+      initialDraft?.selections ?? {
+        claude: { model: null, effort: null },
+        codex: { model: null, effort: null },
+      },
   )
-  const [selectedModel, setSelectedModel] = useState<string | null>(null)
-  const [selectedEffort, setSelectedEffort] = useState<string | null>(null)
-  const [modelChangeNotice, setModelChangeNotice] = useState<string | null>(
-    null,
+  const [worktree, setWorktree] = useState(
+    () => initialDraft?.worktree ?? false,
   )
-  const [worktree, setWorktree] = useState(false)
-  const [initialMessage, setInitialMessage] = useState('')
+  const [initialMessage, setInitialMessage] = useState(
+    () => initialDraft?.initialMessage ?? '',
+  )
   const [skillSuggestions, setSkillSuggestions] = useState<SkillSuggestion[]>(
     [],
   )
   const [isLoadingDirectories, setIsLoadingDirectories] = useState(false)
-  const [isStarting, setIsStarting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [restoredAt, setRestoredAt] = useState<string | null>(null)
+  const activeRef = useRef(false)
+  const lastFieldsRef = useRef(
+    JSON.stringify(
+      initialDraft === null
+        ? emptyNewSessionDraftFields()
+        : {
+            directory: initialDraft.directory,
+            directoryQuery: initialDraft.directoryQuery,
+            engine: initialDraft.engine,
+            selections: initialDraft.selections,
+            worktree: initialDraft.worktree,
+            initialMessage: initialDraft.initialMessage,
+          },
+    ),
+  )
   const requestSequence = useRef(0)
   const skillSuggestionsSequence = useRef(0)
-  const launchSequence = useRef(0)
-  const engineTransition = useRef<{
-    engine: SessionEngine
-    selection: NewSessionModelSelection
-    previousEngine: SessionEngine
-  } | null>(null)
-  const engineUndo = useRef<{
-    engine: SessionEngine
-    selection: NewSessionModelSelection
-    previousEngine: SessionEngine
-  } | null>(null)
-  const selectionRef = useRef<NewSessionModelSelection>({
-    model: null,
-    effort: null,
-  })
-  selectionRef.current = { model: selectedModel, effort: selectedEffort }
+  const selectionsRef = useRef(selections)
+  selectionsRef.current = selections
+  const currentFields: NewSessionDraftFields = {
+    directory: selectedDirectory,
+    directoryQuery,
+    engine,
+    selections,
+    worktree,
+    initialMessage,
+  }
+  const draftFieldsRef = useRef(currentFields)
+  draftFieldsRef.current = currentFields
 
   useEffect(() => {
-    if (!active) {
-      setModelOptions(null)
-      setIsLoadingModelOptions(false)
+    if (active && !activeRef.current) {
+      setRestoredAt(decodeNewSessionDraft(storedDraft)?.savedAt ?? null)
+    }
+    activeRef.current = active
+  }, [active, storedDraft])
+
+  useEffect(() => {
+    const fields: NewSessionDraftFields = {
+      directory: selectedDirectory,
+      directoryQuery,
+      engine,
+      selections,
+      worktree,
+      initialMessage,
+    }
+    const serializedFields = JSON.stringify(fields)
+    if (serializedFields === lastFieldsRef.current) return
+    lastFieldsRef.current = serializedFields
+    if (isDefaultNewSessionDraft(fields)) {
+      updateDraft('')
       return
     }
-    let current = true
-    setModelOptionsError(null)
-    setIsLoadingModelOptions(true)
-    void getSessionModelOptions(engine).match(
-      (options) => {
-        if (!current) return
-        setModelOptions(options)
-        setIsLoadingModelOptions(false)
-        const transition = engineTransition.current
-        if (transition?.engine !== engine) return
-        const reconciled = reconcileModelSelection(
-          transition.selection,
-          options,
-        )
-        selectionRef.current = {
-          model: reconciled.model,
-          effort: reconciled.effort,
-        }
-        setSelectedModel(reconciled.model)
-        setSelectedEffort(reconciled.effort)
-        if (reconciled.modelChanged || reconciled.effortChanged) {
-          const modelMessage = reconciled.modelChanged
-            ? `${engine === 'claude' ? 'Claude Code' : 'Codex'} has no ${transition.selection.model ?? 'selected model'}, so the model is back to the default.`
-            : ''
-          const effortMessage = reconciled.effortChanged
-            ? `${transition.selection.effort ?? 'selected'} effort is unavailable, so effort is back to default.`
-            : reconciled.modelChanged && reconciled.effort !== null
-              ? `Effort stays ${reconciled.effort}.`
-              : ''
-          setModelChangeNotice(
-            [modelMessage, effortMessage].filter(Boolean).join(' '),
-          )
-        }
-        engineTransition.current = null
-      },
-      (error) => {
-        if (!current) return
-        setModelOptions(null)
-        setIsLoadingModelOptions(false)
-        setModelOptionsError(error.message)
-        const transition = engineTransition.current
-        if (transition?.engine === engine) {
-          selectionRef.current = { model: null, effort: null }
-          setSelectedModel(null)
-          setSelectedEffort(null)
-          setModelChangeNotice(
-            `Could not load ${engine === 'claude' ? 'Claude Code' : 'Codex'} models, so the model and effort are back to the default.`,
-          )
-        }
-        engineTransition.current = null
-      },
-    )
-    return () => {
-      current = false
-    }
-  }, [active, engine])
+    const savedAt = new Date().toISOString()
+    updateDraft(encodeNewSessionDraft(fields, savedAt))
+  }, [
+    directoryQuery,
+    engine,
+    initialMessage,
+    selectedDirectory,
+    selections,
+    updateDraft,
+    worktree,
+  ])
+
+  const updateSelection = useCallback(
+    (
+      selectionEngine: SessionEngine,
+      selection: NewSessionModelSelection,
+      persistDraft = true,
+    ) => {
+      const nextSelections = {
+        ...selectionsRef.current,
+        [selectionEngine]: selection,
+      }
+      if (!persistDraft) {
+        lastFieldsRef.current = JSON.stringify({
+          ...draftFieldsRef.current,
+          selections: nextSelections,
+        })
+      }
+      selectionsRef.current = nextSelections
+      setSelections(nextSelections)
+    },
+    [],
+  )
+
+  const {
+    engineOptions,
+    chooseModelFor,
+    chooseEffortFor,
+    retryFailedModelOptionsFor,
+    resetModelOptions,
+  } = useNewSessionModelOptions(active, selections, updateSelection)
 
   useEffect(() => {
     if (!active) return
@@ -180,90 +224,45 @@ export function useNewSession(active: boolean) {
     }
   }, [active, engine, selectedDirectory?.path])
 
+  const clearDraft = useCallback(() => {
+    clearSessionAttachments(NEW_SESSION_ATTACHMENT_SCOPE)
+    clearAttachmentError()
+    const emptyFields = emptyNewSessionDraftFields()
+    lastFieldsRef.current = JSON.stringify(emptyFields)
+    updateDraft('')
+    setDirectoryQuery('')
+    setSelectedDirectory(null)
+    setEngine('claude')
+    const emptySelections = {
+      claude: { model: null, effort: null },
+      codex: { model: null, effort: null },
+    }
+    selectionsRef.current = emptySelections
+    setSelections(emptySelections)
+    setWorktree(false)
+    setInitialMessage('')
+    setError(null)
+    setRestoredAt(null)
+  }, [clearAttachmentError, updateDraft])
+
   const reset = useCallback(() => {
     requestSequence.current += 1
     skillSuggestionsSequence.current += 1
-    launchSequence.current += 1
-    setDirectoryQuery('')
+    clearDraft()
     setDirectories([])
-    setSelectedDirectory(null)
-    setEngine('claude')
-    setModelOptions(null)
-    setIsLoadingModelOptions(false)
-    setModelOptionsError(null)
-    setSelectedModel(null)
-    setSelectedEffort(null)
-    selectionRef.current = { model: null, effort: null }
-    setModelChangeNotice(null)
-    engineTransition.current = null
-    engineUndo.current = null
-    setWorktree(false)
-    setInitialMessage('')
+    resetModelOptions()
     setSkillSuggestions([])
     setIsLoadingDirectories(false)
-    setIsStarting(false)
-    setError(null)
-  }, [])
+  }, [clearDraft, resetModelOptions])
 
   const changeEngine = useCallback(
     (nextEngine: SessionEngine) => {
       if (nextEngine === engine) return
-      const transition = {
-        engine: nextEngine,
-        selection: selectionRef.current,
-        previousEngine: engine,
-      }
-      engineTransition.current = transition
-      engineUndo.current = transition
-      setModelOptions(null)
-      setModelChangeNotice(null)
       setEngine(nextEngine)
+      retryFailedModelOptionsFor(nextEngine)
     },
-    [engine],
+    [engine, retryFailedModelOptionsFor],
   )
-
-  const undoEngineChange = useCallback(() => {
-    const transition = engineUndo.current
-    if (transition === null) return
-    engineTransition.current = null
-    engineUndo.current = null
-    setEngine(transition.previousEngine)
-    selectionRef.current = transition.selection
-    setSelectedModel(transition.selection.model)
-    setSelectedEffort(transition.selection.effort)
-    setModelChangeNotice(null)
-  }, [])
-
-  const chooseModel = useCallback(
-    (model: string | null) => {
-      engineUndo.current = null
-      setModelChangeNotice(null)
-      const selectedEffort = selectionRef.current.effort
-      const target =
-        model === null
-          ? modelOptions === null
-            ? undefined
-            : defaultEffortModelOption(modelOptions)
-          : modelOptions?.models.find((option) => option.id === model)
-      const effort =
-        selectedEffort !== null &&
-        target !== undefined &&
-        !target.efforts.includes(selectedEffort)
-          ? null
-          : selectedEffort
-      selectionRef.current = { model, effort }
-      setSelectedModel(model)
-      setSelectedEffort(effort)
-    },
-    [modelOptions],
-  )
-
-  const chooseEffort = useCallback((effort: string | null) => {
-    engineUndo.current = null
-    setModelChangeNotice(null)
-    selectionRef.current = { ...selectionRef.current, effort }
-    setSelectedEffort(effort)
-  }, [])
 
   const chooseDirectory = useCallback((directory: SessionDirectory | null) => {
     setSelectedDirectory(directory)
@@ -273,89 +272,93 @@ export function useNewSession(active: boolean) {
 
   const start = useCallback(
     async (
-      onLaunched: (launchId: string) => void,
+      onStart: (request: LaunchSessionRequest) => void,
       engineOverride?: SessionEngine,
     ) => {
-      if (selectedDirectory === null || isStarting) return
+      if (selectedDirectory === null) return
+      if (
+        isProcessingAttachments ||
+        hasLimitError ||
+        isPreparingLaunchRef.current
+      ) {
+        return
+      }
       const launchEngine = engineOverride ?? engine
-      const useSelectedOptions = launchEngine === engine
-      const launchModel = useSelectedOptions ? selectedModel : null
-      const chosenModel = modelOptions?.models.find(
+      const launchSelection = selectionsRef.current[launchEngine]
+      const launchModel = launchSelection.model
+      const launchOptions = engineOptions[launchEngine].modelOptions
+      const chosenModel = launchOptions?.models.find(
         (option) => option.id === launchModel,
       )
-      const launchEffort = useSelectedOptions
-        ? (selectedEffort ??
-          (launchModel === null ? null : (chosenModel?.defaultEffort ?? null)))
-        : null
-      const sequence = launchSequence.current + 1
-      launchSequence.current = sequence
+      const launchEffort =
+        launchSelection.effort ??
+        (launchModel === null ? null : (chosenModel?.defaultEffort ?? null))
       setError(null)
-      setIsStarting(true)
-      const result = await launchSession({
+      const request: LaunchSessionRequest = {
         directory: selectedDirectory.path,
         engine: launchEngine,
         worktree,
         ...(launchModel === null ? {} : { model: launchModel }),
         ...(launchEffort === null ? {} : { reasoningEffort: launchEffort }),
         initialMessage,
-      })
-      if (launchSequence.current !== sequence) return
-      result.match(
-        ({ launchId }) => {
-          onLaunched(launchId)
-        },
-        (launchError) => {
-          setError(launchError.message)
-        },
-      )
-      setIsStarting(false)
+      }
+      if (attachments.length === 0) {
+        onStart(request)
+        return
+      }
+      isPreparingLaunchRef.current = true
+      setIsPreparingLaunch(true)
+      try {
+        await sendWithAttachments((encodedAttachments) => {
+          onStart({ ...request, attachments: [...encodedAttachments] })
+          return Promise.resolve(true)
+        })
+      } finally {
+        isPreparingLaunchRef.current = false
+        setIsPreparingLaunch(false)
+      }
     },
     [
+      attachments,
       engine,
+      engineOptions,
+      hasLimitError,
       initialMessage,
-      isStarting,
-      modelOptions,
+      isProcessingAttachments,
       selectedDirectory,
-      selectedEffort,
-      selectedModel,
+      sendWithAttachments,
       worktree,
     ],
   )
-
-  const activeModel = modelOptions?.models.find(
-    (option) => option.id === selectedModel,
-  )
-  const defaultModel =
-    modelOptions === null ? undefined : defaultEffortModelOption(modelOptions)
-  const activeModelOption = selectedModel === null ? defaultModel : activeModel
 
   return {
     directoryQuery,
     directories,
     selectedDirectory,
     engine,
-    modelOptions,
-    isLoadingModelOptions,
-    modelOptionsError,
-    selectedModel,
-    selectedEffort,
-    modelChangeNotice,
-    activeModelOption,
+    engineOptions,
     worktree,
     initialMessage,
+    attachments,
+    attachmentError,
+    isProcessingAttachments,
+    isPreparingLaunch,
+    restoredAt,
     skillSuggestions,
     isLoadingDirectories,
-    isStarting,
     error,
+    setLaunchError: setError,
     setDirectoryQuery,
     chooseDirectory,
     setEngine: changeEngine,
-    chooseModel,
-    setSelectedEffort: chooseEffort,
-    undoEngineChange,
+    chooseModelFor,
+    chooseEffortFor,
     setWorktree,
     setInitialMessage,
+    addAttachments: onPasteFiles,
+    removeAttachment,
     start,
+    clearDraft,
     reset,
   }
 }

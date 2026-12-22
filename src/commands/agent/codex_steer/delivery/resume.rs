@@ -69,6 +69,8 @@ pub(super) fn resume_thread_with_retry(
                     log_retry_summary(thread_id, rollout_rejection_count, started_at, "deadline");
                     return Err(error);
                 }
+                // A retryable resume rejection triggers this backoff; no state is polled during the delay.
+                // ast-grep-ignore: no-polling-timer
                 std::thread::sleep(retry_interval);
             }
         }
@@ -84,9 +86,29 @@ fn is_rollout_not_found_rejection(error: &RequestError, thread_id: &str) -> bool
     matches!(
         error,
         RequestError::Rejected(rejection)
-            if rejection.code == Some(-32600)
+            if rejection.method == "thread/resume"
+                && rejection.code == Some(-32600)
                 && rejection.message.as_deref() == Some(expected_message.as_str())
     )
+}
+
+pub(in crate::commands::agent::codex_steer) fn resume_thread_once(
+    socket: &mut WebSocket<UnixStream>,
+    thread_id: &str,
+    request_id: u64,
+) -> std::result::Result<(), RequestError> {
+    super::super::send_request_response(
+        socket,
+        &super::thread_resume_request_with_id(thread_id, request_id),
+    )
+    .map(|_| ())
+}
+
+pub(in crate::commands::agent::codex_steer) fn confirms_missing_rollout(
+    error: &RequestError,
+    thread_id: &str,
+) -> bool {
+    is_rollout_not_found_rejection(error, thread_id)
 }
 
 fn is_empty_rollout_rejection(error: &RequestError, thread_id: &str) -> bool {

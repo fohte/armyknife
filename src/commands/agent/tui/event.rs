@@ -1,8 +1,7 @@
 use crate::commands::agent::store;
 use anyhow::Result;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
-use notify::{RecommendedWatcher, RecursiveMode, Watcher};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -69,7 +68,7 @@ pub struct EventHandler {
     rt_handle: Option<tokio::runtime::Handle>,
     navigation_idle_sender: Sender<Option<Instant>>,
     /// Watcher must be kept alive to receive events.
-    _watcher: Option<RecommendedWatcher>,
+    _watcher: Option<crate::commands::agent::session_store_event::SessionStoreFileWatcher>,
 }
 
 impl EventHandler {
@@ -243,6 +242,8 @@ impl EventHandler {
             let mut started = false;
             let mut empty_polls = 0usize;
             loop {
+                // This polls the current clean log; a directory watcher can detect writes and midnight rotation.
+                // ast-grep-ignore: no-polling-timer
                 thread::sleep(TAIL_INTERVAL);
                 // Date rollover: today's log path changes at midnight UTC.
                 // When that happens, the new file starts at offset 0 so
@@ -336,6 +337,8 @@ fn handle_stale_session_cleanup(tx: Sender<AppEvent>) {
 /// Handles tick events for periodic UI updates.
 fn handle_tick_events(tx: Sender<AppEvent>) {
     loop {
+        // The timer emits Tick events so elapsed-time labels redraw while the input queue is idle.
+        // ast-grep-ignore: no-polling-timer
         thread::sleep(Duration::from_secs(1));
         if tx.send(AppEvent::Tick).is_err() {
             // Channel closed, exit thread
@@ -370,7 +373,9 @@ fn handle_navigation_idle_events(receiver: Receiver<Option<Instant>>, sender: Se
 }
 
 /// Sets up a file system watcher for the session database and its WAL files.
-fn setup_file_watcher(tx: Sender<AppEvent>) -> Result<Option<RecommendedWatcher>> {
+fn setup_file_watcher(
+    tx: Sender<AppEvent>,
+) -> Result<Option<crate::commands::agent::session_store_event::SessionStoreFileWatcher>> {
     let sessions_dir = match store::sessions_dir() {
         Ok(dir) => dir,
         Err(_) => return Ok(None),
@@ -381,17 +386,16 @@ fn setup_file_watcher(tx: Sender<AppEvent>) -> Result<Option<RecommendedWatcher>
         std::fs::create_dir_all(&sessions_dir)?;
     }
 
-    let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-        if let Ok(event) = res
-            && crate::commands::agent::session_store_event::is_session_store_change(&event)
-        {
-            let _ = tx.send(AppEvent::SessionStoreChanged);
-        }
-    })?;
+    Ok(Some(
+        crate::commands::agent::session_store_event::SessionStoreFileWatcher::start(
+            &sessions_dir,
+            move || forward_session_store_event(&tx),
+        )?,
+    ))
+}
 
-    watcher.watch(Path::new(&sessions_dir), RecursiveMode::NonRecursive)?;
-
-    Ok(Some(watcher))
+fn forward_session_store_event(tx: &Sender<AppEvent>) {
+    let _ = tx.send(AppEvent::SessionStoreChanged);
 }
 
 #[cfg(test)]
@@ -407,6 +411,18 @@ mod tests {
         });
         let _store_changed = AppEvent::SessionStoreChanged;
         let _tick = AppEvent::Tick;
+    }
+
+    #[test]
+    fn forwards_session_store_changes_as_refresh_events() {
+        let (tx, rx) = mpsc::channel();
+
+        forward_session_store_event(&tx);
+
+        let forwarded = rx
+            .try_recv()
+            .is_ok_and(|event| matches!(event, AppEvent::SessionStoreChanged));
+        assert!(forwarded);
     }
 
     #[test]

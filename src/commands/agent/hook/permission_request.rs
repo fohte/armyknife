@@ -82,6 +82,8 @@ fn wait_until_deadline(
         };
         match wait {
             PermissionRequestWait::Pending => {
+                // This polls SQLite decisions; the session-store directory watcher can wake on database updates.
+                // ast-grep-ignore: no-polling-timer
                 thread::sleep(POLL_INTERVAL.min(deadline.saturating_duration_since(Instant::now())))
             }
             PermissionRequestWait::Finished => return Ok(()),

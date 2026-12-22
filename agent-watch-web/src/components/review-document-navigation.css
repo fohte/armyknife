@@ -4,7 +4,7 @@
   flex: 0 0 auto;
   flex-direction: column;
   gap: 6px;
-  padding: 12px 18px;
+  padding: 12px 0 0;
   border-bottom: 1px solid #1a1a1a;
 }
 
@@ -13,6 +13,7 @@
   min-width: 0;
   flex-direction: column;
   gap: 6px;
+  padding-inline: 18px;
 }
 
 .review-document-heading-context {
@@ -20,7 +21,14 @@
   min-width: 0;
   align-items: center;
   gap: 8px;
+  padding-inline: 18px;
   font-size: 12px;
+}
+
+.review-document-navigation-notices {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
 }
 
 .review-document-kind {
@@ -183,6 +191,11 @@
 }
 
 .session-status-panel[data-size='phone'] .review-document-header {
+  padding-inline: 0;
+}
+
+.session-status-panel[data-size='phone'] .review-document-heading,
+.session-status-panel[data-size='phone'] .review-document-heading-context {
   padding-inline: 16px;
 }
 

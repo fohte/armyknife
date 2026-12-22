@@ -1,15 +1,18 @@
 use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io;
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::SystemTime;
 
 use super::SessionTaskMetadata;
 use crate::commands::agent::types::Session;
 use crate::infra::git::{github_owner_and_repo, open_repo_at};
 
-const REPO_NAME_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
-
 static REPO_NAME_CACHE: OnceLock<RepoNameCache> = OnceLock::new();
+const MAX_CACHED_REPOS: usize = 512;
 
 #[derive(Default)]
 pub(super) struct RepoNameCache {
@@ -17,39 +20,73 @@ pub(super) struct RepoNameCache {
 }
 
 struct CachedRepoName {
+    signature: RepoIdentitySignature,
     name: String,
-    expires_at: Instant,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct RepoIdentitySignature {
+    git_dir: Option<PathBuf>,
+    git_file_contents: Option<String>,
+    git_markers: Vec<PathBuf>,
+    files: Vec<PathFingerprint>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct PathFingerprint {
+    path: PathBuf,
+    state: Option<FileFingerprint>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct FileFingerprint {
+    modified: SystemTime,
+    len: u64,
+    #[cfg(unix)]
+    device: u64,
+    #[cfg(unix)]
+    inode: u64,
+    #[cfg(unix)]
+    changed_at_seconds: i64,
+    #[cfg(unix)]
+    changed_at_nanoseconds: i64,
 }
 
 impl RepoNameCache {
     fn resolve(&self, cwd: &Path, resolve_repo: impl FnOnce() -> String) -> String {
-        self.resolve_at(cwd, Instant::now(), resolve_repo)
-    }
+        let Some(signature) = repo_identity_signature(cwd) else {
+            return resolve_repo();
+        };
 
-    fn resolve_at(
-        &self,
-        cwd: &Path,
-        now: Instant,
-        resolve_repo: impl FnOnce() -> String,
-    ) -> String {
         {
-            let mut entries = self.lock_entries();
-            entries.retain(|_, entry| entry.expires_at > now);
-            if let Some(entry) = entries.get(cwd) {
+            let entries = self.lock_entries();
+            if let Some(entry) = entries
+                .get(cwd)
+                .filter(|entry| entry.signature == signature)
+            {
                 return entry.name.clone();
             }
         }
 
         let name = resolve_repo();
         let mut entries = self.lock_entries();
-        if let Some(entry) = entries.get(cwd).filter(|entry| entry.expires_at > now) {
+        if let Some(entry) = entries
+            .get(cwd)
+            .filter(|entry| entry.signature == signature)
+        {
             return entry.name.clone();
+        }
+        if entries.len() >= MAX_CACHED_REPOS
+            && !entries.contains_key(cwd)
+            && let Some(path) = entries.keys().next().cloned()
+        {
+            entries.remove(&path);
         }
         entries.insert(
             cwd.to_path_buf(),
             CachedRepoName {
+                signature,
                 name: name.clone(),
-                expires_at: now + REPO_NAME_CACHE_TTL,
             },
         );
         name
@@ -60,6 +97,90 @@ impl RepoNameCache {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
+}
+
+fn repo_identity_signature(cwd: &Path) -> Option<RepoIdentitySignature> {
+    let mut git_markers = Vec::new();
+    for ancestor in cwd.ancestors() {
+        let git_marker = ancestor.join(".git");
+        match fs::symlink_metadata(&git_marker) {
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                git_markers.push(git_marker.clone());
+                continue;
+            }
+            Err(_) => return None,
+        }
+
+        let metadata = fs::metadata(&git_marker).ok()?;
+        let (git_dir, git_file_contents) = if metadata.is_dir() {
+            (git_marker, None)
+        } else {
+            let contents = fs::read_to_string(&git_marker).ok()?;
+            let target = contents.trim().strip_prefix("gitdir:")?.trim();
+            let target = PathBuf::from(target);
+            let git_dir = if target.is_absolute() {
+                target
+            } else {
+                ancestor.join(target)
+            };
+            (git_dir, Some(contents))
+        };
+        let common_dir_path = git_dir.join("commondir");
+        let common_dir = match fs::read_to_string(&common_dir_path) {
+            Ok(path) => {
+                let path = PathBuf::from(path.trim());
+                if path.is_absolute() {
+                    path
+                } else {
+                    git_dir.join(path)
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => git_dir.clone(),
+            Err(_) => return None,
+        };
+
+        let mut files = Vec::new();
+        for path in [common_dir.join("config"), git_dir.join("config.worktree")] {
+            files.push(path_fingerprint(&path)?);
+        }
+        return Some(RepoIdentitySignature {
+            git_dir: Some(git_dir),
+            git_file_contents,
+            git_markers: Vec::new(),
+            files,
+        });
+    }
+
+    Some(RepoIdentitySignature {
+        git_dir: None,
+        git_file_contents: None,
+        git_markers,
+        files: Vec::new(),
+    })
+}
+
+fn path_fingerprint(path: &Path) -> Option<PathFingerprint> {
+    let state = match fs::metadata(path) {
+        Ok(metadata) => Some(FileFingerprint {
+            modified: metadata.modified().ok()?,
+            len: metadata.len(),
+            #[cfg(unix)]
+            device: metadata.dev(),
+            #[cfg(unix)]
+            inode: metadata.ino(),
+            #[cfg(unix)]
+            changed_at_seconds: metadata.ctime(),
+            #[cfg(unix)]
+            changed_at_nanoseconds: metadata.ctime_nsec(),
+        }),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(_) => return None,
+    };
+    Some(PathFingerprint {
+        path: path.to_path_buf(),
+        state,
+    })
 }
 
 pub(super) fn repo_name_cache() -> &'static RepoNameCache {
@@ -144,15 +265,63 @@ pub(super) fn resolve_parent_project<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        REPO_NAME_CACHE_TTL, RepoNameCache, SessionTaskMetadata, resolve_parent_project,
-        resolve_project,
-    };
+    use super::{RepoNameCache, SessionTaskMetadata, resolve_parent_project, resolve_project};
     use crate::commands::agent::tq_session_tasks::SessionTask;
     use rstest::rstest;
     use std::collections::HashMap;
-    use std::path::Path;
-    use std::time::{Duration, Instant};
+    use std::fs;
+    use std::path::PathBuf;
+    use tempfile::TempDir;
+
+    #[rstest::fixture]
+    fn git_repo() -> (TempDir, PathBuf) {
+        let directory = tempfile::tempdir().expect("temporary directory should be created");
+        let cwd = directory.path().join("repository");
+        let git_dir = cwd.join(".git");
+        fs::create_dir_all(&git_dir).expect("git directory should be created");
+        fs::write(git_dir.join("HEAD"), "ref: refs/heads/main\n").expect("HEAD should be created");
+        fs::write(
+            git_dir.join("config"),
+            indoc::indoc! {"
+                [remote \"origin\"]
+                url = sample
+            "},
+        )
+        .expect("repository config should be created");
+        (directory, cwd)
+    }
+
+    #[rstest::fixture]
+    fn worktree_repo() -> (TempDir, PathBuf, PathBuf, PathBuf) {
+        let directory = tempfile::tempdir().expect("temporary directory should be created");
+        let cwd = directory.path().join("worktree");
+        let common_dir = directory.path().join("common");
+        let git_dir = common_dir.join("worktrees").join("working");
+        fs::create_dir_all(&cwd).expect("worktree should be created");
+        fs::create_dir_all(&git_dir).expect("worktree git directory should be created");
+        fs::write(cwd.join(".git"), "gitdir: ../common/worktrees/working\n")
+            .expect("worktree git pointer should be created");
+        fs::write(git_dir.join("commondir"), "../..\n")
+            .expect("common directory pointer should be created");
+        fs::write(git_dir.join("HEAD"), "ref: refs/heads/main\n").expect("HEAD should be created");
+        fs::write(
+            common_dir.join("config"),
+            indoc::indoc! {"
+                [remote \"origin\"]
+                url = sample
+            "},
+        )
+        .expect("repository config should be created");
+        (directory, cwd, git_dir, common_dir)
+    }
+
+    #[rstest::fixture]
+    fn non_repo() -> (TempDir, PathBuf) {
+        let directory = tempfile::tempdir().expect("temporary directory should be created");
+        let cwd = directory.path().join("workspace");
+        fs::create_dir_all(&cwd).expect("workspace should be created");
+        (directory, cwd)
+    }
 
     fn task_metadata(links: &[(&str, &str)], projects: &[(&str, &str)]) -> SessionTaskMetadata {
         SessionTaskMetadata {
@@ -179,36 +348,140 @@ mod tests {
         }
     }
 
-    #[test]
-    fn cached_repo_names_are_reused_until_the_ttl_expires() {
+    #[rstest]
+    #[case::unchanged(false, "sample-org/sample-repo", 1)]
+    #[case::changed(true, "sample-org/second-repo", 2)]
+    fn cached_repo_names_follow_identity_signature(
+        git_repo: (TempDir, PathBuf),
+        #[case] change_identity: bool,
+        #[case] expected_name: &str,
+        #[case] expected_resolve_count: usize,
+    ) {
         let cache = RepoNameCache::default();
-        let cwd = Path::new("/example/repository");
-        let resolved_at = Instant::now();
+        let (_directory, cwd) = git_repo;
         let mut resolve_count = 0;
 
-        let first = cache.resolve_at(cwd, resolved_at, || {
+        let first = cache.resolve(&cwd, || {
             resolve_count += 1;
-            "owner/first-repository".to_string()
+            "sample-org/sample-repo".to_string()
         });
-        let before_expiration = cache.resolve_at(
-            cwd,
-            resolved_at + REPO_NAME_CACHE_TTL - Duration::from_nanos(1),
-            || {
-                resolve_count += 1;
-                "owner/second-repository".to_string()
-            },
-        );
-        let after_expiration = cache.resolve_at(cwd, resolved_at + REPO_NAME_CACHE_TTL, || {
+        if change_identity {
+            fs::write(
+                cwd.join(".git/config"),
+                indoc::indoc! {"
+                    [remote \"origin\"]
+                    url = second-longer
+                "},
+            )
+            .expect("repository identity should change");
+        }
+        let second = cache.resolve(&cwd, || {
             resolve_count += 1;
-            "owner/second-repository".to_string()
+            "sample-org/second-repo".to_string()
         });
 
         assert_eq!(
-            (first, before_expiration, after_expiration, resolve_count),
+            (first, second, resolve_count),
             (
-                "owner/first-repository".to_string(),
-                "owner/first-repository".to_string(),
-                "owner/second-repository".to_string(),
+                "sample-org/sample-repo".to_string(),
+                expected_name.to_string(),
+                expected_resolve_count,
+            ),
+        );
+    }
+
+    #[rstest]
+    fn cached_worktree_repo_names_track_identity_but_ignore_git_state_files(
+        worktree_repo: (TempDir, PathBuf, PathBuf, PathBuf),
+    ) {
+        let cache = RepoNameCache::default();
+        let (_directory, cwd, git_dir, common_dir) = worktree_repo;
+        let mut resolve_count = 0;
+
+        let first = cache.resolve(&cwd, || {
+            resolve_count += 1;
+            "sample-org/sample-repo".to_string()
+        });
+        fs::write(git_dir.join("HEAD"), "ref: refs/heads/other\n")
+            .expect("worktree HEAD should change");
+        fs::write(git_dir.join("FETCH_HEAD"), "sample fetch state\n")
+            .expect("fetch state should be created");
+        let second = cache.resolve(&cwd, || {
+            resolve_count += 1;
+            "sample-org/second-repo".to_string()
+        });
+        fs::write(
+            common_dir.join("config"),
+            indoc::indoc! {"
+                [remote \"origin\"]
+                url = second-longer
+            "},
+        )
+        .expect("common repository config should change");
+        let third = cache.resolve(&cwd, || {
+            resolve_count += 1;
+            "sample-org/second-repo".to_string()
+        });
+        fs::write(
+            git_dir.join("config.worktree"),
+            "worktree value = initial\n",
+        )
+        .expect("worktree config should be created");
+        let fourth = cache.resolve(&cwd, || {
+            resolve_count += 1;
+            "sample-org/updated-repo".to_string()
+        });
+
+        assert_eq!(
+            (first, second, third, fourth, resolve_count),
+            (
+                "sample-org/sample-repo".to_string(),
+                "sample-org/sample-repo".to_string(),
+                "sample-org/second-repo".to_string(),
+                "sample-org/updated-repo".to_string(),
+                3,
+            ),
+        );
+    }
+
+    #[rstest]
+    fn cached_non_repo_names_reuse_absent_git_markers_and_invalidate_when_one_appears(
+        non_repo: (TempDir, PathBuf),
+    ) {
+        let cache = RepoNameCache::default();
+        let (_directory, cwd) = non_repo;
+        let mut resolve_count = 0;
+
+        let first = cache.resolve(&cwd, || {
+            resolve_count += 1;
+            "workspace".to_string()
+        });
+        fs::write(cwd.join("unrelated.txt"), "unrelated change\n")
+            .expect("unrelated file should be created");
+        let unchanged = cache.resolve(&cwd, || {
+            resolve_count += 1;
+            "changed-workspace".to_string()
+        });
+        fs::create_dir_all(cwd.join(".git")).expect("repository marker should be created");
+        fs::write(
+            cwd.join(".git/config"),
+            indoc::indoc! {"
+                [remote \"origin\"]
+                url = sample
+            "},
+        )
+        .expect("repository config should be created");
+        let repo = cache.resolve(&cwd, || {
+            resolve_count += 1;
+            "sample-org/sample-repo".to_string()
+        });
+
+        assert_eq!(
+            (first, unchanged, repo, resolve_count),
+            (
+                "workspace".to_string(),
+                "workspace".to_string(),
+                "sample-org/sample-repo".to_string(),
                 2,
             ),
         );

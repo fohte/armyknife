@@ -11,27 +11,15 @@ pub(crate) fn current_caller_pane_pid() -> Option<u32> {
 }
 
 mod caller;
+mod codex_exec;
+mod command_line;
 mod worktree;
+
+use command_line::{parse_ps_args_output, resume_process_key};
 
 pub use caller::find_caller_pids_in_path;
 pub use worktree::{ProcessInPath, SHELL_COMMANDS, find_non_shell_processes_in_path};
 pub(crate) use worktree::{WorktreeProcessInspection, inspect_worktree_processes};
-
-/// Looks up the parent PID of `pid` using `ps -o ppid= -p <pid>`.
-/// Returns `None` if the process is gone or `ps` fails.
-pub fn get_parent_pid(pid: u32) -> Option<u32> {
-    let output = command::new("ps")
-        .args(["-o", "ppid=", "-p", &pid.to_string()])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    String::from_utf8_lossy(&output.stdout)
-        .trim()
-        .parse::<u32>()
-        .ok()
-}
 
 /// Process topology and command names captured from the process table.
 ///
@@ -42,7 +30,17 @@ pub struct ProcessSnapshot {
     parents: HashMap<u32, u32>,
     comms: HashMap<u32, String>,
     command_lines: HashMap<u32, String>,
+    resume_processes: HashMap<(String, String), u32>,
+    forked_resume_processes: HashMap<(String, String), Vec<u32>>,
     pgids: HashMap<u32, libc::pid_t>,
+}
+
+struct ProcessRow {
+    pid: u32,
+    ppid: u32,
+    comm: String,
+    command_line: String,
+    pgid: Option<libc::pid_t>,
 }
 
 impl ProcessSnapshot {
@@ -53,6 +51,30 @@ impl ProcessSnapshot {
         Some(Self::from_ps_output(&text))
     }
 
+    /// Captures process topology and command lines for session-id lookups.
+    pub(crate) fn capture_with_command_lines() -> Option<Self> {
+        let processes = capture_process_table()?;
+        let args_output = process_args_command().output().ok()?;
+        if !args_output.status.success() {
+            return None;
+        }
+        let args_text = String::from_utf8_lossy(&args_output.stdout);
+        let mut snapshot = Self::from_ps_output(&processes);
+        snapshot.set_command_lines(&args_text);
+        Some(snapshot)
+    }
+
+    /// Captures the ancestor chain and arguments needed to identify Codex exec hooks.
+    pub(crate) fn capture_for_codex_exec_hook() -> Option<Self> {
+        let output = process_table_with_args_command().output().ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        Some(Self::from_ancestor_args_output(&String::from_utf8_lossy(
+            &output.stdout,
+        )))
+    }
+
     /// Captures command arguments for checks that distinguish subcommands sharing one executable.
     fn capture_with_command_lines_and_groups() -> Option<Self> {
         let processes = capture_process_groups_table()?;
@@ -61,62 +83,99 @@ impl ProcessSnapshot {
             return None;
         }
         let args_text = String::from_utf8_lossy(&args_output.stdout);
-        Some(Self::from_ps_outputs_with_groups(&processes, &args_text))
+        let mut snapshot = Self::from_process_table(&processes, true);
+        snapshot.set_command_lines(&args_text);
+        Some(snapshot)
     }
 
     fn from_ps_output(text: &str) -> Self {
         Self::from_process_table(text, false)
     }
 
+    #[cfg(test)]
     fn from_ps_outputs_with_groups(processes: &str, args: &str) -> Self {
         let mut snapshot = Self::from_process_table(processes, true);
-        snapshot.command_lines = parse_ps_args_output(args);
+        snapshot.set_command_lines(args);
         snapshot
     }
 
     fn from_process_table(text: &str, includes_groups: bool) -> Self {
-        let mut children: HashMap<u32, Vec<(u32, String)>> = HashMap::new();
-        let mut parents: HashMap<u32, u32> = HashMap::new();
-        let mut comms: HashMap<u32, String> = HashMap::new();
-        let mut command_lines: HashMap<u32, String> = HashMap::new();
-        let mut pgids: HashMap<u32, libc::pid_t> = HashMap::new();
-        for line in text.lines() {
+        let rows = text.lines().filter_map(|line| {
             let mut columns = line.split_whitespace();
-            let Some(pid) = columns.next().and_then(|value| value.parse::<u32>().ok()) else {
-                continue;
-            };
-            let Some(ppid) = columns.next().and_then(|value| value.parse::<u32>().ok()) else {
-                continue;
-            };
+            let pid = columns.next()?.parse::<u32>().ok()?;
+            let ppid = columns.next()?.parse::<u32>().ok()?;
             let pgid = if includes_groups {
-                let Some(pgid) = columns
-                    .next()
-                    .and_then(|value| value.parse::<libc::pid_t>().ok())
-                else {
-                    continue;
-                };
+                let pgid = columns.next()?.parse::<libc::pid_t>().ok()?;
                 Some(pgid)
             } else {
                 None
             };
             let comm = columns.collect::<Vec<_>>().join(" ");
             if comm.is_empty() {
-                continue;
+                return None;
             }
-            children.entry(ppid).or_default().push((pid, comm.clone()));
-            parents.insert(pid, ppid);
-            comms.insert(pid, comm.clone());
-            command_lines.insert(pid, comm);
-            if let Some(pgid) = pgid {
-                pgids.insert(pid, pgid);
+            Some(ProcessRow {
+                pid,
+                ppid,
+                comm: comm.clone(),
+                command_line: comm,
+                pgid,
+            })
+        });
+        Self::from_process_rows(rows)
+    }
+
+    fn from_process_rows(rows: impl IntoIterator<Item = ProcessRow>) -> Self {
+        let mut children: HashMap<u32, Vec<(u32, String)>> = HashMap::new();
+        let mut parents: HashMap<u32, u32> = HashMap::new();
+        let mut comms: HashMap<u32, String> = HashMap::new();
+        let mut command_lines: HashMap<u32, String> = HashMap::new();
+        let mut pgids: HashMap<u32, libc::pid_t> = HashMap::new();
+        for row in rows {
+            children
+                .entry(row.ppid)
+                .or_default()
+                .push((row.pid, row.comm.clone()));
+            parents.insert(row.pid, row.ppid);
+            comms.insert(row.pid, row.comm);
+            command_lines.insert(row.pid, row.command_line);
+            if let Some(pgid) = row.pgid {
+                pgids.insert(row.pid, pgid);
             }
         }
-        Self {
+        let mut snapshot = Self {
             children,
             parents,
             comms,
             command_lines,
+            resume_processes: HashMap::new(),
+            forked_resume_processes: HashMap::new(),
             pgids,
+        };
+        snapshot.index_resume_processes();
+        snapshot
+    }
+
+    fn set_command_lines(&mut self, text: &str) {
+        self.command_lines = parse_ps_args_output(text);
+        self.index_resume_processes();
+    }
+
+    fn index_resume_processes(&mut self) {
+        self.resume_processes.clear();
+        self.forked_resume_processes.clear();
+        for (&pid, command_line) in &self.command_lines {
+            let Some((key, forked)) = resume_process_key(command_line) else {
+                continue;
+            };
+            if forked {
+                self.forked_resume_processes
+                    .entry(key)
+                    .or_default()
+                    .push(pid);
+            } else {
+                self.resume_processes.insert(key, pid);
+            }
         }
     }
 
@@ -137,6 +196,23 @@ impl ProcessSnapshot {
             current = parent;
         }
         result
+    }
+
+    /// Returns the nearest recognized agent ancestor of `pid`.
+    pub(crate) fn agent_ancestor_engine(&self, pid: u32) -> Option<&'static str> {
+        let mut current = pid;
+        let mut visited = HashSet::from([pid]);
+        while let Some(&parent) = self.parents.get(&current) {
+            if !visited.insert(parent) {
+                break;
+            }
+            match self.comm_basename(parent) {
+                Some("claude") => return Some("claude-code"),
+                Some("codex") => return Some("codex"),
+                _ => current = parent,
+            }
+        }
+        None
     }
 
     /// Returns caller-pane descendants that should not block worktree removal.
@@ -243,10 +319,81 @@ impl ProcessSnapshot {
         target: &str,
         max_nodes: usize,
     ) -> Option<u32> {
+        self.find_self_or_descendant_by_command_excluding(start_pid, target, max_nodes, &[])
+    }
+
+    pub(crate) fn find_self_or_descendant_by_command_excluding(
+        &self,
+        start_pid: u32,
+        target: &str,
+        max_nodes: usize,
+        excluded_pids: &[u32],
+    ) -> Option<u32> {
+        if excluded_pids.contains(&start_pid) {
+            return None;
+        }
         if self.comm_basename(start_pid) == Some(target) {
             return Some(start_pid);
         }
-        self.find_descendant_by_command(start_pid, target, max_nodes)
+        self.find_descendant_by_command_excluding(start_pid, target, max_nodes, excluded_pids)
+    }
+
+    pub(crate) fn find_self_and_descendants_by_command_excluding(
+        &self,
+        start_pid: u32,
+        target: &str,
+        max_nodes: usize,
+        excluded_pids: &[u32],
+    ) -> Option<Vec<u32>> {
+        if excluded_pids.contains(&start_pid) {
+            return Some(Vec::new());
+        }
+
+        let mut matches = Vec::new();
+        let mut queue = VecDeque::from([start_pid]);
+        let mut visited = 0usize;
+
+        while let Some(current) = queue.pop_front() {
+            visited += 1;
+            if visited > max_nodes {
+                return None;
+            }
+            if excluded_pids.contains(&current) {
+                continue;
+            }
+            if self.comm_basename(current) == Some(target) {
+                matches.push(current);
+            }
+            for &(child_pid, _) in self.children.get(&current).into_iter().flatten() {
+                if !excluded_pids.contains(&child_pid) {
+                    queue.push_back(child_pid);
+                }
+            }
+        }
+
+        Some(matches)
+    }
+
+    /// Finds a resumed agent process whose command line names this session.
+    pub(crate) fn find_resume_process(&self, process_name: &str, session_id: &str) -> Option<u32> {
+        self.resume_processes
+            .get(&(process_name.to_string(), session_id.to_string()))
+            .copied()
+    }
+
+    /// Finds a Claude process that resumed a different session with `--fork-session`.
+    pub(crate) fn find_forked_resume_processes(
+        &self,
+        process_name: &str,
+        session_id: &str,
+    ) -> Vec<u32> {
+        let mut pids = self
+            .forked_resume_processes
+            .get(&(process_name.to_string(), session_id.to_string()))
+            .cloned()
+            .unwrap_or_default();
+        pids.sort_unstable();
+        pids
     }
 
     /// BFS from `start_pid` (exclusive) looking for the first descendant whose
@@ -256,6 +403,16 @@ impl ProcessSnapshot {
         start_pid: u32,
         target: &str,
         max_nodes: usize,
+    ) -> Option<u32> {
+        self.find_descendant_by_command_excluding(start_pid, target, max_nodes, &[])
+    }
+
+    fn find_descendant_by_command_excluding(
+        &self,
+        start_pid: u32,
+        target: &str,
+        max_nodes: usize,
+        excluded_pids: &[u32],
     ) -> Option<u32> {
         let mut queue: VecDeque<u32> = VecDeque::new();
         queue.push_back(start_pid);
@@ -268,6 +425,9 @@ impl ProcessSnapshot {
             }
             if let Some(kids) = self.children.get(&current) {
                 for (child_pid, comm) in kids {
+                    if excluded_pids.contains(child_pid) {
+                        continue;
+                    }
                     let basename = comm.rsplit('/').next().unwrap_or(comm);
                     if basename == target {
                         return Some(*child_pid);
@@ -283,6 +443,12 @@ impl ProcessSnapshot {
 fn process_args_command() -> Command {
     let mut command = command::new("ps");
     command.args(["-A", "-ww", "-o", "pid=,args="]);
+    command
+}
+
+fn process_table_with_args_command() -> Command {
+    let mut command = command::new("ps");
+    command.args(["-A", "-ww", "-o", "pid=,ppid=,args="]);
     command
 }
 
@@ -306,17 +472,6 @@ fn capture_process_groups_table() -> Option<String> {
         .status
         .success()
         .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-fn parse_ps_args_output(text: &str) -> HashMap<u32, String> {
-    text.lines()
-        .filter_map(|line| {
-            let mut columns = line.split_whitespace();
-            let pid = columns.next()?.parse::<u32>().ok()?;
-            let args = columns.collect::<Vec<_>>().join(" ");
-            (!args.is_empty()).then_some((pid, args))
-        })
-        .collect()
 }
 
 /// Captures the current working directory of every process visible to the
@@ -372,6 +527,171 @@ mod tests {
         assert_eq!(args, ["-A", "-ww", "-o", "pid=,args="]);
     }
 
+    #[test]
+    fn process_table_with_args_command_requests_parent_ids_and_unlimited_width() {
+        let args = process_table_with_args_command()
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+
+        assert_eq!(args, ["-A", "-ww", "-o", "pid=,ppid=,args="]);
+    }
+
+    #[rstest]
+    #[case::claude_resume("claude", "claude --resume session-alpha", "session-alpha", Some(200))]
+    #[case::codex_resume(
+        "codex",
+        "/opt/tools/codex resume session-alpha",
+        "session-alpha",
+        Some(200)
+    )]
+    #[case::different_session("claude", "claude --resume session-beta", "session-alpha", None)]
+    #[case::fork_session(
+        "claude",
+        "claude --resume session-alpha --fork-session",
+        "session-alpha",
+        None
+    )]
+    fn finds_only_the_agent_resuming_the_requested_session(
+        #[case] process_name: &str,
+        #[case] command_line: &str,
+        #[case] session_id: &str,
+        #[case] expected: Option<u32>,
+    ) {
+        let snapshot = ProcessSnapshot::from_ps_outputs_with_groups(
+            &format!("200 100 200 {process_name}\n"),
+            &format!("200 {command_line}\n"),
+        );
+
+        assert_eq!(
+            snapshot.find_resume_process(process_name, session_id),
+            expected
+        );
+    }
+
+    #[rstest]
+    fn indexes_all_forked_resume_processes_separately() {
+        let snapshot = ProcessSnapshot::from_ps_outputs_with_groups(
+            indoc! {"
+                200 100 200 claude
+                300 100 300 claude
+            "},
+            indoc! {"
+                200 claude --resume session-alpha --fork-session
+                300 claude --resume session-alpha --fork-session
+            "},
+        );
+
+        assert_eq!(
+            (
+                snapshot.find_resume_process("claude", "session-alpha"),
+                snapshot.find_forked_resume_processes("claude", "session-alpha"),
+            ),
+            (None, vec![200, 300]),
+        );
+    }
+
+    #[rstest]
+    #[case::claude_code(
+        indoc! {"
+            10 1 launchd
+            20 10 claude
+            30 20 a
+        "},
+        30,
+        Some("claude-code"),
+    )]
+    #[case::codex_app_server(
+        indoc! {"
+            10 1 launchd
+            20 10 codex
+            30 20 a
+        "},
+        30,
+        Some("codex"),
+    )]
+    #[case::codex_exec(
+        indoc! {"
+            10 1 launchd
+            20 10 /opt/tools/codex
+            30 20 a
+        "},
+        30,
+        Some("codex"),
+    )]
+    #[case::codex_in_path_with_spaces(
+        indoc! {"
+            10 1 launchd
+            20 10 /Applications/Sample Tool.app/Contents/MacOS/codex
+            30 20 armyknife
+        "},
+        30,
+        Some("codex"),
+    )]
+    #[case::nearest_agent_ancestor(
+        indoc! {"
+            10 1 launchd
+            20 10 claude
+            30 20 codex
+            40 30 a
+        "},
+        40,
+        Some("codex"),
+    )]
+    #[case::unrelated_process(
+        indoc! {"
+            10 1 launchd
+            20 10 zsh
+            30 20 a
+        "},
+        30,
+        None,
+    )]
+    fn agent_ancestor_engine_cases(
+        #[case] processes: &str,
+        #[case] pid: u32,
+        #[case] expected: Option<&str>,
+    ) {
+        let snapshot = ProcessSnapshot::from_ps_output(processes);
+        assert_eq!(snapshot.agent_ancestor_engine(pid), expected);
+    }
+
+    #[rstest]
+    #[case::exec("codex exec prompt", true)]
+    #[case::exec_alias("codex e prompt", true)]
+    #[case::config_before_exec("codex -c feature.flag=true exec prompt", true)]
+    #[case::config_value_with_spaces("codex -c feature.flag=true extra exec prompt", true)]
+    #[case::config_alias_before_exec("codex --config feature.flag=true e prompt", true)]
+    #[case::tui("codex", false)]
+    #[case::tui_with_options("codex --model sample-model --no-alt-screen", false)]
+    #[case::tui_prompt_mentions_exec("codex please explain exec", false)]
+    #[case::option_value_named_exec("codex --model exec resume session-id", false)]
+    #[case::resume("codex resume session-id", false)]
+    #[case::app_server("codex app-server", false)]
+    #[case::prompt_after_terminator("codex -- exec prompt", false)]
+    fn identifies_codex_exec_ancestor(#[case] command_line: &str, #[case] expected: bool) {
+        let processes = indoc::formatdoc! {"
+            10 1 init
+            20 10 {command_line}
+            30 20 armyknife
+        "};
+        let snapshot = ProcessSnapshot::from_ancestor_args_output(&processes);
+
+        assert_eq!(snapshot.has_codex_exec_ancestor(30), expected);
+    }
+
+    #[test]
+    fn uses_the_nearest_codex_ancestor() {
+        let snapshot = ProcessSnapshot::from_ancestor_args_output(indoc! {"
+            10 1 init
+            20 10 codex exec prompt
+            25 20 codex
+            30 25 armyknife
+        "});
+
+        assert!(!snapshot.has_codex_exec_ancestor(30));
+    }
+
     #[rstest]
     #[case::pane_pid_is_claude_basename(
         indoc! {"
@@ -425,6 +745,73 @@ mod tests {
         let snapshot = ProcessSnapshot::from_ps_output(ps_output);
         let got = snapshot.find_self_or_descendant_by_command(start_pid, "claude", 64);
         assert_eq!(got, expected);
+    }
+
+    #[rstest]
+    #[case::skips_forked_process_and_finds_original(
+        indoc! {"
+            100 1 /bin/zsh
+            200 100 claude
+            300 100 claude
+        "},
+        100,
+        vec![200],
+        Some(300),
+    )]
+    #[case::skips_multiple_forked_processes_and_their_descendants(
+        indoc! {"
+            100 1 /bin/zsh
+            200 100 claude
+            210 200 claude
+            300 100 claude
+            400 100 claude
+        "},
+        100,
+        vec![200, 300],
+        Some(400),
+    )]
+    #[case::excluded_pane_process_has_no_candidate(
+        indoc! {"
+            100 1 claude
+        "},
+        100,
+        vec![100],
+        None,
+    )]
+    fn finds_pane_process_excluding_forked_candidate(
+        #[case] ps_output: &str,
+        #[case] pane_pid: u32,
+        #[case] excluded_pids: Vec<u32>,
+        #[case] expected: Option<u32>,
+    ) {
+        let snapshot = ProcessSnapshot::from_ps_output(ps_output);
+
+        assert_eq!(
+            snapshot.find_self_or_descendant_by_command_excluding(
+                pane_pid,
+                "claude",
+                64,
+                &excluded_pids,
+            ),
+            expected,
+        );
+    }
+
+    #[rstest]
+    fn lists_only_non_forked_pane_processes() {
+        let snapshot = ProcessSnapshot::from_ps_output(indoc! {"
+            100 1 /bin/zsh
+            200 100 claude
+            210 200 claude
+            300 100 claude
+            400 100 claude
+        "});
+
+        assert_eq!(
+            snapshot
+                .find_self_and_descendants_by_command_excluding(100, "claude", 64, &[200, 300],),
+            Some(vec![400]),
+        );
     }
 
     #[rstest]
@@ -504,56 +891,5 @@ mod tests {
             .map(|&(pid, path)| (pid, PathBuf::from(path)))
             .collect();
         assert_eq!(got, expected);
-    }
-
-    #[rstest]
-    #[case::nested_under_claude(
-        indoc! {"
-            100 1 init
-            200 100 claude
-            300 200 claude
-            400 300 hook
-        "},
-        400,
-        true,
-    )]
-    #[case::nested_under_codex(
-        indoc! {"
-            100 1 init
-            200 100 claude
-            300 200 /agent/bin/codex
-            400 300 hook
-        "},
-        400,
-        true,
-    )]
-    #[case::direct_agent_process(
-        indoc! {"
-            100 1 init
-            200 100 claude
-            300 200 hook
-        "},
-        300,
-        false,
-    )]
-    #[case::ordinary_shell_ancestor(
-        indoc! {"
-            100 1 init
-            200 100 zsh
-            300 200 hook
-        "},
-        300,
-        false,
-    )]
-    fn has_parent_agent_process_cases(
-        #[case] ps_output: &str,
-        #[case] pid: u32,
-        #[case] expected: bool,
-    ) {
-        let snapshot = ProcessSnapshot::from_ps_output(ps_output);
-        assert_eq!(
-            crate::commands::agent::pane::process::has_parent_agent_process(pid, &snapshot),
-            expected,
-        );
     }
 }

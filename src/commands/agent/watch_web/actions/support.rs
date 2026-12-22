@@ -55,14 +55,42 @@ pub(super) fn resolve_sessions_dir(override_dir: Option<PathBuf>) -> Result<Path
     }
 }
 
+pub(super) async fn load_session_start_generation(
+    state: &ActionState,
+    session_id: &str,
+) -> Result<i64, ApiError> {
+    let sessions_dir =
+        resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
+    let session_id = session_id.to_string();
+    run_blocking(move || {
+        store::watch_web_session_start_generation_from(&sessions_dir, &session_id).or_else(
+            |error| {
+                if super::super::is_invalid_session_id_error(&error) {
+                    Ok(0)
+                } else {
+                    Err(error)
+                }
+            },
+        )
+    })
+    .await
+}
+
 pub(super) async fn resolve_current_session_id(
     state: &ActionState,
     session_id: &str,
 ) -> Result<String, ApiError> {
     let sessions_dir =
         resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
-    let session_id = session_id.to_string();
-    run_blocking(move || store::resolve_current_session_id_from(&sessions_dir, &session_id)).await
+    super::super::session_id::resolve_current(&sessions_dir, session_id)
+        .await
+        .map_err(|error| {
+            if super::super::is_invalid_session_id_error(&error) {
+                ApiError::not_found()
+            } else {
+                ApiError::internal(error)
+            }
+        })
 }
 
 pub(super) async fn send_claude_escape(
@@ -97,11 +125,16 @@ where
     tokio::task::spawn_blocking(operation)
         .await
         .map_err(ApiError::internal)?
-        .map_err(ApiError::operation)
+        .map_err(ApiError::from)
 }
 
 impl From<anyhow::Error> for ApiError {
     fn from(error: anyhow::Error) -> Self {
+        if let Some(error) =
+            error.downcast_ref::<crate::commands::agent::work_type_cmd::UnknownWorkTypeError>()
+        {
+            return Self::bad_request(error.to_string());
+        }
         Self::operation(error)
     }
 }

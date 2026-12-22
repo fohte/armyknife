@@ -1,0 +1,59 @@
+id: no-polling-timer
+language: rust
+severity: error
+files:
+  - 'src/**/*.rs'
+ignores:
+  - '**/tests/**'
+message: |
+  Do not use interval timers anywhere or sleep-based waits inside loops. Wait for
+  an event (such as a file watcher, channel, process exit, or kqueue) instead.
+rule:
+  any:
+    - any:
+        - pattern: interval($$$ARGS)
+        - pattern: interval_at($$$ARGS)
+        - pattern: $PATH::interval($$$ARGS)
+        - pattern: $PATH::interval_at($$$ARGS)
+    - all:
+        - inside:
+            any:
+              - kind: loop_expression
+              - kind: while_expression
+              - kind: for_expression
+            stopBy: end
+        - any:
+            - pattern: sleep($$$ARGS)
+            - pattern: $PATH::sleep($$$ARGS)
+            - pattern: sleep_until($$$ARGS)
+            - pattern: $PATH::sleep_until($$$ARGS)
+    - all:
+        - kind: macro_invocation
+        - regex: '(?s)\b(?:tokio::)?select!\s*\{.*\b(?:interval|interval_at)\s*\('
+    - all:
+        - kind: macro_invocation
+        - regex: '(?s)\b(?:tokio::)?select!\s*\{.*\b(?:sleep|sleep_until)\s*\('
+        - inside:
+            any:
+              - kind: loop_expression
+              - kind: while_expression
+              - kind: for_expression
+            stopBy: end
+  not:
+    any:
+      - inside:
+          kind: mod_item
+          follows:
+            pattern: '#[cfg(test)]'
+            stopBy:
+              not:
+                kind: attribute_item
+          stopBy: end
+      - inside:
+          kind: function_item
+          follows:
+            pattern: '#[cfg(test)]'
+            stopBy:
+              not:
+                kind: attribute_item
+          stopBy: end

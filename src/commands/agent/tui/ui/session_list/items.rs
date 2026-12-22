@@ -52,12 +52,7 @@ const RECENT_TIME_THRESHOLD_SECS: i64 = 3600;
 /// Width of the work type icon column plus its trailing gap, expanded for the
 /// widest configured icon so every row's title starts in the same column.
 fn work_type_column_width(app: &App) -> usize {
-    app.agent_config
-        .work_types
-        .values()
-        .map(|config| config.icon.width())
-        .max()
-        .unwrap_or(1)
+    app.max_work_type_icon_width
         .max(MIN_WORK_TYPE_COLUMN_WIDTH - 1)
         + 1
 }
@@ -255,8 +250,8 @@ pub(super) fn build_session_item(
     let work_type_column_width = work_type_column_width(app);
     let work_type_config = match session.work_type.as_deref() {
         Some(work_type) => app
-            .agent_config
-            .work_type(work_type)
+            .work_types_for_session(session)
+            .get(work_type)
             .map(|config| (config.icon.as_str(), config.color)),
         None => app
             .agent_config

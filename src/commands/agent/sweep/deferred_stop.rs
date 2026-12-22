@@ -4,7 +4,7 @@ use std::time::Duration;
 use anyhow::Result;
 use chrono::Utc;
 
-use super::super::{store, unreported_stop_notification};
+use super::super::{parent_notification, store, unreported_stop_notification};
 
 const QUIET_PERIOD: Duration = Duration::from_secs(30 * 60);
 
@@ -22,7 +22,7 @@ pub(super) fn notify_ready(
         Utc::now(),
         dry_run,
         |stop, message| {
-            unreported_stop_notification::spawn(&stop.session_id, &stop.parent_session_id, message);
+            parent_notification::spawn(&stop.session_id, &stop.parent_session_id, message);
         },
     )
 }

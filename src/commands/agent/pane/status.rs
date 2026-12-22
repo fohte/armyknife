@@ -16,7 +16,7 @@ use crate::infra::tmux;
 /// Existence encodes the flag; the file's content is irrelevant.
 const PAUSED_FLAG_FILE_PREFIX: &str = "armyknife-cc-paused-";
 
-/// Value printed by `a agent pane-has-paused` when the pane's session is Paused.
+/// Value printed by `a agent tmux pane-has-paused` when the pane's session is Paused.
 const PAUSED_FLAG_VALUE: &str = "1";
 
 #[derive(Args, Clone, PartialEq, Eq)]
@@ -187,6 +187,7 @@ mod tests {
             engine: Engine::Claude,
             model: None,
             effort: None,
+            persistent_skill: None,
         }
     }
 

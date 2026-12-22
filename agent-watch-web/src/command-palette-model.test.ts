@@ -90,6 +90,24 @@ it('builds default groups from needs-action, recent, and available commands', ()
             label: 'Close all done',
             description: 'Close every done session',
           },
+          {
+            type: 'command',
+            id: 'restart-all-now',
+            label: 'Restart all sessions now',
+            description: 'Restart every live session immediately',
+          },
+          {
+            type: 'command',
+            id: 'restart-all-when-idle',
+            label: 'Restart all sessions when idle',
+            description: 'Restart every live session after it becomes idle',
+          },
+          {
+            type: 'command',
+            id: 'cancel-all-restarts',
+            label: 'Cancel all scheduled restarts',
+            description: 'Cancel every restart scheduled for when idle',
+          },
         ],
       },
     ],
@@ -168,6 +186,53 @@ it('shows needs-action and recent sessions without special starred or work-type 
           label: 'Close all done',
           description: 'Close every done session',
         },
+        {
+          type: 'command',
+          id: 'restart-all-now',
+          label: 'Restart all sessions now',
+          description: 'Restart every live session immediately',
+        },
+        {
+          type: 'command',
+          id: 'restart-all-when-idle',
+          label: 'Restart all sessions when idle',
+          description: 'Restart every live session after it becomes idle',
+        },
+        {
+          type: 'command',
+          id: 'cancel-all-restarts',
+          label: 'Cancel all scheduled restarts',
+          description: 'Cancel every restart scheduled for when idle',
+        },
+      ],
+    },
+  ])
+})
+
+it('lists an ended needs-action session under Recent only', () => {
+  const endedSession = {
+    ...session('ended-session', 'Ended session', 'needs_action', null, 'alpha'),
+    isEnded: true,
+  }
+
+  expect(
+    buildCommandPaletteGroups([endedSession], '', 'all', ['ended-session']).map(
+      (group) => ({
+        heading: group.heading,
+        itemIds: group.items.map((item) => item.id),
+      }),
+    ),
+  ).toEqual([
+    { heading: 'RECENT', itemIds: ['ended-session'] },
+    {
+      heading: 'COMMANDS',
+      itemIds: [
+        'new-session',
+        'switch-board',
+        'close-done',
+        'restart-all-now',
+        'restart-all-when-idle',
+        'cancel-all-restarts',
       ],
     },
   ])
@@ -181,12 +246,11 @@ it('finds starred and work-type sessions in search results', () => {
   const workType = {
     ...session('work-type', 'Review delivery', 'in_progress', null, 'beta'),
     workType: 'project-management',
+    workTypeNavLabel: 'PM',
   }
 
   const results = ['Starred', 'PM'].map((query) =>
-    buildCommandPaletteGroups([starred, workType], query, 'all', [], {
-      'project-management': 'PM',
-    }),
+    buildCommandPaletteGroups([starred, workType], query, 'all', []),
   )
 
   expect(results).toEqual([

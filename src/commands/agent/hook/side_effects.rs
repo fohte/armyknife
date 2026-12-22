@@ -9,8 +9,8 @@ use super::super::types::{
 };
 #[cfg(not(test))]
 use super::super::{archive_tq_session_detached, bg};
-use crate::shared::config::AgentConfig;
-use crate::{infra::tmux, infra::tmux::PaneInfo};
+use crate::commands::agent::work_types::WorkTypes;
+use crate::infra::tmux;
 
 pub(super) type PrContextCapture = Arc<dyn Fn(&Path) -> Option<SessionPrContext> + Send + Sync>;
 
@@ -25,7 +25,12 @@ type TranscriptSlimCall = (String, std::path::PathBuf, Vec<String>);
 type TranscriptSlimCallSink = std::sync::Arc<std::sync::Mutex<Vec<TranscriptSlimCall>>>;
 
 pub(super) trait PaneBindingOperations: Send + Sync {
-    fn resolve(&self, input: &HookInput) -> Option<PaneInfo>;
+    fn resolve(
+        &self,
+        input: &HookInput,
+        is_session_start: bool,
+        cached_has_parent_agent: Option<bool>,
+    ) -> super::pane_binding::Resolution;
     fn set_session_id(&self, pane_id: &str, session_id: &str);
     fn current_socket_path(&self) -> anyhow::Result<Option<String>>;
 }
@@ -33,8 +38,13 @@ pub(super) trait PaneBindingOperations: Send + Sync {
 struct LivePaneBindingOperations;
 
 impl PaneBindingOperations for LivePaneBindingOperations {
-    fn resolve(&self, input: &HookInput) -> Option<PaneInfo> {
-        super::pane_binding::resolve(input)
+    fn resolve(
+        &self,
+        input: &HookInput,
+        is_session_start: bool,
+        cached_has_parent_agent: Option<bool>,
+    ) -> super::pane_binding::Resolution {
+        super::pane_binding::resolve(input, is_session_start, cached_has_parent_agent)
     }
 
     fn set_session_id(&self, pane_id: &str, session_id: &str) {
@@ -48,14 +58,14 @@ impl PaneBindingOperations for LivePaneBindingOperations {
 }
 
 /// Controls which side effects `process_hook_event_impl` executes.
-/// Production code uses `SideEffects::all()`; tests use `SideEffects::none()`
-/// to avoid external commands and the shared background-task registry.
+/// Production hooks use `SideEffects::all()`; diagnostics and tests use
+/// `SideEffects::none()` to avoid external commands and shared state.
 pub(super) struct SideEffects {
     /// Call tmux commands (get_pane_info_by_pid, set_pane_option, refresh_status)
     pub(super) tmux: bool,
     /// Send/remove notifications via hammerspoon
     pub(super) notifications: bool,
-    /// Spawn the detached `a agent auto-compact schedule` worker on Stop events.
+    /// Spawn the detached `a agent internal auto-compact schedule` worker on Stop events.
     /// Off in tests (would fork a real process and survive past the test).
     pub(super) auto_compact: bool,
     /// Spawn the detached transcript slimmer after a large Claude compact.
@@ -64,7 +74,7 @@ pub(super) struct SideEffects {
     /// Spawn one detached session-title generation after an eligible Stop.
     pub(super) title_generation: bool,
     pub(super) capture_pr_context: Option<PrContextCapture>,
-    /// Spawn the detached `a agent archive-tq-session-detached` worker on a
+    /// Spawn the detached `a agent internal archive-tq-session-detached` worker on a
     /// genuine Ended transition. Off in tests (would fork a real process).
     pub(super) tq_archive: bool,
     /// Include `a agent bg run` state in Stop processing.
@@ -144,7 +154,6 @@ impl SideEffects {
         }
     }
 
-    #[cfg(test)]
     pub(super) fn none() -> Self {
         Self {
             tmux: false,
@@ -157,21 +166,38 @@ impl SideEffects {
             track_bg_run_tasks: false,
             redeliver_bg_notifications: false,
             pane_binding: None,
+            #[cfg(test)]
             removed_notification_groups: None,
+            #[cfg(test)]
             tmux_sync_calls: None,
+            #[cfg(test)]
             tq_archive_calls: None,
+            #[cfg(test)]
             notification_calls: None,
+            #[cfg(test)]
             auto_compact_calls: None,
+            #[cfg(test)]
             transcript_slim_calls: None,
+            #[cfg(test)]
             title_generation_calls: None,
+            #[cfg(test)]
             redelivery_calls: None,
         }
     }
 
-    pub(super) fn resolve_pane(&self, input: &HookInput) -> Option<PaneInfo> {
+    pub(super) fn resolve_pane(
+        &self,
+        input: &HookInput,
+        is_session_start: bool,
+        cached_has_parent_agent: Option<bool>,
+    ) -> super::pane_binding::Resolution {
         self.pane_binding
             .as_ref()
-            .and_then(|binding| binding.resolve(input))
+            .map(|binding| binding.resolve(input, is_session_start, cached_has_parent_agent))
+            .unwrap_or(super::pane_binding::Resolution {
+                pane_info: None,
+                has_parent_agent: cached_has_parent_agent,
+            })
     }
 
     pub(super) fn set_pane_session_id(&self, pane_id: &str, session_id: &str) {
@@ -306,7 +332,7 @@ impl SideEffects {
         pane_id: Option<&str>,
         status: Option<SessionStatus>,
         session: Option<&Session>,
-        agent_config: Option<&AgentConfig>,
+        work_types: Option<&WorkTypes>,
         sessions_dir: &Path,
     ) {
         #[cfg(test)]
@@ -319,7 +345,7 @@ impl SideEffects {
             ));
         }
         if self.tmux {
-            LiveTmuxStatusSyncer.sync(pane_id, status, session, agent_config, sessions_dir);
+            LiveTmuxStatusSyncer.sync(pane_id, status, session, work_types, sessions_dir);
         }
     }
 
@@ -401,12 +427,14 @@ mod tests {
 
         assert!(
             parsed_commands
-                == vec![Commands::Agent(AgentCommands::Transcript(
-                    TranscriptCommands::Slim(SlimArgs {
-                        session_id: "fixture-session".to_string(),
-                        cwd: PathBuf::from("."),
-                        transcript_path: Some(transcript_path.to_path_buf()),
-                    })
+                == vec![Commands::Agent(AgentCommands::More(
+                    super::super::super::MoreCommands::Transcript(TranscriptCommands::Slim(
+                        SlimArgs {
+                            session_id: "fixture-session".to_string(),
+                            cwd: PathBuf::from("."),
+                            transcript_path: Some(transcript_path.to_path_buf()),
+                        }
+                    )),
                 ))]
         );
     }

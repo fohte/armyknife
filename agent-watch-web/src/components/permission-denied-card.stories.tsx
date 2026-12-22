@@ -77,12 +77,11 @@ export const RetryWasSent: Story = {
 }
 
 export const NoClassifierVerdict: Story = {
-  name: 'A denial without a classifier verdict can still be dismissed',
+  name: 'A denial without a classifier verdict explains that no action is needed',
   args: {
     message: {
       ...deniedOperation,
-      reason:
-        'Auto mode could not evaluate this action and is blocking it for safety.',
+      reason: 'Classifier unavailable',
       retryable: false,
     },
   },

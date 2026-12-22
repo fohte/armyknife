@@ -1,9 +1,9 @@
-//! `a agent auto-compact schedule` — the detached worker spawned by the Stop
+//! `a agent internal auto-compact schedule` — the detached worker spawned by the Stop
 //! hook.
 //!
 //! Lifecycle:
 //! 1. Stop hook fires `spawn_in_background(session_id)`, which forks a fresh
-//!    `a agent auto-compact schedule --session <id>` process and returns
+//!    `a agent internal auto-compact schedule --session <id>` process and returns
 //!    immediately so the hook stays well under its budget.
 //! 2. Schedule reads `@armyknife-auto-compact-timer-pid` from the session's
 //!    tmux pane. If a previous schedule worker is still sleeping for this
@@ -66,8 +66,8 @@ pub struct ScheduleArgs {
     pub session: String,
 }
 
-/// Spawns a detached `a agent auto-compact schedule --session <id>` so the
-/// Stop hook can return immediately. Errors are swallowed (logged to
+/// Spawns a detached `a agent internal auto-compact schedule --session <id>`
+/// so the Stop hook can return immediately. Errors are swallowed (logged to
 /// stderr) — failing the hook for an opportunistic optimization is the
 /// wrong trade.
 #[cfg(not(test))]
@@ -76,7 +76,14 @@ pub fn spawn_in_background(session_id: &str) {
         "agent.auto_compact.spawn",
         "agent.auto_compact.spawn_failed",
         session_id,
-        &["agent", "auto-compact", "schedule", "--session", session_id],
+        &[
+            "agent",
+            "internal",
+            "auto-compact",
+            "schedule",
+            "--session",
+            session_id,
+        ],
     );
 }
 
@@ -415,6 +422,11 @@ fn mark_paused_in(sessions_dir: &Path, session: &Session) -> Result<()> {
         return Ok(());
     };
     stored.status = SessionStatus::Paused;
+    if let Some(persistent_skill) = stored.persistent_skill.as_mut() {
+        persistent_skill.version_in_context = None;
+        persistent_skill.context_skill_name = None;
+        persistent_skill.delivery = None;
+    }
     stored.updated_at = Utc::now();
     store::save_session_to(sessions_dir, &stored)?;
     Ok(())
@@ -423,7 +435,9 @@ fn mark_paused_in(sessions_dir: &Path, session: &Session) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::agent::types::SessionStatus;
+    use crate::commands::agent::types::{
+        PersistentSkillDelivery, PersistentSkillState, SessionStatus,
+    };
     use chrono::Utc;
     use rstest::rstest;
     use std::path::PathBuf;
@@ -485,13 +499,28 @@ mod tests {
             engine: Engine::Claude,
             model: None,
             effort: None,
+            persistent_skill: None,
         }
     }
 
     #[test]
     fn mark_paused_flips_status() {
         let dir = TempDir::new().expect("temp dir");
-        let session = make_session("sess", SessionStatus::Stopped);
+        let mut session = make_session("sess", SessionStatus::Stopped);
+        session.persistent_skill = Some(PersistentSkillState {
+            skill_name: "sample-role".to_owned(),
+            skill_path: Some(PathBuf::from("/fixture/skills/sample-role/SKILL.md")),
+            version_in_context: Some("fixture-version".to_owned()),
+            context_skill_name: Some("sample-role".to_owned()),
+            injected_at: None,
+            delivery: Some(PersistentSkillDelivery {
+                version: "fixture-version".to_owned(),
+                budget: 9_000,
+                next_part: 1,
+                parts: 2,
+            }),
+            last_error: Some("fixture error".to_owned()),
+        });
         store::save_session_to(dir.path(), &session).expect("save");
 
         mark_paused_in(dir.path(), &session).expect("mark paused");
@@ -499,7 +528,21 @@ mod tests {
         let reloaded = store::load_session_from(dir.path(), "sess")
             .expect("load")
             .expect("session exists");
-        assert_eq!(reloaded.status, SessionStatus::Paused);
+        assert_eq!(
+            (reloaded.status, reloaded.persistent_skill),
+            (
+                SessionStatus::Paused,
+                Some(PersistentSkillState {
+                    skill_name: "sample-role".to_owned(),
+                    skill_path: Some(PathBuf::from("/fixture/skills/sample-role/SKILL.md")),
+                    version_in_context: None,
+                    context_skill_name: None,
+                    injected_at: None,
+                    delivery: None,
+                    last_error: Some("fixture error".to_owned()),
+                }),
+            ),
+        );
     }
 
     #[test]

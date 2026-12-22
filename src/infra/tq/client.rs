@@ -12,16 +12,22 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::error::{Result, TqError};
+use super::events::TqEventSubscription;
 use crate::infra::external_tool::ExternalTool;
 use crate::infra::process;
 
+mod blockers;
 mod checklist;
 mod task_query;
 
+pub use blockers::{TqGithubBlocker, TqGithubBlockerRef, TqTaskBlocker};
 pub use checklist::{TqChecklist, TqChecklistItem, TqGithubLink};
 
 const PROJECT_LIST_ARGS: &[&str] = &["project", "list", "--context", "all", "--status", "all"];
 const SESSION_ARCHIVE_ARGS: &[&str] = &["session", "archive"];
+const TASK_CREATE_ARGS: &[&str] = &["task", "create"];
+const ARMYKNIFE_TASK_AUTHOR: &str = "armyknife";
+const ALERT_TASK_TEMPLATE: &str = "メイン";
 
 /// Claude Code's provider identifier in tq's agent-session schema. Always
 /// this literal value for sessions armyknife manages.
@@ -92,7 +98,57 @@ pub struct TqTaskDetails {
     pub id: String,
     pub number: u32,
     #[serde(default)]
+    pub blocked_by: Vec<TqTaskBlocker>,
+    #[serde(default)]
+    pub blocked_by_github_refs: Vec<TqGithubBlockerRef>,
+    #[serde(default)]
+    pub github_blockers: Vec<TqGithubBlocker>,
+    #[serde(default)]
     pub github_links: Vec<TqGithubLink>,
+    #[serde(default)]
+    pub subtasks: Vec<TqSubtask>,
+}
+
+/// A nested task summary returned with `tq task get`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TqSubtask {
+    pub id: String,
+    pub number: u32,
+    pub title: String,
+    #[serde(default)]
+    pub status: String,
+}
+
+/// A task returned by `tq task search`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TqTaskSearchResult {
+    pub id: String,
+    pub number: u32,
+    pub title: String,
+    #[serde(default)]
+    pub status: String,
+}
+
+/// A task returned when resolving a GitHub URL through tq.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TqGithubResolvedTask {
+    pub number: u32,
+    pub title: String,
+    pub status: String,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+/// Result of resolving a GitHub URL to a tq task.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TqGithubResolve {
+    pub linked: bool,
+    #[serde(default)]
+    pub task: Option<TqGithubResolvedTask>,
 }
 
 /// Task fields used by the agent watch session list.
@@ -102,6 +158,8 @@ pub struct TqTaskSummary {
     pub id: String,
     pub number: u32,
     pub title: String,
+    #[serde(default)]
+    pub status: Option<String>,
     #[serde(default)]
     pub updated_at: Option<DateTime<Utc>>,
     #[serde(default)]
@@ -127,6 +185,11 @@ impl TqClient {
     /// integration is then simply skipped, not treated as an error.
     pub fn detect() -> Option<Self> {
         ExternalTool::Tq.is_available().then_some(Self)
+    }
+
+    /// Subscribes to changes streamed by `tq events`.
+    pub fn subscribe_events(&self) -> TqEventSubscription {
+        super::events::start_subscription()
     }
 
     /// Lists the tq-linked tasks for the given `session_ids`; only those
@@ -170,6 +233,23 @@ impl TqClient {
             Err(e) => Err(TqError::command_failed(
                 &args,
                 format!("task panicked: {e}"),
+                None,
+            )),
+        }
+    }
+
+    /// Searches tasks across contexts and statuses for watch-web wait candidates.
+    pub async fn search_tasks(&self, query: &str) -> Result<Vec<TqTaskSearchResult>> {
+        let query = query.to_string();
+        let args = task_query::build_task_search_args(&query);
+        let command_args = args.clone();
+        let join_result =
+            tokio::task::spawn_blocking(move || task_query::run_task_search(&command_args)).await;
+        match join_result {
+            Ok(result) => result,
+            Err(error) => Err(TqError::command_failed(
+                &args,
+                format!("task panicked: {error}"),
                 None,
             )),
         }
@@ -227,12 +307,36 @@ impl TqClient {
 
         Ok(())
     }
+
+    /// Creates a personal task for an automatic rollback alert.
+    pub fn create_alert_task(&self, title: &str, description: &str) -> Result<()> {
+        let args = build_alert_task_args(title, description);
+        run_tq_command(&args)?;
+        Ok(())
+    }
 }
 
 fn build_session_archive_args(session_id: &str) -> Vec<String> {
     let mut args: Vec<String> = SESSION_ARCHIVE_ARGS.iter().map(|s| s.to_string()).collect();
     args.push(CLAUDE_CODE_PROVIDER.to_string());
     args.push(session_id.to_string());
+    args
+}
+
+fn build_alert_task_args(title: &str, description: &str) -> Vec<String> {
+    let mut args = vec!["--author".to_owned(), ARMYKNIFE_TASK_AUTHOR.to_owned()];
+    args.extend(TASK_CREATE_ARGS.iter().map(|arg| arg.to_string()));
+    args.extend([
+        title.to_owned(),
+        "--template".to_owned(),
+        ALERT_TASK_TEMPLATE.to_owned(),
+        "--context".to_owned(),
+        "personal".to_owned(),
+        "--labels".to_owned(),
+        "alert/armyknife,dev/armyknife".to_owned(),
+        "--description".to_owned(),
+        description.to_owned(),
+    ]);
     args
 }
 
@@ -309,6 +413,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn builds_a_work_alert_task_command() {
+        assert_eq!(
+            build_alert_task_args("Rollback alert", "A release failed"),
+            vec![
+                "--author",
+                "armyknife",
+                "task",
+                "create",
+                "Rollback alert",
+                "--template",
+                "メイン",
+                "--context",
+                "personal",
+                "--labels",
+                "alert/armyknife,dev/armyknife",
+                "--description",
+                "A release failed",
+            ],
+        );
+    }
+
+    #[test]
     fn parses_sessions_with_and_without_linked_tasks() {
         let json = indoc! {r#"
             [
@@ -377,7 +503,7 @@ mod tests {
     fn parses_task_priorities_without_requiring_tq_process() {
         let json = indoc! {r#"
             [
-              { "id": "task-one", "number": 1, "title": "First task", "updatedAt": "2026-10-01T00:00:00Z", "priority": 0, "projectId": "project-one", "githubLinks": [{ "id": "link-one", "kind": "pull_request", "owner": "example-owner", "repo": "example-repository", "number": 29 }] },
+              { "id": "task-one", "number": 1, "title": "First task", "status": "in_progress", "updatedAt": "2026-10-01T00:00:00Z", "priority": 0, "projectId": "project-one", "githubLinks": [{ "id": "link-one", "kind": "pull_request", "owner": "example-owner", "repo": "example-repository", "number": 29 }] },
               { "id": "task-two", "number": 2, "title": "Second task" }
             ]
         "#};
@@ -389,6 +515,7 @@ mod tests {
                     id: "task-one".to_string(),
                     number: 1,
                     title: "First task".to_string(),
+                    status: Some("in_progress".to_string()),
                     updated_at: Some(
                         DateTime::parse_from_rfc3339("2026-10-01T00:00:00Z")
                             .expect("valid timestamp")
@@ -411,6 +538,7 @@ mod tests {
                     id: "task-two".to_string(),
                     number: 2,
                     title: "Second task".to_string(),
+                    status: None,
                     updated_at: None,
                     priority: None,
                     project_id: None,

@@ -30,7 +30,9 @@ pub(super) async fn merge_pull_request(
         return Err(ApiError::conflict("session has ended"));
     }
     let runtime = state.runtime;
-    run_on_blocking_worker(move || async move {
+    let owner = request.owner.clone();
+    let repo = request.repo.clone();
+    let result = run_on_blocking_worker(move || async move {
         runtime
             .merge_pull_request(
                 &request.owner,
@@ -41,8 +43,18 @@ pub(super) async fn merge_pull_request(
             .await
     })
     .await
-    .map(Json)
-    .map_err(ApiError::operation)
+    .map_err(ApiError::operation)?;
+    if matches!(
+        &result,
+        crate::commands::gh::WatchWebPrMergeResult::Merged
+            | crate::commands::gh::WatchWebPrMergeResult::AlreadyMerged
+    ) {
+        state
+            .pull_request_cache
+            .invalidate_pull_request(&owner, &repo, number)
+            .await;
+    }
+    Ok(Json(result))
 }
 
 fn is_repository_component(value: &str) -> bool {

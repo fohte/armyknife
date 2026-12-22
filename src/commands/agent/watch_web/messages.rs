@@ -6,36 +6,42 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use serde_json::Value;
 
+use crate::commands::agent::error::CcError;
 #[cfg(test)]
-use crate::commands::agent::store::{AgentDecision, WatchWebPeerOutMessage, WatchWebQueuedPrompt};
-use crate::commands::agent::types::Engine;
-#[cfg(test)]
-use crate::commands::agent::types::Session;
+use crate::commands::agent::store::{WatchWebPeerOutMessage, WatchWebQueuedPrompt};
+use crate::commands::agent::types::{Engine, Session};
 #[cfg(test)]
 use axum::Router;
 
 pub(super) mod answer_images;
+mod around;
 mod background_task_outputs;
 mod background_tasks;
 mod command_source;
 mod conversation;
+mod epoch_cursor;
+mod file_events;
 mod incremental;
 mod items;
+mod messages_api;
 mod parser;
 mod pending_permissions;
 mod proposals;
 mod question_preview;
 mod questions;
 pub(in crate::commands::agent::watch_web) mod queued_prompt;
+pub(in crate::commands::agent::watch_web) mod queued_prompt_delivery;
 mod range;
 mod routes;
 mod skill_suggestions;
 mod subagent_reports;
 mod transcript_path;
+mod withdrawal;
 
 pub(super) use self::conversation::conversation_contains_markdown_source;
-#[cfg(test)]
-use self::conversation::load_conversation_with_queued_prompts;
+use self::conversation::{
+    load_conversation_with_initial_tail_window, load_conversation_with_queued_prompts,
+};
 use self::items::FileAttachmentOrigin;
 pub(super) use self::items::{BackgroundTask, BackgroundTaskKind, SkillSuggestion};
 use self::items::{
@@ -52,13 +58,17 @@ pub(super) use self::pending_permissions::{
 use self::questions::QuestionChoice;
 use self::questions::{QuestionPrompt, question_item_from_input};
 use self::routes::MessagesRouteState;
-pub(super) use self::routes::{RouteLoaders, routes_with_proposals_and_peer_out_messages};
+pub(super) use self::routes::{
+    PendingSessionCards, RouteLoaders, routes_with_proposals_and_peer_out_messages,
+};
+use self::withdrawal::session_ended_at;
 
 pub(in crate::commands::agent::watch_web) mod action_event;
 mod cache;
 mod file_attachments;
 mod session_titles;
 mod tagged_message;
+mod transcript_events;
 use self::transcript_path::archived_codex_transcript_path;
 
 pub(super) fn registered_background_tasks(session_id: &str) -> Result<Vec<BackgroundTask>> {
@@ -90,10 +100,9 @@ pub(super) fn claude_content_text(content: Option<&Value>) -> String {
 }
 
 #[cfg(test)]
-fn routes_with_decisions_and_queued_prompts_and_peer_out_messages(
+fn routes_with_queued_prompts_and_peer_out_messages(
     load_session: impl Fn(&str) -> Result<Option<Session>> + Send + Sync + 'static,
     load_user_marker: impl Fn(&str) -> Result<Option<String>> + Send + Sync + 'static,
-    load_decisions: impl Fn(&str) -> Result<Vec<AgentDecision>> + Send + Sync + 'static,
     load_queued_prompts: impl Fn(&str) -> Result<Vec<WatchWebQueuedPrompt>> + Send + Sync + 'static,
     load_peer_out_messages: impl Fn(&str) -> Result<Vec<WatchWebPeerOutMessage>> + Send + Sync + 'static,
     mark_queued_prompts_resolved: impl Fn(&str, &[i64]) -> Result<()> + Send + Sync + 'static,
@@ -102,7 +111,6 @@ fn routes_with_decisions_and_queued_prompts_and_peer_out_messages(
         load_session,
         load_user_marker,
         RouteLoaders::new(
-            load_decisions,
             load_queued_prompts,
             load_peer_out_messages,
             mark_queued_prompts_resolved,
@@ -119,7 +127,6 @@ fn load_messages_with(
     let loaders = RouteLoaders::new(
         |_| Ok(Vec::new()),
         |_| Ok(Vec::new()),
-        |_| Ok(Vec::new()),
         |_, _| Ok(()),
         |_| Ok(Vec::new()),
     );
@@ -127,6 +134,93 @@ fn load_messages_with(
         load_conversation_with_queued_prompts(session_id, load_session, |_| Ok(None), &loaders)?
             .map(|conversation| conversation.messages),
     )
+}
+
+pub(super) fn last_message_id(session_id: &str, user_message: bool) -> Result<Option<String>> {
+    let sessions_dir = crate::commands::agent::store::sessions_dir()?;
+    last_message_id_from(&sessions_dir, session_id, user_message)
+}
+
+fn last_message_id_from(
+    sessions_dir: &Path,
+    session_id: &str,
+    user_message: bool,
+) -> Result<Option<String>> {
+    last_message_id_with(
+        session_id,
+        |id| crate::commands::agent::store::load_session_from(sessions_dir, id),
+        |id| crate::commands::agent::store::watch_web_user_marker_from(sessions_dir, id),
+        user_message,
+    )
+}
+
+fn last_message_id_with(
+    session_id: &str,
+    mut load_session: impl FnMut(&str) -> Result<Option<Session>>,
+    load_user_marker: impl FnOnce(&str) -> Result<Option<String>>,
+    user_message: bool,
+) -> Result<Option<String>> {
+    let session =
+        load_session(session_id)?.ok_or_else(|| CcError::SessionNotFound(session_id.to_owned()))?;
+    let user_marker = if session.engine == Engine::Claude {
+        load_user_marker(session_id)?
+    } else {
+        None
+    };
+    let loaders = RouteLoaders::new(
+        |_| Ok(Vec::new()),
+        |_| Ok(Vec::new()),
+        |_, _| Ok(()),
+        |_| Ok(Vec::new()),
+    );
+    let cached_session = session.clone();
+    let mut session_loader = |id: &str| {
+        if id == session_id {
+            Ok(Some(cached_session.clone()))
+        } else {
+            load_session(id)
+        }
+    };
+    let conversation = load_conversation_with_initial_tail_window(
+        session_id,
+        &mut session_loader,
+        |_| Ok(user_marker.clone()),
+        &loaders,
+        range::INITIAL_EPOCH_MESSAGE_COUNT,
+    )?;
+
+    if let Some(message_id) = conversation
+        .as_ref()
+        .and_then(|conversation| latest_message_id(&conversation.messages, user_message))
+    {
+        return Ok(message_id);
+    }
+    if session.engine != Engine::Claude {
+        return Ok(None);
+    }
+
+    let conversation = load_conversation_with_queued_prompts(
+        session_id,
+        &mut session_loader,
+        |_| Ok(user_marker.clone()),
+        &loaders,
+    )?;
+    Ok(conversation
+        .and_then(|conversation| latest_message_id(&conversation.messages, user_message))
+        .flatten())
+}
+
+fn latest_message_id(messages: &[ChatItem], user_message: bool) -> Option<Option<String>> {
+    messages
+        .iter()
+        .rev()
+        .find_map(|item| match (user_message, item) {
+            (true, ChatItem::User { id, .. } | ChatItem::UserWithContent { id, .. }) => {
+                Some(id.clone())
+            }
+            (false, ChatItem::Assistant { id, .. }) => Some(id.clone()),
+            _ => None,
+        })
 }
 
 pub(in crate::commands::agent::watch_web::messages) struct TranscriptInput<'a> {
@@ -220,13 +314,14 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
     use std::io::Write;
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
 
     use axum::Router;
     use axum::body::{Body, to_bytes};
     use axum::http::header::CONTENT_TYPE;
     use axum::http::{Request, Response, StatusCode};
+    use futures_util::{StreamExt, stream};
     use rstest::{fixture, rstest};
     use serde_json::json;
     use tower::ServiceExt;
@@ -234,16 +329,15 @@ mod tests {
     use super::cache::{MessageCache, TranscriptChange};
     use super::{
         ChatItem, MAX_PERMISSION_COMMAND_BYTES, QuestionChoice, QuestionPrompt, RouteLoaders,
-        load_conversation_with_queued_prompts, load_messages_with,
-        routes_with_decisions_and_queued_prompts_and_peer_out_messages,
-        routes_with_proposals_and_peer_out_messages,
+        last_message_id_from, last_message_id_with, load_conversation_with_queued_prompts,
+        load_messages_with, routes_with_proposals_and_peer_out_messages,
+        routes_with_queued_prompts_and_peer_out_messages,
     };
     use crate::commands::agent::store::{
-        AgentDecision, AgentFile, AgentProposal, AgentTodo, PermissionDeniedOperation,
-        PermissionRequestData, ProposalResolution, TodoResolution, WatchWebPeerOutMessage,
-        WatchWebQueuedPrompt,
+        AgentFile, AgentProposal, AgentTodo, PermissionDeniedOperation, PermissionRequestData,
+        ProposalResolution, TodoResolution, WatchWebPeerOutMessage, WatchWebQueuedPrompt,
     };
-    use crate::commands::agent::types::{Engine, MAIN_THREAD_AGENT_KEY, Session};
+    use crate::commands::agent::types::{Engine, MAIN_THREAD_AGENT_KEY, Session, SessionStatus};
     use crate::shared::config::Config;
 
     fn stored_session() -> Session {
@@ -263,10 +357,192 @@ mod tests {
         RouteLoaders::new(
             |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
-            |_| Ok(Vec::new()),
             |_, _| Ok(()),
             |_| Ok(Vec::new()),
         )
+    }
+
+    struct MessageLinkFixture {
+        _directory: tempfile::TempDir,
+        session: Session,
+    }
+
+    #[fixture]
+    fn message_link_fixture(#[default(Engine::Claude)] engine: Engine) -> MessageLinkFixture {
+        let directory = tempfile::tempdir().unwrap();
+        let transcript_path = directory.path().join("fixture-transcript.jsonl");
+        let transcript = match engine {
+            Engine::Claude => indoc::indoc! {r#"
+                {"type":"user","uuid":"fixture-user-first","origin":{"kind":"human"},"timestamp":"2026-01-01T00:00:01Z","message":{"content":"First request."}}
+                {"type":"assistant","uuid":"fixture-assistant-first","timestamp":"2026-01-01T00:00:02Z","message":{"content":[{"type":"text","text":"First response."}]}}
+                {"type":"user","uuid":"fixture-user-last","origin":{"kind":"human"},"timestamp":"2026-01-01T00:00:03Z","message":{"content":"Latest request."}}
+                {"type":"assistant","uuid":"fixture-assistant-last","timestamp":"2026-01-01T00:00:04Z","message":{"content":[{"type":"text","text":"Latest response."},{"type":"text","text":"More response."}]}}
+            "#},
+            Engine::Codex => indoc::indoc! {r#"
+                {"type":"turn_context","payload":{"turn_id":"fixture-turn-first"}}
+                {"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":"First request."}}}
+                {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"First response."}]}}
+                {"type":"turn_context","payload":{"turn_id":"fixture-turn-last"}}
+                {"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":"Latest request."}}}
+                {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Latest response."}]}}
+            "#},
+        };
+        std::fs::write(&transcript_path, transcript).unwrap();
+
+        MessageLinkFixture {
+            _directory: directory,
+            session: Session {
+                engine,
+                transcript_path: Some(transcript_path),
+                ..stored_session()
+            },
+        }
+    }
+
+    #[rstest]
+    #[case::claude_latest_assistant(Engine::Claude, false, "fixture-assistant-last:1")]
+    #[case::claude_latest_user(Engine::Claude, true, "fixture-user-last")]
+    #[case::codex_latest_assistant(Engine::Codex, false, "fixture-turn-last:1")]
+    #[case::codex_latest_user(Engine::Codex, true, "fixture-turn-last:0")]
+    fn message_link_uses_watch_web_message_ids(
+        #[case] engine: Engine,
+        #[case] user_message: bool,
+        #[case] expected_id: &str,
+    ) {
+        let fixture = message_link_fixture(engine);
+        let actual = last_message_id_with(
+            "fixture-session",
+            |id| Ok((id == "fixture-session").then(|| fixture.session.clone())),
+            |_| Ok(None),
+            user_message,
+        )
+        .unwrap();
+
+        assert_eq!(actual, Some(expected_id.to_owned()));
+    }
+
+    #[test]
+    fn message_link_does_not_fall_back_from_a_newest_message_without_id() {
+        let directory = tempfile::tempdir().unwrap();
+        let transcript_path = directory.path().join("fixture-transcript.jsonl");
+        let transcript = indoc::indoc! {r#"
+            {"type":"turn_context","payload":{"turn_id":"fixture-turn-earlier"}}
+            {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Earlier response."}]}}
+            {"type":"turn_context","payload":{}}
+            {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Latest response without an ID."}]}}
+        "#};
+        std::fs::write(&transcript_path, transcript).unwrap();
+        let session = Session {
+            engine: Engine::Codex,
+            transcript_path: Some(transcript_path),
+            ..stored_session()
+        };
+
+        let actual = last_message_id_with(
+            "fixture-session",
+            |id| Ok((id == "fixture-session").then(|| session.clone())),
+            |_| Ok(None),
+            false,
+        )
+        .unwrap();
+
+        assert_eq!(actual, None);
+    }
+
+    #[test]
+    fn message_link_includes_marked_peer_deliveries_as_user_messages() {
+        let fixture = message_link_fixture(Engine::Claude);
+        crate::commands::agent::store::save_session_to(fixture._directory.path(), &fixture.session)
+            .unwrap();
+        let user_marker = crate::commands::agent::store::ensure_watch_web_user_marker_from(
+            fixture._directory.path(),
+            "fixture-session",
+        )
+        .unwrap();
+        let transcript = json!({
+            "type": "user",
+            "uuid": "fixture-watch-web-user",
+            "parentUuid": null,
+            "isMeta": true,
+            "origin": {"kind": "peer", "from": "unknown"},
+            "timestamp": "2026-01-01T00:00:01Z",
+            "message": {
+                "content": crate::commands::agent::watch_web_user_marker::prefix_message(
+                    &user_marker,
+                    "Latest request from watch-web.",
+                ),
+            },
+        })
+        .to_string();
+        std::fs::write(
+            fixture.session.transcript_path.as_ref().unwrap(),
+            transcript,
+        )
+        .unwrap();
+
+        let actual =
+            last_message_id_from(fixture._directory.path(), "fixture-session", true).unwrap();
+
+        assert_eq!(actual, Some("fixture-watch-web-user".to_owned()));
+    }
+
+    #[test]
+    fn message_link_falls_back_to_full_claude_transcript_when_user_is_outside_tail_window() {
+        let fixture = message_link_fixture(Engine::Claude);
+        let mut records = vec![
+            json!({
+                "type": "user",
+                "uuid": "fixture-user-outside-tail",
+                "parentUuid": null,
+                "origin": {"kind": "human"},
+                "timestamp": "2026-01-01T00:00:00Z",
+                "message": {"content": "Earlier request."},
+            })
+            .to_string(),
+        ];
+        let mut parent_uuid = "fixture-user-outside-tail".to_owned();
+        for index in 0..super::range::INITIAL_EPOCH_MESSAGE_COUNT {
+            let uuid = format!("fixture-assistant-{index}");
+            records.push(
+                json!({
+                    "type": "assistant",
+                    "uuid": uuid,
+                    "parentUuid": parent_uuid,
+                    "timestamp": "2026-01-01T00:00:01Z",
+                    "message": {
+                        "content": [{
+                            "type": "text",
+                            "text": format!("Assistant response {index}."),
+                        }],
+                    },
+                })
+                .to_string(),
+            );
+            parent_uuid = uuid;
+        }
+        std::fs::write(
+            fixture.session.transcript_path.as_ref().unwrap(),
+            records.join("\n"),
+        )
+        .unwrap();
+
+        let actual = last_message_id_with(
+            "fixture-session",
+            |id| Ok((id == "fixture-session").then(|| fixture.session.clone())),
+            |_| Ok(None),
+            true,
+        )
+        .unwrap();
+
+        assert_eq!(actual, Some("fixture-user-outside-tail".to_owned()));
+    }
+
+    #[test]
+    fn message_link_reports_when_session_does_not_exist() {
+        let error =
+            last_message_id_with("fixture-session", |_| Ok(None), |_| Ok(None), false).unwrap_err();
+
+        assert_eq!(error.to_string(), "Session not found: fixture-session");
     }
 
     struct OlderPageFixture {
@@ -376,7 +652,6 @@ mod tests {
                 Ok(Vec::new())
             },
             |_| Ok(Vec::new()),
-            |_| Ok(Vec::new()),
             |_, _| Ok(()),
             |_| Ok(Vec::new()),
         );
@@ -395,60 +670,10 @@ mod tests {
         assert_eq!(
             conversation.messages,
             vec![ChatItem::Assistant {
+                id: None,
                 text: "Recovered conversation.".to_string(),
             }],
         );
-    }
-
-    fn background_task_output_router(transcript_path: &Path, output_path: &Path) -> Router {
-        let records = [
-            json!({
-                "uuid": "fixture-bash-call-row",
-                "parentUuid": null,
-                "type": "assistant",
-                "timestamp": "2026-01-01T00:00:00Z",
-                "message": {"content": [{
-                    "type": "tool_use",
-                    "id": "fixture-bash-tool-use-id",
-                    "name": "Bash",
-                    "input": {"command": "watch fixture build", "run_in_background": true},
-                }]},
-            }),
-            json!({
-                "uuid": "fixture-bash-result-row",
-                "parentUuid": "fixture-bash-call-row",
-                "type": "user",
-                "sourceToolAssistantUUID": "fixture-bash-call-row",
-                "message": {"content": [{
-                    "type": "tool_result",
-                    "tool_use_id": "fixture-bash-tool-use-id",
-                    "content": format!(
-                        "Command running in background with ID: fixture-task-id. Output is being written to: {}",
-                        output_path.display(),
-                    ),
-                }]},
-            }),
-        ];
-        std::fs::write(
-            transcript_path,
-            records
-                .iter()
-                .map(serde_json::to_string)
-                .collect::<Result<Vec<_>, _>>()
-                .unwrap()
-                .join("\n"),
-        )
-        .unwrap();
-        let mut session = stored_session();
-        session.transcript_path = Some(transcript_path.to_path_buf());
-        routes_with_decisions_and_queued_prompts_and_peer_out_messages(
-            move |id| Ok((id == "fixture-session").then(|| session.clone())),
-            |_| Ok(None),
-            |_| Ok(Vec::new()),
-            |_| Ok(Vec::new()),
-            |_| Ok(Vec::new()),
-            |_, _| Ok(()),
-        )
     }
 
     #[tokio::test]
@@ -463,10 +688,9 @@ mod tests {
 
         let mut session = stored_session();
         session.transcript_path = Some(transcript_path.clone());
-        let router = routes_with_decisions_and_queued_prompts_and_peer_out_messages(
+        let router = routes_with_queued_prompts_and_peer_out_messages(
             move |id| Ok((id == "fixture-session").then(|| session.clone())),
             |_| Ok(None),
-            |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_, _| Ok(()),
@@ -487,17 +711,17 @@ mod tests {
                 (
                     StatusCode::OK,
                     Some("application/json".to_string()),
-                    json!({"messages":[{"type":"assistant","text":"First response."}],"backgroundTasks":[],"start":0,"total":1,"decisions":[],"hasUnansweredProposal":false,"activeQuestionIndex":null})
+                    json!({"messages":[{"type":"assistant","text":"First response."}],"backgroundTasks":[],"start":0,"total":1,"hasUnansweredProposal":false,"activeQuestionIndex":null})
                 ),
                 (
                     StatusCode::OK,
                     Some("application/json".to_string()),
-                    json!({"messages":[{"type":"assistant","text":"First response."}],"backgroundTasks":[],"start":0,"total":1,"decisions":[],"hasUnansweredProposal":false,"activeQuestionIndex":null})
+                    json!({"messages":[{"type":"assistant","text":"First response."}],"backgroundTasks":[],"start":0,"total":1,"hasUnansweredProposal":false,"activeQuestionIndex":null})
                 ),
                 (
                     StatusCode::OK,
                     Some("application/json".to_string()),
-                    json!({"messages":[{"type":"assistant","text":"Other response."}],"backgroundTasks":[],"start":0,"total":1,"decisions":[],"hasUnansweredProposal":false,"activeQuestionIndex":null})
+                    json!({"messages":[{"type":"assistant","text":"Other response."}],"backgroundTasks":[],"start":0,"total":1,"hasUnansweredProposal":false,"activeQuestionIndex":null})
                 ),
             ),
         );
@@ -548,29 +772,7 @@ mod tests {
                 created_at: file_created_at(),
             },
         ];
-        let decision = AgentDecision {
-            session_id: "fixture-session".to_string(),
-            seq: 1,
-            title: "Keep the timeline order".to_string(),
-            why: "The fixture places a decision between the file and later message.".to_string(),
-            considered: Vec::new(),
-            easy_to_change: "Change the fixture timestamp.".to_string(),
-            created_at: "2026-01-01T00:00:04.500Z".to_string(),
-            review: Some("accepted".to_string()),
-            reviewed_at: Some("2026-01-01T00:00:04.500Z".to_string()),
-        };
-        let decision_item = json!({
-            "type": "decision",
-            "seq": 1,
-            "title": "Keep the timeline order",
-            "why": "The fixture places a decision between the file and later message.",
-            "considered": [],
-            "easyToChange": "Change the fixture timestamp.",
-            "review": "accepted",
-            "createdAt": "2026-01-01T00:00:04.500Z",
-        });
         let loaders = RouteLoaders::new(
-            move |_| Ok(vec![decision.clone()]),
             |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_, _| Ok(()),
@@ -609,13 +811,11 @@ mod tests {
             "messages": [
                 {"type": "user", "text": "Earlier message.", "timestamp": "2026-01-01T00:00:01+00:00"},
                 {"type": "assistant", "text": "Assistant response."},
-                decision_item.clone(),
                 {"type": "user", "text": "Later message.", "timestamp": "2026-01-01T00:00:05+00:00"},
             ],
             "backgroundTasks": [],
             "start": 0,
-            "total": 4,
-            "decisions": [decision_item.clone()],
+            "total": 3,
             "hasUnansweredProposal": false,
             "activeQuestionIndex": null,
         });
@@ -643,18 +843,17 @@ mod tests {
                     "caption": "Compare these files.",
                     "timestamp": "2026-01-01T00:00:04+00:00",
                 },
-                decision_item.clone(),
                 {"type": "user", "text": "Later message.", "timestamp": "2026-01-01T00:00:05+00:00"},
             ],
             "backgroundTasks": [],
             "start": 0,
-            "total": 5,
-            "decisions": [decision_item.clone()],
+            "total": 4,
             "hasUnansweredProposal": false,
             "activeQuestionIndex": null,
         });
         let expected_ranged = json!({
             "messages": [
+                {"type": "assistant", "text": "Assistant response."},
                 {
                     "type": "file_attachment",
                     "files": [{
@@ -675,13 +874,11 @@ mod tests {
                     "caption": "Compare these files.",
                     "timestamp": "2026-01-01T00:00:04+00:00",
                 },
-                decision_item.clone(),
                 {"type": "user", "text": "Later message.", "timestamp": "2026-01-01T00:00:05+00:00"},
             ],
             "backgroundTasks": [],
-            "start": 2,
-            "total": 5,
-            "decisions": [decision_item],
+            "start": 1,
+            "total": 4,
             "hasUnansweredProposal": false,
             "activeQuestionIndex": null,
         });
@@ -758,7 +955,6 @@ mod tests {
         let loaders = RouteLoaders::new(
             |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
-            |_| Ok(Vec::new()),
             |_, _| Ok(()),
             |_| Ok(Vec::new()),
         )
@@ -794,7 +990,6 @@ mod tests {
                     "backgroundTasks": [],
                     "start": 0,
                     "total": 1,
-                    "decisions": [],
                     "hasUnansweredProposal": false,
                     "activeQuestionIndex": null,
                 }),
@@ -871,7 +1066,6 @@ mod tests {
         let loaders = RouteLoaders::new(
             |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
-            |_| Ok(Vec::new()),
             |_, _| Ok(()),
             |_| Ok(Vec::new()),
         )
@@ -943,7 +1137,6 @@ mod tests {
                     "backgroundTasks": [],
                     "start": 0,
                     "total": 6,
-                    "decisions": [],
                     "hasUnansweredProposal": false,
                     "activeQuestionIndex": null,
                 }),
@@ -996,7 +1189,6 @@ mod tests {
         let loaders = RouteLoaders::new(
             |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
-            |_| Ok(Vec::new()),
             |_, _| Ok(()),
             |_| Ok(Vec::new()),
         )
@@ -1036,7 +1228,6 @@ mod tests {
                 "backgroundTasks": [],
                 "start": 0,
                 "total": 2,
-                "decisions": [],
                 "hasUnansweredProposal": false,
                 "activeQuestionIndex": null,
             })
@@ -1118,7 +1309,6 @@ mod tests {
         let loaders = RouteLoaders::new(
             |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
-            |_| Ok(Vec::new()),
             |_, _| Ok(()),
             |_| Ok(Vec::new()),
         );
@@ -1137,15 +1327,32 @@ mod tests {
         writeln!(transcript, "{appended_record}").unwrap();
         let appended = message_response(&router).await;
 
+        let expected_first_message = if use_codex_transcript {
+            json!({"type": "assistant", "text": "First response."})
+        } else {
+            json!({
+                "type": "assistant",
+                "id": "fixture-first-record",
+                "text": "First response.",
+            })
+        };
+        let expected_appended_message = if use_codex_transcript {
+            json!({"type": "assistant", "text": "Appended response."})
+        } else {
+            json!({
+                "type": "assistant",
+                "id": "fixture-appended-record",
+                "text": "Appended response.",
+            })
+        };
         let expected_first = (
             StatusCode::OK,
             Some("application/json".to_string()),
             json!({
-                "messages": [{"type": "assistant", "text": "First response."}],
+                "messages": [expected_first_message.clone()],
                 "backgroundTasks": [],
                 "start": 0,
                 "total": 1,
-                "decisions": [],
                 "hasUnansweredProposal": false,
                 "activeQuestionIndex": null,
             }),
@@ -1155,13 +1362,12 @@ mod tests {
             Some("application/json".to_string()),
             json!({
                 "messages": [
-                    {"type": "assistant", "text": "First response."},
-                    {"type": "assistant", "text": "Appended response."},
+                    expected_first_message,
+                    expected_appended_message,
                 ],
                 "backgroundTasks": [],
                 "start": 0,
                 "total": 2,
-                "decisions": [],
                 "hasUnansweredProposal": false,
                 "activeQuestionIndex": null,
             }),
@@ -1180,89 +1386,6 @@ mod tests {
                 expected_first,
                 expected_appended,
                 Some(TranscriptChange::Appended),
-            ),
-        );
-    }
-
-    #[tokio::test]
-    async fn messages_route_renders_new_decisions_without_reparsing_the_transcript() {
-        let directory = tempfile::tempdir().unwrap();
-        let transcript_path = directory.path().join("fixture.jsonl");
-        std::fs::write(
-            &transcript_path,
-            indoc::indoc! {r#"
-                {"type":"assistant","timestamp":"2026-11-10T00:00:00Z","message":{"content":[{"type":"text","text":"Fixture response."}]}}
-            "#},
-        )
-        .unwrap();
-        let mut session = stored_session();
-        session.transcript_path = Some(transcript_path);
-        let decision_enabled = Arc::new(AtomicBool::new(false));
-        let decision_loader_enabled = Arc::clone(&decision_enabled);
-        let loaders = RouteLoaders::new(
-            move |_| {
-                Ok(if decision_loader_enabled.load(Ordering::Relaxed) {
-                    vec![fixture_decision(1)]
-                } else {
-                    Vec::new()
-                })
-            },
-            |_| Ok(Vec::new()),
-            |_| Ok(Vec::new()),
-            |_, _| Ok(()),
-            |_| Ok(Vec::new()),
-        );
-        let message_cache = loaders.message_cache.clone();
-        let router = routes_with_proposals_and_peer_out_messages(
-            move |id| Ok((id == "fixture-session").then(|| session.clone())),
-            |_| Ok(None),
-            loaders,
-        );
-
-        let initial = message_response(&router).await;
-        decision_enabled.store(true, Ordering::Relaxed);
-        let updated = message_response(&router).await;
-        let decision = fixture_decision_json(1);
-        let slot = message_cache.transcript_parser_slot("fixture-session");
-        let last_change = slot
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-            .map(|entry| entry.last_change);
-
-        assert_eq!(
-            (initial, updated, last_change),
-            (
-                (
-                    StatusCode::OK,
-                    Some("application/json".to_string()),
-                    json!({
-                        "messages": [{"type": "assistant", "text": "Fixture response."}],
-                        "backgroundTasks": [],
-                        "start": 0,
-                        "total": 1,
-                        "decisions": [],
-                        "hasUnansweredProposal": false,
-                        "activeQuestionIndex": null,
-                    }),
-                ),
-                (
-                    StatusCode::OK,
-                    Some("application/json".to_string()),
-                    json!({
-                        "messages": [
-                            {"type": "assistant", "text": "Fixture response."},
-                            decision.clone(),
-                        ],
-                        "backgroundTasks": [],
-                        "start": 0,
-                        "total": 2,
-                        "decisions": [decision],
-                        "hasUnansweredProposal": false,
-                        "activeQuestionIndex": null,
-                    }),
-                ),
-                Some(TranscriptChange::Unchanged),
             ),
         );
     }
@@ -1373,7 +1496,6 @@ mod tests {
                     ],
                     "start": 0,
                     "total": 0,
-                    "decisions": [],
                     "hasUnansweredProposal": false,
                     "activeQuestionIndex": null,
                 }),
@@ -1535,7 +1657,6 @@ mod tests {
                     "skills": expected_skills,
                     "start": 0,
                     "total": 0,
-                    "decisions": [],
                     "hasUnansweredProposal": false,
                     "activeQuestionIndex": null,
                 }),
@@ -1720,7 +1841,6 @@ mod tests {
                     }],
                     "start": 0,
                     "total": 0,
-                    "decisions": [],
                     "hasUnansweredProposal": false,
                     "activeQuestionIndex": null,
                 }),
@@ -1805,7 +1925,6 @@ mod tests {
                         }],
                         "start": 0,
                         "total": 0,
-                        "decisions": [],
                         "hasUnansweredProposal": false,
                         "activeQuestionIndex": null,
                     }),
@@ -1822,7 +1941,6 @@ mod tests {
                         }],
                         "start": 0,
                         "total": 0,
-                        "decisions": [],
                         "hasUnansweredProposal": false,
                         "activeQuestionIndex": null,
                     }),
@@ -1851,10 +1969,9 @@ mod tests {
         let mut session = stored_session();
         session.engine = Engine::Codex;
         session.transcript_path = Some(transcript_path);
-        let router = routes_with_decisions_and_queued_prompts_and_peer_out_messages(
+        let router = routes_with_queued_prompts_and_peer_out_messages(
             move |id| Ok((id == "fixture-session").then(|| session.clone())),
             |_| Ok(None),
-            |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_, _| Ok(()),
@@ -1871,17 +1988,17 @@ mod tests {
                 (
                     StatusCode::OK,
                     Some("application/json".to_string()),
-                    json!({"messages":[{"type":"assistant","text":"First response."}],"backgroundTasks":[],"start":0,"total":1,"decisions":[],"hasUnansweredProposal":false,"activeQuestionIndex":null})
+                    json!({"messages":[{"type":"assistant","text":"First response."}],"backgroundTasks":[],"start":0,"total":1,"hasUnansweredProposal":false,"activeQuestionIndex":null})
                 ),
                 (
                     StatusCode::OK,
                     Some("application/json".to_string()),
-                    json!({"messages":[{"type":"assistant","text":"First response."}],"backgroundTasks":[],"start":0,"total":1,"decisions":[],"hasUnansweredProposal":false,"activeQuestionIndex":null})
+                    json!({"messages":[{"type":"assistant","text":"First response."}],"backgroundTasks":[],"start":0,"total":1,"hasUnansweredProposal":false,"activeQuestionIndex":null})
                 ),
                 (
                     StatusCode::OK,
                     Some("application/json".to_string()),
-                    json!({"messages":[{"type":"assistant","text":"Other response."}],"backgroundTasks":[],"start":0,"total":1,"decisions":[],"hasUnansweredProposal":false,"activeQuestionIndex":null})
+                    json!({"messages":[{"type":"assistant","text":"Other response."}],"backgroundTasks":[],"start":0,"total":1,"hasUnansweredProposal":false,"activeQuestionIndex":null})
                 ),
             ),
         );
@@ -1900,6 +2017,7 @@ mod tests {
             answer: None,
             resolved_at: None,
             resolution: None,
+            withdrawal_reason: None,
             comment: None,
         }));
         let proposal_loader = Arc::clone(&proposal);
@@ -1907,7 +2025,6 @@ mod tests {
             |_| Ok(Some(stored_session())),
             |_| Ok(None),
             RouteLoaders::new(
-                |_| Ok(Vec::new()),
                 |_| Ok(Vec::new()),
                 |_| Ok(Vec::new()),
                 |_, _| Ok(()),
@@ -1945,23 +2062,369 @@ mod tests {
                 (
                     StatusCode::OK,
                     Some("application/json".to_string()),
-                    json!({"messages":[{"type":"proposal","seq":1,"title":"Sample proposal","summary":null,"options":[{"label":"Option A","description":null,"pros":[],"cons":[],"recommended":false},{"label":"Option B","description":null,"pros":[],"cons":[],"recommended":false}],"answer":null,"resolved":false,"resolution":null,"comment":null}],"backgroundTasks":[],"start":0,"total":1,"decisions":[],"hasUnansweredProposal":true,"activeQuestionIndex":null})
+                    json!({"messages":[{"type":"proposal","seq":1,"title":"Sample proposal","summary":null,"options":[{"label":"Option A","description":null,"pros":[],"cons":[],"recommended":false},{"label":"Option B","description":null,"pros":[],"cons":[],"recommended":false}],"answer":null,"resolved":false,"resolution":null,"comment":null}],"backgroundTasks":[],"start":0,"total":1,"hasUnansweredProposal":true,"activeQuestionIndex":null})
                 ),
                 (
                     StatusCode::OK,
                     Some("application/json".to_string()),
-                    json!({"messages":[{"type":"proposal","seq":1,"title":"Updated proposal","summary":null,"options":[{"label":"Updated A","description":null,"pros":[],"cons":[],"recommended":false},{"label":"Updated B","description":null,"pros":[],"cons":[],"recommended":false}],"answer":null,"resolved":false,"resolution":null,"comment":null}],"backgroundTasks":[],"start":0,"total":1,"decisions":[],"hasUnansweredProposal":true,"activeQuestionIndex":null})
+                    json!({"messages":[{"type":"proposal","seq":1,"title":"Updated proposal","summary":null,"options":[{"label":"Updated A","description":null,"pros":[],"cons":[],"recommended":false},{"label":"Updated B","description":null,"pros":[],"cons":[],"recommended":false}],"answer":null,"resolved":false,"resolution":null,"comment":null}],"backgroundTasks":[],"start":0,"total":1,"hasUnansweredProposal":true,"activeQuestionIndex":null})
                 ),
                 (
                     StatusCode::OK,
                     Some("application/json".to_string()),
-                    json!({"messages":[{"type":"proposal","seq":1,"title":"Sample proposal","summary":null,"options":[{"label":"Option A","description":null,"pros":[],"cons":[],"recommended":false},{"label":"Option B","description":null,"pros":[],"cons":[],"recommended":false}],"answer":{"choice":0,"comment":"Keep option A."},"resolved":true,"resolution":null,"comment":null}],"backgroundTasks":[],"start":0,"total":1,"decisions":[],"hasUnansweredProposal":false,"activeQuestionIndex":null})
+                    json!({"messages":[{"type":"proposal","seq":1,"title":"Sample proposal","summary":null,"options":[{"label":"Option A","description":null,"pros":[],"cons":[],"recommended":false},{"label":"Option B","description":null,"pros":[],"cons":[],"recommended":false}],"answer":{"choice":0,"comment":"Keep option A."},"resolved":true,"resolution":null,"comment":null}],"backgroundTasks":[],"start":0,"total":1,"hasUnansweredProposal":false,"activeQuestionIndex":null})
                 ),
                 (
                     StatusCode::OK,
                     Some("application/json".to_string()),
-                    json!({"messages":[{"type":"proposal","seq":1,"title":"Sample proposal","summary":null,"options":[{"label":"Option A","description":null,"pros":[],"cons":[],"recommended":false},{"label":"Option B","description":null,"pros":[],"cons":[],"recommended":false}],"answer":null,"resolved":true,"resolution":"withdrawn","comment":"The decision changed."}],"backgroundTasks":[],"start":0,"total":1,"decisions":[],"hasUnansweredProposal":false,"activeQuestionIndex":null})
+                    json!({"messages":[{"type":"proposal","seq":1,"title":"Sample proposal","summary":null,"options":[{"label":"Option A","description":null,"pros":[],"cons":[],"recommended":false},{"label":"Option B","description":null,"pros":[],"cons":[],"recommended":false}],"answer":null,"resolved":true,"resolution":"withdrawn","comment":"The decision changed."}],"backgroundTasks":[],"start":0,"total":1,"hasUnansweredProposal":false,"activeQuestionIndex":null})
                 ),
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn parent_messages_show_pending_cards_from_stopped_descendants_until_resolved() {
+        let created_at = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let proposal = Arc::new(Mutex::new(AgentProposal {
+            session_id: "child-session".to_string(),
+            seq: 1,
+            body: r#"{"title":"Choose a retry policy","summary":null,"options":[{"label":"Retry once","description":null,"pros":[],"cons":[],"recommended":false}]}"#.to_string(),
+            created_at,
+            answer: None,
+            resolved_at: None,
+            resolution: None,
+            withdrawal_reason: None,
+            comment: None,
+        }));
+        let child_proposal = Arc::clone(&proposal);
+        let todo_created_at = created_at;
+        let todo = Arc::new(Mutex::new(AgentTodo {
+            session_id: "child-session".to_string(),
+            seq: 2,
+            title: "Verify the retry flow".to_string(),
+            detail: Some("Check that one retry reaches fallback.".to_string()),
+            folded: false,
+            added_folded: false,
+            created_at: todo_created_at,
+            completed_at: None,
+            resolution: None,
+            withdrawal_reason: None,
+            comment: None,
+        }));
+        let child_todo = Arc::clone(&todo);
+        let mut child = stored_session();
+        child.session_id = "child-session".to_string();
+        child.label = Some("Update retry strategy".to_string());
+        child.status = SessionStatus::Stopped;
+        child.ancestor_session_ids = vec!["fixture-session".to_string()];
+        let router = routes_with_proposals_and_peer_out_messages(
+            |id| Ok((id == "fixture-session").then(stored_session)),
+            |_| Ok(None),
+            RouteLoaders::new(
+                |_| Ok(Vec::new()),
+                |_| Ok(Vec::new()),
+                |_, _| Ok(()),
+                move |id| {
+                    let proposals = match id {
+                        "child-session" => vec![child_proposal.lock().unwrap().clone()],
+                        _ => Vec::new(),
+                    };
+                    Ok(proposals)
+                },
+            )
+            .with_todo_loader(move |id| {
+                Ok((id == "child-session")
+                    .then(|| child_todo.lock().unwrap().clone())
+                    .into_iter()
+                    .collect())
+            })
+            .with_session_list_loader(move || Ok(vec![stored_session(), child.clone()])),
+        );
+
+        let pending = message_response(&router).await;
+        proposal.lock().unwrap().resolved_at = Some(created_at);
+        proposal.lock().unwrap().answer = Some(r#"{"choice":0,"comment":null}"#.to_string());
+        let resolved = message_response(&router).await;
+        proposal.lock().unwrap().answer = None;
+        proposal.lock().unwrap().resolution = Some(ProposalResolution::Withdrawn);
+        proposal.lock().unwrap().comment = Some("No longer needed.".to_string());
+        let withdrawn = message_response(&router).await;
+        todo.lock().unwrap().completed_at = Some(created_at);
+        let completed = message_response(&router).await;
+
+        assert_eq!(
+            (pending, resolved, withdrawn, completed),
+            (
+                (
+                    StatusCode::OK,
+                    Some("application/json".to_string()),
+                    json!({
+                        "messages": [],
+                        "pendingDescendantCards": [{
+                            "sessionId": "child-session",
+                            "sessionTitle": "Update retry strategy",
+                            "item": {
+                                "type": "proposal",
+                                "seq": 1,
+                                "title": "Choose a retry policy",
+                                "summary": null,
+                                "options": [{
+                                    "label": "Retry once",
+                                    "description": null,
+                                    "pros": [],
+                                    "cons": [],
+                                    "recommended": false
+                                }],
+                                "answer": null,
+                                "resolved": false,
+                                "resolution": null,
+                                "comment": null
+                            }
+                        }, {
+                            "sessionId": "child-session",
+                            "sessionTitle": "Update retry strategy",
+                            "item": {
+                                "type": "todo",
+                                "seq": 2,
+                                "title": "Verify the retry flow",
+                                "detail": "Check that one retry reaches fallback.",
+                                "completed": false,
+                                "resolution": null,
+                                "comment": null
+                            }
+                        }],
+                        "backgroundTasks": [],
+                        "start": 0,
+                        "total": 0,
+                        "hasUnansweredProposal": false,
+                        "activeQuestionIndex": null
+                    })
+                ),
+                (
+                    StatusCode::OK,
+                    Some("application/json".to_string()),
+                    json!({
+                        "messages": [],
+                        "pendingDescendantCards": [{
+                            "sessionId": "child-session",
+                            "sessionTitle": "Update retry strategy",
+                            "item": {
+                                "type": "todo",
+                                "seq": 2,
+                                "title": "Verify the retry flow",
+                                "detail": "Check that one retry reaches fallback.",
+                                "completed": false,
+                                "resolution": null,
+                                "comment": null
+                            }
+                        }],
+                        "backgroundTasks": [],
+                        "start": 0,
+                        "total": 0,
+                        "hasUnansweredProposal": false,
+                        "activeQuestionIndex": null
+                    })
+                ),
+                (
+                    StatusCode::OK,
+                    Some("application/json".to_string()),
+                    json!({
+                        "messages": [],
+                        "pendingDescendantCards": [{
+                            "sessionId": "child-session",
+                            "sessionTitle": "Update retry strategy",
+                            "item": {
+                                "type": "todo",
+                                "seq": 2,
+                                "title": "Verify the retry flow",
+                                "detail": "Check that one retry reaches fallback.",
+                                "completed": false,
+                                "resolution": null,
+                                "comment": null
+                            }
+                        }],
+                        "backgroundTasks": [],
+                        "start": 0,
+                        "total": 0,
+                        "hasUnansweredProposal": false,
+                        "activeQuestionIndex": null
+                    })
+                ),
+                (
+                    StatusCode::OK,
+                    Some("application/json".to_string()),
+                    json!({
+                        "messages": [],
+                        "backgroundTasks": [],
+                        "start": 0,
+                        "total": 0,
+                        "hasUnansweredProposal": false,
+                        "activeQuestionIndex": null
+                    })
+                ),
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn descendant_card_load_failure_does_not_hide_parent_messages() {
+        let directory = tempfile::tempdir().unwrap();
+        let transcript_path = directory.path().join("parent.jsonl");
+        std::fs::write(
+            &transcript_path,
+            br#"{"type":"assistant","message":{"content":[{"type":"text","text":"Parent conversation remains visible."}]}}"#,
+        )
+        .unwrap();
+        let mut parent = stored_session();
+        parent.transcript_path = Some(transcript_path);
+        let mut child = stored_session();
+        child.session_id = "child-session".to_string();
+        child.ancestor_session_ids = vec!["fixture-session".to_string()];
+        let parent_for_lookup = parent.clone();
+        let parent_for_list = parent.clone();
+        let router = routes_with_proposals_and_peer_out_messages(
+            move |id| Ok((id == "fixture-session").then(|| parent_for_lookup.clone())),
+            |_| Ok(None),
+            RouteLoaders::new(
+                |_| Ok(Vec::new()),
+                |_| Ok(Vec::new()),
+                |_, _| Ok(()),
+                |id| {
+                    if id == "child-session" {
+                        anyhow::bail!("proposal store unavailable");
+                    }
+                    Ok(Vec::new())
+                },
+            )
+            .with_session_list_loader(move || Ok(vec![parent_for_list.clone(), child.clone()])),
+        );
+
+        assert_eq!(
+            message_response(&router).await,
+            (
+                StatusCode::OK,
+                Some("application/json".to_string()),
+                json!({
+                    "messages": [{
+                        "type": "assistant",
+                        "text": "Parent conversation remains visible."
+                    }],
+                    "backgroundTasks": [],
+                    "start": 0,
+                    "total": 1,
+                    "hasUnansweredProposal": false,
+                    "activeQuestionIndex": null
+                })
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn parent_messages_include_pending_cards_from_ended_descendants() {
+        let created_at = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
+        let proposal = AgentProposal {
+            session_id: "ended-child-session".to_string(),
+            seq: 4,
+            body: r#"{"title":"Review the final report","summary":null,"options":[{"label":"Share","description":null,"pros":[],"cons":[],"recommended":false}]}"#.to_string(),
+            created_at,
+            answer: None,
+            resolved_at: None,
+            resolution: None,
+            withdrawal_reason: None,
+            comment: None,
+        };
+        let todo = AgentTodo {
+            session_id: "ended-child-session".to_string(),
+            seq: 5,
+            title: "Check the final report".to_string(),
+            detail: Some("Verify the summary before sharing it.".to_string()),
+            folded: false,
+            added_folded: false,
+            created_at,
+            completed_at: None,
+            resolution: None,
+            withdrawal_reason: None,
+            comment: None,
+        };
+        let mut ended_child = stored_session();
+        ended_child.session_id = "ended-child-session".to_string();
+        ended_child.label = Some("Prepare the final report".to_string());
+        ended_child.status = SessionStatus::Ended;
+        ended_child.ancestor_session_ids = vec!["fixture-session".to_string()];
+        let router = routes_with_proposals_and_peer_out_messages(
+            |id| Ok((id == "fixture-session").then(stored_session)),
+            |_| Ok(None),
+            RouteLoaders::new(
+                |_| Ok(Vec::new()),
+                |_| Ok(Vec::new()),
+                |_, _| Ok(()),
+                move |id| {
+                    Ok((id == "ended-child-session")
+                        .then(|| proposal.clone())
+                        .into_iter()
+                        .collect())
+                },
+            )
+            .with_todo_loader(move |id| {
+                Ok((id == "ended-child-session")
+                    .then(|| todo.clone())
+                    .into_iter()
+                    .collect())
+            })
+            .with_session_list_loader(move || Ok(vec![stored_session(), ended_child.clone()])),
+        );
+
+        assert_eq!(
+            message_response(&router).await,
+            (
+                StatusCode::OK,
+                Some("application/json".to_string()),
+                json!({
+                    "messages": [],
+                    "pendingDescendantCards": [{
+                            "sessionId": "ended-child-session",
+                            "sessionTitle": "Prepare the final report",
+                            "item": {
+                                "type": "proposal",
+                                "seq": 4,
+                                "title": "Review the final report",
+                                "summary": null,
+                                "options": [{
+                                    "label": "Share",
+                                    "description": null,
+                                    "pros": [],
+                                    "cons": [],
+                                    "recommended": false
+                                }],
+                                "answer": null,
+                                "resolved": false,
+                                "resolution": null,
+                                "comment": null
+                            }
+                        }, {
+                        "sessionId": "ended-child-session",
+                        "sessionTitle": "Prepare the final report",
+                        "item": {
+                            "type": "todo",
+                            "seq": 5,
+                            "title": "Check the final report",
+                            "detail": "Verify the summary before sharing it.",
+                            "completed": false,
+                            "resolution": null,
+                            "comment": null
+                        }
+                    }],
+                    "backgroundTasks": [],
+                    "start": 0,
+                    "total": 0,
+                    "hasUnansweredProposal": false,
+                    "activeQuestionIndex": null
+                })
             ),
         );
     }
@@ -1980,10 +2443,9 @@ mod tests {
         let queued = saved_prompt(7, "Continue the fixture build.");
         let deleted_ids = Arc::new(Mutex::new(Vec::new()));
         let delete_log = Arc::clone(&deleted_ids);
-        let router = routes_with_decisions_and_queued_prompts_and_peer_out_messages(
+        let router = routes_with_queued_prompts_and_peer_out_messages(
             move |id| Ok((id == "fixture-session").then(|| session.clone())),
             |_| Ok(None),
-            |_| Ok(Vec::new()),
             move |_| Ok(vec![queued.clone()]),
             |_| Ok(Vec::new()),
             move |_, ids| {
@@ -2005,12 +2467,12 @@ mod tests {
                 (
                     StatusCode::OK,
                     Some("application/json".to_string()),
-                    json!({"messages":[],"backgroundTasks":[],"start":0,"total":0,"decisions":[],"hasUnansweredProposal":false,"activeQuestionIndex":null})
+                    json!({"messages":[],"backgroundTasks":[],"start":0,"total":0,"hasUnansweredProposal":false,"activeQuestionIndex":null})
                 ),
                 (
                     StatusCode::OK,
                     Some("application/json".to_string()),
-                    json!({"messages":[],"backgroundTasks":[],"start":0,"total":0,"decisions":[],"hasUnansweredProposal":false,"activeQuestionIndex":null})
+                    json!({"messages":[],"backgroundTasks":[],"start":0,"total":0,"hasUnansweredProposal":false,"activeQuestionIndex":null})
                 ),
                 vec![vec![7], vec![7]],
             ),
@@ -2039,12 +2501,12 @@ mod tests {
             answer: resolved.then(|| r#"{"choice":0,"comment":"Keep option A."}"#.to_string()),
             resolved_at: resolved.then_some(created_at),
             resolution: None,
+            withdrawal_reason: None,
             comment: None,
         };
 
         let proposals = vec![proposal];
         let loaders = RouteLoaders::new(
-            |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_, _| Ok(()),
@@ -2111,6 +2573,7 @@ mod tests {
                 created_at: epoch,
                 completed_at: None,
                 resolution: None,
+                withdrawal_reason: None,
                 comment: None,
             },
             AgentTodo {
@@ -2123,12 +2586,12 @@ mod tests {
                 created_at: epoch,
                 completed_at: Some(epoch),
                 resolution: Some(TodoResolution::Completed),
+                withdrawal_reason: None,
                 comment: Some("Done".to_string()),
             },
         ]));
         let todo_loader = Arc::clone(&todos);
         let loaders = RouteLoaders::new(
-            |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_, _| Ok(()),
@@ -2179,7 +2642,6 @@ mod tests {
                         "backgroundTasks": [],
                         "start": 0,
                         "total": 2,
-                        "decisions": [],
                         "hasUnansweredProposal": false,
                         "activeQuestionIndex": null,
                     }),
@@ -2211,7 +2673,6 @@ mod tests {
                         "backgroundTasks": [],
                         "start": 0,
                         "total": 2,
-                        "decisions": [],
                         "hasUnansweredProposal": false,
                         "activeQuestionIndex": null,
                     }),
@@ -2318,205 +2779,132 @@ mod tests {
         (status, content_type, serde_json::from_str(&body).unwrap())
     }
 
-    fn fixture_decision(seq: i64) -> AgentDecision {
-        AgentDecision {
-            session_id: "fixture-session".to_string(),
-            seq,
-            title: format!("Fixture decision {seq}"),
-            why: "The fixture keeps the example isolated.".to_string(),
-            considered: Vec::new(),
-            easy_to_change: "Change the fixture value.".to_string(),
-            created_at: "2026-11-11T00:00:00Z".to_string(),
-            review: None,
-            reviewed_at: None,
-        }
-    }
-
-    fn fixture_decision_json(seq: i64) -> serde_json::Value {
-        json!({
-            "type": "decision",
-            "seq": seq,
-            "title": format!("Fixture decision {seq}"),
-            "why": "The fixture keeps the example isolated.",
-            "considered": [],
-            "easyToChange": "Change the fixture value.",
-            "review": null,
-            "createdAt": "2026-11-11T00:00:00Z",
-        })
-    }
-
-    fn ranged_response(start: usize, message_seqs: &[i64]) -> serde_json::Value {
-        let messages = message_seqs
-            .iter()
-            .map(|seq| fixture_decision_json(*seq))
-            .collect::<Vec<_>>();
-        json!({
-            "messages": messages,
-            "backgroundTasks": [],
-            "start": start,
-            "total": 4,
-            "decisions": (1..=4).map(fixture_decision_json).collect::<Vec<_>>(),
-            "hasUnansweredProposal": false,
-            "activeQuestionIndex": null,
-        })
-    }
-
-    #[tokio::test]
-    async fn messages_route_returns_requested_ranges_with_full_conversation_metadata() {
-        let session = Session {
-            engine: Engine::Codex,
-            ..stored_session()
-        };
-        let decisions = (1..=4).map(fixture_decision).collect::<Vec<_>>();
-        let router = routes_with_decisions_and_queued_prompts_and_peer_out_messages(
-            move |_| Ok(Some(session.clone())),
-            |_| Ok(None),
-            move |_| Ok(decisions.clone()),
-            |_| Ok(Vec::new()),
-            |_| Ok(Vec::new()),
-            |_, _| Ok(()),
-        );
-        let mut responses = Vec::new();
-        for query in ["", "?limit=2", "?before=2&limit=2", "?from=2"] {
-            let response = router
-                .clone()
-                .oneshot(
-                    Request::builder()
-                        .uri(format!("/sessions/fixture-session/messages{query}"))
-                        .body(Body::empty())
-                        .unwrap(),
-                )
-                .await
-                .unwrap();
-            responses.push(response_json_snapshot(response).await);
-        }
-
-        assert_eq!(
-            responses,
-            vec![
-                (
-                    StatusCode::OK,
-                    Some("application/json".to_string()),
-                    ranged_response(0, &[1, 2, 3, 4]),
-                ),
-                (
-                    StatusCode::OK,
-                    Some("application/json".to_string()),
-                    ranged_response(2, &[3, 4]),
-                ),
-                (
-                    StatusCode::OK,
-                    Some("application/json".to_string()),
-                    ranged_response(0, &[1, 2]),
-                ),
-                (
-                    StatusCode::OK,
-                    Some("application/json".to_string()),
-                    ranged_response(2, &[3, 4]),
-                ),
-            ],
-        );
-    }
-
-    #[tokio::test]
-    async fn messages_route_reuses_stable_range_digest_and_falls_back_when_changed() {
-        let session = Session {
-            engine: Engine::Codex,
-            ..stored_session()
-        };
-        let original_decisions = (1..=22).map(fixture_decision).collect::<Vec<_>>();
-        let mut changed_decisions = original_decisions.clone();
-        changed_decisions[0].title = "Updated fixture decision".to_string();
-        let request_count = Arc::new(AtomicUsize::new(0));
-        let request_count_for_loader = Arc::clone(&request_count);
-        let decisions_for_loader = [
-            original_decisions.clone(),
-            original_decisions.clone(),
-            changed_decisions.clone(),
-        ];
-        let router = routes_with_decisions_and_queued_prompts_and_peer_out_messages(
-            move |_| Ok(Some(session.clone())),
-            |_| Ok(None),
-            move |_| {
-                let index = request_count_for_loader.fetch_add(1, Ordering::SeqCst);
-                Ok(decisions_for_loader[index.min(2)].clone())
-            },
-            |_| Ok(Vec::new()),
-            |_| Ok(Vec::new()),
-            |_, _| Ok(()),
-        );
-        let first_response = router
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri("/sessions/fixture-session/messages?limit=100")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        let mut responses = vec![response_json_snapshot(first_response).await];
-        let (stable_start, stable_end, stable_digest) = {
-            let first_body = &responses[0].2;
-            (
-                first_body["stableStart"].as_u64().unwrap(),
-                first_body["stableEnd"].as_u64().unwrap(),
-                first_body["stableDigest"].as_str().unwrap().to_string(),
-            )
-        };
-        for _ in 0..2 {
-            let query = format!(
-                "?from=0&stableStart={stable_start}&stableEnd={stable_end}&stableDigest={stable_digest}"
-            );
-            let response = router
-                .clone()
-                .oneshot(
-                    Request::builder()
-                        .uri(format!("/sessions/fixture-session/messages{query}"))
-                        .body(Body::empty())
-                        .unwrap(),
-                )
-                .await
-                .unwrap();
-            responses.push(response_json_snapshot(response).await);
-        }
-
-        let original_json = (1..=22).map(fixture_decision_json).collect::<Vec<_>>();
-        let mut changed_json = original_json.clone();
-        changed_json[0]["title"] = json!("Updated fixture decision");
-        for (_, _, body) in &mut responses {
-            body["stableDigest"] = json!("fixture-digest");
-        }
-        let response =
-            |start: usize, messages: Vec<serde_json::Value>, decisions: Vec<serde_json::Value>| {
-                (
-                    StatusCode::OK,
-                    Some("application/json".to_string()),
+    fn expected_transcript_messages(indices: std::ops::Range<usize>) -> Vec<serde_json::Value> {
+        indices
+            .map(|index| {
+                let turn = index / 2;
+                if index.is_multiple_of(2) {
+                    let id = format!("fixture-user-{turn}");
                     json!({
-                        "messages": messages,
-                        "backgroundTasks": [],
-                        "start": start,
-                        "total": 22,
-                        "decisions": decisions,
-                        "hasUnansweredProposal": false,
-                        "activeQuestionIndex": null,
-                        "stableStart": 0,
-                        "stableEnd": 2,
-                        "stableDigest": "fixture-digest",
-                    }),
-                )
-            };
+                        "type": "user",
+                        "id": id,
+                        "rewindId": id,
+                        "text": format!("Fixture user message {turn}"),
+                    })
+                } else {
+                    json!({
+                        "type": "assistant",
+                        "id": format!("fixture-assistant-{turn}"),
+                        "text": format!("Fixture assistant message {turn}"),
+                    })
+                }
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn messages_route_returns_around_window_for_message_outside_initial_tail() {
+        let directory = tempfile::tempdir().unwrap();
+        let transcript_path = directory.path().join("fixture.jsonl");
+        let mut previous_id = None;
+        let mut records = Vec::new();
+        for turn in 0..125 {
+            let user_id = format!("fixture-user-{turn}");
+            records.push(
+                json!({
+                    "type": "user",
+                    "uuid": user_id,
+                    "parentUuid": previous_id,
+                    "origin": {"kind": "human"},
+                    "message": {"content": format!("Fixture user message {turn}")},
+                })
+                .to_string(),
+            );
+            let assistant_id = format!("fixture-assistant-{turn}");
+            records.push(
+                json!({
+                    "type": "assistant",
+                    "uuid": assistant_id,
+                    "parentUuid": user_id,
+                    "message": {"content": [{"type": "text", "text": format!("Fixture assistant message {turn}")}]},
+                })
+                .to_string(),
+            );
+            previous_id = Some(assistant_id);
+        }
+        std::fs::write(&transcript_path, records.join("\n")).unwrap();
+
+        let mut session = stored_session();
+        session.engine = Engine::Claude;
+        session.transcript_path = Some(transcript_path);
+        let router = routes_with_queued_prompts_and_peer_out_messages(
+            move |id| Ok((id == "fixture-session").then(|| session.clone())),
+            |_| Ok(None),
+            |_| Ok(Vec::new()),
+            |_| Ok(Vec::new()),
+            |_, _| Ok(()),
+        );
+        let (status, content_type, mut response) =
+            message_response_with_query(&router, "?around=fixture-user-25").await;
+        let epoch_token = response["epoch"].as_str().unwrap().to_owned();
+        let epoch = response["epoch"].as_str().map(|_| "epoch");
+        let older_cursor = response["olderCursor"].as_str().map(|_| "epoch");
+        let stable_digest = response["stableDigest"].as_str().map(|_| "digest");
+        response["epoch"] = json!(epoch);
+        response["olderCursor"] = json!(older_cursor);
+        response["stableDigest"] = json!(stable_digest);
+        let expected_messages = expected_transcript_messages(30..71);
+
         assert_eq!(
-            responses,
-            vec![
-                response(0, original_json.clone(), original_json.clone(),),
-                response(
-                    2,
-                    (3..=22).map(fixture_decision_json).collect::<Vec<_>>(),
-                    original_json,
-                ),
-                response(0, changed_json.clone(), changed_json),
-            ],
+            (status, content_type, response),
+            (
+                StatusCode::OK,
+                Some("application/json".to_owned()),
+                json!({
+                    "messages": expected_messages,
+                    "backgroundTasks": [],
+                    "start": 0,
+                    "total": 220,
+                    "hasUnansweredProposal": false,
+                    "activeQuestionIndex": null,
+                    "stableStart": 0,
+                    "stableEnd": 21,
+                    "stableDigest": "digest",
+                    "epoch": "epoch",
+                    "olderCursor": "epoch",
+                    "newerCount": 179,
+                }),
+            ),
+        );
+
+        let (newer_status, newer_content_type, mut newer_response) =
+            message_response_with_query(&router, &format!("?from=41&limit=10&epoch={epoch_token}"))
+                .await;
+        let newer_epoch = newer_response["epoch"].as_str().map(|_| "epoch");
+        let newer_older_cursor = newer_response["olderCursor"].as_str().map(|_| "epoch");
+        let newer_stable_digest = newer_response["stableDigest"].as_str().map(|_| "digest");
+        newer_response["epoch"] = json!(newer_epoch);
+        newer_response["olderCursor"] = json!(newer_older_cursor);
+        newer_response["stableDigest"] = json!(newer_stable_digest);
+        let newer_messages = expected_transcript_messages(71..81);
+
+        assert_eq!(
+            (newer_status, newer_content_type, newer_response),
+            (
+                StatusCode::OK,
+                Some("application/json".to_owned()),
+                json!({
+                    "messages": newer_messages,
+                    "backgroundTasks": [],
+                    "start": 41,
+                    "total": 220,
+                    "hasUnansweredProposal": false,
+                    "activeQuestionIndex": null,
+                    "stableDigest": null,
+                    "epoch": "epoch",
+                    "olderCursor": "epoch",
+                }),
+            ),
         );
     }
 
@@ -2532,13 +2920,22 @@ mod tests {
     #[case::stable_end_must_not_precede_start(
         "/sessions/fixture-session/messages?from=1&stableStart=1&stableEnd=0&stableDigest=fixture"
     )]
+    #[case::around_rejects_range_parameters(
+        "/sessions/fixture-session/messages?around=fixture-message&limit=20"
+    )]
+    #[case::around_rejects_from_epoch(
+        "/sessions/fixture-session/messages?around=fixture-message&from=2&epoch=fixture-epoch"
+    )]
+    #[case::around_rejects_epoch_older_cursor(
+        "/sessions/fixture-session/messages?around=fixture-message&limit=20&epoch=fixture-epoch&olderCursor=fixture-epoch"
+    )]
+    #[case::around_rejects_empty_id("/sessions/fixture-session/messages?around=")]
     #[tokio::test]
     async fn messages_route_rejects_incompatible_range_parameters(#[case] uri: &str) {
         let session = stored_session();
-        let router = routes_with_decisions_and_queued_prompts_and_peer_out_messages(
+        let router = routes_with_queued_prompts_and_peer_out_messages(
             move |_| Ok(Some(session.clone())),
             |_| Ok(None),
-            |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_, _| Ok(()),
@@ -2553,386 +2950,6 @@ mod tests {
             (StatusCode::BAD_REQUEST, None, String::new()),
         );
     }
-    #[tokio::test]
-    async fn claude_message_route_places_database_decisions_in_the_transcript() {
-        let directory = tempfile::tempdir().unwrap();
-        let transcript_path = directory.path().join("transcript.jsonl");
-        std::fs::write(
-            &transcript_path,
-            indoc::indoc! {r#"
-                {"type":"assistant","timestamp":"2026-11-11T10:00:00Z","message":{"content":[{"type":"text","text":"Before the decision."}]}}
-                {"type":"assistant","timestamp":"2026-11-11T11:00:00Z","message":{"content":[{"type":"tool_use","id":"fixture-decision-call","name":"Bash","input":{"command":"a agent decision add 'Choose the fixture path'"}}]}}
-                {"type":"user","timestamp":"2026-11-11T12:00:00Z","message":{"content":[{"type":"tool_result","tool_use_id":"fixture-decision-call","content":"Recorded decision 5"}]}}
-                {"type":"assistant","timestamp":"2026-11-11T13:00:00Z","message":{"content":[{"type":"text","text":"After the decision."}]}}
-            "#},
-        )
-        .unwrap();
-        let mut session = stored_session();
-        session.transcript_path = Some(transcript_path);
-        let router = routes_with_decisions_and_queued_prompts_and_peer_out_messages(
-            move |_| Ok(Some(session.clone())),
-            |_| Ok(None),
-            |_| {
-                Ok(vec![AgentDecision {
-                    session_id: "fixture-session".to_string(),
-                    seq: 5,
-                    title: "Choose the fixture path".to_string(),
-                    why: "The fixture remains reversible.".to_string(),
-                    considered: vec!["Choose the other fixture path".to_string()],
-                    easy_to_change: "Change one fixture value.".to_string(),
-                    created_at: "2026-11-11T12:30:00Z".to_string(),
-                    review: Some("ok".to_string()),
-                    reviewed_at: None,
-                }])
-            },
-            |_| Ok(Vec::new()),
-            |_| Ok(Vec::new()),
-            |_, _| Ok(()),
-        );
-        let response = router
-            .oneshot(
-                Request::builder()
-                    .uri("/sessions/fixture-session/messages")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(
-            response_snapshot(response).await,
-            (
-                StatusCode::OK,
-                Some("application/json".to_string()),
-                r#"{"messages":[{"type":"assistant","text":"Before the decision."},{"type":"tool_summary","summary":"Bash ×1","operations":[{"tool":"Bash","target":"a agent decision add 'Choose the fixture path'","failed":false}]},{"type":"decision","seq":5,"title":"Choose the fixture path","why":"The fixture remains reversible.","considered":["Choose the other fixture path"],"easyToChange":"Change one fixture value.","review":"ok","createdAt":"2026-11-11T12:30:00Z"},{"type":"assistant","text":"After the decision."}],"backgroundTasks":[],"start":0,"total":4,"decisions":[{"type":"decision","seq":5,"title":"Choose the fixture path","why":"The fixture remains reversible.","considered":["Choose the other fixture path"],"easyToChange":"Change one fixture value.","review":"ok","createdAt":"2026-11-11T12:30:00Z"}],"hasUnansweredProposal":false,"activeQuestionIndex":null}"#.to_string(),
-            ),
-        );
-    }
-
-    #[tokio::test]
-    async fn claude_message_route_places_decisions_and_proposals_by_creation_time() {
-        let directory = tempfile::tempdir().unwrap();
-        let transcript_path = directory.path().join("transcript.jsonl");
-        std::fs::write(
-            &transcript_path,
-            indoc::indoc! {r#"
-                {"type":"assistant","timestamp":"2026-06-01T11:58:00Z","message":{"content":[{"type":"text","text":"Before the records."}]}}
-                {"type":"assistant","timestamp":"2026-06-01T11:59:30Z","message":{"content":[{"type":"tool_use","id":"fixture-decision-call","name":"Bash","input":{"command":"a agent decision add 'Choose the fixture path'"}}]}}
-                {"type":"user","timestamp":"2026-06-01T12:00:00Z","message":{"content":[{"type":"tool_result","tool_use_id":"fixture-decision-call","content":"Recorded decision 5"}]}}
-                {"type":"assistant","timestamp":"2026-06-01T12:00:30Z","message":{"content":[{"type":"text","text":"Between the records."}]}}
-                {"type":"assistant","timestamp":"2026-06-01T12:01:00Z","message":{"content":[{"type":"tool_use","id":"fixture-proposal-call","name":"Bash","input":{"command":"a agent proposal add '<fixture-json>'"}}]}}
-                {"type":"user","timestamp":"2026-06-01T12:02:00Z","message":{"content":[{"type":"tool_result","tool_use_id":"fixture-proposal-call","content":"Recorded proposal 7"}]}}
-                {"type":"assistant","timestamp":"2026-06-01T12:03:00Z","message":{"content":[{"type":"text","text":"After the records."}]}}
-            "#},
-        )
-        .unwrap();
-
-        let mut session = stored_session();
-        session.transcript_path = Some(transcript_path);
-        let decision = AgentDecision {
-            session_id: "fixture-session".to_string(),
-            seq: 5,
-            title: "Choose the fixture path".to_string(),
-            why: "The fixture remains reversible.".to_string(),
-            considered: vec!["Choose the other fixture path".to_string()],
-            easy_to_change: "Change one fixture value.".to_string(),
-            created_at: "2026-06-01T11:59:00Z".to_string(),
-            review: Some("accepted".to_string()),
-            reviewed_at: Some("2026-06-01T12:04:00Z".to_string()),
-        };
-        let proposal = AgentProposal {
-            session_id: "fixture-session".to_string(),
-            seq: 7,
-            body: r#"{"title":"Choose a fixture option","summary":null,"options":[{"label":"Option A","description":null,"pros":[],"cons":[],"recommended":false},{"label":"Option B","description":null,"pros":[],"cons":[],"recommended":false}]}"#.to_string(),
-            created_at: chrono::DateTime::parse_from_rfc3339("2026-06-01T12:00:45Z")
-                .unwrap()
-                .with_timezone(&chrono::Utc),
-            answer: None,
-            resolved_at: None,
-            resolution: None,
-            comment: None,
-        };
-        let router = routes_with_proposals_and_peer_out_messages(
-            move |_| Ok(Some(session.clone())),
-            |_| Ok(None),
-            RouteLoaders::new(
-                move |_| Ok(vec![decision.clone()]),
-                |_| Ok(Vec::new()),
-                |_| Ok(Vec::new()),
-                |_, _| Ok(()),
-                move |_| Ok(vec![proposal.clone()]),
-            ),
-        );
-        let response = router
-            .oneshot(
-                Request::builder()
-                    .uri("/sessions/fixture-session/messages")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        let (status, content_type, body) = response_snapshot(response).await;
-
-        assert_eq!(
-            (
-                status,
-                content_type,
-                serde_json::from_str::<serde_json::Value>(&body).unwrap(),
-            ),
-            (
-                StatusCode::OK,
-                Some("application/json".to_string()),
-                json!({
-                    "messages": [
-                        {"type": "assistant", "text": "Before the records."},
-                        {
-                            "type": "decision",
-                            "seq": 5,
-                            "title": "Choose the fixture path",
-                            "why": "The fixture remains reversible.",
-                            "considered": ["Choose the other fixture path"],
-                            "easyToChange": "Change one fixture value.",
-                            "review": "accepted",
-                            "createdAt": "2026-06-01T11:59:00Z",
-                        },
-                        {
-                            "type": "tool_summary",
-                            "summary": "Bash ×1",
-                            "operations": [{
-                                "tool": "Bash",
-                                "target": "a agent decision add 'Choose the fixture path'",
-                                "failed": false,
-                            }],
-                        },
-                        {"type": "assistant", "text": "Between the records."},
-                        {
-                            "type": "tool_summary",
-                            "summary": "Bash ×1",
-                            "operations": [{
-                                "tool": "Bash",
-                                "target": "a agent proposal add '<fixture-json>'",
-                                "failed": false,
-                            }],
-                        },
-                        {"type": "assistant", "text": "After the records."},
-                        {
-                            "type": "proposal",
-                            "seq": 7,
-                            "title": "Choose a fixture option",
-                            "summary": null,
-                            "options": [
-                                {
-                                    "label": "Option A",
-                                    "description": null,
-                                    "pros": [],
-                                    "cons": [],
-                                    "recommended": false,
-                                },
-                                {
-                                    "label": "Option B",
-                                    "description": null,
-                                    "pros": [],
-                                    "cons": [],
-                                    "recommended": false,
-                                },
-                            ],
-                            "answer": null,
-                            "resolved": false,
-                            "resolution": null,
-                            "comment": null,
-                        },
-                    ],
-                    "backgroundTasks": [],
-                    "start": 0,
-                    "total": 7,
-                    "decisions": [{
-                        "type": "decision",
-                        "seq": 5,
-                        "title": "Choose the fixture path",
-                        "why": "The fixture remains reversible.",
-                        "considered": ["Choose the other fixture path"],
-                        "easyToChange": "Change one fixture value.",
-                        "review": "accepted",
-                        "createdAt": "2026-06-01T11:59:00Z",
-                    }],
-                    "hasUnansweredProposal": true,
-                    "activeQuestionIndex": null,
-                }),
-            ),
-        );
-    }
-
-    #[tokio::test]
-    async fn claude_message_route_keeps_combined_tools_and_places_database_peer_messages() {
-        let directory = tempfile::tempdir().unwrap();
-        let transcript_path = directory.path().join("transcript.jsonl");
-        let transcript = indoc::indoc! {r#"
-            {"type":"assistant","timestamp":"2026-06-01T12:00:00Z","message":{"content":[{"type":"tool_use","id":"fixture-combined-call","name":"Bash","input":{"command":"a agent decision add 'Choose the fixture path' && a agent peer notify -m \"Requested fixture body.\" fixture-target-id"}}]}}
-            {"type":"user","timestamp":"2026-06-01T12:00:04Z","sourceToolAssistantUUID":"fixture-assistant-call","toolUseResult":{},"message":{"content":[{"type":"tool_result","tool_use_id":"fixture-combined-call","content":"Decision recorded for this session.\nSession-local sequence: 5\nInjected into the running turn of Codex session fixture-target-id."}]}}
-        "#};
-        std::fs::write(&transcript_path, transcript).unwrap();
-
-        let mut session = stored_session();
-        session.transcript_path = Some(transcript_path);
-        let sent_at = chrono::DateTime::parse_from_rfc3339("2026-06-01T12:00:03Z")
-            .unwrap()
-            .with_timezone(&chrono::Utc);
-        let router = routes_with_decisions_and_queued_prompts_and_peer_out_messages(
-            move |_| Ok(Some(session.clone())),
-            |_| Ok(None),
-            |_| {
-                Ok(vec![AgentDecision {
-                    session_id: "fixture-session".to_string(),
-                    seq: 5,
-                    title: "Choose the fixture path".to_string(),
-                    why: "The fixture remains reversible.".to_string(),
-                    considered: vec!["Choose the other fixture path".to_string()],
-                    easy_to_change: "Change one fixture value.".to_string(),
-                    created_at: "2026-06-01T11:59:00Z".to_string(),
-                    review: Some("accepted".to_string()),
-                    reviewed_at: Some("2026-06-01T12:04:00Z".to_string()),
-                }])
-            },
-            |_| Ok(Vec::new()),
-            move |_| {
-                Ok(vec![WatchWebPeerOutMessage {
-                    id: 1,
-                    from_session_id: "fixture-session".to_string(),
-                    to_session_id: "fixture-target-id".to_string(),
-                    content: "Expanded fixture body.".to_string(),
-                    sent_at,
-                    failed: false,
-                }])
-            },
-            |_, _| Ok(()),
-        );
-        let response = router
-            .oneshot(
-                Request::builder()
-                    .uri("/sessions/fixture-session/messages")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        let (status, content_type, body) = response_snapshot(response).await;
-
-        assert_eq!(
-            (
-                status,
-                content_type,
-                serde_json::from_str::<serde_json::Value>(&body).unwrap(),
-            ),
-            (
-                StatusCode::OK,
-                Some("application/json".to_string()),
-                json!({
-                    "messages": [
-                        {
-                            "type": "decision",
-                            "seq": 5,
-                            "title": "Choose the fixture path",
-                            "why": "The fixture remains reversible.",
-                            "considered": ["Choose the other fixture path"],
-                            "easyToChange": "Change one fixture value.",
-                            "review": "accepted",
-                            "createdAt": "2026-06-01T11:59:00Z",
-                        },
-                        {
-                            "type": "peer",
-                            "direction": "to",
-                            "session_id": "fixture-target-id",
-                            "content": [{
-                                "type": "text",
-                                "text": "Expanded fixture body.",
-                            }],
-                            "timestamp": "2026-06-01T12:00:03+00:00",
-                        },
-                        {
-                            "type": "tool_summary",
-                            "summary": "Bash ×1",
-                            "operations": [{
-                                "tool": "Bash",
-                                "target": "a agent decision add 'Choose the fixture path' && a agent peer notify -m \"Requested fixture body.\" fixture-target-id",
-                                "failed": false,
-                            }],
-                        },
-                    ],
-                    "backgroundTasks": [],
-                    "start": 0,
-                    "total": 3,
-                    "decisions": [{
-                        "type": "decision",
-                        "seq": 5,
-                        "title": "Choose the fixture path",
-                        "why": "The fixture remains reversible.",
-                        "considered": ["Choose the other fixture path"],
-                        "easyToChange": "Change one fixture value.",
-                        "review": "accepted",
-                        "createdAt": "2026-06-01T11:59:00Z",
-                    }],
-                    "hasUnansweredProposal": false,
-                    "activeQuestionIndex": null,
-                }),
-            ),
-        );
-    }
-
-    #[tokio::test]
-    async fn codex_message_route_places_database_decisions_by_creation_time() {
-        let directory = tempfile::tempdir().unwrap();
-        let transcript_path = directory.path().join("transcript.jsonl");
-        std::fs::write(
-            &transcript_path,
-            indoc::indoc! {r#"
-                {"type":"response_item","timestamp":"2026-11-11T11:00:00Z","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Before the decision."}]}}
-                {"type":"response_item","timestamp":"2026-11-11T13:00:00Z","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"After the decision."}]}}
-            "#},
-        )
-        .unwrap();
-        let mut session = stored_session();
-        session.engine = Engine::Codex;
-        session.transcript_path = Some(transcript_path);
-        let router = routes_with_decisions_and_queued_prompts_and_peer_out_messages(
-            move |_| Ok(Some(session.clone())),
-            |_| Ok(None),
-            |_| {
-                Ok(vec![AgentDecision {
-                    session_id: "fixture-session".to_string(),
-                    seq: 1,
-                    title: "Choose the fixture path".to_string(),
-                    why: "The fixture remains reversible.".to_string(),
-                    considered: vec!["Choose the other fixture path".to_string()],
-                    easy_to_change: "Change one fixture value.".to_string(),
-                    created_at: "2026-11-11T12:00:00Z".to_string(),
-                    review: Some("accepted".to_string()),
-                    reviewed_at: Some("2026-11-11T12:01:00Z".to_string()),
-                }])
-            },
-            |_| Ok(Vec::new()),
-            |_| Ok(Vec::new()),
-            |_, _| Ok(()),
-        );
-        let response = router
-            .oneshot(
-                Request::builder()
-                    .uri("/sessions/fixture-session/messages")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(
-            response_snapshot(response).await,
-            (
-                StatusCode::OK,
-                Some("application/json".to_string()),
-                r#"{"messages":[{"type":"assistant","text":"Before the decision."},{"type":"decision","seq":1,"title":"Choose the fixture path","why":"The fixture remains reversible.","considered":["Choose the other fixture path"],"easyToChange":"Change one fixture value.","review":"accepted","createdAt":"2026-11-11T12:00:00Z"},{"type":"assistant","text":"After the decision."}],"backgroundTasks":[],"start":0,"total":3,"decisions":[{"type":"decision","seq":1,"title":"Choose the fixture path","why":"The fixture remains reversible.","considered":["Choose the other fixture path"],"easyToChange":"Change one fixture value.","review":"accepted","createdAt":"2026-11-11T12:00:00Z"}],"hasUnansweredProposal":false,"activeQuestionIndex":null}"#.to_string(),
-            ),
-        );
-    }
 
     fn saved_prompt(id: i64, content: &str) -> WatchWebQueuedPrompt {
         WatchWebQueuedPrompt {
@@ -2940,8 +2957,10 @@ mod tests {
             message_id: Some(format!("fixture-message-{id}")),
             content: content.to_string(),
             action_event_kind: None,
+            action_event_data: None,
             attachments: vec![],
             resolved: false,
+            receiver_pid: None,
             sent_at: chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
                 .unwrap()
                 .with_timezone(&chrono::Utc),
@@ -3163,7 +3182,6 @@ mod tests {
         let loaders = RouteLoaders::new(
             |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
-            |_| Ok(Vec::new()),
             |_, _| Ok(()),
             |_| Ok(Vec::new()),
         )
@@ -3310,7 +3328,6 @@ mod tests {
         let loaders = RouteLoaders::new(
             |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
-            |_| Ok(Vec::new()),
             |_, _| Ok(()),
             |_| Ok(Vec::new()),
         )
@@ -3428,7 +3445,6 @@ mod tests {
         let loaders = RouteLoaders::new(
             |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
-            |_| Ok(Vec::new()),
             |_, _| Ok(()),
             |_| Ok(Vec::new()),
         )
@@ -3482,7 +3498,7 @@ mod tests {
         sender.session_id = "fixture-parent-id".to_string();
         sender.label = Some("Fixture parent".to_string());
 
-        let router = routes_with_decisions_and_queued_prompts_and_peer_out_messages(
+        let router = routes_with_queued_prompts_and_peer_out_messages(
             move |id| {
                 Ok(match id {
                     "fixture-child-id" => Some(child.clone()),
@@ -3491,7 +3507,6 @@ mod tests {
                 })
             },
             |_| Ok(None),
-            |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_, _| Ok(()),
@@ -3510,7 +3525,7 @@ mod tests {
             (
                 StatusCode::OK,
                 Some("application/json".to_string()),
-                r#"{"messages":[{"type":"peer","direction":"from","session_id":"fixture-parent-id","session_title":"Fixture parent","content":[{"type":"text","text":"Synthetic peer request."}]}],"backgroundTasks":[],"start":0,"total":1,"decisions":[],"hasUnansweredProposal":false,"activeQuestionIndex":null}"#
+                r#"{"messages":[{"type":"peer","direction":"from","session_id":"fixture-parent-id","session_title":"Fixture parent","content":[{"type":"text","text":"Synthetic peer request."}]}],"backgroundTasks":[],"start":0,"total":1,"hasUnansweredProposal":false,"activeQuestionIndex":null}"#
                     .to_string(),
             )
         );
@@ -3540,7 +3555,7 @@ mod tests {
         sender.label = Some("Fixture sender".to_string());
         let sender_is_available = Arc::new(AtomicBool::new(false));
         let sender_availability = Arc::clone(&sender_is_available);
-        let router = routes_with_decisions_and_queued_prompts_and_peer_out_messages(
+        let router = routes_with_queued_prompts_and_peer_out_messages(
             move |id| {
                 Ok(match id {
                     "fixture-session" => Some(child.clone()),
@@ -3551,7 +3566,6 @@ mod tests {
                 })
             },
             |_| Ok(None),
-            |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_, _| Ok(()),
@@ -3577,7 +3591,6 @@ mod tests {
                         "backgroundTasks": [],
                         "start": 0,
                         "total": 1,
-                        "decisions": [],
                         "hasUnansweredProposal": false,
                         "activeQuestionIndex": null,
                     }),
@@ -3596,7 +3609,6 @@ mod tests {
                         "backgroundTasks": [],
                         "start": 0,
                         "total": 1,
-                        "decisions": [],
                         "hasUnansweredProposal": false,
                         "activeQuestionIndex": null,
                     }),
@@ -3624,10 +3636,9 @@ mod tests {
 
         let mut session = stored_session();
         session.transcript_path = Some(transcript_path);
-        let router = routes_with_decisions_and_queued_prompts_and_peer_out_messages(
+        let router = routes_with_queued_prompts_and_peer_out_messages(
             move |id| Ok((id == "fixture-session").then(|| session.clone())),
             |_| Ok(None),
-            |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_, _| Ok(()),
@@ -3648,7 +3659,6 @@ mod tests {
                     "backgroundTasks": [],
                     "start": 0,
                     "total": 1,
-                    "decisions": [],
                     "hasUnansweredProposal": false,
                     "activeQuestionIndex": null,
                 }),
@@ -3674,10 +3684,9 @@ mod tests {
         let sent_at = chrono::DateTime::parse_from_rfc3339("2026-06-01T12:00:01Z")
             .unwrap()
             .with_timezone(&chrono::Utc);
-        let router = routes_with_decisions_and_queued_prompts_and_peer_out_messages(
+        let router = routes_with_queued_prompts_and_peer_out_messages(
             move |id| Ok((id == "fixture-session").then(|| session.clone())),
             |_| Ok(None),
-            |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             move |from| {
                 Ok(if from == "fixture-session" {
@@ -3742,7 +3751,6 @@ mod tests {
                     "backgroundTasks": [],
                     "start": 0,
                     "total": 2,
-                    "decisions": [],
                     "hasUnansweredProposal": false,
                     "activeQuestionIndex": null,
                 }),
@@ -3766,10 +3774,9 @@ mod tests {
         let sent_at = chrono::DateTime::parse_from_rfc3339("2026-06-01T12:00:01Z")
             .unwrap()
             .with_timezone(&chrono::Utc);
-        let router = routes_with_decisions_and_queued_prompts_and_peer_out_messages(
+        let router = routes_with_queued_prompts_and_peer_out_messages(
             move |id| Ok((id == "fixture-session").then(|| session.clone())),
             |_| Ok(None),
-            |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             move |_| {
                 Ok(vec![WatchWebPeerOutMessage {
@@ -3819,7 +3826,6 @@ mod tests {
                     "backgroundTasks": [],
                     "start": 0,
                     "total": 3,
-                    "decisions": [],
                     "hasUnansweredProposal": false,
                     "activeQuestionIndex": null,
                 }),
@@ -3834,10 +3840,9 @@ mod tests {
         session.current_tool = Some("AskUserQuestion".to_string());
         session.current_tool_name = Some("AskUserQuestion".to_string());
         session.transcript_path = Some(transcript_path);
-        let router = routes_with_decisions_and_queued_prompts_and_peer_out_messages(
+        let router = routes_with_queued_prompts_and_peer_out_messages(
             move |id| Ok((id == "fixture-session").then(|| session.clone())),
             |_| Ok(None),
-            |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_, _| Ok(()),
@@ -3857,7 +3862,7 @@ mod tests {
             (
                 StatusCode::OK,
                 Some("application/json".to_string()),
-                r#"{"messages":[{"type":"question","questions":[{"header":"Summary","question":"Should the summary be brief?","choices":[{"label":"Yes","description":"Keep it concise."},{"label":"No"}],"multi_select":true,"answer":null}]}],"backgroundTasks":[],"start":0,"total":1,"decisions":[],"hasUnansweredProposal":false,"activeQuestionIndex":0}"#
+                r#"{"messages":[{"type":"question","questions":[{"header":"Summary","question":"Should the summary be brief?","choices":[{"label":"Yes","description":"Keep it concise."},{"label":"No"}],"multi_select":true,"answer":null}]}],"backgroundTasks":[],"start":0,"total":1,"hasUnansweredProposal":false,"activeQuestionIndex":0}"#
                     .to_string(),
             )
         );
@@ -3875,10 +3880,9 @@ mod tests {
 
         let mut session = stored_session();
         session.transcript_path = Some(transcript_path);
-        let router = routes_with_decisions_and_queued_prompts_and_peer_out_messages(
+        let router = routes_with_queued_prompts_and_peer_out_messages(
             move |_| Ok(Some(session.clone())),
             |_| Ok(None),
-            |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_, _| Ok(()),
@@ -3898,7 +3902,7 @@ mod tests {
             (
                 StatusCode::OK,
                 Some("application/json".to_string()),
-                r#"{"messages":[{"type":"queued_user","content":[{"type":"text","text":"Continue the fixture build."}],"timestamp":"2026-06-01T12:00:00+00:00"}],"backgroundTasks":[],"start":0,"total":1,"decisions":[],"hasUnansweredProposal":false,"activeQuestionIndex":null}"#.to_string(),
+                r#"{"messages":[{"type":"queued_user","content":[{"type":"text","text":"Continue the fixture build."}],"timestamp":"2026-06-01T12:00:00+00:00"}],"backgroundTasks":[],"start":0,"total":1,"hasUnansweredProposal":false,"activeQuestionIndex":null}"#.to_string(),
             ),
         );
     }
@@ -3928,10 +3932,9 @@ mod tests {
         ]));
         let queue_loader = Arc::clone(&queued_prompts);
         let queue_updater = Arc::clone(&queued_prompts);
-        let router = routes_with_decisions_and_queued_prompts_and_peer_out_messages(
+        let router = routes_with_queued_prompts_and_peer_out_messages(
             move |id| Ok((id == "fixture-session").then(|| session.clone())),
             |_| Ok(None),
-            |_| Ok(Vec::new()),
             move |_| Ok(queue_loader.lock().unwrap().clone()),
             |_| Ok(Vec::new()),
             move |_, ids| {
@@ -3968,7 +3971,6 @@ mod tests {
                 "backgroundTasks": [],
                 "start": 0,
                 "total": 1,
-                "decisions": [],
                 "hasUnansweredProposal": false,
                 "activeQuestionIndex": null,
             }),
@@ -3989,10 +3991,9 @@ mod tests {
         let queued = saved_prompt(7, "Continue the fixture build.");
         let deleted_ids = Arc::new(Mutex::new(Vec::new()));
         let delete_log = Arc::clone(&deleted_ids);
-        let router = routes_with_decisions_and_queued_prompts_and_peer_out_messages(
+        let router = routes_with_queued_prompts_and_peer_out_messages(
             move |_| Ok(Some(session.clone())),
             |_| Ok(Some("⟦armyknife-user:fixture-marker-cobalt⟧".to_string())),
-            |_| Ok(Vec::new()),
             move |_| Ok(vec![queued.clone()]),
             |_| Ok(Vec::new()),
             move |_, ids| {
@@ -4019,7 +4020,7 @@ mod tests {
                 (
                     StatusCode::OK,
                     Some("application/json".to_string()),
-                r#"{"messages":[{"type":"queued_user","content":[{"type":"text","text":"Continue the fixture build."}],"queuedPromptId":"fixture-message-7","timestamp":"2026-01-01T00:00:00+00:00"}],"backgroundTasks":[],"start":0,"total":1,"decisions":[],"hasUnansweredProposal":false,"activeQuestionIndex":null}"#.to_string(),
+                r#"{"messages":[{"type":"queued_user","content":[{"type":"text","text":"Continue the fixture build."}],"queuedPromptId":"fixture-message-7","timestamp":"2026-01-01T00:00:00+00:00"}],"backgroundTasks":[],"start":0,"total":1,"hasUnansweredProposal":false,"activeQuestionIndex":null}"#.to_string(),
                 ),
                 Vec::<i64>::new(),
             ),
@@ -4040,10 +4041,9 @@ mod tests {
         let queued = saved_prompt(7, "Delivered fixture request.");
         let marked_ids = Arc::new(Mutex::new(Vec::new()));
         let mark_log = Arc::clone(&marked_ids);
-        let router = routes_with_decisions_and_queued_prompts_and_peer_out_messages(
+        let router = routes_with_queued_prompts_and_peer_out_messages(
             move |_| Ok(Some(session.clone())),
             |_| Ok(Some("⟦armyknife-user:fixture-marker-cobalt⟧".to_string())),
-            |_| Ok(Vec::new()),
             move |_| Ok(vec![queued.clone()]),
             |_| Ok(Vec::new()),
             move |_, ids| {
@@ -4070,7 +4070,7 @@ mod tests {
                 (
                     StatusCode::OK,
                     Some("application/json".to_string()),
-                r#"{"messages":[{"type":"user","text":"Delivered fixture request.","queuedPromptId":"fixture-message-7","timestamp":"2026-01-01T00:00:01+00:00"}],"backgroundTasks":[],"start":0,"total":1,"decisions":[],"hasUnansweredProposal":false,"activeQuestionIndex":null}"#.to_string(),
+                r#"{"messages":[{"type":"user","text":"Delivered fixture request.","queuedPromptId":"fixture-message-7","timestamp":"2026-01-01T00:00:01+00:00"}],"backgroundTasks":[],"start":0,"total":1,"hasUnansweredProposal":false,"activeQuestionIndex":null}"#.to_string(),
                 ),
                 vec![7],
             ),
@@ -4167,17 +4167,6 @@ mod tests {
         let old_created_at = chrono::DateTime::parse_from_rfc3339("2025-12-31T23:59:00Z")
             .unwrap()
             .with_timezone(&chrono::Utc);
-        let pending_decision = AgentDecision {
-            session_id: "fixture-session".to_string(),
-            seq: 1,
-            title: "Old pending decision".to_string(),
-            why: "The fixture keeps this decision pending.".to_string(),
-            considered: Vec::new(),
-            easy_to_change: "Change one fixture value.".to_string(),
-            created_at: old_created_at.to_rfc3339(),
-            review: None,
-            reviewed_at: None,
-        };
         let pending_proposal = AgentProposal {
             session_id: "fixture-session".to_string(),
             seq: 1,
@@ -4186,6 +4175,7 @@ mod tests {
             answer: None,
             resolved_at: None,
             resolution: None,
+            withdrawal_reason: None,
             comment: None,
         };
         let pending_todo = AgentTodo {
@@ -4198,6 +4188,7 @@ mod tests {
             created_at: old_created_at,
             completed_at: None,
             resolution: None,
+            withdrawal_reason: None,
             comment: None,
         };
         let pending_denial = PermissionDeniedOperation {
@@ -4217,12 +4208,10 @@ mod tests {
             let mut session = base_session.clone();
             session.transcript_path = Some(transcript_path.to_path_buf());
             let queued = queued.clone();
-            let pending_decision = pending_decision.clone();
             let pending_proposal = pending_proposal.clone();
             let pending_todo = pending_todo.clone();
             let pending_denial = pending_denial.clone();
             let loaders = RouteLoaders::new(
-                move |_| Ok(vec![pending_decision.clone()]),
                 move |_| Ok(vec![queued.clone()]),
                 |_| Ok(Vec::new()),
                 move |_, ids| {
@@ -4984,10 +4973,9 @@ mod tests {
 
         let mut session = stored_session();
         session.transcript_path = Some(transcript_path.clone());
-        let router = routes_with_decisions_and_queued_prompts_and_peer_out_messages(
+        let router = routes_with_queued_prompts_and_peer_out_messages(
             move |_| Ok(Some(session.clone())),
             |_| Ok(None),
-            |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_, _| Ok(()),
@@ -5029,10 +5017,9 @@ mod tests {
         let queued = saved_prompt(8, "Codex delivered request.");
         let marked_ids = Arc::new(Mutex::new(Vec::new()));
         let mark_log = Arc::clone(&marked_ids);
-        let router = routes_with_decisions_and_queued_prompts_and_peer_out_messages(
+        let router = routes_with_queued_prompts_and_peer_out_messages(
             move |_| Ok(Some(session.clone())),
             |_| Ok(None),
-            |_| Ok(Vec::new()),
             move |_| Ok(vec![queued.clone()]),
             |_| Ok(Vec::new()),
             move |_, ids| {
@@ -5059,7 +5046,7 @@ mod tests {
                 (
                     StatusCode::OK,
                     Some("application/json".to_string()),
-                    r#"{"messages":[{"type":"user","text":"Codex delivered request.","queuedPromptId":"fixture-message-8","timestamp":"2026-01-01T00:00:01+00:00"}],"backgroundTasks":[],"start":0,"total":1,"decisions":[],"hasUnansweredProposal":false,"activeQuestionIndex":null}"#.to_string(),
+                    r#"{"messages":[{"type":"user","text":"Codex delivered request.","queuedPromptId":"fixture-message-8","timestamp":"2026-01-01T00:00:01+00:00"}],"backgroundTasks":[],"start":0,"total":1,"hasUnansweredProposal":false,"activeQuestionIndex":null}"#.to_string(),
                 ),
                 vec![8],
             ),
@@ -5071,7 +5058,6 @@ mod tests {
         let mut session = stored_session();
         session.engine = Engine::Codex;
         let loaders = RouteLoaders::new(
-            |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_, _| Ok(()),
@@ -5108,7 +5094,6 @@ mod tests {
                 }],
                 "start": 0,
                 "total": 0,
-                "decisions": [],
                 "hasUnansweredProposal": false,
                 "activeQuestionIndex": null,
             }),
@@ -5169,10 +5154,9 @@ mod tests {
 
         let mut session = stored_session();
         session.transcript_path = Some(transcript_path);
-        let router = routes_with_decisions_and_queued_prompts_and_peer_out_messages(
+        let router = routes_with_queued_prompts_and_peer_out_messages(
             move |_| Ok(Some(session.clone())),
             |_| Ok(None),
-            |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_, _| Ok(()),
@@ -5186,6 +5170,7 @@ mod tests {
                 "messages": [
                     {
                         "type": "user",
+                        "id": "fixture-prompt-row",
                         "text": "Watch the fixture build.",
                         "rewindId": "fixture-prompt-row",
                     },
@@ -5203,7 +5188,6 @@ mod tests {
                 }],
                 "start": 0,
                 "total": 2,
-                "decisions": [],
                 "hasUnansweredProposal": false,
                 "activeQuestionIndex": null,
             }),
@@ -5223,97 +5207,26 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn background_task_output_route_reads_only_the_task_output_in_its_transcript() {
-        let directory = tempfile::tempdir().unwrap();
-        let transcript_path = directory.path().join("transcript.jsonl");
-        let output_path = directory.path().join("task-output.log");
-        std::fs::write(&output_path, "fixture output\n").unwrap();
-        let router = background_task_output_router(&transcript_path, &output_path);
-        let output_response = router
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri("/sessions/fixture-session/background-tasks/fixture-task-id/output")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        let output_status = output_response.status();
-        let output_cache_policy = output_response
-            .headers()
-            .get(axum::http::header::CACHE_CONTROL)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned);
-        let output = to_bytes(output_response.into_body(), usize::MAX)
-            .await
-            .unwrap()
-            .to_vec();
-        std::fs::write(&output_path, "updated fixture output\n").unwrap();
-        let updated_output_response = router
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri("/sessions/fixture-session/background-tasks/fixture-task-id/output")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        let updated_output = to_bytes(updated_output_response.into_body(), usize::MAX)
-            .await
-            .unwrap()
-            .to_vec();
-        let unknown_task_response = router
-            .oneshot(
-                Request::builder()
-                    .uri("/sessions/fixture-session/background-tasks/other-task/output")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        let unknown_task_status = unknown_task_response.status();
-        let unknown_task = to_bytes(unknown_task_response.into_body(), usize::MAX)
-            .await
-            .unwrap()
-            .to_vec();
-
-        assert_eq!(
-            (
-                output_status,
-                output_cache_policy,
-                output,
-                updated_output,
-                unknown_task_status,
-                unknown_task,
-            ),
-            (
-                StatusCode::OK,
-                Some("no-store".to_string()),
-                b"fixture output\n".to_vec(),
-                b"updated fixture output\n".to_vec(),
-                StatusCode::OK,
-                b"Output is unavailable for this task.".to_vec(),
-            ),
-        );
-    }
-
-    #[tokio::test]
-    async fn codex_background_task_output_route_uses_registered_output_path() {
+    async fn background_task_output_events_include_empty_tails() {
         let directory = tempfile::tempdir().unwrap();
         let output_path = directory.path().join("registered-output.log");
-        std::fs::write(&output_path, "registered fixture output\n").unwrap();
+        std::fs::write(&output_path, "").unwrap();
 
         let mut session = stored_session();
         session.engine = Engine::Codex;
         session.transcript_path = None;
-        let loaders = RouteLoaders::new(
-            |_| Ok(Vec::new()),
+        let loaders = RouteLoaders::new_with_background_task_output_event_stream(
             |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_, _| Ok(()),
             |_| Ok(Vec::new()),
+            |path| {
+                let first_path = path.clone();
+                Ok(Box::pin(stream::iter([
+                    Ok(notify::Event::new(notify::EventKind::Any).add_path(first_path)),
+                    Ok(notify::Event::new(notify::EventKind::Any).add_path(path)),
+                ])))
+            },
         )
         .with_background_task_loader({
             let output_path = output_path.clone();
@@ -5340,7 +5253,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri(
-                        "/sessions/fixture-session/background-tasks/fixture-background-task-id/output",
+                        "/sessions/fixture-session/background-tasks/fixture-background-task-id/output/events",
                     )
                     .body(Body::empty())
                     .unwrap(),
@@ -5348,47 +5261,146 @@ mod tests {
             .await
             .unwrap();
         let status = response.status();
-        let body = to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap()
-            .to_vec();
+        let content_type = response
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let cache_control = response
+            .headers()
+            .get(axum::http::header::CACHE_CONTROL)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let content_options = response
+            .headers()
+            .get(axum::http::header::X_CONTENT_TYPE_OPTIONS)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let mut body = response.into_body().into_data_stream();
+        let first_event = body.next().await.unwrap().unwrap().to_vec();
+        std::fs::write(&output_path, "first output").unwrap();
+        let second_event = body.next().await.unwrap().unwrap().to_vec();
+        std::fs::write(&output_path, "").unwrap();
+        let third_event = body.next().await.unwrap().unwrap().to_vec();
 
         assert_eq!(
-            (status, body),
-            (StatusCode::OK, b"registered fixture output\n".to_vec(),),
+            (
+                status,
+                content_type,
+                cache_control,
+                content_options,
+                first_event,
+                second_event,
+                third_event,
+            ),
+            (
+                StatusCode::OK,
+                Some("text/event-stream".to_owned()),
+                Some("no-store".to_owned()),
+                Some("nosniff".to_owned()),
+                indoc::indoc! {"
+                    data: {\"output\":\"\"}
+
+                "}
+                .as_bytes()
+                .to_vec(),
+                indoc::indoc! {"
+                    data: {\"output\":\"first output\"}
+
+                "}
+                .as_bytes()
+                .to_vec(),
+                indoc::indoc! {"
+                    data: {\"output\":\"\"}
+
+                "}
+                .as_bytes()
+                .to_vec(),
+            ),
         );
     }
 
-    #[cfg(unix)]
     #[tokio::test]
-    async fn background_task_output_route_rejects_symlink_targets() {
-        let directory = tempfile::tempdir().unwrap();
-        let transcript_path = directory.path().join("transcript.jsonl");
-        let output_path = directory.path().join("task-output.log");
-        let target_path = directory.path().join("unrelated.log");
-        std::fs::write(&target_path, "synthetic secret\n").unwrap();
-        std::os::unix::fs::symlink(&target_path, &output_path).unwrap();
-        let router = background_task_output_router(&transcript_path, &output_path);
+    async fn background_task_output_events_route_reports_unavailable_output() {
+        let mut session = stored_session();
+        session.engine = Engine::Codex;
+        session.transcript_path = None;
+        let loaders = empty_route_loaders().with_background_task_loader(|session_id| {
+            Ok((session_id == "fixture-session")
+                .then(|| super::BackgroundTask {
+                    id: "fixture-background-task-id".to_owned(),
+                    description: "Background command".to_owned(),
+                    elapsed_seconds: 1,
+                    kind: super::BackgroundTaskKind::BackgroundTask,
+                    output_path: None,
+                    agent_type: None,
+                })
+                .into_iter()
+                .collect())
+        });
+        let router = routes_with_proposals_and_peer_out_messages(
+            move |id| Ok((id == "fixture-session").then(|| session.clone())),
+            |_| Ok(None),
+            loaders,
+        );
         let response = router
             .oneshot(
                 Request::builder()
-                    .uri("/sessions/fixture-session/background-tasks/fixture-task-id/output")
+                    .uri(
+                        "/sessions/fixture-session/background-tasks/fixture-background-task-id/output/events",
+                    )
                     .body(Body::empty())
                     .unwrap(),
             )
             .await
             .unwrap();
         let status = response.status();
-        let body = to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap()
-            .to_vec();
+        let content_type = response
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let cache_control = response
+            .headers()
+            .get(axum::http::header::CACHE_CONTROL)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let content_options = response
+            .headers()
+            .get(axum::http::header::X_CONTENT_TYPE_OPTIONS)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let mut body = response.into_body().into_data_stream();
+        let event = body.next().await.unwrap().unwrap().to_vec();
+        let stream_state =
+            match tokio::time::timeout(std::time::Duration::from_millis(100), body.next()).await {
+                Err(_) => "pending",
+                Ok(None) => "closed",
+                Ok(Some(Err(_))) => "error",
+                Ok(Some(Ok(_))) => "extra event",
+            };
 
         assert_eq!(
-            (status, body),
+            (
+                status,
+                content_type,
+                cache_control,
+                content_options,
+                event,
+                stream_state,
+            ),
             (
                 StatusCode::OK,
-                b"Output is unavailable for this task.".to_vec(),
+                Some("text/event-stream".to_owned()),
+                Some("no-store".to_owned()),
+                Some("nosniff".to_owned()),
+                indoc::indoc! {"
+                    data: {\"output\":\"Output is unavailable for this task.\"}
+
+                "}
+                .as_bytes()
+                .to_vec(),
+                "pending",
             ),
         );
     }
@@ -5411,10 +5423,9 @@ mod tests {
         let mut session = stored_session();
         session.engine = Engine::Codex;
         session.transcript_path = Some(transcript_path);
-        let router = routes_with_decisions_and_queued_prompts_and_peer_out_messages(
+        let router = routes_with_queued_prompts_and_peer_out_messages(
             move |_| Ok(Some(session.clone())),
             |_| Ok(None),
-            |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_, _| Ok(()),
@@ -5433,7 +5444,7 @@ mod tests {
             (
                 StatusCode::OK,
                 Some("application/json".to_string()),
-                r#"{"messages":[{"type":"tool_in_progress","tool":"exec","target":"cargo check"}],"backgroundTasks":[],"start":0,"total":1,"decisions":[],"hasUnansweredProposal":false,"activeQuestionIndex":null}"#.to_string(),
+                r#"{"messages":[{"type":"tool_in_progress","tool":"exec","target":"cargo check"}],"backgroundTasks":[],"start":0,"total":1,"hasUnansweredProposal":false,"activeQuestionIndex":null}"#.to_string(),
             )
         );
     }
@@ -5465,7 +5476,6 @@ mod tests {
             None
         };
         let loaders = RouteLoaders::new(
-            |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_, _| Ok(()),
@@ -5509,7 +5519,6 @@ mod tests {
                     "backgroundTasks": [],
                     "start": 0,
                     "total": 0,
-                    "decisions": [],
                     "hasUnansweredProposal": false,
                     "activeQuestionIndex": null,
                     "vibeMode": vibe_mode,
@@ -5529,7 +5538,6 @@ mod tests {
         let mut parent = stored_session();
         parent.session_id = "fixture-parent".to_string();
         let loaders = RouteLoaders::new(
-            |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_, _| Ok(()),
@@ -5569,7 +5577,6 @@ mod tests {
                     "backgroundTasks": [],
                     "start": 0,
                     "total": 0,
-                    "decisions": [],
                     "hasUnansweredProposal": false,
                     "activeQuestionIndex": null,
                     "vibeMode": { "mode": "disabled" },

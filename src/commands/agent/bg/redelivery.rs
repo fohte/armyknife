@@ -19,6 +19,15 @@ pub struct RedeliverDetachedArgs {
 
 #[cfg(not(test))]
 pub(super) fn spawn_if_pending(session_id: &str) {
+    if let Err(error) =
+        super::recover_orphaned_workers(session_id, std::time::SystemTime::UNIX_EPOCH, false)
+    {
+        tracing::warn!(
+            event = "agent.bg_worker.killed_worker_scan_failed",
+            session = %session_id,
+            error = %format!("{error:#}"),
+        );
+    }
     match undelivered::has_pending(session_id) {
         Ok(false) => return,
         Ok(true) => {}
@@ -130,6 +139,8 @@ fn redeliver_messages(
                     if remaining.is_zero() {
                         break Err(error);
                     }
+                    // Each delay follows a failed peer send; no state is polled during this retry backoff.
+                    // ast-grep-ignore: no-polling-timer
                     sleep(RETRY_INTERVAL.min(remaining));
                     if now() >= deadline {
                         break Err(error);

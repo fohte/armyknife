@@ -23,7 +23,7 @@ const MAX_CHILD_TURN_READS: usize = 600;
 const MAX_QUEUE_MESSAGE_CHARS: usize = 1 << 20;
 const QUEUE_MESSAGE_TRUNCATION_NOTICE: &str = "[Result truncated to fit the Codex queue input limit; inspect the referenced child turn for the full result.]";
 
-#[derive(Args, Clone, PartialEq, Eq)]
+#[derive(Args, Clone, Debug, PartialEq, Eq)]
 pub struct CodexSubagentStopArgs;
 
 #[derive(Args, Clone, PartialEq, Eq)]
@@ -120,6 +120,7 @@ fn spawn_worker(input: &HookInput) {
         &input.session_id,
         &[
             "agent",
+            "internal",
             "codex-subagent-stop-worker",
             "--session-id",
             &input.session_id,
@@ -332,6 +333,8 @@ where
             Some(status) => return Ok(ChildTurn::Unknown(status.to_owned())),
         }
         if read_number + 1 < max_reads {
+            // This polls thread status snapshots; app-server turn/completed WebSocket events can wake the wait.
+            // ast-grep-ignore: no-polling-timer
             sleep(poll_interval);
         }
     }

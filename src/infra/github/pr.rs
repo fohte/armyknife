@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::client::GitHubClient;
@@ -34,6 +35,9 @@ pub struct PrInfo {
     pub title: String,
     pub state: PrState,
     pub url: String,
+    /// GitHub's merge time, used to compare with persisted agent status timestamps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merged_at: Option<DateTime<Utc>>,
 }
 
 /// Information returned when GitHub creates a pull request.
@@ -60,6 +64,17 @@ pub struct PrProgressInfo {
     pub ci_state: PrCiState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head_sha: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mergeable: Option<PrMergeableState>,
+}
+
+/// GitHub's current mergeability assessment for a pull request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum PrMergeableState {
+    Mergeable,
+    Conflicting,
+    Unknown,
 }
 
 /// Pull request details and head commit SHA used by the watch-web header.
@@ -264,6 +279,7 @@ fn pr_info_from_response(pr: PrResponse) -> PrInfo {
         title: pr.title.unwrap_or_default(),
         state,
         url: pr.html_url.unwrap_or_default(),
+        merged_at: parse_merge_time(pr.merged_at.as_deref()),
     }
 }
 
@@ -288,7 +304,7 @@ impl PrBodyClient for GitHubClient {
 /// Maximum number of branch queries per single GraphQL request.
 /// GitHub GraphQL API has complexity limits; 50 branches keeps us well within bounds.
 const BATCH_SIZE: usize = 50;
-pub(super) const PR_PROGRESS_FIELDS: &str = "number title state url mergedAt headRefOid commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }";
+pub(super) const PR_PROGRESS_FIELDS: &str = "number title state url mergedAt headRefOid mergeable commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }";
 
 #[derive(Clone, Copy)]
 enum BranchPrQueryFields {
@@ -503,7 +519,14 @@ fn parse_pr_node(node: &serde_json::Value) -> Option<PrInfo> {
         title,
         state,
         url,
+        merged_at: parse_merge_time(merged_at),
     })
+}
+
+fn parse_merge_time(value: Option<&str>) -> Option<DateTime<Utc>> {
+    value
+        .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+        .map(|value| value.with_timezone(&Utc))
 }
 
 pub(super) fn parse_pr_progress_node(node: &serde_json::Value) -> Option<PrProgressInfo> {
@@ -532,6 +555,15 @@ pub(super) fn parse_pr_progress_node(node: &serde_json::Value) -> Option<PrProgr
             .get("headRefOid")
             .and_then(serde_json::Value::as_str)
             .map(str::to_string),
+        mergeable: node
+            .get("mergeable")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|state| match state {
+                "MERGEABLE" => Some(PrMergeableState::Mergeable),
+                "CONFLICTING" => Some(PrMergeableState::Conflicting),
+                "UNKNOWN" => Some(PrMergeableState::Unknown),
+                _ => None,
+            }),
     })
 }
 
@@ -539,13 +571,20 @@ pub(super) fn parse_pr_progress_node(node: &serde_json::Value) -> Option<PrProgr
 mod tests {
     use std::collections::HashMap;
 
+    use chrono::{DateTime, Utc};
     use rstest::rstest;
     use serde_json::json;
 
     use super::{
-        BranchPrQuery, PrBodyClient, PrCiState, PrHeadInfo, PrInfo, PrProgressInfo, PrState,
-        UpdatePrBodyParams, parse_pr_node, parse_pr_progress_node,
+        BranchPrQuery, PrBodyClient, PrCiState, PrHeadInfo, PrInfo, PrMergeableState,
+        PrProgressInfo, PrState, UpdatePrBodyParams, parse_pr_node, parse_pr_progress_node,
     };
+
+    fn expected_timestamp(value: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(value)
+            .expect("test timestamp should be valid")
+            .with_timezone(&Utc)
+    }
 
     #[tokio::test]
     async fn batch_lookup_requests_and_returns_pull_request_title() {
@@ -579,6 +618,7 @@ mod tests {
                     title: "A merged change".to_string(),
                     state: PrState::Merged,
                     url: "https://github.com/owner/repo/pull/42".to_string(),
+                    merged_at: Some(expected_timestamp("2025-01-01T00:00:00Z")),
                 }),
             )]),
         );
@@ -594,6 +634,7 @@ mod tests {
             "url": "https://github.com/example-org/example-project/pull/7",
             "mergedAt": null,
             "headRefOid": "head-sha",
+            "mergeable": "CONFLICTING",
             "commits": {
                 "nodes": [{
                     "commit": {
@@ -625,9 +666,11 @@ mod tests {
                         title: "Example change".to_string(),
                         state: PrState::Open,
                         url: "https://github.com/example-org/example-project/pull/7".to_string(),
+                        merged_at: None,
                     },
                     ci_state: PrCiState::InProgress,
                     head_sha: Some("head-sha".to_string()),
+                    mergeable: Some(PrMergeableState::Conflicting),
                 }),
             )]),
         );
@@ -671,6 +714,7 @@ mod tests {
                             title: "Sample change".to_string(),
                             state: PrState::Open,
                             url: "https://github.com/sample-owner/sample-repo/pull/31".to_string(),
+                            merged_at: None,
                         },
                         head_sha: Some("sample-head-sha".to_string()),
                     }),
@@ -746,6 +790,7 @@ mod tests {
             title: "A merged change".to_string(),
             state: PrState::Merged,
             url: "https://github.com/owner/repo/pull/42".to_string(),
+            merged_at: Some(expected_timestamp("2026-10-04T00:00:00Z")),
         }),
     )]
     #[case::closed_unmerged(
@@ -761,6 +806,7 @@ mod tests {
             title: "A closed change".to_string(),
             state: PrState::Closed,
             url: "https://github.com/owner/repo/pull/43".to_string(),
+            merged_at: None,
         }),
     )]
     fn parses_pull_request_title_and_state(
@@ -801,9 +847,50 @@ mod tests {
                     title: "Example change".to_string(),
                     state: PrState::Open,
                     url: "https://github.com/example-org/example-project/pull/7".to_string(),
+                    merged_at: None,
                 },
                 ci_state: expected,
                 head_sha: Some("head-sha".to_string()),
+                mergeable: None,
+            }),
+        );
+    }
+
+    #[rstest]
+    #[case::mergeable("MERGEABLE", PrMergeableState::Mergeable)]
+    #[case::conflicting("CONFLICTING", PrMergeableState::Conflicting)]
+    #[case::unknown("UNKNOWN", PrMergeableState::Unknown)]
+    fn parses_mergeability(#[case] mergeable: &str, #[case] expected: PrMergeableState) {
+        let input = json!({
+            "number": 7,
+            "title": "Example change",
+            "state": "OPEN",
+            "url": "https://github.com/example-org/example-project/pull/7",
+            "mergedAt": null,
+            "headRefOid": "head-sha",
+            "mergeable": mergeable,
+            "commits": {
+                "nodes": [{
+                    "commit": {
+                        "statusCheckRollup": {"state": "SUCCESS"}
+                    }
+                }]
+            },
+        });
+
+        assert_eq!(
+            parse_pr_progress_node(&input),
+            Some(PrProgressInfo {
+                pull_request: PrInfo {
+                    number: 7,
+                    title: "Example change".to_string(),
+                    state: PrState::Open,
+                    url: "https://github.com/example-org/example-project/pull/7".to_string(),
+                    merged_at: None,
+                },
+                ci_state: PrCiState::Successful,
+                head_sha: Some("head-sha".to_string()),
+                mergeable: Some(expected),
             }),
         );
     }

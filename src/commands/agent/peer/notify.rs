@@ -28,6 +28,9 @@ use crate::shared::env_var::{EnvVars, OwnSessionIdSource};
 use crate::shared::log::short_run_id;
 use crate::shared::sanitize::strip_angle_brackets;
 
+mod delivery;
+pub(crate) use delivery::notify_with_receiver_pid;
+
 const MAX_SESSION_ID_SUGGESTIONS: usize = 3;
 const MAX_SESSION_ID_EDIT_DISTANCE: usize = 2;
 const MIN_SESSION_ID_PREFIX_LENGTH: usize = 8;
@@ -377,61 +380,8 @@ pub fn notify(
     from: Option<&str>,
     from_engine_hint: Option<Engine>,
 ) -> Result<Delivery> {
-    ensure_not_self_notify(session_id, from)?;
-    let sessions_dir = store::sessions_dir()?;
-    let mut current_session_id = store::resolve_current_session_id_from(&sessions_dir, session_id)?;
-    loop {
-        let (resolved_session_id, initial_session) =
-            resolve_notification_target(&sessions_dir, &current_session_id)?;
-        current_session_id = resolved_session_id;
-        ensure_not_self_notify(&current_session_id, from)?;
-        if initial_session.sweep_signaled {
-            anyhow::bail!("Session '{current_session_id}' is being stopped; refusing to notify");
-        }
-        let woke_session = initial_session.status == SessionStatus::Paused;
-        if woke_session {
-            wake::wake(&current_session_id)?;
-        }
-
-        let session_wake_lock = store::lock_session_for_wake(&sessions_dir, &current_session_id)?;
-        let (latest_session_id, session) =
-            resolve_notification_target(&sessions_dir, &current_session_id)?;
-        if latest_session_id != current_session_id {
-            drop(session_wake_lock);
-            current_session_id = latest_session_id;
-            continue;
-        }
-
-        ensure_fresh_session(
-            &current_session_id,
-            &initial_session,
-            woke_session,
-            &session,
-        )?;
-        return notify_session(
-            &current_session_id,
-            message,
-            from,
-            from_engine_hint,
-            &session,
-            |_| Ok(None),
-            |session, content| match session.engine {
-                Engine::Claude => {
-                    send_to_claude(&session.session_id, content)?;
-                    Ok(Delivery::Sent)
-                }
-                Engine::Codex => send_to_codex(
-                    &session.session_id,
-                    content,
-                    matches!(
-                        session.status,
-                        SessionStatus::Running | SessionStatus::WaitingInput
-                    ),
-                    codex_steer::send_message,
-                ),
-            },
-        );
-    }
+    notify_with_receiver_pid(session_id, message, from, from_engine_hint)
+        .map(|(delivery, _)| delivery)
 }
 
 fn resolve_notification_target(sessions_dir: &Path, session_id: &str) -> Result<(String, Session)> {
@@ -439,6 +389,11 @@ fn resolve_notification_target(sessions_dir: &Path, session_id: &str) -> Result<
     let session = store::load_session_from(sessions_dir, &current_session_id)?
         .ok_or_else(|| session_not_found_error(&current_session_id))?;
     Ok((current_session_id, session))
+}
+
+fn session_needs_wake(session: &Session) -> bool {
+    session.status == SessionStatus::Paused
+        || (session.archived_at.is_some() && session.status != SessionStatus::Ended)
 }
 
 fn ensure_fresh_session(
@@ -485,6 +440,31 @@ fn notify_session(
     deliver(session, &content)
 }
 
+fn deliver_with_timestamp(
+    sessions_dir: &Path,
+    session: &Session,
+    content: &str,
+    deliver: impl FnOnce(&Session, &str) -> Result<Delivery>,
+) -> Result<Delivery> {
+    let delivery = deliver(session, content)?;
+    if let Err(error) = mark_session_updated_for_delivery(sessions_dir, &session.session_id) {
+        tracing::warn!(
+            event = "agent.peer.notify.timestamp_update_failed",
+            session = %session.session_id,
+            error = %error,
+            "delivered peer message without updating the session timestamp"
+        );
+    }
+    Ok(delivery)
+}
+
+fn mark_session_updated_for_delivery(sessions_dir: &Path, session_id: &str) -> Result<()> {
+    store::update_session_in(sessions_dir, session_id, |session| {
+        session.updated_at = chrono::Utc::now();
+        true
+    })
+}
+
 fn send_to_codex<S>(session_id: &str, content: &str, was_active: bool, steer: S) -> Result<Delivery>
 where
     S: FnOnce(&str, &str) -> codex_steer::Result<()>,
@@ -496,14 +476,15 @@ where
     }
 }
 
-fn send_to_claude(session_id: &str, content: &str) -> Result<()> {
+fn send_to_claude(session_id: &str, content: &str) -> Result<u32> {
     let connection = claude_registry::load_peer_connection(session_id).ok_or_else(|| {
         anyhow::anyhow!("no active Claude Code session registry entry for session {session_id}")
     })?;
     let socket_path = connection
         .messaging_socket_path
         .ok_or_else(|| CcError::NoMessagingSocket(session_id.to_string()))?;
-    claude_messaging::send_message(&socket_path, connection.pid, content)
+    claude_messaging::send_message(&socket_path, connection.pid, content)?;
+    Ok(connection.pid)
 }
 
 /// Best-effort: `from` not resolving to a tracked session (unknown ID, lookup
@@ -627,7 +608,68 @@ mod tests {
             engine,
             model: None,
             effort: None,
+            persistent_skill: None,
         }
+    }
+
+    #[rstest]
+    #[case::success(Ok(Delivery::Sent), Ok(Delivery::Sent), true, true)]
+    #[case::failure(
+        Err("delivery failed"),
+        Err("delivery failed".to_string()),
+        false,
+        false
+    )]
+    fn peer_delivery_updates_the_stopped_session_timestamp_after_success(
+        session_store: TestSessionStore,
+        #[case] delivery: std::result::Result<Delivery, &'static str>,
+        #[case] expected_delivery: std::result::Result<Delivery, String>,
+        #[case] expected_timestamp_updated: bool,
+        #[case] expected_grace_active: bool,
+    ) {
+        let mut session =
+            suggestion_session("fixture-session", SessionStatus::Stopped, Engine::Claude);
+        session.updated_at = Utc::now() - chrono::Duration::seconds(11);
+        let stopped_at = session.updated_at;
+        store::save_session_to(&session_store.sessions_dir, &session).unwrap();
+
+        let _wake_lock =
+            store::lock_session_for_wake(&session_store.sessions_dir, &session.session_id).unwrap();
+        let actual_delivery = notify_session(
+            &session.session_id,
+            "hello",
+            None,
+            None,
+            &session,
+            |_| Ok(None),
+            |session, content| {
+                deliver_with_timestamp(&session_store.sessions_dir, session, content, |_, _| {
+                    match delivery {
+                        Ok(delivery) => Ok(delivery),
+                        Err(error) => Err(anyhow::anyhow!(error)),
+                    }
+                })
+            },
+        )
+        .map_err(|error| error.to_string());
+        let delivered_at =
+            store::load_session_from(&session_store.sessions_dir, &session.session_id)
+                .unwrap()
+                .unwrap()
+                .updated_at;
+
+        assert_eq!(
+            (
+                actual_delivery,
+                delivered_at > stopped_at,
+                Utc::now() - delivered_at < chrono::Duration::seconds(10),
+            ),
+            (
+                expected_delivery,
+                expected_timestamp_updated,
+                expected_grace_active,
+            ),
+        );
     }
 
     fn missing_session_error(
@@ -694,6 +736,7 @@ mod tests {
             engine: Engine::Claude,
             model: None,
             effort: None,
+            persistent_skill: None,
         }
     }
 
@@ -833,8 +876,8 @@ mod tests {
             "a", "agent", "peer", "notify", "--parent", "-m", "hello",
         ])
         .expect("parent notification arguments should parse");
-        let crate::cli::Commands::Agent(crate::commands::agent::AgentCommands::Peer(
-            super::super::PeerCommands::Notify(args),
+        let crate::cli::Commands::Agent(crate::commands::agent::AgentCommands::More(
+            crate::commands::agent::MoreCommands::Peer(super::super::PeerCommands::Notify(args)),
         )) = cli.command
         else {
             panic!("CLI should parse a peer notify command");
@@ -872,7 +915,8 @@ mod tests {
                 )
             },
         );
-        let records = store::watch_web_peer_out_messages_from(&sessions_dir, "child-session")
+        let records = store::WatchWebReadStore::open(&sessions_dir)
+            .watch_web_peer_out_messages("child-session")
             .expect("delivered peer message should be saved");
 
         assert_eq!(
@@ -1259,6 +1303,22 @@ mod tests {
     #[case::ended(SessionStatus::Ended, NotifyReadiness::Refused)]
     fn notify_readiness_cases(#[case] status: SessionStatus, #[case] expected: NotifyReadiness) {
         assert_eq!(notify_readiness(status), expected);
+    }
+
+    #[rstest]
+    #[case::paused(SessionStatus::Paused, false, true)]
+    #[case::archived_stopped(SessionStatus::Stopped, true, true)]
+    #[case::archived_ended(SessionStatus::Ended, true, false)]
+    #[case::running(SessionStatus::Running, false, false)]
+    fn archived_non_ended_sessions_require_waking(
+        #[case] status: SessionStatus,
+        #[case] archived: bool,
+        #[case] expected: bool,
+    ) {
+        let mut session = suggestion_session("fixture-session", status, Engine::Claude);
+        session.archived_at = archived.then(Utc::now);
+
+        assert_eq!(session_needs_wake(&session), expected);
     }
 
     #[rstest]

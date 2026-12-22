@@ -42,6 +42,8 @@ impl MessagingClient for Client {
                     "timed out waiting for Claude messaging socket at tmux location {tmux_location}"
                 );
             }
+            // This polls for the messaging registry entry; a directory watcher can detect its creation.
+            // ast-grep-ignore: no-polling-timer
             thread::sleep(REGISTRY_POLL_INTERVAL);
         }
     }

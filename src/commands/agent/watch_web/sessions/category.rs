@@ -2,14 +2,15 @@ use chrono::{DateTime, Utc};
 
 use crate::commands::agent::store;
 use crate::commands::agent::types::{Session, SessionStatus};
-use crate::commands::agent::user_turn::{UserTurnKind, user_turns};
-use crate::shared::config::{AgentConfig, AgentStatusState};
+use crate::commands::agent::user_turn::UserTurnKind;
+use crate::shared::config::AgentStatusState;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum SessionCategory {
     NeedsAction,
     Later,
+    Waiting,
     InProgress,
     Done,
 }
@@ -25,32 +26,6 @@ pub(super) enum SessionKind {
     Stopped,
     Proposal,
     Todo,
-}
-
-pub(super) fn decision_category_is_done(
-    session: &Session,
-    agent_config: &AgentConfig,
-    has_running_background_task: bool,
-    state: Option<&store::WatchWebSessionState>,
-    now: DateTime<Utc>,
-) -> bool {
-    let turn = user_turns(std::iter::once(session), agent_config)
-        .into_iter()
-        .next()
-        .map(|turn| turn.kind);
-    let agent_status_state = session
-        .agent_status
-        .as_ref()
-        .map(|status| agent_config.status_state(&status.kind));
-    category_for_with_later(
-        session,
-        turn,
-        false,
-        has_running_background_task,
-        agent_status_state,
-        state,
-        now,
-    ) == SessionCategory::Done
 }
 
 pub(super) fn category_for_with_later(
@@ -82,6 +57,63 @@ pub(super) fn category_for_with_later(
             agent_status_state,
         )
     }
+}
+
+pub(super) fn category_with_blockers(
+    category: SessionCategory,
+    waiting_blocker_count: usize,
+    failed_blocker_count: usize,
+    needs_action: bool,
+) -> SessionCategory {
+    let category_with_failure =
+        category_with_failed_blockers(category, waiting_blocker_count, failed_blocker_count);
+    if category_with_failure != category {
+        return category_with_failure;
+    }
+    if waiting_blocker_count > 0 && !needs_action {
+        SessionCategory::Later
+    } else {
+        category
+    }
+}
+
+pub(super) fn category_with_failed_blockers(
+    category: SessionCategory,
+    waiting_blocker_count: usize,
+    failed_blocker_count: usize,
+) -> SessionCategory {
+    if waiting_blocker_count == 0 && failed_blocker_count > 0 {
+        SessionCategory::NeedsAction
+    } else {
+        category
+    }
+}
+
+pub(super) fn categories_with_blockers(
+    category: SessionCategory,
+    category_when_not_later: SessionCategory,
+    blocker_summary: &super::blocker_summary::SessionBlockerSummary,
+    needs_action: bool,
+    watch_web_until_done: bool,
+    blocker_later_disabled: bool,
+) -> (SessionCategory, SessionCategory) {
+    if !watch_web_until_done || blocker_later_disabled {
+        return (category, category_when_not_later);
+    }
+    let waiting_count = blocker_summary.waiting_count.unwrap_or_default();
+    (
+        category_with_blockers(
+            category,
+            waiting_count,
+            blocker_summary.failed_count,
+            needs_action,
+        ),
+        category_with_failed_blockers(
+            category_when_not_later,
+            waiting_count,
+            blocker_summary.failed_count,
+        ),
+    )
 }
 
 pub(super) struct TodoLaterCategoryContext<'a> {
@@ -170,14 +202,28 @@ pub(super) fn category_for(
     agent_status_state: Option<AgentStatusState>,
 ) -> SessionCategory {
     if (turn.is_some()
-        && !(session.status == SessionStatus::Stopped && turn == Some(UserTurnKind::AgentStatus)))
+        && !(matches!(
+            session.status,
+            SessionStatus::Stopped | SessionStatus::Paused | SessionStatus::Ended
+        ) && turn == Some(UserTurnKind::AgentStatus)))
         || session.is_current_tool_named("ExitPlanMode")
     {
         SessionCategory::NeedsAction
-    } else if session.status == SessionStatus::Stopped {
+    } else if matches!(
+        session.status,
+        SessionStatus::Stopped | SessionStatus::Paused
+    ) {
         match agent_status_state {
             Some(AgentStatusState::User) => SessionCategory::NeedsAction,
+            Some(AgentStatusState::Waiting)
+                if session.status == SessionStatus::Paused || !has_running_background_task =>
+            {
+                SessionCategory::Waiting
+            }
             Some(AgentStatusState::Waiting) => SessionCategory::InProgress,
+            Some(AgentStatusState::Done) | None if session.status == SessionStatus::Paused => {
+                SessionCategory::Done
+            }
             Some(AgentStatusState::Done) if !has_running_background_task => SessionCategory::Done,
             Some(AgentStatusState::Done) | None if has_running_background_task => {
                 SessionCategory::InProgress
@@ -246,7 +292,9 @@ pub(super) fn kind_for_with_todo(
         UserTurnKind::Allow => Some(SessionKind::Approve),
         UserTurnKind::Crit | UserTurnKind::Body => Some(SessionKind::Review),
         UserTurnKind::Failed => Some(SessionKind::Error),
-        UserTurnKind::AgentStatus => (!has_running_background_task).then_some(SessionKind::Stopped),
+        UserTurnKind::AgentStatus => (session.status != SessionStatus::Ended
+            && !has_running_background_task)
+            .then_some(SessionKind::Stopped),
         UserTurnKind::Merge => Some(SessionKind::Review),
     }
 }
@@ -255,7 +303,8 @@ pub(super) fn kind_for_with_todo(
 mod tests {
     use super::*;
     use crate::commands::agent::types::{AgentStatus, Engine, TmuxInfo};
-    use crate::shared::config::AgentStatusConfig;
+    use crate::commands::agent::user_turn::user_turns;
+    use crate::shared::config::{AgentConfig, AgentStatusConfig};
     use chrono::TimeZone;
     use rstest::rstest;
     use std::path::PathBuf;
@@ -301,6 +350,7 @@ mod tests {
             engine: Engine::Claude,
             model: None,
             effort: None,
+            persistent_skill: None,
         }
     }
 
@@ -425,6 +475,70 @@ mod tests {
     }
 
     #[rstest]
+    #[case::paused_waiting(
+        SessionStatus::Paused,
+        Some(AgentStatusState::Waiting),
+        None,
+        false,
+        SessionCategory::Waiting
+    )]
+    #[case::paused_waiting_with_background_task(
+        SessionStatus::Paused,
+        Some(AgentStatusState::Waiting),
+        None,
+        true,
+        SessionCategory::Waiting
+    )]
+    #[case::paused_user(
+        SessionStatus::Paused,
+        Some(AgentStatusState::User),
+        Some(UserTurnKind::AgentStatus),
+        false,
+        SessionCategory::NeedsAction
+    )]
+    #[case::paused_done(
+        SessionStatus::Paused,
+        Some(AgentStatusState::Done),
+        None,
+        false,
+        SessionCategory::Done
+    )]
+    #[case::paused_without_status(SessionStatus::Paused, None, None, false, SessionCategory::Done)]
+    #[case::ended_waiting(
+        SessionStatus::Ended,
+        Some(AgentStatusState::Waiting),
+        None,
+        false,
+        SessionCategory::Done
+    )]
+    #[case::ended_user_status(
+        SessionStatus::Ended,
+        Some(AgentStatusState::User),
+        Some(UserTurnKind::AgentStatus),
+        false,
+        SessionCategory::Done
+    )]
+    fn paused_and_ended_sessions_follow_agent_status_rules(
+        #[case] status: SessionStatus,
+        #[case] agent_status_state: Option<AgentStatusState>,
+        #[case] turn: Option<UserTurnKind>,
+        #[case] has_running_background_task: bool,
+        #[case] expected: SessionCategory,
+    ) {
+        let session = session(status);
+
+        assert_eq!(
+            category_for(
+                &session,
+                turn,
+                has_running_background_task,
+                agent_status_state
+            ),
+            expected
+        );
+    }
+
+    #[rstest]
     #[case::configured_user(
         "fixture_user_status",
         AgentStatusState::User,
@@ -446,8 +560,16 @@ mod tests {
         AgentStatusState::Waiting,
         None,
         false,
-        SessionCategory::InProgress,
+        SessionCategory::Waiting,
         Some(SessionKind::Stopped)
+    )]
+    #[case::configured_waiting_with_background_task(
+        "fixture_waiting_status",
+        AgentStatusState::Waiting,
+        None,
+        true,
+        SessionCategory::InProgress,
+        None
     )]
     #[case::configured_done(
         "fixture_done_status",
@@ -477,6 +599,7 @@ mod tests {
         session.agent_status = Some(AgentStatus {
             kind: status_kind.to_string(),
             note: "Waiting for a task result.".to_string(),
+            set_at: None,
         });
         let mut agent_config = AgentConfig::default();
         agent_config
@@ -502,37 +625,248 @@ mod tests {
             (expected_turn, expected_category, expected_kind),
         );
     }
-
-    #[rstest]
-    #[case::done(AgentStatusState::Done, false, true)]
-    #[case::waiting(AgentStatusState::Waiting, false, false)]
-    #[case::user(AgentStatusState::User, false, false)]
-    #[case::done_with_background_task(AgentStatusState::Done, true, false)]
-    fn decision_routing_uses_stopped_status_and_background_task_state(
-        #[case] state: AgentStatusState,
-        #[case] has_running_background_task: bool,
-        #[case] expected_is_done: bool,
-    ) {
-        let status_kind = "fixture_status";
-        let mut session = session(SessionStatus::Stopped);
+    #[test]
+    fn running_session_returns_to_in_progress_while_waiting_status_is_set() {
+        let mut session = session(SessionStatus::Running);
         session.agent_status = Some(AgentStatus {
-            kind: status_kind.to_string(),
-            note: "Waiting for external work.".to_string(),
+            kind: "fixture_waiting_status".to_string(),
+            note: "Waiting for a task result.".to_string(),
+            set_at: None,
         });
-        let mut agent_config = AgentConfig::default();
-        agent_config
-            .statuses
-            .insert(status_kind.to_string(), AgentStatusConfig { state });
 
         assert_eq!(
-            decision_category_is_done(
+            category_for(&session, None, false, Some(AgentStatusState::Waiting)),
+            SessionCategory::InProgress,
+        );
+    }
+
+    #[rstest]
+    #[case::unanswered_todo(
+        true,
+        false,
+        (SessionCategory::NeedsAction, SessionCategory::Waiting)
+    )]
+    #[case::unanswered_proposal(
+        false,
+        true,
+        (SessionCategory::NeedsAction, SessionCategory::NeedsAction)
+    )]
+    fn waiting_status_with_unanswered_items_needs_action(
+        #[case] has_unanswered_todo: bool,
+        #[case] needs_action: bool,
+        #[case] expected: (SessionCategory, SessionCategory),
+    ) {
+        let mut session = session(SessionStatus::Stopped);
+        session.agent_status = Some(AgentStatus {
+            kind: "fixture_waiting_status".to_string(),
+            note: "Waiting for external work.".to_string(),
+            set_at: None,
+        });
+
+        assert_eq!(
+            categories_for_with_todo_later(
                 &session,
-                &agent_config,
-                has_running_background_task,
-                None,
-                Utc::now(),
+                TodoLaterCategoryContext {
+                    turn: None,
+                    needs_action,
+                    has_unanswered_todo,
+                    has_folded_todo: false,
+                    has_running_background_task: false,
+                    agent_status_state: Some(AgentStatusState::Waiting),
+                    state: None,
+                    now: Utc.timestamp_opt(2_000, 0).unwrap(),
+                },
             ),
-            expected_is_done,
+            expected,
+        );
+    }
+
+    #[test]
+    fn active_later_state_keeps_precedence_over_waiting_status() {
+        let mut session = session(SessionStatus::Stopped);
+        session.agent_status = Some(AgentStatus {
+            kind: "fixture_waiting_status".to_string(),
+            note: "Waiting for a task result.".to_string(),
+            set_at: None,
+        });
+        let state = store::WatchWebSessionState {
+            session_id: session.session_id.clone(),
+            later_until: Some(Utc.timestamp_opt(3_000, 0).unwrap()),
+            activity_snapshot: None,
+            until_activity: false,
+            blocker_later_disabled: false,
+            until_done_task_id: None,
+            until_done_targets: None,
+            is_today: false,
+            is_compacting: false,
+            restart_when_idle: false,
+            primary_task_id: None,
+        };
+
+        assert_eq!(
+            category_for_with_later(
+                &session,
+                None,
+                false,
+                false,
+                Some(AgentStatusState::Waiting),
+                Some(&state),
+                Utc.timestamp_opt(2_000, 0).unwrap(),
+            ),
+            SessionCategory::Later,
+        );
+    }
+
+    struct BlockerCategoryInput {
+        status: SessionStatus,
+        waiting_blocker_count: usize,
+        failed_blocker_count: usize,
+        needs_action: bool,
+        watch_web_until_done: bool,
+        blocker_later_disabled: bool,
+    }
+
+    #[rstest]
+    #[case::watch_web_until_done_keeps_later_after_activity(
+        BlockerCategoryInput {
+            status: SessionStatus::Running,
+            waiting_blocker_count: 1,
+            failed_blocker_count: 0,
+            needs_action: false,
+            watch_web_until_done: true,
+            blocker_later_disabled: false,
+        },
+        (SessionCategory::Later, SessionCategory::InProgress)
+    )]
+    #[case::tq_cli_blocker_does_not_force_running_session_to_later(
+        BlockerCategoryInput {
+            status: SessionStatus::Running,
+            waiting_blocker_count: 1,
+            failed_blocker_count: 0,
+            needs_action: false,
+            watch_web_until_done: false,
+            blocker_later_disabled: false,
+        },
+        (SessionCategory::InProgress, SessionCategory::InProgress)
+    )]
+    #[case::tq_cli_blocker_does_not_force_done_session_to_needs_action(
+        BlockerCategoryInput {
+            status: SessionStatus::Ended,
+            waiting_blocker_count: 0,
+            failed_blocker_count: 1,
+            needs_action: false,
+            watch_web_until_done: false,
+            blocker_later_disabled: false,
+        },
+        (SessionCategory::Done, SessionCategory::Done)
+    )]
+    #[case::watch_web_failure_returns_done_session_to_needs_action(
+        BlockerCategoryInput {
+            status: SessionStatus::Ended,
+            waiting_blocker_count: 0,
+            failed_blocker_count: 1,
+            needs_action: false,
+            watch_web_until_done: true,
+            blocker_later_disabled: false,
+        },
+        (SessionCategory::NeedsAction, SessionCategory::NeedsAction)
+    )]
+    #[case::back_now_disables_waiting_blocker_later(
+        BlockerCategoryInput {
+            status: SessionStatus::Running,
+            waiting_blocker_count: 1,
+            failed_blocker_count: 0,
+            needs_action: false,
+            watch_web_until_done: true,
+            blocker_later_disabled: true,
+        },
+        (SessionCategory::InProgress, SessionCategory::InProgress)
+    )]
+    #[case::back_now_disables_failed_blocker_needs_action(
+        BlockerCategoryInput {
+            status: SessionStatus::Ended,
+            waiting_blocker_count: 0,
+            failed_blocker_count: 1,
+            needs_action: false,
+            watch_web_until_done: true,
+            blocker_later_disabled: true,
+        },
+        (SessionCategory::Done, SessionCategory::Done)
+    )]
+    #[case::waiting_blockers_do_not_hide_needs_action(
+        BlockerCategoryInput {
+            status: SessionStatus::Running,
+            waiting_blocker_count: 1,
+            failed_blocker_count: 0,
+            needs_action: true,
+            watch_web_until_done: true,
+            blocker_later_disabled: false,
+        },
+        (SessionCategory::NeedsAction, SessionCategory::NeedsAction)
+    )]
+    #[case::resolved_blockers_release_later_with_until_done_state(
+        BlockerCategoryInput {
+            status: SessionStatus::Running,
+            waiting_blocker_count: 0,
+            failed_blocker_count: 0,
+            needs_action: false,
+            watch_web_until_done: true,
+            blocker_later_disabled: false,
+        },
+        (SessionCategory::InProgress, SessionCategory::InProgress)
+    )]
+    fn blocker_state_updates_the_session_categories(
+        #[case] input: BlockerCategoryInput,
+        #[case] expected: (SessionCategory, SessionCategory),
+    ) {
+        let BlockerCategoryInput {
+            status,
+            waiting_blocker_count,
+            failed_blocker_count,
+            needs_action,
+            watch_web_until_done,
+            blocker_later_disabled,
+        } = input;
+        let mut session = session(status);
+        session.updated_at = Utc.timestamp_opt(2_000, 0).unwrap();
+        let state = store::WatchWebSessionState {
+            session_id: session.session_id.clone(),
+            later_until: None,
+            activity_snapshot: Some(Utc.timestamp_opt(1_000, 0).unwrap()),
+            until_activity: false,
+            blocker_later_disabled,
+            until_done_task_id: watch_web_until_done.then(|| "task-primary".to_string()),
+            until_done_targets: watch_web_until_done.then(|| vec!["requested-target".to_string()]),
+            is_today: false,
+            is_compacting: false,
+            restart_when_idle: false,
+            primary_task_id: None,
+        };
+
+        let category = category_for_with_later(
+            &session,
+            None,
+            needs_action,
+            false,
+            None,
+            Some(&state),
+            Utc.timestamp_opt(2_000, 0).unwrap(),
+        );
+
+        assert_eq!(
+            categories_with_blockers(
+                category,
+                category_for_with_interruption(&session, None, needs_action, false, None,),
+                &super::super::blocker_summary::SessionBlockerSummary {
+                    blockers: Vec::new(),
+                    waiting_count: Some(waiting_blocker_count),
+                    failed_count: failed_blocker_count,
+                },
+                needs_action,
+                watch_web_until_done,
+                state.blocker_later_disabled,
+            ),
+            expected,
         );
     }
 }

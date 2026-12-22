@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { ConversationMessageRow } from '#components/conversation-message-row'
-import type { ChatItem, SessionActions, SessionLinkTarget } from '#types'
+import type { ChatItem, SessionActions, UntilDoneResult } from '#types'
 
 const actions: SessionActions = {
   message: true,
@@ -12,11 +12,9 @@ const actions: SessionActions = {
   rewind: false,
 }
 
-const sessions: SessionLinkTarget[] = []
 const callbacks = {
   onAction: () => Promise.resolve(true),
   onOpenInTerminal: () => undefined,
-  onSelectDecision: () => undefined,
   onSelectSession: () => undefined,
 }
 
@@ -26,8 +24,6 @@ const meta = {
     actions,
     actionsReady: true,
     isMobile: false,
-    selected: false,
-    decisionPosition: undefined,
     message: {
       type: 'assistant',
       text: 'The retry flow is ready for review.',
@@ -35,7 +31,6 @@ const meta = {
     pendingAction: null,
     openInTerminalStatus: null,
     sessionEngine: 'claude',
-    sessions,
     ...callbacks,
   },
 } satisfies Meta<typeof ConversationMessageRow>
@@ -45,6 +40,39 @@ type Story = StoryObj<typeof meta>
 
 export const AssistantMessage: Story = {
   name: 'The assistant message shows formatted conversation text',
+}
+
+export const AssistantMessageActionsAreVisible: Story = {
+  name: 'The assistant toolbar stays above a full-width first line',
+  args: {
+    sessionId: 'session-fixture',
+    message: {
+      type: 'assistant',
+      id: 'message-fixture',
+      text: 'A fictional assistant message continues across the conversation column so its first line reaches the far right edge without losing any characters.',
+    },
+    messageActionsOpen: true,
+  },
+}
+
+export const PhoneAssistantMessageActionsAreVisible: Story = {
+  name: 'The phone assistant message shows its copy menu after a tap',
+  args: {
+    isMobile: true,
+    sessionId: 'session-fixture',
+    message: {
+      type: 'assistant',
+      id: 'message-fixture',
+      text: 'The example check is ready for review.',
+    },
+    messageActionsOpen: true,
+    messageActionsIndex: 0,
+  },
+  render: (args) => (
+    <div style={{ padding: '54px 10px 10px' }}>
+      <ConversationMessageRow {...args} />
+    </div>
+  ),
 }
 
 export const NarrationInConversation: Story = {
@@ -97,24 +125,6 @@ export const AnswerableQuestion: Story = {
   },
 }
 
-export const SelectedDecision: Story = {
-  name: 'A selected decision shows its position in the review',
-  args: {
-    selected: true,
-    decisionPosition: '1 of 1',
-    message: {
-      type: 'decision',
-      seq: 1,
-      title: 'Retry with exponential delay',
-      why: 'A short delay avoids repeating temporary failures immediately.',
-      considered: ['Retry without delay'],
-      easyToChange: 'Adjust the retry delay.',
-      review: null,
-      createdAt: '2026-11-11T09:00:00Z',
-    },
-  },
-}
-
 export const PermissionIsSending: Story = {
   name: 'A permission card shows an approval in progress',
   args: {
@@ -157,5 +167,61 @@ export const VibeModeTurnedOff: Story = {
       timestamp: new Date(2026, 10, 21, 10, 14).toISOString(),
     },
     now: new Date(2026, 10, 21, 10, 30),
+  },
+}
+
+const pullRequestWaitResult = {
+  taskId: 'fixture-wait-6817',
+  targets: [
+    {
+      id: 'https://example.test/org/service/pull/6817',
+      kind: 'github_pull_request',
+      reference: 'https://example.test/org/service/pull/6817',
+      title: 'Retry uploads after a rate limit',
+      url: 'https://example.test/org/service/pull/6817',
+      state: 'resolved',
+    },
+  ],
+  occurredAt: '2030-05-02T10:00:00.000Z',
+} satisfies Omit<UntilDoneResult, 'outcome'>
+
+export const UntilDoneWaitResumed: Story = {
+  name: 'The divider links the pull request that resumed the session',
+  args: {
+    now: new Date('2030-05-02T10:05:00.000Z'),
+    message: {
+      type: 'event',
+      kind: 'armyknife',
+      text: 'Retry uploads after a rate limit was merged · resumed',
+      failed: false,
+      timestamp: '2030-05-02T10:00:00.000Z',
+      untilDoneResult: {
+        outcome: 'resumed',
+        ...pullRequestWaitResult,
+      },
+    },
+  },
+}
+
+export const UntilDoneWaitNeedsAction: Story = {
+  name: 'The divider links a pull request that returned the session to action',
+  args: {
+    now: new Date('2030-05-02T10:05:00.000Z'),
+    message: {
+      type: 'event',
+      kind: 'armyknife',
+      text: 'Retry uploads after a rate limit was closed without merging · needs action',
+      failed: true,
+      timestamp: '2030-05-02T10:00:00.000Z',
+      untilDoneResult: {
+        outcome: 'failed',
+        ...pullRequestWaitResult,
+        targets: pullRequestWaitResult.targets.map((target) => ({
+          ...target,
+          state: 'failed' as const,
+        })),
+        reason: 'The pull request closed before merging.',
+      },
+    },
   },
 }

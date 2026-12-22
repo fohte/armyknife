@@ -16,10 +16,12 @@ See [docs/architecture.md](docs/architecture.md).
 
 ## Development
 
-- Build: `cargo build`
-- Test: `mise run test` (runs tests in srt sandbox to prevent filesystem side effects)
+- Build (for humans): `cargo build`
+- Test (for humans): `mise run test` (runs tests in srt sandbox to prevent filesystem side effects)
+- Agent local verification policy: Do not run Cargo commands that compile or check the project locally, including `cargo build`, `cargo check`, `cargo clippy`, `cargo test`, `cargo run`, `cargo bench`, and `cargo llvm-cov`. Do not run `mise run test`, Vitest, or browser tests in `agent-watch-web` and `agent-watch-desktop` locally. Push changes, open a PR, and verify results with `gh pr checks`.
+- In `agent-watch-web`, user-triggered actions that wait on the server for more than a moment must run as Activity async actions via `useAsyncActionStarter`, rather than leaving a dialog or button pending.
 - Formatting and linting run automatically via lefthook pre-commit
-- Coverage: `cargo llvm-cov` (generates lcov.info, uploaded to Codecov in CI)
+- Coverage (CI): `cargo llvm-cov` generates lcov.info for upload to Codecov.
 
 ## Architecture
 
@@ -40,12 +42,16 @@ Generic framework for interactive document editing:
 ## Standards
 
 - Comments: English (public repo), explain WHY not WHAT
-- Tests: Use `test` skill when writing/running tests. Tests must be isolated without side effects (no shared state, no serial execution)
-- Documentation: Update README.md when adding, changing, or removing commands/subcommands
+- Tests: Use the `test` skill when writing tests (agents do not run them locally; see Agent local verification policy). Tests must be isolated without side effects (no shared state, no serial execution)
+- Documentation:
+  - Keep README.md to a concise overview, installation, a minimal usage example, and links to detailed documentation; add every new documentation file to its index.
+  - Update relevant feature documentation when behavior changes need explanation; command or configuration additions alone do not require README changes.
+  - Point to `--help`, schemas, or source instead of copying exhaustive details. Keep each fact in one document.
+  - Revise existing text instead of accumulating additions, remove obsolete descriptions, and split documents with independent responsibilities. Move a growing feature from one Markdown file into a directory divided by responsibility.
 
 ### Release workflow
 
-Release publication is automated with release-please. After the release PR is automatically merged and the GitHub release is created, run `a update` yourself; do not ask the user to run it. Do not run `a update` immediately after a feature PR merges into `master`, because the release may not exist yet and the update would not include it. You do not need to wait for binary uploads or monitor the asset build. `a update` retries when a published release is missing the asset for the current platform, but it does not wait for the release itself to be created. See the [Release section in README.md](README.md#release).
+After release-please creates a GitHub release, run `a update` yourself without asking the user. Do not run it immediately after a feature PR merges or wait for release asset uploads. See [updates and releases](docs/update.md).
 
 ### Lints
 

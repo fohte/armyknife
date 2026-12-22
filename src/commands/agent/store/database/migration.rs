@@ -247,6 +247,8 @@ fn lock_legacy_files(paths: &[PathBuf]) -> Result<Vec<File>> {
                 Err(std::fs::TryLockError::WouldBlock)
                     if started_at.elapsed() < LEGACY_LOCK_TIMEOUT =>
                 {
+                    // This retries try_lock to enforce a deadline; File::lock would block past that deadline.
+                    // ast-grep-ignore: no-polling-timer
                     std::thread::sleep(LEGACY_LOCK_RETRY);
                 }
                 Err(std::fs::TryLockError::WouldBlock) => {

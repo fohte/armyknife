@@ -6,6 +6,7 @@ use super::state::ToolUse;
 
 #[derive(Clone)]
 pub(super) struct TimedClaudeEvent {
+    pub(super) uuid_id: Option<usize>,
     pub(super) timestamp: Option<DateTime<Utc>>,
     pub(super) effects: Vec<ClaudeEffect>,
 }
@@ -14,6 +15,7 @@ pub(super) struct TimedClaudeEvent {
 pub(super) enum ClaudeEffect {
     FlushTools,
     AssistantText {
+        id: Option<String>,
         text: String,
     },
     Narration {
@@ -30,9 +32,11 @@ pub(super) enum ClaudeEffect {
         images: Vec<UserContentPart>,
         use_user_marker: bool,
         simplify_slash_command: bool,
+        id: Option<String>,
         rewind_id: Option<String>,
     },
     ToolAction {
+        tool_assistant_uuid_id: Option<usize>,
         name: String,
         input: Option<Value>,
         failed: bool,

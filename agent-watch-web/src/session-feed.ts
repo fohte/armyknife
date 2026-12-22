@@ -1,5 +1,11 @@
 import { err, errAsync, ok, Result, ResultAsync } from 'neverthrow'
 
+import { type AgentUsage, isAgentUsage } from '#agent-usage'
+import {
+  isUntilDone,
+  isUntilDoneResult,
+} from '#components/conversation-pane-response'
+import { createEventSourceReconnectScheduler } from '#session-feed/reconnect'
 import { isPullRequest, isSessionTask } from '#session-record-validation'
 import {
   isPageVisible,
@@ -10,17 +16,23 @@ import type { Session, SessionsResponse } from '#types'
 import { isVibeMode } from '#vibe-mode'
 
 type SessionEventSource = {
+  readyState: number
   addEventListener: (type: string, listener: EventListener) => void
   removeEventListener: (type: string, listener: EventListener) => void
   close: () => void
 }
 
+const EVENT_SOURCE_CLOSED = 2
+
 type SessionFeedDependencies = {
   fetcher?: typeof fetch
   createEventSource?: (url: string) => SessionEventSource
-  requestRetryDelayMs?: number
+  reconnectRetryDelayMs?: number
   initialServerVersion?: string | null
   onUpdateAvailable?: (version: string | null) => void
+  onUsage?: (usage: AgentUsage) => void
+  onUsageError?: () => void
+  onReviewDocumentsChange?: () => void
   visibilityTarget?: PageVisibilityTarget
 }
 
@@ -41,28 +53,20 @@ type SessionsFeedResponse =
       mode: 'full'
       token: string
       revision: number
-      workTypeNavLabels?: Record<string, string>
       sessions: Session[]
     }
   | {
       mode: 'delta'
       token: string
       revision: number
-      workTypeNavLabels?: Record<string, string>
       updatedSessions: Session[]
       removedSessionIds: string[]
       sessionOrder: string[]
     }
 
-type SessionElapsedAnchor = {
-  elapsedSeconds: number
-  receivedAt: number
-}
-
 type CurrentSessions = {
   token: string
   response: SessionsResponse
-  elapsedAnchors: ReadonlyMap<string, SessionElapsedAnchor>
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -87,10 +91,19 @@ function isSession(value: unknown): value is Session {
 
   return (
     typeof value['id'] === 'string' &&
+    (value['isEnded'] === undefined || typeof value['isEnded'] === 'boolean') &&
+    (value['isArchived'] === undefined ||
+      typeof value['isArchived'] === 'boolean') &&
+    (value['isClosed'] === undefined ||
+      typeof value['isClosed'] === 'boolean') &&
+    (value['isSweepSignaled'] === undefined ||
+      typeof value['isSweepSignaled'] === 'boolean') &&
     (value['launchId'] === undefined ||
       value['launchId'] === null ||
       typeof value['launchId'] === 'string') &&
     typeof value['isPaused'] === 'boolean' &&
+    (value['restartWhenIdle'] === undefined ||
+      typeof value['restartWhenIdle'] === 'boolean') &&
     (value['activityStatus'] === undefined ||
       value['activityStatus'] === 'working' ||
       value['activityStatus'] === 'waiting' ||
@@ -109,9 +122,19 @@ function isSession(value: unknown): value is Session {
       (typeof value['reviewDocumentCount'] === 'number' &&
         Number.isInteger(value['reviewDocumentCount']) &&
         value['reviewDocumentCount'] >= 0)) &&
+    (value['pendingCardRevision'] === undefined ||
+      typeof value['pendingCardRevision'] === 'string') &&
+    (value['untilDone'] === undefined || isUntilDone(value['untilDone'])) &&
+    (value['untilDoneResult'] === undefined ||
+      isUntilDoneResult(value['untilDoneResult'])) &&
+    (value['untilDoneNeedsAction'] === undefined ||
+      typeof value['untilDoneNeedsAction'] === 'boolean') &&
     (value['workType'] === undefined ||
       value['workType'] === null ||
       typeof value['workType'] === 'string') &&
+    (value['workTypeNavLabel'] === undefined ||
+      value['workTypeNavLabel'] === null ||
+      typeof value['workTypeNavLabel'] === 'string') &&
     typeof category === 'string' &&
     (kind === null || typeof kind === 'string') &&
     typeof value['title'] === 'string' &&
@@ -128,13 +151,6 @@ function isSession(value: unknown): value is Session {
   )
 }
 
-function isWorkTypeNavLabels(value: unknown): value is Record<string, string> {
-  return (
-    isRecord(value) &&
-    Object.values(value).every((label) => typeof label === 'string')
-  )
-}
-
 function isSessionArray(value: unknown): value is Session[] {
   return Array.isArray(value) && value.every(isSession)
 }
@@ -146,16 +162,11 @@ function isStringArray(value: unknown): value is string[] {
 }
 
 function isSessionsFeedResponse(value: unknown): value is SessionsFeedResponse {
-  const workTypeNavLabels = isRecord(value)
-    ? value['workTypeNavLabels']
-    : undefined
-
   if (
     !isRecord(value) ||
     typeof value['token'] !== 'string' ||
     value['token'].length === 0 ||
-    typeof value['revision'] !== 'number' ||
-    (workTypeNavLabels !== undefined && !isWorkTypeNavLabels(workTypeNavLabels))
+    typeof value['revision'] !== 'number'
   ) {
     return false
   }
@@ -203,91 +214,69 @@ function fetchSessions(
 function applySessionsFeedResponse(
   body: SessionsFeedResponse,
   current: CurrentSessions | null,
-  receivedAt: number,
 ): Result<CurrentSessions, Error> {
   if (body.mode === 'full') {
     const response: SessionsResponse = {
       revision: body.revision,
       sessions: body.sessions,
-      ...(body.workTypeNavLabels === undefined
-        ? {}
-        : { workTypeNavLabels: body.workTypeNavLabels }),
     }
-    const elapsedAnchors = new Map(
-      body.sessions.map((session): [string, SessionElapsedAnchor] => [
-        session.id,
-        { elapsedSeconds: session.elapsedSeconds, receivedAt },
-      ]),
-    )
-    return ok({ token: body.token, response, elapsedAnchors })
+    return ok({ token: body.token, response })
   }
 
   if (current === null) {
     return err(new Error('Session delta arrived before a full response'))
   }
 
-  const elapsedAnchors = new Map(current.elapsedAnchors)
   const sessionsById = new Map<string, Session>()
   for (const session of current.response.sessions) {
     sessionsById.set(session.id, session)
   }
   for (const id of body.removedSessionIds) {
     sessionsById.delete(id)
-    elapsedAnchors.delete(id)
   }
   for (const session of body.updatedSessions) {
     sessionsById.set(session.id, session)
-    elapsedAnchors.set(session.id, {
-      elapsedSeconds: session.elapsedSeconds,
-      receivedAt,
-    })
   }
 
   const sessions: Session[] = []
   for (const id of body.sessionOrder) {
     const session = sessionsById.get(id)
-    const elapsedAnchor = elapsedAnchors.get(id)
-    if (session === undefined || elapsedAnchor === undefined) {
+    if (session === undefined) {
       return err(new Error('Session delta is invalid'))
     }
-    const elapsedSecondsSinceAnchor = Math.floor(
-      Math.max(0, receivedAt - elapsedAnchor.receivedAt) / 1_000,
-    )
-    sessions.push({
-      ...session,
-      elapsedSeconds: elapsedAnchor.elapsedSeconds + elapsedSecondsSinceAnchor,
-    })
+    sessions.push(session)
   }
   if (
     new Set(body.sessionOrder).size !== body.sessionOrder.length ||
-    sessions.length !== sessionsById.size ||
-    sessions.length !== elapsedAnchors.size
+    sessions.length !== sessionsById.size
   ) {
     return err(new Error('Session delta is invalid'))
   }
 
-  const workTypeNavLabels =
-    body.workTypeNavLabels ?? current.response.workTypeNavLabels
   const response: SessionsResponse = {
     revision: body.revision,
     sessions,
-    ...(workTypeNavLabels === undefined ? {} : { workTypeNavLabels }),
   }
-  return ok({ token: body.token, response, elapsedAnchors })
+  return ok({ token: body.token, response })
 }
 
 export function startSessionFeed(
   onSessions: (
     response: SessionsResponse,
     changedSessionIds: readonly string[],
+    changedSessions: readonly Session[],
+    removedSessionIds: readonly string[],
   ) => void,
   onError: (message: string | null) => void,
   {
     fetcher = fetch,
     createEventSource = (url) => new EventSource(url),
-    requestRetryDelayMs = 2_000,
+    reconnectRetryDelayMs = 2_000,
     initialServerVersion = readInitialServerVersion(),
     onUpdateAvailable,
+    onUsage,
+    onUsageError,
+    onReviewDocumentsChange,
     visibilityTarget = typeof document === 'undefined' ? undefined : document,
   }: SessionFeedDependencies = {},
 ) {
@@ -298,13 +287,11 @@ export function startSessionFeed(
   let requestError = false
   let streamError = false
   let currentSessions: CurrentSessions | null = null
-  let requestRetryTimer: ReturnType<typeof setTimeout> | null = null
-  let reconnectPollTimer: ReturnType<typeof setInterval> | null = null
   let eventSource: SessionEventSource | null = null
 
   const reportStatus = () => {
     if (requestError) {
-      onError('Unable to load sessions. Retrying…')
+      onError('Unable to load sessions. Waiting for a stream update…')
     } else if (streamError) {
       onError('Connection lost. Reconnecting…')
     } else {
@@ -312,27 +299,10 @@ export function startSessionFeed(
     }
   }
 
-  const clearRequestRetry = () => {
-    if (requestRetryTimer !== null) {
-      clearTimeout(requestRetryTimer)
-      requestRetryTimer = null
-    }
-  }
-
-  const scheduleRequestRetry = () => {
-    if (requestRetryTimer === null) {
-      requestRetryTimer = setTimeout(() => {
-        requestRetryTimer = null
-        refresh()
-      }, requestRetryDelayMs)
-    }
-  }
-
   const reportRequestError = () => {
     if (active && visible) {
       requestError = true
       reportStatus()
-      scheduleRequestRetry()
     }
   }
 
@@ -346,34 +316,47 @@ export function startSessionFeed(
             const previousSessionIds =
               currentSessions?.response.sessions.map((session) => session.id) ??
               []
-            const applied = applySessionsFeedResponse(
-              body,
-              currentSessions,
-              Date.now(),
-            )
+            const applied = applySessionsFeedResponse(body, currentSessions)
             if (applied.isErr()) {
               reportRequestError()
               return
             }
 
             currentSessions = applied.value
-            const changedSessionIds =
-              body.mode === 'full'
-                ? [
-                    ...new Set([
-                      ...previousSessionIds,
-                      ...body.sessions.map((session) => session.id),
-                    ]),
-                  ]
-                : [
-                    ...new Set([
-                      ...body.updatedSessions.map((session) => session.id),
-                      ...body.removedSessionIds,
-                    ]),
-                  ]
-            onSessions(currentSessions.response, changedSessionIds)
+            let changedSessionIds: string[]
+            let changedSessions: readonly Session[]
+            let removedSessionIds: readonly string[]
+            if (body.mode === 'full') {
+              const currentSessionIds = new Set(
+                body.sessions.map((session) => session.id),
+              )
+              changedSessions = body.sessions
+              removedSessionIds = previousSessionIds.filter(
+                (id) => !currentSessionIds.has(id),
+              )
+              changedSessionIds = [
+                ...new Set([
+                  ...previousSessionIds,
+                  ...body.sessions.map((session) => session.id),
+                ]),
+              ]
+            } else {
+              changedSessions = body.updatedSessions
+              removedSessionIds = body.removedSessionIds
+              changedSessionIds = [
+                ...new Set([
+                  ...body.updatedSessions.map((session) => session.id),
+                  ...body.removedSessionIds,
+                ]),
+              ]
+            }
+            onSessions(
+              currentSessions.response,
+              changedSessionIds,
+              changedSessions,
+              removedSessionIds,
+            )
             requestError = false
-            clearRequestRetry()
             reportStatus()
           }
         },
@@ -412,8 +395,9 @@ export function startSessionFeed(
     }
     streamError = true
     reportStatus()
-    if (reconnectPollTimer === null) {
-      reconnectPollTimer = setInterval(refresh, requestRetryDelayMs)
+    if (eventSource?.readyState === EVENT_SOURCE_CLOSED) {
+      stopEventSource()
+      reconnectScheduler.schedule()
     }
   }
   const onServerVersion: EventListener = (event) => {
@@ -430,15 +414,44 @@ export function startSessionFeed(
         : null,
     )
   }
+  const onUsageEvent: EventListener = (event) => {
+    if (!active || !visible) {
+      return
+    }
+    const data = 'data' in event ? event.data : null
+    const parsed =
+      typeof data === 'string'
+        ? Result.fromThrowable(
+            () => JSON.parse(data) as unknown,
+            toSessionFeedError,
+          )()
+        : err(new Error('Usage event is invalid'))
+
+    parsed.match(
+      (value) => {
+        if (isAgentUsage(value)) {
+          onUsage?.(value)
+        } else {
+          onUsageError?.()
+        }
+      },
+      () => onUsageError?.(),
+    )
+  }
+  const onUsageErrorEvent: EventListener = () => {
+    if (active && visible) {
+      onUsageError?.()
+    }
+  }
+  const onReviewDocumentsEvent: EventListener = () => {
+    if (active && visible) onReviewDocumentsChange?.()
+  }
   const onConnectionOpen: EventListener = () => {
     if (!active || !visible) {
       return
     }
     streamError = false
-    if (reconnectPollTimer !== null) {
-      clearInterval(reconnectPollTimer)
-      reconnectPollTimer = null
-    }
+    reconnectScheduler.reset()
     reportStatus()
     refresh()
   }
@@ -450,9 +463,17 @@ export function startSessionFeed(
     eventSource = createEventSource('/api/events')
     eventSource.addEventListener('sessions', onSessionsEvent)
     eventSource.addEventListener('version', onServerVersion)
+    eventSource.addEventListener('usage', onUsageEvent)
+    eventSource.addEventListener('usage-error', onUsageErrorEvent)
+    eventSource.addEventListener('review-documents', onReviewDocumentsEvent)
     eventSource.addEventListener('error', onConnectionError)
     eventSource.addEventListener('open', onConnectionOpen)
   }
+
+  const reconnectScheduler = createEventSourceReconnectScheduler(
+    reconnectRetryDelayMs,
+    startEventSource,
+  )
 
   const stopEventSource = () => {
     if (eventSource === null) {
@@ -460,6 +481,9 @@ export function startSessionFeed(
     }
     eventSource.removeEventListener('sessions', onSessionsEvent)
     eventSource.removeEventListener('version', onServerVersion)
+    eventSource.removeEventListener('usage', onUsageEvent)
+    eventSource.removeEventListener('usage-error', onUsageErrorEvent)
+    eventSource.removeEventListener('review-documents', onReviewDocumentsEvent)
     eventSource.removeEventListener('error', onConnectionError)
     eventSource.removeEventListener('open', onConnectionOpen)
     eventSource.close()
@@ -474,11 +498,7 @@ export function startSessionFeed(
     visible = nextVisible
     if (!visible) {
       refreshQueued = false
-      clearRequestRetry()
-      if (reconnectPollTimer !== null) {
-        clearInterval(reconnectPollTimer)
-        reconnectPollTimer = null
-      }
+      reconnectScheduler.clear()
       requestError = false
       streamError = false
       reportStatus()
@@ -500,11 +520,7 @@ export function startSessionFeed(
 
   return () => {
     active = false
-    clearRequestRetry()
-    if (reconnectPollTimer !== null) {
-      clearInterval(reconnectPollTimer)
-      reconnectPollTimer = null
-    }
+    reconnectScheduler.clear()
     unsubscribeVisibility()
     stopEventSource()
   }

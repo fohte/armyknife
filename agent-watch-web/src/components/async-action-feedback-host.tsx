@@ -19,8 +19,12 @@ type AsyncActionFeedbackHostProps = {
   openActivity: (id?: number) => void
   closeActivity: () => void
   closeWithWorktree: (id: number) => void
+  discardChanges?: (id: number) => void
+  reviewDiscardAgain?: (id: number) => void
   openInTerminal: (id: number) => void
+  openSession?: (id: number) => void
   showCommandOutput: (id: number) => void
+  openDraftConflict?: (id: number) => void
 }
 
 export function AsyncActionFeedbackHost({
@@ -37,8 +41,12 @@ export function AsyncActionFeedbackHost({
   openActivity,
   closeActivity,
   closeWithWorktree,
+  discardChanges,
+  reviewDiscardAgain,
   openInTerminal,
+  openSession,
   showCommandOutput,
+  openDraftConflict = () => undefined,
 }: AsyncActionFeedbackHostProps) {
   const ordered = [...actions].sort(
     (left, right) => right.createdAt - left.createdAt,
@@ -98,8 +106,24 @@ export function AsyncActionFeedbackHost({
               onCloseKeepWorktree={() => {
                 closeWithWorktree(id)
               }}
+              onDiscardChanges={() => {
+                discardChanges?.(id)
+              }}
+              onReviewDiscardAgain={() => {
+                reviewDiscardAgain?.(id)
+              }}
+              {...(openSession === undefined
+                ? {}
+                : {
+                    onOpenSession: () => {
+                      openSession(id)
+                    },
+                  })}
               onShowOutput={() => {
                 showCommandOutput(id)
+              }}
+              onCompareDraftConflict={() => {
+                openDraftConflict(id)
               }}
             />
           )
@@ -138,7 +162,7 @@ export function AsyncActionFeedbackHost({
             {ordered.length === 0 ? (
               <div className="async-action-empty">
                 <p>No recent activity.</p>
-                <p>Merge, Close, Rewind and command results appear here.</p>
+                <p>Session results and command activity appear here.</p>
               </div>
             ) : null}
             <div className="async-action-activity-list">
@@ -163,10 +187,26 @@ export function AsyncActionFeedbackHost({
                     onCloseKeepWorktree={() => {
                       closeWithWorktree(action.id)
                     }}
+                    onDiscardChanges={() => {
+                      closeActivity()
+                      discardChanges?.(action.id)
+                    }}
+                    onReviewDiscardAgain={() => {
+                      closeActivity()
+                      reviewDiscardAgain?.(action.id)
+                    }}
                     onOpenInTerminal={() => {
                       closeActivity()
                       openInTerminal(action.id)
                     }}
+                    {...(openSession === undefined
+                      ? {}
+                      : {
+                          onOpenSession: () => {
+                            closeActivity()
+                            openSession(action.id)
+                          },
+                        })}
                     onShowOutput={() => {
                       closeActivity()
                       showCommandOutput(action.id)

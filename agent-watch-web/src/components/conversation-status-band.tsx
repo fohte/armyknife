@@ -1,6 +1,7 @@
 import '#components/conversation-status-band.css'
 
 import { Button } from '@fohte/ui/button'
+import { Hourglass } from 'lucide-react'
 import { useId, useState } from 'react'
 
 import { useBackgroundTaskElapsedSeconds } from '#components/background-task-elapsed-context'
@@ -13,6 +14,7 @@ import { useLiveElapsedOffsetSeconds } from '#use-live-elapsed-offset-seconds'
 type ConversationStatusBandProps = {
   state: ConversationStatusBandState | null
   elapsedSeconds: number
+  sessionId?: string | undefined
   activeTool: ToolOperation | undefined
   backgroundTasks: readonly BackgroundTask[]
   isMobile?: boolean
@@ -34,8 +36,14 @@ const statusLabels: Record<ConversationStatusBandState['kind'], string> = {
   waiting: 'Waiting',
 }
 
-function WorkingTitle({ elapsedSeconds }: { elapsedSeconds: number }) {
-  const startedAt = useSessionElapsedStartedAt()
+function WorkingTitle({
+  elapsedSeconds,
+  sessionId,
+}: {
+  elapsedSeconds: number
+  sessionId?: string | undefined
+}) {
+  const startedAt = useSessionElapsedStartedAt(sessionId)
   if (startedAt === null) {
     return <>Working · {formatElapsedTime(elapsedSeconds)}</>
   }
@@ -60,6 +68,7 @@ function LiveWorkingTitle({
 export function ConversationStatusBand({
   state,
   elapsedSeconds,
+  sessionId,
   activeTool,
   backgroundTasks,
   isMobile = false,
@@ -79,7 +88,7 @@ export function ConversationStatusBand({
     isReview || state.kind === 'question' || state.kind === 'permission'
   const title =
     state.kind === 'working' ? (
-      <WorkingTitle elapsedSeconds={elapsedSeconds} />
+      <WorkingTitle elapsedSeconds={elapsedSeconds} sessionId={sessionId} />
     ) : state.kind === 'background-tasks' ? (
       `Background tasks (${String(backgroundTasks.length)})`
     ) : (
@@ -179,7 +188,15 @@ export function ConversationStatusBand({
             }
       }
     >
-      <span className="conversation-status-band-dot" aria-hidden="true" />
+      {state.kind === 'waiting' ? (
+        <Hourglass
+          className="conversation-status-band-hourglass"
+          aria-hidden="true"
+          size={14}
+        />
+      ) : (
+        <span className="conversation-status-band-dot" aria-hidden="true" />
+      )}
       <strong className="conversation-status-band-label">{title}</strong>
       {hasInlineDetail ? (
         <span className="conversation-status-band-separator" aria-hidden="true">

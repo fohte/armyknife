@@ -4,6 +4,7 @@ import {
   type ConversationMessageRowProps,
   renderConversationMessage,
 } from '#components/conversation-message'
+import { MarkdownCommandContextProvider } from '#components/markdown-command-context'
 
 function areConversationMessagePropsEqual(
   previous: ConversationMessageRowProps,
@@ -24,10 +25,14 @@ function areConversationMessagePropsEqual(
     case 'user_with_content':
       return (
         previous.conversationIndex === next.conversationIndex &&
+        previous.sessionId === next.sessionId &&
         previous.actions?.rewind === next.actions?.rewind &&
+        previous.undelivered === next.undelivered &&
         previous.onSelectSession === next.onSelectSession &&
         previous.onRewind === next.onRewind &&
-        previous.sessions === next.sessions
+        previous.messageActionsOpen === next.messageActionsOpen &&
+        previous.messageActionsIndex === next.messageActionsIndex &&
+        previous.onMobileMessageTap === next.onMobileMessageTap
       )
     case 'peer':
     case 'subagent_report':
@@ -40,7 +45,9 @@ function areConversationMessagePropsEqual(
         previous.onCommandStarted === next.onCommandStarted &&
         previous.sessionId === next.sessionId &&
         previous.onRewind === next.onRewind &&
-        previous.sessions === next.sessions
+        previous.messageActionsOpen === next.messageActionsOpen &&
+        previous.messageActionsIndex === next.messageActionsIndex &&
+        previous.onMobileMessageTap === next.onMobileMessageTap
       )
     case 'question':
       return (
@@ -50,13 +57,6 @@ function areConversationMessagePropsEqual(
         previous.onOpenInTerminal === next.onOpenInTerminal &&
         previous.openInTerminalStatus === next.openInTerminalStatus &&
         previous.sessionEngine === next.sessionEngine
-      )
-    case 'decision':
-      return (
-        previous.selected === next.selected &&
-        previous.decisionPosition === next.decisionPosition &&
-        previous.onSelectDecision === next.onSelectDecision &&
-        previous.onAction === next.onAction
       )
     case 'proposal':
       return previous.onAction === next.onAction
@@ -90,5 +90,19 @@ function areConversationMessagePropsEqual(
 export const ConversationMessageRow = memo(function ConversationMessageRow(
   props: ConversationMessageRowProps,
 ) {
-  return renderConversationMessage(props)
+  const content = renderConversationMessage(props)
+  const sourceSession =
+    props.message.type === 'proposal' || props.message.type === 'todo'
+      ? props.message.sourceSession
+      : undefined
+  if (sourceSession === undefined) return content
+
+  return (
+    <MarkdownCommandContextProvider
+      sessionId={sourceSession.id}
+      sessionTitle={sourceSession.title}
+    >
+      {content}
+    </MarkdownCommandContextProvider>
+  )
 }, areConversationMessagePropsEqual)

@@ -127,6 +127,9 @@ pub struct Session {
     /// Workflow skill name that identifies this session's work type.
     #[serde(default)]
     pub work_type: Option<String>,
+    /// Delivery state for the current Claude persistent work type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persistent_skill: Option<PersistentSkillState>,
     /// When true, this session explicitly enabled vibe mode.
     #[serde(default, skip_serializing_if = "is_false")]
     pub vibe_enabled: bool,
@@ -223,6 +226,32 @@ pub struct Session {
     pub effort: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PersistentSkillState {
+    pub skill_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill_path: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version_in_context: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_skill_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub injected_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<PersistentSkillDelivery>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PersistentSkillDelivery {
+    pub version: String,
+    #[serde(default)]
+    pub budget: usize,
+    pub next_part: usize,
+    pub parts: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WebUiRegistration {
@@ -258,6 +287,8 @@ pub struct SessionPrContext {
     pub repo: String,
     pub branch: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checklist_item_id: Option<String>,
 }
 
@@ -270,6 +301,11 @@ mod tests {
         // Existing on-disk sessions predate these fields and must still load.
         let json = serde_json::json!({
             "session_id": "legacy",
+            "pr_context": {
+                "owner": "legacy-owner",
+                "repo": "legacy-repo",
+                "branch": "legacy-branch"
+            },
             "cwd": "/tmp/legacy",
             "transcript_path": null,
             "tmux_info": null,
@@ -316,7 +352,22 @@ mod tests {
                     false,
                     BTreeSet::new(),
                 ),
-                (None, false, false, None, Vec::new(), None, None, Vec::new()),
+                (
+                    None,
+                    false,
+                    false,
+                    Some(SessionPrContext {
+                        owner: "legacy-owner".to_string(),
+                        repo: "legacy-repo".to_string(),
+                        branch: "legacy-branch".to_string(),
+                        worktree_path: None,
+                        checklist_item_id: None,
+                    }),
+                    Vec::new(),
+                    None,
+                    None,
+                    Vec::new(),
+                ),
             )
         );
     }

@@ -17,6 +17,7 @@ const meta = {
     laterTimesError: false,
     isSubmitting: false,
     onSelect: () => {},
+    onOpenWaitPalette: () => {},
     onBackNow: () => {},
     onClose: () => {},
   },
@@ -25,8 +26,8 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-export const MenuOffersFiveReturnTimes: Story = {
-  name: 'The menu shows five return times for an active session',
+export const MenuShowsSixChoices: Story = {
+  name: 'The menu shows six choices after its five return times',
 }
 
 export const MenuShowsBackNow: Story = {
@@ -35,8 +36,24 @@ export const MenuShowsBackNow: Story = {
 }
 
 export const IPhoneLaterSheet: Story = {
-  name: 'The iPhone shows the existing Later choices in a bottom sheet',
+  name: 'The iPhone shows the wait palette action in the Later sheet',
   args: { isMobile: true },
+  decorators: [
+    (Story) => (
+      <div
+        className="story-mobile-layout"
+        data-layout="mobile"
+        style={{ width: '390px', height: '844px', position: 'relative' }}
+      >
+        <Story />
+      </div>
+    ),
+  ],
+}
+
+export const IPhoneLaterSheetShowsBackNow: Story = {
+  args: { isMobile: true, isLater: true },
+  name: 'The iPhone Later sheet offers the wait palette and Back now',
   decorators: [
     (Story) => (
       <div

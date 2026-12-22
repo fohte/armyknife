@@ -1522,6 +1522,7 @@ mod tests {
                     title: "Existing pull request".to_string(),
                     state: PrState::Open,
                     url: format!("https://github.com/{owner}/{repo}/pull/{number}"),
+                    merged_at: None,
                 }))
         }
 
@@ -2912,6 +2913,7 @@ mod tests {
                         owner: "sample-owner".to_string(),
                         repo: "sample-repository".to_string(),
                         branch: "cwd-branch".to_string(),
+                        worktree_path: None,
                         checklist_item_id: None,
                     }),
                     vec![pr_url],

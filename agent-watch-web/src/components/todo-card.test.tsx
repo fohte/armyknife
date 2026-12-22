@@ -837,24 +837,71 @@ it('rejects a task with the trimmed optional comment', async () => {
   })
 })
 
-it('shows a withdrawn task as distinct from a completed task', () => {
+it('shows only the heading and title for a withdrawn task with a saved comment', () => {
+  const title = 'Check the updated layout on a phone'
   renderCard(
-    props({ resolution: 'withdrawn', defaultComment: 'The plan changed.' }),
+    props({
+      title,
+      resolution: 'withdrawn',
+      defaultComment: 'The plan changed.',
+    }),
   )
 
   const snapshot = () => ({
-    status: container.querySelector('h2')?.textContent,
-    resolution: container
-      .querySelector('.chat-todo-card')
-      ?.getAttribute('data-resolution'),
+    label: container.querySelector('article')?.getAttribute('aria-label'),
+    headings: Array.from(
+      container.querySelectorAll('h2, h3'),
+      (heading) => heading.textContent,
+    ),
+    children: Array.from(
+      container.querySelector('article')?.children ?? [],
+      (child) => child.tagName,
+    ),
     comment: container.querySelector('.chat-todo-completed-comment')
       ?.textContent,
-    buttonCount: container.querySelectorAll('.chat-todo-footer button').length,
+    buttonCount: container.querySelectorAll('button').length,
   })
   expect(snapshot()).toEqual({
-    status: 'To-do · withdrawn',
-    resolution: 'withdrawn',
-    comment: 'The plan changed.',
+    label: 'User task, withdrawn',
+    headings: ['To-do · withdrawn', title],
+    children: ['H2', 'H3'],
+    comment: undefined,
+    buttonCount: 0,
+  })
+})
+
+it('shows the session end time in a withdrawn to-do heading', () => {
+  const title = 'Check the updated layout on a phone'
+  renderCard(
+    props({
+      title,
+      resolution: 'withdrawn',
+      sessionEndedAt: new Date(2026, 10, 21, 14, 32).toISOString(),
+      now: new Date(2026, 10, 21),
+    }),
+  )
+
+  const snapshot = () => {
+    const note = container.querySelector<HTMLElement>(
+      '.chat-withdrawn-card-note',
+    )
+    return {
+      label: container.querySelector('article')?.getAttribute('aria-label'),
+      headings: Array.from(
+        container.querySelectorAll('h2, h3'),
+        (heading) => heading.textContent,
+      ),
+      lightText: note?.textContent,
+      lightWeight: note === null ? null : getComputedStyle(note).fontWeight,
+      buttonCount: container.querySelectorAll('button').length,
+    }
+  }
+
+  expect(snapshot()).toEqual({
+    label: 'User task, withdrawn',
+    headings: ['To-do · withdrawn · session ended 14:32', title],
+    lightText: ' · session ended 14:32',
+    lightWeight: '400',
     buttonCount: 0,
   })
 })

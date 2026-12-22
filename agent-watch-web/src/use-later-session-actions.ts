@@ -40,9 +40,14 @@ export function useLaterSessionActions({
   setLaterExpanded,
 }: UseLaterSessionActionsOptions) {
   const [laterSessionId, setLaterSessionId] = useState<string | null>(null)
+  const [waitPaletteOpen, setWaitPaletteOpen] = useState(false)
+  const [waitPaletteSubmissionError, setWaitPaletteSubmissionError] = useState<
+    string | null
+  >(null)
   const [laterTimes, setLaterTimes] = useState<LaterPresetTimes | null>(null)
   const [laterTimesError, setLaterTimesError] = useState(false)
   const laterSubmissionInFlight = useRef(false)
+  const [laterSubmissionPending, setLaterSubmissionPending] = useState(false)
   const laterRequestId = useRef(0)
 
   const openLater = useCallback(
@@ -51,6 +56,8 @@ export function useLaterSessionActions({
       setLaterTimes(null)
       setLaterTimesError(false)
       setLaterSessionId(id)
+      setWaitPaletteOpen(false)
+      setWaitPaletteSubmissionError(null)
       setError(null)
       void getLaterPresetTimes().match(
         (times) => {
@@ -72,16 +79,30 @@ export function useLaterSessionActions({
   const closeLater = useCallback(() => {
     laterRequestId.current += 1
     setLaterSessionId(null)
+    setWaitPaletteOpen(false)
+    setWaitPaletteSubmissionError(null)
+  }, [])
+
+  const openWaitPalette = useCallback((sessionId: string) => {
+    setLaterSessionId(sessionId)
+    setWaitPaletteOpen(true)
+    setWaitPaletteSubmissionError(null)
+  }, [])
+
+  const closeWaitPalette = useCallback(() => {
+    setWaitPaletteOpen(false)
   }, [])
 
   const beginLaterMutation = useCallback(() => {
     if (laterSubmissionInFlight.current) return false
     laterSubmissionInFlight.current = true
+    setLaterSubmissionPending(true)
     return true
   }, [])
 
   const finishLaterMutation = useCallback(() => {
     laterSubmissionInFlight.current = false
+    setLaterSubmissionPending(false)
   }, [])
 
   const submitLater = useCallback(
@@ -166,6 +187,67 @@ export function useLaterSessionActions({
     ],
   )
 
+  const submitWaitForTargets = useCallback(
+    (targets: readonly string[]) => {
+      if (laterSessionId === null) return
+      const uniqueTargets = [
+        ...new Set(targets.map((target) => target.trim()).filter(Boolean)),
+      ]
+      const [firstTarget, ...remainingTargets] = uniqueTargets
+      if (firstTarget === undefined || !beginLaterMutation()) return
+      const nonEmptyTargets: [string, ...string[]] = [
+        firstTarget,
+        ...remainingTargets,
+      ]
+
+      void runSessionOperation({
+        type: 'later_until_done',
+        sessionId: laterSessionId,
+        targets: nonEmptyTargets,
+      }).then((result) => {
+        result.match(
+          () => {
+            finishLaterMutation()
+            closeLater()
+            if (isMobile) {
+              setLaterExpanded(false)
+              navigate(
+                (current) => ({
+                  ...current,
+                  selectedId:
+                    navigableSessions.find(
+                      (session) => session.id !== laterSessionId,
+                    )?.id ?? null,
+                  conversationOpen: false,
+                }),
+                'push',
+              )
+            }
+            setError(null)
+          },
+          () => {
+            finishLaterMutation()
+            setWaitPaletteSubmissionError('Could not save the wait conditions.')
+            setError('Could not save the wait conditions.')
+          },
+        )
+      })
+    },
+    [
+      beginLaterMutation,
+      closeLater,
+      finishLaterMutation,
+      isMobile,
+      laterSessionId,
+      navigate,
+      navigableSessions,
+      runSessionOperation,
+      setError,
+      setLaterExpanded,
+      setWaitPaletteSubmissionError,
+    ],
+  )
+
   useEffect(() => {
     if (
       laterSessionId !== null &&
@@ -175,21 +257,30 @@ export function useLaterSessionActions({
     }
   }, [closeLater, laterSessionId, sessions])
 
-  const laterMutationPending = pendingOperations.some(
-    ({ operation }) =>
-      operation.sessionId === laterSessionId &&
-      (operation.type === 'later' || operation.type === 'back_now'),
-  )
+  const laterMutationPending =
+    laterSubmissionPending ||
+    pendingOperations.some(
+      ({ operation }) =>
+        operation.sessionId === laterSessionId &&
+        (operation.type === 'later' ||
+          operation.type === 'later_until_done' ||
+          operation.type === 'back_now'),
+    )
 
   return {
     laterSessionId,
+    waitPaletteOpen,
     laterTimes,
     laterTimesError,
     laterSubmissionInFlight,
     laterMutationPending,
+    waitPaletteSubmissionError,
     openLater,
     closeLater,
+    openWaitPalette,
+    closeWaitPalette,
     submitLater,
+    submitWaitForTargets,
     submitBackNow,
   }
 }

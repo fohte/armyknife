@@ -30,6 +30,8 @@ const inboxProps = {
   lastUpdatedAt: new Date(2026, 0, 1, 22, 0).getTime(),
   showAllInProgress: false,
   onShowMore: () => undefined,
+  showAllWaiting: false,
+  onShowMoreWaiting: () => undefined,
   onSelect: () => undefined,
   laterExpanded: false,
   onToggleLater: () => undefined,
@@ -39,6 +41,8 @@ const inboxProps = {
   onSelectToday: () => undefined,
   inProgressExpanded: false,
   onToggleInProgress: () => undefined,
+  waitingExpanded: true,
+  onToggleWaiting: () => undefined,
   doneExpanded: false,
   onToggleDone: () => undefined,
   onCloseDone: () => undefined,
@@ -85,7 +89,6 @@ const meta = {
             backgroundTasks: [],
             start: 0,
             total: 1,
-            decisions: [],
             hasUnansweredProposal: false,
             activeQuestionIndex: null,
           }),
@@ -98,6 +101,42 @@ const meta = {
             openInTerminal: true,
             rewind: false,
           }),
+        ),
+        http.get('/api/sessions/:sessionId/work-type', () =>
+          HttpResponse.json({
+            status: {
+              session_id: 'sample-session',
+              engine: 'claude',
+              work_type: null,
+              pinned: false,
+              persistent: null,
+              current_skill_path: null,
+              current_skill_version: null,
+              version_in_context: null,
+              context_skill_name: null,
+              injected_at: null,
+              delivery_next_part: null,
+              delivery_parts: null,
+              error: null,
+              status: 'not_persistent',
+            },
+            workTypes: [],
+            skillModifiedAt: null,
+          }),
+        ),
+        http.get(
+          '/api/sessions/:sessionId/messages/events',
+          () =>
+            new HttpResponse(
+              new ReadableStream({
+                start(controller) {
+                  controller.enqueue(
+                    new TextEncoder().encode(': connected\n\n'),
+                  )
+                },
+              }),
+              { headers: { 'Content-Type': 'text/event-stream' } },
+            ),
         ),
       ],
     },

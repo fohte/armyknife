@@ -18,6 +18,9 @@ use super::compact_transcript_slim::{
     maybe_schedule_transcript_slim, process_skipped_hook_compact_slim,
 };
 use super::error::CcError;
+use super::failed_stop_notification;
+#[cfg(not(test))]
+use super::parent_notification;
 use super::session_init;
 use super::session_status;
 use super::store;
@@ -25,23 +28,26 @@ use super::types::{
     ChildLaunchPermission, Engine, HookEvent, HookInput, MAIN_THREAD_AGENT_KEY, Session,
     SessionPrContext, SessionStatus, TmuxInfo,
 };
-#[cfg(not(test))]
-use super::unreported_stop_notification;
 use crate::infra::notification::{Notification, NotificationAction};
+use crate::infra::process::ProcessSnapshot;
 use crate::infra::tmux;
 use crate::shared::cache;
-#[cfg(test)]
-use crate::shared::config::AgentConfig;
-use crate::shared::config::{self, Config};
+use crate::shared::config::Config;
 use crate::shared::env_var::{EnvVars, parse_ancestor_session_ids};
 use crate::shared::log::short_run_id;
 
 mod background_tasks;
+mod config_cache;
+mod delegated_question;
 mod pane_binding;
 pub(super) mod permission_notification;
 mod permission_request;
 mod permission_retry;
+mod persistent_skill;
+mod process;
 mod prompt_skill;
+mod self_check;
+pub(crate) use self_check::process as process_self_check;
 mod session_env;
 mod session_lifecycle;
 mod session_metadata;
@@ -49,9 +55,27 @@ mod session_start;
 mod side_effects;
 mod stop;
 mod title_generation;
+mod tmux_cleanup_hooks;
+mod transcript_path;
 mod unreported_stop;
 mod vibe;
+mod watch_web;
 mod work_type;
+
+pub(crate) use self::persistent_skill::resolve_skill_for_status;
+
+use self::config_cache::{
+    HookConfigCache, PersistentSkillSessionHint, cached_hook_config, new_hook_config_cache,
+    persistent_skill_session, remember_persistent_skill_session,
+};
+#[cfg(test)]
+use self::process::{
+    process_hook_event_impl_with_config_cache,
+    process_hook_event_impl_with_instruction_and_config_cache,
+};
+use self::process::{
+    process_hook_event_impl_with_env_and_config_cache, process_hook_event_with_config_cache,
+};
 
 /// Delay between retries when waiting for transcript to be updated.
 const TRANSCRIPT_RETRY_DELAY: Duration = Duration::from_millis(100);
@@ -59,7 +83,7 @@ const TRANSCRIPT_RETRY_DELAY: Duration = Duration::from_millis(100);
 /// Maximum number of retries when transcript hasn't been updated yet.
 const TRANSCRIPT_MAX_RETRIES: u32 = 5;
 
-#[derive(Args, Clone, PartialEq, Eq)]
+#[derive(Args, Clone, Debug, PartialEq, Eq)]
 pub struct HookArgs {
     /// Hook event name (e.g., user-prompt-submit, stop, stop-failure)
     pub event: String,
@@ -111,6 +135,13 @@ pub fn run(args: &HookArgs) -> Result<()> {
         return write_stop_response(args.engine, event, None, &mut io::stdout().lock());
     }
 
+    if args.engine == Engine::Codex
+        && ProcessSnapshot::capture_for_codex_exec_hook()
+            .is_some_and(|snapshot| snapshot.has_codex_exec_ancestor(std::process::id()))
+    {
+        return write_stop_response(args.engine, event, None, &mut io::stdout().lock());
+    }
+
     let run_id = short_run_id();
     let span = tracing::info_span!("agent.hook", run_id = %run_id, event = %args.event);
     let _entered = span.enter();
@@ -140,12 +171,48 @@ pub fn run(args: &HookArgs) -> Result<()> {
     input.engine = args.engine;
     let session_id = input.session_id.clone();
     let agent_id = input.agent_id.clone();
+    let tool_use_id = input.tool_use_id.clone();
+    let transcript_path = input.transcript_path.clone();
+    let turn_id = input.turn_id.clone();
     let tool_name = input.tool_name.clone();
     let tool_input = input
         .tool_input
         .as_ref()
         .map(|tool_input| tool_input.raw.clone());
-    let result = process_hook_event(event, input)?;
+    if let Some((session_id, tool_use_id, transcript_path, receipt_turn_id)) = codex_receipt_context(
+        event,
+        args.engine,
+        &session_id,
+        tool_use_id.as_deref(),
+        transcript_path.as_deref(),
+        turn_id.as_deref(),
+    ) && let Err(error) = crate::commands::agent::bg::receipt::acknowledge(
+        session_id,
+        tool_use_id,
+        transcript_path,
+        receipt_turn_id,
+    ) {
+        tracing::warn!(
+            event = "agent.bg_auto.receipt_acknowledgement_failed",
+            session = %session_id,
+            error = %error,
+        );
+    }
+    let config_cache = new_hook_config_cache();
+    let result = process_hook_event_with_config_cache(event, input.clone(), config_cache.clone())?;
+    if delegated_question::handle_pre_tool_use(
+        event,
+        args.engine,
+        &session_id,
+        tool_name.as_deref(),
+        tool_input.as_ref(),
+        io::stdout().lock(),
+    ) {
+        return Ok(());
+    }
+    if event == HookEvent::SessionStart {
+        tmux_cleanup_hooks::configure_for_session_start(&session_id);
+    }
     if event == HookEvent::PermissionRequest {
         let sessions_dir = store::sessions_dir()?;
         permission_request::wait_for_request(
@@ -177,13 +244,80 @@ pub fn run(args: &HookArgs) -> Result<()> {
     } else {
         None
     };
+    let base_context = if event == HookEvent::SessionStart {
+        session_start::session_start_context(marker.as_deref())
+    } else {
+        String::new()
+    };
+    let persistent_context = match persistent_skill_session(&config_cache) {
+        Some(session_hint)
+            if should_prepare_persistent_skill_context(
+                event,
+                &input,
+                &session_hint,
+                |work_type, cwd| {
+                    super::work_types::resolve_for_session(cached_hook_config(&config_cache), cwd)
+                        .get(work_type)
+                        .is_some_and(|config| config.persistent)
+                },
+            ) =>
+        {
+            persistent_skill::prepare_hook_context(event, &input, &base_context, &config_cache)?
+        }
+        _ => None,
+    };
+    let hook_context = if event == HookEvent::SessionStart {
+        Some(persistent_context.as_deref().unwrap_or(&base_context))
+    } else {
+        persistent_context.as_deref()
+    };
     session_start::write_hook_response(
         event,
         args.engine,
         block_reason.as_deref(),
         marker.as_deref(),
+        hook_context,
         &mut io::stdout().lock(),
     )
+}
+
+fn codex_receipt_context<'a>(
+    event: HookEvent,
+    engine: Engine,
+    session_id: &'a str,
+    tool_use_id: Option<&'a str>,
+    transcript_path: Option<&'a Path>,
+    turn_id: Option<&'a str>,
+) -> Option<(&'a str, &'a str, Option<&'a Path>, &'a str)> {
+    if event != HookEvent::PostToolUse || engine != Engine::Codex {
+        return None;
+    }
+    Some((session_id, tool_use_id?, transcript_path, turn_id?))
+}
+
+fn should_prepare_persistent_skill_context(
+    event: HookEvent,
+    input: &HookInput,
+    session_hint: &PersistentSkillSessionHint,
+    is_persistent_work_type: impl FnOnce(&str, &Path) -> bool,
+) -> bool {
+    if input.engine != Engine::Claude
+        || input.agent_id.is_some()
+        || !matches!(
+            event,
+            HookEvent::SessionStart | HookEvent::UserPromptSubmit | HookEvent::PostToolUse
+        )
+    {
+        return false;
+    }
+    if session_hint.has_persistent_skill_state {
+        return true;
+    }
+    let Some(work_type) = session_hint.work_type.as_deref() else {
+        return false;
+    };
+
+    is_persistent_work_type(work_type, &session_hint.cwd)
 }
 
 fn write_stop_response(
@@ -211,13 +345,6 @@ enum ProcessResult {
     StopBlocked(String),
 }
 
-/// Processes a hook event with the given input.
-/// This is the core logic separated from stdin handling for testability.
-fn process_hook_event(event: HookEvent, input: HookInput) -> Result<ProcessResult> {
-    let sessions_dir = store::sessions_dir()?;
-    process_hook_event_impl(event, input, &sessions_dir, &SideEffects::all())
-}
-
 /// Marks a Codex session ended after its CLI process exits.
 pub fn codex_process_exited(session_id: &str) -> Result<()> {
     session_lifecycle::codex_process_exited(session_id)
@@ -235,8 +362,12 @@ pub(super) fn mark_session_ended_after_close(session_id: &str) -> Result<()> {
 
 pub(super) fn mark_session_ended_after_close_if_unchanged(
     expected_session: &Session,
+    recheck_pending_work: bool,
 ) -> Result<bool> {
-    session_lifecycle::mark_session_ended_after_close_if_unchanged(expected_session)
+    session_lifecycle::mark_session_ended_after_close_if_unchanged(
+        expected_session,
+        recheck_pending_work,
+    )
 }
 
 /// Ends prior sessions attached to `pane_id` when another session takes it.
@@ -294,7 +425,15 @@ fn end_sessions_on_pane_takeover(
 
         session.status = SessionStatus::Ended;
         session.updated_at = now;
-        let _ = store::save_session_to(sessions_dir, &session);
+        if let Err(error) = store::save_session_to(sessions_dir, &session) {
+            tracing::warn!(
+                event = "agent.hook.pane_takeover_end_failed",
+                session = %session.session_id,
+                error = %error,
+            );
+            continue;
+        }
+        crate::shared::cleanup::withdraw_ended_session_cards(sessions_dir, &session.session_id);
         side_effects.archive_tq_session(&session.session_id);
     }
 }
@@ -336,7 +475,12 @@ fn new_session_record(
         web_uis: Vec::new(),
         pending_human_review_ids: Default::default(),
         cwd: input.cwd.clone(),
-        transcript_path: input.transcript_path.clone(),
+        transcript_path: transcript_path::for_hook(
+            input.engine,
+            input.agent_id.as_deref(),
+            input.transcript_path.as_deref(),
+            None,
+        ),
         tty: None,
         tmux_info,
         status,
@@ -361,6 +505,7 @@ fn new_session_record(
         engine: input.engine,
         model: None,
         effort: None,
+        persistent_skill: None,
     }
 }
 
@@ -419,29 +564,32 @@ fn startup_metadata_for_resume(sessions_dir: &Path, input: &HookInput) -> Result
                 && session.tmux_info.is_none()
                 && session.cwd.as_path() == input.cwd.as_path()
                 && session.transcript_path.as_deref() == Some(transcript_path)
-                && (session.model.is_some() || session.effort.is_some())
+                && (session.model.is_some()
+                    || session.effort.is_some()
+                    || session.work_type.is_some()
+                    || session.work_type_pinned)
         }))
 }
 
 /// Internal implementation that returns ProcessResult for testing.
 /// Accepts sessions_dir as a parameter to allow testing with temporary directories.
+#[cfg(test)]
 fn process_hook_event_impl(
     event: HookEvent,
     input: HookInput,
     sessions_dir: &Path,
     side_effects: &SideEffects,
 ) -> Result<ProcessResult> {
-    let agent_config = (event == HookEvent::Stop).then(|| config::load_config_or_default().agent);
-    let stop_hook_instruction = agent_config.as_ref().and_then(stop::configured_instruction);
-    process_hook_event_impl_with_instruction(
+    process_hook_event_impl_with_config_cache(
         event,
         input,
         sessions_dir,
         side_effects,
-        stop_hook_instruction,
+        new_hook_config_cache(),
     )
 }
 
+#[cfg(test)]
 fn process_hook_event_impl_with_instruction(
     event: HookEvent,
     input: HookInput,
@@ -449,13 +597,13 @@ fn process_hook_event_impl_with_instruction(
     side_effects: &SideEffects,
     stop_hook_instruction: Option<&str>,
 ) -> Result<ProcessResult> {
-    process_hook_event_impl_with_env(
+    process_hook_event_impl_with_instruction_and_config_cache(
         event,
         input,
         sessions_dir,
         side_effects,
         stop_hook_instruction,
-        EnvVars::load(),
+        new_hook_config_cache(),
     )
 }
 
@@ -467,46 +615,64 @@ fn process_hook_event_impl_with_env(
     stop_hook_instruction: Option<&str>,
     env: EnvVars,
 ) -> Result<ProcessResult> {
-    #[cfg(not(test))]
-    let session_id = input.session_id.clone();
-
-    process_hook_event_impl_with_env_and_unreported_stop(
+    process_hook_event_impl_with_env_and_config_cache(
         event,
         input,
         sessions_dir,
         side_effects,
         stop_hook_instruction,
         env,
-        move |session, input, sessions_dir| {
-            #[cfg(test)]
-            let agent_config = AgentConfig::default();
-            #[cfg(not(test))]
-            let agent_config = config::load_config_or_default().agent;
-            unreported_stop::notify_if_unreported(
-                session,
-                input,
-                sessions_dir,
-                &agent_config,
-                |recipient, message| {
-                    #[cfg(test)]
-                    let _ = (recipient, message);
-                    #[cfg(not(test))]
-                    unreported_stop_notification::spawn(&session_id, recipient, message);
-                },
-            )
-        },
+        new_hook_config_cache(),
     )
 }
 
-fn process_hook_event_impl_with_env_and_unreported_stop(
+#[cfg(test)]
+fn process_hook_event_impl_with_env_and_parent_notification(
     event: HookEvent,
     input: HookInput,
     sessions_dir: &Path,
     side_effects: &SideEffects,
     stop_hook_instruction: Option<&str>,
     env: EnvVars,
-    mut notify_unreported_stop: impl FnMut(&Session, &HookInput, &Path) -> Result<()>,
+    notify_parent: impl FnMut(HookEvent, &Session, &HookInput, &Path) -> Result<()>,
 ) -> Result<ProcessResult> {
+    process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
+        HookEventProcessingContext {
+            event,
+            input,
+            sessions_dir,
+            side_effects,
+            stop_hook_instruction,
+            env,
+            config_cache: new_hook_config_cache(),
+        },
+        notify_parent,
+    )
+}
+
+struct HookEventProcessingContext<'a> {
+    event: HookEvent,
+    input: HookInput,
+    sessions_dir: &'a Path,
+    side_effects: &'a SideEffects,
+    stop_hook_instruction: Option<&'a str>,
+    env: EnvVars,
+    config_cache: HookConfigCache,
+}
+
+fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
+    context: HookEventProcessingContext<'_>,
+    mut notify_parent: impl FnMut(HookEvent, &Session, &HookInput, &Path) -> Result<()>,
+) -> Result<ProcessResult> {
+    let HookEventProcessingContext {
+        event,
+        input,
+        sessions_dir,
+        side_effects,
+        stop_hook_instruction,
+        env,
+        config_cache,
+    } = context;
     session_env::refresh(input.engine, &input.session_id);
 
     // Claude's SessionEnd confirms termination; Codex's hook does not because
@@ -543,6 +709,10 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
                         session.updated_at = Utc::now();
                         session.restore_from_archive();
                         store::save_session_to(sessions_dir, &session)?;
+                        crate::shared::cleanup::withdraw_ended_session_cards(
+                            sessions_dir,
+                            &input.session_id,
+                        );
                         side_effects.remove_notification_group(&input.session_id);
                         side_effects.archive_tq_session(&input.session_id);
                     }
@@ -555,12 +725,15 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
                 let work_type_config = session
                     .work_type
                     .as_ref()
-                    .map(|_| config::load_config_or_default());
+                    .map(|_| cached_hook_config(&config_cache));
+                let effective_work_types = work_type_config
+                    .as_ref()
+                    .map(|config| super::work_types::resolve_for_session(config, &session.cwd));
                 side_effects.sync_tmux(
                     pane_id.as_deref(),
                     Some(session.status),
                     Some(&session),
-                    work_type_config.as_ref().map(|config| &config.agent),
+                    effective_work_types.as_ref(),
                     sessions_dir,
                 );
             }
@@ -570,10 +743,32 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
 
     let startup_metadata = startup_metadata_for_resume(sessions_dir, &input)?;
 
-    // Resolved once and shared by the pane option, the pane takeover check and
-    // `Session::tmux_info` below: all three want the same pane, and the lookup
-    // shells out to tmux.
-    let pane_info = side_effects.resolve_pane(&input);
+    // Pane lookup stays per event because `Session::tmux_info` follows pane changes.
+    // Unavailable ancestry is not cached so a transient process lookup can recover.
+    let is_session_start = event == HookEvent::SessionStart;
+    let (mut stored_session, cached_has_parent_agent) = if is_session_start {
+        (None, None)
+    } else {
+        store::load_hook_session_state_from(sessions_dir, &input.session_id)?
+    };
+    let pane_resolution =
+        side_effects.resolve_pane(&input, is_session_start, cached_has_parent_agent);
+    let pane_info = pane_resolution.pane_info;
+    if is_session_start {
+        store::set_has_parent_agent_process_from(
+            sessions_dir,
+            &input.session_id,
+            pane_resolution.has_parent_agent,
+        )?;
+    } else if cached_has_parent_agent.is_none()
+        && let Some(has_parent_agent) = pane_resolution.has_parent_agent
+    {
+        store::set_has_parent_agent_process_from(
+            sessions_dir,
+            &input.session_id,
+            Some(has_parent_agent),
+        )?;
+    }
 
     // A `claude -c` resume can emit startup for a temporary ID; watch-web's
     // launch ID identifies a new session that can be bound before its first prompt.
@@ -594,12 +789,14 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
                 |cwd| {
                     let mut model = None;
                     let mut effort = None;
-                    let metadata_update = session_metadata::collect(
-                        event,
-                        &input,
-                        None,
+                    let transcript_path = transcript_path::for_hook(
+                        input.engine,
+                        input.agent_id.as_deref(),
                         input.transcript_path.as_deref(),
+                        None,
                     );
+                    let metadata_update =
+                        session_metadata::collect(event, &input, None, transcript_path.as_deref());
                     if !metadata_update.apply(&mut model, &mut effort) && !is_watch_web_launch {
                         return None;
                     }
@@ -622,24 +819,33 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
             )?;
             let session_lock = initialized.lock;
             if let Some(mut existing_session) = initialized.existing_session {
-                let transcript_path = input
-                    .transcript_path
-                    .as_deref()
-                    .or(existing_session.transcript_path.as_deref());
+                let pending_tasks_cleared = session_start::clear_pending_tasks_for_new_process(
+                    &mut existing_session,
+                    input.engine,
+                    input.source.as_deref(),
+                );
+                let transcript_path = transcript_path::for_hook(
+                    input.engine,
+                    input.agent_id.as_deref(),
+                    input.transcript_path.as_deref(),
+                    existing_session.transcript_path.as_deref(),
+                );
                 let metadata_update = session_metadata::collect(
                     event,
                     &input,
                     existing_session.model.as_deref(),
-                    transcript_path,
+                    transcript_path.as_deref(),
                 );
                 let metadata_changed = metadata_update
                     .apply(&mut existing_session.model, &mut existing_session.effort);
                 ensure_watch_web_user_marker(&session_lock, event, input.engine)?;
-                if metadata_changed {
+                if metadata_changed || pending_tasks_cleared {
                     existing_session.updated_at = Utc::now();
                     session_lock.save(&existing_session)?;
                 }
+                remember_persistent_skill_session(&config_cache, &existing_session);
                 drop(session_lock);
+                watch_web::claim_launch_prompt(sessions_dir, &existing_session);
                 return Ok(ProcessResult::Skipped);
             }
 
@@ -679,7 +885,9 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
             session.effort = effort;
             ensure_watch_web_user_marker(&session_lock, event, input.engine)?;
             session_lock.save(&session)?;
+            remember_persistent_skill_session(&config_cache, &session);
             drop(session_lock);
+            watch_web::claim_launch_prompt(sessions_dir, &session);
             return Ok(ProcessResult::SessionSaved);
         }
 
@@ -716,16 +924,22 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
     // saved separately, after this lock is released -- see the comment at
     // its update below.
     let now = Utc::now();
-    let stored_session = store::load_session_from(sessions_dir, &input.session_id)?;
+    if is_session_start {
+        stored_session = store::load_session_from(sessions_dir, &input.session_id)?;
+    }
     let current_model = stored_session
         .as_ref()
         .and_then(|session| session.model.as_deref());
-    let transcript_path = input.transcript_path.as_deref().or_else(|| {
+    let transcript_path = transcript_path::for_hook(
+        input.engine,
+        input.agent_id.as_deref(),
+        input.transcript_path.as_deref(),
         stored_session
             .as_ref()
-            .and_then(|session| session.transcript_path.as_deref())
-    });
-    let metadata_update = session_metadata::collect(event, &input, current_model, transcript_path);
+            .and_then(|session| session.transcript_path.as_deref()),
+    );
+    let metadata_update =
+        session_metadata::collect(event, &input, current_model, transcript_path.as_deref());
     let initialized =
         session_init::load_or_capture(sessions_dir, &input.session_id, &input.cwd, |cwd| {
             let pr_context = side_effects
@@ -758,13 +972,12 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
         )
     });
     session.restore_from_archive();
+    let is_notification_turn = event == HookEvent::UserPromptSubmit
+        && input.agent_id.is_none()
+        && super::peer_message::is_notification_prompt(input.prompt.as_deref());
     if event == HookEvent::UserPromptSubmit
         && input.agent_id.is_none()
-        && !super::peer_message::is_peer_message(input.prompt.as_deref())
-        && !input
-            .prompt
-            .as_deref()
-            .is_some_and(|prompt| super::peer_message::task_notification_envelope(prompt).is_some())
+        && !is_notification_turn
         && !session_lock.consume_pending_initial_prompt()?
     {
         session.last_prompted_at = Some(now);
@@ -776,16 +989,32 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
         if session.effort.is_none() {
             session.effort.clone_from(&startup_metadata.effort);
         }
+        if session.work_type.is_none() {
+            session.work_type.clone_from(&startup_metadata.work_type);
+            session.work_type_pinned = startup_metadata.work_type_pinned;
+        }
     }
     let was_waiting_for_input = session.status == SessionStatus::WaitingInput;
     let had_pending_permission_requests = session.has_pending_permission_requests();
-    let was_asking_user = session.is_current_tool_named("AskUserQuestion");
+    let was_asking_user = session.is_current_tool_named("AskUserQuestion")
+        || (input.engine == Engine::Codex
+            && session.is_current_tool_named("request_user_input_async"));
 
-    let work_type_config =
-        (may_contain_work_type || session.work_type.is_some()).then(config::load_config_or_default);
+    let work_type_config = (may_contain_work_type || session.work_type.is_some())
+        .then(|| cached_hook_config(&config_cache));
+    let effective_work_types = work_type_config
+        .as_ref()
+        .map(|config| super::work_types::resolve_for_session(config, &session.cwd));
 
     // Update session fields
     session.updated_at = now;
+    if event == HookEvent::SessionStart {
+        session_start::clear_pending_tasks_for_new_process(
+            &mut session,
+            input.engine,
+            input.source.as_deref(),
+        );
+    }
 
     // Any hook event other than SessionEnd means the process is still
     // responding, so a pending sweep signal (see `Session::sweep_signaled`)
@@ -797,14 +1026,16 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
         session.stop_blocked_by_armyknife = false;
     }
 
-    // Status belongs to the main thread. Notifications, subagent hooks, and
-    // SessionStart(resume) can update session state without resuming its work.
+    // Status belongs to the main thread. Peer messages, task notifications,
+    // Notification hooks, subagent hooks, and SessionStart(resume) can update
+    // state without resuming its work.
     if matches!(event, HookEvent::Stop | HookEvent::StopFailure) {
         session.agent_status_clear_pending = session.agent_status.is_some();
     } else if input.agent_id.is_none()
-        && (event == HookEvent::UserPromptSubmit
+        && ((event == HookEvent::UserPromptSubmit && !is_notification_turn)
             || (session.agent_status_clear_pending
                 && event != HookEvent::Notification
+                && !is_notification_turn
                 && !(event == HookEvent::SessionStart
                     && input.source.as_deref() == Some("resume"))))
     {
@@ -977,9 +1208,12 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
     if tmux_info.is_some() {
         session.tmux_info = tmux_info;
     }
-    if input.transcript_path.is_some() {
-        session.transcript_path.clone_from(&input.transcript_path);
-    }
+    session.transcript_path = transcript_path::for_hook(
+        input.engine,
+        input.agent_id.as_deref(),
+        input.transcript_path.as_deref(),
+        session.transcript_path.as_deref(),
+    );
     metadata_update.apply(&mut session.model, &mut session.effort);
 
     let preserve_main_permission_tool = input.agent_id.is_some()
@@ -1002,8 +1236,8 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
         };
     }
 
-    if let Some(config) = &work_type_config {
-        work_type::update_session_work_type(&mut session, event, &input, &config.agent);
+    if let Some(work_types) = &effective_work_types {
+        work_type::update_session_work_type(&mut session, event, &input, work_types);
     }
     let vibe_setting_requested = vibe::enable_on_prompt_submit(event, &input, &mut session);
 
@@ -1032,6 +1266,33 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
             )?;
         }
     }
+    if session.engine == Engine::Claude && input.agent_id.is_none() {
+        let compacting = match event {
+            HookEvent::PreCompact => Some(true),
+            HookEvent::PreToolUse
+            | HookEvent::PostToolUse
+            | HookEvent::PermissionRequest
+            | HookEvent::Stop
+            | HookEvent::StopFailure => Some(false),
+            HookEvent::SessionStart
+                if matches!(input.source.as_deref(), Some("compact" | "resume")) =>
+            {
+                Some(false)
+            }
+            _ => None,
+        };
+        if let Some(compacting) = compacting {
+            session_lock.queue_watch_web_compacting(compacting);
+        }
+    }
+
+    if event == HookEvent::SessionStart && input.agent_id.is_none() {
+        session_lock.record_watch_web_session_start(input.source.as_deref() != Some("compact"))?;
+    }
+    if event == HookEvent::UserPromptSubmit && input.agent_id.is_none() {
+        session_lock.clear_watch_web_until_done_needs_action()?;
+    }
+
     if vibe_setting_requested {
         session_lock.save_vibe_setting(&session)?;
     } else {
@@ -1045,6 +1306,7 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
         }
         session_lock.save(&session)?;
     }
+    remember_persistent_skill_session(&config_cache, &session);
     drop(session_lock);
 
     if event == HookEvent::SessionStart && input.source.as_deref() == Some("resume") {
@@ -1080,22 +1342,6 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
             tool_input,
             store::PermissionDeniedResolution::Approved,
         )?;
-    }
-
-    if session.engine == Engine::Claude && input.agent_id.is_none() {
-        let compacting = match event {
-            HookEvent::PreCompact => Some(true),
-            HookEvent::Stop | HookEvent::StopFailure => Some(false),
-            HookEvent::SessionStart
-                if matches!(input.source.as_deref(), Some("compact" | "resume")) =>
-            {
-                Some(false)
-            }
-            _ => None,
-        };
-        if let Some(compacting) = compacting {
-            store::set_watch_web_compacting(sessions_dir, &session.session_id, compacting)?;
-        }
     }
 
     if let Some(startup_metadata) = startup_metadata
@@ -1171,7 +1417,7 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
         session.tmux_info.as_ref().map(|info| info.pane_id.as_str()),
         Some(session.status),
         Some(&session),
-        work_type_config.as_ref().map(|config| &config.agent),
+        effective_work_types.as_ref(),
         sessions_dir,
     );
 
@@ -1191,8 +1437,8 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
 
     // Send notification if applicable (errors are logged but don't fail the hook).
     if stop_block_reason.is_none() && side_effects.notifications {
-        let config = config::load_config_or_default();
-        if should_notify(event, session.has_pending_bg_tasks(), &config) {
+        let config = cached_hook_config(&config_cache);
+        if should_notify(event, session.has_pending_bg_tasks(), config) {
             #[cfg(test)]
             side_effects.send_notification(event);
             #[cfg(not(test))]
@@ -1200,7 +1446,7 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
                 let message = permission_notification_message(&input);
                 permission_notification::spawn(&session, &permission_agent_key, &message);
             } else {
-                send_notification(event, &input, &session, &config);
+                send_notification(event, &input, &session, config);
             }
         } else if event == HookEvent::Stop && session.has_pending_bg_tasks() {
             tracing::info!(
@@ -1213,15 +1459,19 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
         }
     }
 
-    if unreported_stop::can_check_stop(event, stop_block_reason.is_some()) {
-        if let Err(error) = notify_unreported_stop(&session, &input, sessions_dir) {
+    if unreported_stop::can_check_stop(event, stop_block_reason.is_some())
+        || event == HookEvent::StopFailure
+    {
+        if let Err(error) = notify_parent(event, &session, &input, sessions_dir) {
             tracing::warn!(
-                event = "agent.hook.unreported_stop.failed",
+                event = "agent.hook.parent_notification.failed",
                 session = %session.session_id,
                 error = %error,
             );
         }
-        title_generation::maybe_generate(&session, sessions_dir, side_effects);
+        if event == HookEvent::Stop {
+            title_generation::maybe_generate(&session, sessions_dir, side_effects);
+        }
     }
 
     // On Stop events, spawn a detached schedule worker that will SIGTERM +
@@ -1253,7 +1503,7 @@ fn process_hook_event_impl_with_env_and_unreported_stop(
                 pending = session.pending_bg_task_ids.len(),
             );
         } else {
-            let config = config::load_config_or_default();
+            let config = cached_hook_config(&config_cache);
             if config.agent.auto_compact.enabled {
                 side_effects.schedule_auto_compact(&session.session_id);
             } else {
@@ -1518,7 +1768,8 @@ where
             return current;
         }
 
-        // Message is still unchanged, wait before retrying.
+        // This retries the response read after the stop hook; a transcript watcher can detect the final append.
+        // ast-grep-ignore: no-polling-timer
         thread::sleep(retry_delay);
     }
 
@@ -1763,10 +2014,260 @@ mod tests {
     use super::*;
     use crate::commands::agent::compact_transcript_slim::TRANSCRIPT_SLIM_MIN_BYTES;
     use crate::commands::agent::session_pr_context::fixed_context_capture;
-    use crate::commands::agent::types::{AgentStatus, TMUX_SESSION_OPTION, WebUiRegistration};
+    use crate::commands::agent::types::{
+        AgentStatus, PersistentSkillState, TMUX_SESSION_OPTION, WebUiRegistration,
+    };
     use chrono::TimeZone;
     use indoc::indoc;
     use rstest::{fixture, rstest};
+
+    #[test]
+    fn codex_post_tool_use_routes_receipt_context() {
+        assert_eq!(
+            codex_receipt_context(
+                HookEvent::PostToolUse,
+                Engine::Codex,
+                "fixture-session",
+                Some("fixture-tool-use"),
+                Some(Path::new("/fixture/rollout.jsonl")),
+                Some("fixture-turn"),
+            ),
+            Some((
+                "fixture-session",
+                "fixture-tool-use",
+                Some(Path::new("/fixture/rollout.jsonl")),
+                "fixture-turn",
+            )),
+        );
+    }
+
+    struct PersistentSkillContextGateCase {
+        event: HookEvent,
+        engine: Engine,
+        agent_id: Option<&'static str>,
+        work_type: Option<&'static str>,
+        has_persistent_skill_state: bool,
+        resolver_result: bool,
+        expected_should_prepare: bool,
+        expected_resolver_calls: usize,
+    }
+
+    #[rstest]
+    #[case::unconfigured_session(PersistentSkillContextGateCase {
+        event: HookEvent::UserPromptSubmit,
+        engine: Engine::Claude,
+        agent_id: None,
+        work_type: None,
+        has_persistent_skill_state: false,
+        resolver_result: false,
+        expected_should_prepare: false,
+        expected_resolver_calls: 0,
+    })]
+    #[case::non_persistent_work_type(PersistentSkillContextGateCase {
+        event: HookEvent::UserPromptSubmit,
+        engine: Engine::Claude,
+        agent_id: None,
+        work_type: Some("fixture-skill"),
+        has_persistent_skill_state: false,
+        resolver_result: false,
+        expected_should_prepare: false,
+        expected_resolver_calls: 1,
+    })]
+    #[case::persistent_work_type(PersistentSkillContextGateCase {
+        event: HookEvent::UserPromptSubmit,
+        engine: Engine::Claude,
+        agent_id: None,
+        work_type: Some("fixture-skill"),
+        has_persistent_skill_state: false,
+        resolver_result: true,
+        expected_should_prepare: true,
+        expected_resolver_calls: 1,
+    })]
+    #[case::existing_state_needs_cleanup(PersistentSkillContextGateCase {
+        event: HookEvent::UserPromptSubmit,
+        engine: Engine::Claude,
+        agent_id: None,
+        work_type: None,
+        has_persistent_skill_state: true,
+        resolver_result: false,
+        expected_should_prepare: true,
+        expected_resolver_calls: 0,
+    })]
+    #[case::codex_session(PersistentSkillContextGateCase {
+        event: HookEvent::UserPromptSubmit,
+        engine: Engine::Codex,
+        agent_id: None,
+        work_type: Some("fixture-skill"),
+        has_persistent_skill_state: false,
+        resolver_result: false,
+        expected_should_prepare: false,
+        expected_resolver_calls: 0,
+    })]
+    #[case::subagent_event(PersistentSkillContextGateCase {
+        event: HookEvent::PostToolUse,
+        engine: Engine::Claude,
+        agent_id: Some("fixture-agent"),
+        work_type: Some("fixture-skill"),
+        has_persistent_skill_state: false,
+        resolver_result: false,
+        expected_should_prepare: false,
+        expected_resolver_calls: 0,
+    })]
+    fn persistent_skill_context_gate_avoids_unneeded_resolution(
+        #[case] case: PersistentSkillContextGateCase,
+    ) {
+        use std::cell::Cell;
+
+        let PersistentSkillContextGateCase {
+            event,
+            engine,
+            agent_id,
+            work_type,
+            has_persistent_skill_state,
+            resolver_result,
+            expected_should_prepare,
+            expected_resolver_calls,
+        } = case;
+
+        let mut input = create_test_input(None);
+        input.engine = engine;
+        input.agent_id = agent_id.map(str::to_owned);
+        let session_hint = PersistentSkillSessionHint {
+            cwd: PathBuf::from("/fixture/project"),
+            work_type: work_type.map(str::to_owned),
+            has_persistent_skill_state,
+        };
+        let resolver_calls = Cell::new(0);
+        let should_prepare =
+            should_prepare_persistent_skill_context(event, &input, &session_hint, |_, _| {
+                resolver_calls.set(resolver_calls.get() + 1);
+                resolver_result
+            });
+
+        assert_eq!(
+            (should_prepare, resolver_calls.get()),
+            (expected_should_prepare, expected_resolver_calls),
+        );
+    }
+
+    #[rstest]
+    #[case::new_session_startup(ProcessResult::SessionSaved, false)]
+    #[case::existing_session_startup(ProcessResult::Skipped, true)]
+    fn processing_session_start_populates_persistent_skill_hint(
+        #[case] expected_result: ProcessResult,
+        #[case] existing_session: bool,
+    ) {
+        let temp_dir = tempfile::TempDir::new().expect("temporary directory should be created");
+        let sessions_dir = temp_dir.path();
+        let input = create_test_input_with_source(None, Some("startup"));
+        let mut env = EnvVars::default();
+        if existing_session {
+            let mut session = create_test_session(None);
+            session.work_type = Some("fixture-skill".to_owned());
+            session.persistent_skill = Some(PersistentSkillState {
+                skill_name: "fixture-skill".to_owned(),
+                skill_path: None,
+                version_in_context: None,
+                context_skill_name: None,
+                injected_at: None,
+                delivery: None,
+                last_error: None,
+            });
+            store::save_session_to(sessions_dir, &session).expect("session should save");
+        } else {
+            env.session_launch_id = Some("fixture-launch".to_owned());
+            env.session_work_type = Some("fixture-skill".to_owned());
+        }
+        let config_cache = new_hook_config_cache();
+        let claude_env_file = temp_dir.path().join("claude-env");
+        let claude_env_file = claude_env_file
+            .to_str()
+            .expect("temporary env file path should be UTF-8");
+        let claude_config_dir = temp_dir.path().join("claude-config");
+        let claude_config_dir = claude_config_dir
+            .to_str()
+            .expect("temporary Claude config path should be UTF-8");
+        let xdg_config_home = temp_dir.path().join("xdg-config");
+        let xdg_config_home = xdg_config_home
+            .to_str()
+            .expect("temporary XDG config path should be UTF-8");
+
+        let result = temp_env::with_vars(
+            [
+                ("CLAUDE_ENV_FILE", Some(claude_env_file)),
+                ("CLAUDE_CONFIG_DIR", Some(claude_config_dir)),
+                ("XDG_CONFIG_HOME", Some(xdg_config_home)),
+            ],
+            || {
+                process_hook_event_impl_with_env_and_config_cache(
+                    HookEvent::SessionStart,
+                    input,
+                    sessions_dir,
+                    &SideEffects::none(),
+                    None,
+                    env,
+                    config_cache.clone(),
+                )
+            },
+        )
+        .expect("session start should process");
+
+        assert_eq!(
+            (result, persistent_skill_session(&config_cache)),
+            (
+                expected_result,
+                Some(PersistentSkillSessionHint {
+                    cwd: PathBuf::from("/tmp/test"),
+                    work_type: Some("fixture-skill".to_owned()),
+                    has_persistent_skill_state: existing_session,
+                }),
+            ),
+        );
+    }
+
+    #[rstest]
+    #[case::pre_tool_use(
+        HookEvent::PreToolUse,
+        Engine::Codex,
+        Some("fixture-tool-use"),
+        Some("fixture-turn")
+    )]
+    #[case::claude_post_tool_use(
+        HookEvent::PostToolUse,
+        Engine::Claude,
+        Some("fixture-tool-use"),
+        Some("fixture-turn")
+    )]
+    #[case::post_tool_use_without_id(
+        HookEvent::PostToolUse,
+        Engine::Codex,
+        None,
+        Some("fixture-turn")
+    )]
+    #[case::post_tool_use_without_turn_id(
+        HookEvent::PostToolUse,
+        Engine::Codex,
+        Some("fixture-tool-use"),
+        None
+    )]
+    fn only_codex_post_tool_use_with_receipt_ids_routes_receipt_context(
+        #[case] event: HookEvent,
+        #[case] engine: Engine,
+        #[case] tool_use_id: Option<&str>,
+        #[case] turn_id: Option<&str>,
+    ) {
+        assert_eq!(
+            codex_receipt_context(
+                event,
+                engine,
+                "fixture-session",
+                tool_use_id,
+                Some(Path::new("/fixture/rollout.jsonl")),
+                turn_id,
+            ),
+            None,
+        );
+    }
 
     #[fixture]
     fn pending_deferred_stop() -> (tempfile::TempDir, Session, chrono::DateTime<chrono::Utc>) {
@@ -1877,6 +2378,66 @@ mod tests {
         side_effects: &SideEffects,
     ) -> Result<ProcessResult> {
         process_hook_event_impl_with_instruction(event, input, sessions_dir, side_effects, None)
+    }
+
+    #[rstest]
+    #[case::parent_then_two_subagents(
+        vec![
+            (None, "/fixture/parent.jsonl"),
+            (Some("fixture-agent-a"), "/fixture/child-a.jsonl"),
+            (Some("fixture-agent-b"), "/fixture/child-b.jsonl"),
+            (None, "/fixture/parent.jsonl"),
+        ],
+        vec![
+            Some("/fixture/parent.jsonl"),
+            Some("/fixture/parent.jsonl"),
+            Some("/fixture/parent.jsonl"),
+            Some("/fixture/parent.jsonl"),
+        ]
+    )]
+    #[case::subagent_first_does_not_set_path(
+        vec![(Some("fixture-agent-a"), "/fixture/child-a.jsonl")],
+        vec![None]
+    )]
+    fn codex_subagent_hooks_do_not_change_stored_transcript_path(
+        #[case] steps: Vec<(Option<&str>, &str)>,
+        #[case] expected_paths: Vec<Option<&str>>,
+    ) {
+        let temp_dir = tempfile::TempDir::new().expect("session directory should be created");
+        let sessions_dir = temp_dir.path();
+        let mut stored_paths = Vec::new();
+
+        for (agent_id, transcript_path) in steps {
+            let mut input = create_test_input(None);
+            input.engine = Engine::Codex;
+            input.agent_id = agent_id.map(str::to_owned);
+            input.transcript_path = Some(PathBuf::from(transcript_path));
+
+            process_hook_event_impl(
+                HookEvent::UserPromptSubmit,
+                input,
+                sessions_dir,
+                &SideEffects::none(),
+            )
+            .expect("hook should save the session");
+
+            let session = store::load_session_from(sessions_dir, "test-123")
+                .expect("session should load")
+                .expect("session should exist");
+            stored_paths.push(
+                session
+                    .transcript_path
+                    .map(|path| path.to_string_lossy().into_owned()),
+            );
+        }
+
+        assert_eq!(
+            stored_paths,
+            expected_paths
+                .into_iter()
+                .map(|path| path.map(str::to_owned))
+                .collect::<Vec<_>>(),
+        );
     }
 
     #[rstest]
@@ -2223,16 +2784,57 @@ mod tests {
         temp_dir: tempfile::TempDir,
         archived_calls: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
         side_effects: SideEffects,
+        session_end_cards: crate::commands::agent::test_support::SessionEndCardFixture,
     }
+
+    type PaneBindingResolveCall = (bool, Option<bool>);
+    type PaneBindingResolveCallSink = std::sync::Arc<std::sync::Mutex<Vec<PaneBindingResolveCall>>>;
 
     struct RecordingPaneBinding {
         pane_info: tmux::PaneInfo,
         option_writes: std::sync::Arc<std::sync::Mutex<Vec<(String, String, String)>>>,
+        resolve_calls: PaneBindingResolveCallSink,
+        session_start_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        classification_checks: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        fallback_has_parent_agent:
+            std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<Option<bool>>>>,
     }
 
     impl PaneBindingOperations for RecordingPaneBinding {
-        fn resolve(&self, _input: &HookInput) -> Option<tmux::PaneInfo> {
-            Some(self.pane_info.clone())
+        fn resolve(
+            &self,
+            _input: &HookInput,
+            is_session_start: bool,
+            cached_has_parent_agent: Option<bool>,
+        ) -> pane_binding::Resolution {
+            self.resolve_calls
+                .lock()
+                .expect("pane binding resolve calls lock should not be poisoned")
+                .push((is_session_start, cached_has_parent_agent));
+            let has_parent_agent = if is_session_start {
+                Some(
+                    self.session_start_calls
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                        > 0,
+                )
+            } else {
+                match cached_has_parent_agent {
+                    Some(state) => Some(state),
+                    None => {
+                        self.classification_checks
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        self.fallback_has_parent_agent
+                            .lock()
+                            .expect("classification result queue lock should not be poisoned")
+                            .pop_front()
+                            .unwrap_or(None)
+                    }
+                }
+            };
+            pane_binding::Resolution {
+                pane_info: (has_parent_agent == Some(false)).then(|| self.pane_info.clone()),
+                has_parent_agent,
+            }
         }
 
         fn set_session_id(&self, pane_id: &str, session_id: &str) {
@@ -2261,7 +2863,34 @@ mod tests {
             temp_dir: tempfile::TempDir::new().expect("temp dir"),
             archived_calls,
             side_effects,
+            session_end_cards: crate::commands::agent::test_support::session_end_cards(),
         }
+    }
+
+    type ExpectedSessionEndCardState = crate::commands::agent::test_support::AgentCardState;
+    type ExpectedHookSessionEnd = (SessionStatus, bool, Vec<String>);
+
+    fn expected_session_end_card_state(withdrawn: bool) -> ExpectedSessionEndCardState {
+        let todo_resolution = withdrawn.then_some(store::TodoResolution::Withdrawn);
+        let proposal_resolution = withdrawn.then_some(store::ProposalResolution::Withdrawn);
+        let withdrawal_reason = withdrawn.then_some(store::WithdrawalReason::SessionEnded);
+        let comment = withdrawn.then(|| "Withdrawn because the session ended.".to_string());
+        (
+            vec![
+                (1, Some(store::TodoResolution::Completed), None, None),
+                (2, todo_resolution, withdrawal_reason, comment.clone()),
+            ],
+            vec![
+                (1, None, true, None, None),
+                (
+                    2,
+                    proposal_resolution,
+                    withdrawn,
+                    withdrawal_reason,
+                    comment,
+                ),
+            ],
+        )
     }
 
     fn create_test_input(notification_type: Option<&str>) -> HookInput {
@@ -2544,6 +3173,9 @@ mod tests {
             ..EnvVars::default()
         };
         let option_writes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let resolve_calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let session_start_calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let classification_checks = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let pane_info = tmux::PaneInfo {
             session_name: "main".to_string(),
             window_name: "claude".to_string(),
@@ -2554,6 +3186,12 @@ mod tests {
             pane_binding: Some(std::sync::Arc::new(RecordingPaneBinding {
                 pane_info,
                 option_writes: option_writes.clone(),
+                resolve_calls: resolve_calls.clone(),
+                session_start_calls,
+                classification_checks: classification_checks.clone(),
+                fallback_has_parent_agent: std::sync::Arc::new(std::sync::Mutex::new(
+                    std::collections::VecDeque::new(),
+                )),
             })),
             ..SideEffects::none()
         };
@@ -2603,6 +3241,177 @@ mod tests {
                     TMUX_SESSION_OPTION.to_string(),
                     "test-123".to_string(),
                 )],
+            ),
+        );
+    }
+
+    #[test]
+    fn hook_reuses_session_pane_classification_and_retries_unknown_state() {
+        let temp_dir = tempfile::TempDir::new().expect("temporary directory should be created");
+        let resolve_calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let session_start_calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let classification_checks = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let side_effects = SideEffects {
+            pane_binding: Some(std::sync::Arc::new(RecordingPaneBinding {
+                pane_info: tmux::PaneInfo {
+                    session_name: "main".to_string(),
+                    window_name: "claude".to_string(),
+                    window_index: 0,
+                    pane_id: "%42".to_string(),
+                },
+                option_writes: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+                resolve_calls: resolve_calls.clone(),
+                session_start_calls,
+                classification_checks: classification_checks.clone(),
+                fallback_has_parent_agent: std::sync::Arc::new(std::sync::Mutex::new(
+                    std::collections::VecDeque::from([None, Some(false)]),
+                )),
+            })),
+            ..SideEffects::none()
+        };
+        process_hook_event_impl_with_env(
+            HookEvent::SessionStart,
+            create_test_input_with_source(None, Some("startup")),
+            temp_dir.path(),
+            &side_effects,
+            None,
+            EnvVars {
+                session_launch_id: Some("launch-fixture".to_string()),
+                ..EnvVars::default()
+            },
+        )
+        .expect("startup should save the session classification");
+
+        process_hook_event_impl_with_env(
+            HookEvent::PostToolUse,
+            create_test_input_with_source(None, None),
+            temp_dir.path(),
+            &side_effects,
+            None,
+            EnvVars::default(),
+        )
+        .expect("tool event should use the saved pane classification");
+        let session = store::load_session_from(temp_dir.path(), "test-123")
+            .expect("session should load")
+            .expect("session should exist");
+        assert_eq!(
+            (
+                store::load_hook_session_state_from(temp_dir.path(), "test-123")
+                    .expect("hook state should load")
+                    .1,
+                resolve_calls
+                    .lock()
+                    .expect("pane binding resolve calls lock should not be poisoned")
+                    .clone(),
+                session.tmux_info.map(|info| info.pane_id),
+            ),
+            (
+                Some(false),
+                vec![(true, None), (false, Some(false))],
+                Some("%42".to_string()),
+            ),
+        );
+
+        let mut subagent_input = create_test_input_with_source(None, None);
+        subagent_input.agent_id = Some("fixture-agent-cobalt".to_string());
+        process_hook_event_impl_with_env(
+            HookEvent::PostToolUse,
+            subagent_input,
+            temp_dir.path(),
+            &side_effects,
+            None,
+            EnvVars::default(),
+        )
+        .expect("a subagent should reuse the session classification");
+        store::set_has_parent_agent_process_from(temp_dir.path(), "test-123", None)
+            .expect("session classification should be unavailable");
+        process_hook_event_impl_with_env(
+            HookEvent::PostToolUse,
+            create_test_input_with_source(None, None),
+            temp_dir.path(),
+            &side_effects,
+            None,
+            EnvVars::default(),
+        )
+        .expect("missing classification should trigger one fallback check");
+        process_hook_event_impl_with_env(
+            HookEvent::PostToolUse,
+            create_test_input_with_source(None, None),
+            temp_dir.path(),
+            &side_effects,
+            None,
+            EnvVars::default(),
+        )
+        .expect("the next fallback should recover the classification");
+        process_hook_event_impl_with_env(
+            HookEvent::PostToolUse,
+            create_test_input_with_source(None, None),
+            temp_dir.path(),
+            &side_effects,
+            None,
+            EnvVars::default(),
+        )
+        .expect("a recovered classification should be reused");
+        let session = store::load_session_from(temp_dir.path(), "test-123")
+            .expect("session should load")
+            .expect("session should exist");
+        assert_eq!(
+            (
+                store::load_hook_session_state_from(temp_dir.path(), "test-123")
+                    .expect("hook state should load")
+                    .1,
+                resolve_calls
+                    .lock()
+                    .expect("pane binding resolve calls lock should not be poisoned")
+                    .clone(),
+                classification_checks.load(std::sync::atomic::Ordering::Relaxed),
+                session.tmux_info.map(|info| info.pane_id),
+            ),
+            (
+                Some(false),
+                vec![
+                    (true, None),
+                    (false, Some(false)),
+                    (false, Some(false)),
+                    (false, None),
+                    (false, None),
+                    (false, Some(false)),
+                ],
+                2,
+                Some("%42".to_string()),
+            ),
+        );
+
+        process_hook_event_impl_with_env(
+            HookEvent::SessionStart,
+            create_test_input_with_source(None, None),
+            temp_dir.path(),
+            &side_effects,
+            None,
+            EnvVars::default(),
+        )
+        .expect("a later SessionStart should refresh the saved classification");
+        assert_eq!(
+            (
+                store::load_hook_session_state_from(temp_dir.path(), "test-123")
+                    .expect("hook state should load")
+                    .1,
+                resolve_calls
+                    .lock()
+                    .expect("pane binding resolve calls lock should not be poisoned")
+                    .clone(),
+            ),
+            (
+                Some(true),
+                vec![
+                    (true, None),
+                    (false, Some(false)),
+                    (false, Some(false)),
+                    (false, None),
+                    (false, None),
+                    (false, Some(false)),
+                    (true, None),
+                ],
             ),
         );
     }
@@ -2675,6 +3484,19 @@ mod tests {
     #[fixture]
     fn hook_status_sessions_dir() -> tempfile::TempDir {
         tempfile::TempDir::new().expect("temp dir")
+    }
+
+    #[fixture]
+    fn compacting_hook_sessions_dir() -> tempfile::TempDir {
+        let temp_dir = tempfile::TempDir::new().expect("temp dir creation should succeed");
+        process_hook_event_without_instruction(
+            HookEvent::PreCompact,
+            create_test_input(None),
+            temp_dir.path(),
+            &SideEffects::none(),
+        )
+        .expect("pre-compact hook should succeed");
+        temp_dir
     }
 
     #[rstest]
@@ -3155,6 +3977,59 @@ mod tests {
     }
 
     #[rstest]
+    #[case::user_prompt_submit(HookEvent::UserPromptSubmit, None, None, Vec::new())]
+    #[case::subagent_prompt_submit(
+        HookEvent::UserPromptSubmit,
+        None,
+        Some("fixture-agent"),
+        vec!["until-done-session".to_owned()]
+    )]
+    #[case::compact_session_start(
+        HookEvent::SessionStart,
+        Some("compact"),
+        None,
+        vec!["until-done-session".to_owned()]
+    )]
+    #[case::resume_session_start(HookEvent::SessionStart, Some("resume"), None, Vec::new())]
+    fn until_done_needs_action_clears_for_user_prompts_but_survives_compaction(
+        #[case] event: HookEvent,
+        #[case] source: Option<&str>,
+        #[case] agent_id: Option<&str>,
+        #[case] expected: Vec<String>,
+        hook_status_sessions_dir: tempfile::TempDir,
+    ) {
+        let sessions_dir = hook_status_sessions_dir.path();
+        save_test_session(sessions_dir, "until-done-session", |session| {
+            session.status = SessionStatus::Stopped;
+        });
+        store::set_watch_web_until_done_needs_action_from(
+            sessions_dir,
+            "until-done-session",
+            "sample-task-id",
+            true,
+        )
+        .expect("needs-action state should save");
+        let mut input =
+            create_test_input_with_session_and_source("until-done-session", None, source);
+        input.agent_id = agent_id.map(str::to_owned);
+        if event == HookEvent::UserPromptSubmit {
+            input.prompt = Some("Continue with the sample task.".to_owned());
+        }
+
+        process_hook_event_without_instruction(event, input, sessions_dir, &SideEffects::none())
+            .expect("hook should save the session");
+
+        assert_eq!(
+            store::watch_web_until_done_needs_action_from(
+                sessions_dir,
+                &["until-done-session".to_owned()],
+            )
+            .expect("needs-action state should load"),
+            expected,
+        );
+    }
+
+    #[rstest]
     fn idle_compaction_preserves_stopped_session_status(
         hook_status_sessions_dir: tempfile::TempDir,
     ) {
@@ -3242,26 +4117,22 @@ mod tests {
     }
 
     #[rstest]
+    #[case::pre_tool_use(HookEvent::PreToolUse, None, false)]
+    #[case::post_tool_use(HookEvent::PostToolUse, None, false)]
+    #[case::permission_request(HookEvent::PermissionRequest, None, false)]
     #[case::stop(HookEvent::Stop, None, false)]
     #[case::stop_failure(HookEvent::StopFailure, None, false)]
     #[case::session_end(HookEvent::SessionEnd, None, false)]
     #[case::compaction_start(HookEvent::SessionStart, Some("compact"), false)]
     #[case::resume(HookEvent::SessionStart, Some("resume"), false)]
     #[case::startup_preserves_marker(HookEvent::SessionStart, Some("startup"), true)]
-    fn compaction_state_clears_only_for_expected_lifecycle_events(
+    fn compaction_state_clears_after_main_thread_tool_and_lifecycle_events(
         #[case] event: HookEvent,
         #[case] source: Option<&str>,
         #[case] expected: bool,
+        compacting_hook_sessions_dir: tempfile::TempDir,
     ) {
-        let temp_dir = tempfile::TempDir::new().expect("temp dir creation should succeed");
-        let sessions_dir = temp_dir.path();
-        process_hook_event_without_instruction(
-            HookEvent::PreCompact,
-            create_test_input(None),
-            sessions_dir,
-            &SideEffects::none(),
-        )
-        .expect("pre-compact hook should succeed");
+        let sessions_dir = compacting_hook_sessions_dir.path();
 
         process_hook_event_without_instruction(
             event,
@@ -3277,6 +4148,59 @@ mod tests {
                 .first()
                 .map(|state| state.is_compacting),
             Some(expected),
+        );
+    }
+
+    #[rstest]
+    fn main_thread_tool_hook_updates_compaction_with_session_revision(
+        compacting_hook_sessions_dir: tempfile::TempDir,
+    ) {
+        let sessions_dir = compacting_hook_sessions_dir.path();
+        let revision_before = store::session_store_revision_from(sessions_dir)
+            .expect("session store revision should load");
+
+        process_hook_event_without_instruction(
+            HookEvent::PreToolUse,
+            create_test_input(None),
+            sessions_dir,
+            &SideEffects::none(),
+        )
+        .expect("tool hook should succeed");
+
+        let revision_after = store::session_store_revision_from(sessions_dir)
+            .expect("session store revision should load");
+        let is_compacting = store::watch_web_session_states_from(sessions_dir)
+            .expect("watch-web state should load")
+            .first()
+            .map(|state| state.is_compacting);
+
+        assert_eq!(
+            (revision_after - revision_before, is_compacting),
+            (1, Some(false))
+        );
+    }
+
+    #[rstest]
+    fn subagent_tool_event_does_not_clear_main_thread_compaction_state(
+        compacting_hook_sessions_dir: tempfile::TempDir,
+    ) {
+        let sessions_dir = compacting_hook_sessions_dir.path();
+        let mut input = create_test_input(None);
+        input.agent_id = Some("fixture-agent".to_string());
+        process_hook_event_without_instruction(
+            HookEvent::PreToolUse,
+            input,
+            sessions_dir,
+            &SideEffects::none(),
+        )
+        .expect("subagent tool hook should succeed");
+
+        assert_eq!(
+            store::watch_web_session_states_from(sessions_dir)
+                .expect("watch-web state should load")
+                .first()
+                .map(|state| state.is_compacting),
+            Some(true),
         );
     }
 
@@ -3719,6 +4643,7 @@ mod tests {
             engine: Engine::Claude,
             model: None,
             effort: None,
+            persistent_skill: None,
         };
         store::save_session_to(sessions_dir, &session).expect("save");
 
@@ -4133,7 +5058,8 @@ mod tests {
         )?;
 
         let finished_at = Utc::now();
-        let actual = store::agent_response_timestamps_from(sessions_dir)?
+        let actual = store::WatchWebReadStore::open(sessions_dir)
+            .agent_response_timestamps()?
             .into_iter()
             .map(|(session_id, timestamp)| {
                 (
@@ -4172,7 +5098,8 @@ mod tests {
         let actual = (
             session.status,
             session.current_tool_name,
-            store::agent_response_timestamps_from(sessions_dir)?
+            store::WatchWebReadStore::open(sessions_dir)
+                .agent_response_timestamps()?
                 .get("test-123")
                 .is_some_and(|timestamp| *timestamp >= started_at && *timestamp <= finished_at),
         );
@@ -4225,7 +5152,8 @@ mod tests {
         )?;
 
         let finished_at = Utc::now();
-        let actual = store::agent_response_timestamps_from(sessions_dir)?
+        let actual = store::WatchWebReadStore::open(sessions_dir)
+            .agent_response_timestamps()?
             .into_iter()
             .map(|(session_id, timestamp)| {
                 (
@@ -4265,7 +5193,7 @@ mod tests {
         )?;
 
         assert_eq!(
-            store::agent_response_timestamps_from(sessions_dir)?,
+            store::WatchWebReadStore::open(sessions_dir).agent_response_timestamps()?,
             std::collections::HashMap::from([("test-123".to_string(), responded_at)]),
         );
         Ok(())
@@ -4276,63 +5204,61 @@ mod tests {
         Engine::Claude,
         SessionStatus::Running,
         false,
-        SessionStatus::Ended,
-        false,
-        vec!["end-sess".to_string()],
+        (
+            SessionStatus::Ended,
+            false,
+            vec!["end-sess".to_string()],
+        ),
+        true,
     )]
     #[case::claude_sweep_paused_keeps_notification_and_session(
         Engine::Claude,
         SessionStatus::Paused,
         false,
-        SessionStatus::Paused,
-        true,
-        Vec::<String>::new(),
+        (SessionStatus::Paused, true, Vec::<String>::new()),
+        false,
     )]
     #[case::claude_sweep_signaled_stopped_keeps_notification_and_session(
         Engine::Claude,
         SessionStatus::Stopped,
         true,
-        SessionStatus::Paused,
+        (SessionStatus::Paused, false, Vec::<String>::new()),
         false,
-        Vec::<String>::new(),
     )]
     #[case::codex_session_end_stops_without_finalizing(
         Engine::Codex,
         SessionStatus::Running,
         false,
-        SessionStatus::Stopped,
+        (SessionStatus::Stopped, false, Vec::<String>::new()),
         false,
-        Vec::<String>::new(),
     )]
     #[case::codex_already_ended_stays_ended_without_repeating_side_effects(
         Engine::Codex,
         SessionStatus::Ended,
         false,
-        SessionStatus::Ended,
-        true,
-        Vec::<String>::new(),
+        (SessionStatus::Ended, true, Vec::<String>::new()),
+        false,
     )]
     #[case::codex_sweep_signaled_confirms_pause(
         Engine::Codex,
         SessionStatus::Stopped,
         true,
-        SessionStatus::Paused,
+        (SessionStatus::Paused, false, Vec::<String>::new()),
         false,
-        Vec::<String>::new(),
     )]
     fn session_end_applies_engine_specific_lifecycle(
         #[case] engine: Engine,
         #[case] initial_status: SessionStatus,
         #[case] sweep_signaled: bool,
-        #[case] expected_status: SessionStatus,
-        #[case] expected_archived: bool,
-        #[case] expected_removed: Vec<String>,
+        #[case] expected: ExpectedHookSessionEnd,
+        #[case] expected_cards_withdrawn: bool,
         tq_archive_context: TqArchiveContext,
     ) {
         let TqArchiveContext {
             temp_dir,
             archived_calls,
             mut side_effects,
+            session_end_cards,
         } = tq_archive_context;
         let sessions_dir = temp_dir.path();
 
@@ -4376,8 +5302,10 @@ mod tests {
             engine,
             model: None,
             effort: None,
+            persistent_skill: None,
         };
         store::save_session_to(sessions_dir, &session).expect("save");
+        session_end_cards.add_to(sessions_dir, &session.session_id);
 
         let removed = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         side_effects.removed_notification_groups = Some(removed.clone());
@@ -4397,14 +5325,17 @@ mod tests {
             reloaded.archived_at.is_some(),
             removed.lock().expect("lock").clone(),
             archived_calls.lock().expect("lock").clone(),
+            crate::commands::agent::test_support::agent_card_state(sessions_dir, "end-sess")
+                .expect("cards should load"),
         );
         assert_eq!(
             recorded,
             (
-                expected_status,
-                expected_archived,
-                expected_removed.clone(),
-                expected_removed,
+                expected.0,
+                expected.1,
+                expected.2.clone(),
+                expected.2,
+                expected_session_end_card_state(expected_cards_withdrawn),
             ),
         );
     }
@@ -4770,6 +5701,96 @@ mod tests {
                 reloaded.pending_agent_task_ids
             ),
             (set_of(&["bg-1"]), set_of(&["task-1"])),
+        );
+    }
+
+    #[rstest]
+    #[case::claude_startup_clears_persisted_tasks(Engine::Claude, "startup", &[], &[])]
+    #[case::claude_resume_clears_persisted_tasks(Engine::Claude, "resume", &[], &[])]
+    #[case::claude_compact_preserves_live_tasks(
+        Engine::Claude,
+        "compact",
+        &["bg-1"],
+        &["agent-task-1"],
+    )]
+    #[case::codex_resume_preserves_pending_tasks(
+        Engine::Codex,
+        "resume",
+        &["bg-1"],
+        &["agent-task-1"],
+    )]
+    fn session_start_handles_pending_tasks_for_process_source(
+        #[case] engine: Engine,
+        #[case] source: &str,
+        #[case] expected_pending_bg_task_ids: &[&str],
+        #[case] expected_pending_agent_task_ids: &[&str],
+    ) {
+        let temp_dir = tempfile::TempDir::new().expect("temp dir");
+        let sessions_dir = temp_dir.path();
+
+        let mut existing = create_test_session(None);
+        existing.pending_bg_task_ids.insert("bg-1".to_string());
+        existing
+            .pending_bg_task_ids
+            .insert(crate::commands::agent::types::BG_RUN_PENDING_TASK_MARKER.to_string());
+        existing
+            .pending_agent_task_ids
+            .insert("agent-task-1".to_string());
+        store::save_session_to(sessions_dir, &existing).expect("save");
+
+        let mut input = create_test_input_with_source(None, Some(source));
+        input.engine = engine;
+        process_hook_event_impl(
+            HookEvent::SessionStart,
+            input,
+            sessions_dir,
+            &SideEffects::none(),
+        )
+        .expect("session start should succeed");
+
+        let reloaded = store::load_session_from(sessions_dir, &existing.session_id)
+            .expect("load")
+            .expect("session exists");
+        assert_eq!(
+            (
+                reloaded.pending_bg_task_ids,
+                reloaded.pending_agent_task_ids,
+            ),
+            (
+                set_of(expected_pending_bg_task_ids),
+                set_of(expected_pending_agent_task_ids),
+            ),
+        );
+    }
+
+    #[test]
+    fn clearing_claude_tasks_preserves_detached_bg_run_marker() {
+        let mut session = create_test_session(None);
+        session.pending_bg_task_ids.insert("bg-1".to_string());
+        session
+            .pending_bg_task_ids
+            .insert(crate::commands::agent::types::BG_RUN_PENDING_TASK_MARKER.to_string());
+        session
+            .pending_agent_task_ids
+            .insert("agent-task-1".to_string());
+
+        let cleared = session_start::clear_pending_tasks_for_new_process(
+            &mut session,
+            Engine::Claude,
+            Some("resume"),
+        );
+
+        assert_eq!(
+            (
+                cleared,
+                session.pending_bg_task_ids,
+                session.pending_agent_task_ids,
+            ),
+            (
+                true,
+                set_of(&[crate::commands::agent::types::BG_RUN_PENDING_TASK_MARKER]),
+                BTreeSet::new(),
+            ),
         );
     }
 
@@ -5178,6 +6199,7 @@ mod tests {
             existing.agent_status = Some(super::super::types::AgentStatus {
                 kind: "work_finished".to_string(),
                 note: "task complete".to_string(),
+                set_at: None,
             });
         }
         store::save_session_to(sessions_dir, &existing).expect("save");
@@ -5242,6 +6264,7 @@ mod tests {
             engine: Engine::Claude,
             model: None,
             effort: None,
+            persistent_skill: None,
         }
     }
 
@@ -5284,7 +6307,9 @@ mod tests {
                     .expect("session should load")
                     .expect("session should exist")
                     .status,
-                store::closed_session_ids_from(sessions_dir).expect("close markers should load"),
+                store::WatchWebReadStore::open(sessions_dir)
+                    .closed_session_ids()
+                    .expect("close markers should load"),
             ),
             (SessionStatus::Stopped, std::collections::HashSet::new()),
         );
@@ -5331,6 +6356,7 @@ mod tests {
         IncompleteTodo,
         PermissionPrompt,
         AskUserQuestion,
+        CodexQuestion,
         StopHookActive,
         Paused,
     }
@@ -5347,6 +6373,7 @@ mod tests {
     #[case::incomplete_todo(StopReason::IncompleteTodo, true, false)]
     #[case::permission_prompt(StopReason::PermissionPrompt, false, false)]
     #[case::ask_user_question(StopReason::AskUserQuestion, false, false)]
+    #[case::codex_question(StopReason::CodexQuestion, true, false)]
     #[case::stop_hook_active(StopReason::StopHookActive, false, false)]
     #[case::paused(StopReason::Paused, false, false)]
     fn stop_blocking_requires_an_instruction_and_an_unknown_reason(
@@ -5381,8 +6408,11 @@ mod tests {
                 "last_assistant_message": "Example response.",
             }),
         };
-        let input: HookInput =
+        let mut input: HookInput =
             serde_json::from_value(payload).expect("stop payload should deserialize");
+        if matches!(reason, StopReason::CodexQuestion) {
+            input.engine = Engine::Codex;
+        }
 
         save_test_session(sessions_dir, "test-123", |session| match reason {
             StopReason::Unknown
@@ -5393,12 +6423,18 @@ mod tests {
                 session.agent_status = Some(AgentStatus {
                     kind: "work_finished".to_string(),
                     note: "Example completion.".to_string(),
+                    set_at: None,
                 });
             }
             StopReason::PermissionPrompt => session.status = SessionStatus::WaitingInput,
             StopReason::AskUserQuestion => {
                 session.current_tool = Some("AskUserQuestion".to_string());
                 session.current_tool_name = Some("AskUserQuestion".to_string());
+            }
+            StopReason::CodexQuestion => {
+                session.engine = Engine::Codex;
+                session.current_tool = Some("request_user_input_async".to_string());
+                session.current_tool_name = Some("request_user_input_async".to_string());
             }
             StopReason::Paused => session.status = SessionStatus::Paused,
             StopReason::UnansweredProposal | StopReason::IncompleteTodo => {}
@@ -5630,6 +6666,7 @@ mod tests {
             session.agent_status = Some(AgentStatus {
                 kind: "work_finished".to_string(),
                 note: "Example completion.".to_string(),
+                set_at: None,
             });
             true
         })
@@ -6153,6 +7190,41 @@ mod tests {
                 result, expected_result,
                 "source={:?} should return {:?}",
                 source, expected_result
+            );
+        }
+
+        #[test]
+        fn resume_session_start_advances_watch_web_generation() {
+            let temp_dir = create_temp_sessions_dir();
+            let first_input = create_test_input_with_source(None, Some("resume"));
+
+            process_hook_event_impl(
+                HookEvent::SessionStart,
+                first_input,
+                temp_dir.path(),
+                &SideEffects::none(),
+            )
+            .expect("resume SessionStart should save the session");
+            let first_generation =
+                store::watch_web_session_start_generation_from(temp_dir.path(), "test-123")
+                    .expect("first session start generation should load");
+
+            let second_input = create_test_input_with_source(None, Some("resume"));
+            process_hook_event_impl(
+                HookEvent::SessionStart,
+                second_input,
+                temp_dir.path(),
+                &SideEffects::none(),
+            )
+            .expect("second resume SessionStart should save the session");
+
+            assert_eq!(
+                (
+                    first_generation,
+                    store::watch_web_session_start_generation_from(temp_dir.path(), "test-123",)
+                        .expect("second session start generation should load"),
+                ),
+                (1, 2),
             );
         }
 
@@ -6832,6 +7904,7 @@ mod tests {
                         "owner": "sample-owner",
                         "repo": "sample-repo",
                         "branch": "sample-branch",
+                        "worktree_path": "/workspace/sample-worktree",
                         "checklist_item_id": "sample-item"
                     },
                     "cwd": "/tmp/test",
@@ -7023,7 +8096,9 @@ mod tests {
             existing.agent_status = Some(AgentStatus {
                 kind: "external_wait".to_string(),
                 note: "waiting for CI".to_string(),
+                set_at: None,
             });
+            existing.agent_status_clear_pending = true;
             store::save_session_to(temp_dir.path(), &existing).expect("session should save");
             let mut input = create_test_input(None);
             input.engine = engine;
@@ -7038,12 +8113,80 @@ mod tests {
                 .expect("user-prompt-submit should succeed");
             });
 
-            let actual = store::load_session_from(temp_dir.path(), "test-123")
-                .expect("session should load")
-                .expect("session should exist")
-                .agent_status;
+            assert_eq!(
+                load_agent_status_state(temp_dir.path()),
+                (None, false, SessionStatus::Running)
+            );
+        }
 
-            assert_eq!(actual, None);
+        #[rstest]
+        #[case::peer_message("Another Claude session sent a message:")]
+        #[case::task_notification(
+            "<task-notification>background work finished</task-notification>"
+        )]
+        fn notification_prompt_keeps_status_until_main_thread_tool_use(#[case] prompt: &str) {
+            let temp_dir = create_temp_sessions_dir();
+            let expected_status = AgentStatus {
+                kind: "external_wait".to_string(),
+                note: "waiting for CI".to_string(),
+                set_at: None,
+            };
+            let mut existing = create_test_session(None);
+            existing.agent_status = Some(expected_status.clone());
+            store::save_session_to(temp_dir.path(), &existing).expect("session should save");
+
+            process_hook_event_impl(
+                HookEvent::Stop,
+                create_test_input(None),
+                temp_dir.path(),
+                &SideEffects::none(),
+            )
+            .expect("stop hook should succeed");
+            let after_stop = load_agent_status_state(temp_dir.path());
+
+            let mut input = create_test_input(None);
+            input.prompt = Some(prompt.to_string());
+            process_hook_event_impl(
+                HookEvent::UserPromptSubmit,
+                input,
+                temp_dir.path(),
+                &SideEffects::none(),
+            )
+            .expect("notification prompt should succeed");
+            let after_notification = load_agent_status_state(temp_dir.path());
+
+            process_hook_event_impl(
+                HookEvent::Stop,
+                create_test_input(None),
+                temp_dir.path(),
+                &SideEffects::none(),
+            )
+            .expect("stop after notification should succeed");
+            let after_idle_stop = load_agent_status_state(temp_dir.path());
+
+            process_hook_event_impl(
+                HookEvent::PostToolUse,
+                create_test_input_with_tool("Bash", None),
+                temp_dir.path(),
+                &SideEffects::none(),
+            )
+            .expect("main-thread tool use should succeed");
+            let after_tool_use = load_agent_status_state(temp_dir.path());
+
+            assert_eq!(
+                [
+                    after_stop,
+                    after_notification,
+                    after_idle_stop,
+                    after_tool_use
+                ],
+                [
+                    (Some(expected_status.clone()), true, SessionStatus::Stopped),
+                    (Some(expected_status.clone()), true, SessionStatus::Running),
+                    (Some(expected_status), true, SessionStatus::Stopped),
+                    (None, false, SessionStatus::Running),
+                ]
+            );
         }
 
         #[rstest]
@@ -7088,6 +8231,7 @@ mod tests {
             let expected = AgentStatus {
                 kind: "external_wait".to_string(),
                 note: "waiting for CI".to_string(),
+                set_at: None,
             };
             let mut existing = create_test_session(None);
             existing.agent_status = Some(expected.clone());
@@ -7187,6 +8331,7 @@ mod tests {
             let expected_status = AgentStatus {
                 kind: "external_wait".to_string(),
                 note: "waiting for CI".to_string(),
+                set_at: None,
             };
             let mut existing = create_test_session(None);
             existing.agent_status = Some(expected_status.clone());
@@ -7235,6 +8380,7 @@ mod tests {
             let expected_status = AgentStatus {
                 kind: "external_wait".to_string(),
                 note: "waiting for CI".to_string(),
+                set_at: None,
             };
             let mut existing = create_test_session(None);
             existing.agent_status = Some(expected_status.clone());
@@ -7288,6 +8434,7 @@ mod tests {
             let expected_status = AgentStatus {
                 kind: "external_wait".to_string(),
                 note: "waiting for CI".to_string(),
+                set_at: None,
             };
             let mut existing = create_test_session(None);
             existing.agent_status = Some(expected_status.clone());
@@ -7389,6 +8536,51 @@ mod tests {
                 expected["work_type_pinned"] = serde_json::json!(true);
             }
             assert_eq!(actual, expected);
+        }
+
+        #[rstest]
+        #[case::restores_previous_role(None, "sample-role", true)]
+        #[case::preserves_explicit_role(Some("requested-role"), "requested-role", true)]
+        fn resumed_temporary_session_restores_or_preserves_work_type(
+            #[case] requested_work_type: Option<&str>,
+            #[case] expected_work_type: &str,
+            #[case] expected_pinned: bool,
+        ) {
+            let sessions_dir = create_temp_sessions_dir();
+            let transcript_path = PathBuf::from("/fixture/transcripts/session.jsonl");
+            let mut previous = create_test_session(None);
+            previous.session_id = "previous-session".to_owned();
+            previous.status = SessionStatus::Ended;
+            previous.transcript_path = Some(transcript_path.clone());
+            previous.work_type = Some("sample-role".to_owned());
+            previous.work_type_pinned = true;
+            store::save_session_to(sessions_dir.path(), &previous)
+                .expect("previous session should save");
+
+            let mut input = create_test_input_with_source(None, Some("resume"));
+            input.session_id = "resumed-session".to_owned();
+            input.transcript_path = Some(transcript_path);
+            temp_env::with_vars(
+                [(EnvVars::session_work_type_name(), requested_work_type)],
+                || {
+                    process_hook_event_impl(
+                        HookEvent::SessionStart,
+                        input,
+                        sessions_dir.path(),
+                        &SideEffects::none(),
+                    )
+                },
+            )
+            .expect("resume hook should succeed");
+
+            let resumed = store::load_session_from(sessions_dir.path(), "resumed-session")
+                .expect("resumed session should load")
+                .expect("resumed session should exist");
+
+            assert_eq!(
+                (resumed.work_type, resumed.work_type_pinned),
+                (Some(expected_work_type.to_owned()), expected_pinned),
+            );
         }
 
         #[test]
@@ -7589,6 +8781,7 @@ mod tests {
                 engine: Engine::Claude,
                 model: None,
                 effort: None,
+                persistent_skill: None,
             }
         }
 
@@ -7597,13 +8790,13 @@ mod tests {
             (Engine::Claude, SessionStatus::Paused),
             "old",
             "%42",
-            "%42",
-            "new",
+            ("%42", "new"),
             (
                 SessionStatus::Ended,
                 vec!["old".to_string()],
                 Vec::<String>::new(),
             ),
+            true,
         )]
         #[case::keeps_when_session_id_matches(
             // `claude -c <same-id>` resume: session_id matches, must be left
@@ -7611,25 +8804,25 @@ mod tests {
             (Engine::Claude, SessionStatus::Paused),
             "same",
             "%42",
-            "%42",
-            "same",
+            ("%42", "same"),
             (
                 SessionStatus::Paused,
                 Vec::<String>::new(),
                 Vec::<String>::new(),
             ),
+            false,
         )]
         #[case::keeps_when_pane_differs(
             (Engine::Claude, SessionStatus::Paused),
             "other",
             "%99",
-            "%42",
-            "new",
+            ("%42", "new"),
             (
                 SessionStatus::Paused,
                 Vec::<String>::new(),
                 Vec::<String>::new(),
             ),
+            false,
         )]
         #[case::keeps_when_not_paused(
             // A Running session sharing the pane (shouldn't happen in practice
@@ -7637,66 +8830,63 @@ mod tests {
             (Engine::Claude, SessionStatus::Running),
             "active",
             "%42",
-            "%42",
-            "new",
+            ("%42", "new"),
             (
                 SessionStatus::Running,
                 Vec::<String>::new(),
                 Vec::<String>::new(),
             ),
+            false,
         )]
         #[case::ends_codex_after_daemon_restart(
             (Engine::Codex, SessionStatus::Stopped),
             "old-codex",
             "%42",
-            "%42",
-            "new-codex",
+            ("%42", "new-codex"),
             (
                 SessionStatus::Ended,
                 vec!["old-codex".to_string()],
                 vec!["old-codex".to_string()],
             ),
+            true,
         )]
         #[case::ends_running_codex_on_thread_switch(
             (Engine::Codex, SessionStatus::Running),
             "active-codex",
             "%42",
-            "%42",
-            "new-codex",
+            ("%42", "new-codex"),
             (
                 SessionStatus::Ended,
                 vec!["active-codex".to_string()],
                 vec!["active-codex".to_string()],
             ),
+            true,
         )]
         fn end_sessions_on_pane_takeover_cases(
             tq_archive_context: TqArchiveContext,
             #[case] engine_status: (Engine, SessionStatus),
             #[case] session_id: &str,
             #[case] session_pane: &str,
-            #[case] takeover_pane: &str,
-            #[case] takeover_session_id: &str,
+            #[case] takeover: (&str, &str),
             #[case] expected: (SessionStatus, Vec<String>, Vec<String>),
+            #[case] expected_cards_withdrawn: bool,
         ) {
             let (engine, initial_status) = engine_status;
             let TqArchiveContext {
                 temp_dir,
                 archived_calls,
                 mut side_effects,
+                session_end_cards,
             } = tq_archive_context;
             let mut session = make_session(session_id, session_pane);
             session.engine = engine;
             session.status = initial_status;
             store::save_session_to(temp_dir.path(), &session).expect("save");
+            session_end_cards.add_to(temp_dir.path(), session_id);
             let removed = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
             side_effects.removed_notification_groups = Some(removed.clone());
 
-            end_sessions_on_pane_takeover(
-                temp_dir.path(),
-                takeover_pane,
-                takeover_session_id,
-                &side_effects,
-            );
+            end_sessions_on_pane_takeover(temp_dir.path(), takeover.0, takeover.1, &side_effects);
 
             let reloaded = store::load_session_from(temp_dir.path(), session_id)
                 .expect("load")
@@ -7705,8 +8895,18 @@ mod tests {
                 reloaded.status,
                 archived_calls.lock().expect("lock").clone(),
                 removed.lock().expect("lock").clone(),
+                crate::commands::agent::test_support::agent_card_state(temp_dir.path(), session_id)
+                    .expect("cards should load"),
             );
-            assert_eq!(recorded, expected);
+            assert_eq!(
+                recorded,
+                (
+                    expected.0,
+                    expected.1,
+                    expected.2,
+                    expected_session_end_card_state(expected_cards_withdrawn),
+                ),
+            );
         }
 
         #[rstest]
@@ -7717,6 +8917,7 @@ mod tests {
                 temp_dir,
                 archived_calls,
                 mut side_effects,
+                ..
             } = tq_archive_context;
             let archived_at = Utc::now();
             let mut session = make_session("archived-codex", "%42");

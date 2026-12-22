@@ -168,6 +168,7 @@ mod tests {
             super::super::parse(Cursor::new(transcript), None, None, None).unwrap(),
             vec![
                 ChatItem::UserWithContent {
+                    id: None,
                     rewind_id: None,
                     content: vec![
                         UserContentPart::Text {
@@ -186,6 +187,7 @@ mod tests {
                     queued_prompt_id: None,
                 },
                 ChatItem::UserWithContent {
+                    id: None,
                     rewind_id: None,
                     content: vec![
                         UserContentPart::Text {

@@ -1,0 +1,37 @@
+.conversation-worktree-path-trigger {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 0;
+  overflow: hidden;
+}
+
+.conversation-worktree-path-trigger .session-branch {
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+
+.conversation-worktree-path-trigger:focus-visible {
+  border-radius: 2px;
+  outline: 2px solid var(--aw-border-emphasis);
+  outline-offset: 2px;
+}
+
+.conversation-worktree-path-positioner {
+  z-index: 20;
+}
+
+.conversation-worktree-path-popup {
+  display: flex;
+  max-width: min(360px, calc(100vw - 24px));
+  flex-direction: column;
+  gap: 2px;
+  overflow-wrap: anywhere;
+  padding: 6px 8px;
+  border: 1px solid var(--aw-border);
+  border-radius: var(--aw-radius);
+  background: var(--aw-bg-surface);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+  color: var(--aw-text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}

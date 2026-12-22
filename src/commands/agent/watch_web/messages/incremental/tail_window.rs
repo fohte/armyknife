@@ -10,7 +10,7 @@ use super::super::{
     ChatItem, ConversationResponse, Engine, TranscriptInput, open_seekable_transcript,
 };
 use super::{TranscriptRangeContext, cached_tail_window_message_limit, render_claude_parser};
-use crate::commands::agent::store::{AgentDecision, AgentTodo};
+use crate::commands::agent::store::AgentTodo;
 
 pub(in crate::commands::agent::watch_web::messages) fn parse_initial_or_full<'a>(
     session_id: &str,
@@ -73,6 +73,7 @@ pub(in crate::commands::agent::watch_web::messages) fn parse_initial_or_full_for
                 session_id,
                 input,
                 fingerprint.clone(),
+                pending_task_ids,
                 cache,
             )
         } else {
@@ -80,6 +81,7 @@ pub(in crate::commands::agent::watch_web::messages) fn parse_initial_or_full_for
                 session_id,
                 input,
                 fingerprint.clone(),
+                pending_task_ids,
                 cache,
                 range,
             )
@@ -111,6 +113,43 @@ pub(in crate::commands::agent::watch_web::messages) fn parse_initial_or_full_for
             Ok((conversation, resolved_ids, used_tail_window))
         }
     }
+}
+
+pub(super) enum TailWindowRebuild {
+    Rebuilt(Box<TailWindowParse>),
+    AnchorMissing,
+    Unavailable,
+}
+
+pub(super) fn rebuild_tail_window_parser(
+    input: &TranscriptInput<'_>,
+    pending_task_ids: &[String],
+    fingerprint: &TranscriptFingerprint,
+    range: TranscriptRangeContext<'_>,
+    message_limit: usize,
+) -> Result<TailWindowRebuild> {
+    let started = Instant::now();
+    let tail = match parse_session_transcript_tail_window(
+        input,
+        message_limit,
+        pending_task_ids,
+        fingerprint.len(),
+    ) {
+        Ok(Some(tail)) => tail,
+        Ok(None) => return Ok(TailWindowRebuild::Unavailable),
+        Err(error) if contains_io_error(&error) => {
+            super::super::log_tail_window_fallback(started, "tail_window_read_error");
+            return Ok(TailWindowRebuild::Unavailable);
+        }
+        Err(error) => return Err(error),
+    };
+    if range
+        .requested_epoch
+        .is_some_and(|epoch| !tail.conversation.epoch_anchor_is_present(epoch))
+    {
+        return Ok(TailWindowRebuild::AnchorMissing);
+    }
+    Ok(TailWindowRebuild::Rebuilt(Box::new(tail)))
 }
 
 fn parse_older_page_tail_window(
@@ -288,7 +327,6 @@ pub(super) fn render_tail_window_parser(
     state: &TailWindowParserState,
     input: &TranscriptInput<'_>,
 ) -> Result<(ConversationResponse, Vec<i64>)> {
-    let decisions = filter_decisions_after_tail_window(input.additions.decisions, state.cutoff);
     let proposals = filter_proposals_after_tail_window(input.additions.proposals, state.cutoff);
     let todos = filter_todos_after_tail_window(input.additions.todos, state.cutoff);
     let peer_out_messages = input
@@ -309,14 +347,18 @@ pub(super) fn render_tail_window_parser(
         .additions
         .queued_prompts
         .iter()
-        .filter(|prompt| !prior_resolved.contains(&prompt.id))
+        .filter(|prompt| {
+            !prior_resolved.contains(&prompt.id)
+                && prompt.action_event_data.as_ref().is_none_or(|event| {
+                    !event.recorded_without_delivery || event.set_at >= state.cutoff
+                })
+        })
         .cloned()
         .collect::<Vec<_>>();
     let tail_input = TranscriptInput {
         path: input.path,
         engine: input.engine,
         additions: parser::claude::ParserAdditions {
-            decisions: &decisions,
             proposals: &proposals,
             todos: &todos,
             peer_out_messages: &peer_out_messages,
@@ -331,20 +373,6 @@ pub(super) fn render_tail_window_parser(
     result.1.dedup();
     result.0.tail_window_start = Some(state.cutoff);
     Ok(result)
-}
-
-fn filter_decisions_after_tail_window(
-    decisions: &[AgentDecision],
-    cutoff: chrono::DateTime<chrono::Utc>,
-) -> Vec<AgentDecision> {
-    decisions
-        .iter()
-        .filter(|decision| {
-            chrono::DateTime::parse_from_rfc3339(&decision.created_at)
-                .is_ok_and(|created_at| created_at.with_timezone(&chrono::Utc) >= cutoff)
-        })
-        .cloned()
-        .collect()
 }
 
 fn filter_proposals_after_tail_window(
@@ -420,14 +448,17 @@ mod tests {
 
     use super::{TailWindowParserState, parse_tail_window_or_full, render_tail_window_parser};
     use crate::commands::agent::proposal::{ProposalAnswer, ProposalOption};
-    use crate::commands::agent::store::{AgentTodo, TodoResolution};
+    use crate::commands::agent::store::{
+        AgentTodo, TodoResolution, WatchWebActionEventData, WatchWebActionEventKind,
+        WatchWebQueuedPrompt, WatchWebWaitTarget, WatchWebWaitTargetKind,
+    };
     use crate::commands::agent::types::Engine;
     use crate::commands::agent::watch_web::messages::parser::claude::{
         IncrementalClaudeParser, ParserAdditions,
     };
     use crate::commands::agent::watch_web::messages::proposals::ProposalItem;
     use crate::commands::agent::watch_web::messages::{
-        ChatItem, ConversationResponse, TranscriptInput,
+        ChatItem, ConversationResponse, EventKind, TranscriptInput,
     };
     use indoc::indoc;
     use std::io::Cursor;
@@ -436,6 +467,34 @@ mod tests {
         DateTime::parse_from_rfc3339(value)
             .expect("test timestamp should parse")
             .with_timezone(&Utc)
+    }
+
+    fn undelivered_later_event(id: i64, set_at: DateTime<Utc>) -> WatchWebQueuedPrompt {
+        let target = WatchWebWaitTarget {
+            id: "fixture-task-id".to_owned(),
+            kind: WatchWebWaitTargetKind::TqTask,
+            reference: "fixture-task-id".to_owned(),
+            title: "Fixture task".to_owned(),
+            url: None,
+            state: "waiting".to_owned(),
+        };
+        WatchWebQueuedPrompt {
+            id,
+            message_id: Some(format!("armyknife-action:fixture-{id}")),
+            content: "Later until Fixture task".to_owned(),
+            action_event_kind: Some(WatchWebActionEventKind::LaterUntilDone),
+            action_event_data: Some(WatchWebActionEventData {
+                targets: vec![target],
+                set_at,
+                attempted_question_request_ids: Vec::new(),
+                sent_question_request_ids: Vec::new(),
+                recorded_without_delivery: true,
+            }),
+            attachments: Vec::new(),
+            resolved: true,
+            receiver_pid: None,
+            sent_at: set_at,
+        }
     }
 
     #[test]
@@ -473,6 +532,7 @@ mod tests {
                     answer: None,
                     resolved: true,
                     resolution: None,
+                    session_ended_at: None,
                     comment: None,
                 },
             },
@@ -491,6 +551,7 @@ mod tests {
                     }),
                     resolved: true,
                     resolution: None,
+                    session_ended_at: None,
                     comment: None,
                 },
             },
@@ -512,6 +573,7 @@ mod tests {
                     answer: None,
                     resolved: false,
                     resolution: None,
+                    session_ended_at: None,
                     comment: None,
                 },
             },
@@ -527,6 +589,7 @@ mod tests {
                 created_at: timestamp("2026-06-01T11:59:58Z"),
                 completed_at: None,
                 resolution: None,
+                withdrawal_reason: None,
                 comment: None,
             },
             AgentTodo {
@@ -539,6 +602,7 @@ mod tests {
                 created_at: timestamp("2026-06-01T11:59:57Z"),
                 completed_at: Some(timestamp("2026-06-01T11:59:59Z")),
                 resolution: Some(TodoResolution::Completed),
+                withdrawal_reason: None,
                 comment: None,
             },
             AgentTodo {
@@ -551,6 +615,7 @@ mod tests {
                 created_at: timestamp("2026-06-01T11:59:56Z"),
                 completed_at: Some(timestamp("2026-06-01T12:00:02Z")),
                 resolution: Some(TodoResolution::Completed),
+                withdrawal_reason: None,
                 comment: None,
             },
         ];
@@ -559,7 +624,6 @@ mod tests {
             parent: None,
             pending_tool: None,
             user_marker: None,
-            decisions: &[],
             queued_prompts: &[],
             peer_out_messages: &[],
             proposals: &proposals,
@@ -585,6 +649,7 @@ mod tests {
                 ConversationResponse {
                     messages: vec![
                         ChatItem::Assistant {
+                            id: Some("fixture-before".to_string()),
                             text: "Before".to_string(),
                         },
                         proposals[1].item.clone(),
@@ -596,9 +661,11 @@ mod tests {
                             added_folded: false,
                             completed: true,
                             resolution: Some(TodoResolution::Completed),
+                            session_ended_at: None,
                             comment: None,
                         },
                         ChatItem::Assistant {
+                            id: Some("fixture-after".to_string()),
                             text: "After".to_string(),
                         },
                         proposals[2].item.clone(),
@@ -610,7 +677,82 @@ mod tests {
                             added_folded: false,
                             completed: false,
                             resolution: None,
+                            session_ended_at: None,
                             comment: None,
+                        },
+                    ],
+                    tail_window_start: Some(cutoff),
+                    ..ConversationResponse::default()
+                },
+                Vec::new(),
+            ),
+        );
+    }
+
+    #[test]
+    fn tail_window_omits_undelivered_later_events_before_its_cutoff() {
+        let transcript = indoc! {r#"
+            {"uuid":"fixture-before","parentUuid":null,"timestamp":"2026-06-01T11:59:00Z","type":"assistant","message":{"content":[{"type":"text","text":"Before"}]}}
+            {"uuid":"fixture-after","parentUuid":"fixture-before","timestamp":"2026-06-01T12:01:00Z","type":"assistant","message":{"content":[{"type":"text","text":"After"}]}}
+        "#};
+        let parser = IncrementalClaudeParser::new(Cursor::new(transcript), None)
+            .expect("Claude transcript should parse");
+        let cutoff = timestamp("2026-06-01T12:00:00Z");
+        let old_event = undelivered_later_event(1, timestamp("2026-06-01T11:59:59Z"));
+        let recent_event = undelivered_later_event(2, timestamp("2026-06-01T12:00:01Z"));
+        let queued_prompts = [old_event, recent_event];
+        let input = TranscriptInput {
+            path: None,
+            engine: Engine::Claude,
+            additions: ParserAdditions {
+                session_id: "fixture-session",
+                parent: None,
+                pending_tool: None,
+                user_marker: None,
+                queued_prompts: &queued_prompts,
+                peer_out_messages: &[],
+                proposals: &[],
+                todos: &[],
+                additional_cards: &[],
+            },
+        };
+        let state = TailWindowParserState {
+            cutoff,
+            prior_resolved_ids: Vec::new(),
+            message_limit: 2,
+        };
+
+        let (conversation, resolved_ids) =
+            render_tail_window_parser(&parser, &state, &input).expect("tail window should render");
+        let event_time = timestamp("2026-06-01T12:00:01Z").to_rfc3339();
+
+        assert_eq!(
+            (conversation, resolved_ids),
+            (
+                ConversationResponse {
+                    messages: vec![
+                        ChatItem::Assistant {
+                            id: Some("fixture-before".to_owned()),
+                            text: "Before".to_owned(),
+                        },
+                        ChatItem::LaterUntilDoneEvent {
+                            kind: EventKind::Armyknife,
+                            text: "Later until Fixture task".to_owned(),
+                            failed: false,
+                            timestamp: Some(event_time.clone()),
+                            targets: vec![WatchWebWaitTarget {
+                                id: "fixture-task-id".to_owned(),
+                                kind: WatchWebWaitTargetKind::TqTask,
+                                reference: "fixture-task-id".to_owned(),
+                                title: "Fixture task".to_owned(),
+                                url: None,
+                                state: "waiting".to_owned(),
+                            }],
+                            set_at: event_time,
+                        },
+                        ChatItem::Assistant {
+                            id: Some("fixture-after".to_owned()),
+                            text: "After".to_owned(),
                         },
                     ],
                     tail_window_start: Some(cutoff),

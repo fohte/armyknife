@@ -71,18 +71,17 @@ function treeNode(
     task: null,
     repo: 'sample/repo',
     vibeMode: { mode: 'disabled' },
-    decisionCount: 0,
     pullRequest: null,
   }
 }
 
 async function waitForState(condition: () => boolean) {
-  await act(async () => {
-    const deadline = Date.now() + 1000
-    while (!condition() && Date.now() < deadline) {
+  const deadline = Date.now() + 1000
+  while (!condition() && Date.now() < deadline) {
+    await act(async () => {
       await new Promise((resolve) => window.setTimeout(resolve, 10))
-    }
-  })
+    })
+  }
 }
 
 function renderInboxPanes(
@@ -100,6 +99,8 @@ function renderInboxPanes(
     lastUpdatedAt: 0,
     showAllInProgress: false,
     onShowMore: () => undefined,
+    showAllWaiting: false,
+    onShowMoreWaiting: () => undefined,
     onSelect: () => undefined,
     laterExpanded: false,
     onToggleLater: () => undefined,
@@ -109,6 +110,8 @@ function renderInboxPanes(
     onSelectToday: () => undefined,
     inProgressExpanded: false,
     onToggleInProgress: () => undefined,
+    waitingExpanded: true,
+    onToggleWaiting: () => undefined,
     doneExpanded: false,
     onToggleDone: () => undefined,
   }
@@ -143,7 +146,6 @@ function inboxFetch(respondToTreeRequest: (url: string) => Promise<Response>) {
           backgroundTasks: [],
           start: 0,
           total: 0,
-          decisions: [],
           hasUnansweredProposal: false,
           activeQuestionIndex: null,
         }),

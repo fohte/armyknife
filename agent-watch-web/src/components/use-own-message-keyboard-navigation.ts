@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 
-const highlightDurationMs = 1_500
+import { conversationMessageHighlightDurationMs } from '#components/use-conversation-message-highlight'
 
 type UseOwnMessageKeyboardNavigationOptions = {
   isMobile: boolean
@@ -95,7 +95,7 @@ export function useOwnMessageKeyboardNavigation({
         message.removeAttribute('data-own-message-highlighted')
         highlightedMessage = null
         highlightTimeout = undefined
-      }, highlightDurationMs)
+      }, conversationMessageHighlightDurationMs)
     }
 
     window.addEventListener('keydown', onKeyDown)

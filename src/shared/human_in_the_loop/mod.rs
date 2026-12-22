@@ -20,7 +20,6 @@ mod queue_entry;
 mod review_completion;
 mod review_finish;
 mod review_wait;
-mod session_watch;
 mod tmux;
 pub(crate) use action_result::{
     ReviewDocumentAction, ReviewDocumentActionResult, action_result_after_review_completion,
@@ -39,7 +38,8 @@ pub(crate) use review_finish::{
     request_review_finish, signal_review_finish_and_wait,
 };
 use review_finish::{
-    create_fifo_at_path, path_with_suffix, remove_fifo_if_present, try_read_fifo_byte,
+    create_fifo_at_path, open_fifo_writer, path_with_suffix, remove_fifo_if_present,
+    try_read_fifo_byte,
 };
 
 pub(crate) use approval::canonical_document_path;
@@ -298,7 +298,6 @@ where
     L: FnOnce(&Path, &Path, &Path, &str) -> Result<ReviewLaunch>,
     P: FnMut(&str) -> Result<Option<u32>>,
 {
-    let mut session_watch = session_watch::SessionWatch::new();
     let lock_path = LockGuard::lock_path(document_path);
     let lock_guard = match LockGuard::acquire(document_path) {
         Ok(guard) => guard,
@@ -351,7 +350,6 @@ where
                 done_fifo_reader,
                 &done_fifo_path,
                 session,
-                &mut session_watch,
                 resolve_shell_pid,
             )?
         } else {
@@ -509,6 +507,8 @@ fn wait_for_fifo_signal_with_timeout(
                 timeout_secs: timeout.as_secs(),
             });
         }
+        // This polls for the terminal's startup signal, and only until the deadline above.
+        // ast-grep-ignore: no-polling-timer
         std::thread::sleep(FIFO_POLL_INTERVAL.min(remaining));
     }
 }
@@ -588,22 +588,7 @@ pub(crate) fn signal_fifo_with_byte(fifo_path: &Path, byte: u8) {
 
 pub(crate) fn try_signal_fifo_with_byte(fifo_path: &Path, byte: u8) -> std::io::Result<()> {
     #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
-
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
-            .open(fifo_path)?;
-        if !file.metadata()?.file_type().is_fifo() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "review signal path is not a FIFO",
-            ));
-        }
-        file.write_all(&[byte])?;
-    }
+    open_fifo_writer(fifo_path)?.write_all(&[byte])?;
 
     #[cfg(not(unix))]
     let _ = (fifo_path, byte);

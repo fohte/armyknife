@@ -3,21 +3,28 @@ use std::path::Path;
 use std::path::PathBuf;
 
 /// Base cache directory for armyknife.
-/// Production builds return ~/.cache/armyknife on all platforms.
 #[cfg(not(test))]
 pub fn base_dir() -> Option<PathBuf> {
-    super::dirs::cache_dir().map(|d| d.join("armyknife"))
+    super::dirs::armyknife_cache_dir()
 }
 
 /// Keep tests that use the default cache path away from user data.
 #[cfg(test)]
 pub fn base_dir() -> Option<PathBuf> {
     let temp_dir = std::env::temp_dir();
-    let cache_home = super::dirs::cache_dir()
-        .filter(|path| is_in_temp_dir(path, &temp_dir))
-        .unwrap_or_else(|| temp_dir.join(format!("armyknife-test-cache-{}", std::process::id())));
+    Some(base_dir_with(
+        super::dirs::cache_dir(),
+        &temp_dir,
+        std::process::id(),
+    ))
+}
 
-    Some(cache_home.join("armyknife"))
+#[cfg(test)]
+fn base_dir_with(cache_home: Option<PathBuf>, temp_dir: &Path, process_id: u32) -> PathBuf {
+    cache_home
+        .filter(|path| is_in_temp_dir(path, temp_dir))
+        .unwrap_or_else(|| temp_dir.join(format!("armyknife-test-cache-{process_id}")))
+        .join("armyknife")
 }
 
 #[cfg(test)]
@@ -60,41 +67,29 @@ fn canonicalize_with_missing_suffix(path: &Path) -> Option<PathBuf> {
 }
 
 /// Cache path for update check timestamp.
-/// Returns ~/.cache/armyknife/last_update_check
 pub fn update_last_check() -> Option<PathBuf> {
     base_dir().map(|d| d.join("last_update_check"))
 }
 
 /// Cache path for wm prompt recovery.
-/// Returns ~/.cache/armyknife/wm/<repo-name>/prompt.md
 pub fn wm_prompt(repo_name: &str) -> Option<PathBuf> {
     base_dir().map(|d| d.join("wm").join(repo_name).join("prompt.md"))
 }
 
 /// Cache directory for gh pr-review.
-/// Returns ~/.cache/armyknife/gh-pr-review, falling back to .cache/armyknife/gh-pr-review
-/// when the home directory cannot be determined.
+/// Falls back to the profile-specific directory under .cache when the home directory is unavailable.
 pub fn pr_review_dir() -> PathBuf {
     base_dir()
-        .map(|d| d.join("gh-pr-review"))
-        .unwrap_or_else(|| {
-            PathBuf::from(".cache")
-                .join("armyknife")
-                .join("gh-pr-review")
-        })
+        .unwrap_or_else(|| super::dirs::armyknife_cache_dir_or(PathBuf::from(".cache")))
+        .join("gh-pr-review")
 }
 
 /// Cache directory for gh issue-agent.
-/// Returns ~/.cache/armyknife/gh-issue-agent, falling back to .cache/armyknife/gh-issue-agent
-/// when the home directory cannot be determined.
+/// Falls back to the profile-specific directory under .cache when the home directory is unavailable.
 pub fn issue_agent_dir() -> PathBuf {
     base_dir()
-        .map(|d| d.join("gh-issue-agent"))
-        .unwrap_or_else(|| {
-            PathBuf::from(".cache")
-                .join("armyknife")
-                .join("gh-issue-agent")
-        })
+        .unwrap_or_else(|| super::dirs::armyknife_cache_dir_or(PathBuf::from(".cache")))
+        .join("gh-issue-agent")
 }
 
 #[cfg(test)]
@@ -103,46 +98,44 @@ mod tests {
 
     use rstest::rstest;
 
-    use super::base_dir;
+    use super::base_dir_with;
 
     #[rstest]
-    #[case::xdg_cache_home(Some("/example/cache"), Some("/example/home"))]
-    #[case::home_cache(None, Some("/example/home"))]
+    #[case::xdg_cache_home(Some("/example/cache"))]
+    #[case::home_cache(Some("/example/home/.cache"))]
+    #[case::without_cache_home(None)]
     fn base_dir_uses_a_process_specific_temporary_directory_by_default(
-        #[case] xdg_cache_home: Option<&str>,
-        #[case] home: Option<&str>,
+        #[case] cache_home: Option<&str>,
     ) {
-        let expected = Some(
-            std::env::temp_dir()
-                .join(format!("armyknife-test-cache-{}", std::process::id()))
-                .join("armyknife"),
+        let expected = PathBuf::from("/example/tmp")
+            .join("armyknife-test-cache-42")
+            .join("armyknife");
+
+        assert_eq!(
+            base_dir_with(
+                cache_home.map(PathBuf::from),
+                PathBuf::from("/example/tmp").as_path(),
+                42,
+            ),
+            expected,
         );
-
-        temp_env::with_vars([("XDG_CACHE_HOME", xdg_cache_home), ("HOME", home)], || {
-            assert_eq!(base_dir(), expected)
-        });
     }
 
-    #[test]
-    fn base_dir_uses_an_explicit_temporary_cache_home() {
-        let cache_home = tempfile::tempdir().expect("temporary cache home should be created");
-        let expected = Some(PathBuf::from(cache_home.path()).join("armyknife"));
-        let cache_home_path = cache_home.path().to_str().expect("path should be UTF-8");
-
-        temp_env::with_vars([("XDG_CACHE_HOME", Some(cache_home_path))], || {
-            assert_eq!(base_dir(), expected);
-        });
-    }
-
-    #[test]
-    fn base_dir_uses_a_nonexistent_cache_home_under_the_temporary_directory() {
+    #[rstest]
+    #[case::existing_cache_home(false)]
+    #[case::nonexistent_nested_cache_home(true)]
+    fn base_dir_uses_a_temporary_cache_home(#[case] nested: bool) {
         let temp_dir = tempfile::tempdir().expect("temporary directory should be created");
-        let cache_home = temp_dir.path().join("nested").join("cache");
-        let expected = Some(cache_home.join("armyknife"));
-        let cache_home_path = cache_home.to_str().expect("path should be UTF-8");
+        let cache_home = if nested {
+            temp_dir.path().join("nested").join("cache")
+        } else {
+            temp_dir.path().to_path_buf()
+        };
+        let expected = cache_home.join("armyknife");
 
-        temp_env::with_vars([("XDG_CACHE_HOME", Some(cache_home_path))], || {
-            assert_eq!(base_dir(), expected);
-        });
+        assert_eq!(
+            base_dir_with(Some(cache_home), std::env::temp_dir().as_path(), 42,),
+            expected,
+        );
     }
 }

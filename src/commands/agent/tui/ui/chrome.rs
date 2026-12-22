@@ -301,6 +301,7 @@ mod tests {
         decide.agent_status = Some(AgentStatus {
             kind: "needs_attention".to_string(),
             note: "choose an option".to_string(),
+            set_at: None,
         });
         let mut running = create_test_session("running");
         running.status = SessionStatus::Running;

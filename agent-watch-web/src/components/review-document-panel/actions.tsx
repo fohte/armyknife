@@ -1,6 +1,7 @@
 import '#components/review-document-panel/direct-actions.css'
 
 import { reviewDocumentActionLabel } from '#components/review-document-action-label'
+import { isJsonObject } from '#components/review-document-panel/json'
 import type { ReviewDocumentSummary } from '#components/review-document-summary'
 import type { ReviewDocumentAction } from '#session-operation-types'
 import type { JsonValue } from '#types'
@@ -15,17 +16,12 @@ type ReviewDocumentActionsProps = {
   status: 'idle' | 'saving' | 'saved' | 'error' | 'finishing' | 'submitting'
   pendingAction?: ReviewDocumentAction | undefined
   unsavedChanges: boolean
+  newerVersionAvailable: boolean
   error: string | null
   onSave: () => void
   onFinish: () => void
   onApproveForTranslation: () => void
   onSubmit: (action: ReviewDocumentAction) => void
-}
-
-type JsonObject = Record<string, JsonValue>
-
-function isJsonObject(value: JsonValue): value is JsonObject {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 export function ReviewDocumentActions({
@@ -38,6 +34,7 @@ export function ReviewDocumentActions({
   status,
   pendingAction,
   unsavedChanges,
+  newerVersionAvailable,
   error,
   onSave,
   onFinish,
@@ -127,6 +124,11 @@ export function ReviewDocumentActions({
     <footer
       className={`review-document-actions${primaryAction === null ? '' : ' review-document-direct-actions'}`}
     >
+      {newerVersionAvailable ? (
+        <p className="review-document-newer-version" role="status">
+          A newer draft version is available. Your edits are still here.
+        </p>
+      ) : null}
       {primaryAction === null ? (
         <>
           <span aria-live="polite" className="review-document-status">

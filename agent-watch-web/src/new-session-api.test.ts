@@ -16,7 +16,12 @@ it('searches directory suggestions with the encoded query', async () => {
     new Response(
       JSON.stringify({
         directories: [
-          { path: '/Users/example/work/service', source: 'recent' },
+          {
+            path: '/Users/example/work/service',
+            source: 'recent',
+            lastUsedAt: '2026-05-06T12:00:00Z',
+          },
+          { path: '/Users/example/work/handbook', source: 'repo' },
         ],
       }),
       { status: 200, headers: { 'content-type': 'application/json' } },
@@ -34,9 +39,43 @@ it('searches directory suggestions with the encoded query', async () => {
     requests: fetcher.mock.calls,
   })
   expect(snapshot()).toEqual({
-    result: [{ path: '/Users/example/work/service', source: 'recent' }],
+    result: [
+      {
+        path: '/Users/example/work/service',
+        source: 'recent',
+        lastUsedAt: '2026-05-06T12:00:00Z',
+      },
+      { path: '/Users/example/work/handbook', source: 'repo' },
+    ],
     requests: [['/api/directories?q=service+docs']],
   })
+})
+
+it('rejects directory suggestions with a non-string last-used time', async () => {
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+    new Response(
+      JSON.stringify({
+        directories: [
+          {
+            path: '/Users/example/work/service',
+            source: 'recent',
+            lastUsedAt: 123,
+          },
+        ],
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    ),
+  )
+  vi.stubGlobal('fetch', fetcher)
+
+  const result = await getSessionDirectories('')
+
+  expect(
+    result.match(
+      (directories) => ({ ok: true, directories }),
+      (error) => ({ ok: false, message: error.message }),
+    ),
+  ).toEqual({ ok: false, message: 'The server returned an invalid response' })
 })
 
 it('loads skill suggestions for the selected engine and optional directory', async () => {
@@ -230,4 +269,75 @@ it('includes selected model and effort in the launch request', async () => {
       },
     ],
   ])
+})
+
+it.each([
+  {
+    name: 'includes encoded attachments in the launch request',
+    attachments: [
+      {
+        name: 'brief.txt',
+        mimeType: 'text/plain',
+        size: 12,
+        data: 'Zml4dHVyZSBieXRlcw==',
+      },
+    ],
+    expectedAttachments: [
+      {
+        name: 'brief.txt',
+        mimeType: 'text/plain',
+        size: 12,
+        data: 'Zml4dHVyZSBieXRlcw==',
+      },
+    ],
+  },
+  {
+    name: 'omits an empty attachment list from the launch request',
+    attachments: [],
+    expectedAttachments: undefined,
+  },
+])('$name', async ({ attachments, expectedAttachments }) => {
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+    new Response(JSON.stringify({ launchId: 'launch-fixture' }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    }),
+  )
+  vi.stubGlobal('fetch', fetcher)
+
+  const result = await launchSession({
+    directory: '/Users/example/work/service',
+    engine: 'claude',
+    worktree: false,
+    attachments,
+  })
+  const expectedBody = {
+    directory: '/Users/example/work/service',
+    engine: 'claude',
+    worktree: false,
+    ...(expectedAttachments === undefined
+      ? {}
+      : { attachments: expectedAttachments }),
+  }
+  const snapshot = () => ({
+    result: result.match(
+      (value) => value,
+      (error) => error.message,
+    ),
+    requests: fetcher.mock.calls,
+  })
+
+  expect(snapshot()).toEqual({
+    result: { launchId: 'launch-fixture' },
+    requests: [
+      [
+        '/api/sessions',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(expectedBody),
+        },
+      ],
+    ],
+  })
 })

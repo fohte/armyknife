@@ -123,6 +123,21 @@ pub(crate) fn open_fifo_reader(fifo_path: &Path) -> super::Result<File> {
     Ok(file)
 }
 
+/// Fails instead of blocking when no reader has the FIFO open.
+pub(super) fn open_fifo_writer(fifo_path: &Path) -> io::Result<File> {
+    let file = OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(fifo_path)?;
+    if !file.metadata()?.file_type().is_fifo() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "review signal path is not a FIFO",
+        ));
+    }
+    Ok(file)
+}
+
 pub(super) fn try_read_fifo_byte(file: &mut File) -> super::Result<Option<u8>> {
     let mut byte = [0_u8; 1];
     match file.read(&mut byte) {
@@ -202,6 +217,8 @@ pub(crate) fn wait_for_finish_ack(reader: &mut File, timeout: Duration) -> io::R
                 "review process did not acknowledge the finish request",
             ));
         }
+        // This polls the FIFO for the ack byte; poll(2) or kqueue readiness can wake the read.
+        // ast-grep-ignore: no-polling-timer
         std::thread::sleep(super::FIFO_POLL_INTERVAL);
     }
 }

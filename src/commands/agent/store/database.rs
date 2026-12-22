@@ -9,11 +9,11 @@ use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::commands::agent::error::CcError;
-use crate::commands::agent::types::Session;
+use crate::commands::agent::types::{Session, SessionStatus};
 
 mod activity;
 mod agent_files;
-mod decisions;
+mod agent_session_pane_binding;
 mod deferred_stops;
 mod initial_prompt;
 mod initialization;
@@ -27,20 +27,20 @@ mod proposals;
 mod queued_prompts;
 mod replacements;
 mod resolution_lock;
+mod review_state;
 mod session_closures;
 mod todos;
 mod unreported_stop_checks;
+mod until_done;
 mod vibe_setting_revision;
 mod wake;
+mod watch_web_reader;
 mod web_state;
+mod withdrawal_reason;
 
-pub(crate) use activity::agent_response_timestamps;
 pub(crate) use agent_files::AgentFile;
-pub(crate) use agent_files::{agent_file, agent_files};
-pub(crate) use decisions::{
-    AgentDecision, AgentDecisionCounts, agent_decision_counts_by_session, agent_decisions,
-    insert_agent_decision, set_agent_decision_review,
-};
+pub(crate) use agent_files::agent_file;
+pub(crate) use agent_session_pane_binding::set_has_parent_agent_process;
 pub(crate) use deferred_stops::{
     DeferredStop, clear_deferred_stop, record_deferred_stop, take_mature_deferred_stops,
 };
@@ -52,7 +52,6 @@ pub(crate) use one_time_permissions::{
 pub(crate) use peer_out_messages::WatchWebPeerOutMessage;
 pub(crate) use peer_out_messages::{
     insert_watch_web_peer_out_message, mark_watch_web_peer_out_message_delivered,
-    watch_web_peer_out_messages,
 };
 pub(crate) use permission_denied::{PermissionDeniedOperation, PermissionDeniedResolution};
 pub(crate) use permission_denied::{
@@ -62,38 +61,68 @@ pub(crate) use permission_denied::{
 pub(crate) use permission_requests::{
     PermissionRequestData, PermissionRequestDecision, PermissionRequestResolution,
     PermissionRequestWait, PermissionRequestWaiter, permission_request_data,
-    resolve_permission_request, resolve_permission_request_with_answers,
+    permission_request_data_for_agents, resolve_permission_request,
+    resolve_permission_request_with_answers, resolve_permission_requests_with_answers,
 };
-pub(crate) use proposals::{AgentProposal, ProposalResolution};
+#[cfg(test)]
+pub(crate) use proposals::resolve_agent_proposal;
+pub(crate) use proposals::{AgentProposal, ProposalResolution, agent_proposal};
 pub(crate) use proposals::{
     add_agent_proposal, agent_proposals, edit_agent_proposal, lock_agent_proposal_resolution,
-    resolve_agent_proposal, unanswered_agent_proposal_bodies, write_agent_proposal_answer_at,
+    resolve_agent_proposal_with_reason, write_agent_proposal_answer_at,
 };
 pub(crate) use queued_prompts::{
-    WatchWebActionEventKind, WatchWebQueuedAttachment, WatchWebQueuedPrompt,
+    WatchWebActionEventData, WatchWebActionEventKind, WatchWebQueuedAttachment,
+    WatchWebQueuedPrompt, WatchWebWaitTarget, WatchWebWaitTargetKind,
+    insert_watch_web_later_until_done_event, record_watch_web_later_until_done_event_delivery,
+    watch_web_later_until_done_events,
 };
 pub(crate) use queued_prompts::{
     delete_watch_web_queued_prompts, insert_watch_web_queued_prompt,
-    mark_watch_web_queued_prompts_resolved, watch_web_queued_prompt_message_id_exists,
+    mark_watch_web_queued_prompts_resolved, move_watch_web_queued_prompts_to_session,
+    set_watch_web_queued_prompt_receiver_pid, set_watch_web_queued_prompt_resend_message_id,
+    watch_web_queued_prompt_message_id_exists, watch_web_queued_prompt_resend_message_id,
     watch_web_queued_prompts,
 };
 pub(crate) use replacements::{
-    all_unreplaced_sessions, resolve_current_session_id, save_rewind_sessions,
+    all_unreplaced_sessions, all_unreplaced_sessions_from_connection, resolve_current_session_id,
+    save_rewind_sessions, sessions_with_web_ui_registrations_from_connection,
 };
-pub(crate) use session_closures::{clear_session_closed, closed_session_ids, mark_session_closed};
+pub(crate) use review_state::{
+    ReviewState, load_review_state, load_review_state_from_connection, record_review_editor_state,
+    record_review_state,
+};
+pub(crate) use session_closures::{clear_session_closed, is_session_closed, mark_session_closed};
+#[cfg(test)]
+pub(crate) use todos::resolve_agent_todo;
 pub(crate) use todos::{AgentTodo, TodoResolution};
 pub(crate) use todos::{
-    add_agent_todo, agent_todos, edit_agent_todo, has_incomplete_todos,
-    incomplete_agent_todo_titles, lock_agent_todo_resolution, resolve_agent_todo,
-    resolve_agent_todo_at, set_agent_todo_folded,
+    add_agent_todo, agent_todos, edit_agent_todo, has_incomplete_todos, lock_agent_todo_resolution,
+    resolve_agent_todo_at, resolve_agent_todo_at_with_reason, set_agent_todo_folded,
 };
 pub(crate) use unreported_stop_checks::check_unreported_stop;
+pub(crate) use until_done::{
+    WatchWebUntilDoneOutcome, WatchWebUntilDoneResult, WatchWebUntilDoneTarget,
+    WatchWebUntilDoneWait, claim_watch_web_until_done_delivery_id, clear_watch_web_until_done_wait,
+    finish_watch_web_until_done, lock_watch_web_until_done_delivery,
+    lock_watch_web_until_done_task, mark_watch_web_until_done_delivery_sent,
+    set_watch_web_until_done_needs_action, watch_web_latest_until_done_results,
+    watch_web_until_done_delivery_sent_at, watch_web_until_done_needs_action,
+    watch_web_until_done_results, watch_web_until_done_wait_matches,
+};
+pub(crate) use watch_web_reader::{IncompleteAgentTodo, WatchWebReadStore};
 pub(crate) use web_state::WatchWebSessionState;
-pub(crate) use web_state::set_watch_web_compacting;
 pub(super) use web_state::{
-    clear_watch_web_later, set_watch_web_later, set_watch_web_primary_task, set_watch_web_today,
+    clear_watch_web_later, clear_watch_web_later_after_back_now, restore_watch_web_later,
+    set_watch_web_later, set_watch_web_later_after_until_done, set_watch_web_primary_task,
+    set_watch_web_today, watch_web_session_start_generation, watch_web_session_state,
     watch_web_session_states, watch_web_user_marker,
 };
+pub(crate) use web_state::{
+    pending_watch_web_restart_when_idle_session_ids, set_watch_web_compacting,
+    set_watch_web_restart_when_idle, watch_web_restart_when_idle,
+};
+pub(crate) use withdrawal_reason::WithdrawalReason;
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -114,6 +143,7 @@ pub(crate) struct SessionLock {
     connection: Connection,
     session_id: String,
     transaction_active: Cell<bool>,
+    pending_compacting: Cell<Option<bool>>,
 }
 
 pub(crate) struct WakeLock {
@@ -161,6 +191,25 @@ pub(crate) fn load_session(sessions_dir: &Path, session_id: &str) -> Result<Opti
     read_session_skipping_undecodable(&connection, session_id)
 }
 
+pub(crate) fn load_hook_session_state(
+    sessions_dir: &Path,
+    session_id: &str,
+) -> Result<(Option<Session>, Option<bool>)> {
+    validate_session_id(session_id)?;
+    if !sessions_dir.exists() {
+        return Ok((None, None));
+    }
+
+    let connection = open_connection(sessions_dir)?;
+    Ok((
+        read_session_skipping_undecodable(&connection, session_id)?,
+        agent_session_pane_binding::has_parent_agent_process_from_connection(
+            &connection,
+            session_id,
+        )?,
+    ))
+}
+
 pub(crate) fn save_session(sessions_dir: &Path, session: &Session) -> Result<()> {
     validate_session_id(&session.session_id)?;
     let mut connection = open_connection(sessions_dir)?;
@@ -182,6 +231,7 @@ pub(crate) fn lock_session_for_update(
         connection,
         session_id: session_id.to_string(),
         transaction_active: Cell::new(true),
+        pending_compacting: Cell::new(None),
     })
 }
 
@@ -235,6 +285,13 @@ pub(crate) fn lock_session_for_wake(sessions_dir: &Path, session_id: &str) -> Re
 impl SessionLock {
     pub(crate) fn load(&self) -> Result<Option<Session>> {
         read_session_strict(&self.connection, &self.session_id)
+    }
+
+    pub(crate) fn watch_web_session_start_generation(&self) -> Result<i64> {
+        web_state::watch_web_session_start_generation_in_transaction(
+            &self.connection,
+            &self.session_id,
+        )
     }
 
     pub(crate) fn load_skipping_undecodable(&self) -> Result<Option<Session>> {
@@ -298,6 +355,30 @@ impl SessionLock {
         Ok(())
     }
 
+    pub(crate) fn queue_watch_web_compacting(&self, is_compacting: bool) {
+        self.pending_compacting.set(Some(is_compacting));
+    }
+
+    pub(crate) fn record_watch_web_session_start(
+        &self,
+        clear_until_done_needs_action: bool,
+    ) -> Result<()> {
+        self.ensure_transaction()?;
+        web_state::record_watch_web_session_start_in_transaction(
+            &self.connection,
+            &self.session_id,
+            clear_until_done_needs_action,
+        )
+    }
+
+    pub(crate) fn clear_watch_web_until_done_needs_action(&self) -> Result<()> {
+        self.ensure_transaction()?;
+        web_state::clear_watch_web_until_done_needs_action_in_transaction(
+            &self.connection,
+            &self.session_id,
+        )
+    }
+
     pub(crate) fn save(&self, session: &Session) -> Result<()> {
         ensure!(
             session.session_id == self.session_id,
@@ -305,6 +386,7 @@ impl SessionLock {
         );
         self.ensure_transaction()?;
         write_session(&self.connection, session)?;
+        self.apply_pending_watch_web_compacting()?;
         self.connection.execute_batch("COMMIT")?;
         self.transaction_active.set(false);
         Ok(())
@@ -326,6 +408,7 @@ impl SessionLock {
             .map(|current| current != session.vibe_enabled)
             .unwrap_or(session.vibe_enabled);
         write_session(&self.connection, session)?;
+        self.apply_pending_watch_web_compacting()?;
         if !vibe_setting_changed {
             vibe_setting_revision::rotate(&self.connection, &self.session_id)?;
         }
@@ -356,6 +439,17 @@ impl SessionLock {
         if !self.transaction_active.get() {
             self.connection.execute_batch("BEGIN IMMEDIATE")?;
             self.transaction_active.set(true);
+        }
+        Ok(())
+    }
+
+    fn apply_pending_watch_web_compacting(&self) -> Result<()> {
+        if let Some(is_compacting) = self.pending_compacting.take() {
+            web_state::set_watch_web_compacting_in_transaction(
+                &self.connection,
+                &self.session_id,
+                is_compacting,
+            )?;
         }
         Ok(())
     }
@@ -451,20 +545,30 @@ pub(crate) fn all_sessions(sessions_dir: &Path) -> Result<Vec<Session>> {
     Ok(sessions)
 }
 
-pub(crate) fn session_store_revision(sessions_dir: &Path) -> Result<i64> {
-    let connection = open_connection(sessions_dir)?;
-    read_revision(&connection)
-}
-
-pub(crate) fn session_revisions_by_session(sessions_dir: &Path) -> Result<HashMap<String, i64>> {
+/// Keeps undecodable IDs distinct from missing IDs so cleanup can preserve their directories.
+pub(crate) fn all_session_statuses(
+    sessions_dir: &Path,
+) -> Result<HashMap<String, Option<SessionStatus>>> {
     if !sessions_dir.exists() {
         return Ok(HashMap::new());
     }
     let connection = open_connection(sessions_dir)?;
-    let mut statement = connection.prepare("SELECT session_id, rev FROM sessions")?;
-    let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
-    rows.collect::<rusqlite::Result<HashMap<_, _>>>()
-        .map_err(Into::into)
+    let mut statement = connection.prepare("SELECT session_id, data FROM sessions")?;
+    let rows = statement.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut statuses = HashMap::new();
+    for row in rows {
+        let (session_id, data) = row?;
+        let status = decode_session(&session_id, &data).map(|session| session.status);
+        statuses.insert(session_id, status);
+    }
+    Ok(statuses)
+}
+
+pub(crate) fn session_store_revision(sessions_dir: &Path) -> Result<i64> {
+    let connection = open_connection(sessions_dir)?;
+    read_revision(&connection)
 }
 
 pub(crate) fn session_changes_since(
@@ -954,9 +1058,9 @@ mod tests {
         connection
             .execute(
                 "INSERT INTO watch_web_session_state
-                    (session_id, is_today, primary_task_id, watch_web_user_marker)
-                 VALUES (?1, 1, ?2, ?3)",
-                params![previous.session_id, "fixture-task", "fixture-marker"],
+                    (session_id, is_today, primary_task_id, watch_web_user_marker, blocker_later_disabled, until_done_task_id, until_done_targets)
+                 VALUES (?1, 1, ?2, ?3, 1, ?4, ?5)",
+                params![previous.session_id, "fixture-task", "fixture-marker", "fixture-task", r#"["fixture-target"]"#],
             )
             .unwrap();
         drop(connection);
@@ -982,7 +1086,7 @@ mod tests {
         let connection = open_connection(temp_dir.path()).unwrap();
         let copied_state = connection
             .query_row(
-                "SELECT is_today, primary_task_id, watch_web_user_marker
+                "SELECT is_today, primary_task_id, watch_web_user_marker, blocker_later_disabled, until_done_task_id, until_done_targets
                  FROM watch_web_session_state WHERE session_id = ?1",
                 [&forked.session_id],
                 |row| {
@@ -990,6 +1094,9 @@ mod tests {
                         row.get::<_, bool>(0)?,
                         row.get::<_, Option<String>>(1)?,
                         row.get::<_, Option<String>>(2)?,
+                        row.get::<_, bool>(3)?,
+                        row.get::<_, Option<String>>(4)?,
+                        row.get::<_, Option<String>>(5)?,
                     ))
                 },
             )
@@ -1019,7 +1126,10 @@ mod tests {
                 (
                     true,
                     Some("fixture-task".to_string()),
-                    Some("fixture-marker".to_string())
+                    Some("fixture-marker".to_string()),
+                    true,
+                    Some("fixture-task".to_string()),
+                    Some(r#"["fixture-target"]"#.to_string()),
                 ),
             ),
         );

@@ -49,6 +49,28 @@ export const QuestionSession: Story = {
   },
 }
 
+export const SessionWithLivingChildren: Story = {
+  name: 'The dialog lists living children and requires a choice',
+  args: {
+    children: [
+      {
+        ...session,
+        id: 'sample-child-session',
+        category: 'in_progress',
+        title: 'Review the sample workflow',
+        ancestorSessionIds: [session.id],
+      },
+      {
+        ...session,
+        id: 'sample-waiting-child',
+        category: 'needs_action',
+        title: 'Prepare the sample report',
+        ancestorSessionIds: [session.id],
+      },
+    ],
+  },
+}
+
 export const MobileSheet: Story = {
   name: 'The mobile dialog appears as a bottom sheet',
   args: { mobile: true },

@@ -211,9 +211,11 @@ mod tests {
                         title: "Add a sample feature".to_string(),
                         state: PrState::Open,
                         url: "https://github.com/sample-org/sample-project/pull/17".to_string(),
+                        merged_at: None,
                     },
                     ci_state: PrCiState::Successful,
                     head_sha: None,
+                    mergeable: None,
                 }),
             )]),
         );
@@ -270,9 +272,11 @@ mod tests {
                             state: PrState::Open,
                             url: "https://github.com/example-org/example-project/pull/18"
                                 .to_string(),
+                            merged_at: None,
                         },
                         ci_state: PrCiState::Successful,
                         head_sha: None,
+                        mergeable: None,
                     }),
                 ),
             ]),

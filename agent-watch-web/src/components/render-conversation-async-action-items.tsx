@@ -23,6 +23,18 @@ function renderConversationAsyncActionItem({
       onCloseKeepWorktree={() => {
         feedback.closeWithWorktree(action.id)
       }}
+      onDiscardChanges={() => {
+        feedback.discardChanges(action.id)
+      }}
+      onReviewDiscardAgain={() => {
+        feedback.reviewDiscardAgain(action.id)
+      }}
+      onOpenInTerminal={() => {
+        feedback.openInTerminal(action.id)
+      }}
+      onDetails={() => {
+        feedback.openActivity(action.id)
+      }}
       onRetry={() => {
         feedback.retry(action.id)
       }}
@@ -40,7 +52,9 @@ export function renderConversationAsyncActionItems({
   return feedback?.actions
     .filter(
       (action) =>
-        action.sessionId === sessionId && action.timelineIndex === undefined,
+        action.kind !== 'until_done' &&
+        action.sessionId === sessionId &&
+        action.timelineIndex === undefined,
     )
     .map((action) => renderConversationAsyncActionItem({ action, feedback }))
 }

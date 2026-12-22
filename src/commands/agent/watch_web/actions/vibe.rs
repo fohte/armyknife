@@ -23,7 +23,7 @@ pub(super) async fn set_vibe(
     RoutePath(id): RoutePath<String>,
     Json(request): Json<VibeRequest>,
 ) -> Result<Json<Value>, ApiError> {
-    let _session_action_guard = lock_session_action(&id).await;
+    let _session_action_guard = lock_session_action(&state.session_action_locks, &id).await;
     let session = load_session(state.clone(), id).await?;
     if session.status == SessionStatus::Ended {
         return Err(ApiError::conflict("session has ended"));
@@ -108,10 +108,12 @@ pub(super) async fn set_vibe(
         marker,
         message_id: Some(new_action_message_id()),
         action_event_kind: Some(action_event_kind),
+        action_event_data: None,
         queued_content,
         message_content: event_message,
         queued_attachments: Vec::<store::WatchWebQueuedAttachment>::new(),
         attachment_paths: Vec::new(),
+        cleanup_attachments_on_failure: true,
     })
     .await;
     let queued_prompt_id = match delivery {

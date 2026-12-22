@@ -31,12 +31,8 @@ where
         );
     }
 
-    match fetch_projects().await {
-        Ok(projects) => {
-            let project_names = projects
-                .into_iter()
-                .map(|project| (project.id, project.title))
-                .collect::<HashMap<_, _>>();
+    match fetch_project_names(fetch_projects).await {
+        Ok(project_names) => {
             let task_projects = task_project_names(tasks, project_names.clone());
             (task_projects, project_names)
         }
@@ -45,6 +41,21 @@ where
             (previous_task_projects, previous_projects)
         }
     }
+}
+
+pub(super) async fn fetch_project_names<F, Fut>(
+    fetch_projects: F,
+) -> Result<HashMap<String, String>, String>
+where
+    F: FnOnce() -> Fut + Send,
+    Fut: Future<Output = Result<Vec<TqProjectSummary>, String>> + Send,
+{
+    fetch_projects().await.map(|projects| {
+        projects
+            .into_iter()
+            .map(|project| (project.id, project.title))
+            .collect()
+    })
 }
 
 fn task_project_names(
@@ -73,11 +84,29 @@ mod tests {
             id: id.to_string(),
             number: 1,
             title: "example task".to_string(),
+            status: None,
             updated_at: None,
             priority: None,
             project_id: project_id.map(str::to_string),
             github_links: Vec::new(),
         }
+    }
+
+    #[tokio::test]
+    async fn fetches_project_names_from_the_injected_lookup() {
+        assert_eq!(
+            fetch_project_names(|| async {
+                Ok(vec![TqProjectSummary {
+                    id: "project-a".to_string(),
+                    title: "Sample project".to_string(),
+                }])
+            })
+            .await,
+            Ok(HashMap::from([(
+                "project-a".to_string(),
+                "Sample project".to_string(),
+            )])),
+        );
     }
 
     #[rstest]

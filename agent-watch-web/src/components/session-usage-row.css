@@ -51,31 +51,3 @@
 .session-usage-separator {
   color: #3f3f46;
 }
-
-.session-usage-rate {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: #8b8b94;
-}
-
-.session-usage-rate-current {
-  display: inline-flex;
-  gap: 3px;
-}
-
-.session-usage-rate-percentage {
-  color: #d4d4d8;
-}
-
-.session-usage-rate-five-hour {
-  margin-right: 10px;
-}
-
-.session-usage-rate-current.is-warning .session-usage-rate-percentage {
-  color: #fbbf24;
-}
-
-.session-usage-rate-current.is-danger .session-usage-rate-percentage {
-  color: #f87171;
-}

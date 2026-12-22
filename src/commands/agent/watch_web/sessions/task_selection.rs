@@ -1,4 +1,4 @@
-pub(super) fn primary_task_id<'a>(
+pub(in crate::commands::agent::watch_web) fn primary_task_id<'a>(
     saved_task_id: Option<&str>,
     linked_task_ids: impl Iterator<Item = &'a str>,
 ) -> Option<&'a str> {
@@ -22,7 +22,11 @@ mod tests {
     #[rstest]
     #[case::saved_primary_is_linked(Some("primary"), vec!["first", "primary"], Some("primary"))]
     #[case::stale_primary_falls_back_to_first(Some("stale"), vec!["first", "second"], Some("first"))]
-    #[case::missing_primary_uses_first(None, vec!["first", "second"], Some("first"))]
+    #[case::missing_primary_uses_first_in_priority_order(
+        None,
+        vec!["higher-priority", "lower-priority"],
+        Some("higher-priority")
+    )]
     #[case::no_linked_tasks_returns_none(Some("stale"), Vec::new(), None)]
     fn resolves_the_primary_task(
         #[case] saved_task_id: Option<&str>,

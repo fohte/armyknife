@@ -39,9 +39,33 @@
   flex-direction: column;
   gap: 2px;
 }
+.async-action-heading {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
 .async-action-item-content strong {
   color: var(--aw-text-primary);
   font-size: 13px;
+}
+.async-action-session-link {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--aw-text-secondary);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.async-action-session-link:hover {
+  text-decoration: underline;
 }
 .async-action-session,
 .async-action-item-content > span {
@@ -49,12 +73,26 @@
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+.async-action-session--until-done {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  color: #a1a1aa;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .async-action-command {
   color: var(--aw-text-secondary);
   font-family: var(--font-mono, monospace);
   font-size: 11px;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+.async-action-launch-repo {
+  color: var(--aw-text-muted);
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  overflow-wrap: anywhere;
 }
 .async-action-command-timeout {
   color: var(--aw-color-error);
@@ -64,6 +102,10 @@
 }
 .async-action-item--row .async-action-error {
   color: var(--aw-text-body) !important;
+}
+.async-action-item--toast .async-action-error--until-done,
+.async-action-item--row .async-action-error--until-done {
+  color: #d4d4d8 !important;
 }
 .async-action-controls {
   display: flex;
@@ -86,6 +128,33 @@
   background: var(--aw-text-primary);
   color: var(--aw-bg-app);
 }
+.async-action-control-caption {
+  margin-top: 4px;
+  color: var(--aw-text-secondary);
+  font-size: 12px;
+}
+.async-action-controls--close-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.async-action-controls--close-options button:first-child,
+.async-action-controls--close-secondary button:first-child,
+.async-action-controls--discard button:first-child {
+  grid-column: auto;
+}
+.async-action-controls--close-secondary button:first-child {
+  background: transparent;
+  color: var(--aw-text-primary);
+}
+.async-action-controls .async-action-discard {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-color: #f87171;
+  background: transparent;
+  color: #f87171;
+}
 .async-action-item--row .async-action-controls,
 .async-action-item--toast.has-close-worktree .async-action-controls {
   display: grid;
@@ -100,6 +169,25 @@
   .async-action-controls
   button:first-child {
   grid-column: 1 / -1;
+}
+.async-action-item--toast.has-close-worktree
+  .async-action-controls--close-options,
+.async-action-item--toast.has-close-worktree
+  .async-action-controls--close-secondary,
+.async-action-item--toast.has-close-worktree .async-action-controls--discard {
+  grid-template-columns: max-content max-content;
+  justify-content: start;
+}
+.async-action-item--toast.has-close-worktree
+  .async-action-controls--close-options
+  button:first-child,
+.async-action-item--toast.has-close-worktree
+  .async-action-controls--close-secondary
+  button:first-child,
+.async-action-item--toast.has-close-worktree
+  .async-action-controls--discard
+  button:first-child {
+  grid-column: auto;
 }
 .async-action-item--row .async-action-controls {
   margin-top: 6px;
@@ -147,6 +235,13 @@
     .async-action-controls
     button:first-child {
     grid-column: auto;
+  }
+  .async-action-item--row.has-close-worktree
+    .async-action-controls--close-options,
+  .async-action-item--row.has-close-worktree
+    .async-action-controls--close-secondary,
+  .async-action-item--row.has-close-worktree .async-action-controls--discard {
+    grid-template-columns: repeat(2, max-content);
   }
   .async-action-item--row.has-close-worktree
     .async-action-controls
@@ -223,6 +318,13 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
   }
+  .async-action-item--toast.has-close-worktree
+    .async-action-controls--close-options,
+  .async-action-item--toast.has-close-worktree
+    .async-action-controls--close-secondary,
+  .async-action-item--toast.has-close-worktree .async-action-controls--discard {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .async-action-controls button,
   .async-action-retry,
   .async-action-open-terminal,
@@ -250,6 +352,54 @@
     .async-action-controls
     button:first-child {
     flex-basis: 100%;
+  }
+  .async-action-item--line.has-close-worktree .async-action-controls--discard {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .async-action-item--line.has-close-worktree
+    .async-action-controls--discard
+    button:first-child {
+    flex-basis: auto;
+  }
+  .async-action-item--row.has-close-worktree
+    .async-action-controls--close-options,
+  .async-action-item--row.has-close-worktree
+    .async-action-controls--close-secondary,
+  .async-action-item--row.has-close-worktree .async-action-controls--discard {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .async-action-item--row.has-close-worktree
+    .async-action-controls--close-options
+    button:first-child,
+  .async-action-item--row.has-close-worktree
+    .async-action-controls--close-secondary
+    button:first-child,
+  .async-action-item--row.has-close-worktree
+    .async-action-controls--discard
+    button:first-child {
+    grid-column: auto;
+  }
+  .async-action-controls--until-done-resumed {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .async-action-controls--until-done-failed {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .async-action-item--row:not(.has-close-worktree)
+    .async-action-controls--until-done-failed {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .async-action-item--row
+    .async-action-controls--until-done-failed
+    button:first-child {
+    grid-column: auto;
+  }
+  .async-action-controls--until-done-resumed button,
+  .async-action-controls--until-done-failed button {
+    width: 100%;
   }
   .async-action-item--row {
     padding: 12px 16px;

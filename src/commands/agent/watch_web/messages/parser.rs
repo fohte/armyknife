@@ -27,47 +27,16 @@ pub(super) fn record_timestamp(record: &Value) -> Option<DateTime<Utc>> {
         .map(|timestamp| timestamp.with_timezone(&Utc))
 }
 
-pub(super) fn append_text(
+pub(super) fn append_assistant_text_with_id(
     items: &mut Vec<ChatItem>,
     text: String,
-    is_user: bool,
-    parent: Option<&ParentSession>,
-    timestamp: Option<DateTime<Utc>>,
-) {
-    let image_directory = super::super::image_attachments::storage_directory().ok();
-    append_text_with_image_directory(
-        items,
-        text,
-        is_user,
-        parent,
-        image_directory.as_deref(),
-        timestamp,
-    );
-}
-
-fn append_text_with_image_directory(
-    items: &mut Vec<ChatItem>,
-    text: String,
-    is_user: bool,
-    parent: Option<&ParentSession>,
-    image_directory: Option<&Path>,
-    timestamp: Option<DateTime<Utc>>,
-) {
-    if text.trim().is_empty() {
-        return;
-    }
-    if is_user {
-        append_text_with_user_marker_and_image_directory(
-            items,
-            text,
-            parent,
-            None,
-            Vec::new(),
-            image_directory,
-            timestamp,
-        );
+    id: Option<String>,
+) -> bool {
+    if !text.trim().is_empty() {
+        items.push(ChatItem::Assistant { id, text });
+        true
     } else {
-        items.push(ChatItem::Assistant { text });
+        false
     }
 }
 
@@ -89,7 +58,7 @@ fn append_text_with_user_marker_and_image_directory(
         image_directory,
         parent,
         timestamp,
-        None,
+        TextMessageIds::default(),
     );
 }
 
@@ -99,10 +68,11 @@ pub(in crate::commands::agent::watch_web::messages::parser) fn append_user_text_
     is_initial_user_message: bool,
     parent: Option<&ParentSession>,
     timestamp: Option<DateTime<Utc>>,
+    id: Option<String>,
     rewind_id: Option<String>,
-) {
+) -> bool {
     if text.trim().is_empty() {
-        return;
+        return false;
     }
     let context_free_user_text = if is_initial_user_message
         && crate::commands::agent::peer_message::extract_peer_message(&text, None).is_none()
@@ -126,19 +96,19 @@ pub(in crate::commands::agent::watch_web::messages::parser) fn append_user_text_
         None,
         parent,
         timestamp,
-        rewind_id,
-    );
+        TextMessageIds::new(id, rewind_id),
+    )
 }
 
-fn append_classification(
+pub(in crate::commands::agent::watch_web::messages::parser) fn append_classification(
     items: &mut Vec<ChatItem>,
     classification: classifier::MessageKind,
     images: Vec<UserContentPart>,
     image_directory: Option<&Path>,
     parent: Option<&ParentSession>,
     timestamp: Option<DateTime<Utc>>,
-    rewind_id: Option<String>,
-) {
+    ids: TextMessageIds,
+) -> bool {
     match classification {
         classifier::MessageKind::User { text } if !text.trim().is_empty() || !images.is_empty() => {
             items.push(user_item_with_image_directory(
@@ -147,8 +117,10 @@ fn append_classification(
                 images,
                 image_directory,
                 timestamp,
-                rewind_id,
+                ids.id,
+                ids.rewind_id,
             ));
+            true
         }
         classifier::MessageKind::PeerIn { session_id, text }
             if !text.trim().is_empty() || !images.is_empty() =>
@@ -165,6 +137,7 @@ fn append_classification(
                 image_directory,
                 timestamp,
             ));
+            false
         }
         classifier::MessageKind::SubagentReport {
             agent_id,
@@ -177,6 +150,7 @@ fn append_classification(
                 description: None,
                 text,
             });
+            false
         }
         classifier::MessageKind::Event { kind, text, failed } => {
             if !text.trim().is_empty() {
@@ -197,32 +171,25 @@ fn append_classification(
                     },
                 });
             }
+            false
         }
         classifier::MessageKind::User { .. }
         | classifier::MessageKind::PeerIn { .. }
         | classifier::MessageKind::SubagentReport { .. }
-        | classifier::MessageKind::Hidden => {}
+        | classifier::MessageKind::Hidden => false,
     }
 }
 
-pub(in crate::commands::agent::watch_web::messages::parser) fn append_classification_with_rewind_id(
-    items: &mut Vec<ChatItem>,
-    classification: classifier::MessageKind,
-    images: Vec<UserContentPart>,
-    image_directory: Option<&Path>,
-    parent: Option<&ParentSession>,
-    timestamp: Option<DateTime<Utc>>,
+#[derive(Default)]
+pub(super) struct TextMessageIds {
+    id: Option<String>,
     rewind_id: Option<String>,
-) {
-    append_classification(
-        items,
-        classification,
-        images,
-        image_directory,
-        parent,
-        timestamp,
-        rewind_id,
-    );
+}
+
+impl TextMessageIds {
+    pub(super) fn new(id: Option<String>, rewind_id: Option<String>) -> Self {
+        Self { id, rewind_id }
+    }
 }
 
 fn peer_item(
@@ -252,18 +219,21 @@ fn user_item_with_image_directory(
     images: Vec<UserContentPart>,
     image_directory: Option<&Path>,
     timestamp: Option<DateTime<Utc>>,
+    id: Option<String>,
     rewind_id: Option<String>,
 ) -> ChatItem {
     let (text, content) = user_content_parts_with_image_directory(text, images, image_directory);
     match content {
         Some(content) => ChatItem::UserWithContent {
             content,
+            id,
             rewind_id,
             from,
             timestamp: timestamp.map(|timestamp| timestamp.to_rfc3339()),
             queued_prompt_id: None,
         },
         None => ChatItem::User {
+            id,
             text,
             rewind_id,
             from,
@@ -329,57 +299,55 @@ fn image_placeholder(text: &str) -> Option<(usize, usize)> {
 #[cfg(test)]
 mod tests {
     use indoc::formatdoc;
+    use rstest::rstest;
 
-    use super::{ChatItem, append_text_with_image_directory};
-    #[test]
-    fn leaves_attachment_path_text_in_unmarked_transcript_messages() {
-        let text = indoc::indoc! {"
-            Inspect the attachments.
-
-            Attached file(s):
-            - /fixture/upload/image.png
-            - /fixture/upload/notes.txt
-        "}
-        .to_string();
+    use super::{ChatItem, append_user_text_with_rewind_id};
+    #[rstest]
+    #[case::transcript_attachment_paths(ATTACHMENT_PATH_TEXT)]
+    #[case::unavailable_storage_directory(UNAVAILABLE_STORAGE_TEXT)]
+    fn preserves_attachment_listings_in_unmarked_transcript_messages(#[case] text: &str) {
         let mut items = Vec::new();
 
-        append_text_with_image_directory(&mut items, text.clone(), true, None, None, None);
+        let appended = append_user_text_with_rewind_id(
+            &mut items,
+            text.to_owned(),
+            false,
+            None,
+            None,
+            None,
+            None,
+        );
 
         assert_eq!(
-            items,
-            vec![ChatItem::User {
-                rewind_id: None,
-                text,
-                from: None,
-                timestamp: None,
-                queued_prompt_id: None,
-            }]
+            (items, appended),
+            (
+                vec![ChatItem::User {
+                    id: None,
+                    rewind_id: None,
+                    text: text.to_owned(),
+                    from: None,
+                    timestamp: None,
+                    queued_prompt_id: None,
+                }],
+                true,
+            ),
         );
     }
 
-    #[test]
-    fn retains_the_attachment_listing_when_storage_directory_resolution_fails() {
-        let text = formatdoc! {"
-            Inspect this image.
+    const ATTACHMENT_PATH_TEXT: &str = indoc::indoc! {"
+        Inspect the attachments.
 
-            Attached image(s):
-            - /unavailable/00000000-0000-4000-8000-000000000001.png
-        "};
-        let mut items = Vec::new();
+        Attached file(s):
+        - /fixture/upload/image.png
+        - /fixture/upload/notes.txt
+    "};
 
-        append_text_with_image_directory(&mut items, text.clone(), true, None, None, None);
+    const UNAVAILABLE_STORAGE_TEXT: &str = indoc::indoc! {"
+        Inspect this image.
 
-        assert_eq!(
-            items,
-            vec![ChatItem::User {
-                rewind_id: None,
-                text,
-                from: None,
-                timestamp: None,
-                queued_prompt_id: None,
-            }],
-        );
-    }
+        Attached image(s):
+        - /unavailable/00000000-0000-4000-8000-000000000001.png
+    "};
 
     #[test]
     fn preserves_notice_text_quoted_by_the_user_before_the_transport_notice() {

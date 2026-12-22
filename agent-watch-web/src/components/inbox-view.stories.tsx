@@ -174,8 +174,6 @@ const sessions: Session[] = [
     ancestorSessionIds: [],
     parent: null,
     pullRequest: { number: 2049, state: 'Merged' },
-    decisionCount: 2,
-    unreviewedDecisionCount: 2,
   },
   ...Array.from({ length: 3 }, (_, index) =>
     sampleSession(
@@ -216,6 +214,8 @@ const meta = {
     lastUpdatedAt: new Date(2026, 0, 1, 22, 0).getTime(),
     showAllInProgress: false,
     onShowMore: () => undefined,
+    showAllWaiting: false,
+    onShowMoreWaiting: () => undefined,
     onSelect: () => undefined,
     laterExpanded: false,
     onToggleLater: () => undefined,
@@ -227,6 +227,8 @@ const meta = {
     isMobile: false,
     inProgressExpanded: false,
     onToggleInProgress: () => undefined,
+    waitingExpanded: true,
+    onToggleWaiting: () => undefined,
     doneExpanded: false,
     onToggleDone: () => undefined,
     onCloseDone: () => undefined,
@@ -400,6 +402,56 @@ export const InboxShowsAllActiveSessions: Story = {
   args: { showAllInProgress: true },
 }
 
+const waitingSession = sampleSession(
+  'sample-waiting',
+  'waiting',
+  'Wait for the integration check',
+  { waitingReason: 'Waiting for CI to finish' },
+)
+const waitingSessions = [
+  waitingSession,
+  sampleSession('sample-waiting-secondary', 'waiting', 'Wait for the review', {
+    waitingReason: 'Waiting for a reviewer response',
+  }),
+  sampleSession(
+    'sample-waiting-tertiary',
+    'waiting',
+    'Wait for the deployment',
+    { waitingReason: 'Waiting for the release window' },
+  ),
+]
+
+export const InboxShowsWaitingSessions: Story = {
+  name: 'The Waiting section shows why each session is paused',
+  args: { sessions: [waitingSession] },
+}
+
+export const IPhoneInboxShowsWaitingSessions: Story = {
+  name: 'The iPhone shows a collapsible Waiting section',
+  args: { sessions: [waitingSession], isMobile: true },
+  decorators: [iPhoneViewportDecorator],
+}
+
+export const DesktopShowsEveryWaitingSession: Story = {
+  name: 'The desktop inbox shows every Waiting session when expanded',
+  args: { sessions: waitingSessions, showAllWaiting: true },
+}
+
+export const DesktopShowsMoreWaitingSessions: Story = {
+  name: 'The desktop inbox offers more when Waiting has hidden sessions',
+  args: { sessions: waitingSessions, showAllWaiting: false },
+}
+
+export const IPhoneShowsCollapsedWaitingSessions: Story = {
+  name: 'The iPhone inbox keeps Waiting sessions collapsed',
+  args: {
+    sessions: waitingSessions,
+    isMobile: true,
+    waitingExpanded: false,
+  },
+  decorators: [iPhoneViewportDecorator],
+}
+
 export const InboxHasNoSessions: Story = {
   name: 'The inbox shows an empty state when there are no sessions',
   args: { sessions: [], loaded: true, selectedId: null },
@@ -491,6 +543,150 @@ export const IPhoneInboxHasNoLaterSessions: Story = {
       </div>
     ),
   ],
+}
+
+const waitingPullRequest = {
+  id: 'https://example.test/org/service/pull/6817',
+  kind: 'github_pull_request',
+  reference: 'https://example.test/org/service/pull/6817',
+  title: 'Retry uploads after a rate limit',
+  url: 'https://example.test/org/service/pull/6817',
+  state: 'waiting',
+} as const
+
+const waitingTask = {
+  id: 'fixture-task-6818',
+  kind: 'tq_task',
+  reference: '6818',
+  title: 'Set a retry limit',
+  url: null,
+  state: 'waiting',
+} as const
+
+const laterGroupSessions: Session[] = [
+  sampleSession(
+    'fixture-later-session-a',
+    'later',
+    'Review upload retry behavior',
+    {
+      untilDone: {
+        waiting: true,
+        taskId: 'fixture-wait-6817',
+        targets: [waitingPullRequest, waitingTask],
+      },
+    },
+  ),
+  sampleSession('fixture-later-session-b', 'later', 'Add retry coverage', {
+    untilDone: {
+      waiting: true,
+      taskId: 'fixture-wait-6817',
+      targets: [waitingPullRequest, waitingTask],
+    },
+  }),
+  sampleSession(
+    'fixture-timed-later-session',
+    'later',
+    'Check the next deployment window',
+    { laterUntil: '2030-05-02T10:00:00.000Z' },
+  ),
+]
+
+export const LaterGroupsShowTheirWaitingTargets: Story = {
+  name: 'The desktop Later section groups sessions by their waiting targets',
+  args: {
+    sessions: laterGroupSessions,
+    selectedId: null,
+    laterExpanded: true,
+    todaySessions: [],
+  },
+}
+
+export const IPhoneLaterGroupsShowTheirWaitingTargets: Story = {
+  name: 'The iPhone Later section shows grouped waits before timed sessions',
+  args: {
+    isMobile: true,
+    sessions: laterGroupSessions,
+    selectedId: null,
+    laterExpanded: true,
+    todaySessions: [],
+  },
+  decorators: [iPhoneViewportDecorator],
+}
+
+const multiTargetLaterSession = sampleSession(
+  'fixture-multi-target-later-session',
+  'later',
+  'Review upload retries across both targets',
+  {
+    untilDone: {
+      waiting: true,
+      taskId: 'fixture-wait-6819',
+      targets: [waitingPullRequest, waitingTask],
+    },
+  },
+)
+
+export const MultiTargetSessionAppearsInEachDesktopGroup: Story = {
+  name: 'The desktop Later section places a session in each target group',
+  args: {
+    sessions: [multiTargetLaterSession],
+    selectedId: null,
+    laterExpanded: true,
+    todaySessions: [],
+  },
+}
+
+export const MultiTargetSessionAppearsInEachIPhoneGroup: Story = {
+  name: 'The iPhone Later section places a session in each target group',
+  args: {
+    isMobile: true,
+    sessions: [multiTargetLaterSession],
+    selectedId: null,
+    laterExpanded: true,
+    todaySessions: [],
+  },
+  decorators: [iPhoneViewportDecorator],
+}
+
+const failedWaitTarget = {
+  ...waitingPullRequest,
+  state: 'failed',
+} as const
+
+const failedWaitSession = sampleSession(
+  'fixture-failed-wait-session',
+  'needs_action',
+  'Review the failed upload change',
+  {
+    untilDoneNeedsAction: true,
+    untilDoneResult: {
+      outcome: 'failed',
+      taskId: 'fixture-wait-6817',
+      targets: [failedWaitTarget],
+      occurredAt: '2030-05-02T10:00:00.000Z',
+      reason: 'The pull request closed before merging.',
+    },
+  },
+)
+
+export const InboxShowsAFailedWait: Story = {
+  name: 'The inbox marks a failed wait in red under Needs action',
+  args: {
+    sessions: [failedWaitSession],
+    selectedId: null,
+    todaySessions: [],
+  },
+}
+
+export const IPhoneInboxShowsAFailedWait: Story = {
+  name: 'The iPhone inbox marks a failed wait in red under Needs action',
+  args: {
+    isMobile: true,
+    sessions: [failedWaitSession],
+    selectedId: null,
+    todaySessions: [],
+  },
+  decorators: [iPhoneViewportDecorator],
 }
 
 export const IPhoneInboxShowsExpandedProgress: Story = {

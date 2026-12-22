@@ -1,8 +1,8 @@
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use chrono::{DateTime, Utc};
-use rusqlite::{TransactionBehavior, params};
+use rusqlite::{Connection, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
 use super::open_connection;
@@ -13,9 +13,46 @@ pub(crate) struct WatchWebQueuedPrompt {
     pub(crate) message_id: Option<String>,
     pub(crate) content: String,
     pub(crate) action_event_kind: Option<WatchWebActionEventKind>,
+    pub(crate) action_event_data: Option<WatchWebActionEventData>,
     pub(crate) attachments: Vec<WatchWebQueuedAttachment>,
     pub(crate) resolved: bool,
+    pub(crate) receiver_pid: Option<u32>,
     pub(crate) sent_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct WatchWebActionEventData {
+    pub(crate) targets: Vec<WatchWebWaitTarget>,
+    pub(crate) set_at: DateTime<Utc>,
+    #[serde(default)]
+    pub(crate) attempted_question_request_ids: Vec<String>,
+    #[serde(default)]
+    pub(crate) sent_question_request_ids: Vec<String>,
+    #[serde(default)]
+    pub(crate) recorded_without_delivery: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct WatchWebWaitTarget {
+    pub(crate) id: String,
+    pub(crate) kind: WatchWebWaitTargetKind,
+    pub(crate) reference: String,
+    pub(crate) title: String,
+    pub(crate) url: Option<String>,
+    pub(crate) state: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum WatchWebWaitTargetKind {
+    #[serde(rename = "tq_task")]
+    TqTask,
+    #[serde(rename = "github_issue")]
+    GithubIssue,
+    #[serde(rename = "github_pull_request")]
+    GithubPullRequest,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +62,8 @@ pub(crate) enum WatchWebActionEventKind {
     TodoCompleted,
     TodoRejected,
     DecisionChange,
+    UntilDoneContinue,
+    LaterUntilDone,
 }
 
 impl WatchWebActionEventKind {
@@ -35,6 +74,8 @@ impl WatchWebActionEventKind {
             Self::TodoCompleted => "todo_completed",
             Self::TodoRejected => "todo_rejected",
             Self::DecisionChange => "decision_change",
+            Self::UntilDoneContinue => "until_done_continue",
+            Self::LaterUntilDone => "later_until_done",
         }
     }
 
@@ -48,16 +89,32 @@ impl WatchWebActionEventKind {
             "todo_completed" => Ok(Some(Self::TodoCompleted)),
             "todo_rejected" => Ok(Some(Self::TodoRejected)),
             "decision_change" => Ok(Some(Self::DecisionChange)),
+            "until_done_continue" => Ok(Some(Self::UntilDoneContinue)),
+            "later_until_done" => Ok(Some(Self::LaterUntilDone)),
             _ => anyhow::bail!("unknown watch-web action event kind: {value}"),
         }
     }
 }
 
+#[derive(Clone, Copy)]
+struct QueuedPromptActionEvent<'a> {
+    kind: WatchWebActionEventKind,
+    data: Option<&'a WatchWebActionEventData>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum WatchWebQueuedAttachment {
-    Image { source: String },
-    File { name: String },
+    Image {
+        source: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+    },
+    File {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+    },
 }
 
 pub(crate) fn insert_watch_web_queued_prompt(
@@ -69,23 +126,135 @@ pub(crate) fn insert_watch_web_queued_prompt(
     action_event_kind: Option<WatchWebActionEventKind>,
     sent_at: DateTime<Utc>,
 ) -> Result<i64> {
+    insert_watch_web_queued_prompt_record(
+        sessions_dir,
+        session_id,
+        message_id,
+        content,
+        attachments,
+        action_event_kind.map(|kind| QueuedPromptActionEvent { kind, data: None }),
+        sent_at,
+    )
+}
+
+pub(crate) fn insert_watch_web_later_until_done_event(
+    sessions_dir: &Path,
+    session_id: &str,
+    message_id: &str,
+    content: &str,
+    event_data: &WatchWebActionEventData,
+) -> Result<i64> {
+    insert_watch_web_queued_prompt_record(
+        sessions_dir,
+        session_id,
+        message_id,
+        content,
+        &[],
+        Some(QueuedPromptActionEvent {
+            kind: WatchWebActionEventKind::LaterUntilDone,
+            data: Some(event_data),
+        }),
+        event_data.set_at,
+    )
+}
+
+pub(crate) fn record_watch_web_later_until_done_event_delivery(
+    sessions_dir: &Path,
+    session_id: &str,
+    message_id: &str,
+    event_data: &WatchWebActionEventData,
+) -> Result<()> {
+    super::validate_session_id(session_id)?;
+    let connection = open_connection(sessions_dir)?;
+    let updated = connection.execute(
+        "UPDATE watch_web_queued_prompt
+         SET action_event_data = ?3
+         WHERE session_id = ?1 AND message_id = ?2 AND action_event_kind = 'later_until_done'",
+        rusqlite::params![session_id, message_id, serde_json::to_string(event_data)?],
+    )?;
+    ensure!(
+        updated == 1,
+        "Later event was not saved before delivery metadata"
+    );
+    Ok(())
+}
+
+pub(crate) fn watch_web_later_until_done_events(
+    sessions_dir: &Path,
+    session_id: &str,
+) -> Result<Vec<WatchWebActionEventData>> {
+    super::validate_session_id(session_id)?;
+    if !sessions_dir.exists() {
+        return Ok(Vec::new());
+    }
+
+    let connection = open_connection(sessions_dir)?;
+    let mut statement = connection.prepare(
+        "SELECT action_event_data FROM watch_web_queued_prompt
+         WHERE session_id = ?1
+           AND action_event_kind = 'later_until_done'
+           AND action_event_data IS NOT NULL",
+    )?;
+    let rows = statement.query_map([session_id], |row| row.get::<_, String>(0))?;
+    rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+}
+
+fn insert_watch_web_queued_prompt_record(
+    sessions_dir: &Path,
+    session_id: &str,
+    message_id: &str,
+    content: &str,
+    attachments: &[WatchWebQueuedAttachment],
+    action_event: Option<QueuedPromptActionEvent<'_>>,
+    sent_at: DateTime<Utc>,
+) -> Result<i64> {
     super::validate_session_id(session_id)?;
     let connection = open_connection(sessions_dir)?;
     let attachments = serde_json::to_string(attachments)?;
+    let resolved = action_event.is_some_and(|event| {
+        event
+            .data
+            .is_some_and(|data| data.recorded_without_delivery)
+    });
+    let action_event_data = action_event
+        .and_then(|event| event.data)
+        .map(serde_json::to_string)
+        .transpose()?;
     connection.execute(
         "INSERT INTO watch_web_queued_prompt (
-            session_id, message_id, content, attachments, action_event_kind, sent_at, resolved
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)",
+            session_id, message_id, content, attachments, action_event_kind, action_event_data, sent_at, resolved
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             session_id,
             message_id,
             content,
             attachments,
-            action_event_kind.map(WatchWebActionEventKind::as_db_value),
-            sent_at.to_rfc3339()
+            action_event.map(|event| event.kind.as_db_value()),
+            action_event_data,
+            sent_at.to_rfc3339(),
+            resolved,
         ],
     )?;
     Ok(connection.last_insert_rowid())
+}
+
+pub(crate) fn move_watch_web_queued_prompts_to_session(
+    sessions_dir: &Path,
+    launch_session_id: &str,
+    session_id: &str,
+) -> Result<()> {
+    super::validate_session_id(launch_session_id)?;
+    super::validate_session_id(session_id)?;
+    if !sessions_dir.exists() {
+        return Ok(());
+    }
+
+    let connection = open_connection(sessions_dir)?;
+    connection.execute(
+        "UPDATE watch_web_queued_prompt SET session_id = ?2 WHERE session_id = ?1",
+        params![launch_session_id, session_id],
+    )?;
+    Ok(())
 }
 
 pub(crate) fn watch_web_queued_prompt_message_id_exists(
@@ -121,8 +290,16 @@ pub(crate) fn watch_web_queued_prompts(
     }
 
     let connection = open_connection(sessions_dir)?;
+    watch_web_queued_prompts_from_connection(&connection, session_id)
+}
+
+pub(super) fn watch_web_queued_prompts_from_connection(
+    connection: &Connection,
+    session_id: &str,
+) -> Result<Vec<WatchWebQueuedPrompt>> {
+    super::validate_session_id(session_id)?;
     let mut statement = connection.prepare(
-        "SELECT id, message_id, content, attachments, action_event_kind, resolved, sent_at
+        "SELECT id, message_id, content, attachments, action_event_kind, action_event_data, resolved, receiver_pid, sent_at
          FROM watch_web_queued_prompt
          WHERE session_id = ?1",
     )?;
@@ -133,20 +310,36 @@ pub(crate) fn watch_web_queued_prompts(
             row.get::<_, String>(2)?,
             row.get::<_, String>(3)?,
             row.get::<_, Option<String>>(4)?,
-            row.get::<_, bool>(5)?,
-            row.get::<_, String>(6)?,
+            row.get::<_, Option<String>>(5)?,
+            row.get::<_, bool>(6)?,
+            row.get::<_, Option<u32>>(7)?,
+            row.get::<_, String>(8)?,
         ))
     })?;
     let mut prompts = rows
         .map(|row| {
-            let (id, message_id, content, attachments, action_event_kind, resolved, sent_at) = row?;
+            let (
+                id,
+                message_id,
+                content,
+                attachments,
+                action_event_kind,
+                action_event_data,
+                resolved,
+                receiver_pid,
+                sent_at,
+            ) = row?;
             Ok(WatchWebQueuedPrompt {
                 id,
                 message_id,
                 content,
                 action_event_kind: WatchWebActionEventKind::from_db_value(action_event_kind)?,
+                action_event_data: action_event_data
+                    .map(|data| serde_json::from_str(&data))
+                    .transpose()?,
                 attachments: serde_json::from_str(&attachments)?,
                 resolved,
+                receiver_pid,
                 sent_at: DateTime::parse_from_rfc3339(&sent_at)?.with_timezone(&Utc),
             })
         })
@@ -157,6 +350,59 @@ pub(crate) fn watch_web_queued_prompts(
             .then_with(|| left.id.cmp(&right.id))
     });
     Ok(prompts)
+}
+
+pub(crate) fn set_watch_web_queued_prompt_receiver_pid(
+    sessions_dir: &Path,
+    session_id: &str,
+    id: i64,
+    receiver_pid: u32,
+) -> Result<()> {
+    super::validate_session_id(session_id)?;
+    let connection = open_connection(sessions_dir)?;
+    connection.execute(
+        "UPDATE watch_web_queued_prompt SET receiver_pid = ?3 WHERE session_id = ?1 AND id = ?2",
+        params![session_id, id, receiver_pid],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn watch_web_queued_prompt_resend_message_id(
+    sessions_dir: &Path,
+    session_id: &str,
+    id: i64,
+) -> Result<Option<String>> {
+    super::validate_session_id(session_id)?;
+    let connection = open_connection(sessions_dir)?;
+    connection
+        .query_row(
+            "SELECT resend_message_id FROM watch_web_queued_prompt
+             WHERE session_id = ?1 AND id = ?2",
+            params![session_id, id],
+            |row| row.get(0),
+        )
+        .map_err(Into::into)
+}
+
+pub(crate) fn set_watch_web_queued_prompt_resend_message_id(
+    sessions_dir: &Path,
+    session_id: &str,
+    id: i64,
+    message_id: &str,
+) -> Result<()> {
+    super::validate_session_id(session_id)?;
+    let connection = open_connection(sessions_dir)?;
+    let changed = connection.execute(
+        "UPDATE watch_web_queued_prompt
+         SET resend_message_id = ?3
+         WHERE session_id = ?1 AND id = ?2 AND resend_message_id IS NULL",
+        params![session_id, id, message_id],
+    )?;
+    anyhow::ensure!(
+        changed == 1,
+        "queued prompt already has a resend message ID"
+    );
+    Ok(())
 }
 
 pub(crate) fn mark_watch_web_queued_prompts_resolved(
@@ -209,15 +455,15 @@ mod tests {
     use rstest::{fixture, rstest};
     use tempfile::TempDir;
 
-    use super::super::peer_out_messages::{
-        insert_watch_web_peer_out_message, watch_web_peer_out_messages,
-    };
+    use super::super::peer_out_messages::insert_watch_web_peer_out_message;
     use super::{
-        WatchWebActionEventKind, WatchWebQueuedAttachment, WatchWebQueuedPrompt,
-        delete_watch_web_queued_prompts, insert_watch_web_queued_prompt,
-        mark_watch_web_queued_prompts_resolved, watch_web_queued_prompt_message_id_exists,
-        watch_web_queued_prompts,
+        WatchWebActionEventData, WatchWebActionEventKind, WatchWebQueuedAttachment,
+        WatchWebQueuedPrompt, WatchWebWaitTarget, WatchWebWaitTargetKind,
+        delete_watch_web_queued_prompts, insert_watch_web_later_until_done_event,
+        insert_watch_web_queued_prompt, mark_watch_web_queued_prompts_resolved,
+        watch_web_queued_prompt_message_id_exists, watch_web_queued_prompts,
     };
+    use crate::commands::agent::store::WatchWebReadStore;
 
     #[fixture]
     fn sessions_dir() -> TempDir {
@@ -281,8 +527,10 @@ mod tests {
                         message_id: Some("11111111-1111-4111-8111-111111111111".to_string()),
                         content: "First queued message with /fixture/image-a.webp".to_string(),
                         action_event_kind: None,
+                        action_event_data: None,
                         attachments: vec![],
                         resolved: false,
+                        receiver_pid: None,
                         sent_at: first_sent_at,
                     },
                     WatchWebQueuedPrompt {
@@ -290,8 +538,10 @@ mod tests {
                         message_id: Some("22222222-2222-4222-8222-222222222222".to_string()),
                         content: "Second queued message".to_string(),
                         action_event_kind: None,
+                        action_event_data: None,
                         attachments: vec![],
                         resolved: false,
+                        receiver_pid: None,
                         sent_at: second_sent_at,
                     },
                 ],
@@ -300,8 +550,10 @@ mod tests {
                     message_id: Some("22222222-2222-4222-8222-222222222222".to_string()),
                     content: "Second queued message".to_string(),
                     action_event_kind: None,
+                    action_event_data: None,
                     attachments: vec![],
                     resolved: false,
+                    receiver_pid: None,
                     sent_at: second_sent_at,
                 }],
                 vec![WatchWebQueuedPrompt {
@@ -309,8 +561,10 @@ mod tests {
                     message_id: Some("33333333-3333-4333-8333-333333333333".to_string()),
                     content: "Another session's queued message".to_string(),
                     action_event_kind: None,
+                    action_event_data: None,
                     attachments: vec![],
                     resolved: false,
+                    receiver_pid: None,
                     sent_at: second_sent_at,
                 }],
             ),
@@ -364,6 +618,8 @@ mod tests {
     #[case::todo_completed(WatchWebActionEventKind::TodoCompleted)]
     #[case::todo_rejected(WatchWebActionEventKind::TodoRejected)]
     #[case::decision_change(WatchWebActionEventKind::DecisionChange)]
+    #[case::until_done_continue(WatchWebActionEventKind::UntilDoneContinue)]
+    #[case::later_until_done(WatchWebActionEventKind::LaterUntilDone)]
     fn round_trips_action_event_kind(
         sessions_dir: TempDir,
         #[case] action_event_kind: WatchWebActionEventKind,
@@ -389,10 +645,78 @@ mod tests {
                 message_id: Some("fixture-action-message".to_owned()),
                 content: "Recorded action event text".to_owned(),
                 action_event_kind: Some(action_event_kind),
+                action_event_data: None,
                 attachments: vec![],
                 resolved: false,
+                receiver_pid: None,
                 sent_at,
             }],
+        );
+    }
+
+    #[rstest]
+    fn round_trips_structured_later_until_done_event_data(sessions_dir: TempDir) {
+        let set_at = chrono::Utc
+            .with_ymd_and_hms(2026, 3, 14, 9, 26, 53)
+            .unwrap();
+        let action_event_data = WatchWebActionEventData {
+            targets: vec![WatchWebWaitTarget {
+                id: "fixture-task-id".to_owned(),
+                kind: WatchWebWaitTargetKind::TqTask,
+                reference: "fixture-task-id".to_owned(),
+                title: "Fixture task".to_owned(),
+                url: None,
+                state: "waiting".to_owned(),
+            }],
+            set_at,
+            attempted_question_request_ids: Vec::new(),
+            sent_question_request_ids: Vec::new(),
+            recorded_without_delivery: false,
+        };
+        let id = insert_watch_web_later_until_done_event(
+            sessions_dir.path(),
+            "fixture-session-a",
+            "fixture-later-message",
+            "Later until Fixture task",
+            &action_event_data,
+        )
+        .unwrap();
+
+        assert_eq!(
+            watch_web_queued_prompts(sessions_dir.path(), "fixture-session-a").unwrap(),
+            vec![WatchWebQueuedPrompt {
+                id,
+                message_id: Some("fixture-later-message".to_owned()),
+                content: "Later until Fixture task".to_owned(),
+                action_event_kind: Some(WatchWebActionEventKind::LaterUntilDone),
+                action_event_data: Some(action_event_data),
+                attachments: Vec::new(),
+                resolved: false,
+                receiver_pid: None,
+                sent_at: set_at,
+            }],
+        );
+    }
+
+    #[rstest]
+    fn reads_legacy_later_event_data_with_default_question_metadata() {
+        let set_at = chrono::Utc
+            .with_ymd_and_hms(2026, 3, 14, 9, 26, 53)
+            .unwrap();
+        let event_data = serde_json::from_str::<WatchWebActionEventData>(
+            r#"{"targets":[],"setAt":"2026-03-14T09:26:53Z"}"#,
+        )
+        .unwrap();
+
+        assert_eq!(
+            event_data,
+            WatchWebActionEventData {
+                targets: Vec::new(),
+                set_at,
+                attempted_question_request_ids: Vec::new(),
+                sent_question_request_ids: Vec::new(),
+                recorded_without_delivery: false,
+            },
         );
     }
 
@@ -433,8 +757,10 @@ mod tests {
                     message_id: Some("55555555-5555-4555-8555-555555555555".to_string()),
                     content: "Earlier dispatched request".to_string(),
                     action_event_kind: None,
+                    action_event_data: None,
                     attachments: vec![],
                     resolved: false,
+                    receiver_pid: None,
                     sent_at: earlier_sent_at,
                 },
                 WatchWebQueuedPrompt {
@@ -442,8 +768,10 @@ mod tests {
                     message_id: Some("44444444-4444-4444-8444-444444444444".to_string()),
                     content: "Later dispatched request".to_string(),
                     action_event_kind: None,
+                    action_event_data: None,
                     attachments: vec![],
                     resolved: false,
+                    receiver_pid: None,
                     sent_at: later_sent_at,
                 },
             ],
@@ -457,6 +785,7 @@ mod tests {
             .unwrap();
         let attachments = [WatchWebQueuedAttachment::File {
             name: "fixture-notes.txt".to_owned(),
+            path: None,
         }];
         let id = insert_watch_web_queued_prompt(
             sessions_dir.path(),
@@ -479,8 +808,10 @@ mod tests {
                 message_id: Some("77777777-7777-4777-8777-777777777777".to_owned()),
                 content: "Review the attached file.".to_owned(),
                 action_event_kind: None,
+                action_event_data: None,
                 attachments: attachments.to_vec(),
                 resolved: true,
+                receiver_pid: None,
                 sent_at,
             }],
         );
@@ -530,11 +861,14 @@ mod tests {
             Some(&sessions_dir.path().join("attachments")),
         )
         .unwrap();
+        let read_store = WatchWebReadStore::open(sessions_dir.path());
 
         assert_eq!(
             (
                 watch_web_queued_prompts(sessions_dir.path(), &session.session_id).unwrap(),
-                watch_web_peer_out_messages(sessions_dir.path(), &session.session_id).unwrap(),
+                read_store
+                    .watch_web_peer_out_messages(&session.session_id)
+                    .unwrap(),
             ),
             (Vec::<WatchWebQueuedPrompt>::new(), Vec::new(),),
         );

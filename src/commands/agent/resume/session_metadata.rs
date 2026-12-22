@@ -76,6 +76,7 @@ pub(super) fn record_codex_resume_metadata_if_needed(
         engine: Engine::Codex,
         model: None,
         effort: None,
+        persistent_skill: None,
     });
 
     if apply_resume_metadata(&mut session, &ancestor_session_ids, launched_with_vibe) {
@@ -174,6 +175,7 @@ mod tests {
             engine: Engine::Codex,
             model: None,
             effort: None,
+            persistent_skill: None,
         }
     }
 
@@ -182,6 +184,7 @@ mod tests {
             owner: "concurrent-owner".to_string(),
             repo: "concurrent-repo".to_string(),
             branch: "concurrent-branch".to_string(),
+            worktree_path: None,
             checklist_item_id: None,
         }
     }
@@ -196,6 +199,7 @@ mod tests {
             owner: "captured-owner".to_string(),
             repo: "captured-repo".to_string(),
             branch: "captured-branch".to_string(),
+            worktree_path: None,
             checklist_item_id: None,
         })
     }
@@ -265,6 +269,7 @@ mod tests {
                     "owner": "sample-owner",
                     "repo": "sample-repo",
                     "branch": "sample-branch",
+                    "worktree_path": "/workspace/sample-worktree",
                     "checklist_item_id": "sample-item"
                 },
                 "cwd": "/workspace/resume",

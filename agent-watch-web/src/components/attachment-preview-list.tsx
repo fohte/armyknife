@@ -1,9 +1,10 @@
 import '#components/attachment-preview-list.css'
 
 import { Button } from '@fohte/ui/button'
-import type { ClipboardEvent } from 'react'
+import type { ChangeEvent, ClipboardEvent } from 'react'
 
 import { ImageLightbox } from '#components/image-lightbox'
+import { formatFileSize } from '#lib/format-file-size'
 
 export type AttachmentPreview = {
   id: string
@@ -22,21 +23,22 @@ export function handleAttachmentPaste(
   onPasteFiles(files)
 }
 
+export function handleAttachmentFileInputChange(
+  event: ChangeEvent<HTMLInputElement>,
+  onAddFiles: (files: File[]) => void,
+  focusTarget: Pick<HTMLElement, 'focus'> | null,
+) {
+  const files = Array.from(event.currentTarget.files ?? [])
+  if (files.length > 0) onAddFiles(files)
+  event.currentTarget.value = ''
+  if (files.length > 0) focusTarget?.focus()
+}
+
 type AttachmentPreviewListProps = {
   attachments: readonly AttachmentPreview[]
   onRemove?: (id: string) => void
   label?: string
   showRemove?: boolean
-}
-
-function formatFileSize(bytes: number) {
-  if (bytes < 1024) return `${String(bytes)} B`
-  const kibibytes = bytes / 1024
-  const formatted = new Intl.NumberFormat(undefined, {
-    maximumFractionDigits: 1,
-  })
-  if (kibibytes < 1024) return `${formatted.format(kibibytes)} KiB`
-  return `${formatted.format(kibibytes / 1024)} MiB`
 }
 
 export function AttachmentPreviewList({

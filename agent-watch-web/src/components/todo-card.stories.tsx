@@ -30,6 +30,34 @@ export const TodoWaitsForTheUser: Story = {
   name: 'A to-do waits for the user to finish it',
 }
 
+export const TodoShowsItsChildSession: Story = {
+  name: 'A to-do shows the child session waiting for the user',
+  args: {
+    sourceSession: {
+      id: 'child-session-report',
+      title: 'Prepare the final report',
+    },
+    onSelectSession: () => undefined,
+  },
+}
+
+export const TodoShowsItsChildSessionOnPhone: Story = {
+  name: 'A phone shows the child session beside its pending to-do',
+  args: {
+    ...TodoShowsItsChildSession.args,
+    isMobile: true,
+  },
+  parameters: { viewport: { defaultViewport: 'mobile1' } },
+}
+
+export const EndedChildTodoCanBeResolvedWithoutAttachments: Story = {
+  name: 'An ended child to-do can be resolved without new attachments',
+  args: {
+    ...TodoShowsItsChildSession.args,
+    sessionEndedAt: '2034-03-19T10:20:00.000Z',
+  },
+}
+
 export const TodoIsFoldedForLater: Story = {
   name: 'A folded to-do shows only its title',
   args: { folded: true },
@@ -70,6 +98,26 @@ export const TodoShowsMarkdownCodeBlock: Story = {
   },
 }
 
+export const TodoShowsAServedImageInItsDetail: Story = {
+  name: 'A to-do shows a served image in its detail',
+  args: {
+    defaultDetailExpanded: true,
+    detail: '![Sample screenshot](/Users/guest/screenshot.png)',
+    imageSources: {
+      '/Users/guest/screenshot.png': '/card-comment-attachment.svg',
+    },
+  },
+}
+
+export const TodoShowsWhenItsImageIsUnavailable: Story = {
+  name: 'A to-do explains when its local image is unavailable',
+  args: {
+    defaultDetailExpanded: true,
+    detail: '![Sample screenshot](/Users/guest/screenshot.png)',
+    imageSources: {},
+  },
+}
+
 export const TodoHasNoAdditionalDetail: Story = {
   name: 'A to-do shows only its title when it has no detail',
   args: { detail: null },
@@ -102,6 +150,6 @@ export const TodoIsRejected: Story = {
 }
 
 export const TodoIsWithdrawn: Story = {
-  name: 'A withdrawn to-do shows its title without a comment',
-  args: { resolution: 'withdrawn', defaultComment: '' },
+  name: 'A withdrawn to-do shows only its heading and title, even with a saved comment',
+  args: { resolution: 'withdrawn', defaultComment: 'The plan changed.' },
 }

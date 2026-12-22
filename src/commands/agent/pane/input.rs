@@ -120,7 +120,8 @@ fn parse_codex_composer_line(line: &str) -> Option<bool> {
     // External terminal output can overwrite the composer row without Codex
     // repainting it, so require the prompt separator and allow only one typed leading space.
     let body = &styled_line.characters[prompt_index + 1..];
-    if body.first()?.value != ' ' {
+    // The composer styles `›` separately; selection rows style it with the following space.
+    if body.first()?.value != ' ' || !body.first()?.sgr_before {
         return None;
     }
     let first_content_index = body
@@ -137,6 +138,7 @@ fn parse_codex_composer_line(line: &str) -> Option<bool> {
 struct StyledCharacter {
     value: char,
     dim: bool,
+    sgr_before: bool,
 }
 
 struct StyledLine {
@@ -148,6 +150,7 @@ fn parse_codex_sgr(line: &str) -> Option<StyledLine> {
     let mut characters = Vec::new();
     let mut dim = false;
     let mut has_sgr = false;
+    let mut sgr_before_next_character = false;
     let mut chars = line.chars();
 
     while let Some(character) = chars.next() {
@@ -155,7 +158,9 @@ fn parse_codex_sgr(line: &str) -> Option<StyledLine> {
             characters.push(StyledCharacter {
                 value: character,
                 dim,
+                sgr_before: sgr_before_next_character,
             });
+            sgr_before_next_character = false;
             continue;
         }
 
@@ -169,6 +174,7 @@ fn parse_codex_sgr(line: &str) -> Option<StyledLine> {
             if character == 'm' {
                 has_sgr = true;
                 apply_codex_sgr(&parameters, &mut dim)?;
+                sgr_before_next_character = true;
                 break;
             }
             if !character.is_ascii_digit() && character != ';' {
@@ -371,6 +377,14 @@ mod tests {
     #[case::normal_text_is_a_draft(
         format!("{ESC}[1m›{ESC}[0m draft text"),
         Some(true),
+    )]
+    #[case::selected_resume_row_is_not_a_composer(
+        format!("{ESC}[1;7m› 1. Restore a saved thread{ESC}[0m  2. Cancel"),
+        None,
+    )]
+    #[case::selected_cancel_row_is_not_a_composer(
+        format!("{ESC}[1;7m› 2. Cancel{ESC}[0m"),
+        None,
     )]
     #[case::leading_space_is_a_draft(
         format!("{ESC}[1m›{ESC}[0m  draft text"),

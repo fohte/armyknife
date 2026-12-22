@@ -4,6 +4,7 @@ use std::fs;
 use std::path::PathBuf;
 
 fn main() -> Result<(), Box<dyn Error>> {
+    println!("cargo:rerun-if-env-changed=ARMYKNIFE_RELEASE_BUILD");
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?);
     let dist_dir = manifest_dir.join("agent-watch-web/dist");
     let assets_dir = if dist_dir.is_dir() {

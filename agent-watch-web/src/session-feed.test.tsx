@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
 
+import type { AgentUsage } from '#agent-usage'
 import { startSessionFeed } from '#session-feed'
+import type { Session, SessionsResponse } from '#types'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -10,6 +12,7 @@ afterEach(() => {
 
 class FakeEventSource {
   private listeners = new Map<string, EventListenerOrEventListenerObject>()
+  readyState = 0
   closed = false
 
   addEventListener(type: string, callback: EventListenerOrEventListenerObject) {
@@ -27,6 +30,9 @@ class FakeEventSource {
   }
 
   emit(type: string, data?: string) {
+    if (type === 'open') {
+      this.readyState = 1
+    }
     const event = new Event(type)
     if (data !== undefined) {
       Object.defineProperty(event, 'data', { value: data })
@@ -59,6 +65,31 @@ class FakeVisibilityTarget {
     }
   }
 }
+
+it('forwards review document SSE events to the active panels', () => {
+  const source = new FakeEventSource()
+  const changes: string[] = []
+  const stop = startSessionFeed(
+    () => {},
+    () => {},
+    {
+      fetcher: vi.fn<typeof fetch>().mockResolvedValue(
+        jsonResponse({
+          mode: 'full',
+          token: 'fixture-snapshot',
+          revision: 1,
+          sessions: [],
+        }),
+      ),
+      createEventSource: () => source,
+      onReviewDocumentsChange: () => changes.push('changed'),
+    },
+  )
+  source.emit('review-documents', 'changed')
+  stop()
+
+  expect(changes).toEqual(['changed'])
+})
 
 function deferred<T>() {
   let resolve: (value: T) => void = () => {}
@@ -102,11 +133,15 @@ it('requests deltas and restores the ordered full session response', async () =>
   const firstReceived = deferred<undefined>()
   const secondReceived = deferred<undefined>()
   const thirdReceived = deferred<undefined>()
-  const responses: unknown[] = []
+  const responses: {
+    response: SessionsResponse
+    changedSessionIds: readonly string[]
+    changedSessions: readonly Session[]
+    removedSessionIds: readonly string[]
+  }[] = []
   const sessionA = session('session-a', 'First session', 10)
   const sessionB = session('session-b', 'Second session', 11)
   const updatedSessionB = session('session-b', 'Updated session', 12)
-  const elapsedSessionB = { ...updatedSessionB, elapsedSeconds: 13 }
   const sessionC = session('session-c', 'New session', 13)
   const updatedSessionC = session('session-c', 'Updated new session', 14)
   const fetcher = vi
@@ -116,7 +151,6 @@ it('requests deltas and restores the ordered full session response', async () =>
         mode: 'full',
         token: 'snapshot-1',
         revision: 1,
-        workTypeNavLabels: { 'type-a': 'Type A' },
         sessions: [sessionA, sessionB],
       }),
     )
@@ -135,7 +169,6 @@ it('requests deltas and restores the ordered full session response', async () =>
         mode: 'delta',
         token: 'snapshot-3',
         revision: 3,
-        workTypeNavLabels: { 'type-a': 'Updated Type A' },
         updatedSessions: [updatedSessionC],
         removedSessionIds: [],
         sessionOrder: ['session-c', 'session-b'],
@@ -145,8 +178,13 @@ it('requests deltas and restores the ordered full session response', async () =>
   vi.spyOn(Date, 'now').mockImplementation(() => currentTime)
 
   const stop = startSessionFeed(
-    (response, changedSessionIds) => {
-      responses.push({ response, changedSessionIds })
+    (response, changedSessionIds, changedSessions, removedSessionIds) => {
+      responses.push({
+        response,
+        changedSessionIds,
+        changedSessions,
+        removedSessionIds,
+      })
       if (responses.length === 1) {
         firstReceived.resolve(undefined)
       } else if (responses.length === 2) {
@@ -183,29 +221,108 @@ it('requests deltas and restores the ordered full session response', async () =>
       {
         response: {
           revision: 1,
-          workTypeNavLabels: { 'type-a': 'Type A' },
           sessions: [sessionA, sessionB],
         },
         changedSessionIds: ['session-a', 'session-b'],
+        changedSessions: [sessionA, sessionB],
+        removedSessionIds: [],
       },
       {
         response: {
           revision: 2,
-          workTypeNavLabels: { 'type-a': 'Type A' },
           sessions: [sessionC, updatedSessionB],
         },
         changedSessionIds: ['session-b', 'session-c', 'session-a'],
+        changedSessions: [updatedSessionB, sessionC],
+        removedSessionIds: ['session-a'],
       },
       {
         response: {
           revision: 3,
-          workTypeNavLabels: { 'type-a': 'Updated Type A' },
-          sessions: [updatedSessionC, elapsedSessionB],
+          sessions: [updatedSessionC, updatedSessionB],
         },
         changedSessionIds: ['session-c'],
+        changedSessions: [updatedSessionC],
+        removedSessionIds: [],
       },
     ],
   })
+  const sessionIdentity = () => [
+    responses[1]?.response.sessions[1] === responses[2]?.response.sessions[1],
+    responses[0]?.response.sessions[1] !== responses[1]?.response.sessions[1],
+    responses[1]?.response.sessions[0] !== responses[2]?.response.sessions[0],
+  ]
+  expect(sessionIdentity()).toEqual([true, true, true])
+})
+
+it('preserves ended-session metadata from the session feed', async () => {
+  const source = new FakeEventSource()
+  const receivedResponse = deferred<undefined>()
+  const endedSession = {
+    ...session('ended-session', 'Ended session', 12),
+    isEnded: true,
+  }
+  const responses: unknown[] = []
+  const stop = startSessionFeed(
+    (response) => {
+      responses.push(response)
+      receivedResponse.resolve(undefined)
+    },
+    () => {},
+    {
+      fetcher: vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(
+          jsonResponse({ revision: 1, sessions: [endedSession] }),
+        ),
+      createEventSource: () => source,
+    },
+  )
+
+  await receivedResponse.promise
+  stop()
+
+  expect(responses).toEqual([
+    {
+      revision: 1,
+      sessions: [endedSession],
+    },
+  ])
+})
+
+it('validates usage events and reports usage stream errors', () => {
+  const source = new FakeEventSource()
+  const usage: AgentUsage = {
+    sessions: [],
+    quotas: { claude: null, codex: null },
+  }
+  const received: { usage: AgentUsage[]; errors: number } = {
+    usage: [],
+    errors: 0,
+  }
+  const fetcher = vi.fn<typeof fetch>(() => new Promise(() => {}))
+  const stop = startSessionFeed(
+    () => {},
+    () => {},
+    {
+      fetcher,
+      createEventSource: () => source,
+      onUsage: (nextUsage) => received.usage.push(nextUsage),
+      onUsageError: () => {
+        received.errors += 1
+      },
+    },
+  )
+
+  source.emit('usage', JSON.stringify(usage))
+  source.emit(
+    'usage',
+    JSON.stringify({ sessions: [], quotas: { claude: null } }),
+  )
+  source.emit('usage-error', 'Usage is unavailable')
+  stop()
+
+  expect(received).toEqual({ usage: [usage], errors: 2 })
 })
 
 it('does not mark sessions changed when only the store revision advances', async () => {
@@ -286,13 +403,15 @@ it('preserves a launch ID from a newly started session in the feed', async () =>
   expect(responses).toEqual([{ revision: 1, sessions: [launchedSession] }])
 })
 
-it('preserves fractional elapsed time across unchanged session deltas', async () => {
+it('keeps unchanged session identity across deltas', async () => {
   const source = new FakeEventSource()
   const responseReceived = Array.from({ length: 5 }, () =>
     deferred<undefined>(),
   )
   const responses: unknown[] = []
+  const unchangedIdentity: boolean[] = []
   const unchangedSession = session('stable-session', 'Unchanged session', 40)
+  let firstSessionFromFeed: unknown
   const fetcher = vi.fn().mockResolvedValueOnce(
     jsonResponse({
       mode: 'full',
@@ -320,7 +439,9 @@ it('preserves fractional elapsed time across unchanged session deltas', async ()
 
   const stop = startSessionFeed(
     (response) => {
+      firstSessionFromFeed ??= response.sessions[0]
       responses.push(response)
+      unchangedIdentity.push(response.sessions[0] === firstSessionFromFeed)
       responseReceived[responses.length - 1]?.resolve(undefined)
     },
     () => {},
@@ -337,23 +458,12 @@ it('preserves fractional elapsed time across unchanged session deltas', async ()
 
   expect(responses).toEqual([
     { revision: 1, sessions: [unchangedSession] },
-    {
-      revision: 2,
-      sessions: [{ ...unchangedSession, elapsedSeconds: 42 }],
-    },
-    {
-      revision: 3,
-      sessions: [{ ...unchangedSession, elapsedSeconds: 45 }],
-    },
-    {
-      revision: 4,
-      sessions: [{ ...unchangedSession, elapsedSeconds: 48 }],
-    },
-    {
-      revision: 5,
-      sessions: [{ ...unchangedSession, elapsedSeconds: 51 }],
-    },
+    { revision: 2, sessions: [unchangedSession] },
+    { revision: 3, sessions: [unchangedSession] },
+    { revision: 4, sessions: [unchangedSession] },
+    { revision: 5, sessions: [unchangedSession] },
   ])
+  expect(unchangedIdentity).toEqual([true, true, true, true, true])
 })
 
 it('delivers session metadata and enriched pull request status', async () => {
@@ -375,13 +485,13 @@ it('delivers session metadata and enriched pull request status', async () => {
   const fetcher = vi.fn().mockResolvedValue(
     jsonResponse({
       revision: 1,
-      workTypeNavLabels: { 'release-guide': 'Guides' },
       sessions: [
         {
           id: 'sample-session',
           isPaused: false,
           hasSessionTree: true,
           workType: 'release-guide',
+          workTypeNavLabel: 'Guides',
           category: 'in_progress',
           activityStatus: 'waiting',
           waitingReason: 'waiting for a synthetic check',
@@ -420,13 +530,13 @@ it('delivers session metadata and enriched pull request status', async () => {
     responses: [
       {
         revision: 1,
-        workTypeNavLabels: { 'release-guide': 'Guides' },
         sessions: [
           {
             id: 'sample-session',
             isPaused: false,
             hasSessionTree: true,
             workType: 'release-guide',
+            workTypeNavLabel: 'Guides',
             category: 'in_progress',
             activityStatus: 'waiting',
             waitingReason: 'waiting for a synthetic check',
@@ -452,11 +562,26 @@ it('delivers session metadata and enriched pull request status', async () => {
   })
 })
 
+const untilDoneTarget = {
+  id: 'sample-target-id',
+  kind: 'github_pull_request',
+  reference: '#23',
+  title: 'A sample pull request',
+  url: 'https://github.com/sample-org/demo-repo/pull/23',
+  state: 'waiting',
+}
+
 const invalidSessionCases: {
   name: string
   overrides: Record<string, unknown>
 }[] = [
   { name: 'a non-boolean paused state', overrides: { isPaused: 'true' } },
+  { name: 'a non-boolean ended state', overrides: { isEnded: 'true' } },
+  { name: 'a non-boolean closed state', overrides: { isClosed: 'true' } },
+  {
+    name: 'a non-boolean sweep-signaled state',
+    overrides: { isSweepSignaled: 'true' },
+  },
   {
     name: 'an inherited vibe state without an ancestor ID',
     overrides: { isPaused: false, vibeMode: { mode: 'inherited' } },
@@ -470,8 +595,28 @@ const invalidSessionCases: {
     overrides: { reviewDocumentCount: 1.5 },
   },
   {
+    name: 'a non-boolean until-done needs-action marker',
+    overrides: { untilDoneNeedsAction: 'true' },
+  },
+  {
     name: 'a string review document count',
     overrides: { reviewDocumentCount: '2' },
+  },
+  {
+    name: 'a waiting until-done state without a task ID',
+    overrides: {
+      untilDone: { waiting: true, targets: [untilDoneTarget] },
+    },
+  },
+  {
+    name: 'an until-done target with an unsupported state',
+    overrides: {
+      untilDone: {
+        waiting: true,
+        taskId: 'sample-task-id',
+        targets: [{ ...untilDoneTarget, state: 'completed' }],
+      },
+    },
   },
 ]
 
@@ -510,14 +655,15 @@ it.each(invalidSessionCases)(
       },
       (message) => {
         errors.push(message)
-        if (message === 'Unable to load sessions. Retrying…') {
+        if (
+          message === 'Unable to load sessions. Waiting for a stream update…'
+        ) {
           failureReported.resolve(undefined)
         }
       },
       {
         fetcher,
         createEventSource: () => source,
-        requestRetryDelayMs: 5_000,
       },
     )
 
@@ -527,14 +673,69 @@ it.each(invalidSessionCases)(
     const snapshot = () => ({ delivered, errors, closed: source.closed })
     expect(snapshot()).toEqual({
       delivered: false,
-      errors: ['Unable to load sessions. Retrying…'],
+      errors: ['Unable to load sessions. Waiting for a stream update…'],
       closed: true,
     })
   },
 )
 
+it.each([
+  {
+    name: 'a waiting state with saved targets',
+    untilDone: {
+      waiting: true,
+      taskId: 'sample-task-id',
+      targets: [untilDoneTarget],
+    },
+    untilDoneNeedsAction: true,
+  },
+  {
+    name: 'an idle state without targets',
+    untilDone: { waiting: false, targets: [] },
+    untilDoneNeedsAction: undefined,
+  },
+])(
+  'accepts $name in the session feed',
+  async ({ untilDone, untilDoneNeedsAction }) => {
+    const source = new FakeEventSource()
+    const received = deferred<undefined>()
+    const waitingSession = {
+      ...session('sample-session', 'Sample session', 18),
+      untilDone,
+      ...(untilDoneNeedsAction === undefined ? {} : { untilDoneNeedsAction }),
+    }
+    const responses: unknown[] = []
+    const stop = startSessionFeed(
+      (response) => {
+        responses.push(response)
+        received.resolve(undefined)
+      },
+      () => {},
+      {
+        fetcher: vi
+          .fn<typeof fetch>()
+          .mockResolvedValue(
+            jsonResponse({ revision: 1, sessions: [waitingSession] }),
+          ),
+        createEventSource: () => source,
+      },
+    )
+
+    await received.promise
+    stop()
+
+    expect(responses).toEqual([
+      {
+        revision: 1,
+        sessions: [waitingSession],
+      },
+    ])
+  },
+)
+
 it('coalesces session events and refreshes when the stream reconnects', async () => {
-  const source = new FakeEventSource()
+  vi.useFakeTimers()
+  const sources: FakeEventSource[] = []
   const firstRequestStarted = deferred<undefined>()
   const firstResponse = deferred<Response>()
   const updateReceived = deferred<undefined>()
@@ -626,10 +827,18 @@ it('coalesces session events and refreshes when the stream reconnects', async ()
     (message) => errors.push(message),
     {
       fetcher,
-      createEventSource: () => source,
+      createEventSource: () => {
+        const source = new FakeEventSource()
+        sources.push(source)
+        return source
+      },
     },
   )
 
+  const source = sources[0]
+  if (source === undefined) {
+    throw new Error('Initial event source was not created')
+  }
   await firstRequestStarted.promise
   source.emit('sessions')
   firstResponse.resolve(
@@ -663,6 +872,7 @@ it('coalesces session events and refreshes when the stream reconnects', async ()
   await updateReceived.promise
 
   source.emit('error')
+  await vi.advanceTimersByTimeAsync(5_000)
   source.emit('open')
   await reconnectReceived.promise
   stop()
@@ -670,6 +880,7 @@ it('coalesces session events and refreshes when the stream reconnects', async ()
   const snapshot = () => [
     responses,
     errors,
+    sources.length,
     fetcher.mock.calls.length,
     source.closed,
   ]
@@ -767,9 +978,114 @@ it('coalesces session events and refreshes when the stream reconnects', async ()
       },
     ],
     [null, null, 'Connection lost. Reconnecting…', null, null],
+    1,
     3,
     true,
   ])
+})
+
+it('increases reconnect backoff to its cap and resets after open', async () => {
+  vi.useFakeTimers()
+  const sources: FakeEventSource[] = []
+  const responseReceived = Array.from({ length: 3 }, () =>
+    deferred<undefined>(),
+  )
+  const revisions: number[] = []
+  const errors: (string | null)[] = []
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(jsonResponse({ revision: 1, sessions: [] }))
+    .mockResolvedValueOnce(jsonResponse({ revision: 2, sessions: [] }))
+    .mockResolvedValueOnce(jsonResponse({ revision: 3, sessions: [] }))
+  const stop = startSessionFeed(
+    (response) => {
+      revisions.push(response.revision)
+      responseReceived[revisions.length - 1]?.resolve(undefined)
+    },
+    (message) => errors.push(message),
+    {
+      fetcher,
+      createEventSource: () => {
+        const source = new FakeEventSource()
+        sources.push(source)
+        return source
+      },
+      reconnectRetryDelayMs: 2_000,
+    },
+  )
+
+  await responseReceived[0]?.promise
+  const retryDelays = [2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000]
+  const sourceCountsBeforeReconnect: number[] = []
+  const sourceCountsAfterReconnect: number[] = []
+  for (const [sourceIndex, retryDelay] of retryDelays.entries()) {
+    const closedSource = sources[sourceIndex]
+    if (closedSource === undefined) {
+      throw new Error('Expected event source was not created')
+    }
+    closedSource.readyState = 2
+    closedSource.emit('error')
+    await vi.advanceTimersByTimeAsync(retryDelay - 1)
+    sourceCountsBeforeReconnect.push(sources.length)
+    await vi.advanceTimersByTimeAsync(1)
+    sourceCountsAfterReconnect.push(sources.length)
+  }
+
+  const sourceAfterBackoff = sources[retryDelays.length]
+  if (sourceAfterBackoff === undefined) {
+    throw new Error('Event source was not recreated after backoff')
+  }
+  sourceAfterBackoff.emit('open')
+  await responseReceived[1]?.promise
+
+  sourceAfterBackoff.readyState = 2
+  sourceAfterBackoff.emit('error')
+  await vi.advanceTimersByTimeAsync(1_999)
+  const sourceCountBeforeResetReconnect = sources.length
+  await vi.advanceTimersByTimeAsync(1)
+  const sourceCountAfterResetReconnect = sources.length
+  const sourceAfterReset = sources[retryDelays.length + 1]
+  if (sourceAfterReset === undefined) {
+    throw new Error('Event source was not recreated after reset')
+  }
+  sourceAfterReset.emit('open')
+  await responseReceived[2]?.promise
+  stop()
+
+  const snapshot = () => ({
+    revisions,
+    errors,
+    sourceCountsBeforeReconnect,
+    sourceCountsAfterReconnect,
+    sourceCountBeforeResetReconnect,
+    sourceCountAfterResetReconnect,
+    closed: sources.map((source) => source.closed),
+    requests: fetcher.mock.calls.length,
+  })
+  expect(snapshot()).toEqual({
+    revisions: [1, 2, 3],
+    errors: [
+      null,
+      'Connection lost. Reconnecting…',
+      'Connection lost. Reconnecting…',
+      'Connection lost. Reconnecting…',
+      'Connection lost. Reconnecting…',
+      'Connection lost. Reconnecting…',
+      'Connection lost. Reconnecting…',
+      'Connection lost. Reconnecting…',
+      null,
+      null,
+      'Connection lost. Reconnecting…',
+      null,
+      null,
+    ],
+    sourceCountsBeforeReconnect: [1, 2, 3, 4, 5, 6, 7],
+    sourceCountsAfterReconnect: [2, 3, 4, 5, 6, 7, 8],
+    sourceCountBeforeResetReconnect: 8,
+    sourceCountAfterResetReconnect: 9,
+    closed: [true, true, true, true, true, true, true, true, true],
+    requests: 3,
+  })
 })
 
 it('refreshes sessions without reloading after a server restart', async () => {
@@ -886,7 +1202,8 @@ it.each([
   },
 )
 
-it('retries a failed session request and clears the error after success', async () => {
+it('retries a failed session request on the next stream event', async () => {
+  vi.useFakeTimers()
   const source = new FakeEventSource()
   const failureReported = deferred<undefined>()
   const retryReceived = deferred<undefined>()
@@ -926,18 +1243,19 @@ it('retries a failed session request and clears the error after success', async 
     },
     (message) => {
       errors.push(message)
-      if (message === 'Unable to load sessions. Retrying…') {
+      if (message === 'Unable to load sessions. Waiting for a stream update…') {
         failureReported.resolve(undefined)
       }
     },
     {
       fetcher,
       createEventSource: () => source,
-      requestRetryDelayMs: 5,
     },
   )
 
   await failureReported.promise
+  await vi.advanceTimersByTimeAsync(5_000)
+  source.emit('sessions')
   await retryReceived.promise
   stop()
 
@@ -950,13 +1268,13 @@ it('retries a failed session request and clears the error after success', async 
 
   expect(snapshot()).toEqual([
     [8],
-    ['Unable to load sessions. Retrying…', null],
+    ['Unable to load sessions. Waiting for a stream update…', null],
     2,
     true,
   ])
 })
 
-it('stops stream retries and clears connection errors while hidden', async () => {
+it('cancels a closed stream reconnect when the page becomes hidden', async () => {
   vi.useFakeTimers()
   const source = new FakeEventSource()
   const visibilityTarget = new FakeVisibilityTarget()
@@ -967,19 +1285,20 @@ it('stops stream retries and clears connection errors while hidden', async () =>
     () => {},
     (message) => {
       errors.push(message)
-      if (message === 'Unable to load sessions. Retrying…') {
+      if (message === 'Unable to load sessions. Waiting for a stream update…') {
         failureReported.resolve(undefined)
       }
     },
     {
       fetcher,
       createEventSource: () => source,
-      requestRetryDelayMs: 100,
+      reconnectRetryDelayMs: 100,
       visibilityTarget,
     },
   )
 
   await failureReported.promise
+  source.readyState = 2
   source.emit('error')
   visibilityTarget.setVisibility('hidden')
   await vi.advanceTimersByTimeAsync(500)
@@ -992,8 +1311,8 @@ it('stops stream retries and clears connection errors while hidden', async () =>
   })
   expect(snapshot()).toEqual({
     errors: [
-      'Unable to load sessions. Retrying…',
-      'Unable to load sessions. Retrying…',
+      'Unable to load sessions. Waiting for a stream update…',
+      'Unable to load sessions. Waiting for a stream update…',
       null,
     ],
     requests: 1,

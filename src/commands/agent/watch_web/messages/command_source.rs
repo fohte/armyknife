@@ -42,17 +42,9 @@ fn message_contains_markdown_source(message: &ChatItem, expected: &str) -> bool 
         ChatItem::Todo {
             detail, comment, ..
         } => detail.as_deref() == Some(expected) || comment.as_deref() == Some(expected),
-        ChatItem::Decision {
-            why,
-            considered,
-            easy_to_change,
-            ..
-        } => {
-            why == expected
-                || easy_to_change == expected
-                || considered.iter().any(|item| item == expected)
-        }
         ChatItem::Event { .. }
+        | ChatItem::UntilDoneResultEvent { .. }
+        | ChatItem::LaterUntilDoneEvent { .. }
         | ChatItem::FileAttachment { .. }
         | ChatItem::Thinking { .. }
         | ChatItem::ToolSummary { .. }
@@ -84,6 +76,7 @@ mod tests {
     fn finds_markdown_source_in_rendered_message_and_card_fields() {
         let messages = vec![
             ChatItem::Assistant {
+                id: None,
                 text: "assistant text".to_string(),
             },
             ChatItem::Narration {
@@ -95,6 +88,7 @@ mod tests {
                 thinking_duration_ms: Some(58),
             },
             ChatItem::User {
+                id: None,
                 text: "user text".to_string(),
                 rewind_id: None,
                 queued_prompt_id: None,
@@ -148,6 +142,7 @@ mod tests {
                 }),
                 resolved: true,
                 resolution: Some(ProposalResolution::Withdrawn),
+                session_ended_at: None,
                 comment: Some("proposal withdrawal".to_string()),
             },
             ChatItem::Todo {
@@ -158,16 +153,8 @@ mod tests {
                 added_folded: false,
                 completed: false,
                 resolution: None,
+                session_ended_at: None,
                 comment: Some("todo comment".to_string()),
-            },
-            ChatItem::Decision {
-                seq: 3,
-                title: "decision title".to_string(),
-                why: "decision why".to_string(),
-                considered: vec!["decision option".to_string()],
-                easy_to_change: "decision reversibility".to_string(),
-                review: None,
-                created_at: "2026-01-01T00:00:00Z".to_string(),
             },
         ];
         let sources = [
@@ -186,11 +173,7 @@ mod tests {
             "proposal withdrawal",
             "todo detail",
             "todo comment",
-            "decision why",
-            "decision option",
-            "decision reversibility",
             "proposal option label",
-            "decision title",
         ];
 
         assert_eq!(
@@ -200,7 +183,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [
                 true, true, false, true, true, true, true, true, true, true, true, true, true,
-                true, true, true, true, true, false, false,
+                true, true, false,
             ],
         );
     }

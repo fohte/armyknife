@@ -3,7 +3,7 @@ import { expect, it } from 'vitest'
 import {
   getLaterPresetShortcut,
   getSessionShortcutAction,
-  moveSelection,
+  moveSessionNavigationRow,
 } from '#session-navigation'
 import type { Session } from '#types'
 
@@ -27,15 +27,16 @@ function session(id: string): Session {
 }
 
 const sessions = [session('sample-a'), session('sample-b'), session('sample-c')]
+const rows = sessions.map((session) => ({ session, groupId: null }))
 
 it('moves the selected row with j and k and keeps selection in bounds', () => {
   const getSelectionResults = () => [
-    moveSelection(sessions, 'sample-a', 'j'),
-    moveSelection(sessions, 'sample-c', 'k'),
-    moveSelection(sessions, 'sample-a', 'k'),
-    moveSelection(sessions, 'sample-c', 'j'),
-    moveSelection(sessions, null, 'j'),
-    moveSelection([], null, 'j'),
+    moveSessionNavigationRow(rows, 'sample-a', null, 'j')?.session.id ?? null,
+    moveSessionNavigationRow(rows, 'sample-c', null, 'k')?.session.id ?? null,
+    moveSessionNavigationRow(rows, 'sample-a', null, 'k')?.session.id ?? null,
+    moveSessionNavigationRow(rows, 'sample-c', null, 'j')?.session.id ?? null,
+    moveSessionNavigationRow(rows, null, null, 'j')?.session.id ?? null,
+    moveSessionNavigationRow([], null, null, 'j')?.session.id ?? null,
   ]
 
   expect(getSelectionResults()).toEqual([
@@ -46,6 +47,22 @@ it('moves the selected row with j and k and keeps selection in bounds', () => {
     'sample-a',
     null,
   ])
+})
+
+it('clamps hidden selections to the edge in the direction of movement', () => {
+  const visibleRows = rows.slice(0, 2)
+  const hidden = session('sample-hidden')
+  const hiddenRow = { session: hidden, groupId: null }
+  const hiddenAtEnd = [...visibleRows, hiddenRow]
+  const hiddenAtStart = [hiddenRow, ...visibleRows]
+  const getSelections = () => [
+    moveSessionNavigationRow(visibleRows, hidden.id, null, 'j', hiddenAtEnd)
+      ?.session.id ?? null,
+    moveSessionNavigationRow(visibleRows, hidden.id, null, 'k', hiddenAtStart)
+      ?.session.id ?? null,
+  ]
+
+  expect(getSelections()).toEqual(['sample-b', 'sample-a'])
 })
 
 it('maps Later and Board shortcuts separately from row movement', () => {

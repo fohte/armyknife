@@ -1,0 +1,193 @@
+id: no-polling-timer
+snapshots:
+  "#[allow(dead_code)]\nmod inner {\n    fn poll() {\n        loop {\n            std::thread::sleep(Duration::from_millis(10));\n        }\n    }\n}\n":
+    labels:
+      - source: std::thread::sleep(Duration::from_millis(10))
+        style: primary
+        start: 75
+        end: 120
+      - source: |-
+          loop {
+                      std::thread::sleep(Duration::from_millis(10));
+                  }
+        style: secondary
+        start: 56
+        end: 131
+  "#[cfg(unix)]\nmod platform {\n    fn poll() {\n        loop {\n            std::thread::sleep(Duration::from_millis(10));\n        }\n    }\n}\n":
+    labels:
+      - source: std::thread::sleep(Duration::from_millis(10))
+        style: primary
+        start: 71
+        end: 116
+      - source: |-
+          loop {
+                      std::thread::sleep(Duration::from_millis(10));
+                  }
+        style: secondary
+        start: 52
+        end: 127
+  "async fn poll() {\n    loop {\n        tokio::select! {\n            () = tokio::time::sleep(Duration::from_millis(10)) => {}\n        }\n    }\n}\n":
+    labels:
+      - source: |-
+          tokio::select! {
+                      () = tokio::time::sleep(Duration::from_millis(10)) => {}
+                  }
+        style: primary
+        start: 37
+        end: 132
+      - source: |-
+          loop {
+                  tokio::select! {
+                      () = tokio::time::sleep(Duration::from_millis(10)) => {}
+                  }
+              }
+        style: secondary
+        start: 22
+        end: 138
+  "async fn poll() {\n    loop {\n        tokio::time::interval(Duration::from_secs(1)).tick().await;\n    }\n}\n":
+    labels:
+      - source: tokio::time::interval(Duration::from_secs(1))
+        style: primary
+        start: 37
+        end: 82
+  "async fn poll() {\n    while is_running() {\n        tokio::time::interval_at(start, period).tick().await;\n    }\n}\n":
+    labels:
+      - source: tokio::time::interval_at(start, period)
+        style: primary
+        start: 51
+        end: 90
+  "async fn poll_imported_interval() {\n    use tokio::time::interval;\n    loop {\n        interval(period).tick().await;\n    }\n}\n":
+    labels:
+      - source: interval(period)
+        style: primary
+        start: 86
+        end: 102
+  "async fn poll_imported_interval_at() {\n    use tokio::time::interval_at;\n    loop {\n        interval_at(start, period).tick().await;\n    }\n}\n":
+    labels:
+      - source: interval_at(start, period)
+        style: primary
+        start: 92
+        end: 118
+  "async fn poll_interval_at_created_outside_loop() {\n    let mut timer = tokio::time::interval_at(start, period);\n    loop {\n        timer.tick().await;\n    }\n}\n":
+    labels:
+      - source: tokio::time::interval_at(start, period)
+        style: primary
+        start: 71
+        end: 110
+  "async fn poll_interval_at_in_select() {\n    loop {\n        tokio::select! {\n            _ = tokio::time::interval_at(start, period).tick() => {}\n        }\n    }\n}\n":
+    labels:
+      - source: |-
+          tokio::select! {
+                      _ = tokio::time::interval_at(start, period).tick() => {}
+                  }
+        style: primary
+        start: 59
+        end: 154
+  "async fn poll_interval_created_outside_loop() {\n    let mut timer = tokio::time::interval(period);\n    loop {\n        timer.tick().await;\n    }\n}\n":
+    labels:
+      - source: tokio::time::interval(period)
+        style: primary
+        start: 68
+        end: 97
+  "async fn poll_interval_in_select() {\n    loop {\n        tokio::select! {\n            _ = tokio::time::interval(period).tick() => {}\n        }\n    }\n}\n":
+    labels:
+      - source: |-
+          tokio::select! {
+                      _ = tokio::time::interval(period).tick() => {}
+                  }
+        style: primary
+        start: 56
+        end: 141
+  "async fn poll_intervals_in_select_without_loop() {\n    tokio::select! {\n        _ = tokio::time::interval(period).tick() => {},\n        _ = tokio::time::interval_at(start, period).tick() => {},\n    }\n}\n":
+    labels:
+      - source: |-
+          tokio::select! {
+                  _ = tokio::time::interval(period).tick() => {},
+                  _ = tokio::time::interval_at(start, period).tick() => {},
+              }
+        style: primary
+        start: 55
+        end: 199
+  "async fn poll_sleep_until() {\n    loop {\n        tokio::time::sleep_until(deadline).await;\n    }\n}\n":
+    labels:
+      - source: tokio::time::sleep_until(deadline)
+        style: primary
+        start: 49
+        end: 83
+      - source: |-
+          loop {
+                  tokio::time::sleep_until(deadline).await;
+              }
+        style: secondary
+        start: 34
+        end: 96
+  "async fn poll_sleep_until_in_select() {\n    loop {\n        tokio::select! {\n            () = tokio::time::sleep_until(deadline) => {}\n        }\n    }\n}\n":
+    labels:
+      - source: |-
+          tokio::select! {
+                      () = tokio::time::sleep_until(deadline) => {}
+                  }
+        style: primary
+        start: 59
+        end: 143
+      - source: |-
+          loop {
+                  tokio::select! {
+                      () = tokio::time::sleep_until(deadline) => {}
+                  }
+              }
+        style: secondary
+        start: 44
+        end: 149
+  "fn poll() {\n    for _ in 0..3 {\n        std::thread::sleep(Duration::from_millis(10));\n    }\n}\n":
+    labels:
+      - source: std::thread::sleep(Duration::from_millis(10))
+        style: primary
+        start: 40
+        end: 85
+      - source: |-
+          for _ in 0..3 {
+                  std::thread::sleep(Duration::from_millis(10));
+              }
+        style: secondary
+        start: 16
+        end: 92
+  "fn poll() {\n    while is_running() {\n        sleep(Duration::from_millis(10));\n    }\n}\n":
+    labels:
+      - source: sleep(Duration::from_millis(10))
+        style: primary
+        start: 45
+        end: 77
+      - source: |-
+          while is_running() {
+                  sleep(Duration::from_millis(10));
+              }
+        style: secondary
+        start: 16
+        end: 84
+  "fn poll_in_private_module() {\n    mod inner {\n        fn poll() {\n            loop {\n                std::thread::sleep(Duration::from_millis(10));\n            }\n        }\n    }\n}\n":
+    labels:
+      - source: std::thread::sleep(Duration::from_millis(10))
+        style: primary
+        start: 101
+        end: 146
+      - source: |-
+          loop {
+                          std::thread::sleep(Duration::from_millis(10));
+                      }
+        style: secondary
+        start: 78
+        end: 161
+  "mod inner {\n    fn poll() {\n        loop {\n            std::thread::sleep(Duration::from_millis(10));\n        }\n    }\n}\n":
+    labels:
+      - source: std::thread::sleep(Duration::from_millis(10))
+        style: primary
+        start: 55
+        end: 100
+      - source: |-
+          loop {
+                      std::thread::sleep(Duration::from_millis(10));
+                  }
+        style: secondary
+        start: 36
+        end: 111

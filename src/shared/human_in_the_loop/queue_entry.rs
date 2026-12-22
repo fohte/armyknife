@@ -17,7 +17,11 @@ fn wait_until(
     for attempt in 0..attempts {
         match check() {
             Ok(true) => return true,
-            Ok(false) if attempt + 1 < attempts => std::thread::sleep(interval),
+            Ok(false) if attempt + 1 < attempts => {
+                // This retries shpool-list and PID checks because shpool exposes no session-created event here.
+                // ast-grep-ignore: no-polling-timer
+                std::thread::sleep(interval)
+            }
             Ok(false) | Err(_) => return false,
         }
     }

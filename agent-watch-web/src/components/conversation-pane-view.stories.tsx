@@ -1,7 +1,10 @@
 import type { Decorator, Meta, StoryObj } from '@storybook/react-vite'
+import type { ReactNode } from 'react'
 
 import { ConversationPaneView } from '#components/conversation-pane-view'
+import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { SessionStatusPanel } from '#components/session-status-panel'
+import { useSessionLinkTargets } from '#session-link-targets'
 import type { ChatItem, Session, SessionActions } from '#types'
 
 const session: Session = {
@@ -70,6 +73,21 @@ const callbacks = {
   onLater: () => undefined,
 }
 
+function StorySessionLinks({
+  children,
+  sessions,
+}: {
+  children: ReactNode
+  sessions: readonly Session[]
+}) {
+  const targets = useSessionLinkTargets(sessions)
+  return (
+    <MarkdownSessionLinksProvider sessions={targets}>
+      {children}
+    </MarkdownSessionLinksProvider>
+  )
+}
+
 const meta = {
   component: ConversationPaneView,
   args: {
@@ -83,9 +101,11 @@ const meta = {
     ...callbacks,
   },
   decorators: [
-    (Story) => (
+    (Story, context) => (
       <div style={{ width: '100%', height: '900px', display: 'flex' }}>
-        <Story />
+        <StorySessionLinks sessions={context.args.sessions ?? []}>
+          <Story />
+        </StorySessionLinks>
       </div>
     ),
   ],
@@ -244,6 +264,207 @@ export const ReplyWaitingCardsStayInConversation: Story = {
   },
 }
 
+export const ParentShowsChildProposal: Story = {
+  name: 'The parent shows a pending proposal from its child session',
+  args: {
+    messages: [
+      {
+        type: 'assistant',
+        text: 'The child session is waiting for a decision.',
+      },
+    ],
+    pendingDescendantCards: [
+      {
+        sessionId: 'child-session',
+        sessionTitle: 'Update retry strategy',
+        item: {
+          type: 'proposal',
+          seq: 1,
+          title: 'Choose a retry policy',
+          summary: 'The child session has finished comparing these options.',
+          options: [
+            {
+              label: 'Retry once',
+              description: null,
+              pros: [],
+              cons: [],
+              recommended: true,
+            },
+            {
+              label: 'Do not retry',
+              description: null,
+              pros: [],
+              cons: [],
+              recommended: false,
+            },
+          ],
+          answer: null,
+          resolved: false,
+          resolution: null,
+          comment: null,
+        },
+      },
+    ],
+  },
+}
+
+export const ParentShowsChildProposalOnPhone: Story = {
+  name: 'The parent shows its child proposal on an iPhone screen',
+  decorators: [iPhoneViewportDecorator],
+  args: { ...ParentShowsChildProposal.args, isMobile: true },
+}
+
+export const ParentShowsChildTodo: Story = {
+  name: 'The parent shows a pending to-do from its child session',
+  args: {
+    messages: [
+      {
+        type: 'assistant',
+        text: 'A child session has a pending task.',
+      },
+    ],
+    pendingDescendantCards: [
+      {
+        sessionId: 'child-session-design',
+        sessionTitle: 'Prepare the service overview',
+        item: {
+          type: 'todo',
+          seq: 2,
+          title: 'Review the service overview',
+          detail: 'Confirm that the overview covers the key workflows.',
+          completed: false,
+          resolution: null,
+          comment: null,
+        },
+      },
+    ],
+  },
+}
+
+export const ParentShowsChildTodoOnPhone: Story = {
+  name: 'The parent shows its child to-do on an iPhone screen',
+  decorators: [iPhoneViewportDecorator],
+  args: { ...ParentShowsChildTodo.args, isMobile: true },
+}
+
+export const ParentShowsCardsFromTwoChildren: Story = {
+  name: 'The parent shows cards from two child sessions',
+  args: {
+    messages: [],
+    pendingDescendantCards: [
+      {
+        sessionId: 'child-session-policy',
+        sessionTitle: 'Choose the retry policy',
+        item: {
+          type: 'proposal',
+          seq: 3,
+          title: 'Select a retry policy',
+          summary: 'The child session compared the available approaches.',
+          options: [
+            {
+              label: 'Retry once',
+              description: null,
+              pros: [],
+              cons: [],
+              recommended: true,
+            },
+            {
+              label: 'Do not retry',
+              description: null,
+              pros: [],
+              cons: [],
+              recommended: false,
+            },
+          ],
+          answer: null,
+          resolved: false,
+          resolution: null,
+          comment: null,
+        },
+      },
+      {
+        sessionId: 'child-session-docs',
+        sessionTitle: 'Update the operations guide',
+        item: {
+          type: 'todo',
+          seq: 4,
+          title: 'Check the operations guide',
+          detail: 'Verify the recovery steps.',
+          completed: false,
+          resolution: null,
+          comment: null,
+        },
+      },
+    ],
+  },
+}
+
+export const ParentShowsOwnProposalWithChildCard: Story = {
+  name: 'The parent shows its proposal beside a child session card',
+  args: {
+    messages: [
+      {
+        type: 'proposal',
+        seq: 5,
+        title: 'Choose a rollout strategy',
+        summary: 'Select the rollout approach for this session.',
+        options: [
+          {
+            label: 'Stage the rollout',
+            description: null,
+            pros: [],
+            cons: [],
+            recommended: true,
+          },
+          {
+            label: 'Roll out at once',
+            description: null,
+            pros: [],
+            cons: [],
+            recommended: false,
+          },
+        ],
+        answer: null,
+        resolved: false,
+        resolution: null,
+        comment: null,
+      },
+    ],
+    pendingDescendantCards: [
+      {
+        sessionId: 'child-session-validation',
+        sessionTitle: 'Validate the rollout',
+        item: {
+          type: 'proposal',
+          seq: 6,
+          title: 'Choose the validation window',
+          summary: 'The child session is waiting for a validation window.',
+          options: [
+            {
+              label: 'Brief window',
+              description: null,
+              pros: [],
+              cons: [],
+              recommended: false,
+            },
+            {
+              label: 'Extended window',
+              description: null,
+              pros: [],
+              cons: [],
+              recommended: true,
+            },
+          ],
+          answer: null,
+          resolved: false,
+          resolution: null,
+          comment: null,
+        },
+      },
+    ],
+  },
+}
+
 export const QueuedPromptAppearsAfterConversation: Story = {
   name: 'A queued prompt appears below the delivered conversation',
   args: {
@@ -373,12 +594,6 @@ export const IPhoneConversationShowsTheStatusPanel: Story = {
             content: <div className="session-tree-feedback">Crit review</div>,
           },
           {
-            id: 'decisions',
-            label: 'Decisions',
-            count: 1,
-            content: <div className="session-tree-feedback">Decisions</div>,
-          },
-          {
             id: 'running',
             label: 'Running',
             count: 1,
@@ -415,16 +630,6 @@ export const IPhoneConversationShowsAQuestion: Story = {
       {
         type: 'tool_summary',
         summary: 'Edit client.ts · Read ×3 · Shell ×1',
-      },
-      {
-        type: 'decision',
-        seq: 1,
-        title: 'Retry with exponential delay',
-        why: 'A short delay avoids repeating temporary failures immediately.',
-        considered: ['Retry without a delay'],
-        easyToChange: 'Update the retry delay constant.',
-        review: null,
-        createdAt: '2026-11-01T03:25:59Z',
       },
       {
         type: 'question',
@@ -759,55 +964,6 @@ export const TheConversationShowsOperationSummaries: Story = {
   },
 }
 
-export const TheConversationShowsDecisionRows: Story = {
-  name: 'The conversation shows a provisional decision in its transcript',
-  args: {
-    session: { ...session, decisionCount: 1, unreviewedDecisionCount: 1 },
-    messages: [
-      {
-        type: 'assistant',
-        text: 'I will use a fixed retry limit while continuing the work.',
-      },
-      {
-        type: 'decision',
-        seq: 1,
-        title: 'Use a fixed retry limit',
-        why: 'The current service has no reliable timing data.',
-        considered: ['Retry using the latest duration'],
-        easyToChange: 'One configuration value in the CI workflow.',
-        review: null,
-        createdAt: '2026-11-11T03:25:59Z',
-      },
-    ],
-  },
-}
-
-export const DoneSessionNeedsDecisionReview: Story = {
-  name: 'A completed session highlights decisions that need review',
-  args: {
-    session: {
-      ...session,
-      category: 'done',
-      kind: null,
-      decisionCount: 2,
-      unreviewedDecisionCount: 1,
-    },
-    selectedDecisionSeq: 1,
-    messages: [
-      {
-        type: 'decision',
-        seq: 1,
-        title: 'Use a fixed retry limit',
-        why: 'The current service has no reliable timing data.',
-        considered: ['Retry using the latest duration'],
-        easyToChange: 'One configuration value in the CI workflow.',
-        review: null,
-        createdAt: '2026-11-11T03:25:59Z',
-      },
-    ],
-  },
-}
-
 export const DesktopHeaderShowsClosedStatusPanelAndStarredControl: Story = {
   name: 'The desktop header shows closed status and Starred controls',
   args: {
@@ -1050,4 +1206,104 @@ export const NarrationAndAssistantAppearTogether: Story = {
       },
     ],
   },
+}
+
+const linkedMessageWindow: ChatItem[] = [
+  { type: 'assistant', text: 'I checked the request details.' },
+  {
+    type: 'user',
+    id: 'fixture-linked-message',
+    text: 'Please keep this decision in view.',
+  },
+  { type: 'assistant', text: 'I will use the existing retry policy.' },
+]
+
+const latestMessageWindow: ChatItem[] = [
+  { type: 'assistant', text: 'The change is ready for review.' },
+  { type: 'user', text: 'Thank you.' },
+]
+
+const linkWindowArgs = {
+  messages: latestMessageWindow,
+  newerMessages: [],
+  newerStart: linkedMessageWindow.length,
+  latestStart: 100,
+  linkedWindowMessages: linkedMessageWindow,
+  linkedWindowStart: 0,
+  linkedWindow: true,
+  linkedMessage: {
+    id: 'fixture-linked-message',
+    onConsumed: () => undefined,
+  },
+  start: 0,
+}
+
+export const MessageLinkLandedWithGap: Story = {
+  name: 'The linked message lands with a gap to the latest messages',
+  args: linkWindowArgs,
+}
+
+export const MessageLinkGapIsLoading: Story = {
+  name: 'The gap shows that newer messages are loading',
+  args: {
+    ...linkWindowArgs,
+    gapLoading: true,
+  },
+}
+
+export const MessageLinkReturnsToLatest: Story = {
+  name: 'The latest conversation appears after returning from the link',
+  args: {
+    messages: latestMessageWindow,
+    start: 0,
+  },
+}
+
+export const LinkedMessageNoLongerExists: Story = {
+  name: 'The latest conversation appears with a missing message notice',
+  args: {
+    messages: latestMessageWindow,
+    linkedMessageMissing: true,
+    start: 0,
+  },
+}
+
+export const IPhoneLinkedMessageNoLongerExists: Story = {
+  name: 'The iPhone shows a missing message notice above the latest conversation',
+  args: {
+    messages: latestMessageWindow,
+    linkedMessageMissing: true,
+    isMobile: true,
+    start: 0,
+  },
+  decorators: [iPhoneViewportDecorator],
+}
+
+export const IPhoneMessageLinkLandedWithGap: Story = {
+  name: 'The iPhone lands on the linked message with a gap below it',
+  args: {
+    ...linkWindowArgs,
+    isMobile: true,
+  },
+  decorators: [iPhoneViewportDecorator],
+}
+
+export const IPhoneMessageLinkGapIsLoading: Story = {
+  name: 'The iPhone gap shows that newer messages are loading',
+  args: {
+    ...linkWindowArgs,
+    isMobile: true,
+    gapLoading: true,
+  },
+  decorators: [iPhoneViewportDecorator],
+}
+
+export const IPhoneMessageLinkReturnsToLatest: Story = {
+  name: 'The iPhone shows the latest conversation after returning',
+  args: {
+    messages: latestMessageWindow,
+    isMobile: true,
+    start: 0,
+  },
+  decorators: [iPhoneViewportDecorator],
 }

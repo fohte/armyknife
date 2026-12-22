@@ -11,9 +11,20 @@ pub(super) enum WorktreeLockError {
 }
 
 pub(super) fn default_lock_dir() -> Result<PathBuf> {
-    crate::shared::cache::base_dir()
-        .map(|path| path.join("worktree-locks"))
-        .ok_or_else(|| anyhow::anyhow!("Could not determine cache directory for worktree locks"))
+    #[cfg(test)]
+    {
+        Ok(std::env::temp_dir()
+            .join(format!("armyknife-test-{}", std::process::id()))
+            .join("worktree-locks"))
+    }
+    #[cfg(not(test))]
+    {
+        crate::shared::dirs::armyknife_shared_cache_dir()
+            .map(|path| path.join("worktree-locks"))
+            .ok_or_else(|| {
+                anyhow::anyhow!("Could not determine cache directory for worktree locks")
+            })
+    }
 }
 
 pub(super) fn try_lock_shared(

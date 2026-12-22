@@ -288,6 +288,7 @@ mod tests {
             engine: Engine::Claude,
             model: None,
             effort: None,
+            persistent_skill: None,
         }
     }
 
@@ -466,6 +467,7 @@ mod tests {
                 engine: Engine::Claude,
                 model: None,
                 effort: None,
+                persistent_skill: None,
             },
             Session {
                 launch_id: None,
@@ -507,6 +509,7 @@ mod tests {
                 engine: Engine::Claude,
                 model: None,
                 effort: None,
+                persistent_skill: None,
             },
             Session {
                 launch_id: None,
@@ -548,6 +551,7 @@ mod tests {
                 engine: Engine::Claude,
                 model: None,
                 effort: None,
+                persistent_skill: None,
             },
             Session {
                 launch_id: None,
@@ -589,6 +593,7 @@ mod tests {
                 engine: Engine::Claude,
                 model: None,
                 effort: None,
+                persistent_skill: None,
             },
         ];
 
@@ -691,11 +696,13 @@ mod tests {
         waiting_for_other_work.agent_status = Some(AgentStatus {
             kind: "awaiting_build".to_string(),
             note: "waiting for a build".to_string(),
+            set_at: None,
         });
         let mut done = create_test_session();
         done.agent_status = Some(AgentStatus {
             kind: "finished_work".to_string(),
             note: "work is complete".to_string(),
+            set_at: None,
         });
 
         assert_eq!(
@@ -734,6 +741,7 @@ mod tests {
                 choose a direction"
             }
             .to_string(),
+            set_at: None,
         });
 
         assert_eq!(
@@ -784,6 +792,7 @@ mod tests {
         done.agent_status = Some(AgentStatus {
             kind: "finished_work".to_string(),
             note: "work is complete".to_string(),
+            set_at: None,
         });
 
         assert_eq!(render_tmux_status_to_string(&[done], &agent_config), "");
@@ -916,6 +925,7 @@ mod tests {
                 engine: Engine::Claude,
                 model: None,
                 effort: None,
+                persistent_skill: None,
             },
             Session {
                 launch_id: None,
@@ -963,6 +973,7 @@ mod tests {
                 engine: Engine::Claude,
                 model: None,
                 effort: None,
+                persistent_skill: None,
             },
             Session {
                 launch_id: None,
@@ -1004,6 +1015,7 @@ mod tests {
                 engine: Engine::Claude,
                 model: None,
                 effort: None,
+                persistent_skill: None,
             },
         ];
 

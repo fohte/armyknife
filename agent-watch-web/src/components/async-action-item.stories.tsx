@@ -160,6 +160,43 @@ export const MergeSucceededInActivity: Story = {
   },
 }
 
+const launchAction: AsyncAction = {
+  id: 6,
+  kind: 'launch',
+  sessionId: 'example-launch-session',
+  sessionTitle: 'Review the example rollout',
+  initialMessage: 'Review the rollout plan.\nCompare the fallback options.',
+  repo: 'example-org/example-service',
+  status: 'launching',
+  createdAt: 1_800_000_000_000,
+}
+
+export const SessionIsStarting: Story = {
+  name: 'The toast shows the first message and repository while starting.',
+  args: { form: 'toast', action: launchAction },
+}
+
+export const SessionStartedInActivity: Story = {
+  name: 'Activity keeps a started session with an Open action.',
+  args: {
+    form: 'row',
+    action: { ...launchAction, status: 'launched' },
+    onOpenSession: () => undefined,
+  },
+}
+
+export const SessionStartFailed: Story = {
+  name: 'The failed launch toast shows its reason, Retry, and Details.',
+  args: {
+    form: 'toast',
+    action: {
+      ...launchAction,
+      status: 'launchFailed',
+      error: 'The example session could not be started.',
+    },
+  },
+}
+
 export const PullRequestWasAlreadyMerged: Story = {
   name: 'The toast reports that the pull request was already merged.',
   args: { action: { ...meta.args.action, status: 'alreadyMerged' } },
@@ -353,9 +390,72 @@ const failedCloseInActivity = {
   sessionId: 'example-session',
   sessionTitle: 'Review the example configuration',
   kind: 'close' as const,
+  discardable: true,
   status: 'closeFailed' as const,
   error: 'The session could not be closed.',
   createdAt: 1_800_000_000_000,
+}
+
+const failedCloseWithDiscard = {
+  ...failedCloseInActivity,
+  checks: {
+    path: '/worktrees/example-project',
+    files: ['src/example.ts'],
+    changes: [{ status: 'M' as const, path: 'src/example.ts' }],
+    commits: [],
+    branch: 'feature/example-work',
+    merged: true,
+    reason: null,
+    processes: [],
+    commitInspectionUnavailable: false,
+    processInspectionUnavailable: false,
+    worktrees: [
+      {
+        sessionId: 'example-session',
+        path: '/worktrees/example-project',
+        changes: [{ status: 'M' as const, path: 'src/example.ts' }],
+        commits: [],
+        commitInspectionUnavailable: false,
+        branch: 'feature/example-work',
+      },
+    ],
+  },
+}
+
+export const CloseFailureOffersDiscardInToast: Story = {
+  name: 'The toast offers to keep or discard the worktree after Close fails.',
+  args: {
+    form: 'toast',
+    action: failedCloseWithDiscard,
+    onCloseKeepWorktree: () => undefined,
+    onDiscardChanges: () => undefined,
+    onRetry: () => undefined,
+    onDetails: () => undefined,
+  },
+}
+
+export const CloseFailureOffersDiscardInActivity: Story = {
+  name: 'Activity offers to keep or discard the worktree after Close fails.',
+  args: {
+    form: 'row',
+    action: failedCloseWithDiscard,
+    onCloseKeepWorktree: () => undefined,
+    onDiscardChanges: () => undefined,
+    onRetry: () => undefined,
+    onOpenInTerminal: () => undefined,
+  },
+}
+
+export const CloseFailureOffersDiscardInConversation: Story = {
+  name: 'The conversation line offers to keep or discard the worktree.',
+  args: {
+    form: 'line',
+    action: failedCloseWithDiscard,
+    onCloseKeepWorktree: () => undefined,
+    onDiscardChanges: () => undefined,
+    onRetry: () => undefined,
+    onDetails: () => undefined,
+  },
 }
 
 export const UncommittedFilesAreListed: Story = {
@@ -367,13 +467,149 @@ export const UncommittedFilesAreListed: Story = {
       checks: {
         path: '/worktrees/example-project',
         files: ['src/example.ts', 'src/example.test.ts'],
+        changes: [
+          { status: 'M', path: 'src/example.ts' },
+          { status: '??', path: 'src/example.test.ts' },
+        ],
+        commits: [],
         branch: 'feature/example-work',
         merged: true,
         reason: null,
         processes: [],
+        commitInspectionUnavailable: false,
         processInspectionUnavailable: false,
+        worktrees: [
+          {
+            sessionId: 'example-session',
+            path: '/worktrees/example-project',
+            changes: [
+              { status: 'M' as const, path: 'src/example.ts' },
+              { status: '??' as const, path: 'src/example.test.ts' },
+            ],
+            commits: [],
+            commitInspectionUnavailable: false,
+            branch: 'feature/example-work',
+          },
+        ],
       },
     },
+  },
+}
+
+export const NewChangesRequireAnotherReview: Story = {
+  name: 'The changed worktree can be reviewed again before discarding.',
+  args: {
+    form: 'row',
+    action: {
+      id: 9,
+      sessionId: 'example-session',
+      sessionTitle: 'Review the example configuration',
+      kind: 'discard',
+      status: 'deleteChanged',
+      message: 'Changed after you confirmed: 1 new file and 1 new commit.',
+      checks: {
+        path: '/worktrees/example-project',
+        files: ['src/example.ts', 'tmp/example-output.log'],
+        changes: [
+          { status: 'M', path: 'src/example.ts' },
+          { status: '??', path: 'tmp/example-output.log' },
+        ],
+        commits: [
+          {
+            sha: '2222222222222222222222222222222222222222',
+            subject: 'add example output',
+          },
+        ],
+        branch: 'feature/example-work',
+        merged: true,
+        reason: null,
+        processes: [],
+        commitInspectionUnavailable: false,
+        processInspectionUnavailable: false,
+        worktrees: [],
+      },
+      createdAt: 1_800_000_000_000,
+    },
+    onReviewDiscardAgain: () => undefined,
+    onCloseKeepWorktree: () => undefined,
+  },
+}
+
+export const RunningProcessBlocksDiscard: Story = {
+  name: 'A running process blocks discard and can be retried.',
+  args: {
+    action: {
+      id: 10,
+      sessionId: 'example-session',
+      sessionTitle: 'Review the example configuration',
+      kind: 'discard',
+      status: 'deleteBlocked',
+      message:
+        'Running in the worktree: 12345 (example-server). Stop it, then Retry.',
+      error: 'The worktree still has a running process.',
+      checks: {
+        path: '/worktrees/example-project',
+        files: ['src/example.ts'],
+        changes: [{ status: 'M', path: 'src/example.ts' }],
+        commits: [],
+        branch: 'feature/example-work',
+        merged: true,
+        reason: null,
+        processes: [{ pid: 12345, name: 'example-server' }],
+        commitInspectionUnavailable: false,
+        processInspectionUnavailable: false,
+        worktrees: [],
+      },
+      createdAt: 1_800_000_000_000,
+    },
+    onRetry: () => undefined,
+    onOpenInTerminal: () => undefined,
+    onCloseKeepWorktree: () => undefined,
+  },
+}
+
+export const DiscardIsInProgress: Story = {
+  name: 'The confirmed discard is removing the worktree.',
+  args: {
+    action: {
+      id: 11,
+      sessionId: 'example-session',
+      sessionTitle: 'Review the example configuration',
+      kind: 'discard',
+      status: 'deleting',
+      createdAt: 1_800_000_000_000,
+    },
+  },
+}
+
+export const SessionClosesAfterDiscard: Story = {
+  name: 'The session closes after the confirmed discard succeeds.',
+  args: {
+    action: {
+      id: 12,
+      sessionId: 'example-session',
+      sessionTitle: 'Review the example configuration',
+      kind: 'discard',
+      status: 'closed',
+      createdAt: 1_800_000_000_000,
+    },
+  },
+}
+
+export const DiscardFailureCanBeRetried: Story = {
+  name: 'A discard failure shows its message and retry action.',
+  args: {
+    action: {
+      id: 13,
+      sessionId: 'example-session',
+      sessionTitle: 'Review the example configuration',
+      kind: 'discard',
+      status: 'deleteFailed',
+      error: 'The worktree could not be deleted.',
+      createdAt: 1_800_000_000_000,
+    },
+    onRetry: () => undefined,
+    onDetails: () => undefined,
   },
 }
 
@@ -386,11 +622,20 @@ export const UnmergedBranchShowsItsReason: Story = {
       checks: {
         path: '/worktrees/example-project',
         files: [],
+        changes: [],
+        commits: [
+          {
+            sha: '1111111111111111111111111111111111111111',
+            subject: 'add example implementation',
+          },
+        ],
         branch: 'feature/example-work',
         merged: false,
         reason: 'The example pull request is still open.',
         processes: [],
+        commitInspectionUnavailable: false,
         processInspectionUnavailable: false,
+        worktrees: [],
       },
     },
   },
@@ -405,6 +650,8 @@ export const RunningProcessesAreListed: Story = {
       checks: {
         path: '/worktrees/example-project',
         files: [],
+        changes: [],
+        commits: [],
         branch: 'feature/example-work',
         merged: true,
         reason: null,
@@ -412,7 +659,9 @@ export const RunningProcessesAreListed: Story = {
           { pid: 12345, name: 'example-server' },
           { pid: 23456, name: 'example-watcher' },
         ],
+        commitInspectionUnavailable: false,
         processInspectionUnavailable: false,
+        worktrees: [],
       },
     },
   },
@@ -427,11 +676,20 @@ export const AllThreeChecksAreVisible: Story = {
       checks: {
         path: '/worktrees/example-project',
         files: ['src/example.ts'],
+        changes: [{ status: 'M', path: 'src/example.ts' }],
+        commits: [
+          {
+            sha: '1111111111111111111111111111111111111111',
+            subject: 'add example implementation',
+          },
+        ],
         branch: 'feature/example-work',
         merged: false,
         reason: 'The example pull request is still open.',
         processes: [{ pid: 12345, name: 'example-server' }],
+        commitInspectionUnavailable: false,
         processInspectionUnavailable: false,
+        worktrees: [],
       },
     },
   },
@@ -446,11 +704,15 @@ export const ProcessCheckIsUnavailable: Story = {
       checks: {
         path: '/worktrees/example-project',
         files: [],
+        changes: [],
+        commits: [],
         branch: null,
         merged: null,
         reason: null,
         processes: [],
+        commitInspectionUnavailable: false,
         processInspectionUnavailable: true,
+        worktrees: [],
       },
     },
   },
@@ -879,4 +1141,254 @@ export const TimedOutCommandOutputIsHighlightedOnPc: Story = {
 export const TimedOutCommandOutputIsHighlightedOnIPhone: Story = {
   name: 'The iPhone conversation highlights a timed out result after Show output.',
   ...commandSceneStory('timedOut', true, true),
+}
+
+export const PrDraftConflictShowsCompare: Story = {
+  name: 'The toast explains that the draft changed and offers Compare.',
+  args: {
+    action: {
+      id: 7,
+      kind: 'review_document',
+      reviewDocumentAction: 'Create PR',
+      sessionId: 'example-session',
+      sessionTitle: 'Review the example draft',
+      status: 'prConflict',
+      message:
+        'The agent rewrote this draft at 14:20, after you opened it. Your edits are still in the panel. Compare them with the latest, pick one, then create the PR.',
+      createdAt: 1_800_000_000_000,
+    },
+    form: 'toast',
+    onCompareDraftConflict: () => undefined,
+  },
+}
+
+export const PrDraftConflictShowsCompareOnIPhone: Story = {
+  ...PrDraftConflictShowsCompare,
+  name: 'The iPhone toast explains the draft rewrite and offers Compare.',
+  parameters: { viewport: { defaultViewport: 'mobile2' } },
+}
+
+const untilDoneResumed: AsyncAction = {
+  id: 90,
+  kind: 'until_done',
+  sessionId: 'example-session-1',
+  sessionTitle: 'Review the example rollout',
+  untilDoneTarget: 'PR #42 was merged',
+  status: 'untilDoneResumed',
+  createdAt: 1_800_000_000_000,
+}
+
+const untilDoneFailed: AsyncAction = {
+  id: 91,
+  kind: 'until_done',
+  sessionId: 'example-session-2',
+  sessionTitle: 'Update the example guide',
+  untilDoneTarget: 'PR #43',
+  status: 'untilDoneFailed',
+  error: 'The example request was closed without merging.',
+  createdAt: 1_800_000_000_000,
+}
+
+export const UntilDoneResumedToast: Story = {
+  name: 'The success toast names the completed target and session.',
+  args: {
+    action: untilDoneResumed,
+    form: 'toast',
+    onOpenSession: () => undefined,
+    onDetails: () => undefined,
+  },
+}
+
+export const UntilDoneResumedActivity: Story = {
+  name: 'Activity links the resumed session beside its target.',
+  args: {
+    action: untilDoneResumed,
+    form: 'row',
+    onOpenSession: () => undefined,
+    onDetails: () => undefined,
+  },
+}
+
+export const UntilDoneFailedToast: Story = {
+  name: 'The failure toast names the target, reason, and actions.',
+  args: {
+    action: untilDoneFailed,
+    form: 'toast',
+    onOpenSession: () => undefined,
+    onDetails: () => undefined,
+  },
+}
+
+export const UntilDoneFailedActivity: Story = {
+  name: 'Activity links the failed session beside its target.',
+  args: {
+    action: untilDoneFailed,
+    form: 'row',
+    onOpenSession: () => undefined,
+    onDetails: () => undefined,
+  },
+}
+
+export const UntilDoneResumedToastOnIPhone: Story = {
+  ...UntilDoneResumedToast,
+  name: 'The iPhone gives the resumed session a full-width Open action.',
+  parameters: { viewport: { defaultViewport: 'mobile2' } },
+}
+
+export const UntilDoneResumedActivityOnIPhone: Story = {
+  ...UntilDoneResumedActivity,
+  name: 'iPhone Activity links the resumed session beside its target.',
+  parameters: { viewport: { defaultViewport: 'mobile2' } },
+}
+
+export const UntilDoneFailedToastOnIPhone: Story = {
+  ...UntilDoneFailedToast,
+  name: 'The iPhone failure toast splits Open and Details evenly.',
+  parameters: { viewport: { defaultViewport: 'mobile2' } },
+}
+
+export const UntilDoneFailedActivityOnIPhone: Story = {
+  ...UntilDoneFailedActivity,
+  name: 'iPhone Activity splits Open and Details beside the target.',
+  parameters: { viewport: { defaultViewport: 'mobile2' } },
+}
+
+const restartAllAction: AsyncAction = {
+  id: 92,
+  kind: 'restart_all',
+  sessionId: 'all-sessions',
+  sessionTitle: 'All sessions',
+  status: 'restartingAll',
+  createdAt: 1_800_000_000_000,
+}
+
+const cancelAllRestartsAction: AsyncAction = {
+  ...restartAllAction,
+  id: 93,
+  kind: 'cancel_all_restarts',
+  status: 'cancelingAllRestarts',
+}
+
+export const RestartAllInProgress: Story = {
+  name: 'Activity shows that all sessions are restarting.',
+  args: { action: restartAllAction, form: 'row' },
+}
+
+export const RestartAllSucceeded: Story = {
+  name: 'Activity keeps the restart counts after success.',
+  args: {
+    action: {
+      ...restartAllAction,
+      status: 'restartedAll',
+      message: 'Restarted 2 · Scheduled 1 · Excluded 0 · Unknown 0 · Failed 0',
+    },
+    form: 'row',
+  },
+}
+
+export const RestartAllPartiallyFailed: Story = {
+  name: 'Activity shows restart counts and the failed session reason.',
+  args: {
+    action: {
+      ...restartAllAction,
+      status: 'restartAllPartial',
+      message: 'Restarted 1 · Scheduled 0 · Excluded 0 · Unknown 0 · Failed 1',
+      error: 'example-session: The terminal pane is busy.',
+      retryable: false,
+    },
+    form: 'row',
+  },
+}
+
+export const RestartAllRequestFailed: Story = {
+  name: 'Activity shows when the restart request fails.',
+  args: {
+    action: {
+      ...restartAllAction,
+      status: 'restartAllFailed',
+      error: 'The restart request could not be completed.',
+    },
+    form: 'row',
+  },
+}
+
+export const CancelAllRestartsInProgress: Story = {
+  name: 'Activity shows that scheduled restarts are being canceled.',
+  args: { action: cancelAllRestartsAction, form: 'row' },
+}
+
+export const CancelAllRestartsPartiallyFailed: Story = {
+  name: 'Activity shows canceled restarts and the failed session reason.',
+  args: {
+    action: {
+      ...cancelAllRestartsAction,
+      status: 'cancelAllRestartsPartial',
+      message: 'Canceled 1 scheduled restart · Failed 1',
+      error: 'example-session: The session is unavailable.',
+      retryable: false,
+    },
+    form: 'row',
+  },
+}
+
+export const CancelAllRestartsRequestFailed: Story = {
+  name: 'Activity shows when the cancellation request fails.',
+  args: {
+    action: {
+      ...cancelAllRestartsAction,
+      status: 'cancelAllRestartsFailed',
+      error: 'The cancellation request could not be completed.',
+    },
+    form: 'row',
+  },
+}
+
+const workTypeAction: AsyncAction = {
+  id: 94,
+  kind: 'work_type',
+  sessionId: 'sample-session',
+  sessionTitle: 'Example session',
+  workTypeName: 'sample-role',
+  status: 'settingWorkType',
+  createdAt: 1_800_000_000_000,
+}
+
+export const WorkTypeUpdateInProgress: Story = {
+  name: 'Activity shows a work type update in progress.',
+  args: { action: workTypeAction, form: 'row' },
+}
+
+export const WorkTypeUpdateSucceeded: Story = {
+  name: 'Activity confirms the work type was updated.',
+  args: {
+    action: { ...workTypeAction, status: 'workTypeSet' },
+    form: 'row',
+  },
+}
+
+export const WorkTypeUpdateFailed: Story = {
+  name: 'Activity shows why the work type update failed.',
+  args: {
+    action: {
+      ...workTypeAction,
+      status: 'workTypeFailed',
+      error: 'The selected work type is no longer available.',
+    },
+    form: 'row',
+  },
+}
+
+export const WorkTypeClearInProgress: Story = {
+  name: 'Activity shows a work type being cleared.',
+  args: {
+    action: {
+      id: 95,
+      kind: 'work_type',
+      sessionId: 'sample-session',
+      sessionTitle: 'Example session',
+      status: 'settingWorkType',
+      createdAt: 1_800_000_000_000,
+    },
+    form: 'row',
+  },
 }

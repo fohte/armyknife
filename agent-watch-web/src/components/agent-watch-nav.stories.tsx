@@ -124,6 +124,20 @@ export const InProgressTodaySession: Story = {
   args: { todaySessions: [todaySessionInProgress] },
 }
 
+export const WaitingTodaySession: Story = {
+  name: 'A waiting starred session shows the Waiting status',
+  args: {
+    todaySessions: [
+      {
+        ...todaySessionInProgress,
+        id: 'today-session-waiting',
+        category: 'waiting',
+        waitingReason: 'Waiting for the checks to finish',
+      },
+    ],
+  },
+}
+
 export const TodaySessionStatusesUseTheirCategoryColors: Story = {
   name: 'Starred sessions show kind icons in category colors',
   args: {
@@ -156,6 +170,28 @@ export const RecentSessionsAppearNewestFirst: Story = {
       },
     ],
   },
+}
+
+export const RecentSessionKeepsTitleReadableWithLongRepository: Story = {
+  name: 'Recent keeps the session title readable next to a long repository name',
+  args: {
+    sessions: [
+      {
+        ...todaySession,
+        id: 'recent-session-long-repository',
+        title: 'Review the deployment checklist',
+        repo: 'sample-organization/very-long-repository-name',
+        lastPromptedAt: '2026-01-01T11:00:00.000Z',
+      },
+    ],
+  },
+  decorators: [
+    (StoryComponent) => (
+      <div style={{ width: '340px' }}>
+        <StoryComponent />
+      </div>
+    ),
+  ],
 }
 
 export const RecentSessionsAppearOnMobile: Story = {

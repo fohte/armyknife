@@ -118,6 +118,24 @@ pub(super) fn has_pending(session_id: &str) -> Result<bool> {
     has_pending_in(&root_dir()?, session_id)
 }
 
+pub(super) fn has_task(session_id: &str, task_id: &str) -> Result<bool> {
+    has_task_in(&root_dir()?, session_id, task_id)
+}
+
+fn has_task_in(root: &Path, session_id: &str, task_id: &str) -> Result<bool> {
+    let path = message_path(root, session_id, task_id)?;
+    match fs::metadata(&path) {
+        Ok(metadata) => Ok(metadata.is_file()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error).with_context(|| {
+            format!(
+                "failed to stat undelivered notification: {}",
+                path.display()
+            )
+        }),
+    }
+}
+
 pub(super) fn has_pending_since(session_id: &str, since: SystemTime) -> Result<bool> {
     has_pending_since_in(&root_dir()?, session_id, since)
 }

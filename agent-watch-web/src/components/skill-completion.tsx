@@ -22,6 +22,33 @@ type CompletionToken = {
   end: number
 }
 
+function getMatchingSkills(
+  skills: readonly SkillSuggestion[],
+  query: string,
+): SkillSuggestion[] {
+  const normalizedQuery = query.toLocaleLowerCase()
+  return skills
+    .map((skill, index) => {
+      const normalizedName = skill.name.toLocaleLowerCase()
+      const suffix = normalizedName.slice(normalizedName.lastIndexOf(':') + 1)
+      return {
+        skill,
+        index,
+        matchesFullName: normalizedName.startsWith(normalizedQuery),
+        matchesSuffix: suffix.startsWith(normalizedQuery),
+      }
+    })
+    .filter(
+      ({ matchesFullName, matchesSuffix }) => matchesFullName || matchesSuffix,
+    )
+    .sort(
+      (left, right) =>
+        Number(right.matchesFullName) - Number(left.matchesFullName) ||
+        left.index - right.index,
+    )
+    .map(({ skill }) => skill)
+}
+
 export function useSkillCompletion({
   draft,
   engine,
@@ -45,13 +72,7 @@ export function useSkillCompletion({
   const cursorPosition = caret?.draft === draft ? caret.position : draft.length
   const completion = findSkillCompletion(draft, engine, cursorPosition)
   const matchingSkills =
-    completion === null
-      ? []
-      : skills.filter((skill) =>
-          skill.name
-            .toLocaleLowerCase()
-            .startsWith(completion.query.toLocaleLowerCase()),
-        )
+    completion === null ? [] : getMatchingSkills(skills, completion.query)
   const completionKey =
     completion === null
       ? null

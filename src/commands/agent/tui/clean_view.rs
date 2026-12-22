@@ -4,7 +4,7 @@
 //! worktrees into
 //! "To delete" (merged PR & no active session) and "Kept" (everything
 //! else). The user can toggle individual rows between sections with
-//! Enter, then press `y` to spawn `a agent clean-detached` as a detached
+//! Enter, then press `y` to spawn `a agent internal clean-detached` as a detached
 //! child that survives the parent watch process.
 
 use std::path::PathBuf;
@@ -783,6 +783,7 @@ mod tests {
             engine: Engine::Claude,
             model: None,
             effort: None,
+            persistent_skill: None,
         }
     }
 

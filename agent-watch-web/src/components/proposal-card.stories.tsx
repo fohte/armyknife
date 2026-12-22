@@ -42,7 +42,6 @@ const meta = {
     answer: null,
     resolved: false,
     resolution: null,
-    withdrawalComment: null,
     isMobile: false,
     ...callbacks,
   },
@@ -53,6 +52,32 @@ type Story = StoryObj<typeof meta>
 
 export const ProposalWaitsForAChoice: Story = {
   name: 'A proposal waits for a choice',
+}
+
+export const ProposalShowsItsChildSession: Story = {
+  name: 'A proposal shows the child session waiting for a choice',
+  args: {
+    sourceSession: {
+      id: 'child-session-policy',
+      title: 'Choose the retry policy',
+    },
+    onSelectSession: () => undefined,
+  },
+}
+
+export const ProposalShowsItsChildSessionOnPhone: Story = {
+  name: 'A phone shows the child session beside its pending proposal',
+  args: {
+    ...ProposalShowsItsChildSession.args,
+    isMobile: true,
+  },
+  decorators: [
+    (Story) => (
+      <div style={{ width: 390, padding: 16 }}>
+        <Story />
+      </div>
+    ),
+  ],
 }
 
 export const ProposalFormatsItsAgentTextAsMarkdown: Story = {
@@ -70,6 +95,24 @@ export const ProposalFormatsItsAgentTextAsMarkdown: Story = {
       },
       ...options.slice(1),
     ],
+  },
+}
+
+export const ProposalShowsAServedImageInItsSummary: Story = {
+  name: 'A proposal shows a served image in its summary',
+  args: {
+    summary: '![Sample screenshot](/Users/guest/screenshot.png)',
+    imageSources: {
+      '/Users/guest/screenshot.png': '/card-comment-attachment.svg',
+    },
+  },
+}
+
+export const ProposalShowsWhenItsImageIsUnavailable: Story = {
+  name: 'A proposal explains when its local image is unavailable',
+  args: {
+    summary: '![Sample screenshot](/Users/guest/screenshot.png)',
+    imageSources: {},
   },
 }
 
@@ -182,11 +225,9 @@ export const ProposalShowsItWasAnsweredElsewhere: Story = {
 }
 
 export const ProposalShowsItWasWithdrawn: Story = {
-  name: 'A proposal shows that it was withdrawn with a reason',
+  name: 'A withdrawn proposal shows only its heading and title',
   args: {
     resolved: true,
     resolution: 'withdrawn',
-    withdrawalComment:
-      'See [the update](https://example.test) for **context**.',
   },
 }

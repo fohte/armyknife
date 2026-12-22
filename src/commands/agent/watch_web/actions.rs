@@ -5,59 +5,90 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use anyhow::Result;
-use axum::extract::{DefaultBodyLimit, Path as RoutePath, State};
+use axum::Router;
+use axum::extract::DefaultBodyLimit;
 use axum::routing::{get, post};
-use axum::{Json, Router};
+#[cfg(test)]
 use chrono::Utc;
-use serde::{Deserialize, Serialize};
 
 use super::super::store;
-use super::super::types::{Engine, Session, SessionStatus, TmuxInfo};
+#[cfg(test)]
+use super::super::types::Engine;
+use super::super::types::Session;
+use super::super::types::SessionStatus;
 use super::messages::RouteLoaders;
+use super::session_enrichment::SessionEnrichmentCache;
 #[cfg(test)]
 use crate::infra::process::SHELL_COMMANDS;
 use crate::shared::config::{self, Config};
 
+mod action_events;
 mod answer_question;
 mod api_error;
 mod bang_commands;
 mod close;
 mod close_checks;
-mod decisions;
 mod interrupt_locks;
 mod keyed_mutex_registry;
+pub(super) mod later_until_done;
 mod launch_sessions;
 mod merge_pull_request;
 mod messages;
+mod pane;
 mod permission_denied;
 mod permission_denied_locks;
 mod proposal_answer_locks;
 mod proposals;
+mod queued_prompts;
 mod request_fields;
-mod resume;
-mod rewind;
+mod restart;
+mod restart_all;
+pub(super) mod restart_when_idle;
+pub(super) mod resume;
+pub(super) mod rewind;
 mod runtime;
+mod session_controls;
 mod support;
 mod title;
 mod todos;
+mod until_done;
 mod vibe;
+mod work_type;
 
 pub(super) use api_error::ApiError;
 use interrupt_locks::InterruptLocks;
 use keyed_mutex_registry::KeyedMutexRegistry;
+pub(super) type SessionActionLocks = KeyedMutexRegistry<String>;
+pub(super) use messages::lock_session_action;
 use permission_denied_locks::PermissionDeniedLocks;
 use proposal_answer_locks::ProposalAnswerLocks;
-use runtime::LiveActionRuntime;
+pub(in crate::commands::agent::watch_web) use restart_when_idle::RestartWhenIdleRetryScheduler;
+pub(super) use restart_when_idle::spawn_restart_when_idle;
+pub(super) use resume::PendingSessionResumes;
+pub(super) use runtime::{ActionRuntime, LiveActionRuntime};
 use support::{
-    Success, load_session, require_tmux, resolve_current_session_id, resolve_sessions_dir,
-    run_blocking, send_claude_escape,
+    Success, load_session, load_session_start_generation, require_tmux, resolve_current_session_id,
+    resolve_sessions_dir, run_blocking,
 };
+pub(super) use until_done::{UntilDoneContinuation, continue_until_done};
 
-pub(super) fn router(message_loaders: RouteLoaders) -> Router {
+pub(super) fn live_until_done_runtime() -> Arc<dyn ActionRuntime> {
+    Arc::new(LiveActionRuntime)
+}
+
+pub(in crate::commands::agent::watch_web) fn router_with_restart_dependencies(
+    message_loaders: RouteLoaders,
+    resume_pending: PendingSessionResumes,
+    pull_request_cache: SessionEnrichmentCache,
+    session_action_locks: SessionActionLocks,
+    restart_retries: RestartWhenIdleRetryScheduler,
+    restart_shutdown: Option<tokio::sync::watch::Receiver<bool>>,
+) -> Router {
     router_with_state(ActionState {
         sessions_dir: None,
         attachment_dir: None,
         runtime: Arc::new(LiveActionRuntime),
+        pull_request_cache,
         vibe_config: Arc::new(config::load_config_or_default),
         repo_identity: Arc::new(crate::commands::agent::vibe::repo_identity_for_path),
         proposal_answer_locks: ProposalAnswerLocks::default(),
@@ -65,25 +96,74 @@ pub(super) fn router(message_loaders: RouteLoaders) -> Router {
         bang_command_locks: KeyedMutexRegistry::default(),
         interrupt_locks: InterruptLocks::default(),
         resume_locks: KeyedMutexRegistry::default(),
-        resume_pending: resume::PendingSessionResumes::default(),
+        session_action_locks,
+        resume_pending,
+        restart_retries,
+        restart_shutdown,
+        process_is_alive: Arc::new(crate::infra::process::is_process_alive),
+        current_peer_pid: Arc::new(|session_id| {
+            crate::commands::agent::claude_registry::load_peer_connection(session_id)
+                .map(|connection| connection.pid)
+        }),
+        restart_all_liveness: restart_all::default_inspector(),
+        restart_all_when_idle_lock: Arc::new(tokio::sync::Mutex::new(())),
         message_loaders,
-        close_checks_inspector: Arc::new(|session, stop_and_close| {
-            Box::pin(
-                async move { close_checks::CloseChecks::inspect(&session, stop_and_close).await },
-            )
+        close_checks_inspector: Arc::new(|request| {
+            Box::pin(async move {
+                let descendants = crate::commands::agent::close::watch_web_children::plan_watch_web_children_to_close(
+                        &request.session,
+                        request.close_children,
+                        crate::commands::agent::store::list_all_sessions,
+                    )
+                    .unwrap_or_else(|error| {
+                        tracing::warn!(
+                            event = "agent.watch_web.close_checks_descendant_plan_failed",
+                            session = %request.session.session_id,
+                            error = %error,
+                        );
+                        Vec::new()
+                    });
+                close_checks::CloseChecks::inspect(
+                    &request.session,
+                    &descendants,
+                    request.filter_stopped_agent,
+                    request.keep_worktree,
+                )
+                .await
+            })
         }),
     })
 }
 
 fn router_with_state(state: ActionState) -> Router {
     Router::new()
-        .route("/sessions/{id}/actions", get(actions))
+        .route("/sessions/{id}/actions", get(session_controls::actions))
+        .route("/sessions/{id}/pane", get(pane::get_pane_snapshot))
         .route("/sessions/{id}/resume", post(resume::resume_session))
+        .route("/sessions/{id}/resume/retry", post(resume::retry_resume))
+        .route("/sessions/{id}/restart", post(restart::restart_session))
+        .route(
+            "/sessions/{id}/restart/cancel",
+            post(restart::cancel_restart_when_idle),
+        )
+        .merge(restart_all::router())
         .route("/sessions/{id}/vibe", post(vibe::set_vibe))
+        .route(
+            "/sessions/{id}/work-type",
+            get(work_type::get_work_type).post(work_type::set_work_type),
+        )
         .route(
             "/sessions/{id}/messages",
             post(messages::send_message)
                 .layer(DefaultBodyLimit::max(messages::MAX_MESSAGE_BODY_BYTES)),
+        )
+        .route(
+            "/sessions/{id}/queued-prompts/{message_id}/discard",
+            post(queued_prompts::discard),
+        )
+        .route(
+            "/sessions/{id}/queued-prompts/{message_id}/resend",
+            post(queued_prompts::resend),
         )
         .route("/sessions/{id}/rewind", post(rewind::rewind))
         .route(
@@ -93,14 +173,6 @@ fn router_with_state(state: ActionState) -> Router {
         .route(
             "/sessions/{id}/commands/execute",
             post(bang_commands::execute),
-        )
-        .route(
-            "/sessions/{id}/decisions/{seq}/ok",
-            post(decisions::mark_ok),
-        )
-        .route(
-            "/sessions/{id}/decisions/{seq}/change",
-            post(decisions::request_change),
         )
         .route(
             "/sessions/{id}/proposals/{seq}/answer",
@@ -128,13 +200,22 @@ fn router_with_state(state: ActionState) -> Router {
         )
         .route(
             "/sessions/{id}/permission/approve",
-            post(approve_permission),
+            post(session_controls::approve_permission),
         )
-        .route("/sessions/{id}/permission/reject", post(reject_permission))
-        .route("/sessions/{id}/interrupt", post(interrupt))
-        .route("/sessions/{id}/focus", post(focus))
-        .route("/sessions/{id}/read", post(mark_read))
-        .route("/sessions/{id}/primary-task", post(set_primary_task))
+        .route(
+            "/sessions/{id}/permission/reject",
+            post(session_controls::reject_permission),
+        )
+        .route(
+            "/sessions/{id}/interrupt",
+            post(session_controls::interrupt),
+        )
+        .route("/sessions/{id}/focus", post(session_controls::focus))
+        .route("/sessions/{id}/read", post(session_controls::mark_read))
+        .route(
+            "/sessions/{id}/primary-task",
+            post(session_controls::set_primary_task),
+        )
         .route("/sessions/{id}/close", post(close::close))
         .route(
             "/sessions/{id}/pull-requests/{number}/merge",
@@ -149,6 +230,7 @@ struct ActionState {
     sessions_dir: Option<PathBuf>,
     attachment_dir: Option<PathBuf>,
     runtime: Arc<dyn ActionRuntime>,
+    pull_request_cache: SessionEnrichmentCache,
     close_checks_inspector: CloseChecksInspector,
     vibe_config: VibeConfigLoader,
     repo_identity: RepoIdentityResolver,
@@ -159,283 +241,41 @@ struct ActionState {
     bang_command_locks: KeyedMutexRegistry<(String, String, Vec<String>)>,
     interrupt_locks: InterruptLocks,
     resume_locks: KeyedMutexRegistry<String>,
+    session_action_locks: SessionActionLocks,
     resume_pending: resume::PendingSessionResumes,
+    restart_retries: RestartWhenIdleRetryScheduler,
+    restart_shutdown: Option<tokio::sync::watch::Receiver<bool>>,
+    process_is_alive: ProcessLiveness,
+    current_peer_pid: CurrentPeerPidResolver,
+    restart_all_liveness: restart_all::RestartLivenessInspector,
+    // Cancel-all must wait for a bulk request to finish adding reservations.
+    restart_all_when_idle_lock: Arc<tokio::sync::Mutex<()>>,
 }
+
+type ProcessLiveness = Arc<dyn Fn(u32) -> bool + Send + Sync>;
+type CurrentPeerPidResolver = Arc<dyn Fn(&str) -> Option<u32> + Send + Sync>;
 
 type RepoIdentityResolver = Arc<dyn Fn(&Path) -> Option<(String, String)> + Send + Sync>;
 type VibeConfigLoader = Arc<dyn Fn() -> Config + Send + Sync>;
 type CloseChecksInspector = Arc<
-    dyn Fn(Session, bool) -> Pin<Box<dyn Future<Output = close_checks::CloseChecks> + Send>>
+    dyn Fn(CloseChecksRequest) -> Pin<Box<dyn Future<Output = close_checks::CloseChecks> + Send>>
         + Send
         + Sync,
 >;
 
+struct CloseChecksRequest {
+    session: Session,
+    filter_stopped_agent: bool,
+    close_children: Option<bool>,
+    keep_worktree: bool,
+}
+
 #[derive(Clone)]
-struct CommandResult {
-    exit_code: i32,
-    stdout: String,
-    stderr: String,
-    timed_out: bool,
-}
-
-trait ActionRuntime: Send + Sync {
-    fn resume_session(&self, session: &Session) -> Result<()>;
-    fn send_message(&self, session: &Session, content: &str) -> Result<()>;
-    fn execute_command(&self, cwd: &std::path::Path, command: &str) -> Result<CommandResult>;
-    fn rewind_session(
-        &self,
-        sessions_dir: &Path,
-        session: &Session,
-        message_id: &str,
-        mode: super::rewind::RewindMode,
-    ) -> Result<String>;
-    fn pane_current_command(&self, tmux_info: &TmuxInfo) -> Option<String>;
-    fn send_claude_escape_if_agent_is_running(
-        &self,
-        tmux_info: &TmuxInfo,
-        current_command: &str,
-    ) -> Result<bool>;
-    fn interrupt_codex(&self, thread_id: &str) -> Result<()>;
-    fn focus(&self, tmux_info: &TmuxInfo) -> Result<()>;
-    fn close_session<'a>(
-        &'a self,
-        session: &'a Session,
-        keep_worktree: bool,
-        stop_and_close: bool,
-    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
-    fn merge_pull_request<'a>(
-        &'a self,
-        owner: &'a str,
-        repo: &'a str,
-        pr_number: u64,
-        expected_head_sha: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<crate::commands::gh::WatchWebPrMergeResult>> + Send + 'a>>;
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ActionCapabilities {
-    message: bool,
-    answer_question: bool,
-    resume: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    permission: Option<PermissionCapabilities>,
-    interrupt: bool,
-    open_in_terminal: bool,
-    rewind: bool,
-}
-
-#[derive(Serialize)]
-struct PermissionCapabilities {
-    approve: bool,
-    reject: bool,
-}
-
-async fn actions(
-    State(state): State<ActionState>,
-    RoutePath(id): RoutePath<String>,
-) -> Result<Json<ActionCapabilities>, ApiError> {
-    let current_id = resolve_current_session_id(&state, &id).await?;
-    let session = load_session(state.clone(), current_id.clone()).await?;
-    state
-        .resume_pending
-        .clear_if_not_resumable(&current_id, session.status)
-        .await;
-    let has_tmux = session.tmux_info.is_some();
-    let has_live_session = session.status != SessionStatus::Ended;
-    Ok(Json(ActionCapabilities {
-        message: has_live_session,
-        answer_question: has_live_session
-            && session.engine == Engine::Claude
-            && session.has_pending_permission_requests(),
-        resume: matches!(session.status, SessionStatus::Ended | SessionStatus::Paused) && has_tmux,
-        permission: (has_live_session
-            && matches!(session.engine, Engine::Claude | Engine::Codex)
-            && session.has_pending_permission_requests())
-        .then_some(PermissionCapabilities {
-            approve: true,
-            reject: true,
-        }),
-        interrupt: session.status == SessionStatus::Running && has_tmux,
-        open_in_terminal: has_tmux,
-        rewind: super::rewind::can_rewind(&session),
-    }))
-}
-
-async fn approve_permission(
-    State(state): State<ActionState>,
-    RoutePath(id): RoutePath<String>,
-    request: Option<Json<PermissionRequestAction>>,
-) -> Result<Json<Success>, ApiError> {
-    let request_id = require_permission_request_id(request)?;
-    resolve_permission_action(state, id, request_id, true).await
-}
-
-async fn reject_permission(
-    State(state): State<ActionState>,
-    RoutePath(id): RoutePath<String>,
-    request: Option<Json<PermissionRequestAction>>,
-) -> Result<Json<Success>, ApiError> {
-    let request_id = require_permission_request_id(request)?;
-    resolve_permission_action(state, id, request_id, false).await
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PermissionRequestAction {
-    request_id: Option<String>,
-}
-
-fn require_permission_request_id(
-    request: Option<Json<PermissionRequestAction>>,
-) -> Result<String, ApiError> {
-    request
-        .and_then(|Json(request)| request.request_id)
-        .filter(|request_id| !request_id.trim().is_empty())
-        .ok_or_else(|| ApiError::bad_request("requestId is required"))
-}
-
-async fn resolve_permission_action(
-    state: ActionState,
-    id: String,
-    request_id: String,
-    approved: bool,
-) -> Result<Json<Success>, ApiError> {
-    let session = load_session(state.clone(), id).await?;
-    if !matches!(session.engine, Engine::Claude | Engine::Codex) {
-        return Err(ApiError::conflict(
-            "permission approval is unavailable for this session",
-        ));
-    }
-    if session.status == SessionStatus::Ended {
-        return Err(ApiError::conflict("session has ended"));
-    }
-    let pending_request = session
-        .pending_permission_request_ids
-        .iter()
-        .find(|(agent_key, pending_request_id)| {
-            pending_request_id.as_str() == request_id
-                && session
-                    .pending_permission_agent_ids
-                    .contains(agent_key.as_str())
-        })
-        .map(|(agent_key, pending_request_id)| (agent_key.clone(), pending_request_id.clone()));
-    let Some((agent_key, request_id)) = pending_request else {
-        return Err(ApiError::conflict(
-            "permission request is no longer pending; answer it in the terminal",
-        ));
-    };
-    let decision = if approved {
-        store::PermissionRequestDecision::Allow
-    } else {
-        store::PermissionRequestDecision::Deny {
-            message: "Rejected from watch-web.".to_string(),
-            interrupt: false,
-        }
-    };
-    let sessions_dir = resolve_sessions_dir(state.sessions_dir).map_err(ApiError::internal)?;
-    let resolution = run_blocking(move || {
-        store::resolve_permission_request(
-            &sessions_dir,
-            &session.session_id,
-            &agent_key,
-            &request_id,
-            &decision,
-        )
-    })
-    .await?;
-    match resolution {
-        store::PermissionRequestResolution::Resolved => {}
-        store::PermissionRequestResolution::Missing
-        | store::PermissionRequestResolution::Finished => {
-            return Err(ApiError::conflict(
-                "permission request is no longer pending; answer it in the terminal",
-            ));
-        }
-    }
-    Ok(Json(Success::new()))
-}
-
-async fn interrupt(
-    State(state): State<ActionState>,
-    RoutePath(id): RoutePath<String>,
-) -> Result<Json<Success>, ApiError> {
-    let session = load_session(state.clone(), id).await?;
-    if session.status == SessionStatus::Ended {
-        return Err(ApiError::conflict("session has ended"));
-    }
-    if session.status != SessionStatus::Running {
-        return Err(ApiError::conflict("session is not running"));
-    }
-    let _guard = state
-        .interrupt_locks
-        .try_acquire(&session.session_id)
-        .await
-        .ok_or_else(|| ApiError::conflict("interrupt is already in progress"))?;
-
-    let runtime = state.runtime;
-    match session.engine {
-        Engine::Codex => {
-            let thread_id = session.session_id;
-            run_blocking(move || runtime.interrupt_codex(&thread_id)).await?;
-        }
-        Engine::Claude => {
-            let tmux_info = require_tmux(&session)?;
-            send_claude_escape(runtime, tmux_info).await?;
-        }
-    }
-    Ok(Json(Success::new()))
-}
-
-async fn focus(
-    State(state): State<ActionState>,
-    RoutePath(id): RoutePath<String>,
-) -> Result<Json<Success>, ApiError> {
-    let session = load_session(state.clone(), id).await?;
-    let tmux_info = require_tmux(&session)?;
-    let runtime = state.runtime;
-    let tmux_info = tmux_info.clone();
-    run_blocking(move || runtime.focus(&tmux_info)).await?;
-    Ok(Json(Success::new()))
-}
-
-async fn mark_read(
-    State(state): State<ActionState>,
-    RoutePath(id): RoutePath<String>,
-) -> Result<Json<Success>, ApiError> {
-    let session = load_session(state.clone(), id.clone()).await?;
-    let sessions_dir = resolve_sessions_dir(state.sessions_dir).map_err(ApiError::internal)?;
-    run_blocking(move || {
-        store::mark_session_read_in(&sessions_dir, &session.session_id, Utc::now())
-    })
-    .await?;
-    Ok(Json(Success::new()))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PrimaryTaskRequest {
-    task_id: String,
-}
-
-async fn set_primary_task(
-    State(state): State<ActionState>,
-    RoutePath(id): RoutePath<String>,
-    Json(request): Json<PrimaryTaskRequest>,
-) -> Result<Json<Success>, ApiError> {
-    let session = load_session(state.clone(), id).await?;
-    if request.task_id.trim().is_empty() {
-        return Err(ApiError::bad_request("taskId cannot be empty"));
-    }
-    let sessions_dir = resolve_sessions_dir(state.sessions_dir).map_err(ApiError::internal)?;
-    let changed = run_blocking(move || {
-        store::set_watch_web_primary_task_in(&sessions_dir, &session.session_id, &request.task_id)
-    })
-    .await?;
-    if !changed {
-        return Err(ApiError::not_found());
-    }
-    Ok(Json(Success::new()))
+pub(super) struct CommandResult {
+    pub(super) exit_code: i32,
+    pub(super) stdout: String,
+    pub(super) stderr: String,
+    pub(super) timed_out: bool,
 }
 
 #[cfg(test)]
@@ -457,13 +297,13 @@ mod tests {
     use crate::commands::agent::types::{MAIN_THREAD_AGENT_KEY, TmuxInfo};
 
     fn test_close_checks_inspector() -> CloseChecksInspector {
-        Arc::new(|session, filter_stopped_agent| {
+        Arc::new(|request| {
             Box::pin(async move {
                 let worktree_path = PathBuf::from("/fictional/worktree");
                 let process_inspection = close_checks::check_process_guard_for_close(
                     &worktree_path,
-                    &session,
-                    filter_stopped_agent,
+                    &request.session,
+                    request.filter_stopped_agent,
                     |session| (session.session_id == "sample-session").then_some(12345),
                     |_| {
                         Some(vec![
@@ -480,7 +320,12 @@ mod tests {
                 );
                 CloseChecks::from_observations(
                     worktree_path,
-                    vec!["src/fictional.rs".to_string()],
+                    vec![crate::shared::worktree::UncommittedChange {
+                        status: "M".to_string(),
+                        path: "src/fictional.rs".to_string(),
+                    }],
+                    Vec::new(),
+                    false,
                     Some("feature/fictional".to_string()),
                     Some(crate::shared::worktree_delete::classify_merge_guard_status(
                         "feature/fictional".to_string(),
@@ -497,14 +342,14 @@ mod tests {
     #[path = "send_message.rs"]
     mod send_message;
 
+    #[path = "queued_prompts.rs"]
+    mod queued_prompts;
+
     #[path = "vibe.rs"]
     mod vibe;
 
     #[path = "bang_commands.rs"]
     mod bang_commands;
-
-    #[path = "decisions.rs"]
-    mod decisions;
 
     #[path = "proposals.rs"]
     mod proposals;
@@ -515,11 +360,23 @@ mod tests {
     #[path = "resume.rs"]
     mod resume;
 
+    #[path = "restart.rs"]
+    mod restart;
+
+    #[path = "restart_all.rs"]
+    mod restart_all;
+
     #[path = "todos.rs"]
     mod todos;
 
     #[path = "title.rs"]
     mod title;
+
+    #[path = "work_type.rs"]
+    mod work_type;
+
+    #[path = "pane.rs"]
+    mod pane;
 
     #[path = "merge_pull_request.rs"]
     mod merge_pull_request;
@@ -529,12 +386,20 @@ mod tests {
         DirtyWorktree,
         ActiveProcesses,
         UnmergedWorktree,
+        DiscardMismatch,
         Operation(String),
     }
 
-    struct FakeRuntime {
-        calls: Mutex<Vec<Value>>,
+    pub(super) struct FakeRuntime {
+        pub(super) calls: Mutex<Vec<Value>>,
+        pub(super) codex_idle: Mutex<bool>,
+        pub(super) pending_status_checks: tokio::sync::Notify,
+        pub(super) include_pending_permission_request: Mutex<bool>,
+        pub(super) restart_notifications: tokio::sync::Notify,
         message_error: Mutex<Option<String>>,
+        restart_error: Mutex<Option<String>>,
+        restart_errors_by_session: Mutex<std::collections::HashMap<String, String>>,
+        restart_agent_not_running: Mutex<bool>,
         rewind_not_available: Mutex<bool>,
         after_message: Mutex<Option<Box<dyn FnOnce() + Send>>>,
         message_gate: Mutex<
@@ -550,6 +415,10 @@ mod tests {
             )>,
         >,
         pane_command: Mutex<Option<String>>,
+        retry_resume_matches_pane: Mutex<bool>,
+        retry_resume_before_generation_check: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+        pane_snapshot: Mutex<Option<String>>,
+        pane_snapshot_error: Mutex<Option<String>>,
         pane_has_agent_process: Mutex<bool>,
         pane_command_matches: Mutex<bool>,
         close_error: Mutex<Option<FakeCloseFailure>>,
@@ -569,12 +438,23 @@ mod tests {
         fn default() -> Self {
             Self {
                 calls: Mutex::new(Vec::new()),
+                codex_idle: Mutex::new(false),
+                pending_status_checks: tokio::sync::Notify::new(),
+                include_pending_permission_request: Mutex::new(false),
+                restart_notifications: tokio::sync::Notify::new(),
                 message_error: Mutex::new(None),
+                restart_error: Mutex::new(None),
+                restart_errors_by_session: Mutex::new(std::collections::HashMap::new()),
+                restart_agent_not_running: Mutex::new(false),
                 rewind_not_available: Mutex::new(false),
                 after_message: Mutex::new(None),
                 message_gate: Mutex::new(None),
                 command_gate: Mutex::new(None),
                 pane_command: Mutex::new(Some("claude".to_string())),
+                retry_resume_matches_pane: Mutex::new(true),
+                retry_resume_before_generation_check: Mutex::new(None),
+                pane_snapshot: Mutex::new(None),
+                pane_snapshot_error: Mutex::new(None),
                 pane_has_agent_process: Mutex::new(true),
                 pane_command_matches: Mutex::new(true),
                 close_error: Mutex::new(None),
@@ -588,16 +468,60 @@ mod tests {
     }
 
     impl ActionRuntime for FakeRuntime {
-        fn resume_session(&self, session: &Session) -> Result<()> {
+        fn include_pending_status(&self, session: &mut Session) {
+            if *self.include_pending_permission_request.lock().unwrap() {
+                session
+                    .pending_permission_agent_ids
+                    .insert("fixture-permission".to_string());
+            }
+            self.pending_status_checks.notify_one();
+        }
+
+        fn codex_thread_is_idle(&self, _session_id: &str) -> bool {
+            *self.codex_idle.lock().unwrap()
+        }
+
+        fn resume_session(&self, session: &Session) -> Result<Option<String>> {
             self.calls.lock().unwrap().push(json!({
                 "kind": "resume",
                 "sessionId": session.session_id,
                 "status": session.status,
             }));
-            Ok(())
+            Ok((session.status == SessionStatus::Ended).then(|| "%18".to_string()))
         }
 
-        fn send_message(&self, session: &Session, content: &str) -> Result<()> {
+        fn retry_resume(
+            &self,
+            session: &Session,
+            check_generation: &mut dyn FnMut() -> std::result::Result<
+                bool,
+                super::resume::RetryResumeError,
+            >,
+        ) -> std::result::Result<super::resume::RetryResumeOutcome, super::resume::RetryResumeError>
+        {
+            if !*self.retry_resume_matches_pane.lock().unwrap() {
+                return Ok(super::resume::RetryResumeOutcome::PaneMismatch);
+            }
+            let before_generation_check = self
+                .retry_resume_before_generation_check
+                .lock()
+                .unwrap()
+                .take();
+            if let Some(before_generation_check) = before_generation_check {
+                before_generation_check();
+            }
+            if !check_generation()? {
+                return Ok(super::resume::RetryResumeOutcome::StartupChanged);
+            }
+            self.calls.lock().unwrap().push(json!({
+                "kind": "retry-resume",
+                "sessionId": session.session_id,
+                "status": session.status,
+            }));
+            Ok(super::resume::RetryResumeOutcome::Retried)
+        }
+
+        fn send_message(&self, session: &Session, content: &str) -> Result<Option<u32>> {
             self.calls.lock().unwrap().push(json!({
                 "kind": "message",
                 "sessionId": session.session_id,
@@ -613,7 +537,20 @@ mod tests {
             if let Some(message) = self.message_error.lock().unwrap().clone() {
                 return Err(anyhow::anyhow!(message));
             }
-            Ok(())
+            if let Some(sessions_dir) = self.sessions_dir.lock().unwrap().clone()
+                && let Err(error) =
+                    store::update_session_in(&sessions_dir, &session.session_id, |stored_session| {
+                        stored_session.updated_at = Utc::now();
+                        true
+                    })
+            {
+                tracing::warn!(
+                    session_id = %session.session_id,
+                    error = %error,
+                    "fake peer delivery could not update the session timestamp"
+                );
+            }
+            Ok((session.engine == Engine::Claude).then_some(4242))
         }
 
         fn execute_command(&self, cwd: &std::path::Path, command: &str) -> Result<CommandResult> {
@@ -657,6 +594,54 @@ mod tests {
             }
             Ok("fixture-fork-session".to_string())
         }
+
+        fn restart_session(&self, _sessions_dir: &Path, session: &Session) -> Result<()> {
+            self.calls.lock().unwrap().push(json!({
+                "kind": "restart",
+                "sessionId": session.session_id,
+                "engine": session.engine,
+            }));
+            self.restart_notifications.notify_one();
+            if *self.restart_agent_not_running.lock().unwrap() {
+                return Err(super::super::session_restart::AgentNotRunningError.into());
+            }
+            let session_error = self
+                .restart_errors_by_session
+                .lock()
+                .unwrap()
+                .get(&session.session_id)
+                .cloned();
+            if let Some(error) =
+                session_error.or_else(|| self.restart_error.lock().unwrap().clone())
+            {
+                if let Some(sessions_dir) = self.sessions_dir.lock().unwrap().clone() {
+                    store::update_session_in(&sessions_dir, &session.session_id, |stored| {
+                        stored.status = SessionStatus::Paused;
+                        true
+                    })?;
+                }
+                return Err(anyhow::anyhow!(error));
+            }
+            Ok(())
+        }
+
+        fn restart_session_when_idle(
+            &self,
+            sessions_dir: &Path,
+            session: &Session,
+        ) -> Result<bool> {
+            let mut effective_session = session.clone();
+            self.include_pending_status(&mut effective_session);
+            let codex_idle = effective_session.status == SessionStatus::Paused
+                || effective_session.engine != Engine::Codex
+                || self.codex_thread_is_idle(&effective_session.session_id);
+            if !super::restart_when_idle::should_restart_when_idle(&effective_session, codex_idle) {
+                return Ok(false);
+            }
+            self.restart_session(sessions_dir, &effective_session)?;
+            Ok(true)
+        }
+
         fn pane_current_command(&self, tmux_info: &TmuxInfo) -> Option<String> {
             self.calls.lock().unwrap().push(json!({
                 "kind": "pane-command",
@@ -664,6 +649,22 @@ mod tests {
                 "socketPath": tmux_info.socket_path,
             }));
             self.pane_command.lock().unwrap().clone()
+        }
+
+        fn capture_pane(&self, tmux_info: &TmuxInfo) -> Result<String> {
+            self.calls.lock().unwrap().push(json!({
+                "kind": "pane-snapshot",
+                "paneId": tmux_info.pane_id,
+                "socketPath": tmux_info.socket_path,
+            }));
+            if let Some(error) = self.pane_snapshot_error.lock().unwrap().clone() {
+                return Err(anyhow::anyhow!(error));
+            }
+            self.pane_snapshot
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("pane snapshot is not configured"))
         }
 
         fn send_claude_escape_if_agent_is_running(
@@ -721,16 +722,25 @@ mod tests {
             session: &'a Session,
             keep_worktree: bool,
             stop_and_close: bool,
+            close_children: Option<bool>,
+            discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscards>,
         ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
             let close_error = self.close_error.lock().unwrap().clone();
             let sessions_dir = self.sessions_dir.lock().unwrap().clone();
             let session_id = session.session_id.clone();
-            self.calls.lock().unwrap().push(json!({
+            let mut call = json!({
                 "kind": "close",
                 "sessionId": session.session_id,
                 "keepWorktree": keep_worktree,
                 "stopAndClose": stop_and_close,
-            }));
+            });
+            if let Some(close_children) = close_children {
+                call["closeChildren"] = json!(close_children);
+            }
+            if let Some(discard) = discard {
+                call["discard"] = serde_json::to_value(discard).unwrap();
+            }
+            self.calls.lock().unwrap().push(call);
             Box::pin(async move {
                 if let Some(error) = close_error {
                     return Err(match error {
@@ -753,6 +763,11 @@ mod tests {
                             crate::shared::worktree_delete::UnmergedWorktreeError::new(
                                 "sample-branch",
                                 "not merged",
+                            ),
+                        ),
+                        FakeCloseFailure::DiscardMismatch => anyhow::Error::new(
+                            crate::shared::worktree_delete::discard::DiscardMismatchError::new(
+                                crate::shared::worktree_delete::discard::DiscardVerificationError::TargetChanged,
                             ),
                         ),
                         FakeCloseFailure::Operation(error) => anyhow::anyhow!(error),
@@ -797,14 +812,39 @@ mod tests {
         }
     }
 
-    struct ActionContext {
-        temp_dir: TempDir,
-        runtime: Arc<FakeRuntime>,
+    pub(super) struct ActionContext {
+        pub(super) temp_dir: TempDir,
+        pub(super) runtime: Arc<FakeRuntime>,
+        pub(super) resume_updates: super::super::EnrichmentUpdates,
+        process_is_alive: Arc<Mutex<bool>>,
+        current_peer_pid: Arc<Mutex<Option<u32>>>,
+        pub(super) session_action_locks: SessionActionLocks,
+        pub(super) restart_all_liveness_values:
+            Arc<Mutex<std::collections::HashMap<String, super::restart_all::AgentLiveness>>>,
     }
 
     impl ActionContext {
+        fn process_resolvers(&self) -> (ProcessLiveness, CurrentPeerPidResolver) {
+            let is_alive = self.process_is_alive.clone();
+            let current_peer_pid = self.current_peer_pid.clone();
+            (
+                Arc::new(move |_| *is_alive.lock().unwrap()),
+                Arc::new(move |_| *current_peer_pid.lock().unwrap()),
+            )
+        }
+
         fn router(&self) -> Router {
-            self.router_with_proposal_answer_locks().0
+            self.router_with_pull_request_cache(SessionEnrichmentCache::new(
+                self.resume_updates.clone(),
+            ))
+        }
+
+        fn router_with_pull_request_cache(
+            &self,
+            pull_request_cache: SessionEnrichmentCache,
+        ) -> Router {
+            self.router_with_loaders_and_cache(empty_message_loaders(), pull_request_cache)
+                .0
         }
 
         fn router_with_proposal_answer_locks(&self) -> (Router, ProposalAnswerLocks) {
@@ -825,10 +865,12 @@ mod tests {
             vibe_config: impl Fn() -> Config + Send + Sync + 'static,
             repo_identity: impl Fn(&Path) -> Option<(String, String)> + Send + Sync + 'static,
         ) -> Router {
+            let (process_is_alive, current_peer_pid) = self.process_resolvers();
             router_with_state(ActionState {
                 sessions_dir: Some(self.temp_dir.path().join("sessions")),
                 attachment_dir: Some(self.temp_dir.path().join("attachments")),
                 runtime: self.runtime.clone(),
+                pull_request_cache: SessionEnrichmentCache::new(self.resume_updates.clone()),
                 close_checks_inspector: test_close_checks_inspector(),
                 vibe_config: Arc::new(vibe_config),
                 repo_identity: Arc::new(repo_identity),
@@ -837,17 +879,30 @@ mod tests {
                 bang_command_locks: KeyedMutexRegistry::default(),
                 interrupt_locks: InterruptLocks::default(),
                 resume_locks: KeyedMutexRegistry::default(),
-                resume_pending: super::resume::PendingSessionResumes::default(),
+                session_action_locks: self.session_action_locks.clone(),
+                resume_pending: super::resume::PendingSessionResumes::new(
+                    self.resume_updates.clone(),
+                ),
+                restart_retries: RestartWhenIdleRetryScheduler::default(),
+                restart_shutdown: None,
+                process_is_alive,
+                current_peer_pid,
+                restart_all_liveness: super::restart_all::fake_inspector(
+                    self.restart_all_liveness_values.clone(),
+                ),
+                restart_all_when_idle_lock: Arc::new(tokio::sync::Mutex::new(())),
                 message_loaders: empty_message_loaders(),
             })
         }
 
         fn router_with_permission_denied_locks(&self) -> (Router, PermissionDeniedLocks) {
             let permission_denied_locks = PermissionDeniedLocks::default();
+            let (process_is_alive, current_peer_pid) = self.process_resolvers();
             let router = router_with_state(ActionState {
                 sessions_dir: Some(self.temp_dir.path().join("sessions")),
                 attachment_dir: Some(self.temp_dir.path().join("attachments")),
                 runtime: self.runtime.clone(),
+                pull_request_cache: SessionEnrichmentCache::new(self.resume_updates.clone()),
                 close_checks_inspector: test_close_checks_inspector(),
                 vibe_config: Arc::new(Config::default),
                 repo_identity: Arc::new(|_| None),
@@ -856,7 +911,18 @@ mod tests {
                 bang_command_locks: KeyedMutexRegistry::default(),
                 interrupt_locks: InterruptLocks::default(),
                 resume_locks: KeyedMutexRegistry::default(),
-                resume_pending: super::resume::PendingSessionResumes::default(),
+                session_action_locks: self.session_action_locks.clone(),
+                resume_pending: super::resume::PendingSessionResumes::new(
+                    self.resume_updates.clone(),
+                ),
+                restart_retries: RestartWhenIdleRetryScheduler::default(),
+                restart_shutdown: None,
+                process_is_alive,
+                current_peer_pid,
+                restart_all_liveness: super::restart_all::fake_inspector(
+                    self.restart_all_liveness_values.clone(),
+                ),
+                restart_all_when_idle_lock: Arc::new(tokio::sync::Mutex::new(())),
                 message_loaders: empty_message_loaders(),
             });
             (router, permission_denied_locks)
@@ -866,11 +932,24 @@ mod tests {
             &self,
             message_loaders: super::super::messages::RouteLoaders,
         ) -> (Router, ProposalAnswerLocks) {
+            self.router_with_loaders_and_cache(
+                message_loaders,
+                SessionEnrichmentCache::new(self.resume_updates.clone()),
+            )
+        }
+
+        fn router_with_loaders_and_cache(
+            &self,
+            message_loaders: super::super::messages::RouteLoaders,
+            pull_request_cache: SessionEnrichmentCache,
+        ) -> (Router, ProposalAnswerLocks) {
             let proposal_answer_locks = ProposalAnswerLocks::default();
+            let (process_is_alive, current_peer_pid) = self.process_resolvers();
             let router = router_with_state(ActionState {
                 sessions_dir: Some(self.temp_dir.path().join("sessions")),
                 attachment_dir: Some(self.temp_dir.path().join("attachments")),
                 runtime: self.runtime.clone(),
+                pull_request_cache,
                 close_checks_inspector: test_close_checks_inspector(),
                 vibe_config: Arc::new(Config::default),
                 repo_identity: Arc::new(|_| None),
@@ -879,14 +958,32 @@ mod tests {
                 bang_command_locks: KeyedMutexRegistry::default(),
                 interrupt_locks: InterruptLocks::default(),
                 resume_locks: KeyedMutexRegistry::default(),
-                resume_pending: super::resume::PendingSessionResumes::default(),
+                session_action_locks: self.session_action_locks.clone(),
+                resume_pending: super::resume::PendingSessionResumes::new(
+                    self.resume_updates.clone(),
+                ),
+                restart_retries: RestartWhenIdleRetryScheduler::default(),
+                restart_shutdown: None,
+                process_is_alive,
+                current_peer_pid,
+                restart_all_liveness: super::restart_all::fake_inspector(
+                    self.restart_all_liveness_values.clone(),
+                ),
+                restart_all_when_idle_lock: Arc::new(tokio::sync::Mutex::new(())),
                 message_loaders,
             });
             (router, proposal_answer_locks)
         }
 
-        fn save_session(&self, session: &Session) {
+        pub(super) fn save_session(&self, session: &Session) {
             store::save_session_to(&self.temp_dir.path().join("sessions"), session).unwrap();
+        }
+
+        fn record_session_start(&self, session: &Session) {
+            let sessions_dir = self.temp_dir.path().join("sessions");
+            let lock = store::lock_session_for_update(&sessions_dir, &session.session_id).unwrap();
+            lock.record_watch_web_session_start(true).unwrap();
+            lock.save(session).unwrap();
         }
 
         fn save_pending_permission_request(
@@ -905,7 +1002,7 @@ mod tests {
             );
         }
 
-        fn save_pending_permission_request_with_input(
+        pub(super) fn save_pending_permission_request_with_input(
             &self,
             session: &mut Session,
             agent_key: &str,
@@ -926,7 +1023,7 @@ mod tests {
             lock.save(session).unwrap();
         }
 
-        fn load_session(&self, session_id: &str) -> Session {
+        pub(super) fn load_session(&self, session_id: &str) -> Session {
             store::load_session_from(&self.temp_dir.path().join("sessions"), session_id)
                 .unwrap()
                 .unwrap()
@@ -934,6 +1031,14 @@ mod tests {
 
         fn set_pane_command(&self, command: Option<&str>) {
             *self.runtime.pane_command.lock().unwrap() = command.map(str::to_string);
+        }
+
+        fn set_pane_snapshot(&self, snapshot: &str) {
+            *self.runtime.pane_snapshot.lock().unwrap() = Some(snapshot.to_string());
+        }
+
+        fn set_pane_snapshot_error(&self, error: &str) {
+            *self.runtime.pane_snapshot_error.lock().unwrap() = Some(error.to_string());
         }
 
         fn set_pane_has_agent_process(&self, has_agent_process: bool) {
@@ -944,7 +1049,7 @@ mod tests {
             *self.runtime.pane_command_matches.lock().unwrap() = matches;
         }
 
-        fn set_message_error(&self, message: &str) {
+        pub(super) fn set_message_error(&self, message: &str) {
             *self.runtime.message_error.lock().unwrap() = Some(message.to_string());
         }
 
@@ -972,7 +1077,7 @@ mod tests {
             *self.runtime.close_error.lock().unwrap() = Some(error);
         }
 
-        fn set_after_message(&self, callback: impl FnOnce() + Send + 'static) {
+        pub(super) fn set_after_message(&self, callback: impl FnOnce() + Send + 'static) {
             *self.runtime.after_message.lock().unwrap() = Some(Box::new(callback));
         }
 
@@ -1014,16 +1119,23 @@ mod tests {
     }
 
     #[fixture]
-    fn action_context() -> ActionContext {
+    pub(super) fn action_context() -> ActionContext {
         let temp_dir = TempDir::new().unwrap();
         let runtime = Arc::new(FakeRuntime::default());
         *runtime.sessions_dir.lock().unwrap() = Some(temp_dir.path().join("sessions"));
-        ActionContext { temp_dir, runtime }
+        ActionContext {
+            temp_dir,
+            runtime,
+            resume_updates: super::super::EnrichmentUpdates::new(),
+            process_is_alive: Arc::new(Mutex::new(false)),
+            current_peer_pid: Arc::new(Mutex::new(None)),
+            session_action_locks: SessionActionLocks::default(),
+            restart_all_liveness_values: Arc::new(Mutex::new(std::collections::HashMap::new())),
+        }
     }
 
     fn empty_message_loaders() -> super::super::messages::RouteLoaders {
         super::super::messages::RouteLoaders::new(
-            |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_| Ok(Vec::new()),
             |_, _| Ok(()),
@@ -1031,7 +1143,7 @@ mod tests {
         )
     }
 
-    fn session(session_id: &str) -> Session {
+    pub(super) fn session(session_id: &str) -> Session {
         Session {
             launch_id: None,
             session_id: session_id.to_string(),
@@ -1042,7 +1154,7 @@ mod tests {
             crit_not_waiting_urls: Default::default(),
             web_uis: Vec::new(),
             pending_human_review_ids: BTreeSet::new(),
-            cwd: PathBuf::from("/tmp/example"),
+            cwd: PathBuf::from("."),
             transcript_path: None,
             tty: None,
             tmux_info: Some(TmuxInfo {
@@ -1078,10 +1190,18 @@ mod tests {
             engine: Engine::Claude,
             model: None,
             effort: None,
+            persistent_skill: None,
         }
     }
 
     async fn response_snapshot(response: Response<Body>, context: &ActionContext) -> Value {
+        response_snapshot_with_startup_at(response, context).await.0
+    }
+
+    async fn response_snapshot_with_startup_at(
+        response: Response<Body>,
+        context: &ActionContext,
+    ) -> (Value, Option<String>) {
         let status = response.status().as_u16();
         let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         let mut calls = context.runtime.calls.lock().unwrap().clone();
@@ -1112,14 +1232,27 @@ mod tests {
             }
         }
         let mut body = serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null);
+        let startup_at = body
+            .get("startupAt")
+            .and_then(Value::as_str)
+            .map(|timestamp| {
+                chrono::DateTime::parse_from_rfc3339(timestamp).expect("startupAt uses RFC 3339");
+                timestamp.to_string()
+            });
         if let Some(queued_prompt_id) = body.get_mut("queuedPromptId") {
             *queued_prompt_id = Value::String("<message-id>".to_string());
         }
-        json!({
-            "status": status,
-            "body": body,
-            "calls": calls,
-        })
+        if let Some(startup_at) = body.get_mut("startupAt") {
+            *startup_at = Value::String("<startup-at>".to_string());
+        }
+        (
+            json!({
+                "status": status,
+                "body": body,
+                "calls": calls,
+            }),
+            startup_at,
+        )
     }
 
     fn normalized_queued_prompts(
@@ -2040,6 +2173,7 @@ mod tests {
                         "interrupt": false,
                         "openInTerminal": true,
                         "rewind": false,
+                        "restart": true,
                     },
                     "calls": [],
                 }),
@@ -2093,6 +2227,7 @@ mod tests {
                     "interrupt": enabled,
                     "openInTerminal": true,
                     "rewind": matches!(status, SessionStatus::Stopped | SessionStatus::Paused),
+                    "restart": true,
                 },
                 "calls": [],
             }),
@@ -2143,22 +2278,86 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(
-            response_snapshot(response, &action_context).await,
-            json!({
-                "status": StatusCode::OK.as_u16(),
-                "body": {
-                    "message": status != SessionStatus::Ended,
-                    "answerQuestion": false,
-                    "resume": matches!(status, SessionStatus::Ended | SessionStatus::Paused)
-                        && has_pane,
-                    "interrupt": status == SessionStatus::Running,
-                    "openInTerminal": has_pane,
-                    "rewind": rewind_available,
-                },
-                "calls": [],
-            }),
-        );
+        let can_restart = !matches!(status, SessionStatus::Ended | SessionStatus::Paused)
+            && has_pane
+            && !sweep_signaled;
+        let mut expected = json!({
+            "status": StatusCode::OK.as_u16(),
+            "body": {
+                "message": status != SessionStatus::Ended,
+                "answerQuestion": false,
+                "resume": matches!(status, SessionStatus::Ended | SessionStatus::Paused)
+                    && has_pane,
+                "interrupt": status == SessionStatus::Running,
+                "openInTerminal": has_pane,
+                "rewind": rewind_available,
+            },
+            "calls": [],
+        });
+        if can_restart {
+            expected["body"]["restart"] = json!(true);
+        }
+        if status == SessionStatus::Paused && !has_pane {
+            expected["body"]["resumeDisabledReason"] = json!("noTmux");
+        }
+        assert_eq!(response_snapshot(response, &action_context).await, expected);
+    }
+
+    #[rstest]
+    #[case::working_directory_is_available(true, true, true, None)]
+    #[case::working_directory_is_missing(true, false, false, Some("workingDirectoryMissing"))]
+    #[case::tmux_is_missing(false, true, false, Some("noTmux"))]
+    #[case::tmux_and_working_directory_are_missing(false, false, false, Some("noTmux"))]
+    #[tokio::test]
+    async fn resume_capability_requires_tmux_and_an_existing_working_directory(
+        #[case] has_tmux: bool,
+        #[case] has_working_directory: bool,
+        #[case] expected_resume: bool,
+        #[case] expected_disabled_reason: Option<&str>,
+        action_context: ActionContext,
+    ) {
+        let mut session = session("sample-session");
+        session.status = SessionStatus::Ended;
+        session.cwd = if has_working_directory {
+            action_context.temp_dir.path().to_path_buf()
+        } else {
+            action_context
+                .temp_dir
+                .path()
+                .join("missing-working-directory")
+        };
+        if !has_tmux {
+            session.tmux_info = None;
+        }
+        action_context.save_session(&session);
+
+        let response = action_context
+            .router()
+            .oneshot(
+                Request::builder()
+                    .uri("/sessions/sample-session/actions")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        let mut expected = json!({
+            "status": StatusCode::OK.as_u16(),
+            "body": {
+                "message": false,
+                "answerQuestion": false,
+                "resume": expected_resume,
+                "interrupt": false,
+                "openInTerminal": has_tmux,
+                "rewind": false,
+            },
+            "calls": [],
+        });
+        if let Some(reason) = expected_disabled_reason {
+            expected["body"]["resumeDisabledReason"] = json!(reason);
+        }
+        assert_eq!(response_snapshot(response, &action_context).await, expected);
     }
 
     #[rstest]
@@ -2230,8 +2429,12 @@ mod tests {
                     later_until: None,
                     activity_snapshot: None,
                     until_activity: false,
+                    blocker_later_disabled: false,
+                    until_done_task_id: None,
+                    until_done_targets: None,
                     is_today: false,
                     is_compacting: false,
+                    restart_when_idle: false,
                     primary_task_id: Some("sample-task".to_string()),
                 }],
                 before_revision + 1,
@@ -2382,6 +2585,105 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
+    async fn close_forwards_an_unselected_choice_to_the_runtime(action_context: ActionContext) {
+        action_context.save_session(&session("sample-session"));
+        let mut child = session("sample-child");
+        child.ancestor_session_ids = vec!["sample-session".to_string()];
+        action_context.save_session(&child);
+
+        let response = action_context
+            .router()
+            .oneshot(post_empty("/sessions/sample-session/close"))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            response_snapshot(response, &action_context).await,
+            json!({
+                "status": StatusCode::OK.as_u16(),
+                "body": { "ok": true },
+                "calls": [{
+                    "kind": "close",
+                    "sessionId": "sample-session",
+                    "keepWorktree": false,
+                    "stopAndClose": false,
+                }],
+            }),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn close_forwards_an_explicit_keep_children_choice(action_context: ActionContext) {
+        action_context.save_session(&session("sample-session"));
+        let mut child = session("sample-child");
+        child.ancestor_session_ids = vec!["sample-session".to_string()];
+        action_context.save_session(&child);
+
+        let response = action_context
+            .router()
+            .oneshot(post(
+                "/sessions/sample-session/close",
+                json!({ "closeChildren": false }),
+            ))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            response_snapshot(response, &action_context).await,
+            json!({
+                "status": StatusCode::OK.as_u16(),
+                "body": { "ok": true },
+                "calls": [{
+                    "kind": "close",
+                    "sessionId": "sample-session",
+                    "keepWorktree": false,
+                    "stopAndClose": false,
+                    "closeChildren": false,
+                }],
+            }),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn close_resolves_replaced_session_before_locking_and_closing(
+        action_context: ActionContext,
+    ) {
+        let mut replaced = session("replaced-session");
+        replaced.status = SessionStatus::Ended;
+        let mut current = session("current-session");
+        current.status = SessionStatus::Stopped;
+        store::save_rewind_sessions(
+            &action_context.temp_dir.path().join("sessions"),
+            &replaced,
+            &current,
+        )
+        .unwrap();
+
+        let response = action_context
+            .router()
+            .oneshot(post_empty("/sessions/replaced-session/close"))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            response_snapshot(response, &action_context).await,
+            json!({
+                "status": StatusCode::OK.as_u16(),
+                "body": { "ok": true },
+                "calls": [{
+                    "kind": "close",
+                    "sessionId": "current-session",
+                    "keepWorktree": false,
+                    "stopAndClose": false,
+                }],
+            }),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
     async fn close_forwards_the_confirmed_stop_and_close_choice(action_context: ActionContext) {
         let mut session = session("sample-session");
         session.status = SessionStatus::Running;
@@ -2390,7 +2692,7 @@ mod tests {
             .router()
             .oneshot(post(
                 "/sessions/sample-session/close",
-                json!({ "stopAndClose": true }),
+                json!({ "stopAndClose": true, "closeChildren": true }),
             ))
             .await
             .unwrap();
@@ -2405,6 +2707,7 @@ mod tests {
                     "sessionId": "sample-session",
                     "keepWorktree": false,
                     "stopAndClose": true,
+                    "closeChildren": true,
                 }],
             }),
         );
@@ -2701,6 +3004,83 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
+    async fn close_forwards_confirmed_discard_to_common_close(action_context: ActionContext) {
+        action_context.save_session(&session("sample-session"));
+        let discard = json!({
+            "sample-session": {
+                "path": "/fictional/worktree",
+                "branch": "feature/fictional",
+                "changes": [{ "status": "M", "path": "src/fictional.rs" }],
+                "commits": ["sha-a"],
+            },
+        });
+        let response = action_context
+            .router()
+            .oneshot(post(
+                "/sessions/sample-session/close",
+                json!({ "discard": discard }),
+            ))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            response_snapshot(response, &action_context).await,
+            json!({
+                "status": StatusCode::OK.as_u16(),
+                "body": { "ok": true },
+                "calls": [{
+                    "kind": "close",
+                    "sessionId": "sample-session",
+                    "keepWorktree": false,
+                    "stopAndClose": false,
+                    "discard": {
+                        "sample-session": {
+                            "path": "/fictional/worktree",
+                            "branch": "feature/fictional",
+                            "changes": [{ "status": "M", "path": "src/fictional.rs" }],
+                            "commits": ["sha-a"],
+                        },
+                    },
+                }],
+            }),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn close_rejects_keep_worktree_with_discard(action_context: ActionContext) {
+        action_context.save_session(&session("sample-session"));
+        let response = action_context
+            .router()
+            .oneshot(post(
+                "/sessions/sample-session/close",
+                json!({
+                    "keepWorktree": true,
+                    "discard": {
+                        "sample-session": {
+                            "path": "/fictional/worktree",
+                            "branch": "feature/fictional",
+                            "changes": [],
+                            "commits": [],
+                        },
+                    },
+                }),
+            ))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            response_snapshot(response, &action_context).await,
+            json!({
+                "status": StatusCode::BAD_REQUEST.as_u16(),
+                "body": { "error": "keepWorktree cannot be combined with discarding the target worktree" },
+                "calls": [],
+            }),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
     async fn close_returns_unmerged_worktree_choice_with_the_reason(action_context: ActionContext) {
         action_context.save_session(&session("sample-session"));
         action_context.set_close_unmerged_worktree(true);
@@ -2721,6 +3101,9 @@ mod tests {
                     "checks": {
                         "path": "/fictional/worktree",
                         "files": ["src/fictional.rs"],
+                        "changes": [{ "status": "M", "path": "src/fictional.rs" }],
+                        "commits": [],
+                        "commitInspectionUnavailable": false,
                         "branch": "feature/fictional",
                         "merged": false,
                         "reason": "pull request is open",
@@ -2729,6 +3112,7 @@ mod tests {
                             { "pid": 23456, "name": "fictional-worker" },
                         ],
                         "processInspectionUnavailable": false,
+                        "worktrees": [],
                     },
                 },
                 "calls": [{
@@ -2755,6 +3139,13 @@ mod tests {
         false,
         "Worktree '/fictional/worktree' contains running processes: 23456 (fictional-worker). Stop them and retry, or close the session while keeping the worktree.",
         "worktree_process_guard"
+    )]
+    #[case::discard_confirmation_mismatch(
+        FakeCloseFailure::DiscardMismatch,
+        false,
+        false,
+        "Worktree changed since discard confirmation; review the current close checks and retry",
+        "close_checks_changed"
     )]
     #[case::stop_and_close_dirty_preflight_keeps_the_session_agent(
         FakeCloseFailure::DirtyWorktree,
@@ -2808,6 +3199,9 @@ mod tests {
                     "checks": {
                         "path": "/fictional/worktree",
                         "files": ["src/fictional.rs"],
+                        "changes": [{ "status": "M", "path": "src/fictional.rs" }],
+                        "commits": [],
+                        "commitInspectionUnavailable": false,
                         "branch": "feature/fictional",
                         "merged": false,
                         "reason": "pull request is open",
@@ -2820,6 +3214,7 @@ mod tests {
                             ])
                         },
                         "processInspectionUnavailable": false,
+                        "worktrees": [],
                     },
                 },
                 "calls": [{

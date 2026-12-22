@@ -78,6 +78,8 @@ pub(crate) fn read_output_tail(
                 if cancelled.load(Ordering::Acquire) {
                     break;
                 }
+                // This polls the nonblocking pipe; poll(2) or kqueue readability plus a cancellation wakeup can replace it.
+                // ast-grep-ignore: no-polling-timer
                 thread::sleep(options.poll_interval);
                 continue;
             }

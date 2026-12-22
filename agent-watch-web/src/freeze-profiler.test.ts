@@ -1,8 +1,16 @@
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { type LongTaskReport, startFreezeProfiler } from '#freeze-profiler'
 import { aggregateSamples } from '#freeze-profiler-aggregation'
 import { postLongTaskReport } from '#freeze-profiler-http'
+
+const enabledStorageKey = 'agent-watch-web:freeze-profiler-enabled'
+
+beforeEach(() => {
+  const localStorage = createStorageFake()
+  localStorage.setItem(enabledStorageKey, 'true')
+  vi.stubGlobal('window', { localStorage })
+})
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -303,6 +311,39 @@ it.each(longTaskScenarios)(
   },
 )
 
+it.each([
+  {
+    name: 'the opt-in key is missing',
+    setup: () => {
+      window.localStorage.removeItem(enabledStorageKey)
+    },
+  },
+  {
+    name: 'storage cannot be read',
+    setup: () => {
+      vi.stubGlobal('window', {
+        localStorage: createStorageFake({ throwOnRead: true }),
+      })
+    },
+  },
+])('does not profile long tasks when $name', ({ setup }) => {
+  setup()
+  const { fetchMock, observerOptions, profilerConstructions, setInterval } =
+    installProfilerEnvironment(performance.now(), {})
+
+  startFreezeProfiler()
+
+  expect(
+    profilerSnapshot(
+      observerOptions(),
+      fetchMock.mock.calls,
+      [],
+      profilerConstructions(),
+      setInterval.mock.calls,
+    ),
+  ).toEqual(profilerSnapshot(undefined, [], [], 0, []))
+})
+
 it('sends timing when a buffered task predates the first profile', async () => {
   const taskStart = performance.now() - 2_000
   const { deliverLongTasks, fetchMock, observerOptions } =
@@ -433,7 +474,10 @@ it('does not create an observer when the browser does not expose Profiler', () =
     }
   }
 
-  vi.stubGlobal('window', { Profiler: undefined })
+  vi.stubGlobal('window', {
+    localStorage: window.localStorage,
+    Profiler: undefined,
+  })
   vi.stubGlobal('PerformanceObserver', TestPerformanceObserver)
 
   startFreezeProfiler()
@@ -451,12 +495,26 @@ function longTaskEntry(startTime: number): PerformanceEntry {
   }
 }
 
-function profilerSnapshot<ObserverOptions, FetchCalls, Warnings>(
+function profilerSnapshot<
+  ObserverOptions,
+  FetchCalls,
+  Warnings,
+  ProfilerConstructions = undefined,
+  RotationCalls = undefined,
+>(
   observerOptions: ObserverOptions,
   fetchCalls: FetchCalls,
   warnings: Warnings,
+  profilerConstructions?: ProfilerConstructions,
+  rotationCalls?: RotationCalls,
 ) {
-  return { observerOptions, fetchCalls, warnings }
+  return {
+    observerOptions,
+    fetchCalls,
+    warnings,
+    profilerConstructions,
+    rotationCalls,
+  }
 }
 
 type ProfilerEnvironmentOptions = {
@@ -468,6 +526,7 @@ function installProfilerEnvironment(
   sampleTimestamp: number,
   options: ProfilerEnvironmentOptions,
 ) {
+  const localStorage = window.localStorage
   let profilerConstructions = 0
   let profilerStops = 0
   let observerOptions: PerformanceObserverInit | undefined
@@ -547,6 +606,7 @@ function installProfilerEnvironment(
   })
 
   vi.stubGlobal('window', {
+    localStorage,
     Profiler: TestProfiler,
     setInterval,
     clearInterval: vi.fn(),
@@ -559,8 +619,28 @@ function installProfilerEnvironment(
     fetchMock,
     fetchStarted,
     observerOptions: () => observerOptions,
+    profilerConstructions: () => profilerConstructions,
     profilerCreationError,
     profilerStopError,
+    setInterval,
     triggerRotation,
+  }
+}
+
+function createStorageFake(options: { throwOnRead?: boolean } = {}) {
+  const values = new Map<string, string>()
+  return {
+    getItem(key: string) {
+      if (options.throwOnRead === true) {
+        throw new Error('Storage is unavailable')
+      }
+      return values.get(key) ?? null
+    },
+    removeItem(key: string) {
+      values.delete(key)
+    },
+    setItem(key: string, value: string) {
+      values.set(key, value)
+    },
   }
 }
