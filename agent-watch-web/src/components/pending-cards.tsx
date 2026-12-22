@@ -27,6 +27,7 @@ import {
   useSessionElapsedStartedAt,
   useSessionElapsedStore,
 } from '#components/session-elapsed-context'
+import { usePendingCardSelection } from '#components/use-pending-card-selection'
 import { WebUiPane } from '#components/web-ui-pane'
 import type { PendingCard, Session, SessionActions } from '#types'
 import { useLiveElapsedOffsetSeconds } from '#use-live-elapsed-offset-seconds'
@@ -146,8 +147,6 @@ export function PendingCards({
     ? []
     : pendingReviews(sessions, session.id, elapsedStore)
   const [open, setOpen] = useState(defaultOpen)
-  const [selectionKey, setSelectionKey] = useState<string | null>(null)
-  const previousItemKeys = useRef<string[]>([])
   const [crit, setCrit] = useState<{
     url: string
     exposedUrl: string | null
@@ -175,25 +174,10 @@ export function PendingCards({
       left.key.localeCompare(right.key, 'en'),
   )
   const itemKeys = items.map(({ key }) => key)
-  const itemKeysSignature = itemKeys.join('\u0000')
-  const currentItemKeys = new Set(itemKeys)
-  const selectedIndex = items.findIndex(({ key }) => key === selectionKey)
-  const previousSelectionIndex =
-    !open || selectionKey === null
-      ? -1
-      : previousItemKeys.current.indexOf(selectionKey)
-  const nextAfterSelection =
-    previousSelectionIndex < 0
-      ? undefined
-      : previousItemKeys.current
-          .slice(previousSelectionIndex + 1)
-          .find((key) => currentItemKeys.has(key))
-  const expandedKey = open
-    ? selectedIndex >= 0
-      ? selectionKey
-      : (nextAfterSelection ?? itemKeys[0])
-    : null
-  const openIndex = items.findIndex(({ key }) => key === expandedKey)
+  const { expandedKey, openIndex, setSelectionKey } = usePendingCardSelection(
+    itemKeys,
+    open,
+  )
   const active = items.filter((item) => !isLater(item))
   const later = items.filter(isLater)
   const isOnlyLater = active.length === 0 && later.length > 0
@@ -216,18 +200,6 @@ export function PendingCards({
       : counts.join(' · ')
   const kind = single ? kindOf(mainItem) : head
   const lineLabel = isOnlyLater ? (single ? 'To-do · later' : head) : kind
-
-  useEffect(() => {
-    if (!open) {
-      if (selectionKey !== null) setSelectionKey(null)
-      previousItemKeys.current =
-        itemKeysSignature === '' ? [] : itemKeysSignature.split('\u0000')
-      return
-    }
-    if (selectionKey !== expandedKey) setSelectionKey(expandedKey ?? null)
-    previousItemKeys.current =
-      itemKeysSignature === '' ? [] : itemKeysSignature.split('\u0000')
-  }, [expandedKey, itemKeysSignature, open, selectionKey])
 
   useEffect(() => {
     if (items.length === 0 && open) setOpen(false)
@@ -492,10 +464,13 @@ export function PendingCards({
       {crit === null
         ? null
         : createPortal(
-            <CritFullscreenPane
+            <WebUiPane
+              name="crit"
               url={crit.url}
               exposedUrl={crit.exposedUrl}
-              isMobile={isMobile}
+              size={isMobile ? 'phone' : 'desktop'}
+              defaultFullscreen
+              closeOnExitFullscreen
               onClose={() => {
                 setCrit(null)
               }}
@@ -514,28 +489,4 @@ function cardMessage(card: PendingCard) {
         ...item,
         sourceSession: { id: card.sessionId, title: card.sessionTitle },
       }
-}
-
-function CritFullscreenPane({
-  url,
-  exposedUrl,
-  isMobile,
-  onClose,
-}: {
-  url: string
-  exposedUrl: string | null
-  isMobile: boolean
-  onClose: () => void
-}) {
-  return (
-    <WebUiPane
-      name="crit"
-      url={url}
-      exposedUrl={exposedUrl}
-      size={isMobile ? 'phone' : 'desktop'}
-      defaultFullscreen
-      closeOnExitFullscreen
-      onClose={onClose}
-    />
-  )
 }
