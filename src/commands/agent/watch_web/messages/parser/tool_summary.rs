@@ -1,5 +1,7 @@
 use std::path::Path;
 
+use chrono::{DateTime, Utc};
+
 use super::super::{ChatItem, ToolGroupItem, ToolOperation};
 
 #[derive(Clone, Default)]
@@ -8,21 +10,32 @@ pub(in crate::commands::agent::watch_web::messages) struct ToolSummary {
     edited_files: Vec<String>,
     operations: Vec<ToolOperation>,
     group_items: Vec<ToolGroupItem>,
+    /// Record time of the first group item. Later items must not move it.
+    timestamp: Option<DateTime<Utc>>,
 }
 
 impl ToolSummary {
-    pub(super) fn record(&mut self, name: &str, input: Option<&serde_json::Value>, failed: bool) {
+    pub(super) fn record(
+        &mut self,
+        name: &str,
+        input: Option<&serde_json::Value>,
+        failed: bool,
+        timestamp: Option<DateTime<Utc>>,
+    ) {
         self.actions += 1;
         let operation = ToolOperation {
             tool: name.to_owned(),
             target: operation_target(name, input),
             failed,
         };
-        self.group_items.push(ToolGroupItem::ToolUse {
-            tool: operation.tool.clone(),
-            target: operation.target.clone(),
-            failed: operation.failed,
-        });
+        self.push_group_item(
+            ToolGroupItem::ToolUse {
+                tool: operation.tool.clone(),
+                target: operation.target.clone(),
+                failed: operation.failed,
+            },
+            timestamp,
+        );
         self.operations.push(operation);
         if matches!(name, "Edit" | "Write" | "MultiEdit" | "NotebookEdit")
             && let Some(path) = input
@@ -34,22 +47,44 @@ impl ToolSummary {
         }
     }
 
-    pub(super) fn record_codex_action(&mut self, action: CodexToolSummaryRecord) {
+    pub(super) fn record_codex_action(
+        &mut self,
+        action: CodexToolSummaryRecord,
+        timestamp: Option<DateTime<Utc>>,
+    ) {
         self.actions += 1;
-        self.group_items.push(ToolGroupItem::ToolUse {
-            tool: action.operation.tool.clone(),
-            target: action.operation.target.clone(),
-            failed: action.operation.failed,
-        });
+        self.push_group_item(
+            ToolGroupItem::ToolUse {
+                tool: action.operation.tool.clone(),
+                target: action.operation.target.clone(),
+                failed: action.operation.failed,
+            },
+            timestamp,
+        );
         self.operations.push(action.operation);
         self.record_codex_edited_files(action.edited_files);
     }
 
-    pub(super) fn record_thinking(&mut self, text: String, duration_ms: Option<u64>) {
-        self.group_items.push(ToolGroupItem::Thinking {
-            text,
-            thinking_duration_ms: duration_ms,
-        });
+    pub(super) fn record_thinking(
+        &mut self,
+        text: String,
+        duration_ms: Option<u64>,
+        timestamp: Option<DateTime<Utc>>,
+    ) {
+        self.push_group_item(
+            ToolGroupItem::Thinking {
+                text,
+                thinking_duration_ms: duration_ms,
+            },
+            timestamp,
+        );
+    }
+
+    fn push_group_item(&mut self, item: ToolGroupItem, timestamp: Option<DateTime<Utc>>) {
+        if self.group_items.is_empty() {
+            self.timestamp = timestamp;
+        }
+        self.group_items.push(item);
     }
 
     pub(super) fn take_pending_thinking(&mut self) -> Vec<ToolGroupItem> {
@@ -70,6 +105,7 @@ impl ToolSummary {
     }
 
     pub(super) fn flush_into(&mut self, items: &mut Vec<ChatItem>) {
+        let timestamp = self.timestamp.map(|timestamp| timestamp.to_rfc3339());
         if self.actions == 0 {
             let group_items = std::mem::take(&mut self.group_items);
             let thought_count = group_items
@@ -81,6 +117,7 @@ impl ToolSummary {
                     summary: format!("Thought ×{thought_count}"),
                     operations: Vec::new(),
                     items: group_items,
+                    timestamp,
                 });
             }
             *self = Self::default();
@@ -149,11 +186,13 @@ impl ToolSummary {
                 summary,
                 operations,
                 items: group_items,
+                timestamp,
             });
         } else {
             items.push(ChatItem::ToolSummary {
                 summary,
                 operations,
+                timestamp,
             });
         }
         *self = Self::default();
@@ -310,11 +349,51 @@ pub(super) fn tool_target(name: &str, input: Option<&serde_json::Value>) -> Opti
 
 #[cfg(test)]
 mod tests {
+    use chrono::{DateTime, Utc};
     use rstest::rstest;
     use serde_json::json;
 
     use super::{ToolSummary, operation_target};
     use crate::commands::agent::watch_web::messages::{ChatItem, ToolGroupItem, ToolOperation};
+
+    fn time(value: &str) -> DateTime<Utc> {
+        value.parse().unwrap()
+    }
+
+    #[rstest]
+    #[case::timed_first_tool(Some("2026-06-01T12:00:00Z"), Some("2026-06-01T12:00:00+00:00"))]
+    #[case::untimed_first_tool(None, None)]
+    fn summary_takes_the_time_of_its_first_tool(
+        #[case] first: Option<&str>,
+        #[case] expected: Option<&str>,
+    ) {
+        let mut summary = ToolSummary::default();
+        summary.record("Read", None, false, first.map(time));
+        summary.record("Grep", None, false, Some(time("2026-06-01T12:05:00Z")));
+        let mut items = Vec::new();
+
+        summary.flush_into(&mut items);
+
+        assert_eq!(
+            items,
+            vec![ChatItem::ToolSummary {
+                summary: "Read ×1  Grep ×1".to_string(),
+                operations: vec![
+                    ToolOperation {
+                        tool: "Read".to_string(),
+                        target: None,
+                        failed: false,
+                    },
+                    ToolOperation {
+                        tool: "Grep".to_string(),
+                        target: None,
+                        failed: false,
+                    },
+                ],
+                timestamp: expected.map(str::to_string),
+            }]
+        );
+    }
 
     #[rstest]
     #[case::singular(1, "Read ×1")]
@@ -322,7 +401,7 @@ mod tests {
     fn summary_groups_repeated_tool_calls_by_count(#[case] count: usize, #[case] expected: &str) {
         let mut summary = ToolSummary::default();
         for _ in 0..count {
-            summary.record("Read", None, false);
+            summary.record("Read", None, false, None);
         }
         let mut items = Vec::new();
 
@@ -339,6 +418,7 @@ mod tests {
                         failed: false,
                     })
                     .collect(),
+                timestamp: None,
             }]
         );
     }
@@ -346,13 +426,23 @@ mod tests {
     #[test]
     fn summarizes_edited_files_tool_counts_and_failed_calls() {
         let mut summary = ToolSummary::default();
-        summary.record("Edit", Some(&json!({"file_path": "src/queue.rs"})), false);
-        summary.record("Edit", Some(&json!({"file_path": "src/mod.rs"})), false);
+        summary.record(
+            "Edit",
+            Some(&json!({"file_path": "src/queue.rs"})),
+            false,
+            None,
+        );
+        summary.record(
+            "Edit",
+            Some(&json!({"file_path": "src/mod.rs"})),
+            false,
+            None,
+        );
         for _ in 0..3 {
-            summary.record("Read", None, false);
+            summary.record("Read", None, false, None);
         }
-        summary.record("Grep", None, false);
-        summary.record("Bash", None, true);
+        summary.record("Grep", None, false, None);
+        summary.record("Bash", None, true, None);
         let mut items = Vec::new();
 
         summary.flush_into(&mut items);
@@ -398,6 +488,7 @@ mod tests {
                         failed: true,
                     },
                 ],
+                timestamp: None,
             }]
         );
     }
@@ -405,7 +496,12 @@ mod tests {
     #[test]
     fn tool_failure_count_uses_operation_flags_instead_of_command_text() {
         let mut summary = ToolSummary::default();
-        summary.record("Bash", Some(&json!({"command": "printf 'failed'"})), false);
+        summary.record(
+            "Bash",
+            Some(&json!({"command": "printf 'failed'"})),
+            false,
+            None,
+        );
         let mut items = Vec::new();
 
         summary.flush_into(&mut items);
@@ -419,6 +515,7 @@ mod tests {
                     target: Some("printf 'failed'".to_string()),
                     failed: false,
                 }],
+                timestamp: None,
             }],
         );
     }
@@ -426,8 +523,16 @@ mod tests {
     #[test]
     fn groups_standalone_thoughts_as_a_collapsible_tool_summary() {
         let mut summary = ToolSummary::default();
-        summary.record_thinking("Review the first fixture.".to_string(), None);
-        summary.record_thinking("Review the second fixture.".to_string(), None);
+        summary.record_thinking(
+            "Review the first fixture.".to_string(),
+            None,
+            Some(time("2026-06-01T12:00:00Z")),
+        );
+        summary.record_thinking(
+            "Review the second fixture.".to_string(),
+            None,
+            Some(time("2026-06-01T12:05:00Z")),
+        );
         let mut items = Vec::new();
 
         summary.flush_into(&mut items);
@@ -447,6 +552,7 @@ mod tests {
                         thinking_duration_ms: None,
                     },
                 ],
+                timestamp: Some("2026-06-01T12:00:00+00:00".to_string()),
             }],
         );
     }
@@ -454,8 +560,8 @@ mod tests {
     #[test]
     fn puts_thought_count_before_grouped_tool_activity() {
         let mut summary = ToolSummary::default();
-        summary.record_thinking("Review the fictional request.".to_string(), None);
-        summary.record("Read", None, false);
+        summary.record_thinking("Review the fictional request.".to_string(), None, None);
+        summary.record("Read", None, false, None);
         let mut items = Vec::new();
 
         summary.flush_into(&mut items);
@@ -480,6 +586,7 @@ mod tests {
                         failed: false,
                     },
                 ],
+                timestamp: None,
             }],
         );
     }

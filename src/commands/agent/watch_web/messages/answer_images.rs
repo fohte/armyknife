@@ -528,7 +528,11 @@ mod tests {
     }
 
     fn assistant(text: String) -> ChatItem {
-        ChatItem::Assistant { id: None, text }
+        ChatItem::Assistant {
+            id: None,
+            text,
+            timestamp: None,
+        }
     }
 
     fn todo(seq: i64, detail: Option<String>, comment: Option<String>) -> ChatItem {

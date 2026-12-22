@@ -672,6 +672,7 @@ mod tests {
             vec![ChatItem::Assistant {
                 id: None,
                 text: "Recovered conversation.".to_string(),
+                timestamp: None,
             }],
         );
     }
@@ -810,7 +811,7 @@ mod tests {
         let expected_initial = json!({
             "messages": [
                 {"type": "user", "text": "Earlier message.", "timestamp": "2026-01-01T00:00:01+00:00"},
-                {"type": "assistant", "text": "Assistant response."},
+                {"type": "assistant", "text": "Assistant response.", "timestamp": "2026-01-01T00:00:03+00:00"},
                 {"type": "user", "text": "Later message.", "timestamp": "2026-01-01T00:00:05+00:00"},
             ],
             "backgroundTasks": [],
@@ -822,7 +823,7 @@ mod tests {
         let expected_refreshed = json!({
             "messages": [
                 {"type": "user", "text": "Earlier message.", "timestamp": "2026-01-01T00:00:01+00:00"},
-                {"type": "assistant", "text": "Assistant response."},
+                {"type": "assistant", "text": "Assistant response.", "timestamp": "2026-01-01T00:00:03+00:00"},
                 {
                     "type": "file_attachment",
                     "files": [{
@@ -853,7 +854,7 @@ mod tests {
         });
         let expected_ranged = json!({
             "messages": [
-                {"type": "assistant", "text": "Assistant response."},
+                {"type": "assistant", "text": "Assistant response.", "timestamp": "2026-01-01T00:00:03+00:00"},
                 {
                     "type": "file_attachment",
                     "files": [{
@@ -1083,7 +1084,7 @@ mod tests {
                 Some("application/json".to_string()),
                 json!({
                     "messages": [
-                        {"type": "assistant", "text": "Before the denials."},
+                        {"type": "assistant", "text": "Before the denials.", "timestamp": "2026-06-01T12:00:00+00:00"},
                         {
                             "type": "permission_denied",
                             "seq": 1,
@@ -1120,7 +1121,7 @@ mod tests {
                             "resolved": false,
                             "resolution": null,
                         },
-                        {"type": "assistant", "text": "After the denials."},
+                        {"type": "assistant", "text": "After the denials.", "timestamp": "2026-06-01T12:03:00+00:00"},
                         {
                             "type": "permission_denied",
                             "seq": 2,
@@ -3746,6 +3747,7 @@ mod tests {
                                 "target": "cargo check --example sample && a agent peer notify -m 'Synthetic request.' fixture-target-id",
                                 "failed": false,
                             }],
+                            "timestamp": "2026-06-01T12:00:02+00:00",
                         },
                     ],
                     "backgroundTasks": [],
@@ -3812,7 +3814,7 @@ mod tests {
                 Some("application/json".to_string()),
                 json!({
                     "messages": [
-                        {"type": "assistant", "text": "Before delivery."},
+                        {"type": "assistant", "text": "Before delivery.", "timestamp": "2026-06-01T12:00:00+00:00"},
                         {
                             "type": "peer",
                             "direction": "to",
@@ -3821,7 +3823,7 @@ mod tests {
                             "timestamp": "2026-06-01T12:00:01+00:00",
                             "failed": true,
                         },
-                        {"type": "assistant", "text": "After delivery."},
+                        {"type": "assistant", "text": "After delivery.", "timestamp": "2026-06-01T12:00:02+00:00"},
                     ],
                     "backgroundTasks": [],
                     "start": 0,

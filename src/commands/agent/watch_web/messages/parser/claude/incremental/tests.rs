@@ -346,6 +346,7 @@ fn stable_ids_match_across_full_tail_window_and_incremental_parses() {
             ChatItem::Assistant {
                 id: Some("fixture-assistant-two".to_owned()),
                 text: "Second fictional response.".to_owned(),
+                timestamp: None,
             },
         ],
         Vec::new(),
@@ -1225,14 +1226,17 @@ fn parallel_tool_result_after_an_active_followup_matches_a_full_parse_at_every_s
                     target: Some("/fixture/a".to_owned()),
                     failed: false,
                 }],
+                timestamp: Some("2026-01-01T00:00:04+00:00".to_owned()),
             },
             ChatItem::Assistant {
                 id: Some("fixture-followup".to_owned()),
                 text: "The first tool result is ready.".to_owned(),
+                timestamp: Some("2026-01-01T00:00:05+00:00".to_owned()),
             },
             ChatItem::Assistant {
                 id: Some("fixture-latest-followup".to_owned()),
                 text: "The active branch continues.".to_owned(),
+                timestamp: Some("2026-01-01T00:00:07+00:00".to_owned()),
             },
         ],
         Vec::new(),
@@ -1330,6 +1334,7 @@ fn compact_boundary_tool_result_matches_a_full_parse_at_every_split_point() {
                     target: Some("/fixture/post-compact.md".to_owned()),
                     failed: false,
                 }],
+                timestamp: Some("2026-01-01T00:00:04+00:00".to_owned()),
             },
         ],
         Vec::new(),
@@ -1371,10 +1376,12 @@ fn full_parse_keeps_a_pending_tool_result_with_a_missing_parent_when_owner_is_ac
                         target: Some("/fixture/active.md".to_owned()),
                         failed: false,
                     }],
+                    timestamp: None,
                 },
                 ChatItem::Assistant {
                     id: Some("fixture-current".to_owned()),
                     text: "Current response.".to_owned(),
+                    timestamp: None,
                 },
             ],
             Vec::new(),
@@ -1437,6 +1444,7 @@ fn chained_tool_results_match_a_full_parse_at_every_split_point() {
                         failed: false,
                     },
                 ],
+                timestamp: Some("2026-01-01T00:00:03+00:00".to_owned()),
             },
         ],
         Vec::new(),
@@ -1623,6 +1631,7 @@ fn generated_transcripts_match_full_parse_at_record_byte_and_three_chunk_splits(
                     target: Some("/fixture/root".to_owned()),
                     failed: false,
                 }],
+                timestamp: None,
             },
             ChatItem::User {
                 id: Some("fixture-prompt".to_owned()),
@@ -1666,6 +1675,7 @@ fn generated_transcripts_match_full_parse_at_record_byte_and_three_chunk_splits(
             ChatItem::Assistant {
                     id: Some("fixture-active-call".to_owned()),
                 text: "Active branch.".to_owned(),
+                timestamp: None,
             },
             ChatItem::ToolSummary {
                 summary: "Read ×1".to_owned(),
@@ -1674,10 +1684,12 @@ fn generated_transcripts_match_full_parse_at_record_byte_and_three_chunk_splits(
                     target: Some("/fixture/active-a".to_owned()),
                     failed: false,
                 }],
+                timestamp: None,
             },
             ChatItem::Assistant {
                     id: Some("fixture-active-followup".to_owned()),
                 text: "Active follow-up.".to_owned(),
+                timestamp: None,
             },
             ChatItem::ToolInProgress {
                 tool: "Read".to_owned(),
@@ -1719,6 +1731,7 @@ fn generated_transcripts_match_full_parse_at_record_byte_and_three_chunk_splits(
             ChatItem::Assistant {
                     id: Some("fixture-response".to_owned()),
                 text: "Current response.".to_owned(),
+                timestamp: None,
             },
             ChatItem::ToolInProgress {
                 tool: "Read".to_owned(),
@@ -1750,10 +1763,12 @@ fn generated_transcripts_match_full_parse_at_record_byte_and_three_chunk_splits(
             ChatItem::Assistant {
                     id: Some("fixture-future-parent".to_owned()),
                 text: "Keep the forward parent.".to_owned(),
+                timestamp: None,
             },
             ChatItem::Assistant {
                     id: Some("fixture-current-child".to_owned()),
                 text: "Keep the current response.".to_owned(),
+                timestamp: None,
             },
         ],
         Vec::new(),
@@ -1981,10 +1996,12 @@ fn old_tool_use_owner_does_not_keep_a_sibling_assistant_active_after_a_prompt() 
             ChatItem::Assistant {
                 id: Some("fixture-replacement-response".to_owned()),
                 text: "The replacement response.".to_owned(),
+                timestamp: None,
             },
             ChatItem::Assistant {
                 id: Some("fixture-replacement-followup".to_owned()),
                 text: "The replacement branch continued.".to_owned(),
+                timestamp: None,
             },
             ChatItem::ToolInProgress {
                 tool: "Read".to_owned(),
@@ -2087,6 +2104,7 @@ fn chained_tool_results_from_a_rewound_branch_match_master_output() {
                             failed: false,
                         },
                     ],
+                    timestamp: Some("2026-01-01T00:00:03+00:00".to_owned()),
                 },
                 ChatItem::User {
                     id: Some("fixture-replacement".to_owned()),
@@ -2099,6 +2117,7 @@ fn chained_tool_results_from_a_rewound_branch_match_master_output() {
                 ChatItem::Assistant {
                     id: Some("fixture-current".to_owned()),
                     text: "The replacement response.".to_owned(),
+                    timestamp: Some("2026-01-01T00:00:06+00:00".to_owned()),
                 },
             ],
             Vec::new(),
@@ -2298,6 +2317,7 @@ fn pending_sibling_renders_only_the_active_branch() {
             ChatItem::Assistant {
                 id: Some("replacement".to_owned()),
                 text: "The replacement response.".to_owned(),
+                timestamp: None,
             },
         ],
         Vec::new(),
@@ -2845,6 +2865,7 @@ fn appended_peer_delivery_resolves_queued_prompt_after_branch_reparse(
                     ChatItem::Assistant {
                         id: Some("fixture-current".to_owned()),
                         text: "Current response.".to_owned(),
+                        timestamp: None,
                     },
                     ChatItem::User {
                         id: Some("fixture-delivery".to_owned()),
@@ -2857,6 +2878,7 @@ fn appended_peer_delivery_resolves_queued_prompt_after_branch_reparse(
                     ChatItem::Assistant {
                         id: Some("fixture-final".to_owned()),
                         text: "Final response.".to_owned(),
+                        timestamp: None,
                     },
                 ],
                 Vec::new(),
@@ -2909,10 +2931,12 @@ fn inactive_peer_delivery_does_not_resolve_queued_prompt(
                     ChatItem::Assistant {
                         id: Some("fixture-current".to_owned()),
                         text: "Current response.".to_owned(),
+                        timestamp: None,
                     },
                     ChatItem::Assistant {
                         id: Some("fixture-final".to_owned()),
                         text: "Final response.".to_owned(),
+                        timestamp: None,
                     },
                     ChatItem::QueuedUser {
                         content: vec![super::super::super::super::UserContentPart::Text {
@@ -2963,6 +2987,7 @@ fn rewound_peer_delivery_with_an_in_order_child_does_not_resolve_queued_prompt(
                 ChatItem::Assistant {
                     id: Some("fixture-shared".to_owned()),
                     text: "Shared response.".to_owned(),
+                    timestamp: None,
                 },
                 ChatItem::User {
                     id: Some("fixture-replacement".to_owned()),
@@ -2975,6 +3000,7 @@ fn rewound_peer_delivery_with_an_in_order_child_does_not_resolve_queued_prompt(
                 ChatItem::Assistant {
                     id: Some("fixture-current".to_owned()),
                     text: "Keep this response.".to_owned(),
+                    timestamp: None,
                 },
                 ChatItem::QueuedUser {
                     content: vec![super::super::super::super::UserContentPart::Text {

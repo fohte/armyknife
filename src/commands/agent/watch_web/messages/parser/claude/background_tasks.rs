@@ -687,6 +687,7 @@ mod tests {
                                 failed: false,
                             },
                         ],
+                        timestamp: None,
                     },
                 ],
                 Vec::new(),
@@ -729,6 +730,7 @@ mod tests {
                             target: Some("FixtureExplorer · Review the synthetic task".to_string()),
                             failed: false,
                         }],
+                        timestamp: None,
                     },
                 ],
                 vec![BackgroundTask {
@@ -813,6 +815,7 @@ mod tests {
                             ),
                             failed: false,
                         }],
+                        timestamp: None,
                     },
                 ],
                 expected_tasks,
@@ -898,6 +901,7 @@ mod tests {
                             ),
                             failed: false,
                         }],
+                        timestamp: None,
                     },
                     ChatItem::Event {
                         kind: super::super::super::super::EventKind::System,
@@ -948,6 +952,7 @@ mod tests {
                             ),
                             failed: false,
                         }],
+                        timestamp: None,
                     },
                     ChatItem::Event {
                         kind: super::super::super::super::EventKind::System,
@@ -1015,6 +1020,7 @@ mod tests {
                     target: Some("watch fixture build".to_string()),
                     failed: false,
                 }],
+                timestamp: None,
             },
         ]
     }
