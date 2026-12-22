@@ -36,6 +36,11 @@ impl SubmitGuard {
     }
 }
 
+pub(super) async fn acquire_submit_lock(draft_path: &Path) -> anyhow::Result<SubmitGuard> {
+    let draft_path = draft_path.to_owned();
+    Ok(tokio::task::spawn_blocking(move || SubmitGuard::acquire(&draft_path)).await??)
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs::OpenOptions;
@@ -61,9 +66,4 @@ mod tests {
 
         drop(cloned_file);
     }
-}
-
-pub(super) async fn acquire_submit_lock(draft_path: &Path) -> anyhow::Result<SubmitGuard> {
-    let draft_path = draft_path.to_owned();
-    Ok(tokio::task::spawn_blocking(move || SubmitGuard::acquire(&draft_path)).await??)
 }
