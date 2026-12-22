@@ -113,6 +113,21 @@ async fn run_once(args: &SweepArgs, with_pause: bool) -> Result<()> {
     run_sweep(args, with_pause).await
 }
 
+/// Whether auto-pause applies, and the idle timeout it uses.
+fn pause_setting<'a>(args: &'a SweepArgs, config: &'a Config) -> (bool, &'a str) {
+    (
+        args.timeout.is_some() || config.agent.auto_pause.enabled,
+        args.timeout
+            .as_deref()
+            .unwrap_or(&config.agent.auto_pause.timeout),
+    )
+}
+
+fn parse_pause_timeout(value: &str) -> Result<Duration> {
+    auto_pause::parse_duration(value)
+        .with_context(|| format!("invalid agent.auto_pause.timeout `{value}`"))
+}
+
 /// Idle time after which a running Codex session without a process is taken
 /// to be orphaned.
 fn orphan_timeout(config: &Config) -> Duration {
@@ -136,11 +151,8 @@ async fn run_sweep(args: &SweepArgs, with_pause: bool) -> Result<()> {
 
     let config = config::load_config_or_default();
 
-    let pause_enabled = with_pause && (args.timeout.is_some() || config.agent.auto_pause.enabled);
-    let timeout_str = args
-        .timeout
-        .clone()
-        .unwrap_or_else(|| config.agent.auto_pause.timeout.clone());
+    let (auto_pause_on, timeout_str) = pause_setting(args, &config);
+    let pause_enabled = with_pause && auto_pause_on;
     let orphan_timeout = orphan_timeout(&config);
     let sessions_dir = store::sessions_dir()?;
     tracing::info!(
@@ -162,8 +174,7 @@ async fn run_sweep(args: &SweepArgs, with_pause: bool) -> Result<()> {
         &mut |warning| eprintln!("{warning}"),
     );
     let pause_pass = || -> Result<SweepReport> {
-        let timeout = auto_pause::parse_duration(&timeout_str)
-            .with_context(|| format!("invalid agent.auto_pause.timeout `{timeout_str}`"))?;
+        let timeout = parse_pause_timeout(timeout_str)?;
         with_live_probe(|probe| {
             sweep_impl(
                 &sessions_dir,
