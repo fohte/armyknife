@@ -310,6 +310,35 @@ mod tests {
     }
 
     #[test]
+    fn looks_only_at_the_named_sessions() {
+        let named = session(&["http://127.0.0.1:45001/review"]);
+        let other = Session {
+            session_id: "fixture-other".to_string(),
+            ..session(&["http://127.0.0.1:45002/review"])
+        };
+        let dir = sessions_dir(&named);
+        store::save_session_to(dir.path(), &other).expect("session should be saved");
+
+        let cleared = clear_stale_links_with_port_probe_and_live_crit_ports(
+            dir.path(),
+            false,
+            Some(std::slice::from_ref(&named.session_id)),
+            |_| false,
+            Some(&HashSet::new()),
+        )
+        .expect("crit cleanup pass should succeed");
+
+        assert_eq!(
+            (
+                cleared,
+                load_session(dir.path(), &named.session_id).crit_urls,
+                load_session(dir.path(), &other.session_id).crit_urls,
+            ),
+            (1, Vec::new(), other.crit_urls),
+        );
+    }
+
+    #[test]
     fn dry_run_keeps_stale_links_unchanged() {
         let before = session(&["http://localhost:42001/review"]);
         let dir = sessions_dir(&before);

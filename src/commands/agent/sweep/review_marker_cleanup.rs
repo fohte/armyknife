@@ -87,6 +87,30 @@ mod tests {
     }
 
     #[rstest]
+    fn looks_only_at_the_named_sessions() {
+        let temp_dir = TempDir::new().expect("temporary directory should be created");
+        let sessions_dir = temp_dir.path().join("sessions");
+        let closed = temp_dir.path().join("closed.md").display().to_string();
+        let dead = ["dead-v2", "v2", "123", &closed, ""].join("\0");
+        for session_id in ["named", "other"] {
+            store::save_session_to(&sessions_dir, &session(session_id, None, &[&dead]))
+                .expect("session should be saved");
+        }
+
+        let cleared = clear_dead_markers(&sessions_dir, false, Some(&["named".to_string()]))
+            .expect("marker cleanup should succeed");
+
+        assert_eq!(
+            (
+                cleared,
+                stored_markers(&sessions_dir, "named"),
+                stored_markers(&sessions_dir, "other"),
+            ),
+            (1, BTreeSet::new(), BTreeSet::from([dead])),
+        );
+    }
+
+    #[rstest]
     #[case::removes_dead_markers(false, 3)]
     #[case::dry_run_keeps_every_marker(true, 0)]
     fn clears_only_dead_markers_from_ended_and_archived_sessions(
