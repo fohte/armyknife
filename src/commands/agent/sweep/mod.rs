@@ -159,6 +159,7 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
             drafts: TmuxDraftProbe::default(),
             pane_snapshots: RefCell::default(),
             tasks_dir,
+            dry_run: args.dry_run,
         };
         let syncer = LiveTmuxStatusSyncer;
         sweep_impl(
@@ -408,6 +409,7 @@ struct TmuxSessionProbe<'a, A: DraftProbe> {
     drafts: A,
     pane_snapshots: RefCell<HashMap<Option<String>, PaneProcessSnapshot>>,
     tasks_dir: PathBuf,
+    dry_run: bool,
 }
 
 type PaneProcessSnapshot =
@@ -563,7 +565,11 @@ fn resume_pid_matches_session(engine: Engine, expected: &str, current: Option<&s
 
 impl<A: DraftProbe> SessionProbe for TmuxSessionProbe<'_, A> {
     fn has_pending_bg_run(&self, session: &Session) -> bool {
-        match super::bg_tasks::has_pending_in(&self.tasks_dir, &session.session_id) {
+        match super::bg_tasks::has_pending_in_with_cleanup(
+            &self.tasks_dir,
+            &session.session_id,
+            !self.dry_run,
+        ) {
             Ok(pending) => pending,
             Err(error) => {
                 tracing::warn!(

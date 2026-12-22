@@ -3,8 +3,9 @@ mod redaction;
 mod registry;
 
 pub(crate) use pending::{
-    PendingTask, command_is_alive, has_pending_in, pending_marker_sessions_in, pending_tasks,
-    scan_pending_in, try_pending_task, with_pending_scan_in,
+    PendingTask, command_is_alive, has_pending_in, has_pending_in_with_cleanup,
+    pending_marker_sessions_in, pending_tasks, scan_pending_in, scan_pending_in_with_cleanup,
+    try_pending_task, with_pending_scan_in,
 };
 pub(crate) use redaction::redact_command_arguments;
 pub(crate) use registry::{

@@ -215,15 +215,14 @@ fn clear_in(tasks_root: &Path, session_id: &str, task_id: &str) -> Result<()> {
                 });
             }
         }
-        remove_empty_session_dir(marker.parent());
+        if let Some(parent) = marker.parent() {
+            remove_empty_session_dir(parent);
+        }
         Ok(())
     })
 }
 
-pub(crate) fn cleanup_empty_session_dirs(
-    tasks_root: &Path,
-    dry_run: bool,
-) -> Result<(usize, usize)> {
+pub(crate) fn cleanup_empty_session_dirs(tasks_root: &Path, dry_run: bool) -> Result<usize> {
     with_registry_lock(tasks_root, || {
         let entries = fs::read_dir(tasks_root).with_context(|| {
             format!(
@@ -231,8 +230,7 @@ pub(crate) fn cleanup_empty_session_dirs(
                 tasks_root.display()
             )
         })?;
-        let mut removed = 0;
-        let mut would_remove = 0;
+        let mut count = 0;
 
         for entry in entries {
             let entry = entry.with_context(|| {
@@ -265,6 +263,9 @@ pub(crate) fn cleanup_empty_session_dirs(
                     None => {}
                     Some(Ok(_)) => continue,
                     Some(Err(error)) => {
+                        if error.kind() == std::io::ErrorKind::NotFound {
+                            continue;
+                        }
                         tracing::warn!(
                             event = "agent.sweep.bg_task_dir_entry_read_failed",
                             path = %path.display(),
@@ -285,25 +286,15 @@ pub(crate) fn cleanup_empty_session_dirs(
             }
 
             if dry_run {
-                would_remove += 1;
+                count += 1;
                 continue;
             }
-            match fs::remove_dir(&path) {
-                Ok(()) => removed += 1,
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        std::io::ErrorKind::NotFound | std::io::ErrorKind::DirectoryNotEmpty
-                    ) => {}
-                Err(error) => tracing::warn!(
-                    event = "agent.sweep.bg_task_dir_remove_failed",
-                    path = %path.display(),
-                    error = %error,
-                ),
+            if remove_empty_session_dir(&path) {
+                count += 1;
             }
         }
 
-        Ok((removed, would_remove))
+        Ok(count)
     })
 }
 
@@ -317,22 +308,25 @@ fn is_session_directory(path: &Path) -> bool {
         })
 }
 
-pub(super) fn remove_empty_session_dir(path: Option<&Path>) {
-    let Some(path) = path else {
-        return;
-    };
+pub(super) fn remove_empty_session_dir(path: &Path) -> bool {
     match fs::remove_dir(path) {
-        Ok(()) => {}
+        Ok(()) => true,
         Err(error)
             if matches!(
                 error.kind(),
                 std::io::ErrorKind::NotFound | std::io::ErrorKind::DirectoryNotEmpty
-            ) => {}
-        Err(error) => tracing::warn!(
-            event = "agent.bg_run.task_directory_remove_failed",
-            path = %path.display(),
-            error = %error,
-        ),
+            ) =>
+        {
+            false
+        }
+        Err(error) => {
+            tracing::warn!(
+                event = "agent.bg_tasks.session_directory_remove_failed",
+                path = %path.display(),
+                error = %error,
+            );
+            false
+        }
     }
 }
 
