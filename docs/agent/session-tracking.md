@@ -173,7 +173,9 @@ A Claude Code `Stop` normally records `Stopped`. If the stop is not classified, 
 
 `Paused` and `Ended` are different: `Paused` means armyknife stopped an idle process and can resume it; `Ended` means the agent exited or a close/takeover was confirmed. A takeover (a new session starting in a pane) ends only the session that the pane option named before it was overwritten, and only if that session's record still points at the pane (see [`pane_takeover.rs`](../../src/commands/agent/hook/pane_takeover.rs)). Claude Code's `SessionEnd` confirms an exit. Codex may fire `SessionEnd` during app-server shutdown, so that event records `Stopped` (or preserves `Paused`); `a agent codex`, `a agent resume`, and `a agent close` mark Codex `Ended` after confirming exit. See [`session_lifecycle.rs`](../../src/commands/agent/hook/session_lifecycle.rs).
 
-On `SessionStart`, armyknife starts stale-session cleanup in the background and configures tmux pane lifecycle hooks when it can identify the tmux server. This recovers records after a tmux server crash and archives sessions whose pane or working directory is gone.
+On `SessionStart`, armyknife starts stale-session cleanup in the background and configures tmux pane lifecycle hooks when it can identify the tmux server. Cleanup archives sessions whose pane or working directory is gone. A pane on a stopped tmux server counts as unknown, not gone, because restoring tmux brings it back. A `Paused` session untouched for seven days is archived too, unless its pane may still belong to it.
+
+Archiving keeps unanswered proposals and todos, which can be answered once the session is restored. Seven days after archiving, cleanup deletes the record along with its cards, unless it is a `Paused` record whose pane may still belong to it or an ancestor of a session that is still kept. See [`cleanup.rs`](../../src/commands/agent/store/cleanup.rs).
 
 ## Inspecting the current context
 

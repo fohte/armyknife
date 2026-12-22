@@ -434,6 +434,12 @@ impl SessionLock {
         has_incomplete_todos(&self.connection, &self.session_id)
     }
 
+    /// Stays uncommitted until the record is saved or deleted through this lock.
+    pub(crate) fn withdraw_incomplete_todos(&self) -> Result<()> {
+        self.ensure_transaction()?;
+        todos::withdraw_incomplete_todos(&self.connection, &self.session_id)
+    }
+
     fn ensure_transaction(&self) -> Result<()> {
         if !self.transaction_active.get() {
             self.connection.execute_batch("BEGIN IMMEDIATE")?;

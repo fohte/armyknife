@@ -126,6 +126,20 @@ pub(crate) fn has_incomplete_todos(connection: &Connection, session_id: &str) ->
     )?)
 }
 
+pub(super) fn withdraw_incomplete_todos(connection: &Connection, session_id: &str) -> Result<()> {
+    connection.execute(
+        "UPDATE agent_todo SET completed_at = ?1, resolution = ?2, withdrawal_reason = ?3
+         WHERE session_id = ?4 AND completed_at IS NULL",
+        params![
+            Utc::now().to_rfc3339(),
+            TodoResolution::Withdrawn.as_str(),
+            WithdrawalReason::SessionEnded.as_str(),
+            session_id
+        ],
+    )?;
+    Ok(())
+}
+
 pub(crate) fn add_agent_todo(
     sessions_dir: &Path,
     session_id: &str,
