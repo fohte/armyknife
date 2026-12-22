@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.1.1175](https://github.com/fohte/armyknife/compare/v0.1.1174...v0.1.1175) (2026-12-22)
+
+
+### Features
+
+* **agent-watch-web:** show full shell commands ([#2896](https://github.com/fohte/armyknife/issues/2896)) ([bfccfa6](https://github.com/fohte/armyknife/commit/bfccfa641082a0e11abc659186eefb7eecfa4b8e))
+* **agent/watch-web:** add repository labels API ([#2905](https://github.com/fohte/armyknife/issues/2905)) ([58dc106](https://github.com/fohte/armyknife/commit/58dc1065cdd2eec43691a5b2854fac8cbf73522e))
+* **issue-agent:** support named cache drafts ([#2899](https://github.com/fohte/armyknife/issues/2899)) ([8d14832](https://github.com/fohte/armyknife/commit/8d14832c9f129670183f9bea5fe549b5ac858ab2))
+
+
+### Bug Fixes
+
+* **agent-watch-web:** hide issue title in heading ([#2902](https://github.com/fohte/armyknife/issues/2902)) ([3c33431](https://github.com/fohte/armyknife/commit/3c33431b56986fdb5e5a32f10943bab3b023c4eb))
+* **agent-watch-web:** refuse to end a review while nvim has unsaved input ([#2901](https://github.com/fohte/armyknife/issues/2901)) ([33ac065](https://github.com/fohte/armyknife/commit/33ac0655b35affda944835ec1fd90b0a5f2fb037))
+
 ## [0.1.1174](https://github.com/fohte/armyknife/compare/v0.1.1173...v0.1.1174) (2026-12-22)
 
 
