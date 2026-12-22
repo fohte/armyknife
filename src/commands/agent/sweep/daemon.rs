@@ -1,16 +1,15 @@
 //! The resident form of sweep. After one full pass at startup, it wakes only
-//! when the session store changes, a deadline comes, or a process it asked to
-//! shut down exits, and looks only at the sessions concerned.
+//! when the session store changes, a deadline comes, or a process a session
+//! waits on exits, and looks only at the sessions concerned.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::thread;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use chrono::{DateTime, Utc};
 use tokio::sync::mpsc;
 
-use super::super::auto_pause;
 use super::super::session_store_event::SessionStoreFileWatcher;
 use super::super::signal::LibcSignalSender;
 use super::super::store;
@@ -20,6 +19,7 @@ use super::schedule::Schedule;
 use super::{SweepArgs, codex_turn_status, deferred_stop, lock, recover_sweep_pass};
 use crate::infra::process::wait_for_process_exit_event;
 use crate::shared::config::{self, Config};
+use crate::shared::log::short_run_id;
 
 enum Event {
     StoreChanged,
@@ -56,15 +56,10 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
     super::run_once(args, false).await?;
 
     let config = config::load_config_or_default();
-    let pause_timeout = if args.timeout.is_some() || config.agent.auto_pause.enabled {
-        let value = args
-            .timeout
-            .as_ref()
-            .unwrap_or(&config.agent.auto_pause.timeout);
+    let (auto_pause_on, value) = super::pause_setting(args, &config);
+    let pause_timeout = if auto_pause_on {
         recover_sweep_pass(
-            auto_pause::parse_duration(value)
-                .map(Some)
-                .with_context(|| format!("invalid agent.auto_pause.timeout `{value}`")),
+            super::parse_pause_timeout(value).map(Some),
             "agent.sweep.auto_pause_failed",
             "auto-pause failed",
             &mut |warning| eprintln!("{warning}"),
@@ -87,7 +82,9 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
             .schedule
             .observe(session, Utc::now(), daemon.pause_timeout);
     }
-    tracing::info!(event = "agent.sweep.daemon_started", dry_run = args.dry_run);
+    tracing::info_span!("agent.sweep", run_id = %short_run_id()).in_scope(|| {
+        tracing::info!(event = "agent.sweep.daemon_started", dry_run = args.dry_run);
+    });
 
     let mut woken_by = Vec::new();
     loop {
@@ -100,6 +97,9 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
             .min();
         // The daemon holds a sender, so the channel never closes.
         let first = match deadline {
+            // shortcut: this timer stops while the machine sleeps, so a
+            // deadline can be acted on late; wait on a wall-clock timer if
+            // that starts to matter.
             Some(deadline) => tokio::time::timeout(
                 (deadline - Utc::now()).to_std().unwrap_or_default(),
                 received.recv(),
@@ -120,6 +120,7 @@ impl Daemon {
     /// Takes in what happened and acts on whatever is due. Returns when the
     /// next deferred stop matures.
     fn wake(&mut self, events: Vec<Event>) -> Result<Option<DateTime<Utc>>> {
+        let _span = tracing::info_span!("agent.sweep", run_id = %short_run_id()).entered();
         let _pass_lock = lock::lock_pass(&self.sessions_dir)?;
         let now = Utc::now();
         let mut store_changed = false;
@@ -273,5 +274,73 @@ impl Daemon {
                 after(now, RETRY_AFTER)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use chrono::TimeZone;
+    use rstest::rstest;
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::commands::agent::store::{
+        delete_session_from_with_storage, save_rewind_sessions, save_session_to,
+    };
+    use crate::commands::agent::test_support::deferred_stop_delegate;
+    use crate::commands::agent::types::{Session, SessionStatus};
+
+    fn stopped(session_id: &str) -> Session {
+        Session {
+            session_id: session_id.to_string(),
+            ..deferred_stop_delegate()
+        }
+    }
+
+    #[rstest]
+    fn schedules_only_the_sessions_that_are_still_current() {
+        let directory = TempDir::new().expect("temp dir");
+        let sessions_dir = directory.path();
+        for session_id in ["fixture-deleted", "fixture-kept", "fixture-rewound"] {
+            save_session_to(sessions_dir, &stopped(session_id)).expect("save session");
+        }
+        let (events, _) = mpsc::unbounded_channel();
+        let mut daemon = Daemon {
+            sessions_dir: sessions_dir.to_path_buf(),
+            config: Config::default(),
+            dry_run: false,
+            pause_timeout: Some(Duration::from_secs(30 * 60)),
+            revision: 0,
+            schedule: Schedule::default(),
+            watched: HashSet::new(),
+            events,
+        };
+        daemon.read_changes(Utc::now()).expect("read sessions");
+
+        save_rewind_sessions(
+            sessions_dir,
+            &Session {
+                status: SessionStatus::Ended,
+                ..stopped("fixture-rewound")
+            },
+            &stopped("fixture-forked"),
+        )
+        .expect("rewind session");
+        // A late hook can write the replaced session again.
+        save_session_to(sessions_dir, &stopped("fixture-rewound")).expect("save session");
+        delete_session_from_with_storage(sessions_dir, "fixture-deleted", None)
+            .expect("delete session");
+        daemon.read_changes(Utc::now()).expect("read changes");
+
+        let far_future = Utc.with_ymd_and_hms(2100, 1, 1, 0, 0, 0).unwrap();
+        assert_eq!(
+            (daemon.schedule.take_due_pause(far_future), daemon.revision),
+            (
+                vec!["fixture-forked".to_string(), "fixture-kept".to_string()],
+                store::session_store_revision_from(sessions_dir).expect("read revision"),
+            ),
+        );
     }
 }

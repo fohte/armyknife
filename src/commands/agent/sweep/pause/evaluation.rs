@@ -32,7 +32,7 @@ pub(crate) fn after(from: DateTime<Utc>, duration: Duration) -> Option<DateTime<
 /// What makes a session worth evaluating again while its record stays the same.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Wait {
-    /// Wall-clock time, so that it still comes due after the machine slept.
+    /// Wall-clock time, so that time spent asleep counts toward it.
     pub(crate) at: Option<DateTime<Utc>>,
     /// Process whose exit unblocks the session.
     pub(crate) exit: Option<u32>,
@@ -336,8 +336,8 @@ where
         }
         Ok(Some(pid)) => {
             // Still resolves to a live agent pid -- a shutdown request
-            // does not guarantee prompt exit (see module docs), so we
-            // cannot confirm Paused yet. Request shutdown and leave
+            // does not guarantee prompt exit (see the `sweep` module docs),
+            // so we cannot confirm Paused yet. Request shutdown and leave
             // status as Stopped unless graceful exit is observed.
             if dry_run {
                 tracing::info!(

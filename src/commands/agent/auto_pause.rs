@@ -1,8 +1,8 @@
 //! Logic for automatically pausing long-stopped agent sessions.
 //!
-//! The actual side effects (signal delivery, store update) live in `sweep.rs`;
-//! this module only contains pure functions so they can be unit-tested without
-//! spawning processes or touching the filesystem.
+//! The actual side effects (signal delivery, store update) live in
+//! `sweep/pause.rs`; this module only contains pure functions so they can be
+//! unit-tested without spawning processes or touching the filesystem.
 
 use std::time::Duration;
 

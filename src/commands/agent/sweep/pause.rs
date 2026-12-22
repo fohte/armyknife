@@ -115,8 +115,9 @@ where
 
 /// Requests shutdown without changing the session status. Stopped sessions
 /// are marked `sweep_signaled`; Paused sessions keep their existing flag.
-/// A request is not proof the process has exited (see module docs), so a
-/// Stopped session stays that way until a later sweep observes no live pid.
+/// A request is not proof the process has exited (see the `sweep` module
+/// docs), so a Stopped session stays that way until a later sweep observes no
+/// live pid.
 ///
 /// Codex first receives Ctrl+D through tmux when its pid is still a descendant
 /// of the recorded pane, so its normal exit path restores terminal modes. If it
@@ -494,6 +495,88 @@ mod tests {
             }),
             ..make_session(id, SessionStatus::Stopped, updated_at)
         }
+    }
+
+    #[rstest]
+    #[case::remote_control(
+        60,
+        false,
+        FakeProbe::with_pids(&[("fixture-session", 4242)]).with_remote_control(&[4242]),
+        Some(30),
+        None
+    )]
+    #[case::failed_query(
+        60,
+        false,
+        FakeProbe::default().with_failed_queries(&["fixture-session"]),
+        Some(5),
+        None
+    )]
+    #[case::idle_timeout_not_elapsed(10, false, FakeProbe::default(), Some(20), None)]
+    #[case::unsent_draft(
+        60,
+        false,
+        FakeProbe::default().with_drafts(&["fixture-session"]),
+        Some(30),
+        None
+    )]
+    #[case::shutdown_requested(
+        60,
+        false,
+        FakeProbe::with_pids(&[("fixture-session", 4242)]),
+        Some(5),
+        Some(4242)
+    )]
+    #[case::pending_task_in_a_live_process(
+        60,
+        true,
+        FakeProbe::with_pids(&[("fixture-session", 4242)]),
+        None,
+        Some(4242)
+    )]
+    fn tells_what_a_stopped_session_waits_for(
+        test_dir: TestDir,
+        #[case] idle_minutes: i64,
+        #[case] pending_task: bool,
+        #[case] probe: FakeProbe,
+        #[case] minutes_until_due: Option<i64>,
+        #[case] awaited_exit: Option<u32>,
+    ) {
+        let now = Utc::now();
+        let mut session = make_session(
+            "fixture-session",
+            SessionStatus::Stopped,
+            now - TimeDelta::minutes(idle_minutes),
+        );
+        if pending_task {
+            session
+                .pending_bg_task_ids
+                .insert("fixture-task".to_string());
+        }
+        save_session_to(&test_dir.path, &session).expect("save session");
+
+        let evaluation = evaluate(
+            &PauseContext {
+                sessions_dir: &test_dir.path,
+                timeout: Duration::from_secs(30 * 60),
+                sender: &RecordingSender::default(),
+                probe: &probe,
+                syncer: &RecordingTmuxStatusSyncer::default(),
+                dry_run: false,
+            },
+            "fixture-session",
+            now,
+            &mut SweepReport::default(),
+        )
+        .expect("evaluate session");
+
+        assert_eq!(
+            evaluation.map(|evaluation| evaluation.wait),
+            Some(Wait {
+                at: minutes_until_due.map(|minutes| now + TimeDelta::minutes(minutes)),
+                exit: awaited_exit,
+            }),
+        );
     }
 
     type SweepObservation = (

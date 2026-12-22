@@ -36,7 +36,7 @@ Set `agent.auto_pause.enabled: false` to disable only the auto-pause pass. Codex
 
 ## Resident process
 
-`a agent sweep daemon` runs every pass once at startup, then stays running and wakes only when the session store changes, a deadline comes, or a process it asked to shut down exits. From then on it handles auto-pause, Codex turn reconciliation, and delayed unreported-stop notifications for the sessions concerned; the other passes run only at startup. A process that ignores a shutdown request is asked again after five minutes.
+`a agent sweep daemon` runs every pass once at startup, then stays running and wakes only when the session store changes, a deadline comes, or a process a session waits on exits (one asked to shut down, or one that still holds background tasks). From then on it handles auto-pause, Codex turn reconciliation, and delayed unreported-stop notifications for the sessions concerned. The other passes run only at startup, so keep `a agent sweep run` scheduled for them. A process that ignores a shutdown request is asked again after five minutes. A deadline that passes while the machine sleeps may be acted on late.
 
 Only one daemon can run at a time, and it takes turns with `a agent sweep run`. It reads the configuration once, at startup. `install` does not set it up: the LaunchAgent runs `sweep run`.
 
