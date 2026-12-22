@@ -30,12 +30,10 @@ import type { JsonValue } from '#types'
 
 type ReviewDocumentPanelProps = {
   summary?: ReviewDocumentSummary
-  summaries?: readonly ReviewDocumentSummary[]
   relatedIssueTitles?: Readonly<Record<string, string>> | undefined
   isMobile?: boolean
   canSave?: boolean
   canFinish?: boolean
-  onSelectDocument?: (id: string) => void
   onOpenFocus?: () => void
   baseDocument?: ReviewDocumentResponse | null
   frontmatter: JsonValue
@@ -221,12 +219,10 @@ function FieldEditor({
 
 export function ReviewDocumentPanel({
   summary,
-  summaries = [],
   relatedIssueTitles,
   isMobile = false,
   canSave = true,
   canFinish = true,
-  onSelectDocument = () => undefined,
   onOpenFocus = () => undefined,
   baseDocument = null,
   frontmatter,
@@ -276,7 +272,6 @@ export function ReviewDocumentPanel({
   const isIssueBody = summary?.kind === 'issue_body'
   const isApprovalDocument = isIssueBody || summary?.kind === 'review_replies'
   const isIssueDocument = isIssueBody || isIssueDraft
-  const showIssueDraftEditor = isIssueDraft && view === 'edit'
   const showFrontmatterEntries =
     visibleFrontmatterEntries === null || visibleFrontmatterEntries.length > 0
   const showFrontmatter =
@@ -296,13 +291,15 @@ export function ReviewDocumentPanel({
     >
       <ReviewDocumentNavigation
         {...(summary === undefined ? {} : { summary })}
-        summaries={summaries}
         title={
           isJsonObject(frontmatter) && typeof frontmatter['title'] === 'string'
             ? frontmatter['title']
             : ''
         }
-        hideTitle={conflict === 'compare' && summary?.kind === 'pr_draft'}
+        hideTitle={
+          isIssueDraft ||
+          (conflict === 'compare' && summary?.kind === 'pr_draft')
+        }
         canSave={canSave}
         busy={busy}
         notices={
@@ -334,7 +331,6 @@ export function ReviewDocumentPanel({
             onFrontmatterChange({ ...frontmatter, title })
           }
         }}
-        onSelectDocument={onSelectDocument}
       />
       <div className="review-document-content">
         <ReviewDocumentPanelConflictStatus
@@ -358,7 +354,7 @@ export function ReviewDocumentPanel({
           />
         ) : (
           <>
-            {isIssueDocument && (!isIssueDraft || showIssueDraftEditor) ? (
+            {isIssueDocument ? (
               <ReviewDocumentPreview
                 mode="frontmatter"
                 {...(summary === undefined ? {} : { summary })}

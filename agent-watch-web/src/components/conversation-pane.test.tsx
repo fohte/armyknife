@@ -28,7 +28,6 @@ import {
 import { InboxConversationPanes } from '#components/inbox-conversation-panes'
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { formatMessageTime } from '#components/message-time'
-import { renderConversationAsyncActionItems } from '#components/render-conversation-async-action-items'
 import { SessionConversationCacheProvider } from '#components/session-conversation-cache'
 import { UNTITLED_SESSION_TITLE } from '#components/session-heading'
 import { SessionStatusPanel } from '#components/session-status-panel'
@@ -270,7 +269,6 @@ it('refreshes actions when the retry request fails', async () => {
     const { retryResume } = useConversationPaneResumeRetry({
       sessionId: 'sample-session',
       sessionTitle: 'Choose a retry policy',
-      timelineIndex: 0,
       refreshActions,
       setError: () => {},
       run,
@@ -798,7 +796,7 @@ function renderView(
     messageId: string,
     mode: RewindMode,
     draft: string,
-    timelineIndex?: number,
+    messageTimestamp?: string,
   ) => Promise<boolean>,
 ) {
   renderedSessionIds.add(viewSession.id)
@@ -2146,6 +2144,164 @@ it('provides session links to cards through the conversation pane context', asyn
   expect(getActual()).toEqual({
     href: `?session=${linkedSession.id}`,
     selectedSessions: [linkedSession.id],
+  })
+})
+
+it('opens a sheet when a phone reader taps a session in the conversation', async () => {
+  const linkedSession: Session = {
+    ...session,
+    id: '11111111-1111-4111-8111-111111111111',
+    title: 'Linked session',
+  }
+  const reply: ChatItem = {
+    type: 'assistant',
+    text: `See ${linkedSession.id} for context.`,
+  }
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.endsWith('/messages?limit=100')) {
+      return Promise.resolve(jsonResponse(messagesResponse([reply])))
+    }
+    if (url.endsWith('/actions')) {
+      return Promise.resolve(jsonResponse(actions))
+    }
+    return Promise.resolve(jsonResponse({}))
+  })
+  const onSelectSession = vi.fn<(id: string) => void>()
+  vi.stubGlobal('fetch', fetcher)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPane
+        isMobile
+        session={session}
+        sessions={[linkedSession]}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        onSelectSession={onSelectSession}
+      />,
+    )
+  })
+
+  await waitForState(() => container.querySelector('a.reference-link') !== null)
+  const link = requireElement(
+    container.querySelector<HTMLAnchorElement>('a.reference-link'),
+  )
+  act(() => {
+    link.click()
+  })
+
+  const getActual = () => ({
+    sheet:
+      document.querySelector('.reference-sheet')?.getAttribute('aria-label') ??
+      null,
+    selectedSessions: onSelectSession.mock.calls.map(([id]) => id),
+  })
+  expect(getActual()).toEqual({ sheet: 'Reference', selectedSessions: [] })
+})
+
+it('keeps session IDs as written in a draft under review', async () => {
+  const linkedSession: Session = {
+    ...session,
+    id: '11111111-1111-4111-8111-111111111111',
+    title: 'Linked session',
+  }
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.endsWith('/messages?limit=100')) {
+      return Promise.resolve(jsonResponse(messagesResponse([])))
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    if (url.endsWith('/review-documents')) {
+      return Promise.resolve(
+        jsonResponse([
+          {
+            id: 'fixture-linked-draft',
+            kind: 'issue_comment',
+            target: {
+              repository: 'example/web-app',
+              issueNumber: 412,
+              title: 'Delivery checks fail on the fourth attempt',
+            },
+            isEditor: true,
+            canSave: true,
+            canFinish: true,
+          },
+        ]),
+      )
+    }
+    if (url.endsWith('/review-documents/fixture-linked-draft')) {
+      return Promise.resolve(
+        jsonResponse({
+          id: 'fixture-linked-draft',
+          revision: 'fixture-linked-revision',
+          frontmatter: { priority: 'normal' },
+          body: `Follow up in ${linkedSession.id}.`,
+        }),
+      )
+    }
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+
+  function ReviewHarness() {
+    const [statusPanelOpen, setStatusPanelOpen] = useState(false)
+    return (
+      <ConversationPane
+        session={{
+          ...session,
+          kind: 'Review',
+          reviewDocumentId: 'fixture-linked-draft',
+          reviewDocumentCount: 1,
+          webUis: [],
+        }}
+        sessions={[linkedSession]}
+        shouldSkipSessionTreeFetch
+        initialSessionTree={[]}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        onSelectSession={() => undefined}
+        statusPanelOpen={statusPanelOpen}
+        onToggleStatusPanel={() => {
+          setStatusPanelOpen((open) => !open)
+        }}
+        onCloseStatusPanel={() => {
+          setStatusPanelOpen(false)
+        }}
+      />
+    )
+  }
+
+  const linkText = (selector: string) =>
+    container.querySelector(`${selector} a.reference-link`)?.textContent ?? null
+  const clickButton = async (selector: string) => {
+    await waitForState(() => container.querySelector(selector) !== null)
+    await act(async () => {
+      await userEvent.click(
+        requireElement(container.querySelector<HTMLButtonElement>(selector)),
+      )
+    })
+  }
+
+  root = createRoot(container)
+  act(() => root?.render(<ReviewHarness />))
+  await clickButton('.conversation-status-band-review')
+  await waitForState(
+    () => linkText('.review-document-issue-comment-body') !== null,
+  )
+  const panel = linkText('.review-document-issue-comment-body')
+  await clickButton(
+    '.review-document-full-width[aria-label="Open draft full width"]',
+  )
+  await waitForState(() => linkText('.review-document-focus') !== null)
+
+  const getActual = () => ({
+    panel,
+    fullWidth: linkText('.review-document-focus'),
+  })
+  expect(getActual()).toEqual({
+    panel: linkedSession.id,
+    fullWidth: linkedSession.id,
   })
 })
 
@@ -5027,6 +5183,13 @@ it.each([
   'executes a bang command from a todo card and reports $name',
   async ({ response, buttonLabel, toast, conversationLine }) => {
     const markdown = 'Check `! printf safe`.'
+    // Without an earlier timed message, the result line would count as older
+    // than the whole conversation and go to the top.
+    const request: ChatItem = {
+      type: 'user',
+      timestamp: '2000-01-01T00:00:00Z',
+      text: 'Check the example command.',
+    }
     const todo: ChatItem = {
       type: 'todo',
       seq: 1,
@@ -5041,7 +5204,8 @@ it.each([
     let commandOutputAvailable = false
     const commandResult: ChatItem = {
       type: 'user',
-      timestamp: '2026-06-01T12:00:01Z',
+      // Recorded after the command starts, so it has to be later than the click.
+      timestamp: '2099-01-01T00:00:00Z',
       text: `${response.timedOut ? 'Command timed out after 30 seconds' : `Command exited with code ${String(response.exitCode)}`} in /workspace/example.
 
 Command:
@@ -5069,7 +5233,9 @@ stderr:
         return Promise.resolve(
           jsonResponse(
             messagesResponse(
-              commandOutputAvailable ? [todo, commandResult] : [todo],
+              commandOutputAvailable
+                ? [request, todo, commandResult]
+                : [request, todo],
             ),
           ),
         )
@@ -7979,7 +8145,7 @@ it('shows peer images and supports keyboard navigation', () => {
 
   const peerLink = requireElement(
     container.querySelector<HTMLAnchorElement>(
-      '.chat-peer-message-from .session-link-trigger',
+      '.chat-peer-message-from .reference-link',
     ),
   )
   const fromContent = requireElement(
@@ -8043,7 +8209,7 @@ it('shows peer images and supports keyboard navigation', () => {
   expect(snapshot()).toEqual(expected)
 })
 
-it('shows the linked task count in a peer session card', async () => {
+it('shows the primary task of a session in its peer heading card', async () => {
   const linkedSession: Session = {
     ...session,
     id: 'fictional-peer-session',
@@ -8101,7 +8267,7 @@ it('shows the linked task count in a peer session card', async () => {
 
   const peerLink = requireElement(
     container.querySelector<HTMLAnchorElement>(
-      '.chat-peer-message-from .session-link-trigger',
+      '.chat-peer-message-from .reference-link',
     ),
   )
   await act(async () => {
@@ -8114,14 +8280,11 @@ it('shows the linked task count in a peer session card', async () => {
       ? '⌘'
       : 'Ctrl'
   const card = requireElement(
-    document.querySelector<HTMLElement>('.session-link-card'),
+    document.querySelector<HTMLElement>('.reference-card'),
   )
-  const repository = requireElement(
-    card.querySelector('.session-link-card-repo'),
-  )
+  const repository = requireElement(card.querySelector('.reference-card-side'))
   expect(card.textContent.replace(repository.textContent, '[repository]')).toBe(
-    `Review task linksPM · claudeReview · Check the linked task summary. · 2m` +
-      `P1 #71Review the linked task +2[repository]` +
+    `P1 tq-71[repository]Review task linksWorkingCheck the linked task summary. · 2m` +
       `Click to open · ${openBesideModifier}-click to open beside`,
   )
 })
@@ -8824,7 +8987,6 @@ it('keeps descendant cards after async actions without counting them as messages
             sessionId: session.id,
             sessionTitle: session.title,
             pullRequestNumber: 12345,
-            timelineIndex: 0,
             run: () => Promise.resolve({ status: 'merged' as const }),
           })
         }}
@@ -11055,7 +11217,6 @@ it('opens the Review tab from the draft review band in one click', async () => {
             id: 'fixture-review-document',
             kind: 'issue_comment',
             target: { issueNumber: 1234 },
-            isEditor: true,
             canSave: true,
             canFinish: true,
           },
@@ -11081,8 +11242,7 @@ it('opens the Review tab from the draft review band in one click', async () => {
       <ConversationPane
         session={{
           ...session,
-          reviewDocumentId: 'fixture-review-document',
-          reviewDocumentCount: 1,
+          reviewDocumentIds: ['fixture-review-document'],
           webUis: [],
         }}
         refreshKey={0}
@@ -11137,15 +11297,17 @@ it('opens the Review tab from the draft review band in one click', async () => {
   })
 })
 
-it('keeps a review action result at the conversation boundary where it started', async () => {
+it('keeps a review action result where it started after an epoch reset renumbers the messages', async () => {
   const firstMessage: ChatItem = {
     type: 'assistant',
     text: 'The draft is ready for review.',
+    timestamp: '2000-01-01T00:00:00Z',
   }
   const existingToolSummary: ChatItem = {
     type: 'tool_summary',
     summary: 'Shell ×1',
     operations: [{ tool: 'exec', target: 'node fixture.js', failed: false }],
+    timestamp: '2000-01-01T00:00:01Z',
   }
   const initialMessages: ChatItem[] = [
     firstMessage,
@@ -11165,11 +11327,13 @@ it('keeps a review action result at the conversation boundary where it started',
         { tool: 'exec', target: 'node fixture.js', failed: false },
         { tool: 'exec', target: 'node fixture.js', failed: false },
       ],
+      timestamp: '2000-01-01T00:00:01Z',
     },
   ]
   const laterMessage: ChatItem = {
     type: 'assistant',
     text: 'The issue check is complete.',
+    timestamp: '2099-01-01T00:00:00Z',
   }
   let showLaterMessage = false
   let completeReviewAction: ((response: Response) => void) | undefined
@@ -11178,11 +11342,22 @@ it('keeps a review action result at the conversation boundary where it started',
     if (url.includes('/messages?')) {
       return Promise.resolve(
         jsonResponse(
-          messagesResponse(
-            showLaterMessage
-              ? [...messagesAfterToolCompletes, laterMessage]
-              : initialMessages,
-          ),
+          showLaterMessage
+            ? messagesResponse(
+                [...messagesAfterToolCompletes, laterMessage],
+                [],
+                {
+                  start: 0,
+                  total: 3,
+                  epoch: 'fixture-epoch-cobalt',
+                  epochReset: true,
+                },
+              )
+            : messagesResponse(initialMessages, [], {
+                start: 40,
+                total: 43,
+                epoch: 'fixture-epoch-amber',
+              }),
         ),
       )
     }
@@ -11194,7 +11369,6 @@ it('keeps a review action result at the conversation boundary where it started',
             id: 'fixture-review-document',
             kind: 'issue_comment',
             target: { issueNumber: 51 },
-            isEditor: true,
             canSave: true,
             canFinish: true,
           },
@@ -11238,8 +11412,7 @@ it('keeps a review action result at the conversation boundary where it started',
             ...session,
             category: 'in_progress',
             kind: 'Review',
-            reviewDocumentId: 'fixture-review-document',
-            reviewDocumentCount: 1,
+            reviewDocumentIds: ['fixture-review-document'],
             webUis: [],
           }}
           refreshKey={refreshKey}
@@ -11358,7 +11531,6 @@ it('returns from DraftFocus with the Back to conversation button', async () => {
         issueNumber: 412,
         title: 'Delivery checks fail on the fourth attempt',
       },
-      isEditor: true,
       canSave: true,
       canFinish: true,
     },
@@ -11393,8 +11565,7 @@ it('returns from DraftFocus with the Back to conversation button', async () => {
         session={{
           ...session,
           kind: 'Review',
-          reviewDocumentId: 'fixture-focus-document',
-          reviewDocumentCount: 1,
+          reviewDocumentIds: ['fixture-focus-document'],
           webUis: [],
         }}
         shouldSkipSessionTreeFetch
@@ -11484,7 +11655,6 @@ it('opens DraftFocus and exits Review after a draft load failure', async () => {
         issueNumber: 412,
         title: 'Delivery checks fail on the fourth attempt',
       },
-      isEditor: true,
       canSave: true,
       canFinish: true,
     },
@@ -11492,7 +11662,6 @@ it('opens DraftFocus and exits Review after a draft load failure', async () => {
       id: 'fixture-review-b',
       kind: 'pr_draft' as const,
       target: { repository: 'example/web-app', branch: 'feature/retry-limit' },
-      isEditor: true,
       canSave: true,
       canFinish: true,
     },
@@ -11530,8 +11699,7 @@ it('opens DraftFocus and exits Review after a draft load failure', async () => {
         session={{
           ...session,
           kind: 'Review',
-          reviewDocumentId: 'fixture-review-a',
-          reviewDocumentCount: 2,
+          reviewDocumentIds: ['fixture-review-a', 'fixture-review-b'],
           webUis: [],
         }}
         shouldSkipSessionTreeFetch
@@ -11624,11 +11792,10 @@ it('opens DraftFocus and exits Review after a draft load failure', async () => {
     () => container.querySelector('.review-document-panel') !== null,
   )
   expect(reviewRestored).toBe(true)
-  const queuedDraftTab = requireElement(
-    container.querySelectorAll<HTMLButtonElement>('.review-document-tab')[1] ??
-      null,
+  const nextDraft = requireElement(
+    container.querySelector<HTMLButtonElement>('[aria-label="Next draft"]'),
   )
-  await act(async () => userEvent.click(queuedDraftTab))
+  await act(async () => userEvent.click(nextDraft))
   const draftErrorShown = await waitForState(
     () => container.querySelector('[role="alert"]') !== null,
   )
@@ -12047,15 +12214,18 @@ it('shows rewind request errors without switching sessions or offering Retry', a
   const earlierMessage: ChatItem = {
     type: 'assistant',
     text: 'The request context is ready.',
+    timestamp: '2000-01-01T00:00:00Z',
   }
   const selectedMessage: ChatItem = {
     type: 'user',
     text: 'Revisit this request.',
     rewindId: 'fixture-user-message',
+    timestamp: '2000-01-01T00:00:01Z',
   }
   const laterMessage: ChatItem = {
     type: 'assistant',
     text: 'I will continue with the follow-up.',
+    timestamp: '2000-01-01T00:00:02Z',
   }
   const fetcher = vi.fn<typeof fetch>((input) => {
     const url = requestUrl(input)
@@ -16750,14 +16920,23 @@ it('loads older messages from a tail cursor and anchors when the epoch changes',
   })
 })
 
-it('keeps a merge result after the messages present when an older page is prepended', async () => {
+it('shows a merge result older than the loaded messages only after their page is loaded', async () => {
   const initialMessages: ChatItem[] = [
-    { type: 'assistant', text: 'First visible message.' },
-    { type: 'assistant', text: 'Latest visible message.' },
+    {
+      type: 'assistant',
+      text: 'First visible message.',
+      timestamp: '2099-01-01T00:00:00Z',
+    },
+    {
+      type: 'assistant',
+      text: 'Latest visible message.',
+      timestamp: '2099-01-01T00:00:01Z',
+    },
   ]
   const olderMessage: ChatItem = {
     type: 'assistant',
     text: 'Older message.',
+    timestamp: '2000-01-01T00:00:00Z',
   }
   const fetcher = vi.fn<typeof fetch>((input) => {
     const url = requestUrl(input)
@@ -16765,7 +16944,7 @@ it('keeps a merge result after the messages present when an older page is prepen
       return Promise.resolve(
         jsonResponse(
           messagesResponse(initialMessages, [], {
-            start: 0,
+            start: 1,
             total: 3,
             epoch: 'fixture-epoch-amber',
             olderCursor: 'fixture-older-page',
@@ -16775,15 +16954,15 @@ it('keeps a merge result after the messages present when an older page is prepen
     }
     if (
       url.endsWith(
-        '/messages?olderCursor=fixture-older-page&limit=100&epoch=fixture-epoch-amber',
+        '/messages?before=1&limit=100&epoch=fixture-epoch-amber&olderCursor=fixture-older-page',
       )
     ) {
       return Promise.resolve(
         jsonResponse(
           messagesResponse([olderMessage], [], {
-            start: 1,
+            start: 0,
             total: 3,
-            epoch: 'fixture-epoch-cobalt',
+            epoch: 'fixture-epoch-amber',
           }),
         ),
       )
@@ -16807,28 +16986,13 @@ it('keeps a merge result after the messages present when an older page is prepen
               sessionId: session.id,
               sessionTitle: session.title,
               pullRequestNumber: 9061,
-              timelineIndex: 2,
-              run: () => Promise.resolve({ status: 'merged' as const }),
-            })
-            feedback?.start({
-              kind: 'merge',
-              sessionId: 'fixture-other-session',
-              sessionTitle: 'Another session',
-              pullRequestNumber: 9062,
-              timelineIndex: 2,
               run: () => Promise.resolve({ status: 'merged' as const }),
             })
           }}
         >
           Start merge action
         </button>
-        <output
-          data-other-session-timeline-index={String(
-            feedback?.actions.find(
-              (action) => action.sessionId === 'fixture-other-session',
-            )?.timelineIndex ?? '',
-          )}
-        />
+        <output data-merge-status={feedback?.actions[0]?.status ?? ''} />
       </>
     )
   }
@@ -16862,10 +17026,16 @@ it('keeps a merge result after the messages present when an older page is prepen
     )
   })
   await waitForState(
-    () =>
-      container.querySelector('.async-action-item--line')?.textContent ===
-      'Merged PR #9061',
+    () => container.querySelector('[data-merge-status="merged"]') !== null,
   )
+  const timeline = () =>
+    Array.from(
+      container.querySelectorAll(
+        '.conversation-scroll .chat-assistant-message, .conversation-scroll .async-action-item--line',
+      ),
+      (element) => normalizeAsyncActionLineTime(element.textContent),
+    )
+  const beforeOlderPage = timeline()
   await act(async () => {
     await userEvent.click(
       requireElement(
@@ -16878,95 +17048,146 @@ it('keeps a merge result after the messages present when an older page is prepen
   )
 
   const snapshot = () => ({
-    timeline: Array.from(
-      container.querySelectorAll(
-        '.conversation-scroll .chat-assistant-message, .conversation-scroll .async-action-item--line',
-      ),
-      (element) => normalizeAsyncActionLineTime(element.textContent),
-    ),
-    otherSessionTimelineIndex: container
-      .querySelector('[data-other-session-timeline-index]')
-      ?.getAttribute('data-other-session-timeline-index'),
+    beforeOlderPage,
+    afterOlderPage: timeline(),
   })
   expect(snapshot()).toEqual({
-    timeline: [
+    beforeOlderPage: ['First visible message.', 'Latest visible message.'],
+    afterOlderPage: [
       'Older message.',
+      'Merged PR #9061 · <time>',
       'First visible message.',
       'Latest visible message.',
-      'Merged PR #9061 · <time>',
     ],
-    otherSessionTimelineIndex: '2',
   })
 })
 
-it('omits until-done outcomes from the conversation line list', async () => {
-  function UntilDoneResultStarter() {
+it('keeps results between the same messages after an epoch reset renumbers them', async () => {
+  const initialMessages: ChatItem[] = [
+    {
+      type: 'assistant',
+      text: 'First visible message.',
+      timestamp: '2000-01-01T00:00:00Z',
+    },
+    {
+      type: 'assistant',
+      text: 'Latest visible message.',
+      timestamp: '2000-01-01T00:00:01Z',
+    },
+  ]
+  const laterMessage: ChatItem = {
+    type: 'assistant',
+    text: 'Later message.',
+    timestamp: '2099-01-01T00:00:00+00:00',
+  }
+  let refreshKey = 0
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.endsWith('/messages?limit=100')) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse(initialMessages, [], {
+            start: 40,
+            total: 42,
+            epoch: 'fixture-epoch-amber',
+          }),
+        ),
+      )
+    }
+    if (url.includes('/messages?from=')) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse([...initialMessages, laterMessage], [], {
+            start: 0,
+            total: 3,
+            epoch: 'fixture-epoch-cobalt',
+            epochReset: true,
+          }),
+        ),
+      )
+    }
+    if (url.endsWith('/actions')) {
+      return Promise.resolve(jsonResponse(actions))
+    }
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+
+  function ResultStarter() {
     const feedback = useOptionalAsyncActionFeedback()
-    const resultAction = feedback?.actions.find(
-      (action) => action.kind === 'until_done',
-    )
     return (
-      <>
-        <button
-          type="button"
-          onClick={() => {
-            feedback?.start({
-              kind: 'until_done',
-              sessionId: session.id,
-              sessionTitle: session.title,
-              untilDoneTarget: 'PR #42 was merged',
-              onOpenSession: () => undefined,
-              run: () =>
-                Promise.resolve({ status: 'untilDoneResumed' as const }),
-            })
-          }}
-        >
-          Start until-done result
-        </button>
-        <output data-action-status={resultAction?.status ?? ''} />
-        <div>
-          {renderConversationAsyncActionItems({
-            feedback,
+      <button
+        type="button"
+        onClick={() => {
+          feedback?.start({
+            kind: 'close',
             sessionId: session.id,
-          })}
-        </div>
-      </>
+            sessionTitle: session.title,
+            run: () => Promise.resolve({ status: 'closed' as const }),
+          })
+          feedback?.start({
+            kind: 'merge',
+            sessionId: session.id,
+            sessionTitle: session.title,
+            pullRequestNumber: 9061,
+            run: () => Promise.resolve({ status: 'merged' as const }),
+          })
+        }}
+      >
+        Start results
+      </button>
     )
   }
 
   root = createRoot(container)
-  act(() => {
+  const renderConversation = () => {
     root?.render(
       <AsyncActionFeedbackProvider>
-        <UntilDoneResultStarter />
+        <ResultStarter />
+        <ConversationPane
+          session={session}
+          shouldSkipSessionTreeFetch
+          initialSessionTree={[]}
+          refreshKey={refreshKey}
+          sessionTreeRefreshKey={0}
+          onSelectSession={() => undefined}
+        />
       </AsyncActionFeedbackProvider>,
     )
-  })
+  }
+  act(renderConversation)
+  await waitForState(
+    () => container.querySelectorAll('.chat-assistant-message').length === 2,
+  )
   await act(async () => {
     await userEvent.click(
       requireElement(
         [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-          (button) => button.textContent === 'Start until-done result',
+          (button) => button.textContent === 'Start results',
         ) ?? null,
       ),
     )
   })
+  refreshKey = 1
+  act(renderConversation)
   await waitForState(
-    () =>
-      container.querySelector('output')?.getAttribute('data-action-status') ===
-      'untilDoneResumed',
+    () => container.querySelectorAll('.chat-assistant-message').length === 3,
   )
 
-  const snapshot = () => ({
-    status: container
-      .querySelector('output')
-      ?.getAttribute('data-action-status'),
-    lineItems: Array.from(
-      container.querySelectorAll('.async-action-item--line'),
-      (element) => element.textContent,
-    ),
-  })
-  expect(snapshot()).toEqual({ status: 'untilDoneResumed', lineItems: [] })
+  const snapshot = () =>
+    Array.from(
+      container.querySelectorAll(
+        '.conversation-scroll .chat-assistant-message, .conversation-scroll .async-action-item--line',
+      ),
+      (element) => normalizeAsyncActionLineTime(element.textContent),
+    )
+  expect(snapshot()).toEqual([
+    'First visible message.',
+    'Latest visible message.',
+    'Closed session · <time>',
+    'Merged PR #9061 · <time>',
+    'Later message.',
+  ])
 })
 
 it('coalesces refresh-key changes while keeping the in-flight response', async () => {
@@ -19533,14 +19754,13 @@ it('keeps message rows memoized when linked session metadata changes', async () 
   const getSessionLinkSnapshot = () => ({
     messageRowRenderCount: renderMessage.mock.calls.length,
     taskReference:
-      document.querySelector('.session-link-card-task-reference')
-        ?.textContent ?? null,
+      document.querySelector('.reference-card-reference')?.textContent ?? null,
   })
 
   renderPaneWithTargets(initialSession, initialSessions)
   const peerLink = requireElement(
     container.querySelector<HTMLAnchorElement>(
-      '.chat-peer-message-from .session-link-trigger',
+      '.chat-peer-message-from .reference-link',
     ),
   )
   await act(async () => {
@@ -19561,14 +19781,14 @@ it('keeps message rows memoized when linked session metadata changes', async () 
     afterLinkedTaskMetadataChange,
   })
   expect(getActual()).toEqual({
-    initial: { messageRowRenderCount: 1, taskReference: 'P1 #17' },
+    initial: { messageRowRenderCount: 1, taskReference: 'P1 tq-17' },
     afterUnrelatedRefresh: {
       messageRowRenderCount: 1,
-      taskReference: 'P1 #17',
+      taskReference: 'P1 tq-17',
     },
     afterLinkedTaskMetadataChange: {
       messageRowRenderCount: 1,
-      taskReference: 'P2 #17',
+      taskReference: 'P2 tq-17',
     },
   })
 })

@@ -2,6 +2,7 @@ import { useCallback } from 'react'
 
 import { useOptionalAsyncActionFeedback } from '#async-action-feedback'
 import type { AsyncActionOutcome } from '#async-action-model'
+import { parseMessageTimestamp } from '#components/conversation-message-timeline'
 import { isRewindResponse } from '#components/conversation-pane-response'
 import { writeComposerDraftForSession } from '#components/use-composer-draft'
 import type { useSessionOperations } from '#session-operation-context'
@@ -31,7 +32,7 @@ export function useConversationPaneActions({
       messageId: string,
       mode: RewindMode,
       draft: string,
-      timelineIndex?: number,
+      messageTimestamp?: string,
     ) => {
       const operation = createSessionOperation(sessionId, 'rewind', {
         messageId,
@@ -70,11 +71,13 @@ export function useConversationPaneActions({
         )
       }
       if (actionFeedback !== null) {
+        // The line belongs above the message being rewound to.
+        const positionedAt = parseMessageTimestamp(messageTimestamp)
         actionFeedback.start({
           kind: 'rewind',
           sessionId,
           sessionTitle,
-          ...(timelineIndex === undefined ? {} : { timelineIndex }),
+          ...(positionedAt === undefined ? {} : { positionedAt }),
           run: runRewind,
         })
         return true

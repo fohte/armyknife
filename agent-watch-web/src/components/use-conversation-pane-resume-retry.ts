@@ -8,7 +8,6 @@ import { createSessionOperation } from '#session-operations'
 type UseConversationPaneResumeRetryOptions = {
   sessionId: string
   sessionTitle: string
-  timelineIndex: number
   refreshActions: () => Promise<boolean>
   setError: (error: string | null) => void
   run: ReturnType<typeof useSessionOperations>['run']
@@ -17,7 +16,6 @@ type UseConversationPaneResumeRetryOptions = {
 export function useConversationPaneResumeRetry({
   sessionId,
   sessionTitle,
-  timelineIndex,
   refreshActions,
   setError,
   run,
@@ -65,7 +63,6 @@ export function useConversationPaneResumeRetry({
         kind: 'resume_retry',
         sessionId,
         sessionTitle,
-        timelineIndex,
         run: runRetry,
         onRetry: (retry) => {
           retry()
@@ -73,15 +70,7 @@ export function useConversationPaneResumeRetry({
       })
     }
     return runRetry().then((outcome) => outcome.status === 'resumeRetried')
-  }, [
-    actionFeedback,
-    refreshActions,
-    run,
-    sessionId,
-    sessionTitle,
-    setError,
-    timelineIndex,
-  ])
+  }, [actionFeedback, refreshActions, run, sessionId, sessionTitle, setError])
 
   return {
     retryResume,

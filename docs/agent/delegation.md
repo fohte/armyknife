@@ -15,7 +15,7 @@ a agent new --parent-session-id "$parent_id" --child-launch deny --prompt "Summa
 
 Use `a agent peer parent` to find the direct parent and `a agent peer children` to find direct children. The parent lookup includes an archived parent until it has ended. `a agent peer list` lists tracked sessions, including sessions that are not related to the caller; `-R <text>` filters by substring in each session's recorded cwd. Use `a agent peer me` from a session’s tmux pane when a command needs to identify the session running in that pane; it resolves from tmux pane metadata rather than the shell’s environment.
 
-For a tracked Claude Code session, `name: null` means Claude Code has no matching registry entry, which can happen after `a agent sweep` pauses the session; an empty `peer list` result means the query found no tracked peer. Use `session_id` with armyknife commands and a current peer name with Claude Code’s `SendMessage` tool. A resumed Claude Code session gets a new peer name. Codex sessions do not have a Claude Code peer name.
+For a tracked Claude Code session, `name: null` means no running Claude Code process has registered it, which can happen after `a agent sweep` pauses the session; an empty `peer list` result means the query found no tracked peer. Use `session_id` with armyknife commands and a current peer name with Claude Code’s `SendMessage` tool. A resumed Claude Code session gets a new peer name. Codex sessions do not have a Claude Code peer name.
 
 Use `a agent peer adopt <session_id>` to attach an existing tracked session as a direct child. Adoption is refused for an ended target, if it would create a cycle, or if the target already has a living parent; pass `--force` only when intentionally replacing that relationship. Use `a agent peer detach <session_id>` to remove a direct child’s parent link. Detaching removes its entire recorded ancestor chain, so it no longer reports to the former parent. Descendant sessions keep their own recorded chains.
 
@@ -101,7 +101,5 @@ Codex does not provide Claude Code’s peer messaging path for native subagents.
 ```
 
 The hook starts a detached worker that waits for the specific child turn to finish, then queues its result for the parent thread. Codex starts that queued item after the parent becomes idle; it does not interrupt an active parent turn or wake armyknife’s `wait_agent`. The queued result identifies the child thread and turn and includes the final answer or failure reason. Long answers may be shortened, with a note to inspect the child turn for the complete result.
-
-The previous `a agent codex-subagent-stop` form remains accepted during migration.
 
 If the child turn is still unresolved when the worker stops checking, a later hook invocation can retry it. Repeated hook invocations for the same completed turn do not queue duplicate results. The parent status check and queue request are separate: if the parent reads the result from its native mailbox first, the queued item may still start an extra turn later. Codex cannot queue input to a parent that is itself a native multi-agent v2 subagent.

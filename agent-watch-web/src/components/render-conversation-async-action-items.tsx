@@ -1,60 +1,58 @@
-import {
-  type AsyncAction,
-  formatAsyncActionTime,
-  useOptionalAsyncActionFeedback,
-} from '#async-action-feedback'
+import { type AsyncAction, formatAsyncActionTime } from '#async-action-feedback'
+import type { AsyncActionFeedbackValue } from '#async-action-feedback-context'
 import { AsyncActionItem } from '#components/async-action-item'
 
-function renderConversationAsyncActionItem({
+export type ConversationActionHandlers = Pick<
+  AsyncActionFeedbackValue,
+  | 'retry'
+  | 'closeWithWorktree'
+  | 'discardChanges'
+  | 'reviewDiscardAgain'
+  | 'openInTerminal'
+  | 'openActivity'
+>
+
+export function renderConversationAsyncActionItem({
   action,
-  feedback,
+  handlers,
 }: {
   action: AsyncAction
-  feedback: NonNullable<ReturnType<typeof useOptionalAsyncActionFeedback>>
+  handlers: ConversationActionHandlers | undefined
 }) {
+  const time =
+    action.kind === 'command'
+      ? action.createdAt
+      : action.kind === 'work_type' || action.kind === 'undelivered_message'
+        ? undefined
+        : action.completedAt
   return (
     <AsyncActionItem
       action={action}
       form="line"
       key={action.id}
-      {...(action.kind === 'command'
-        ? { time: formatAsyncActionTime(action.createdAt) }
-        : {})}
-      onCloseKeepWorktree={() => {
-        feedback.closeWithWorktree(action.id)
-      }}
-      onDiscardChanges={() => {
-        feedback.discardChanges(action.id)
-      }}
-      onReviewDiscardAgain={() => {
-        feedback.reviewDiscardAgain(action.id)
-      }}
-      onOpenInTerminal={() => {
-        feedback.openInTerminal(action.id)
-      }}
-      onDetails={() => {
-        feedback.openActivity(action.id)
-      }}
-      onRetry={() => {
-        feedback.retry(action.id)
-      }}
+      {...(time === undefined ? {} : { time: formatAsyncActionTime(time) })}
+      {...(handlers === undefined
+        ? {}
+        : {
+            onCloseKeepWorktree: () => {
+              handlers.closeWithWorktree(action.id)
+            },
+            onDiscardChanges: () => {
+              handlers.discardChanges(action.id)
+            },
+            onReviewDiscardAgain: () => {
+              handlers.reviewDiscardAgain(action.id)
+            },
+            onOpenInTerminal: () => {
+              handlers.openInTerminal(action.id)
+            },
+            onDetails: () => {
+              handlers.openActivity(action.id)
+            },
+            onRetry: () => {
+              handlers.retry(action.id)
+            },
+          })}
     />
   )
-}
-
-export function renderConversationAsyncActionItems({
-  feedback,
-  sessionId,
-}: {
-  feedback: ReturnType<typeof useOptionalAsyncActionFeedback>
-  sessionId: string
-}) {
-  return feedback?.actions
-    .filter(
-      (action) =>
-        action.kind !== 'until_done' &&
-        action.sessionId === sessionId &&
-        action.timelineIndex === undefined,
-    )
-    .map((action) => renderConversationAsyncActionItem({ action, feedback }))
 }

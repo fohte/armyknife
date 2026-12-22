@@ -6,21 +6,27 @@ import { LoaderCircle } from 'lucide-react'
 import type { KeyboardEvent, ReactNode, Ref } from 'react'
 import { useEffect, useRef } from 'react'
 
-import { type AsyncAction, formatAsyncActionTime } from '#async-action-feedback'
-import { AsyncActionItem } from '#components/async-action-item'
+import type { AsyncAction } from '#async-action-feedback'
 import type {
   CommandOutputRefresh,
   CommandOutputStart,
 } from '#components/command-result-message'
+import { parseMessageTimestamp } from '#components/conversation-message-timeline'
 import { MarkdownCommandContextProvider } from '#components/markdown-command-context'
+import {
+  type ConversationActionHandlers,
+  renderConversationAsyncActionItem,
+} from '#components/render-conversation-async-action-items'
 
 type ConversationTimelineMessage = {
   element: ReactNode
   index?: number
+  timestamp?: string | undefined
 }
 
 type ConversationTimelineProps = {
   actions: readonly AsyncAction[]
+  actionHandlers?: ConversationActionHandlers
   hasActiveTool: boolean
   hasOlderMessages: boolean
   loading: boolean
@@ -37,19 +43,17 @@ type ConversationTimelineProps = {
   onCommandExecuted?: CommandOutputRefresh
   onCommandStarted?: CommandOutputStart
   onLoadOlder: () => void
-  onRetry?: (actionId: number) => void
   onScroll: () => void
   onUserScroll?: () => void
   scrollRef: Ref<HTMLDivElement>
   sessionId: string
   sessionTitle: string
-  start: number
-  trailingActions?: ReactNode
   trailingMessages?: readonly ReactNode[]
 }
 
 export function ConversationTimeline({
   actions,
+  actionHandlers,
   hasActiveTool,
   hasOlderMessages,
   loading,
@@ -66,14 +70,11 @@ export function ConversationTimeline({
   onCommandExecuted,
   onCommandStarted,
   onLoadOlder,
-  onRetry,
   onScroll,
   onUserScroll = () => undefined,
   scrollRef,
   sessionId,
   sessionTitle,
-  start,
-  trailingActions,
   trailingMessages = [],
 }: ConversationTimelineProps) {
   const gapRef = useRef<HTMLDivElement | null>(null)
@@ -98,19 +99,31 @@ export function ConversationTimeline({
       observer.disconnect()
     }
   }, [gapCount, onLoadNewer])
-  const positionedActions = actions
+  const positionOf = (action: AsyncAction) =>
+    action.positionedAt ?? action.createdAt
+  const pendingActions = actions
     .filter(
       (action) =>
-        action.sessionId === sessionId &&
-        action.timelineIndex !== undefined &&
-        action.timelineIndex >= start,
+        action.sessionId === sessionId && action.kind !== 'until_done',
     )
     .toSorted(
       (left, right) =>
-        (left.timelineIndex ?? 0) - (right.timelineIndex ?? 0) ||
+        positionOf(left) - positionOf(right) ||
         left.createdAt - right.createdAt ||
         left.id - right.id,
     )
+  // Removes the leading actions that are due and returns their lines.
+  const takeActions = (isDue: (position: number) => boolean) => {
+    const end = pendingActions.findIndex((action) => !isDue(positionOf(action)))
+    return pendingActions
+      .splice(0, end === -1 ? pendingActions.length : end)
+      .map((action) =>
+        renderConversationAsyncActionItem({
+          action,
+          handlers: actionHandlers,
+        }),
+      )
+  }
   const handleScroll = () => {
     onScroll()
     const gap = gapRef.current
@@ -143,25 +156,6 @@ export function ConversationTimeline({
     }
   }
   const elements: ReactNode[] = []
-  const renderPositionedAction = (action: AsyncAction) => (
-    <AsyncActionItem
-      action={action}
-      form="line"
-      key={action.id}
-      {...(action.kind === 'command'
-        ? { time: formatAsyncActionTime(action.createdAt) }
-        : action.completedAt === undefined
-          ? {}
-          : { time: formatAsyncActionTime(action.completedAt) })}
-      {...(onRetry === undefined
-        ? {}
-        : {
-            onRetry: () => {
-              onRetry(action.id)
-            },
-          })}
-    />
-  )
   const allMessages = [...messages, ...newerMessages].toSorted(
     (left, right) => (left.index ?? 0) - (right.index ?? 0),
   )
@@ -207,7 +201,14 @@ export function ConversationTimeline({
       </div>
     </div>
   )
-  let nextAction = 0
+  const oldestTime = allMessages
+    .map((message) => parseMessageTimestamp(message.timestamp))
+    .find((time) => time !== undefined)
+  if (oldestTime !== undefined) {
+    const olderActions = takeActions((position) => position < oldestTime)
+    // Actions older than the loaded range wait until their page is loaded.
+    if (!hasOlderMessages) elements.push(...olderActions)
+  }
   for (const message of allMessages) {
     if (
       gapCount > 0 &&
@@ -218,15 +219,9 @@ export function ConversationTimeline({
       elements.push(gapElement)
       gapInserted = true
     }
-    while (
-      nextAction < positionedActions.length &&
-      message.index !== undefined &&
-      (positionedActions[nextAction]?.timelineIndex ?? Infinity) <=
-        message.index
-    ) {
-      const action = positionedActions[nextAction]
-      if (action !== undefined) elements.push(renderPositionedAction(action))
-      nextAction += 1
+    const time = parseMessageTimestamp(message.timestamp)
+    if (time !== undefined) {
+      elements.push(...takeActions((position) => position <= time))
     }
     if (gapCount > 0 && !gapInserted && message.index === undefined) {
       elements.push(gapElement)
@@ -235,11 +230,7 @@ export function ConversationTimeline({
     elements.push(message.element)
   }
   if (gapCount > 0 && !gapInserted) elements.push(gapElement)
-  while (nextAction < positionedActions.length) {
-    const action = positionedActions[nextAction]
-    if (action !== undefined) elements.push(renderPositionedAction(action))
-    nextAction += 1
-  }
+  elements.push(...takeActions(() => true))
 
   return (
     <div
@@ -279,7 +270,6 @@ export function ConversationTimeline({
       >
         {elements}
       </MarkdownCommandContextProvider>
-      {trailingActions}
       {trailingMessages}
     </div>
   )

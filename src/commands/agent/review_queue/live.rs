@@ -29,7 +29,7 @@ pub(crate) fn review_document_queue(session: &Session) -> ReviewDocumentQueue {
     review_document_queue_with_state_reader(session, store::load_review_state)
 }
 
-pub(crate) fn review_document_queue_with_state_reader(
+fn review_document_queue_with_state_reader(
     session: &Session,
     load_review_state: impl FnOnce(&str) -> anyhow::Result<Option<store::ReviewState>>,
 ) -> ReviewDocumentQueue {

@@ -281,11 +281,10 @@ async fn get_review_documents(
         let queue = load_review_queue(&session);
         let markers = displayable_markers(&session);
         let editor_id = active_review_document(&session, queue.clone()).map(|marker| marker.id);
-        let mut summaries = markers
+        let summaries = markers
             .iter()
             .map(|marker| summary_for_editor(marker, editor_id.as_deref(), &roots, &session.cwd))
             .collect::<Vec<_>>();
-        summaries.sort_by_key(|summary| std::cmp::Reverse(summary.is_editor));
         Ok(Some(summaries))
     })
     .await
@@ -452,48 +451,23 @@ async fn save_review_document_for_id(
     }))
 }
 
-pub(super) fn active_review_document_id(
-    session: &Session,
-    queue: ReviewDocumentQueue,
-) -> Option<String> {
-    if !has_review_document_marker(session) {
-        return None;
-    }
-    active_review_document(session, queue).map(|marker| marker.id)
-}
-
-pub(super) fn has_review_document_marker(session: &Session) -> bool {
+fn has_review_document_marker(session: &Session) -> bool {
     session
         .pending_human_review_ids
         .iter()
         .any(|review_id| review_document_marker(review_id).is_some())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct ReviewDocumentSessionState {
-    pub(super) count: usize,
-    pub(super) editor_id: Option<String>,
-}
-
-pub(super) fn review_document_session_states(
-    sessions: &[Session],
-    load_review_queue: impl Fn(&Session) -> ReviewDocumentQueue,
-) -> HashMap<String, ReviewDocumentSessionState> {
+/// IDs of each session's open drafts, oldest first.
+pub(super) fn open_review_document_ids(sessions: &[Session]) -> HashMap<String, Vec<String>> {
     sessions
         .iter()
         .filter_map(|session| {
-            let markers = displayable_markers(session);
-            if markers.is_empty() {
-                return None;
-            }
-            let editor_id = active_review_document_id(session, load_review_queue(session));
-            Some((
-                session.session_id.clone(),
-                ReviewDocumentSessionState {
-                    count: markers.len(),
-                    editor_id,
-                },
-            ))
+            let ids = displayable_markers(session)
+                .into_iter()
+                .map(|marker| marker.id)
+                .collect::<Vec<_>>();
+            (!ids.is_empty()).then(|| (session.session_id.clone(), ids))
         })
         .collect()
 }
@@ -626,9 +600,9 @@ mod tests {
     use super::related_issue_titles::IssueTitleLookup;
     use super::{
         ReviewDocumentOperationLock, ReviewDocumentResponse, ReviewDocumentRoots,
-        ReviewDocumentSessionState, ReviewDocumentSummary, finish_ack_fifo_path,
-        finish_request_fifo_path, review_document_revision, review_document_session_states,
-        router_with_dependencies, router_with_injected_action_executor, router_with_loaders,
+        ReviewDocumentSummary, finish_ack_fifo_path, finish_request_fifo_path,
+        open_review_document_ids, review_document_revision, router_with_dependencies,
+        router_with_injected_action_executor, router_with_loaders,
         router_with_path_roots_and_pr_number_lookup, router_with_session_loader,
     };
 
@@ -1203,67 +1177,6 @@ mod tests {
         );
     }
 
-    #[rstest]
-    #[tokio::test]
-    async fn lists_the_editor_document_before_queued_documents(
-        active_review_document: ActiveReviewDocument,
-    ) {
-        let queued_path = active_review_document
-            .temp_dir
-            .path()
-            .join("queued-document.md");
-        let mut session = active_review_document.session;
-        let _queued_lock = add_live_review(
-            &mut session,
-            &queued_path,
-            "queued-review",
-            None,
-            "Queued body.",
-        );
-        let app = router_with_session_loader(move |_| Ok(Some(session.clone())));
-        let response = app
-            .oneshot(
-                Request::get("/sessions/fixture-session/review-documents")
-                    .body(Body::empty())
-                    .expect("request should be valid"),
-            )
-            .await
-            .expect("request should complete");
-        let status = response.status();
-        let body = to_bytes(response.into_body(), usize::MAX)
-            .await
-            .expect("response body should be read");
-
-        assert_eq!(
-            (
-                status,
-                serde_json::from_slice::<serde_json::Value>(&body)
-                    .expect("response should be JSON"),
-            ),
-            (
-                StatusCode::OK,
-                serde_json::json!([
-                    {
-                        "id": "fixture-review",
-                        "kind": "draft",
-                        "target": { "path": "fixture-document.md" },
-                        "isEditor": true,
-                        "canSave": true,
-                        "canFinish": true,
-                    },
-                    {
-                        "id": "queued-review",
-                        "kind": "draft",
-                        "target": { "path": "queued-document.md" },
-                        "isEditor": false,
-                        "canSave": true,
-                        "canFinish": true,
-                    },
-                ]),
-            ),
-        );
-    }
-
     #[tokio::test]
     async fn lists_typed_documents_with_their_targets_through_the_review_api() {
         let temp_dir = TempDir::new().expect("fixture directory should be created");
@@ -1684,16 +1597,23 @@ mod tests {
 
     #[cfg(unix)]
     #[rstest]
-    #[case::floating_pane_closed(ReviewDocumentQueue::Managed(None), false)]
+    #[case::floating_pane_closed(ReviewDocumentQueue::Managed(None), false, false)]
     #[case::first_draft_shown(
         ReviewDocumentQueue::Managed(Some("first-session".to_string())),
+        true,
+        false
+    )]
+    #[case::second_draft_shown(
+        ReviewDocumentQueue::Managed(Some("second-session".to_string())),
+        false,
         true
     )]
-    #[case::queue_unreadable(ReviewDocumentQueue::Unavailable, false)]
+    #[case::queue_unreadable(ReviewDocumentQueue::Unavailable, false, false)]
     #[tokio::test]
-    async fn saves_every_live_draft_whatever_tmux_shows(
+    async fn lists_drafts_in_start_order_and_saves_them_whatever_tmux_shows(
         #[case] queue: ReviewDocumentQueue,
         #[case] first_is_editor: bool,
+        #[case] second_is_editor: bool,
         active_review_document: ActiveReviewDocument,
     ) {
         let first_path = active_review_document.document_path;
@@ -1757,7 +1677,7 @@ mod tests {
                         "id": "second-review",
                         "kind": "draft",
                         "target": { "path": "second-document.md" },
-                        "isEditor": false,
+                        "isEditor": second_is_editor,
                         "canSave": true,
                         "canFinish": true,
                     },
@@ -3315,9 +3235,7 @@ mod tests {
             ("queued-review", queued_path),
         ]);
         std::fs::remove_file(&document_paths[deleted_id]).expect("document should be removed");
-        let states = review_document_session_states(std::slice::from_ref(&session), |_| {
-            ReviewDocumentQueue::Unmanaged
-        });
+        let open_ids = open_review_document_ids(std::slice::from_ref(&session));
         let app = router_with_session_loader(move |_| Ok(Some(session.clone())));
         let mut remaining_document = remaining_summary.clone();
         remaining_document["revision"] =
@@ -3337,14 +3255,11 @@ mod tests {
         }
 
         assert_eq!(
-            (states, actual),
+            (open_ids, actual),
             (
                 HashMap::from([(
                     "fixture-session".to_string(),
-                    ReviewDocumentSessionState {
-                        count: 1,
-                        editor_id: Some(remaining_id.to_string()),
-                    },
+                    vec![remaining_id.to_string()],
                 )]),
                 vec![
                     (StatusCode::OK, serde_json::json!([remaining_summary])),

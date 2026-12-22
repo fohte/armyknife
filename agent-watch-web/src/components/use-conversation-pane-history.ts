@@ -1,6 +1,5 @@
 import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 
-import { useOptionalAsyncActionFeedback } from '#async-action-feedback'
 import { shareUnchangedMessages } from '#components/conversation-message-sharing'
 import {
   mergeMessageImageSources,
@@ -31,8 +30,6 @@ export function useConversationPaneHistory({
   clearErrors,
   setError,
 }: UseConversationPaneHistoryOptions) {
-  const shiftActionTimelineIndices =
-    useOptionalAsyncActionFeedback()?.shiftActionTimelineIndices
   const [loadingOlder, setLoadingOlder] = useState(false)
   const loadingOlderRef = useRef(false)
   const olderRequestGeneration = useRef(0)
@@ -106,14 +103,6 @@ export function useConversationPaneHistory({
                 start + response.messages.length - latest.start,
               ),
             )
-        if (!epochReset) {
-          shiftActionTimelineIndices?.({
-            sessionId,
-            from: latest.start,
-            through: latest.start + latest.messages.length,
-            offset: start + response.messages.length - latest.start,
-          })
-        }
         markMessagesLoaded()
         updateConversation({
           ...response,
@@ -151,7 +140,6 @@ export function useConversationPaneHistory({
     markMessagesLoaded,
     pageLimit,
     sessionId,
-    shiftActionTimelineIndices,
     setError,
     updateConversation,
   ])

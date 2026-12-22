@@ -25,7 +25,6 @@ const mergeFailure: AsyncAction = {
   kind: 'merge',
   status: 'mergeFailed',
   pullRequestNumber: 7042,
-  timelineIndex: 2,
   error: 'The base branch changed after the merge was confirmed.',
   createdAt: Date.parse('2034-03-19T10:20:00.000Z'),
 }
@@ -37,7 +36,6 @@ const reviewActionFailure: AsyncAction = {
   kind: 'review_document',
   status: 'reviewDocumentActionFailed',
   reviewDocumentAction: 'Update issue',
-  timelineIndex: 2,
   error: 'The issue update could not be posted.',
   retryable: true,
   createdAt: Date.parse('2034-03-19T10:20:00.000Z'),
@@ -51,20 +49,29 @@ const runningCommand: AsyncAction = {
   kind: 'command',
   status: 'runningCommand',
   command: 'printf safe',
-  timelineIndex: 2,
   createdAt: Date.parse('2034-03-19T10:20:00.000Z'),
 }
 
 const failedMessages: ChatItem[] = [
-  { type: 'assistant' as const, text: 'The change is ready for review.' },
-  { type: 'assistant' as const, text: 'I am starting the merge.' },
+  {
+    type: 'assistant' as const,
+    text: 'The change is ready for review.',
+    timestamp: '2034-03-19T10:18:00.000Z',
+  },
+  {
+    type: 'assistant' as const,
+    text: 'I am starting the merge.',
+    timestamp: '2034-03-19T10:19:00.000Z',
+  },
   {
     type: 'assistant' as const,
     text: 'Could you check the retry setting as well?',
+    timestamp: '2034-03-19T10:22:00.000Z',
   },
   {
     type: 'assistant' as const,
     text: 'The retry setting is ready for review.',
+    timestamp: '2034-03-19T10:23:00.000Z',
   },
 ]
 
@@ -76,8 +83,7 @@ const mergedActions: AsyncAction[] = [
     kind: 'merge',
     status: 'merged',
     pullRequestNumber: 7042,
-    timelineIndex: 0,
-    createdAt: Date.parse('2034-03-19T12:03:00.000Z'),
+    createdAt: new Date(2034, 2, 19, 12, 3).getTime(),
     completedAt: new Date(2034, 2, 19, 12, 3).getTime(),
   },
   {
@@ -87,8 +93,7 @@ const mergedActions: AsyncAction[] = [
     kind: 'merge',
     status: 'merged',
     pullRequestNumber: 7043,
-    timelineIndex: 2,
-    createdAt: Date.parse('2034-03-19T12:31:00.000Z'),
+    createdAt: new Date(2034, 2, 19, 12, 31).getTime(),
     completedAt: new Date(2034, 2, 19, 12, 31).getTime(),
   },
 ]
@@ -165,6 +170,7 @@ function ConversationTimelineStory({
   const scrollRef = useRef<HTMLDivElement>(null)
   const messageRows = messages.map((message, index) => ({
     index,
+    timestamp: 'timestamp' in message ? message.timestamp : undefined,
     element: (
       <Fragment key={`message-${String(index)}`}>
         <ConversationMessageRow
@@ -223,12 +229,10 @@ function ConversationTimelineStory({
         gapLoadingCount={gapLoadingCount}
         onLoadNewer={() => undefined}
         onLoadOlder={() => undefined}
-        onRetry={() => undefined}
         onScroll={() => undefined}
         scrollRef={scrollRef}
         sessionId={sessionId}
         sessionTitle={sessionTitle}
-        start={0}
         trailingMessages={trailingMessageElements}
       />
     </div>

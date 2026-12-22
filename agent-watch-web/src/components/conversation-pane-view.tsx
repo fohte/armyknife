@@ -18,7 +18,6 @@ import { ConversationTimeline } from '#components/conversation-timeline'
 import { FileDropIndicator } from '#components/file-drop-indicator'
 import { MessageComposer } from '#components/message-composer'
 import { PendingCards } from '#components/pending-cards'
-import { renderConversationAsyncActionItems } from '#components/render-conversation-async-action-items'
 import { scrollToConversationStatusCard } from '#components/scroll-to-conversation-status-card'
 import { SessionLinkElapsedSecondsContext } from '#components/session-link-elapsed-seconds'
 import { SessionUsageRow } from '#components/session-usage-row'
@@ -34,7 +33,6 @@ import type { RewindMode } from '#types'
 export function ConversationPaneView(props: ConversationPaneViewProps) {
   const {
     session,
-    actionTimelineIndex,
     vibeMode = session.vibeMode,
     sessions = [],
     latestStart = 0,
@@ -201,9 +199,9 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
       messageId: string,
       mode: RewindMode,
       draftText: string,
-      timelineIndex?: number,
+      messageTimestamp?: string,
     ) =>
-      onRewind?.(messageId, mode, draftText, timelineIndex) ??
+      onRewind?.(messageId, mode, draftText, messageTimestamp) ??
       Promise.resolve(false),
     [onRewind],
   )
@@ -215,8 +213,6 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     newerGapCount,
     newerTimelineMessages,
     statusBandState,
-    timelineActions,
-    timelineStart,
   } = useConversationPaneTimeline({
     viewProps: props,
     resume,
@@ -227,7 +223,6 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     mobileMessageActionsIndex,
     onMobileMessageTap: toggleMobileMessageActions,
     onRewind: rewindMessage,
-    actions: actionFeedback?.actions ?? [],
   })
   const returnToRequestCard = () => {
     scrollToConversationStatusCard(
@@ -284,9 +279,6 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
       <ConversationPaneHeader
         key={session.id}
         session={session}
-        {...(actionTimelineIndex === undefined
-          ? {}
-          : { timelineIndex: actionTimelineIndex })}
         mergeBandTarget={mergeBandTarget}
         pullRequestListTarget={pullRequestListTarget}
         activityFailed={
@@ -331,7 +323,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
           />
         ) : null}
         <ConversationTimeline
-          actions={timelineActions}
+          actions={actionFeedback?.actions ?? []}
           hasActiveTool={activeTool != null}
           hasOlderMessages={
             linkedWindow
@@ -361,16 +353,11 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
           scrollRef={conversationScrollRef}
           sessionId={session.id}
           sessionTitle={session.title}
-          start={timelineStart}
-          trailingActions={renderConversationAsyncActionItems({
-            feedback: actionFeedback,
-            sessionId: session.id,
-          })}
           {...(onCommandExecuted === undefined ? {} : { onCommandExecuted })}
           {...(onCommandStarted === undefined ? {} : { onCommandStarted })}
           {...(actionFeedback === null
             ? {}
-            : { onRetry: actionFeedback.retry })}
+            : { actionHandlers: actionFeedback })}
         />
         {linkedWindow ? (
           <Button

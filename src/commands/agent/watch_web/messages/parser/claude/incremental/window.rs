@@ -128,6 +128,11 @@ pub(super) fn new_tail_window_bounded(
             .state
             .events
             .retain(|event| event.timestamp.is_none_or(|timestamp| timestamp >= cutoff));
+        parser.state.tool_uses.retain(|tool_use| {
+            tool_use
+                .started_at
+                .is_none_or(|started_at| started_at >= cutoff)
+        });
     }
     Ok(Some(parser))
 }

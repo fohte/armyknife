@@ -9,6 +9,7 @@ import {
   AttachmentPreviewList,
   handleAttachmentPaste,
 } from '#components/attachment-preview-list'
+import { belongsToAnotherControl } from '#components/belongs-to-another-control'
 import { numberShortcutChoice } from '#components/conversation-keyboard'
 import { ConversationParentLink } from '#components/conversation-parent-link'
 import { FileDropIndicator } from '#components/file-drop-indicator'
@@ -303,13 +304,7 @@ export function ProposalCard({
             key={`${String(index)}-${option.label}`}
             role="presentation"
             onClick={(event) => {
-              if (
-                isDisabled ||
-                (event.target instanceof Element &&
-                  event.target.closest('a, button') !== null)
-              ) {
-                return
-              }
+              if (isDisabled || belongsToAnotherControl(event)) return
               setSelectedChoice(index)
             }}
           >

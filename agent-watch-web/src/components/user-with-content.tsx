@@ -86,7 +86,7 @@ export function UserWithContent({
     messageId: string,
     mode: RewindMode,
     draft: string,
-    timelineIndex?: number,
+    messageTimestamp?: string,
   ) => Promise<boolean>
   rewindMenuOpen?: boolean
   navigationHighlighted?: boolean
@@ -179,7 +179,7 @@ export function UserWithContent({
                       rewindId,
                       'conversation',
                       draftText,
-                      conversationIndex,
+                      message.timestamp,
                     )
                   }}
                 >
@@ -194,7 +194,7 @@ export function UserWithContent({
                         rewindId,
                         'conversation_and_code',
                         draftText,
-                        conversationIndex,
+                        message.timestamp,
                       )
                     }}
                   >
@@ -207,7 +207,7 @@ export function UserWithContent({
                         rewindId,
                         'conversation',
                         draftText,
-                        conversationIndex,
+                        message.timestamp,
                       )
                     }}
                   >
@@ -220,7 +220,7 @@ export function UserWithContent({
                         rewindId,
                         'code',
                         draftText,
-                        conversationIndex,
+                        message.timestamp,
                       )
                     }}
                   >

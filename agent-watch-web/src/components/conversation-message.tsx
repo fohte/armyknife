@@ -108,7 +108,7 @@ export type ConversationMessageRowProps = {
     messageId: string,
     mode: RewindMode,
     draft: string,
-    timelineIndex?: number,
+    messageTimestamp?: string,
   ) => Promise<boolean>
   sessionEngine: Session['engine']
   sessionId?: string
