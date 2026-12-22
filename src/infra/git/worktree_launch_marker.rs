@@ -10,7 +10,7 @@ use anyhow::{Context, bail};
 
 use super::cmd::run_git;
 use super::error::Result;
-use super::file_lock::{open_lock_file, try_lock_exclusive};
+use super::file_lock::{open_lock_file, try_lock_exclusive, unlock};
 
 const MARKER_FILE_NAME: &str = "armyknife-launching";
 /// How long a finished launch still counts, to cover the delay before its
@@ -67,6 +67,7 @@ impl Drop for WorktreeLaunchMarker {
         {
             eprintln!("warning: failed to remove {}: {error}", self.path.display());
         }
+        unlock(&self.file);
     }
 }
 
@@ -80,14 +81,12 @@ pub(crate) fn has_recent_launch(git_dir: &Path) -> Result<bool> {
             return Err(error).with_context(|| format!("Failed to open {}", path.display()));
         }
     };
-    // Dropping `file` releases the lock taken here to probe it.
     if !try_lock_exclusive(&file).with_context(|| format!("Failed to lock {}", path.display()))? {
         return Ok(true);
     }
-    let modified = file
-        .metadata()
-        .and_then(|metadata| metadata.modified())
-        .with_context(|| format!("Failed to read {}", path.display()))?;
+    let modified = file.metadata().and_then(|metadata| metadata.modified());
+    unlock(&file);
+    let modified = modified.with_context(|| format!("Failed to read {}", path.display()))?;
     Ok(modified.elapsed().unwrap_or_default() <= GRACE_PERIOD)
 }
 
@@ -159,5 +158,32 @@ mod tests {
             (second.is_err(), has_recent_launch(git_dir.path()).unwrap()),
             (true, true),
         );
+    }
+
+    #[test]
+    fn finish_unlocks_marker_while_a_cloned_file_descriptor_remains_open() {
+        let git_dir = tempfile::tempdir().unwrap();
+        let marker = WorktreeLaunchMarker::place(git_dir.path()).unwrap();
+        let cloned_file = marker.file.try_clone().unwrap();
+
+        marker.finish();
+        cloned_file
+            .set_modified(SystemTime::now() - GRACE_PERIOD - Duration::from_secs(1))
+            .unwrap();
+
+        assert_eq!(has_recent_launch(git_dir.path()).unwrap(), false);
+    }
+
+    #[test]
+    fn drop_unlocks_marker_while_a_cloned_file_descriptor_remains_open() {
+        let git_dir = tempfile::tempdir().unwrap();
+        let marker = WorktreeLaunchMarker::place(git_dir.path()).unwrap();
+        let cloned_file = marker.file.try_clone().unwrap();
+        let probe = File::open(&marker.path).unwrap();
+
+        drop(marker);
+
+        assert_eq!(try_lock_exclusive(&probe).unwrap(), true);
+        drop(cloned_file);
     }
 }
