@@ -470,10 +470,11 @@ mod tests {
 
     use super::super::session_worktree::collect_shared_worktree_session_ids;
     use super::super::test_support::{
-        FakeRuntime, kill_pane_call, pane_exists_call, pane_session_call, resolve_pid_call, session,
+        Call, FakeRuntime, draft_call, graceful_quit_call, kill_pane_call, pane_exists_call,
+        pane_session_call, resolve_pid_call, session,
     };
     use super::*;
-    use crate::commands::agent::types::{SessionStatus, TmuxInfo};
+    use crate::commands::agent::types::{Engine, SessionStatus, TmuxInfo};
 
     fn linked_session(session_id: &str, cwd: &str, pane_id: Option<&str>) -> Session {
         let mut session = session();
@@ -580,6 +581,60 @@ mod tests {
                 calls.into_inner(),
             ),
             (expected_result.map_err(str::to_string), expected_calls,),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn child_close_accepts_a_failed_codex_turn(mut session: Session) {
+        session.engine = Engine::Codex;
+        session.status = SessionStatus::Running;
+        session.ancestor_session_ids = vec!["parent-session".to_string()];
+        let args = CloseArgs {
+            child: true,
+            ..CloseArgs::default()
+        };
+        let runtime = FakeRuntime {
+            turn_status: Ok(Some("failed".to_string())),
+            ..FakeRuntime::default()
+        };
+
+        let result = close_session_value_with_dependencies(
+            &session,
+            &args,
+            Some("parent-session"),
+            CloseSessionDependencies {
+                linked_worktree_root: None,
+                runtime: &runtime,
+                delivery_lock_held: false,
+                stop_and_close: false,
+            },
+            |_| async { Ok(()) },
+        )
+        .await;
+
+        assert_eq!(
+            (
+                result.map_err(|error| error.to_string()),
+                runtime.calls.into_inner(),
+                runtime.ended_sessions.into_inner(),
+            ),
+            (
+                Ok(()),
+                vec![
+                    pane_exists_call(),
+                    pane_session_call(),
+                    Call::LatestTurnStatus("session-1".to_string()),
+                    resolve_pid_call(Engine::Codex),
+                    draft_call(Engine::Codex),
+                    graceful_quit_call(42),
+                    pane_exists_call(),
+                    pane_session_call(),
+                    Call::EndCodexSession("session-1".to_string()),
+                    kill_pane_call(),
+                ],
+                vec![session.session_id],
+            ),
         );
     }
 

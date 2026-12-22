@@ -40,7 +40,7 @@ a agent close
 a agent close sample-session
 ```
 
-Unless `--force` is used, close protects sessions that are running, waiting for input, have pending background or agent work, or contain an unsent draft. It sends Ctrl+D first, then escalates to SIGTERM if the agent does not exit; it removes the pane only after confirming the process has exited. Pending permission requests must be resolved before a normal close. See [`safety.rs`](../../src/commands/agent/close/safety.rs) and [`close.rs`](../../src/commands/agent/close.rs).
+Unless `--force` is used, close protects sessions that are running, waiting for input, have pending background or agent work, or contain an unsent draft. It sends Ctrl+D first, then escalates to SIGTERM if the agent does not exit; it removes the pane only after confirming the process has exited. Pending permission requests must be resolved before a normal close. Codex fires no `Stop` hook for a failed or interrupted turn, so the session can stay recorded as running. For a session with a tmux pane, close reads the latest turn from the app server and does not treat the session as running if that turn failed or was interrupted. See [`safety.rs`](../../src/commands/agent/close/safety.rs) and [`close.rs`](../../src/commands/agent/close.rs).
 
 A tracked session without tmux pane information is marked ended without sending input to or stopping a process. Normal safety checks still apply before it is marked ended.
 

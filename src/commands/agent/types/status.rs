@@ -35,11 +35,16 @@ impl Session {
         !self.pending_permission_agent_ids.is_empty()
     }
 
-    pub(crate) fn status_after_interrupted_codex_turn(&self) -> SessionStatus {
-        if self.has_pending_permission_requests() {
-            SessionStatus::WaitingInput
-        } else {
-            SessionStatus::Stopped
+    /// Status implied by the latest Codex turn. Codex fires no `Stop` hook for
+    /// a failed or interrupted turn, so the stored status stays `Running`.
+    pub(crate) fn status_after_codex_turn(&self, turn_status: &str) -> Option<SessionStatus> {
+        match turn_status {
+            "failed" => Some(SessionStatus::Failed),
+            "interrupted" if self.has_pending_permission_requests() => {
+                Some(SessionStatus::WaitingInput)
+            }
+            "interrupted" => Some(SessionStatus::Stopped),
+            _ => None,
         }
     }
 
