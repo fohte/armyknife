@@ -1227,7 +1227,9 @@ it('saves pending issue metadata when Save is clicked', async () => {
   root = createRoot(container)
   act(() => root?.render(<Harness />))
   await act(async () => {
-    await page.getByRole('textbox', { name: 'Add label' }).fill('notifications')
+    await page
+      .getByRole('combobox', { name: 'Add label' })
+      .fill('notifications')
     await page.getByRole('button', { name: 'Add assignee' }).click()
     await page
       .getByRole('textbox', { name: 'Add assignee' })
@@ -1422,7 +1424,7 @@ it('adds issue metadata values and saves the full frontmatter', async () => {
   act(() => root?.render(<Harness />))
 
   await act(async () => {
-    const label = page.getByRole('textbox', { name: 'Add label' })
+    const label = page.getByRole('combobox', { name: 'Add label' })
     await label.fill('priority-label')
     await userEvent.keyboard('{Enter}')
     await page.getByRole('button', { name: 'Add assignee' }).click()
