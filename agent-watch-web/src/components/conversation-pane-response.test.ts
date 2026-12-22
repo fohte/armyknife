@@ -81,6 +81,27 @@ it.each([
   expect(isConversationResponse(response(message))).toEqual(expected)
 })
 
+const timedMessages = [
+  { type: 'assistant', text: 'A fictional response.' },
+  { type: 'narration', text: 'A fictional narration.' },
+  { type: 'tool_summary', summary: 'Read ×1' },
+]
+
+it.each(timedMessages)('accepts a timestamp on a $type message', (message) => {
+  const timed = { ...message, timestamp: '2030-09-12T03:00:00Z' }
+
+  expect(isConversationResponse(response(timed))).toBe(true)
+})
+
+it.each(timedMessages)(
+  'rejects a non-string timestamp on a $type message',
+  (message) => {
+    const timed = { ...message, timestamp: 1 }
+
+    expect(isConversationResponse(response(timed))).toBe(false)
+  },
+)
+
 it.each([
   {
     name: 'accepts stuck startup details',

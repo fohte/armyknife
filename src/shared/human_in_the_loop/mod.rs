@@ -880,7 +880,12 @@ mod tests {
     }
 
     #[rstest]
-    fn start_review_returns_the_watch_web_action_result(review_document: ReviewDocumentFixture) {
+    #[case::document_stays(false)]
+    #[case::action_moved_the_document(true)]
+    fn start_review_returns_the_watch_web_action_result(
+        review_document: ReviewDocumentFixture,
+        #[case] moves_document: bool,
+    ) {
         let document_path = review_document.path;
         let expected_result = ReviewDocumentActionResult::new(
             ReviewDocumentAction::CreatePr,
@@ -894,6 +899,10 @@ mod tests {
             &document_path,
             None,
             |path, done_fifo_path, _finish_fifo_path, _lock_id| {
+                if moves_document {
+                    save_action_document_snapshot(path, "draft")?;
+                    std::fs::remove_file(path)?;
+                }
                 save_action_result(path, &expected_result)?;
                 signal_fifo_with_byte(done_fifo_path, b'1');
                 Ok(ReviewLaunch::without_queue(None))

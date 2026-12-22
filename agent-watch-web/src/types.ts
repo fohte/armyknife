@@ -234,14 +234,20 @@ export type ChatItem =
       caption: string | null
       timestamp?: string
     }
-  | { type: 'assistant'; id?: string; text: string }
-  | { type: 'narration'; text: string; thinkingDurationMs?: number }
+  | { type: 'assistant'; id?: string; text: string; timestamp?: string }
+  | {
+      type: 'narration'
+      text: string
+      thinkingDurationMs?: number
+      timestamp?: string
+    }
   | { type: 'thinking'; text: string; thinkingDurationMs?: number }
   | {
       type: 'tool_summary'
       summary: string
       operations?: ToolOperation[]
       items?: ToolGroupItem[]
+      timestamp?: string
     }
   | {
       type: 'tool_in_progress'

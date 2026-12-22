@@ -40,6 +40,7 @@ pub(super) enum ClaudeEffect {
         name: String,
         input: Option<Value>,
         failed: bool,
+        started_at: Option<DateTime<Utc>>,
     },
     SendUserFile {
         tool_use: ToolUse,
@@ -52,8 +53,5 @@ pub(super) enum ClaudeEffect {
     QuestionAnswers {
         id: String,
         answers: Vec<(String, String)>,
-    },
-    QuestionCancelled {
-        id: String,
     },
 }

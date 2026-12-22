@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.1168](https://github.com/fohte/armyknife/compare/v0.1.1167...v0.1.1168) (2026-12-22)
+
+
+### Features
+
+* **agent-watch-web:** add issue creation action ([#2861](https://github.com/fohte/armyknife/issues/2861)) ([db7e1fe](https://github.com/fohte/armyknife/commit/db7e1fe954e6be4cf78f4a0fb7950c058ec9c08a))
+
+
+### Bug Fixes
+
+* **agent-watch-web:** stop showing finished questions as pending ([#2846](https://github.com/fohte/armyknife/issues/2846)) ([73d42e7](https://github.com/fohte/armyknife/commit/73d42e7e32e99dbaa43b7053187d554a65f1b2da))
+* **agent:** treat failed Codex turns as idle on close ([#2848](https://github.com/fohte/armyknife/issues/2848)) ([6740307](https://github.com/fohte/armyknife/commit/67403078ee8058584558e87d6a509fa15d3bf9ab))
+* **hitl:** stop polling during macOS review waits ([#2854](https://github.com/fohte/armyknife/issues/2854)) ([b17690d](https://github.com/fohte/armyknife/commit/b17690d1ac2682d33dfdebd4ab4432a5e9acfcb1))
+
 ## [0.1.1167](https://github.com/fohte/armyknife/compare/v0.1.1166...v0.1.1167) (2026-12-22)
 
 

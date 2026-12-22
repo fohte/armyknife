@@ -30,7 +30,7 @@ use super::types::{
     SessionPrContext, SessionStatus, TmuxInfo,
 };
 use crate::infra::notification::{Notification, NotificationAction};
-use crate::infra::process::ProcessSnapshot;
+use crate::infra::process::has_codex_exec_ancestor;
 use crate::infra::tmux;
 use crate::shared::cache;
 use crate::shared::config::Config;
@@ -139,10 +139,7 @@ pub fn run(args: &HookArgs) -> Result<()> {
         return write_stop_response(args.engine, event, None, &mut io::stdout().lock());
     }
 
-    if args.engine == Engine::Codex
-        && ProcessSnapshot::capture_for_codex_exec_hook()
-            .is_some_and(|snapshot| snapshot.has_codex_exec_ancestor(std::process::id()))
-    {
+    if args.engine == Engine::Codex && has_codex_exec_ancestor(std::process::id()) {
         return write_stop_response(args.engine, event, None, &mut io::stdout().lock());
     }
 

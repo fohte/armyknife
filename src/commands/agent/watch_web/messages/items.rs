@@ -113,11 +113,15 @@ pub(super) enum ChatItem {
         #[serde(skip_serializing_if = "Option::is_none")]
         id: Option<String>,
         text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        timestamp: Option<String>,
     },
     Narration {
         text: String,
         #[serde(rename = "thinkingDurationMs", skip_serializing_if = "Option::is_none")]
         thinking_duration_ms: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        timestamp: Option<String>,
     },
     #[cfg_attr(
         not(test),
@@ -134,12 +138,16 @@ pub(super) enum ChatItem {
     ToolSummary {
         summary: String,
         operations: Vec<ToolOperation>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        timestamp: Option<String>,
     },
     #[serde(rename = "tool_summary")]
     ToolSummaryWithThinking {
         summary: String,
         operations: Vec<ToolOperation>,
         items: Vec<ToolGroupItem>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        timestamp: Option<String>,
     },
     ToolInProgress {
         tool: String,
