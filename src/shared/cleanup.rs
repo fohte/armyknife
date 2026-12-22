@@ -10,6 +10,7 @@ use std::path::Path;
 use crate::commands::agent::store;
 use crate::commands::agent::types::{Engine, Session, SessionStatus};
 use crate::infra::tmux;
+use crate::shared::file_lock::LockedFile;
 mod worktree;
 pub(crate) use worktree::check_process_guard;
 pub(crate) use worktree::cleanup_worktree_by_name_with_before_delete;
@@ -136,12 +137,12 @@ struct SessionCleanupOperations<
 }
 
 struct PendingCardCleanup {
-    _todo_resolution_lock: Option<std::fs::File>,
+    _todo_resolution_lock: Option<LockedFile>,
     error: Option<anyhow::Error>,
 }
 
 impl PendingCardCleanup {
-    fn succeeded(todo_resolution_lock: std::fs::File) -> Self {
+    fn succeeded(todo_resolution_lock: LockedFile) -> Self {
         Self {
             _todo_resolution_lock: Some(todo_resolution_lock),
             error: None,

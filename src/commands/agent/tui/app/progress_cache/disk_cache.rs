@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -12,6 +12,7 @@ use super::task_keys_to_evict;
 use crate::commands::agent::tui::progress::{ProgressFetchScope, ProgressRow};
 use crate::commands::agent::tui::progress_batches::ImplementationPlan;
 use crate::shared::cache;
+use crate::shared::file_lock::LockedFile;
 
 const FORMAT_VERSION: u8 = 1;
 
@@ -191,7 +192,7 @@ fn prune_persisted_tasks(tasks: &mut HashMap<String, PersistedProgress>) {
     }
 }
 
-fn lock_progress_cache(path: &Path) -> Result<File> {
+fn lock_progress_cache(path: &Path) -> Result<LockedFile> {
     let file_name = path
         .file_name()
         .context("cache file path has no file name")?;
@@ -212,7 +213,7 @@ fn lock_progress_cache(path: &Path) -> Result<File> {
         })?;
     file.lock()
         .with_context(|| format!("failed to lock progress cache: {}", lock_path.display()))?;
-    Ok(file)
+    Ok(LockedFile::new(file))
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -234,6 +235,7 @@ struct PersistedProgress {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+    use std::fs::OpenOptions;
 
     use chrono::{Duration, TimeZone};
     use rstest::{fixture, rstest};
@@ -246,6 +248,28 @@ mod tests {
     use crate::commands::agent::tui::progress_batches::build_implementation_plan;
     use crate::infra::github::{PrCiState, PrInfo, PrProgressInfo, PrState};
     use crate::infra::tq::{TqChecklist, TqChecklistItem, TqGithubLink};
+
+    #[test]
+    fn unlocks_while_a_cloned_file_descriptor_remains_open() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("watch-progress.json");
+        let locked_file = lock_progress_cache(&path).unwrap();
+        let cloned_file = locked_file.try_clone().unwrap();
+        drop(locked_file);
+
+        let probe = OpenOptions::new()
+            .write(true)
+            .open(directory.path().join("watch-progress.json.lock"))
+            .unwrap();
+        assert_eq!(
+            probe
+                .try_lock()
+                .map_err(|error| std::io::Error::from(error).kind()),
+            Ok(()),
+        );
+
+        drop(cloned_file);
+    }
 
     #[fixture]
     fn cache_directory() -> TempDir {

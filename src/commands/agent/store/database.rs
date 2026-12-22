@@ -10,6 +10,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::commands::agent::error::CcError;
 use crate::commands::agent::types::{Session, SessionStatus};
+use crate::shared::file_lock::LockedFile;
 
 mod activity;
 mod agent_files;
@@ -126,7 +127,7 @@ pub(crate) use withdrawal_reason::WithdrawalReason;
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
-pub(super) fn lock_crit_port(sessions_dir: &Path, port: u16) -> Result<fs::File> {
+pub(super) fn lock_crit_port(sessions_dir: &Path, port: u16) -> Result<LockedFile> {
     resolution_lock::lock_file(sessions_dir, "crit-port-locks", &format!("{port}.lock"))
 }
 
