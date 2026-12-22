@@ -4,9 +4,9 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import { sessionWaitingForCritReview } from '#components/child-crit-reviews-fixtures.test'
 import { ConversationPaneView } from '#components/conversation-pane-view'
-import type { SessionActions } from '#types'
+import { sessionWaitingForCritReview } from '#components/pending-cards-fixtures.test'
+import type { PendingDescendantCard, SessionActions } from '#types'
 
 let container: HTMLDivElement
 let root: Root | null = null
@@ -30,7 +30,7 @@ const landmarks = [
   ['.conversation-restart-pending', 'restart banner'],
   ['.conversation-ended:not(.conversation-restart-pending)', 'ended banner'],
   ['.stuck-session-band', 'stuck band'],
-  ['.child-crit-reviews', 'child reviews'],
+  ['.pending-cards', 'pending cards'],
   ['.conversation-composer', 'composer'],
 ] as const
 
@@ -56,13 +56,13 @@ it.each([
     name: 'above the composer',
     restartWhenIdle: false,
     overrides: {},
-    expected: ['header', 'child reviews', 'composer'],
+    expected: ['header', 'pending cards', 'composer'],
   },
   {
     name: 'below the restart banner',
     restartWhenIdle: true,
     overrides: {},
-    expected: ['header', 'restart banner', 'child reviews'],
+    expected: ['header', 'restart banner', 'pending cards'],
   },
   {
     name: 'nowhere in an ended conversation',
@@ -103,5 +103,58 @@ it.each([
         landmarks.find(([selector]) => element.matches(selector))?.[1],
     )
     expect(rendered).toEqual(expected)
+  },
+)
+
+it.each([
+  { state: 'ended', actions: { ...actions, message: false } },
+  { state: 'stuck', actions: { ...actions, startup: 'stuck' as const } },
+])(
+  'keeps a pending to-do visible for a $state session',
+  ({ actions: stateActions }) => {
+    const pendingTodo: PendingDescendantCard = {
+      sessionId: parent.id,
+      sessionTitle: parent.title,
+      own: true,
+      item: {
+        type: 'todo',
+        seq: 2,
+        title: 'Review the sample output',
+        detail: null,
+        folded: false,
+        addedFolded: false,
+        completed: false,
+        resolution: null,
+        createdAt: '2026-01-01T00:00:00Z',
+        comment: null,
+      },
+    }
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <ConversationPaneView
+          session={parent}
+          sessions={[parent, child]}
+          messages={[]}
+          pendingDescendantCards={[pendingTodo]}
+          actions={stateActions}
+          loading={false}
+          error={null}
+          onAction={() => Promise.resolve(true)}
+          onSelectSession={() => undefined}
+        />,
+      )
+    })
+
+    function getRenderedPendingState() {
+      return {
+        line: container.querySelector('.pending-cards-line')?.textContent,
+        reviewCount: container.querySelectorAll('.pending-card-row').length,
+      }
+    }
+    expect(getRenderedPendingState()).toEqual({
+      line: 'To-doReview the sample output▴',
+      reviewCount: 0,
+    })
   },
 )

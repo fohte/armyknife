@@ -270,6 +270,7 @@ export type ChatItem =
       answer: ProposalAnswer | null
       resolved: boolean
       resolution: 'withdrawn' | null
+      createdAt?: string
       sessionEndedAt?: string
       comment: string | null
       sourceSession?: { id: string; title: string }
@@ -283,6 +284,7 @@ export type ChatItem =
       addedFolded?: boolean
       completed: boolean
       resolution: 'completed' | 'rejected' | 'withdrawn' | null
+      createdAt?: string
       sessionEndedAt?: string
       comment: string | null
       sourceSession?: { id: string; title: string }
@@ -391,6 +393,7 @@ export type ConversationResponse = {
 export type PendingDescendantCard = {
   sessionId: string
   sessionTitle: string
+  own?: boolean
   item: Extract<ChatItem, { type: 'proposal' | 'todo' }>
   imageSources?: Record<string, string | null>
 }

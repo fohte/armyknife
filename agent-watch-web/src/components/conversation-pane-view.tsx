@@ -9,7 +9,6 @@ import {
   useOptionalAsyncActionFeedback,
 } from '#async-action-feedback'
 import { useAgentUsageContext } from '#components/agent-usage-context'
-import { ChildCritReviews } from '#components/child-crit-reviews'
 import { ConversationLinkMissingNotice } from '#components/conversation-link-missing-notice'
 import { ConversationPaneHeader } from '#components/conversation-pane-header'
 import type { ConversationPaneViewProps } from '#components/conversation-pane-view-props'
@@ -18,6 +17,7 @@ import { ConversationStatusBand } from '#components/conversation-status-band'
 import { ConversationTimeline } from '#components/conversation-timeline'
 import { FileDropIndicator } from '#components/file-drop-indicator'
 import { MessageComposer } from '#components/message-composer'
+import { PendingCards } from '#components/pending-cards'
 import { renderConversationAsyncActionItems } from '#components/render-conversation-async-action-items'
 import { scrollToConversationStatusCard } from '#components/scroll-to-conversation-status-card'
 import { SessionLinkElapsedSecondsContext } from '#components/session-link-elapsed-seconds'
@@ -54,6 +54,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     backgroundTasks = [],
     skills = [],
     actions,
+    actionsReady = true,
     actionsSettled = true,
     isResuming = false,
     openInTerminalStatus = null,
@@ -103,6 +104,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
   const [mergeBandTarget, setMergeBandTarget] = useState<HTMLDivElement | null>(
     null,
   )
+  const [pendingCardEditing, setPendingCardEditing] = useState(false)
   const {
     activeIndex: mobileMessageActionsIndex,
     toggle: toggleMobileMessageActions,
@@ -210,7 +212,6 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     conversationMessageCount,
     conversationTimelineMessages,
     descendantTimelineMessages,
-    hasUnansweredProposal,
     newerGapCount,
     newerTimelineMessages,
     statusBandState,
@@ -385,14 +386,17 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
 
       <div className="conversation-merge-band-slot" ref={setMergeBandTarget} />
       {lifecycleBand}
-      <ChildCritReviews
-        // The header already uses the bare session ID as its sibling key.
-        key={`child-crit-reviews-${session.id}`}
-        sessionId={session.id}
+      <PendingCards
+        session={session}
         sessions={sessions}
+        cards={props.pendingDescendantCards ?? []}
         isMobile={isMobile}
-        hidden={isEnded || actions?.startup === 'stuck'}
+        hiddenReviews={isEnded || actions?.startup === 'stuck'}
+        actions={actions}
+        actionsReady={actionsReady}
+        onAction={onAction}
         onSelectSession={selectLinkedSession}
+        onCardEditingChange={setPendingCardEditing}
       />
       {lifecycleBand === null ? (
         <>
@@ -417,39 +421,39 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
               reload.
             </p>
           ) : null}
-          <MessageComposer
-            draft={draft}
-            focusDraft={focusDraft}
-            focusRequestId={composerFocusRequestId}
-            onFocusRequestHandled={onComposerFocusRequestHandled}
-            actionsSettled={actionsSettled}
-            engine={session.engine}
-            skills={skills}
-            placeholder={
-              hasUnansweredProposal
-                ? 'Choose an option above, or message the session'
-                : session.pullRequest
+          {isMobile && pendingCardEditing ? null : (
+            <MessageComposer
+              draft={draft}
+              focusDraft={focusDraft}
+              focusRequestId={composerFocusRequestId}
+              onFocusRequestHandled={onComposerFocusRequestHandled}
+              actionsSettled={actionsSettled}
+              engine={session.engine}
+              skills={skills}
+              placeholder={
+                session.pullRequest
                   ? `Message PR ${String(session.pullRequest.number)}`
                   : 'Message session'
-            }
-            disabled={actions?.message === false}
-            isSending={isSending}
-            isProcessingAttachments={isProcessingAttachments}
-            isMobile={isMobile}
-            canInterrupt={actions?.interrupt === true}
-            isInterrupting={isInterrupting || interruptPending}
-            attachments={attachments}
-            onDraftChange={updateDraft}
-            onKeyDown={onComposerKeyDown}
-            onPasteFiles={handlePasteFiles}
-            onRemoveAttachment={removeAttachment}
-            onSend={() => {
-              void sendMessage()
-            }}
-            onInterrupt={() => {
-              interrupt()
-            }}
-          />
+              }
+              disabled={actions?.message === false}
+              isSending={isSending}
+              isProcessingAttachments={isProcessingAttachments}
+              isMobile={isMobile}
+              canInterrupt={actions?.interrupt === true}
+              isInterrupting={isInterrupting || interruptPending}
+              attachments={attachments}
+              onDraftChange={updateDraft}
+              onKeyDown={onComposerKeyDown}
+              onPasteFiles={handlePasteFiles}
+              onRemoveAttachment={removeAttachment}
+              onSend={() => {
+                void sendMessage()
+              }}
+              onInterrupt={() => {
+                interrupt()
+              }}
+            />
+          )}
         </>
       ) : null}
       {displayedError != null && displayedError !== '' ? (

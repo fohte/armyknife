@@ -1,22 +1,27 @@
-.child-crit-reviews,
-.child-crit-reviews-sheet {
-  --child-crit-reviews-inset: max(24px, calc((100% - 712px) / 2));
+.pending-cards,
+.pending-cards-sheet {
+  --pending-cards-inset: max(24px, calc((100% - 712px) / 2));
 }
 
-.child-crit-reviews {
+.pending-cards {
   position: relative;
+  z-index: 4;
   flex: 0 0 auto;
   border-top: 1px solid var(--aw-color-warning);
   background: var(--aw-bg-nav);
 }
 
-.child-crit-reviews-line[data-slot='button'] {
+.pending-cards[data-later-only='true'] {
+  border-top-color: var(--aw-border);
+}
+
+.pending-cards-line[data-slot='button'] {
   display: flex;
   width: 100%;
   min-height: 36px;
   justify-content: flex-start;
   gap: 8px;
-  padding: 0 var(--child-crit-reviews-inset);
+  padding: 0 var(--pending-cards-inset);
   color: var(--aw-text-primary);
   font-size: 13px;
   line-height: 1.4;
@@ -24,44 +29,56 @@
   white-space: nowrap;
 }
 
-.child-crit-reviews-dot {
+.pending-cards-dot {
   width: 7px;
   height: 7px;
   flex: none;
   background: var(--aw-color-warning);
 }
 
-.child-crit-reviews-label {
+.pending-cards-label {
   flex: none;
   color: var(--aw-color-warning);
   font-weight: 700;
 }
 
-.child-crit-reviews-title,
-.child-crit-reviews-count {
+.pending-cards[data-later-only='true'] .pending-cards-dot {
+  background: var(--aw-text-muted);
+}
+
+.pending-cards[data-later-only='true'] .pending-cards-label {
+  color: var(--aw-text-body);
+}
+
+.pending-cards-detail {
   min-width: 0;
   overflow: hidden;
+  color: var(--aw-text-primary);
   text-overflow: ellipsis;
 }
 
-.child-crit-reviews-count {
+.pending-cards[data-counts='true'] .pending-cards-detail,
+.pending-cards-later-count {
   color: var(--aw-text-muted);
   font-size: 12.5px;
 }
 
-.child-crit-reviews-chevron {
+.pending-cards-later-count {
+  flex: none;
+}
+
+.pending-cards-chevron {
   flex: none;
   margin-left: auto;
   color: var(--aw-text-muted);
 }
 
-.child-crit-reviews-list {
+.pending-cards-list {
   position: absolute;
   z-index: 5;
-  right: var(--child-crit-reviews-inset);
-  /* 8px above the line, past its 1px border */
-  bottom: calc(100% + 9px);
-  left: var(--child-crit-reviews-inset);
+  right: var(--pending-cards-inset);
+  bottom: calc(100% + 8px);
+  left: var(--pending-cards-inset);
   max-height: min(620px, calc(100dvh - 160px));
   overflow: auto;
   border: 1px solid var(--aw-color-warning);
@@ -69,25 +86,25 @@
   box-shadow: 0 12px 36px rgb(0 0 0 / 60%);
 }
 
-.child-crit-reviews-header {
+.pending-cards-header {
   display: flex;
   min-height: 34px;
   align-items: center;
   padding-left: 16px;
 }
 
-.child-crit-reviews-header h2 {
+.pending-cards-header h2 {
   margin: 0;
   color: var(--aw-color-warning);
   font-size: 12.5px;
   font-weight: 700;
 }
 
-.child-crit-review {
+.pending-card-row {
   border-top: 1px solid var(--aw-border);
 }
 
-.child-crit-review-row[data-slot='button'] {
+.pending-card-row-trigger[data-slot='button'] {
   display: flex;
   width: 100%;
   min-height: 36px;
@@ -100,14 +117,14 @@
   text-align: left;
 }
 
-.child-crit-review-kind {
+.pending-card-row-kind {
   width: 60px;
   flex: none;
   color: var(--aw-text-muted);
   font-size: 12.5px;
 }
 
-.child-crit-review-heading {
+.pending-card-row-heading {
   display: flex;
   min-width: 0;
   flex: 1;
@@ -116,28 +133,28 @@
   white-space: nowrap;
 }
 
-.child-crit-review-heading > * {
+.pending-card-row-heading > * {
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.child-crit-review-heading > strong {
+.pending-card-row-heading > strong {
   flex: none;
 }
 
-.child-crit-review-heading > span {
+.pending-card-row-heading > span {
   min-width: 0;
   color: var(--aw-text-muted);
   font-size: 12.5px;
 }
 
-.child-crit-review-chevron {
+.pending-card-row-chevron {
   flex: none;
   color: var(--aw-text-muted);
 }
 
-.child-crit-review-body {
+.pending-card-body {
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -146,7 +163,12 @@
   line-height: 1.55;
 }
 
-.child-crit-review-body > a {
+.pending-card-body > .chat-proposal-card,
+.pending-card-body > .chat-todo-card {
+  margin: 0;
+}
+
+.pending-card-from {
   display: flex;
   max-width: 100%;
   min-height: 20px;
@@ -159,12 +181,12 @@
   text-underline-offset: 2px;
 }
 
-.child-crit-review-wait {
+.pending-card-waiting {
   color: var(--aw-text-body);
   font-size: 13px;
 }
 
-.child-crit-review-open[data-slot='button'] {
+.pending-card-review-open[data-slot='button'] {
   height: 28px;
   align-self: flex-start;
   padding: 0 12px;
@@ -173,13 +195,13 @@
   font-size: 12px;
 }
 
-.child-crit-reviews[data-mobile='true'] .child-crit-reviews-line {
+.pending-cards[data-mobile='true'] .pending-cards-line {
   min-height: 44px;
   padding: 0 12px;
   font-size: 14px;
 }
 
-.mobile-sheet.child-crit-reviews-sheet {
+.mobile-sheet.pending-cards-sheet {
   max-height: min(100%, 750px);
   border-top-color: var(--aw-color-warning);
   outline: none;
@@ -187,45 +209,41 @@
   box-shadow: none;
 }
 
-.child-crit-reviews-sheet .child-crit-reviews-header {
+.pending-cards-sheet .pending-cards-header {
   min-height: 44px;
   padding-left: 14px;
 }
 
-.child-crit-reviews-close[data-slot='button'] {
+.pending-cards-close[data-slot='button'] {
   width: 44px;
   height: 44px;
   margin-left: auto;
   color: var(--aw-text-body);
 }
 
-.child-crit-reviews-sheet .child-crit-review-row[data-slot='button'] {
+.pending-cards-sheet .pending-card-row-trigger[data-slot='button'] {
   min-height: 48px;
   padding: 4px 14px;
   font-size: 15px;
 }
 
-.child-crit-reviews-sheet .child-crit-review-heading {
+.pending-cards-sheet .pending-card-row-heading {
   flex-direction: column;
   align-items: flex-start;
   gap: 0;
 }
 
-.child-crit-reviews-sheet .child-crit-review-body {
+.pending-cards-sheet .pending-card-body {
   padding: 2px 14px 14px;
   font-size: 15px;
 }
 
-.child-crit-reviews-sheet .child-crit-review-body > a {
+.pending-cards-sheet .pending-card-from {
   min-height: 44px;
 }
 
-.child-crit-reviews-sheet .child-crit-review-wait {
-  font-size: 14px;
-}
-
-.child-crit-reviews-sheet .child-crit-review-open[data-slot='button'] {
-  height: 44px;
+.pending-cards-sheet .pending-card-review-open[data-slot='button'] {
+  min-height: 44px;
   align-self: stretch;
   font-size: 13.5px;
 }

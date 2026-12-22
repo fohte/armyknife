@@ -401,8 +401,12 @@ function isPendingDescendantCard(
     isRecord(value) &&
     typeof value['sessionId'] === 'string' &&
     typeof value['sessionTitle'] === 'string' &&
+    (value['own'] === undefined || typeof value['own'] === 'boolean') &&
     isChatItem(value['item']) &&
     (value['item'].type === 'proposal' || value['item'].type === 'todo') &&
+    (value['item'].createdAt === undefined ||
+      (typeof value['item'].createdAt === 'string' &&
+        Number.isFinite(Date.parse(value['item'].createdAt)))) &&
     (value['imageSources'] === undefined ||
       (isRecord(value['imageSources']) &&
         Object.values(value['imageSources']).every(

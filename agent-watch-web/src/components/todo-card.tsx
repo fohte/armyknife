@@ -275,7 +275,7 @@ export function TodoCard({
         >
           <span className="chat-todo-folded-label">
             <span>To-do · later</span>
-            {addedFolded ? <span> · added folded</span> : null}
+            {addedFolded ? <span> · set by the session</span> : null}
           </span>
           <span className="chat-todo-folded-title-row">
             <strong className="chat-todo-folded-title">{title}</strong>

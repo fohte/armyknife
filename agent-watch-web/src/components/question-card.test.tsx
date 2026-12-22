@@ -869,6 +869,39 @@ it('leaves a number shortcut to the proposal card that owns the target', () => {
   })
 })
 
+it('leaves number shortcuts to the open pending proposal list', () => {
+  const onAnswer = vi.fn(() => Promise.resolve(true))
+  renderQuestion(
+    props({
+      sessionId: 'sample-session',
+      questions: singleChoiceQuestions,
+      onAnswer,
+    }),
+  )
+  const pendingCards = document.createElement('div')
+  pendingCards.className = 'pending-cards'
+  pendingCards.dataset.open = 'true'
+  pendingCards.dataset.sessionId = 'sample-session'
+  document.body.append(pendingCards)
+
+  const event = dispatchKey(window, '2')
+
+  function getShortcutState() {
+    return {
+      answerCalls: onAnswer.mock.calls,
+      selected: choiceButton('South').getAttribute('aria-pressed'),
+      defaultPrevented: event.defaultPrevented,
+    }
+  }
+
+  expect(getShortcutState()).toEqual({
+    answerCalls: [],
+    selected: 'false',
+    defaultPrevented: false,
+  })
+  pendingCards.remove()
+})
+
 it('ignores a number shortcut typed on an ended question', () => {
   const onAnswer = vi.fn(() => Promise.resolve(true))
   root ??= createRoot(container)

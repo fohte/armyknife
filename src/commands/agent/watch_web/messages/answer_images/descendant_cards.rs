@@ -9,7 +9,7 @@ pub(super) fn attach_descendant_cards_with_storage_root(
 ) {
     for card in cards {
         let mut conversation = super::super::ConversationResponse {
-            messages: vec![card.item.clone()],
+            messages: vec![card.item.item.clone()],
             ..Default::default()
         };
         if let Some(storage_root) = storage_root {

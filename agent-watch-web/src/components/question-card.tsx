@@ -219,6 +219,17 @@ export function QuestionCard({
   useEffect(() => {
     if (!showNumberShortcuts) return
     const onQuestionKeyDown = (event: WindowEventMap['keydown']) => {
+      if (
+        Array.from(
+          document.querySelectorAll('.pending-cards[data-open="true"]'),
+        ).some(
+          (pendingCards) =>
+            sessionId === undefined ||
+            pendingCards.getAttribute('data-session-id') === sessionId,
+        )
+      ) {
+        return
+      }
       const targetElement =
         event.target instanceof HTMLElement ? event.target : null
       // A number typed on an ended question must not answer a pending one.
@@ -257,7 +268,7 @@ export function QuestionCard({
     return () => {
       window.removeEventListener('keydown', onQuestionKeyDown)
     }
-  }, [answerSingleChoice, showNumberShortcuts, singleChoiceQuestion])
+  }, [answerSingleChoice, sessionId, showNumberShortcuts, singleChoiceQuestion])
 
   const handleKeyDownCapture = (event: KeyboardEvent<HTMLElement>) => {
     if (

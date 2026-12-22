@@ -713,6 +713,18 @@ async function waitForState(condition: () => boolean) {
   return condition()
 }
 
+async function openPendingCards() {
+  const lineReady = await waitForState(
+    () => container.querySelector('.pending-cards-line') !== null,
+  )
+  if (!lineReady) throw new Error('Expected the pending cards line')
+  await userEvent.click(
+    requireElement(
+      container.querySelector<HTMLButtonElement>('.pending-cards-line'),
+    ),
+  )
+}
+
 async function waitForMessagePage(
   prerequisiteMet: () => boolean,
   messageId: string,
@@ -8311,6 +8323,86 @@ it('posts a proposal answer to its sequence route and refreshes the conversation
   })
 })
 
+it('moves the parent pending proposal above the composer without duplicating it', async () => {
+  const ownProposal: ChatItem = {
+    type: 'proposal',
+    seq: 2,
+    title: 'Pick a sample route',
+    summary: null,
+    options: [
+      {
+        label: 'Use the direct route',
+        description: null,
+        pros: [],
+        cons: [],
+        recommended: true,
+      },
+    ],
+    answer: null,
+    resolved: false,
+    resolution: null,
+    comment: null,
+  }
+  const pendingCard: PendingDescendantCard = {
+    sessionId: session.id,
+    sessionTitle: session.title,
+    own: true,
+    item: { ...ownProposal, createdAt: '2026-01-01T00:00:00Z' },
+  }
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    return Promise.resolve(
+      jsonResponse(
+        url.split('?')[0]?.endsWith('/messages') === true
+          ? messagesResponse([ownProposal], [], {
+              start: 0,
+              total: 1,
+              hasUnansweredProposal: true,
+              pendingDescendantCards: [pendingCard],
+            })
+          : actions,
+      ),
+    )
+  })
+  vi.stubGlobal('fetch', fetcher)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPane
+        session={session}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        onSelectSession={() => undefined}
+      />,
+    )
+  })
+  const lineReady = await waitForState(
+    () => container.querySelector('.pending-cards-line') !== null,
+  )
+  if (!lineReady) throw new Error('Expected the pending cards line')
+  async function getRenderedPendingState() {
+    const beforeOpen = {
+      proposalCardCount: container.querySelectorAll('.chat-proposal-card')
+        .length,
+      placeholder: container
+        .querySelector<HTMLTextAreaElement>(
+          'form.conversation-composer:not(.chat-question-composer) textarea',
+        )
+        ?.getAttribute('placeholder'),
+    }
+    await openPendingCards()
+    return {
+      beforeOpen,
+      afterOpen: container.querySelectorAll('.chat-proposal-card').length,
+    }
+  }
+
+  expect(await getRenderedPendingState()).toEqual({
+    beforeOpen: { proposalCardCount: 0, placeholder: 'Message session' },
+    afterOpen: 1,
+  })
+})
+
 it('answers a descendant proposal through its owning session and removes it after refresh', async () => {
   const childProposal: PendingDescendantCard = {
     sessionId: 'child-session',
@@ -8355,6 +8447,7 @@ it('answers a descendant proposal through its owning session and removes it afte
       />,
     )
   })
+  await openPendingCards()
   const sourceLinkReady = await waitForState(
     () =>
       container
@@ -8460,6 +8553,7 @@ it('resolves a descendant to-do through its owning session and removes it after 
       />,
     )
   })
+  await openPendingCards()
   const todoReady = await waitForState(
     () => container.querySelector('.chat-todo-card') !== null,
   )
@@ -8554,6 +8648,7 @@ it('runs a descendant to-do command in its owning session', async () => {
       />,
     )
   })
+  await openPendingCards()
 
   const runButton = requireElement(
     (await waitForState(() =>
@@ -8652,6 +8747,7 @@ it('shows images attached to a descendant proposal', async () => {
       />,
     )
   })
+  await openPendingCards()
 
   const imageReady = await waitForState(
     () =>
@@ -8754,6 +8850,7 @@ it('keeps descendant cards after async actions without counting them as messages
       </AsyncActionFeedbackProvider>,
     )
   })
+  await openPendingCards()
   const descendantReady = await waitForState(
     () => container.querySelector('.chat-proposal-card') !== null,
   )
@@ -8795,7 +8892,7 @@ it('keeps descendant cards after async actions without counting them as messages
   })
 })
 
-it('keeps the parent composer hint when only a descendant proposal is pending', async () => {
+it('keeps the generic composer placeholder when only a descendant proposal is pending', async () => {
   const childProposal: PendingDescendantCard = {
     sessionId: 'child-session',
     sessionTitle: 'Sample child session',
@@ -8848,9 +8945,9 @@ it('keeps the parent composer hint when only a descendant proposal is pending', 
   })
 
   const descendantReady = await waitForState(
-    () => container.querySelector('.chat-proposal-card') !== null,
+    () => container.querySelector('.pending-cards-line') !== null,
   )
-  if (!descendantReady) throw new Error('Expected the descendant proposal')
+  if (!descendantReady) throw new Error('Expected the pending cards line')
 
   const snapshot = () => ({
     composerPlaceholder: container
@@ -8858,8 +8955,13 @@ it('keeps the parent composer hint when only a descendant proposal is pending', 
         'form.conversation-composer:not(.chat-question-composer) textarea',
       )
       ?.getAttribute('placeholder'),
+    proposalInConversation:
+      container.querySelector('.chat-proposal-card') !== null,
   })
-  expect(snapshot()).toEqual({ composerPlaceholder: 'Message session' })
+  expect(snapshot()).toEqual({
+    composerPlaceholder: 'Message session',
+    proposalInConversation: false,
+  })
 })
 
 it('posts a todo rejection to its resolution route with the comment', async () => {

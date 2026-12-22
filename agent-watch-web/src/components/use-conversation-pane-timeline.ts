@@ -59,22 +59,11 @@ export function useConversationPaneTimeline({
     onSelectSession,
     pendingDescendantCards = [],
   } = viewProps
-  const descendantMessages = useMemo(
+  const hiddenPendingCardKeys = useMemo(
     () =>
-      pendingDescendantCards.map(({ item, sessionId, sessionTitle }) => ({
-        ...item,
-        sourceSession: { id: sessionId, title: sessionTitle },
-      })),
-    [pendingDescendantCards],
-  )
-  const descendantMessageImageSources = useMemo(
-    () =>
-      Object.fromEntries(
-        pendingDescendantCards.map(({ imageSources }, index) => [
-          String(index),
-          imageSources ?? {},
-        ]),
-      ),
+      pendingDescendantCards
+        .filter((card) => card.own === true)
+        .map(({ item }) => `${item.type}:${String(item.seq)}`),
     [pendingDescendantCards],
   )
   const messagePages = useConversationPaneMessagePages({
@@ -98,6 +87,7 @@ export function useConversationPaneTimeline({
     onSelectSession,
     onRewind,
     pendingActions: pendingPermissionActions,
+    hiddenPendingCardKeys,
     now,
     isSessionEnded: isEnded && !isSessionResuming,
     conversation: {
@@ -105,13 +95,7 @@ export function useConversationPaneTimeline({
       start,
       ...(messageImageSources === undefined ? {} : { messageImageSources }),
     },
-    trailing: {
-      messages: descendantMessages,
-      start: 0,
-      ...(pendingDescendantCards.length === 0
-        ? {}
-        : { messageImageSources: descendantMessageImageSources }),
-    },
+    trailing: { messages: [], start: 0 },
     newer: {
       messages: newerMessages,
       start: newerStart,

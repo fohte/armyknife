@@ -1,9 +1,9 @@
 import type { Decorator, Meta, StoryObj } from '@storybook/react-vite'
 import type { ReactNode } from 'react'
 
-import { sessionWaitingForCritReview } from '#components/child-crit-reviews-fixtures.test'
 import { ConversationPaneView } from '#components/conversation-pane-view'
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
+import { sessionWaitingForCritReview } from '#components/pending-cards-fixtures.test'
 import { SessionStatusPanel } from '#components/session-status-panel'
 import { useSessionLinkTargets } from '#session-link-targets'
 import type { ChatItem, Session, SessionActions } from '#types'

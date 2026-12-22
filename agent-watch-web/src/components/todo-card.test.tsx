@@ -55,7 +55,7 @@ it('opens a folded to-do and preserves its added-folded marker', async () => {
   )
 
   expect(readFoldedTodoCardState(onFold.mock.calls)).toEqual({
-    label: 'To-do · later · added folded',
+    label: 'To-do · later · set by the session',
     title: 'Check the updated layout on a phone',
     expanded: 'false',
     call: [[false]],

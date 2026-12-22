@@ -63,6 +63,7 @@ export type UseConversationMessageElementsOptions = {
     ) => 'resend' | 'discard' | null
     getError: (messageIds: readonly string[]) => string | undefined
   }
+  hiddenPendingCardKeys?: readonly string[]
 }
 
 function contentIdentity(content: readonly UserContentPart[]): string[] {
@@ -200,6 +201,7 @@ export function useConversationMessageElements({
   messageActionsOpenAt = null,
   onMobileMessageTap,
   undeliveredPromptActions,
+  hiddenPendingCardKeys = [],
 }: UseConversationMessageElementsOptions) {
   return useMemo(() => {
     const activeTool = messages.findLast(
@@ -216,6 +218,7 @@ export function useConversationMessageElements({
         (message) => message.type === 'proposal' && isPendingProposal(message),
       )
     const keyOccurrences = new Map<string, number>()
+    const hiddenPendingCardKeySet = new Set(hiddenPendingCardKeys)
     const undeliveredStateByIndex = new Map<number, UndeliveredMessageProps>()
     for (let index = 0; index < conversationMessages.length;) {
       const entry = conversationMessages[index]
@@ -299,44 +302,50 @@ export function useConversationMessageElements({
 
       return {
         message,
-        element: createElement(ConversationMessageRow, {
-          key: `${identity}:${String(occurrence)}`,
-          actions,
-          actionsReady,
-          isMobile,
-          message,
-          ...(supportsMessageActions && isMobile
-            ? {
-                messageActionsOpen:
-                  messageActionsOpenAt === messageActionsIndex,
-                messageActionsIndex,
-                ...(onMobileMessageTap === undefined
+        element:
+          (message.type === 'proposal' || message.type === 'todo') &&
+          hiddenPendingCardKeySet.has(`${message.type}:${String(message.seq)}`)
+            ? null
+            : createElement(ConversationMessageRow, {
+                key: `${identity}:${String(occurrence)}`,
+                actions,
+                actionsReady,
+                isMobile,
+                message,
+                ...(supportsMessageActions && isMobile
+                  ? {
+                      messageActionsOpen:
+                        messageActionsOpenAt === messageActionsIndex,
+                      messageActionsIndex,
+                      ...(onMobileMessageTap === undefined
+                        ? {}
+                        : { onMobileMessageTap }),
+                    }
+                  : {}),
+                ...(undelivered === undefined ? {} : { undelivered }),
+                ...((message.type === 'assistant' ||
+                  message.type === 'todo' ||
+                  message.type === 'proposal') &&
+                messageImageSources?.[String(start + index)] !== undefined
+                  ? {
+                      imageSources: messageImageSources[String(start + index)],
+                    }
+                  : {}),
+                onAction,
+                ...(onCommandExecuted === undefined
                   ? {}
-                  : { onMobileMessageTap }),
-              }
-            : {}),
-          ...(undelivered === undefined ? {} : { undelivered }),
-          ...((message.type === 'assistant' ||
-            message.type === 'todo' ||
-            message.type === 'proposal') &&
-          messageImageSources?.[String(start + index)] !== undefined
-            ? {
-                imageSources: messageImageSources[String(start + index)],
-              }
-            : {}),
-          onAction,
-          ...(onCommandExecuted === undefined ? {} : { onCommandExecuted }),
-          ...(onCommandStarted === undefined ? {} : { onCommandStarted }),
-          conversationIndex: start + index,
-          onOpenInTerminal,
-          onSelectSession,
-          ...(onRewind === undefined ? {} : { onRewind }),
-          pendingAction: messagePendingAction,
-          openInTerminalStatus,
-          sessionEngine,
-          ...(sessionId === undefined ? {} : { sessionId }),
-          now,
-        }),
+                  : { onCommandExecuted }),
+                ...(onCommandStarted === undefined ? {} : { onCommandStarted }),
+                conversationIndex: start + index,
+                onOpenInTerminal,
+                onSelectSession,
+                ...(onRewind === undefined ? {} : { onRewind }),
+                pendingAction: messagePendingAction,
+                openInTerminalStatus,
+                sessionEngine,
+                ...(sessionId === undefined ? {} : { sessionId }),
+                now,
+              }),
       }
     })
 
@@ -375,5 +384,6 @@ export function useConversationMessageElements({
     sessionCategory,
     sessionEngine,
     sessionId,
+    hiddenPendingCardKeys,
   ])
 }

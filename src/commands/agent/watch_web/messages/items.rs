@@ -228,6 +228,19 @@ pub(super) enum ChatItem {
     },
 }
 
+pub(super) fn is_pending_card(item: &ChatItem) -> bool {
+    match item {
+        ChatItem::Proposal {
+            answer,
+            resolved,
+            resolution,
+            ..
+        } => answer.is_none() && !resolved && resolution.is_none(),
+        ChatItem::Todo { resolution, .. } => resolution.is_none(),
+        _ => false,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(super) enum ToolGroupItem {
@@ -350,4 +363,59 @@ pub(super) struct ToolOperation {
 pub(super) struct ParentSession {
     pub(super) session_id: String,
     pub(super) title: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::{ChatItem, is_pending_card};
+    use crate::commands::agent::proposal::ProposalAnswer;
+    use crate::commands::agent::store::{ProposalResolution, TodoResolution};
+
+    #[rstest]
+    #[case::waiting_proposal(proposal(None, false, None), true)]
+    #[case::answered_proposal(
+        proposal(Some(ProposalAnswer { choice: Some(0), comment: None }), true, None),
+        false
+    )]
+    #[case::withdrawn_proposal(proposal(None, true, Some(ProposalResolution::Withdrawn)), false)]
+    #[case::waiting_todo(todo(None), true)]
+    #[case::resolved_todo(todo(Some(TodoResolution::Completed)), false)]
+    #[case::withdrawn_todo(todo(Some(TodoResolution::Withdrawn)), false)]
+    fn identifies_cards_that_still_need_a_reply(#[case] item: ChatItem, #[case] expected: bool) {
+        assert_eq!(is_pending_card(&item), expected);
+    }
+
+    fn proposal(
+        answer: Option<ProposalAnswer>,
+        resolved: bool,
+        resolution: Option<ProposalResolution>,
+    ) -> ChatItem {
+        ChatItem::Proposal {
+            seq: 1,
+            title: "Choose a sample option".to_owned(),
+            summary: None,
+            options: Vec::new(),
+            answer,
+            resolved,
+            resolution,
+            session_ended_at: None,
+            comment: None,
+        }
+    }
+
+    fn todo(resolution: Option<TodoResolution>) -> ChatItem {
+        ChatItem::Todo {
+            seq: 1,
+            title: "Review a sample result".to_owned(),
+            detail: None,
+            folded: false,
+            added_folded: false,
+            completed: resolution.is_some(),
+            resolution,
+            session_ended_at: None,
+            comment: None,
+        }
+    }
 }

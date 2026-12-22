@@ -152,7 +152,8 @@ pub(super) async fn get_messages(
         let Some(mut conversation) = conversation else {
             return Ok(None);
         };
-        let pending_descendant_cards = pending_descendant_cards(&session_id, &loaders);
+        let session_title = super::super::sessions::cached_session_display_name(&session);
+        let pending_cards = pending_cards(&session_id, &session_title, &loaders);
         for result in (loaders.until_done_results)(&session_id)? {
             insert_until_done_result_event(&mut conversation.messages, &result);
         }
@@ -177,11 +178,11 @@ pub(super) async fn get_messages(
                 })
                 .collect();
         }
-        Ok(Some((conversation, vibe_mode, pending_descendant_cards)))
+        Ok(Some((conversation, vibe_mode, pending_cards)))
     })
     .await
     {
-        Ok(Ok(Some((mut conversation, vibe_mode, pending_descendant_cards)))) => {
+        Ok(Ok(Some((mut conversation, vibe_mode, pending_cards)))) => {
             if let Some(message_id) = around.as_deref() {
                 if !super::around::apply(&mut conversation, message_id) {
                     return super::around::not_found_response();
@@ -192,7 +193,7 @@ pub(super) async fn get_messages(
             match serde_json::to_vec(&ConversationApiResponse {
                 conversation: &conversation,
                 vibe_mode,
-                pending_descendant_cards,
+                pending_descendant_cards: pending_cards,
             }) {
                 Ok(body) => (
                     StatusCode::OK,
@@ -223,9 +224,26 @@ pub(super) async fn get_messages(
 pub(super) struct PendingDescendantCard {
     pub(super) session_id: String,
     session_title: String,
-    pub(super) item: ChatItem,
+    #[serde(skip_serializing_if = "bool_is_false")]
+    own: bool,
+    pub(super) item: PendingCardItem,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) image_sources: BTreeMap<String, Option<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct PendingCardItem {
+    #[serde(flatten)]
+    pub(super) item: ChatItem,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    created_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+impl PendingCardItem {
+    fn new(item: ChatItem, created_at: Option<chrono::DateTime<chrono::Utc>>) -> Self {
+        Self { item, created_at }
+    }
 }
 
 impl PendingDescendantCard {
@@ -233,16 +251,121 @@ impl PendingDescendantCard {
         Self {
             session_id,
             session_title,
-            item,
+            own: false,
+            item: PendingCardItem::new(item, None),
             image_sources: BTreeMap::new(),
         }
     }
+
+    fn own(
+        session_id: String,
+        session_title: String,
+        item: ChatItem,
+        created_at: chrono::DateTime<chrono::Utc>,
+    ) -> Self {
+        Self {
+            session_id,
+            session_title,
+            own: true,
+            item: PendingCardItem::new(item, Some(created_at)),
+            image_sources: BTreeMap::new(),
+        }
+    }
+
+    fn descendant(
+        session_id: String,
+        session_title: String,
+        item: ChatItem,
+        created_at: chrono::DateTime<chrono::Utc>,
+    ) -> Self {
+        Self {
+            session_id,
+            session_title,
+            own: false,
+            item: PendingCardItem::new(item, Some(created_at)),
+            image_sources: BTreeMap::new(),
+        }
+    }
+}
+
+fn pending_cards(
+    session_id: &str,
+    session_title: &str,
+    loaders: &super::RouteLoaders,
+) -> Vec<PendingDescendantCard> {
+    let mut cards = own_pending_cards(session_id, session_title, loaders);
+    cards.extend(pending_descendant_cards(session_id, loaders));
+    super::answer_images::attach_descendant_cards(&mut cards);
+    cards
+}
+
+fn own_pending_cards(
+    session_id: &str,
+    session_title: &str,
+    loaders: &super::RouteLoaders,
+) -> Vec<PendingDescendantCard> {
+    use super::items::is_pending_card;
+
+    let mut cards = Vec::new();
+    match (loaders.proposals)(session_id) {
+        Ok(proposals) => {
+            for proposal in proposals {
+                match super::proposals::proposal_chat_item(&proposal) {
+                    Ok(proposal_item) if is_pending_card(&proposal_item.item) => {
+                        cards.push(PendingDescendantCard::own(
+                            session_id.to_owned(),
+                            session_title.to_owned(),
+                            proposal_item.item,
+                            proposal_item.created_at,
+                        ));
+                    }
+                    Ok(_) => {}
+                    Err(error) => tracing::warn!(
+                        %error,
+                        session_id,
+                        seq = proposal.seq,
+                        "failed to parse pending proposal card"
+                    ),
+                }
+            }
+        }
+        Err(error) => tracing::warn!(%error, session_id, "failed to load pending proposals"),
+    }
+    match (loaders.todos)(session_id) {
+        Ok(todos) => cards.extend(todos.into_iter().filter_map(|todo| {
+            let item = ChatItem::Todo {
+                seq: todo.seq,
+                title: todo.title,
+                detail: todo.detail,
+                folded: todo.folded,
+                added_folded: todo.added_folded,
+                completed: todo.completed_at.is_some(),
+                resolution: todo.resolution,
+                session_ended_at: super::super::session_ended_at(
+                    todo.withdrawal_reason,
+                    todo.completed_at.as_ref(),
+                ),
+                comment: todo.comment,
+            };
+            is_pending_card(&item).then(|| {
+                PendingDescendantCard::own(
+                    session_id.to_owned(),
+                    session_title.to_owned(),
+                    item,
+                    todo.created_at,
+                )
+            })
+        })),
+        Err(error) => tracing::warn!(%error, session_id, "failed to load pending to-dos"),
+    }
+    cards
 }
 
 fn pending_descendant_cards(
     session_id: &str,
     loaders: &super::RouteLoaders,
 ) -> Vec<PendingDescendantCard> {
+    use super::items::is_pending_card;
     let mut descendants = match loaders.sessions() {
         Ok(sessions) => sessions,
         Err(error) => {
@@ -285,15 +408,16 @@ fn pending_descendant_cards(
             })
             .unwrap_or_else(|| load_descendant_session_cards(&session.session_id, loaders));
         for proposal in session_cards.proposals {
-            if proposal.resolved_at.is_some() {
-                continue;
-            }
             match proposal_chat_item(&proposal) {
-                Ok(proposal_card) => cards.push(PendingDescendantCard::new(
-                    session.session_id.clone(),
-                    session_title.clone(),
-                    proposal_card.item,
-                )),
+                Ok(proposal_card) if is_pending_card(&proposal_card.item) => {
+                    cards.push(PendingDescendantCard::descendant(
+                        session.session_id.clone(),
+                        session_title.clone(),
+                        proposal_card.item,
+                        proposal.created_at,
+                    ))
+                }
+                Ok(_) => {}
                 Err(error) => tracing::warn!(
                     %error,
                     session_id = %session.session_id,
@@ -303,30 +427,30 @@ fn pending_descendant_cards(
             }
         }
         for todo in session_cards.todos {
-            if todo.completed_at.is_some() {
-                continue;
+            let item = ChatItem::Todo {
+                seq: todo.seq,
+                title: todo.title,
+                detail: todo.detail,
+                folded: todo.folded,
+                added_folded: todo.added_folded,
+                completed: todo.completed_at.is_some(),
+                resolution: todo.resolution,
+                session_ended_at: super::session_ended_at(
+                    todo.withdrawal_reason,
+                    todo.completed_at.as_ref(),
+                ),
+                comment: todo.comment,
+            };
+            if is_pending_card(&item) {
+                cards.push(PendingDescendantCard::descendant(
+                    session.session_id.clone(),
+                    session_title.clone(),
+                    item,
+                    todo.created_at,
+                ));
             }
-            cards.push(PendingDescendantCard::new(
-                session.session_id.clone(),
-                session_title.clone(),
-                ChatItem::Todo {
-                    seq: todo.seq,
-                    title: todo.title,
-                    detail: todo.detail,
-                    folded: todo.folded,
-                    added_folded: todo.added_folded,
-                    completed: false,
-                    resolution: None,
-                    session_ended_at: super::session_ended_at(
-                        todo.withdrawal_reason,
-                        todo.completed_at.as_ref(),
-                    ),
-                    comment: todo.comment,
-                },
-            ));
         }
     }
-    super::answer_images::attach_descendant_cards(&mut cards);
     cards
 }
 
@@ -453,6 +577,51 @@ mod tests {
     use crate::commands::agent::store::{
         WatchWebUntilDoneOutcome, WatchWebUntilDoneResult, WatchWebUntilDoneTarget,
     };
+
+    #[test]
+    fn pending_cards_include_the_registration_time_in_the_item() {
+        let created_at = Utc
+            .with_ymd_and_hms(2026, 1, 1, 0, 0, 0)
+            .single()
+            .expect("fixture timestamp should be valid");
+        let card = PendingDescendantCard::own(
+            "sample-session".to_owned(),
+            "Review sample work".to_owned(),
+            ChatItem::Todo {
+                seq: 1,
+                title: "Review a sample result".to_owned(),
+                detail: None,
+                folded: false,
+                added_folded: false,
+                completed: false,
+                resolution: None,
+                session_ended_at: None,
+                comment: None,
+            },
+            created_at,
+        );
+
+        assert_eq!(
+            serde_json::to_value(card).expect("pending card should serialize"),
+            json!({
+                "sessionId": "sample-session",
+                "sessionTitle": "Review sample work",
+                "own": true,
+                "item": {
+                    "type": "todo",
+                    "seq": 1,
+                    "title": "Review a sample result",
+                    "detail": null,
+                    "folded": false,
+                    "addedFolded": false,
+                    "completed": false,
+                    "resolution": null,
+                    "comment": null,
+                    "createdAt": created_at.to_rfc3339(),
+                },
+            }),
+        );
+    }
 
     #[rstest]
     #[case::resumed(
@@ -591,4 +760,8 @@ struct ConversationApiResponse<'a> {
     vibe_mode: Option<crate::commands::agent::vibe::VibeState>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pending_descendant_cards: Vec<PendingDescendantCard>,
+}
+
+fn bool_is_false(value: &bool) -> bool {
+    !value
 }
