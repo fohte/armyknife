@@ -612,11 +612,14 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
             session_enrichment.clone(),
             session_action_locks.clone(),
         ))
-        .merge(references::router(sessions::ReferencedSessions::new(
+        .merge(references::router(
+            sessions::ReferencedSessions::new(
+                read_store.clone(),
+                session_enrichment.clone(),
+                loaders.clone(),
+            ),
             read_store.clone(),
-            session_enrichment.clone(),
-            loaders.clone(),
-        )))
+        ))
         .merge(sessions::router(
             read_store.clone(),
             session_enrichment,
@@ -1093,7 +1096,7 @@ mod tests {
             (
                 StatusCode::OK,
                 Some("application/json".to_owned()),
-                r#"{"sessions":[]}"#.to_owned(),
+                r#"{"sessions":[],"files":[]}"#.to_owned(),
             )
         );
     }
