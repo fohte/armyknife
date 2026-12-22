@@ -139,14 +139,25 @@ async fn create_from_draft(
     let _ = approval.remove();
 
     let number = created.number;
-    let local_dir = sync_draft(client, draft_dir, owner, repo_name, new_issue, created)
-        .await
-        .map_err(|error| {
-            anyhow::anyhow!(
-                "Issue #{number} created on GitHub, but {error:#}. \
-                 Run 'a gh issue-agent pull {number} -R {owner}/{repo_name}' to fetch it."
-            )
-        });
+    let mut move_started = false;
+    let local_dir = sync_draft(
+        client,
+        draft_dir,
+        owner,
+        repo_name,
+        new_issue,
+        created,
+        &mut move_started,
+    )
+    .await
+    .map_err(|error| {
+        // Pull takes a moved draft for unsent edits and refuses to replace it.
+        let force = if move_started { " --force" } else { "" };
+        anyhow::anyhow!(
+            "Issue #{number} created on GitHub, but {error:#}. \
+             Run 'a gh issue-agent pull{force} {number} -R {owner}/{repo_name}' to fetch it."
+        )
+    });
     Ok(CreatedIssue {
         number,
         url: format!("https://github.com/{owner}/{repo_name}/issues/{number}"),
@@ -162,6 +173,7 @@ async fn sync_draft(
     repo_name: &str,
     new_issue: &NewIssue,
     created: Issue,
+    move_started: &mut bool,
 ) -> anyhow::Result<PathBuf> {
     let issue_number = u64::try_from(created.number).context("invalid issue number returned")?;
 
@@ -199,7 +211,7 @@ async fn sync_draft(
             new_dir.display()
         );
     }
-    move_draft(&draft_dir, &new_dir).context("failed to move local files")?;
+    move_draft(&draft_dir, &new_dir, move_started).context("failed to move local files")?;
 
     let storage = IssueStorage::from_dir(&new_dir);
     if changeset.has_changes() {
@@ -238,9 +250,10 @@ async fn sync_draft(
 
 /// Move the draft's files one by one. Files named `issue.md.*` belong to the
 /// review waiting on the draft path, so they stay where it looks for them.
-fn move_draft(draft_dir: &Path, new_dir: &Path) -> std::io::Result<()> {
+fn move_draft(draft_dir: &Path, new_dir: &Path, started: &mut bool) -> std::io::Result<()> {
     let entries = std::fs::read_dir(draft_dir)?.collect::<std::io::Result<Vec<_>>>()?;
     std::fs::create_dir(new_dir)?;
+    *started = true;
     for entry in entries {
         let name = entry.file_name();
         if !name.as_encoded_bytes().starts_with(b"issue.md.") {
@@ -689,19 +702,22 @@ mod tests {
         #[case::issue_directory_exists(
             "submit: true",
             true,
-            "directory '<issue_dir>' already exists locally (remove or rename it)"
+            "directory '<issue_dir>' already exists locally (remove or rename it)",
+            "pull"
         )]
         #[case::linking_fails(
             "subIssues: [not-a-reference]",
             false,
             "failed to apply the remaining fields: Invalid sub-issue reference: \
-             'not-a-reference'. Expected format: owner/repo#number"
+             'not-a-reference'. Expected format: owner/repo#number",
+            "pull --force"
         )]
         #[tokio::test]
         async fn test_create_review_document_issue_succeeds_when_a_later_step_fails(
             #[case] extra_frontmatter: &str,
             #[case] issue_dir_exists: bool,
             #[case] failure: &str,
+            #[case] pull: &str,
         ) {
             let temp = TempDir::new().unwrap();
             let new_dir = setup_new_issue_dir(temp.path());
@@ -734,7 +750,7 @@ mod tests {
                 message,
                 Ok(formatdoc! {"
                     https://github.com/owner/repo/issues/42
-                    Issue #42 created on GitHub, but {failure}. Run 'a gh issue-agent pull 42 -R owner/repo' to fetch it."})
+                    Issue #42 created on GitHub, but {failure}. Run 'a gh issue-agent {pull} 42 -R owner/repo' to fetch it."})
             );
         }
 
