@@ -58,7 +58,8 @@ pub(crate) fn get_process_info(pid: u32) -> Option<ProcessInfo> {
     }
 }
 
-/// Returns a lookup for the direct children of a PID that does not spawn a process.
+/// Returns a lookup for the direct children of a PID, without spawning a process.
+/// It may be a snapshot taken by this call (Linux), so create a new one for each walk.
 pub(crate) fn child_pid_lookup() -> impl FnMut(u32) -> Vec<u32> {
     #[cfg(target_os = "linux")]
     {
