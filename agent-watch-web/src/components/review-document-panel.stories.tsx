@@ -13,7 +13,6 @@ const issueComment: ReviewDocumentSummary = {
     title: '配信が 4 件目から届かない',
   },
   startedAt: Date.now() - 180_000,
-  isEditor: true,
   canSave: true,
   canFinish: true,
 }
@@ -28,7 +27,6 @@ const issueBody: ReviewDocumentSummary = {
     title: '設定画面から再送の上限を変えられるようにする',
   },
   startedAt: Date.now() - 60_000,
-  isEditor: true,
 }
 
 const prDraft: ReviewDocumentSummary = {
@@ -36,7 +34,6 @@ const prDraft: ReviewDocumentSummary = {
   kind: 'pr_draft',
   target: { repository: 'example/web-app', branch: 'feature/retry-limit' },
   startedAt: Date.now() - 120_000,
-  isEditor: true,
   canSave: true,
   canFinish: true,
 }
@@ -48,7 +45,6 @@ const japaneseRepoPrDraft: ReviewDocumentSummary = {
 
 const waitingPrDraft: ReviewDocumentSummary = {
   ...prDraft,
-  isEditor: false,
   canSave: false,
   canFinish: false,
 }
@@ -62,14 +58,12 @@ const reviewReplies: ReviewDocumentSummary = {
     threadCount: 2,
   },
   startedAt: Date.now() - 60_000,
-  isEditor: false,
   canSave: false,
   canFinish: false,
 }
 
 const editableReviewReplies: ReviewDocumentSummary = {
   ...reviewReplies,
-  isEditor: true,
   canSave: true,
   canFinish: true,
 }
@@ -79,7 +73,6 @@ const newIssueDraft: ReviewDocumentSummary = {
   kind: 'draft',
   target: { repository: 'example/web-app' },
   startedAt: Date.now() - 60_000,
-  isEditor: true,
   canSave: true,
   canFinish: true,
 }
@@ -152,12 +145,11 @@ const issueBodyText = `## 背景
 - 設定画面に再送の上限の入力欄を足す
 - 既定値は 3 回のまま`
 
-const queuedDraft: ReviewDocumentSummary = {
-  id: 'fixture-queued-draft',
+const fileDraft: ReviewDocumentSummary = {
+  id: 'fixture-file-draft',
   kind: 'draft',
   target: { path: 'docs/retry-plan.md' },
   startedAt: Date.now() - 60_000,
-  isEditor: false,
   canSave: false,
   canFinish: false,
 }
@@ -379,20 +371,20 @@ export const MobileReviewRepliesShowSeveralThreads: Story = {
 }
 
 export const MultipleDraftsCanBeSelected: Story = {
-  name: 'The panel shows several drafts and highlights the open editor',
+  name: 'The panel shows several drafts and highlights the selected tab',
   args: {
     summary: issueComment,
-    summaries: [issueComment, waitingPrDraft, reviewReplies, queuedDraft],
+    summaries: [issueComment, waitingPrDraft, reviewReplies, fileDraft],
     frontmatter: null,
   },
   decorators: [desktopViewport],
 }
 
 export const WaitingDraftCanBeRead: Story = {
-  name: 'A queued draft stays readable while it waits for the editor',
+  name: 'A draft that cannot be saved or finished stays readable',
   args: {
-    summary: queuedDraft,
-    summaries: [queuedDraft],
+    summary: fileDraft,
+    summaries: [fileDraft],
     canSave: false,
     canFinish: false,
   },

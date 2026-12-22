@@ -106,8 +106,7 @@ mod tests {
             todo_later_count: 0,
             todo_later_title: None,
             pending_card_revision: None,
-            review_document_id: None,
-            review_document_count: 0,
+            review_document_ids: Vec::new(),
             rev: 0,
         }
     }

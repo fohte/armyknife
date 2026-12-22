@@ -16,7 +16,6 @@ const statusPrDraft: ReviewDocumentSummary = {
   kind: 'pr_draft',
   target: { repository: 'example/web-app', branch: 'feature/retry-limit' },
   startedAt: Date.now() - 120_000,
-  isEditor: true,
   canSave: true,
   canFinish: true,
 }
@@ -30,7 +29,6 @@ const statusIssueComment: ReviewDocumentSummary = {
     title: '配信が 4 件目から届かない',
   },
   startedAt: Date.now() - 180_000,
-  isEditor: true,
   canSave: true,
   canFinish: true,
 }
@@ -38,7 +36,6 @@ const statusIssueComment: ReviewDocumentSummary = {
 const statusWaitingPrDraft: ReviewDocumentSummary = {
   ...statusPrDraft,
   startedAt: Date.now() - 120_000,
-  isEditor: false,
   canSave: false,
   canFinish: false,
 }
@@ -52,7 +49,6 @@ const statusWaitingReplies: ReviewDocumentSummary = {
     threadCount: 2,
   },
   startedAt: Date.now() - 60_000,
-  isEditor: false,
   canSave: false,
   canFinish: false,
 }
@@ -62,7 +58,6 @@ const statusWaitingDraft: ReviewDocumentSummary = {
   kind: 'draft',
   target: { path: 'docs/retry-plan.md' },
   startedAt: Date.now() - 60_000,
-  isEditor: false,
   canSave: false,
   canFinish: false,
 }
@@ -173,7 +168,7 @@ export const ReviewDocumentIsActive: Story = {
 }
 
 export const ReviewShowsMultipleDrafts: Story = {
-  name: 'Several drafts include one waiting for the editor',
+  name: 'Several drafts include some that cannot be saved yet',
   decorators: [reviewStatusViewport],
   args: {
     tabs: [

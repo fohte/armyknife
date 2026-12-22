@@ -48,25 +48,11 @@
   white-space: nowrap;
 }
 
-.review-document-editor-status {
-  display: inline-flex;
+.review-document-opened {
   flex: 0 0 auto;
-  align-items: center;
-  gap: 6px;
   margin-left: auto;
   color: #8b8b94;
   white-space: nowrap;
-}
-
-.review-document-dot {
-  width: 7px;
-  height: 7px;
-  flex: 0 0 7px;
-  background: #71717a;
-}
-
-.review-document-dot--editor {
-  background: #fbbf24;
 }
 
 .review-document-title {
@@ -137,11 +123,10 @@
   max-width: 180px;
   min-height: 46px;
   flex: 0 0 auto;
-  grid-template-columns: 6px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto;
   align-content: center;
   align-items: center;
-  column-gap: 6px;
   row-gap: 1px;
   border: 0;
   border-right: 1px solid #1a1a1a;
@@ -160,14 +145,6 @@
   font-weight: 700;
 }
 
-.review-document-tab .review-document-dot {
-  width: 6px;
-  height: 6px;
-  grid-column: 1;
-  grid-row: 1;
-  flex: none;
-}
-
 .review-document-tab-kind,
 .review-document-tab-target {
   min-width: 0;
@@ -177,14 +154,10 @@
 }
 
 .review-document-tab-kind {
-  grid-column: 2;
-  grid-row: 1;
   font-size: 12px;
 }
 
 .review-document-tab-target {
-  grid-column: 2;
-  grid-row: 2;
   color: #a1a1aa;
   font-family: 'JetBrains Mono', monospace;
   font-size: 11px;

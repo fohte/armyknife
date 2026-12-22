@@ -2,9 +2,11 @@ import '#components/review-document-navigation.css'
 
 import type { ReactNode } from 'react'
 
+import { formatLastUsed } from '#components/format-last-used'
 import {
-  isNewIssueDraft,
+  kindLabel,
   type ReviewDocumentSummary,
+  shortTargetLabel,
 } from '#components/review-document-summary'
 import { usePageClockTime } from '#use-page-clock-time'
 
@@ -18,22 +20,6 @@ type ReviewDocumentNavigationProps = {
   busy?: boolean
   onTitleChange?: (title: string) => void
   onSelectDocument?: (id: string) => void
-}
-
-function kindLabel(summary: ReviewDocumentSummary) {
-  if (isNewIssueDraft(summary)) return 'New issue'
-  switch (summary.kind) {
-    case 'pr_draft':
-      return 'PR draft'
-    case 'issue_comment':
-      return 'Issue comment'
-    case 'issue_body':
-      return 'Issue'
-    case 'review_replies':
-      return 'Review replies'
-    case 'draft':
-      return 'Draft'
-  }
 }
 
 function targetLabel(summary: ReviewDocumentSummary) {
@@ -99,50 +85,13 @@ function documentDescription(summary: ReviewDocumentSummary) {
   }
 }
 
-function shortTargetLabel(summary: ReviewDocumentSummary) {
-  const { target } = summary
-  switch (summary.kind) {
-    case 'pr_draft':
-      return target.branch ?? target.repository ?? ''
-    case 'issue_comment':
-    case 'issue_body':
-      return target.issueNumber === undefined
-        ? (target.repository ?? '')
-        : `#${String(target.issueNumber)}`
-    case 'review_replies':
-      return target.pullRequestNumber === undefined
-        ? 'Review replies'
-        : `PR #${String(target.pullRequestNumber)}`
-    case 'draft':
-      return target.path?.split('/').at(-1) ?? target.repository ?? 'Draft'
-  }
-}
-
-function formatElapsed(startedAt: number, now: number) {
-  const elapsedMinutes = Math.max(0, Math.floor((now - startedAt) / 60_000))
-  if (elapsedMinutes === 0) return 'now'
-  if (elapsedMinutes < 60) return `${String(elapsedMinutes)}m`
-  const hours = Math.floor(elapsedMinutes / 60)
-  const minutes = elapsedMinutes % 60
-  return minutes === 0
-    ? `${String(hours)}h`
-    : `${String(hours)}h ${String(minutes)}m`
-}
-
-function EditorStatus({ summary }: { summary: ReviewDocumentSummary }) {
-  const status = summary.isEditor ? 'In the editor' : 'Queued for the editor'
-  return summary.startedAt === undefined ? (
-    status
-  ) : (
-    <>
-      {status} · <EditorElapsed startedAt={summary.startedAt} />
-    </>
-  )
-}
-
-function EditorElapsed({ startedAt }: { startedAt: number }) {
+function OpenedAt({ startedAt }: { startedAt: number }) {
   const now = usePageClockTime(60_000, startedAt)
-  return formatElapsed(startedAt, now)
+  return (
+    <span className="review-document-opened">
+      Opened {formatLastUsed(startedAt, new Date(now))}
+    </span>
+  )
 }
 
 export function ReviewDocumentNavigation({
@@ -184,10 +133,6 @@ export function ReviewDocumentNavigation({
                 onSelectDocument?.(item.id)
               }}
             >
-              <span
-                aria-hidden="true"
-                className={`review-document-dot${item.isEditor ? ' review-document-dot--editor' : ''}`}
-              />
               <span className="review-document-tab-kind">
                 {kindLabel(item)}
               </span>
@@ -205,13 +150,9 @@ export function ReviewDocumentNavigation({
             <span className="review-document-target">
               {targetLabel(summary)}
             </span>
-            <span className="review-document-editor-status">
-              <span
-                aria-hidden="true"
-                className={`review-document-dot${summary.isEditor ? ' review-document-dot--editor' : ''}`}
-              />
-              <EditorStatus summary={summary} />
-            </span>
+            {summary.startedAt === undefined ? null : (
+              <OpenedAt startedAt={summary.startedAt} />
+            )}
           </div>
           {notices == null ? null : (
             <div className="review-document-navigation-notices">{notices}</div>

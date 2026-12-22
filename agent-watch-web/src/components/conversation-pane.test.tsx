@@ -10953,7 +10953,6 @@ it('opens the Review tab from the draft review band in one click', async () => {
             id: 'fixture-review-document',
             kind: 'issue_comment',
             target: { issueNumber: 1234 },
-            isEditor: true,
             canSave: true,
             canFinish: true,
           },
@@ -10979,8 +10978,7 @@ it('opens the Review tab from the draft review band in one click', async () => {
       <ConversationPane
         session={{
           ...session,
-          reviewDocumentId: 'fixture-review-document',
-          reviewDocumentCount: 1,
+          reviewDocumentIds: ['fixture-review-document'],
           webUis: [],
         }}
         refreshKey={0}
@@ -11092,7 +11090,6 @@ it('keeps a review action result at the conversation boundary where it started',
             id: 'fixture-review-document',
             kind: 'issue_comment',
             target: { issueNumber: 51 },
-            isEditor: true,
             canSave: true,
             canFinish: true,
           },
@@ -11136,8 +11133,7 @@ it('keeps a review action result at the conversation boundary where it started',
             ...session,
             category: 'in_progress',
             kind: 'Review',
-            reviewDocumentId: 'fixture-review-document',
-            reviewDocumentCount: 1,
+            reviewDocumentIds: ['fixture-review-document'],
             webUis: [],
           }}
           refreshKey={refreshKey}
@@ -11256,7 +11252,6 @@ it('returns from DraftFocus with the Back to conversation button', async () => {
         issueNumber: 412,
         title: 'Delivery checks fail on the fourth attempt',
       },
-      isEditor: true,
       canSave: true,
       canFinish: true,
     },
@@ -11291,8 +11286,7 @@ it('returns from DraftFocus with the Back to conversation button', async () => {
         session={{
           ...session,
           kind: 'Review',
-          reviewDocumentId: 'fixture-focus-document',
-          reviewDocumentCount: 1,
+          reviewDocumentIds: ['fixture-focus-document'],
           webUis: [],
         }}
         shouldSkipSessionTreeFetch
@@ -11382,7 +11376,6 @@ it('opens DraftFocus and exits Review after a draft load failure', async () => {
         issueNumber: 412,
         title: 'Delivery checks fail on the fourth attempt',
       },
-      isEditor: true,
       canSave: true,
       canFinish: true,
     },
@@ -11390,7 +11383,6 @@ it('opens DraftFocus and exits Review after a draft load failure', async () => {
       id: 'fixture-review-b',
       kind: 'pr_draft' as const,
       target: { repository: 'example/web-app', branch: 'feature/retry-limit' },
-      isEditor: true,
       canSave: true,
       canFinish: true,
     },
@@ -11428,8 +11420,7 @@ it('opens DraftFocus and exits Review after a draft load failure', async () => {
         session={{
           ...session,
           kind: 'Review',
-          reviewDocumentId: 'fixture-review-a',
-          reviewDocumentCount: 2,
+          reviewDocumentIds: ['fixture-review-a', 'fixture-review-b'],
           webUis: [],
         }}
         shouldSkipSessionTreeFetch
@@ -11522,11 +11513,11 @@ it('opens DraftFocus and exits Review after a draft load failure', async () => {
     () => container.querySelector('.review-document-panel') !== null,
   )
   expect(reviewRestored).toBe(true)
-  const queuedDraftTab = requireElement(
+  const secondDraftTab = requireElement(
     container.querySelectorAll<HTMLButtonElement>('.review-document-tab')[1] ??
       null,
   )
-  await act(async () => userEvent.click(queuedDraftTab))
+  await act(async () => userEvent.click(secondDraftTab))
   const draftErrorShown = await waitForState(
     () => container.querySelector('[role="alert"]') !== null,
   )

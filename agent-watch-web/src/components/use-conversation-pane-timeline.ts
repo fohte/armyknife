@@ -46,7 +46,7 @@ export function useConversationPaneTimeline({
     start = 0,
     hasUnansweredProposal,
     backgroundTasks = [],
-    editorReviewDocument,
+    reviewDocumentSummaries,
     actions: sessionActions,
     actionsReady = true,
     isMobile = false,
@@ -171,7 +171,7 @@ export function useConversationPaneTimeline({
     messages,
     backgroundTasks,
     ...(activeTool === undefined ? {} : { activeTool }),
-    editorReviewDocument: editorReviewDocument ?? null,
+    reviewDocumentSummaries: reviewDocumentSummaries ?? null,
   })
   return {
     activeTool,

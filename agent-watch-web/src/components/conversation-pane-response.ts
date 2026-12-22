@@ -19,7 +19,6 @@ import { isVibeMode } from '#vibe-mode'
 
 export { isSessionTreeResponse } from '#components/conversation-pane-response/session-tree'
 export {
-  type EditorReviewDocumentState,
   isReviewDocumentSummaryList,
   type ReviewDocumentSummary,
 } from '#components/review-document-summary'

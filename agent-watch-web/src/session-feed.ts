@@ -115,13 +115,9 @@ function isSession(value: unknown): value is Session {
       typeof value['waitingForBackgroundTasks'] === 'boolean') &&
     (value['hasSessionTree'] === undefined ||
       typeof value['hasSessionTree'] === 'boolean') &&
-    (value['reviewDocumentId'] === undefined ||
-      value['reviewDocumentId'] === null ||
-      typeof value['reviewDocumentId'] === 'string') &&
-    (value['reviewDocumentCount'] === undefined ||
-      (typeof value['reviewDocumentCount'] === 'number' &&
-        Number.isInteger(value['reviewDocumentCount']) &&
-        value['reviewDocumentCount'] >= 0)) &&
+    (value['reviewDocumentIds'] === undefined ||
+      (Array.isArray(value['reviewDocumentIds']) &&
+        value['reviewDocumentIds'].every((id) => typeof id === 'string'))) &&
     (value['pendingCardRevision'] === undefined ||
       typeof value['pendingCardRevision'] === 'string') &&
     (value['untilDone'] === undefined || isUntilDone(value['untilDone'])) &&

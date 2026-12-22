@@ -11,7 +11,6 @@ const issueComment = {
     title: '配信が 4 件目から届かない',
   },
   startedAt: Date.now() - 180_000,
-  isEditor: true,
   canSave: true,
   canFinish: true,
 } as const
@@ -21,7 +20,6 @@ const prDraft = {
   kind: 'pr_draft',
   target: { repository: 'example/web-app', branch: 'feature/retry-limit' },
   startedAt: Date.now() - 120_000,
-  isEditor: true,
   canSave: true,
   canFinish: true,
 } as const
@@ -31,7 +29,6 @@ const newIssueDraft = {
   kind: 'draft',
   target: { repository: 'example/web-app' },
   startedAt: Date.now() - 60_000,
-  isEditor: true,
   canSave: true,
   canFinish: true,
 } as const
@@ -48,18 +45,17 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const OneDraftIsSelected: Story = {
-  name: 'One draft uses the heading without a draft tab row',
+  name: 'One draft shows when it was opened in the heading without a draft tab row',
 }
 
 export const SeveralDraftsAreVisible: Story = {
-  name: 'Several drafts show their targets and editor status',
+  name: 'Several drafts show their targets in the draft tabs',
   args: {
     summary: issueComment,
     summaries: [
       issueComment,
       {
         ...prDraft,
-        isEditor: false,
         canSave: false,
         canFinish: false,
       },
@@ -72,16 +68,14 @@ export const SeveralDraftsAreVisible: Story = {
           threadCount: 2,
         },
         startedAt: Date.now() - 60_000,
-        isEditor: false,
         canSave: false,
         canFinish: false,
       },
       {
-        id: 'fixture-queued-draft',
+        id: 'fixture-file-draft',
         kind: 'draft',
         target: { path: 'docs/retry-plan.md' },
         startedAt: Date.now() - 60_000,
-        isEditor: false,
         canSave: false,
         canFinish: false,
       },
@@ -98,7 +92,6 @@ export const NewIssueDraftsAreVisible: Story = {
       {
         ...newIssueDraft,
         id: 'fixture-second-new-issue',
-        isEditor: false,
         canSave: false,
         canFinish: false,
       },

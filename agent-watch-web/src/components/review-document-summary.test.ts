@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 
 import { isReviewDocumentSummaryList } from '#components/review-document-summary'
 
-it('accepts a review document summary list with an editor document', () => {
+it('accepts a review document summary list', () => {
   expect(
     isReviewDocumentSummaryList([
       {
@@ -10,7 +10,6 @@ it('accepts a review document summary list with an editor document', () => {
         kind: 'draft',
         target: { path: 'docs/retry-plan.md' },
         startedAt: Date.now() - 180_000,
-        isEditor: true,
         canSave: true,
         canFinish: true,
       },
@@ -29,7 +28,6 @@ it('accepts an unavailable pull request lookup on a draft summary', () => {
           branch: 'feature/example',
           pullRequestLookupUnavailable: true,
         },
-        isEditor: true,
         canSave: true,
         canFinish: true,
       },
@@ -45,7 +43,6 @@ it.each([
       id: 'fixture-review-document',
       kind: 'issue_discussion',
       target: {},
-      isEditor: true,
     },
   },
   {
@@ -53,7 +50,6 @@ it.each([
     item: {
       id: 'fixture-review-document',
       kind: 'issue_comment',
-      isEditor: true,
     },
   },
   {
@@ -62,18 +58,8 @@ it.each([
       id: 'fixture-review-document',
       kind: 'draft',
       target: { path: 1234 },
-      isEditor: true,
       canSave: true,
       canFinish: true,
-    },
-  },
-  {
-    name: 'a non-boolean editor flag',
-    item: {
-      id: 'fixture-review-document',
-      kind: 'issue_comment',
-      target: {},
-      isEditor: 'true',
     },
   },
   {
@@ -83,7 +69,6 @@ it.each([
       kind: 'issue_comment',
       target: {},
       startedAt: Number.MAX_SAFE_INTEGER + 1,
-      isEditor: true,
       canSave: true,
       canFinish: true,
     },
