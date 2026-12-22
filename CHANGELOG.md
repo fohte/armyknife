@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.1179](https://github.com/fohte/armyknife/compare/v0.1.1178...v0.1.1179) (2026-12-22)
+
+
+### Features
+
+* **agent-watch-web:** group pending replies ([#2918](https://github.com/fohte/armyknife/issues/2918)) ([b03fdc9](https://github.com/fohte/armyknife/commit/b03fdc9145f79feb96a559d2995005b27d249424))
+
+
+### Bug Fixes
+
+* **agent-watch-web:** move PR draft title field ([#2927](https://github.com/fohte/armyknife/issues/2927)) ([b698e27](https://github.com/fohte/armyknife/commit/b698e27c22287c79821d0786a65a0570d20822b2))
+
 ## [0.1.1178](https://github.com/fohte/armyknife/compare/v0.1.1177...v0.1.1178) (2026-12-22)
 
 
