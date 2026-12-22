@@ -538,6 +538,21 @@ impl<'a> MockRepoContext<'a> {
             .await;
     }
 
+    /// Mock one page of repository labels.
+    pub async fn repository_labels_page(&self, page: usize, labels: &[&str]) {
+        let body = labels
+            .iter()
+            .map(|name| json!({ "name": name }))
+            .collect::<Vec<_>>();
+        Mock::given(method("GET"))
+            .and(path(format!("/repos/{}/{}/labels", self.owner, self.repo)))
+            .and(query_param("per_page", "100"))
+            .and(query_param("page", page.to_string()))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(self.server)
+            .await;
+    }
+
     /// Mock REST endpoint for listing sub-issues with specified data.
     pub async fn sub_issues(&self, issue_number: u64, sub_issues: &[RemoteSubIssue<'_>]) {
         let body: Vec<serde_json::Value> = sub_issues

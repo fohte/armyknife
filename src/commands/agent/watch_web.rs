@@ -15,6 +15,7 @@ mod limits;
 mod messages;
 mod model_options;
 mod paths;
+mod repository_labels;
 mod restart;
 mod review_document;
 mod rewind;
@@ -72,6 +73,15 @@ const LISTEN_PORT: u16 = 4317;
 const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub(super) static SERVER_INSTANCE_ID: LazyLock<String> =
     LazyLock::new(|| uuid::Uuid::new_v4().to_string());
+
+fn is_repository_component(value: &str) -> bool {
+    !value.is_empty()
+        && value != "."
+        && value != ".."
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+}
 
 pub(super) fn last_message_id(session_id: &str, user_message: bool) -> Result<Option<String>> {
     messages::last_message_id(session_id, user_message)
@@ -617,6 +627,7 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
         .merge(freeze_profiler::router())
         .merge(directories::router())
         .merge(model_options::router())
+        .merge(repository_labels::router())
         .merge(events::router(
             read_store,
             enrichment_updates,
