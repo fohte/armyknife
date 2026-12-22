@@ -6,18 +6,23 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow};
 
+use crate::shared::file_lock::LockedFile;
+
 /// Serializes armyknife launches that would otherwise match the same cwd-only
 /// `thread/started` notification.
-pub fn acquire_launch_lock(cwd: &Path) -> anyhow::Result<File> {
+pub fn acquire_launch_lock(cwd: &Path) -> anyhow::Result<LockedFile> {
     let (file, lock_path) = open_launch_lock(cwd)?;
 
     file.lock()
         .with_context(|| format!("failed to lock Codex launch {}", lock_path.display()))?;
-    Ok(file)
+    Ok(LockedFile::new(file))
 }
 
 /// Acquires the per-cwd launch lock before `timeout` elapses.
-pub fn acquire_launch_lock_with_timeout(cwd: &Path, timeout: Duration) -> anyhow::Result<File> {
+pub fn acquire_launch_lock_with_timeout(
+    cwd: &Path,
+    timeout: Duration,
+) -> anyhow::Result<LockedFile> {
     let (file, lock_path) = open_launch_lock(cwd)?;
     let deadline = Instant::now()
         .checked_add(timeout)
@@ -25,7 +30,7 @@ pub fn acquire_launch_lock_with_timeout(cwd: &Path, timeout: Duration) -> anyhow
 
     loop {
         match file.try_lock() {
-            Ok(()) => return Ok(file),
+            Ok(()) => return Ok(LockedFile::new(file)),
             Err(TryLockError::WouldBlock) => {
                 let remaining = deadline.saturating_duration_since(Instant::now());
                 if remaining.is_zero() {

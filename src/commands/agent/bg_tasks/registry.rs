@@ -4,10 +4,12 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use super::super::{bg_storage, store};
-use crate::shared::cache;
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+
+use crate::shared::cache;
+use crate::shared::file_lock::LockedFile;
 
 #[derive(Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub(super) struct TaskRecord {
@@ -222,6 +224,7 @@ pub(super) fn with_registry_lock<T>(
     lock_file
         .lock()
         .with_context(|| format!("failed to lock task registry: {}", lock_path.display()))?;
+    let _lock = LockedFile::new(lock_file);
     operation()
 }
 
@@ -232,7 +235,10 @@ pub(super) fn with_registry_lock_if_available<T>(
     let lock_file = open_registry_lock_file(tasks_root)?;
     let lock_path = tasks_root.join(".lock");
     match lock_file.try_lock() {
-        Ok(()) => operation().map(Some),
+        Ok(()) => {
+            let _lock = LockedFile::new(lock_file);
+            operation().map(Some)
+        }
         Err(TryLockError::WouldBlock) => Ok(None),
         Err(TryLockError::Error(error)) => Err(error)
             .with_context(|| format!("failed to try-lock task registry: {}", lock_path.display())),
