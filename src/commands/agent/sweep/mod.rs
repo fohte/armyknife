@@ -149,6 +149,16 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
         "dead review-marker cleanup failed",
         &mut |warning| eprintln!("{warning}"),
     );
+    // Runs before the dead-session pass, which would otherwise pause a session
+    // whose failed turn has to reach its parent, or whose missing thread has to
+    // end it.
+    let codex_result = codex_turn_status::mark_finished_codex_sessions(
+        &sessions_dir,
+        &LiveTmuxStatusSyncer,
+        args.dry_run,
+        orphan_timeout,
+        &config.agent,
+    );
     // Runs before the pause and redelivery passes so that both see dead
     // sessions as `Paused`.
     let dead_sessions_paused = recover_sweep_pass(
@@ -179,19 +189,10 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
             args.dry_run,
         )
     };
-    let codex_status_pass = || {
-        codex_turn_status::mark_finished_codex_sessions(
-            &sessions_dir,
-            &LiveTmuxStatusSyncer,
-            args.dry_run,
-            orphan_timeout,
-            &config.agent,
-        )
-    };
     let (report, codex_updates, merged_closed, redelivery_started) = run_sweep_passes(
         pause_enabled,
         pause_pass,
-        codex_status_pass,
+        || codex_result,
         || merged_close::close_merged_sessions(args.dry_run, &config.agent),
         || undelivered_redelivery::spawn_recent(&sessions_dir, args.dry_run),
         |warning| eprintln!("{warning}"),
