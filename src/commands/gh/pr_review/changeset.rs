@@ -1,7 +1,7 @@
 use crate::commands::gh::pr_review::error::PrReviewError;
 use crate::commands::gh::pr_review::markdown::ParsedThreadsFile;
 use crate::commands::gh::pr_review::models::{Comment, PrData, ReviewThread};
-use crate::infra::github::GitHubClient;
+use crate::infra::github::{GitHubClient, created_at_is_at_or_after_attempt};
 
 /// An action to apply to GitHub during push.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -219,7 +219,8 @@ impl ReplyChangeSet {
     }
 }
 
-/// Check if a thread has comments created after the given timestamp.
+/// Check if a reply is the current user's post of `draft`, created in or after the second
+/// the attempt started.
 ///
 /// Uses `chrono::DateTime` parsing to handle format differences (e.g.,
 /// fractional seconds) that would break lexicographic string comparison.
@@ -233,8 +234,12 @@ fn is_retry_reply(
         && reply.body == draft
         && reply.author_login() == current_user
         && retry_started_at.is_some_and(|started_at| {
-            chrono::DateTime::parse_from_rfc3339(&reply.created_at)
-                .is_ok_and(|created_at| created_at >= started_at)
+            chrono::DateTime::parse_from_rfc3339(&reply.created_at).is_ok_and(|created_at| {
+                created_at_is_at_or_after_attempt(
+                    &created_at.with_timezone(&chrono::Utc),
+                    &started_at,
+                )
+            })
         })
 }
 
@@ -376,16 +381,21 @@ mod tests {
     #[rstest]
     #[case::reply_after_attempt_is_a_retry(
         "2024-01-15T10:01:00Z",
-        Some("2024-01-15T10:00:00Z"),
+        Some("2024-01-15T10:00:00.400Z"),
+        false
+    )]
+    #[case::reply_in_same_second_is_a_retry(
+        "2024-01-15T10:00:00Z",
+        Some("2024-01-15T10:00:00.400Z"),
         false
     )]
     #[case::older_matching_reply_is_postable(
-        "2024-01-15T09:30:00Z",
-        Some("2024-01-15T10:00:00Z"),
+        "2024-01-15T09:59:59Z",
+        Some("2024-01-15T10:00:00.400Z"),
         true
     )]
     #[case::intentional_repeat_without_retry_is_postable("2024-01-15T09:30:00Z", None, true)]
-    fn retry_suppression_only_matches_replies_created_after_the_direct_attempt(
+    fn retry_suppression_only_matches_replies_created_at_or_after_the_direct_attempt(
         #[case] reply_created_at: &str,
         #[case] retry_started_at: Option<&str>,
         #[case] expected_action: bool,
