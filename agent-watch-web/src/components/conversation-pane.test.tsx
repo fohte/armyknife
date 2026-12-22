@@ -786,6 +786,20 @@ function mockScrollDimensions(
   }
 }
 
+function mockConversationChildRects(scroll: HTMLDivElement) {
+  const originalGetBoundingClientRect: (this: HTMLElement) => DOMRect =
+    Reflect.get(HTMLElement.prototype, 'getBoundingClientRect')
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+    function (this: HTMLElement) {
+      if (this === scroll) return new DOMRect(0, 0, 900, 100)
+      const index = Array.from(scroll.children).indexOf(this)
+      return index >= 0
+        ? new DOMRect(0, 24 + index * 74 - scroll.scrollTop, 900, 60)
+        : Reflect.apply(originalGetBoundingClientRect, this, [])
+    },
+  )
+}
+
 function scrollToPosition(scroll: HTMLDivElement, scrollTop: number) {
   act(() => {
     scroll.scrollTop = scrollTop
@@ -14393,17 +14407,7 @@ it.each([
       container.querySelector<HTMLDivElement>('.conversation-scroll'),
     )
     const setHeight = mockScrollDimensions(scroll, 640, 100)
-    const originalGetBoundingClientRect: (this: HTMLElement) => DOMRect =
-      Reflect.get(HTMLElement.prototype, 'getBoundingClientRect')
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
-      function (this: HTMLElement) {
-        if (this === scroll) return new DOMRect(0, 0, 900, 100)
-        const index = Array.from(scroll.children).indexOf(this)
-        return index >= 0
-          ? new DOMRect(0, 24 + index * 74 - scroll.scrollTop, 900, 60)
-          : Reflect.apply(originalGetBoundingClientRect, this, [])
-      },
-    )
+    mockConversationChildRects(scroll)
     renderConversationMessages(messages.slice(), 0)
     const visibleRow = Array.from(scroll.children).find(
       (child) =>
@@ -14438,6 +14442,48 @@ it.each([
     expect(actual()).toEqual(expected)
   },
 )
+
+it('keeps following the bottom when a reply appears before a queued user message', () => {
+  const messages: ChatItem[] = [
+    ...Array.from({ length: 7 }, (_, index) => ({
+      type: 'assistant' as const,
+      id: `fixture-queued-row-${String(index)}`,
+      text: `Fixture queued row ${String(index)}`,
+    })),
+    {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Queued fixture prompt' }],
+      queuedPromptId: 'fixture-queued-prompt',
+    },
+  ]
+  const reply: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-queued-reply',
+    text: 'Fixture reply',
+  }
+  renderConversationMessages(messages, 0)
+  const scroll = requireElement(
+    container.querySelector<HTMLDivElement>('.conversation-scroll'),
+  )
+  const setHeight = mockScrollDimensions(scroll, 640, 150)
+  mockConversationChildRects(scroll)
+  renderConversationMessages(messages.slice(), 0)
+  scrollToPosition(scroll, 490)
+
+  setHeight(714)
+  renderConversationMessages(
+    [...messages.slice(0, 7), reply, ...messages.slice(7)],
+    0,
+  )
+
+  const actual = () => ({
+    scrollTop: scroll.scrollTop,
+    atBottom:
+      scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= 24,
+  })
+  const expected = { scrollTop: 564, atBottom: true }
+  expect(actual()).toEqual(expected)
+})
 
 it('keeps following the bottom when a message grows after it is added', async () => {
   const notifyResize = stubResizeObserver()

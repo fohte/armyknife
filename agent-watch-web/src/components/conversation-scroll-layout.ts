@@ -76,21 +76,20 @@ export function hasConversationChildrenInsertedBeforeVisibleChild(
   const currentIndices = new Map(
     current.map(({ element }, index) => [element, index]),
   )
-  return previous.some((child) => {
-    if (
-      child.top >= viewport.bottom ||
-      child.top + child.height <= viewport.top
-    ) {
-      return false
-    }
-    const index = currentIndices.get(child.element)
-    return (
-      index !== undefined &&
-      current
-        .slice(0, index)
-        .some(({ element }) => !previousElements.has(element))
-    )
-  })
+  const firstVisibleChild = previous.find(
+    (child) =>
+      child.top < viewport.bottom &&
+      child.top + child.height > viewport.top &&
+      currentIndices.has(child.element),
+  )
+  if (firstVisibleChild === undefined) return false
+  const firstVisibleIndex = currentIndices.get(firstVisibleChild.element)
+  return (
+    firstVisibleIndex !== undefined &&
+    current
+      .slice(0, firstVisibleIndex)
+      .some(({ element }) => !previousElements.has(element))
+  )
 }
 
 export function hasConversationResolutionChanged(
