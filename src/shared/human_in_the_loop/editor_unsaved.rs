@@ -182,6 +182,18 @@ mod tests {
     }
 
     #[rstest]
+    fn assumes_unsaved_input_when_the_address_cannot_be_read(draft: Draft) {
+        fs::create_dir(editor_address_path(&draft.path))
+            .expect("fixture directory should be created");
+
+        assert!(has_unsaved_input_with(
+            &draft.path,
+            |_| panic!("no editor should be queried"),
+            |_| panic!("no socket should be opened"),
+        ));
+    }
+
+    #[rstest]
     fn asks_the_recorded_editor_for_its_modified_file_buffers(draft: Draft) {
         draft.record_editor(RECORDED_EDITOR);
         let mut queried = Vec::new();
