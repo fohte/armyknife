@@ -259,7 +259,7 @@ mod tests {
 
         let result = client_for(&server).delete_event_subscription("sub_1").await;
 
-        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(result.map_err(|error| error.to_string()), Ok(()));
     }
 
     #[rstest]
