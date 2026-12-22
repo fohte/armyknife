@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use super::{HumanInTheLoopError, Result, open_fifo_writer, try_read_fifo_byte};
 use crate::infra::process::{FdWake, wait_for_exit_or_readable_fd};
 
-/// The review process may register its PID shortly after the terminal opens.
-const SESSION_STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
+/// The editor's shpool session or the review child's lock entry can appear shortly after launch.
+const PROCESS_STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
 const PROCESS_LOOKUP_INTERVAL: Duration = Duration::from_secs(2);
 const MAX_CONSECUTIVE_PROCESS_LOOKUP_FAILURES: usize = 3;
 
@@ -22,7 +22,7 @@ pub(super) fn wait_for_fifo_signal_or_process_exit(
         file,
         fifo_path,
         PROCESS_LOOKUP_INTERVAL,
-        SESSION_STARTUP_TIMEOUT,
+        PROCESS_STARTUP_TIMEOUT,
         resolve_process_pid,
     )
 }
@@ -49,10 +49,11 @@ fn wait_with_timing(
             Err(error) => {
                 consecutive_check_failures += 1;
                 tracing::warn!(
+                    fifo_path = %fifo_path.display(),
                     consecutive_check_failures,
                     max_consecutive_failures = MAX_CONSECUTIVE_PROCESS_LOOKUP_FAILURES,
                     error = %error,
-                    "Review session liveness check failed"
+                    "Review process liveness check failed"
                 );
                 if consecutive_check_failures >= MAX_CONSECUTIVE_PROCESS_LOOKUP_FAILURES {
                     return Err(error);
@@ -135,17 +136,17 @@ mod tests {
     #[rstest]
     #[case::session_appears_late(
         &[Lookup::Missing, Lookup::Finds],
-        SESSION_STARTUP_TIMEOUT,
+        PROCESS_STARTUP_TIMEOUT,
         (Ok(b'0'), 2),
     )]
     #[case::success_resets_the_failure_count(
         &[Lookup::Fails, Lookup::Missing, Lookup::Fails, Lookup::Fails, Lookup::Finds],
-        SESSION_STARTUP_TIMEOUT,
+        PROCESS_STARTUP_TIMEOUT,
         (Ok(b'0'), 5),
     )]
     #[case::third_consecutive_failure_gives_up(
         &[Lookup::Fails, Lookup::Fails, Lookup::Fails],
-        SESSION_STARTUP_TIMEOUT,
+        PROCESS_STARTUP_TIMEOUT,
         (Err("Command failed: shpool unavailable".to_string()), 3),
     )]
     #[case::session_never_appears(
@@ -219,7 +220,7 @@ mod tests {
             &fifo_reader.path,
             // Short, so that a lookup repeated during the wait shows in the count.
             Duration::from_millis(10),
-            SESSION_STARTUP_TIMEOUT,
+            PROCESS_STARTUP_TIMEOUT,
             || {
                 lookups.set(lookups.get() + 1);
                 Ok(Some(shell_pid))

@@ -1073,6 +1073,7 @@ mod tests {
         let document_path = review_document.path;
         let ready_file = document_path.with_extension("review-child-ready");
         let mut child_reaper = None;
+        let mut launched_at = None;
 
         let result = start_review_with_marker::<ReviewTestSchema, _, _>(
             &document_path,
@@ -1106,14 +1107,12 @@ mod tests {
                     ));
                 }
 
-                // SAFETY: this test owns the child process and verifies its forced exit.
-                let kill_result = unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGKILL) };
-                if kill_result != 0 {
-                    let _ = child.kill();
+                if let Err(error) = child.kill() {
                     let _ = child.wait();
-                    return Err(std::io::Error::last_os_error().into());
+                    return Err(error.into());
                 }
                 child_reaper = Some(std::thread::spawn(move || child.wait()));
+                launched_at = Some(std::time::Instant::now());
                 Ok(ReviewLaunch::without_queue(None))
             },
             |_| Ok(None),
@@ -1133,6 +1132,7 @@ mod tests {
             (
                 result,
                 child_status.signal(),
+                launched_at.is_some_and(|started_at| started_at.elapsed() < Duration::from_secs(8)),
                 LockGuard::is_locked(&document_path),
                 done_fifo_path.exists(),
                 finish_fifo_path.exists(),
@@ -1142,6 +1142,7 @@ mod tests {
             (
                 Err("Review editor session ended before the review completed".into()),
                 Some(libc::SIGKILL),
+                true,
                 false,
                 false,
                 false,
