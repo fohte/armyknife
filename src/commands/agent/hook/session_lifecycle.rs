@@ -278,15 +278,27 @@ pub(super) fn claude_session_end_hook_in(
 /// or a tmux server shutdown stops it. Only a running server that no longer
 /// lists the pane shows the former.
 fn was_interrupted(session: &Session, reason: Option<&str>, side_effects: &SideEffects) -> bool {
-    reason == Some("other")
-        && session.tmux_info.as_ref().is_some_and(|info| {
-            side_effects.pane_pid.is_some_and(|pane_pid| {
-                !matches!(
-                    pane_pid(info.socket_path.as_deref(), &info.pane_id),
-                    Ok(None)
-                )
-            })
-        })
+    if reason != Some("other") {
+        return false;
+    }
+    let (Some(info), Some(pane_pid)) = (&session.tmux_info, side_effects.pane_pid) else {
+        return false;
+    };
+
+    match pane_pid(info.socket_path.as_deref(), &info.pane_id) {
+        Ok(pid) => pid.is_some(),
+        Err(error) => {
+            // A broken tmux also lands here and keeps a closed pane's session.
+            tracing::warn!(
+                event = "agent.hook.session_end.pane_query_failed",
+                session = %session.session_id,
+                pane_id = %info.pane_id,
+                error = %error,
+                "could not query the tmux pane; keeping the session resumable"
+            );
+            true
+        }
+    }
 }
 
 pub(super) fn codex_session_end_hook_in(
