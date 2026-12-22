@@ -551,6 +551,10 @@ fn find_review_document(session: &Session, id: &str) -> Option<ReviewDocumentMar
         .find(|marker| marker.id == id)
 }
 
+fn find_live_review_document(session: &Session, id: &str) -> Option<ReviewDocumentMarker> {
+    find_review_document(session, id).filter(|marker| LockGuard::is_locked(&marker.path))
+}
+
 fn active_review_document(
     session: &Session,
     queue: ReviewDocumentQueue,

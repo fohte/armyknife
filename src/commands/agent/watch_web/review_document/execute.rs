@@ -16,7 +16,7 @@ use super::related_issue_titles::IssueTitleLookup;
 use super::{
     ReviewDocumentActionRegistry as ActionRegistry, ReviewDocumentEditLock,
     ReviewDocumentEditRequest, ReviewDocumentRoots, ReviewDocumentSummary, ReviewQueueLoader,
-    SessionLoader, find_review_document, save,
+    SessionLoader, find_live_review_document, save,
 };
 use crate::commands::ai::pr_draft::{ExpectedPullRequestTarget, ExpectedPullRequestTargetMismatch};
 pub(super) use crate::shared::human_in_the_loop::ReviewDocumentAction;
@@ -177,8 +177,7 @@ pub(super) async fn execute_review_document(
                         StatusCode::INTERNAL_SERVER_ERROR
                     })?
                     .ok_or(StatusCode::NOT_FOUND)?;
-                let marker = find_review_document(&session, &request.id)
-                    .filter(|marker| LockGuard::is_locked(&marker.path))
+                let marker = find_live_review_document(&session, &request.id)
                     .ok_or(StatusCode::NOT_FOUND)?;
                 // Actions read only the kind and target, so the editor ID is not needed.
                 let summary = super::summary_for_editor(&marker, None, &roots, &session.cwd);
@@ -265,9 +264,8 @@ pub(super) async fn execute_review_document(
                     StatusCode::INTERNAL_SERVER_ERROR
                 })?
                 .ok_or(StatusCode::NOT_FOUND)?;
-            let marker = find_review_document(&session, &request.id)
-                .filter(|marker| LockGuard::is_locked(&marker.path))
-                .ok_or(StatusCode::NOT_FOUND)?;
+            let marker =
+                find_live_review_document(&session, &request.id).ok_or(StatusCode::NOT_FOUND)?;
             let summary = super::summary_for_editor(&marker, None, &roots, &session.cwd);
             validate_action(summary.kind, request.action)?;
             validate_expected_pr_target(request.action, request.expected_pull_request_target)?;
