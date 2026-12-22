@@ -155,6 +155,18 @@ export function ReviewDocumentPanel({
         {...(summary === undefined ? {} : { summary })}
         title={frontmatterTitle}
         hideTitle={isIssueDocument}
+        headingStatus={
+          conflict === 'synced' ? (
+            <ReviewDocumentPanelConflictStatus
+              conflict={conflict}
+              syncedAt={syncedAt}
+              conflictUpdatedAt={null}
+              newerVersionAvailable={false}
+              refreshError={null}
+              onCompare={onCompare}
+            />
+          ) : null
+        }
         notices={
           showConflictBand || previousEdits.length > 0 ? (
             <>
@@ -183,7 +195,7 @@ export function ReviewDocumentPanel({
       <div className="review-document-content">
         <ReviewDocumentPanelConflictStatus
           conflict={showConflictBand ? 'none' : conflict}
-          syncedAt={syncedAt}
+          syncedAt={null}
           conflictUpdatedAt={conflictUpdatedAt}
           newerVersionAvailable={newerVersionAvailable}
           refreshError={refreshError}

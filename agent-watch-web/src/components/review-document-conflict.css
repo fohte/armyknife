@@ -1,12 +1,3 @@
-.review-document-synced {
-  flex: 0 0 auto;
-  margin: 0;
-  border-bottom: 1px solid #262626;
-  padding: 6px 18px;
-  color: #a1a1aa;
-  font-size: 11px;
-}
-
 .review-document-conflict-band {
   box-sizing: border-box;
   display: flex;

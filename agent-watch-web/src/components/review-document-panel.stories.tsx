@@ -537,6 +537,22 @@ export const MobileCommentCanBePostedImmediately: Story = {
   decorators: [phoneViewport],
 }
 
+export const PhoneIssueCommentWrapsALongTitle: Story = {
+  name: 'The phone panel wraps a long issue title without clipping it.',
+  args: {
+    ...issueCommentActionStoryArgs,
+    summary: {
+      ...issueComment,
+      target: {
+        ...issueComment.target,
+        title:
+          'AnUnbrokenIssueTitleThatKeepsGoingAcrossThePhoneViewportWithoutClippingOrEllipsis',
+      },
+    },
+  },
+  decorators: [phoneViewport],
+}
+
 export const RepliesCanBePostedImmediately: Story = {
   name: 'A PR review reply preview fills the desktop panel.',
   args: reviewRepliesActionStoryArgs,

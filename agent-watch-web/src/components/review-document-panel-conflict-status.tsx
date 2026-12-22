@@ -1,5 +1,7 @@
 import '#components/review-document-conflict.css'
 
+import { RotateCw } from 'lucide-react'
+
 import { formatSessionLocalTime } from '#components/format-session-time'
 
 type ReviewDocumentPanelConflictStatusProps = {
@@ -23,6 +25,7 @@ export function ReviewDocumentPanelConflictStatus({
     <>
       {conflict === 'synced' && syncedAt !== null ? (
         <p className="review-document-synced" role="status">
+          <RotateCw aria-hidden="true" size={12} strokeWidth={2.25} />
           Updated to the agent&apos;s latest ·{' '}
           {formatSessionLocalTime(syncedAt) ?? syncedAt}
         </p>
