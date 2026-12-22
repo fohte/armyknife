@@ -74,3 +74,15 @@ export const PhoneSuggestionsOpen: Story = {
   name: 'The phone Labels field shows matching suggestions',
   decorators: [phoneViewport],
 }
+
+export const Closed: Story = {
+  name: 'The Labels field shows selected labels with an empty input',
+  args: { initialInputValue: '' },
+  decorators: [desktopViewport],
+}
+
+export const Disabled: Story = {
+  name: 'The Labels field is disabled and labels cannot be removed',
+  args: { disabled: true, initialInputValue: '' },
+  decorators: [desktopViewport],
+}
