@@ -174,7 +174,12 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     position: selectionReplyPosition,
     dismiss: dismissSelectionReply,
     reply: replyToSelection,
-  } = useConversationSelectionReply({ draft, isMobile, updateDraft })
+  } = useConversationSelectionReply({
+    draft,
+    isConversationTabActive: activeSessionTabId === 'conversation',
+    isMobile,
+    updateDraft,
+  })
   const {
     loadOlder,
     onScroll,

@@ -1,4 +1,4 @@
-import { act, useEffect, useRef } from 'react'
+import { act, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -2298,6 +2298,73 @@ it('opens crit in its session tab', async () => {
     activeTab: 'crit',
     iframe:
       'https://crit.example.invalid/review/sample?token=exposed#exposed-page',
+  })
+})
+
+it('does not remount a web UI tab that was registered again', () => {
+  const webUi: WebUiLinkTarget = {
+    name: 'crit',
+    url: 'http://localhost:43123/review/sample',
+  }
+  function RegistrationHarness() {
+    const [webUis, setWebUis] = useState<readonly WebUiLinkTarget[]>([webUi])
+    const panel = useConversationStatusPanel({
+      session: { ...session, webUis },
+      backgroundTasks: [],
+      onAction: () => Promise.resolve(true),
+    })
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => {
+            panel.selectSessionTab('crit')
+          }}
+        >
+          Open crit
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setWebUis([])
+          }}
+        >
+          Remove crit
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setWebUis([webUi])
+          }}
+        >
+          Register crit
+        </button>
+        <output>{[...panel.visitedSessionTabIds].join(',')}</output>
+        <SessionTabsHarness panel={panel} />
+      </>
+    )
+  }
+
+  act(() => root?.render(<RegistrationHarness />))
+  const click = (name: string) => {
+    const button = [...container.querySelectorAll('button')].find(
+      (candidate) => candidate.textContent === name,
+    )
+    act(() => {
+      button?.click()
+    })
+  }
+  click('Open crit')
+  click('Remove crit')
+  click('Register crit')
+
+  const snapshot = () => ({
+    visitedTabIds: container.querySelector('output')?.textContent,
+    iframe: container.querySelector('iframe')?.getAttribute('src') ?? null,
+  })
+  expect(snapshot()).toEqual({
+    visitedTabIds: 'conversation',
+    iframe: null,
   })
 })
 

@@ -14,6 +14,7 @@ import { numberShortcutChoice } from '#components/conversation-keyboard'
 import { ConversationParentLink } from '#components/conversation-parent-link'
 import { FileDropIndicator } from '#components/file-drop-indicator'
 import { MarkdownMessage } from '#components/markdown-message'
+import { useSessionConversationKeyboardActive } from '#components/session-conversation-keyboard-context'
 import type { EncodedAttachment } from '#components/use-attachments'
 import { useAttachments } from '#components/use-attachments'
 import { cardDraftStorageKey, useDraft } from '#components/use-composer-draft'
@@ -69,6 +70,8 @@ export function ProposalCard({
   defaultComment = '',
   onAnswer,
 }: ProposalCardProps) {
+  const sessionConversationKeyboardActive =
+    useSessionConversationKeyboardActive()
   const isPending = presentation === 'pending'
   const [draftSessionId] = useState(() => sessionId ?? crypto.randomUUID())
   const conversationCardId = JSON.stringify([draftSessionId, 'proposal', seq])
@@ -175,6 +178,7 @@ export function ProposalCard({
 
   useEffect(() => {
     const onKeyDown = (event: WindowEventMap['keydown']) => {
+      if (!sessionConversationKeyboardActive) return
       const target = event.target
       const targetElement = target instanceof HTMLElement ? target : null
       const targetCard = targetElement?.closest('.chat-proposal-card') ?? null
@@ -224,6 +228,7 @@ export function ProposalCard({
   }, [
     isDisabled,
     options.length,
+    sessionConversationKeyboardActive,
     selectedChoice,
     setSelectedChoice,
     submitAnswer,

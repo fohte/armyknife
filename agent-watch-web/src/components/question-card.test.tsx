@@ -1,7 +1,6 @@
 import '#index.css'
 
-import type { ComponentProps } from 'react'
-import { act } from 'react'
+import { act, type ComponentProps, type ReactNode, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
@@ -10,6 +9,7 @@ import { EndedQuestionCard } from '#components/ended-question-card'
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { ProposalCard } from '#components/proposal-card'
 import { QuestionCard } from '#components/question-card'
+import { SessionViewPanelStack } from '#components/session-view-panel-stack'
 import type { SessionLinkTarget } from '#types'
 
 type Props = ComponentProps<typeof QuestionCard>
@@ -67,17 +67,54 @@ function props(overrides: Partial<Props> = {}): Props {
   }
 }
 
-function renderQuestion(cardProps: Props) {
+function SessionTabHarness({ children }: { children: ReactNode }) {
+  const [activeTabId, setActiveTabId] = useState('conversation')
+  return (
+    <SessionViewPanelStack
+      tabs={[
+        { id: 'conversation', label: 'Conversation' },
+        { id: 'web-ui-1', label: 'web UI' },
+      ]}
+      activeTabId={activeTabId}
+      visitedTabIds={new Set(['conversation', 'web-ui-1'])}
+      panels={[{ id: 'web-ui-1', content: <div>Web UI</div> }]}
+      onSelect={setActiveTabId}
+    >
+      {children}
+    </SessionViewPanelStack>
+  )
+}
+
+function renderQuestion(cardProps: Props, withSessionTabs = false) {
   root ??= createRoot(container)
+  const question = (
+    <MarkdownSessionLinksProvider
+      sessions={[linkedSession]}
+      isMobile={cardProps.isMobile}
+      onSelectSession={onSelectSession}
+    >
+      <QuestionCard {...cardProps} />
+    </MarkdownSessionLinksProvider>
+  )
   act(() => {
     root?.render(
-      <MarkdownSessionLinksProvider
-        sessions={[linkedSession]}
-        isMobile={cardProps.isMobile}
-        onSelectSession={onSelectSession}
-      >
-        <QuestionCard {...cardProps} />
-      </MarkdownSessionLinksProvider>,
+      withSessionTabs ? (
+        <SessionTabHarness>{question}</SessionTabHarness>
+      ) : (
+        question
+      ),
+    )
+  })
+}
+
+async function selectWebUiTab() {
+  await act(async () => {
+    await userEvent.click(
+      requireElement(
+        container.querySelector<HTMLButtonElement>(
+          '#session-view-tab-web-ui-1',
+        ),
+      ),
     )
   })
 }
@@ -721,6 +758,26 @@ it('answers a desktop single-choice question with its number shortcut', async ()
     selected: 'true',
     defaultPrevented: true,
   })
+})
+
+it('does not answer a question while a web UI session tab is selected', async () => {
+  const onAnswer = vi.fn(() => Promise.resolve(true))
+  renderQuestion(props({ questions: singleChoiceQuestions, onAnswer }), true)
+  await selectWebUiTab()
+
+  const event = dispatchKey(window, '1')
+
+  function actual() {
+    return {
+      answerCalls: onAnswer.mock.calls,
+      selected: choiceButton('North').getAttribute('aria-pressed'),
+      defaultPrevented: event.defaultPrevented,
+    }
+  }
+  function expected() {
+    return { answerCalls: [], selected: 'false', defaultPrevented: false }
+  }
+  expect(actual()).toEqual(expected())
 })
 
 it('does not answer a desktop question while its answer field is focused', () => {

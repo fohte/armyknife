@@ -14,6 +14,7 @@ import {
   recordedChoiceLabels,
 } from '#components/question-prompt'
 import { QuestionSendError } from '#components/question-send-error'
+import { useSessionConversationKeyboardActive } from '#components/session-conversation-keyboard-context'
 import { cardDraftStorageKey, useDraft } from '#components/use-composer-draft'
 import type { OpenInTerminalStatus, QuestionPrompt } from '#types'
 
@@ -64,6 +65,8 @@ export function QuestionCard({
   onSkip,
   onOpenInTerminal,
 }: QuestionCardProps) {
+  const sessionConversationKeyboardActive =
+    useSessionConversationKeyboardActive()
   const inputId = useId()
   const cardRef = useRef<HTMLElement | null>(null)
   const [draftSessionId] = useState(() => sessionId ?? crypto.randomUUID())
@@ -223,6 +226,7 @@ export function QuestionCard({
   useEffect(() => {
     if (!showNumberShortcuts) return
     const onQuestionKeyDown = (event: WindowEventMap['keydown']) => {
+      if (!sessionConversationKeyboardActive) return
       const targetElement =
         event.target instanceof HTMLElement ? event.target : null
       // A number typed on an ended question must not answer a pending one.
@@ -264,6 +268,7 @@ export function QuestionCard({
   }, [
     answerSingleChoice,
     keyboardActive,
+    sessionConversationKeyboardActive,
     sessionId,
     showNumberShortcuts,
     singleChoiceQuestion,
@@ -271,6 +276,7 @@ export function QuestionCard({
 
   const handleKeyDownCapture = (event: KeyboardEvent<HTMLElement>) => {
     if (
+      !sessionConversationKeyboardActive ||
       event.key !== 'Escape' ||
       event.target instanceof HTMLTextAreaElement ||
       // A portaled dialog (image lightbox, reference sheet) closes itself, but

@@ -10328,6 +10328,14 @@ it('opens a registered deep link in the session web UI tab', async () => {
   await waitForState(
     () => container.querySelector('.markdown-web-ui-link a') !== null,
   )
+  const composer = requireElement(
+    container.querySelector<HTMLTextAreaElement>(
+      '.conversation-composer textarea',
+    ),
+  )
+  await act(async () => {
+    await userEvent.type(composer, 'Keep this reply')
+  })
   const link = requireElement(
     container.querySelector<HTMLAnchorElement>('.markdown-web-ui-link a'),
   )
@@ -10347,8 +10355,10 @@ it('opens a registered deep link in the session web UI tab', async () => {
   const webUiPanelAriaHidden = iframe
     .closest('.session-view-panel-content')
     ?.getAttribute('aria-hidden')
-  const composer = requireElement(
-    container.querySelector<HTMLTextAreaElement>('textarea'),
+  const retainedComposer = requireElement(
+    container.querySelector<HTMLTextAreaElement>(
+      '.conversation-composer textarea',
+    ),
   )
   const optionDigitTwo = new KeyboardEvent('keydown', {
     key: '™',
@@ -10358,7 +10368,7 @@ it('opens a registered deep link in the session web UI tab', async () => {
     cancelable: true,
   })
   act(() => {
-    composer.dispatchEvent(optionDigitTwo)
+    retainedComposer.dispatchEvent(optionDigitTwo)
   })
 
   const snapshot = () => ({
@@ -10367,6 +10377,7 @@ it('opens a registered deep link in the session web UI tab', async () => {
       ?.textContent,
     iframe: container.querySelector('iframe')?.getAttribute('src') ?? null,
     retainedFrame: container.querySelector('iframe') === iframe,
+    composerDraft: retainedComposer.value,
     webUiPanelAriaHidden,
     keyboardPreventedDefault: optionDigitTwo.defaultPrevented,
   })
@@ -10375,6 +10386,7 @@ it('opens a registered deep link in the session web UI tab', async () => {
     selectedTab: 'Canvas editor',
     iframe: 'http://localhost:43123/studio/pages/sample#page-fakehash',
     retainedFrame: true,
+    composerDraft: 'Keep this reply',
     webUiPanelAriaHidden: 'true',
     keyboardPreventedDefault: true,
   })

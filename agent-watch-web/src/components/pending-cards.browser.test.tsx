@@ -1,6 +1,6 @@
 import '#index.css'
 
-import { act, type ComponentProps } from 'react'
+import { act, type ComponentProps, type ReactNode, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
@@ -8,6 +8,7 @@ import { userEvent } from 'vitest/browser'
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { PendingCards } from '#components/pending-cards'
 import { sessionWaitingForCritReview } from '#components/pending-cards-fixtures.test'
+import { SessionViewPanelStack } from '#components/session-view-panel-stack'
 import { clearSessionAttachments } from '#components/use-attachments'
 import {
   createReferencedItemStores,
@@ -200,10 +201,38 @@ function props(
   }
 }
 
-function render(componentProps: ComponentProps<typeof PendingCards>) {
+function SessionTabHarness({ children }: { children: ReactNode }) {
+  const [activeTabId, setActiveTabId] = useState('conversation')
+  return (
+    <SessionViewPanelStack
+      tabs={[
+        { id: 'conversation', label: 'Conversation' },
+        { id: 'web-ui-1', label: 'web UI' },
+      ]}
+      activeTabId={activeTabId}
+      visitedTabIds={new Set(['conversation', 'web-ui-1'])}
+      panels={[{ id: 'web-ui-1', content: <div>Web UI</div> }]}
+      onSelect={setActiveTabId}
+    >
+      {children}
+    </SessionViewPanelStack>
+  )
+}
+
+function render(
+  componentProps: ComponentProps<typeof PendingCards>,
+  withSessionTabs = false,
+) {
   root ??= createRoot(container)
   act(() => {
-    root?.render(<PendingCards {...componentProps} />)
+    const pendingCards = <PendingCards {...componentProps} />
+    root?.render(
+      withSessionTabs ? (
+        <SessionTabHarness>{pendingCards}</SessionTabHarness>
+      ) : (
+        pendingCards
+      ),
+    )
   })
 }
 
@@ -863,6 +892,31 @@ it('closes the desktop list with Escape and returns focus to the line', async ()
     lineExpanded: 'false',
     focusReturned: true,
   })
+})
+
+it('keeps the desktop list open when Escape is pressed on a web UI tab', async () => {
+  render(props({ defaultOpen: true }), true)
+  await click('#session-view-tab-web-ui-1')
+
+  const event = new KeyboardEvent('keydown', {
+    key: 'Escape',
+    bubbles: true,
+    cancelable: true,
+  })
+  act(() => {
+    document.body.dispatchEvent(event)
+  })
+
+  function actual() {
+    return {
+      listOpen: document.querySelector('.pending-cards-list') !== null,
+      defaultPrevented: event.defaultPrevented,
+    }
+  }
+  function expected() {
+    return { listOpen: true, defaultPrevented: false }
+  }
+  expect(actual()).toEqual(expected())
 })
 
 it.each([

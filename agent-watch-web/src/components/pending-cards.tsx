@@ -22,6 +22,7 @@ import {
   titleOf,
 } from '#components/pending-cards-model'
 import type { PermissionRequestIdentity } from '#components/permission-card'
+import { useSessionConversationKeyboardActive } from '#components/session-conversation-keyboard-context'
 import {
   useSessionElapsedStartedAt,
   useSessionElapsedStore,
@@ -142,6 +143,8 @@ export function PendingCards({
   onCommandExecuted,
   onCommandStarted,
 }: PendingCardsProps) {
+  const sessionConversationKeyboardActive =
+    useSessionConversationKeyboardActive()
   const elapsedStore = useSessionElapsedStore()
   const reviews = hiddenReviews
     ? []
@@ -216,6 +219,7 @@ export function PendingCards({
     if (!open || isMobile) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (
+        !sessionConversationKeyboardActive ||
         event.key !== 'Escape' ||
         event.isComposing ||
         (event.target instanceof Element &&
@@ -236,7 +240,7 @@ export function PendingCards({
     return () => {
       document.removeEventListener('keydown', onKeyDown, true)
     }
-  }, [isMobile, onCardEditingChange, open])
+  }, [isMobile, onCardEditingChange, open, sessionConversationKeyboardActive])
 
   const renderedRows = items.map((item, index) => {
     const expanded = index === openIndex

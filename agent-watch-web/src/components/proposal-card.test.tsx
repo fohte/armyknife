@@ -1,11 +1,11 @@
-import type { ComponentProps } from 'react'
-import { act } from 'react'
+import { act, type ComponentProps, type ReactNode, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { ProposalCard } from '#components/proposal-card'
+import { SessionViewPanelStack } from '#components/session-view-panel-stack'
 import type { SessionLinkTarget } from '#types'
 
 const { optimizeImageAttachmentMock } = vi.hoisted(() => ({
@@ -61,16 +61,49 @@ function props(overrides: Partial<Props> = {}): Props {
   }
 }
 
-function renderCard(cardProps: Props) {
+function SessionTabHarness({ children }: { children: ReactNode }) {
+  const [activeTabId, setActiveTabId] = useState('conversation')
+  return (
+    <SessionViewPanelStack
+      tabs={[
+        { id: 'conversation', label: 'Conversation' },
+        { id: 'web-ui-1', label: 'web UI' },
+      ]}
+      activeTabId={activeTabId}
+      visitedTabIds={new Set(['conversation', 'web-ui-1'])}
+      panels={[{ id: 'web-ui-1', content: <div>Web UI</div> }]}
+      onSelect={setActiveTabId}
+    >
+      {children}
+    </SessionViewPanelStack>
+  )
+}
+
+function renderCard(cardProps: Props, withSessionTabs = false) {
   root ??= createRoot(container)
+  const card = (
+    <MarkdownSessionLinksProvider
+      sessions={[linkedSession]}
+      onSelectSession={onSelectSession}
+    >
+      <ProposalCard {...cardProps} />
+    </MarkdownSessionLinksProvider>
+  )
   act(() => {
     root?.render(
-      <MarkdownSessionLinksProvider
-        sessions={[linkedSession]}
-        onSelectSession={onSelectSession}
-      >
-        <ProposalCard {...cardProps} />
-      </MarkdownSessionLinksProvider>,
+      withSessionTabs ? <SessionTabHarness>{card}</SessionTabHarness> : card,
+    )
+  })
+}
+
+async function selectWebUiTab() {
+  await act(async () => {
+    await userEvent.click(
+      requireElement(
+        container.querySelector<HTMLButtonElement>(
+          '#session-view-tab-web-ui-1',
+        ),
+      ),
     )
   })
 }
@@ -740,6 +773,25 @@ it('selects a numbered option and sends it with the comment on Command-Enter', a
     disabled: [true, true],
     comment: 'Keep the earlier prompt short.',
   })
+})
+
+it('does not select a proposal option while a web UI session tab is selected', async () => {
+  renderCard(props(), true)
+  await selectWebUiTab()
+
+  const event = dispatchKey(window, '2')
+  const selected = Array.from(
+    container.querySelectorAll<HTMLInputElement>('.chat-proposal-option input'),
+    (input) => input.checked,
+  )
+
+  function actual() {
+    return { selected, defaultPrevented: event.defaultPrevented }
+  }
+  function expected() {
+    return { selected: [false, false], defaultPrevented: false }
+  }
+  expect(actual()).toEqual(expected())
 })
 
 it('restores a proposal comment after reload and clears it after sending', async () => {

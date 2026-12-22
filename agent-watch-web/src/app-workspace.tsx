@@ -1,6 +1,7 @@
 import { useRef } from 'react'
 
 import { AppWorkspaceLaterOverlays } from '#app-workspace-later-overlays'
+import { openMessageFromWorkspace } from '#app-workspace-message-navigation'
 import { AppWorkspaceSessionConfirmations } from '#app-workspace-session-confirmations'
 import type { AppWorkspaceProps } from '#app-workspace-types'
 import { AgentWatchNav } from '#components/agent-watch-nav'
@@ -214,7 +215,14 @@ export function AppWorkspace({
             }
             actions.selectSession(id)
           }}
-          onSelectMessage={actions.openMessageFromNavigation}
+          onSelectMessage={(sessionId, messageId) => {
+            openMessageFromWorkspace(
+              sessionId,
+              messageId,
+              actions.setSessionTabRequest,
+              actions.openMessageFromNavigation,
+            )
+          }}
           composerFocusRequest={state.composerFocusRequest}
           onComposerFocusRequestHandled={actions.onComposerFocusRequestHandled}
           mobileUpdateNotice={mobileUpdateNotice}

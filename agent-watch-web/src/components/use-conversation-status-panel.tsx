@@ -184,6 +184,14 @@ export function useConversationStatusPanel({
         ]),
   ]
   const sessionTabIds = sessionTabs.map(({ id }) => id)
+  const sessionTabIdsKey = sessionTabIds.join('\0')
+  useEffect(() => {
+    setVisitedSessionTabIds((current) => {
+      const availableIds = new Set(sessionTabIdsKey.split('\0'))
+      const next = new Set([...current].filter((id) => availableIds.has(id)))
+      return next.size === current.size ? current : next
+    })
+  }, [sessionTabIdsKey])
   const selectedSessionTabId = sessionTabIds.includes(activeSessionTabId)
     ? activeSessionTabId
     : 'conversation'

@@ -140,6 +140,34 @@ it('selects a requested tab after its session mounts', () => {
   })
 })
 
+it('does not consume Alt+1 when Conversation is the only tab', () => {
+  act(() => {
+    root?.render(
+      <ShortcutHarness showModal={false} tabs={[{ id: 'conversation' }]} />,
+    )
+  })
+  const reply = container.querySelector<HTMLInputElement>('input')
+  const event = new KeyboardEvent('keydown', {
+    key: '¡',
+    code: 'Digit1',
+    altKey: true,
+    bubbles: true,
+    cancelable: true,
+  })
+  act(() => {
+    reply?.dispatchEvent(event)
+  })
+
+  const result = () => ({
+    selectedTabId: container.querySelector('output')?.textContent,
+    defaultPrevented: event.defaultPrevented,
+  })
+  expect(result()).toEqual({
+    selectedTabId: 'conversation',
+    defaultPrevented: false,
+  })
+})
+
 it.each(['session', 'crit', 'web UI'] as const)(
   'closes the phone status panel when opening a %s tab',
   (action) => {

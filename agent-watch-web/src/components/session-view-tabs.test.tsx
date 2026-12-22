@@ -104,3 +104,52 @@ it('shows shortcut hints without repeating the visible count', () => {
     { label: 'Drafts3', title: 'Drafts (⌥3)' },
   ])
 })
+
+it('scrolls the selected tab only when its selection or tab order changes', () => {
+  const originalScrollIntoView = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    'scrollIntoView',
+  )
+  const scrollIntoView = vi.fn<() => void>()
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+    configurable: true,
+    value: scrollIntoView,
+  })
+
+  try {
+    const render = (nextTabs: typeof tabs, activeTabId: string) => {
+      act(() => {
+        root?.render(
+          <SessionViewTabs
+            tabs={nextTabs}
+            activeTabId={activeTabId}
+            onSelect={() => undefined}
+          />,
+        )
+      })
+    }
+
+    render(tabs, 'conversation')
+    render(
+      tabs.map((tab) => ({ ...tab, label: `${tab.label} updated` })),
+      'conversation',
+    )
+    expect(scrollIntoView).toHaveBeenCalledTimes(1)
+
+    render(tabs, 'crit')
+    expect(scrollIntoView).toHaveBeenCalledTimes(2)
+
+    render([...tabs].reverse(), 'crit')
+    expect(scrollIntoView).toHaveBeenCalledTimes(3)
+  } finally {
+    if (originalScrollIntoView === undefined) {
+      Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+    } else {
+      Object.defineProperty(
+        HTMLElement.prototype,
+        'scrollIntoView',
+        originalScrollIntoView,
+      )
+    }
+  }
+})

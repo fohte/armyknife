@@ -74,6 +74,7 @@ export function useConversationSessionTabs<TWebUi>({
   useEffect(() => {
     if (isMobile) return
     const onKeyDown = (event: KeyboardEvent) => {
+      if (sessionTabs.length < 2) return
       // Some browsers clear isComposing before dispatching the IME confirmation key.
       const isLegacyImeKey = Reflect.get(event, 'keyCode') === 229
       if (

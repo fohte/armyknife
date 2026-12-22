@@ -26,13 +26,14 @@ export function SessionViewTabs({
 }: SessionViewTabsProps) {
   const tabListRef = useRef<HTMLDivElement>(null)
   const activeTabRef = useRef<HTMLButtonElement>(null)
+  const tabOrderKey = tabs.map(({ id }) => id).join('\0')
 
   useEffect(() => {
     activeTabRef.current?.scrollIntoView({
       block: 'nearest',
       inline: 'nearest',
     })
-  }, [activeTabId, tabs])
+  }, [activeTabId, tabOrderKey])
 
   return (
     <div

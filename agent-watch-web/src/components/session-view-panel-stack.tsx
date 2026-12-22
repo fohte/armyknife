@@ -2,6 +2,7 @@ import '#components/session-view-panel-stack.css'
 
 import type { ReactNode } from 'react'
 
+import { SessionConversationKeyboardActiveProvider } from '#components/session-conversation-keyboard-context'
 import type { SessionViewTab } from '#components/session-view-tabs'
 import { SessionViewTabs } from '#components/session-view-tabs'
 
@@ -32,19 +33,23 @@ export function SessionViewPanelStack({
         />
       )}
       <div className="session-view-panel-stack-body">
-        <div
-          id="session-view-panel-conversation"
-          className="conversation-pane-body"
-          data-active={activeTabId === 'conversation'}
-          role={tabs.length < 2 ? undefined : 'tabpanel'}
-          aria-labelledby={
-            tabs.length < 2 ? undefined : 'session-view-tab-conversation'
-          }
-          aria-hidden={activeTabId !== 'conversation'}
-          inert={activeTabId !== 'conversation'}
+        <SessionConversationKeyboardActiveProvider
+          value={activeTabId === 'conversation'}
         >
-          {children}
-        </div>
+          <div
+            id="session-view-panel-conversation"
+            className="conversation-pane-body"
+            data-active={activeTabId === 'conversation'}
+            role={tabs.length < 2 ? undefined : 'tabpanel'}
+            aria-labelledby={
+              tabs.length < 2 ? undefined : 'session-view-tab-conversation'
+            }
+            aria-hidden={activeTabId !== 'conversation'}
+            inert={activeTabId !== 'conversation'}
+          >
+            {children}
+          </div>
+        </SessionConversationKeyboardActiveProvider>
         {panels.map(({ id, content }) => {
           const visited = visitedTabIds.has(id)
           const active = visited && activeTabId === id
