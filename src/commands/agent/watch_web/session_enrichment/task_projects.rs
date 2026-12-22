@@ -85,8 +85,10 @@ mod tests {
             number: 1,
             title: "example task".to_string(),
             status: None,
+            status_reason: None,
             updated_at: None,
             priority: None,
+            labels: Vec::new(),
             project_id: project_id.map(str::to_string),
             github_links: Vec::new(),
         }
