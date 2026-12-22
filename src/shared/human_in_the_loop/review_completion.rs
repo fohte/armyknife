@@ -366,10 +366,7 @@ mod tests {
 
     struct ExitedReviewEditorRunner {
         saved_document: String,
-    }
-
-    struct SignalExitedReviewEditorRunner {
-        saved_document: String,
+        raw_status: i32,
     }
 
     impl ReviewEditorRunner for ExitedReviewEditorRunner {
@@ -382,22 +379,7 @@ mod tests {
             std::fs::write(document_path, &self.saved_document)?;
             use std::os::unix::process::ExitStatusExt;
             Ok(ReviewEditorOutcome::Exited(
-                std::process::ExitStatus::from_raw(0),
-            ))
-        }
-    }
-
-    impl ReviewEditorRunner for SignalExitedReviewEditorRunner {
-        fn run(
-            &self,
-            document_path: &Path,
-            _window_title: Option<&str>,
-            _finish_fifo_path: Option<&Path>,
-        ) -> Result<ReviewEditorOutcome> {
-            std::fs::write(document_path, &self.saved_document)?;
-            use std::os::unix::process::ExitStatusExt;
-            Ok(ReviewEditorOutcome::Exited(
-                std::process::ExitStatus::from_raw(libc::SIGTERM),
+                std::process::ExitStatus::from_raw(self.raw_status),
             ))
         }
     }
@@ -591,7 +573,13 @@ mod tests {
     }
 
     #[rstest]
-    fn editor_exit_runs_the_regular_review_handler(review_document: ReviewDocumentFixture) {
+    #[case::successful_exit(0, true)]
+    #[case::signal_exit(libc::SIGTERM, false)]
+    fn editor_exit_status_controls_handler_and_signals_done_fifo(
+        #[case] raw_status: i32,
+        #[case] should_call_handler: bool,
+        review_document: ReviewDocumentFixture,
+    ) {
         let document_path = review_document.path;
         let saved_document = indoc! {"
             ---
@@ -604,67 +592,12 @@ mod tests {
             .expect("review process should be registered");
         let runner = ExitedReviewEditorRunner {
             saved_document: saved_document.to_string(),
+            raw_status,
         };
-        let completed_documents = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let watch_web_documents = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let finished_documents = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let handler = FinishTestHandler {
-            completed_documents: completed_documents.clone(),
-            watch_web_documents: watch_web_documents.clone(),
-            finished_documents,
-            fail_watch_web: false,
-        };
-
-        let result = complete_review::<FinishTestSchema, _, _>(
-            &document_path,
-            None,
-            &handler,
-            &runner,
-            None,
-            &cleanup_guard,
-            None,
-        )
-        .map_err(|error| error.to_string());
-        let completed_documents = completed_documents
-            .lock()
-            .expect("editor completion observations should be readable")
-            .clone();
-        let watch_web_documents = watch_web_documents
-            .lock()
-            .expect("watch-web completion observations should be readable")
-            .clone();
-
-        assert_eq!(
-            (result, completed_documents, watch_web_documents),
-            (
-                Ok(()),
-                vec![(document_path, true, saved_document.to_string())],
-                Vec::new(),
-            ),
-        );
-    }
-
-    #[rstest]
-    fn editor_signal_exit_skips_review_handler_and_signals_done_fifo(
-        review_document: ReviewDocumentFixture,
-    ) {
-        let document_path = review_document.path;
-        let saved_document = indoc! {"
-            ---
-            approved: true
-            ---
-            Saved before the editor was terminated.
-        "};
-        let lock = LockGuard::acquire(&document_path).expect("review lock should be acquired");
-        let cleanup_guard = CleanupGuard::new(&document_path, lock.lock_id(), None)
-            .expect("review process should be registered");
         let done_fifo_path = document_path.with_extension("done");
         create_fifo_at_path(&done_fifo_path).expect("done FIFO should be created");
         let mut done_reader = open_fifo_reader(&done_fifo_path).expect("done reader should open");
         let mut done_signal = FifoSignalGuard::new(&done_fifo_path);
-        let runner = SignalExitedReviewEditorRunner {
-            saved_document: saved_document.to_string(),
-        };
         let completed_documents = Arc::new(std::sync::Mutex::new(Vec::new()));
         let watch_web_documents = Arc::new(std::sync::Mutex::new(Vec::new()));
         let finished_documents = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -692,16 +625,21 @@ mod tests {
             .expect("review process should signal completion");
         let completed_documents = completed_documents
             .lock()
-            .expect("completed document observations should be readable")
+            .expect("editor completion observations should be readable")
             .clone();
         let watch_web_documents = watch_web_documents
             .lock()
-            .expect("watch-web document observations should be readable")
+            .expect("watch-web completion observations should be readable")
             .clone();
         let finished_documents = finished_documents
             .lock()
             .expect("finished document observations should be readable")
             .clone();
+        let expected_completed_documents = if should_call_handler {
+            vec![(document_path, true, saved_document.to_string())]
+        } else {
+            Vec::new()
+        };
 
         assert_eq!(
             (
@@ -712,7 +650,14 @@ mod tests {
                 done_bytes_read,
                 done_signal_byte,
             ),
-            (Ok(()), Vec::new(), Vec::new(), Vec::new(), 1, [b'0']),
+            (
+                Ok(()),
+                expected_completed_documents,
+                Vec::new(),
+                Vec::new(),
+                1,
+                [b'0'],
+            ),
         );
     }
 }
