@@ -2033,6 +2033,61 @@ it('commits a parent issue value while opening the sub-issue field', async () =>
   })
 })
 
+it('ignores a non-primary mouse down before the next click', async () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <IssueMetadataHarness
+        initialFrontmatter={{
+          title: 'Sample issue',
+          labels: [],
+          assignees: [],
+          parentIssue: 'sample-owner/sample-repo#41',
+          subIssues: [],
+        }}
+      />,
+    ),
+  )
+
+  await act(async () => {
+    await userEvent.click(
+      queryRequiredElement('button[aria-label="Set parent issue"]'),
+    )
+    await userEvent.fill(
+      queryRequiredElement('input[aria-label="Set parent issue"]'),
+      'sample-owner/sample-repo#42',
+    )
+    queryRequiredElement('button[aria-label="Add sub-issue"]').dispatchEvent(
+      new MouseEvent('mousedown', {
+        bubbles: true,
+        cancelable: true,
+        button: 2,
+      }),
+    )
+    await userEvent.click(
+      queryRequiredElement('input[aria-label="Set parent issue"]'),
+    )
+  })
+
+  const parentReference = container.querySelector(
+    '.review-document-issue-parent a',
+  )?.textContent
+  const parentInputValue = container.querySelector<HTMLInputElement>(
+    'input[aria-label="Set parent issue"]',
+  )?.value
+  const parentInputOpen = parentInputValue !== undefined
+  const snapshot = () => ({
+    parentReference,
+    parentInputOpen,
+    parentInputValue,
+  })
+  expect(snapshot()).toEqual({
+    parentReference: 'sample-owner/sample-repo#41',
+    parentInputOpen: true,
+    parentInputValue: 'sample-owner/sample-repo#42',
+  })
+})
+
 it('commits a label suggestion while opening the assignee field', async () => {
   root = createRoot(container)
   act(() =>
