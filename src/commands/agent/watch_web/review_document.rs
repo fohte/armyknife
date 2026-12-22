@@ -2483,6 +2483,140 @@ mod tests {
         );
     }
 
+    /// Sends `create_pr` and plays the review process that takes the finish request and exits.
+    #[cfg(unix)]
+    async fn create_pr_on_running_review(
+        app: axum::Router,
+        document_path: &Path,
+        review_lock: LockGuard,
+    ) -> (StatusCode, serde_json::Value) {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let finish_fifo = finish_request_fifo_path(document_path);
+        let mut finish_reader = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&finish_fifo)
+            .expect("finish request reader should be opened");
+        let request_body = serde_json::json!({
+            "id": "fixture-review",
+            "revision": current_revision(document_path),
+            "frontmatter": { "title": "Example title", "steps": { "submit": false } },
+            "body": "Approved fixture document.",
+            "action": "create_pr",
+        });
+        let request = Request::post("/sessions/fixture-session/review-document/action")
+            .header("content-type", "application/json")
+            .body(Body::from(request_body.to_string()))
+            .expect("action request should be valid");
+        let action_task = tokio::spawn(async move { app.oneshot(request).await });
+        let started_at = std::time::Instant::now();
+        let mut signal = [0_u8; 1];
+        while read_fifo_signal_or_pending(&mut finish_reader, &mut signal)
+            .expect("finish FIFO read should succeed")
+            == 0
+        {
+            assert!(
+                started_at.elapsed() < Duration::from_secs(2),
+                "the action should send a finish request"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let operation_lock = ReviewDocumentOperationLock::acquire(document_path)
+            .expect("review process should acquire the operation lock");
+        std::fs::remove_file(&finish_fifo).expect("finish FIFO should be removed");
+        drop(operation_lock);
+        crate::shared::human_in_the_loop::signal_fifo_with_byte(
+            &finish_ack_fifo_path(document_path),
+            b'0',
+        );
+        drop(review_lock);
+        let response = action_task
+            .await
+            .expect("action task should not panic")
+            .expect("action request should complete");
+        let status = response.status();
+        let body = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("action response body should be read");
+        (
+            status,
+            serde_json::from_slice(&body).expect("action response should be JSON"),
+        )
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn reruns_an_action_that_needed_review_on_a_hidden_draft() {
+        crate::shared::testing::init_approval_dir();
+        let temp_dir = TempDir::new().expect("fixture directory should be created");
+        let roots = ReviewDocumentRoots {
+            pr_draft: temp_dir.path().join("pr-body-draft"),
+            issue_agent: temp_dir.path().join("gh-issue-agent"),
+            pr_review: temp_dir.path().join("gh-pr-review"),
+        };
+        let document_path = roots.pr_draft.join("owner/repository/topic.md");
+        std::fs::create_dir_all(document_path.parent().expect("document has a parent"))
+            .expect("document directory should be created");
+        create_review_files(&document_path, "Fixture draft.");
+        let first_lock =
+            LockGuard::acquire(&document_path).expect("review lock should be acquired");
+        let mut session = session_with_review(&document_path);
+        session.cwd = temp_dir.path().to_path_buf();
+        let executions = Arc::new(AtomicUsize::new(0));
+        let executor_executions = Arc::clone(&executions);
+        let app = router_with_injected_action_executor(
+            move |_| Ok(Some(session.clone())),
+            |_| ReviewDocumentQueue::Managed(None),
+            roots,
+            Arc::new(move |_| {
+                let execution = executor_executions.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async move {
+                    if execution == 0 {
+                        Err(anyhow::Error::from(
+                            crate::commands::ai::pr_draft::ExpectedPullRequestTargetMismatch,
+                        ))
+                    } else {
+                        Ok("https://example.invalid/pull/42".to_owned())
+                    }
+                })
+            }),
+        );
+
+        let first = create_pr_on_running_review(app.clone(), &document_path, first_lock).await;
+        let first_revision = current_revision(&document_path);
+        // The user revises the draft and the editor is opened again.
+        std::fs::write(&document_path, "Revised draft.").expect("draft should be revised");
+        create_fixture_fifo(&finish_request_fifo_path(&document_path));
+        let second_lock =
+            LockGuard::acquire(&document_path).expect("review lock should be acquired");
+        let second = create_pr_on_running_review(app, &document_path, second_lock).await;
+
+        assert_eq!(
+            (first, second, executions.load(Ordering::SeqCst)),
+            (
+                (
+                    StatusCode::OK,
+                    serde_json::json!({
+                        "success": false,
+                        "revision": first_revision,
+                        "error": crate::commands::ai::pr_draft::ExpectedPullRequestTargetMismatch
+                            .to_string(),
+                        "retryable": false,
+                    }),
+                ),
+                (
+                    StatusCode::OK,
+                    serde_json::json!({
+                        "success": true,
+                        "revision": current_revision(&document_path),
+                    }),
+                ),
+                2,
+            ),
+        );
+    }
+
     #[rstest]
     #[case::short_document_filename(false)]
     #[case::long_document_filename(true)]
