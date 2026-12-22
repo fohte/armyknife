@@ -8,8 +8,8 @@ use crate::commands::agent::types::Session;
 /// Claude Code resolves each of these aliases to the latest model of the family.
 const FAMILIES: [&str; 4] = ["opus", "sonnet", "haiku", "fable"];
 
-/// Adds `--model` to the Claude resume arguments when a latest-model update is
-/// asked for the session.
+/// Adds `--model` to the Claude resume arguments while a latest-model update is
+/// pending, and marks it resumed so that the next finished turn completes it.
 pub(super) fn add_latest_model_arg(
     sessions_dir: &Path,
     session: &Session,
