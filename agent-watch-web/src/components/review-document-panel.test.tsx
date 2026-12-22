@@ -414,7 +414,10 @@ function captureReviewDocumentHeadingLayout(size: 'desktop' | 'phone') {
 
   render('reedit')
   const reeditHeader = container.querySelector('.review-document-header')
-  const notices = container.querySelector('.review-document-navigation-notices')
+  const noticesList = Array.from(
+    container.querySelectorAll('.review-document-navigation-notices'),
+  )
+  const notices = noticesList[0] ?? null
   const band = container.querySelector('.review-document-conflict-band')
   const previousEdits = container.querySelector(
     '.review-document-previous-edits',
@@ -423,12 +426,16 @@ function captureReviewDocumentHeadingLayout(size: 'desktop' | 'phone') {
   const result = {
     heading: headingLayout,
     notices: {
+      count: noticesList.length,
       adjacentToHeader:
         reeditHeader !== null &&
         notices !== null &&
         reeditHeader.getBoundingClientRect().bottom ===
           notices.getBoundingClientRect().top,
       bothOutsideHeader:
+        notices !== null &&
+        reeditHeader !== null &&
+        !reeditHeader.contains(notices) &&
         band?.parentElement === notices &&
         previousEdits?.parentElement === notices,
       bandBeforePreviousEdits:
@@ -479,6 +486,7 @@ it.each([
       },
     },
     notices: {
+      count: 1,
       adjacentToHeader: true,
       bothOutsideHeader: true,
       bandBeforePreviousEdits: true,
@@ -3595,6 +3603,9 @@ it('shows a new rewrite band while keeping previous edits in re-edit mode', () =
   const snapshot = () => ({
     band: container.querySelector('.review-document-conflict-band')
       ?.textContent,
+    noticesCount: container.querySelectorAll(
+      '.review-document-navigation-notices',
+    ).length,
     noticesOutsideHeader:
       container.querySelector('.review-document-navigation-notices')
         ?.parentElement === container.querySelector('.review-document-panel'),
@@ -3630,6 +3641,7 @@ it('shows a new rewrite band while keeping previous edits in re-edit mode', () =
   })
   expect(snapshot()).toEqual({
     band: 'Updated by the agent · your edits are keptCompare',
+    noticesCount: 1,
     noticesOutsideHeader: true,
     noticesImmediatelyAfterHeader: true,
     noticesBeforeTitle: true,

@@ -89,9 +89,6 @@ export function ReviewDocumentNavigation({
               <OpenedAt startedAt={summary.startedAt} />
             )}
           </div>
-          {notices == null ? null : (
-            <div className="review-document-navigation-notices">{notices}</div>
-          )}
           {headingTitle === null && description === null ? null : (
             <div className="review-document-heading">
               {headingTitle === null ? null : (

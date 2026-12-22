@@ -5,33 +5,30 @@ import { RotateCw } from 'lucide-react'
 import { formatSessionLocalTime } from '#components/format-session-time'
 
 type ReviewDocumentPanelConflictStatusProps = {
-  conflict: 'none' | 'synced' | 'band' | 'compare' | 'reedit'
-  syncedAt: string | null
-  conflictUpdatedAt: string | null
-  newerVersionAvailable: boolean
-  refreshError: string | null
-  onCompare: () => void
+  status:
+    | { type: 'synced'; syncedAt: string }
+    | {
+        type: 'band'
+        conflictUpdatedAt: string | null
+        onCompare: () => void
+      }
+    | { type: 'refresh-error'; message: string }
 }
 
 export function ReviewDocumentPanelConflictStatus({
-  conflict,
-  syncedAt,
-  conflictUpdatedAt,
-  newerVersionAvailable,
-  refreshError,
-  onCompare,
+  status,
 }: ReviewDocumentPanelConflictStatusProps) {
-  return (
-    <>
-      {conflict === 'synced' && syncedAt !== null ? (
+  switch (status.type) {
+    case 'synced':
+      return (
         <p className="review-document-synced" role="status">
           <RotateCw aria-hidden="true" size={12} strokeWidth={2.25} />
           Updated to the agent&apos;s latest ·{' '}
-          {formatSessionLocalTime(syncedAt) ?? syncedAt}
+          {formatSessionLocalTime(status.syncedAt) ?? status.syncedAt}
         </p>
-      ) : null}
-      {conflict === 'band' ||
-      (conflict === 'reedit' && newerVersionAvailable) ? (
+      )
+    case 'band':
+      return (
         <div className="review-document-conflict-band" role="status">
           <span>
             <i
@@ -39,21 +36,21 @@ export function ReviewDocumentPanelConflictStatus({
               aria-hidden="true"
             />
             Updated by the agent
-            {conflictUpdatedAt === null
+            {status.conflictUpdatedAt === null
               ? ''
-              : ` at ${formatSessionLocalTime(conflictUpdatedAt) ?? conflictUpdatedAt}`}{' '}
+              : ` at ${formatSessionLocalTime(status.conflictUpdatedAt) ?? status.conflictUpdatedAt}`}{' '}
             · your edits are kept
           </span>
-          <button type="button" onClick={onCompare}>
+          <button type="button" onClick={status.onCompare}>
             Compare
           </button>
         </div>
-      ) : null}
-      {refreshError === null || conflict === 'compare' ? null : (
+      )
+    case 'refresh-error':
+      return (
         <p className="review-document-refresh-error" role="status">
-          Could not check for a newer draft: {refreshError}
+          Could not check for a newer draft: {status.message}
         </p>
-      )}
-    </>
-  )
+      )
+  }
 }
