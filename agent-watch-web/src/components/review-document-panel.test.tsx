@@ -99,7 +99,7 @@ function IssueMetadataHarness({
   initialFrontmatter,
   initialView = 'edit',
   body = 'Sample issue body.',
-  onOpenFocus,
+  onOpenFocus = () => undefined,
 }: {
   initialFrontmatter: JsonValue
   initialView?: 'edit' | 'preview'
@@ -2269,7 +2269,7 @@ it('opens a body web UI link and commits a label', async () => {
     name: 'Sample editor',
     url: 'https://example.test/editor/',
   }
-  const openedLinks: [string, string][] = []
+  const openedLinks: { name: string; url: string; labels: string[] }[] = []
   root = createRoot(container)
   act(() =>
     root?.render(
@@ -2277,7 +2277,11 @@ it('opens a body web UI link and commits a label', async () => {
         sessions={[]}
         webUis={[webUi]}
         onOpenWebUi={(selectedWebUi, url) => {
-          openedLinks.push([selectedWebUi.name, url])
+          openedLinks.push({
+            name: selectedWebUi.name,
+            url,
+            labels: issueLabelValues(),
+          })
         }}
       >
         <IssueMetadataHarness
@@ -2309,14 +2313,20 @@ it('opens a body web UI link and commits a label', async () => {
     ?.getAttribute('aria-expanded')
   const snapshot = () => ({ openedLinks, labelValues, suggestionOpen })
   expect(snapshot()).toEqual({
-    openedLinks: [['Sample editor', 'https://example.test/editor/page']],
+    openedLinks: [
+      {
+        name: 'Sample editor',
+        url: 'https://example.test/editor/page',
+        labels: ['sample'],
+      },
+    ],
     labelValues: ['sample'],
     suggestionOpen: 'false',
   })
 })
 
 it('opens the draft full width and commits a parent issue value', async () => {
-  const focusCalls: string[] = []
+  const focusCalls: (string | undefined)[] = []
   root = createRoot(container)
   act(() =>
     root?.render(
@@ -2329,7 +2339,10 @@ it('opens the draft full width and commits a parent issue value', async () => {
           subIssues: [],
         }}
         onOpenFocus={() => {
-          focusCalls.push('opened')
+          focusCalls.push(
+            container.querySelector('.review-document-issue-parent a')
+              ?.textContent,
+          )
         }}
       />,
     ),
@@ -2355,7 +2368,7 @@ it('opens the draft full width and commits a parent issue value', async () => {
     container.querySelector('input[aria-label="Set parent issue"]') !== null
   const snapshot = () => ({ focusCalls, parentReference, parentInputOpen })
   expect(snapshot()).toEqual({
-    focusCalls: ['opened'],
+    focusCalls: ['sample-owner/sample-repo#42'],
     parentReference: 'sample-owner/sample-repo#42',
     parentInputOpen: false,
   })

@@ -189,7 +189,7 @@ export function ReviewDocumentPanel({
       <div
         className="review-document-content"
         onMouseDown={(event) => {
-          if (event.defaultPrevented) return
+          if (event.button !== 0 || event.defaultPrevented) return
           const target = event.target
           if (!(target instanceof Element)) return
           if (target.closest('a, button, input[type="checkbox"]') === null)
