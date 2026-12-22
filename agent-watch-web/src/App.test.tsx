@@ -11476,12 +11476,16 @@ function closedSession(): Session {
 }
 
 // The current session mentions the closed one in its conversation.
-function mockReferencedSessionFetch(referenced: Session[]) {
+function mockReferencedSessionFetch(
+  referenced: Session[],
+  // The lookup is answered once this resolves.
+  answered: Promise<void> = Promise.resolve(),
+) {
   vi.stubGlobal('fetch', (input: RequestInfo | URL) => {
     const path = requestPath(input)
     const closed = path.startsWith(`/api/sessions/${closedSessionId}/`)
     if (path === '/api/references') {
-      return Promise.resolve(mockJsonResponse({ sessions: referenced }))
+      return answered.then(() => mockJsonResponse({ sessions: referenced }))
     }
     if (path.endsWith('/messages')) {
       return Promise.resolve(
@@ -11517,6 +11521,16 @@ function mockReferencedSessionFetch(referenced: Session[]) {
 
 async function settleReferencedSession() {
   for (let index = 0; index < 3; index += 1) await flushAppUpdates()
+}
+
+function clickClosedSessionLink() {
+  const link = container.querySelector<HTMLAnchorElement>(
+    '.chat-assistant-message a',
+  )
+  if (link === null) throw new Error('Expected a link to the closed session')
+  act(() => {
+    link.click()
+  })
 }
 
 function readOpenConversation() {
@@ -11569,13 +11583,7 @@ it('opens a closed session from a link in a conversation', async () => {
   renderApp()
   publishSessions(currentSessions())
   await settleReferencedSession()
-  const link = container.querySelector<HTMLAnchorElement>(
-    '.chat-assistant-message a',
-  )
-  if (link === null) throw new Error('Expected a link to the closed session')
-  act(() => {
-    link.click()
-  })
+  clickClosedSessionLink()
   await settleReferencedSession()
 
   expect(readOpenConversation()).toEqual({
@@ -11583,6 +11591,71 @@ it('opens a closed session from a link in a conversation', async () => {
     ended: 'This session has ended',
     listedTitles: ['Current session'],
     url: `?session=${closedSessionId}`,
+  })
+})
+
+it('opens a closed session clicked during its lookup once the lookup ends', async () => {
+  let answerLookup: () => void = () => undefined
+  mockReferencedSessionFetch(
+    [closedSession()],
+    new Promise<void>((resolve) => {
+      answerLookup = resolve
+    }),
+  )
+  renderApp()
+  publishSessions(currentSessions())
+  await settleReferencedSession()
+  clickClosedSessionLink()
+  await settleReferencedSession()
+  const urlBeforeAnswer = window.location.search
+
+  answerLookup()
+  await settleReferencedSession()
+
+  const getActual = () => ({ urlBeforeAnswer, after: readOpenConversation() })
+  expect(getActual()).toEqual({
+    urlBeforeAnswer: '?session=session-a',
+    after: {
+      title: 'Closed session',
+      ended: 'This session has ended',
+      listedTitles: ['Current session'],
+      url: `?session=${closedSessionId}`,
+    },
+  })
+})
+
+it('stays on a session chosen while a clicked closed session is looked up', async () => {
+  let answerLookup: () => void = () => undefined
+  mockReferencedSessionFetch(
+    [closedSession()],
+    new Promise<void>((resolve) => {
+      answerLookup = resolve
+    }),
+  )
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      session('session-a', 'Current session'),
+      session('session-b', 'Other session'),
+    ],
+  })
+  await settleReferencedSession()
+  clickClosedSessionLink()
+  const rows =
+    container.querySelectorAll<HTMLButtonElement>('[data-session-row]')
+  act(() => {
+    rows[1]?.click()
+  })
+
+  answerLookup()
+  await settleReferencedSession()
+
+  expect(readOpenConversation()).toEqual({
+    title: 'Other session',
+    ended: null,
+    listedTitles: ['Current session', 'Other session'],
+    url: '?session=session-b',
   })
 })
 

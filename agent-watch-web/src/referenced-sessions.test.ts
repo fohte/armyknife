@@ -94,6 +94,21 @@ it('looks up a failed ID again only when retried', async () => {
   })
 })
 
+it('drops the answer for a session that the list showed during its lookup', async () => {
+  stubReferences(found)
+  const store = createReferencedSessionStore()
+
+  store.request([closedId, unknownId])
+  store.forget([closedId])
+  await store.load(unknownId)
+
+  const getActual = () => ({
+    closed: store.get(closedId),
+    linkable: [...store.linkableIds()],
+  })
+  expect(getActual()).toEqual({ closed: undefined, linkable: [] })
+})
+
 it('looks up again a session that the list has shown since', async () => {
   const requests = stubReferences(found, found)
   const store = createReferencedSessionStore()

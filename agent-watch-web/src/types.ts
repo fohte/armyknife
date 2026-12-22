@@ -154,7 +154,8 @@ export type SessionLinkTarget = Pick<Session, 'id' | 'repo'> & {
   kind?: Session['kind'] | undefined
   preview?: Session['preview'] | undefined
   elapsedSeconds?: Session['elapsedSeconds'] | undefined
-  // Set only for a closed or finished session, to its last update.
+  // Present only for a closed or finished session: its last update, or null if
+  // that time is unknown.
   endedAt?: string | null | undefined
 }
 

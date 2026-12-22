@@ -38,8 +38,8 @@ function isReferencesResponse(
 }
 
 export function createReferencedSessionStore() {
-  // shortcut: a found session is never looked up again, so a rename of a closed
-  // session shows after a reload.
+  // shortcut: a found session stays cached until the list shows it or the page
+  // reloads, so renaming a closed session is not reflected until then.
   const entries = new Map<string, ReferencedSession>()
   const listeners = new Set<() => void>()
   let linkableIds: ReadonlySet<string> = new Set()
