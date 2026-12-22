@@ -5,6 +5,7 @@ import type { ChatItem } from '#types'
 type ConversationTimelineMessage = {
   element: ReactNode
   index?: number
+  timestamp?: string | undefined
 }
 
 type ConversationMessageRange = {
@@ -15,6 +16,7 @@ type ConversationMessageRange = {
 type ConversationMessageElements = {
   elements: readonly ReactNode[]
   conversationMessageIndices: readonly (number | undefined)[]
+  conversationMessageTimestamps: readonly (string | undefined)[]
 }
 
 export function mergeConversationMessageRanges(
@@ -28,13 +30,18 @@ export function mergeConversationMessageRanges(
     .map(({ message }) => message)
 }
 
-function createConversationTimelineMessages(
-  elements: readonly ReactNode[],
-  indices: readonly (number | undefined)[],
-): ConversationTimelineMessage[] {
-  return elements.flatMap((element, offset) => {
-    const index = indices[offset]
-    return [{ element, ...(index === undefined ? {} : { index }) }]
+function createConversationTimelineMessages({
+  elements,
+  conversationMessageIndices,
+  conversationMessageTimestamps,
+}: ConversationMessageElements): ConversationTimelineMessage[] {
+  return elements.map((element, offset) => {
+    const index = conversationMessageIndices[offset]
+    return {
+      element,
+      ...(index === undefined ? {} : { index }),
+      timestamp: conversationMessageTimestamps[offset],
+    }
   })
 }
 
@@ -65,24 +72,17 @@ export function createConversationTimelineGroups({
   newerCount: number
   latestStart: number
 }) {
-  const latestTimelineMessages = createConversationTimelineMessages(
-    conversation.elements,
-    conversation.conversationMessageIndices,
-  )
+  const latestTimelineMessages =
+    createConversationTimelineMessages(conversation)
   const shiftedLatestMessages = latestTimelineMessages.map((message) => ({
     ...message,
     ...(message.index === undefined
       ? {}
       : { index: latestStart + message.index - conversationStart }),
   }))
-  const linkedWindowTimelineMessages = createConversationTimelineMessages(
-    linkedWindow.elements,
-    linkedWindow.conversationMessageIndices,
-  )
-  const gapTimelineMessages = createConversationTimelineMessages(
-    newer.elements,
-    newer.conversationMessageIndices,
-  )
+  const linkedWindowTimelineMessages =
+    createConversationTimelineMessages(linkedWindow)
+  const gapTimelineMessages = createConversationTimelineMessages(newer)
   return {
     conversation: linkedWindowActive
       ? linkedWindowTimelineMessages

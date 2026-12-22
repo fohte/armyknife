@@ -1,4 +1,4 @@
-import { act, createRef } from 'react'
+import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -22,63 +22,244 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('renders descendant cards after positioned and trailing async actions', () => {
-  const action: AsyncAction = {
-    id: 4,
+type MessageFixture = { label: string; timestamp?: string }
+
+const first = { label: 'First', timestamp: '2034-03-19T10:00:00Z' }
+const second = { label: 'Second', timestamp: '2034-03-19T10:10:00+00:00' }
+const card = { label: 'Card' }
+
+function at(time: string) {
+  return Date.parse(`2034-03-19T${time}:00Z`)
+}
+
+function action(
+  id: number,
+  createdAt: number,
+  overrides: Partial<AsyncAction> = {},
+): AsyncAction {
+  return {
+    id,
     sessionId: 'parent-session',
     sessionTitle: 'Review the sample change',
     kind: 'merge',
-    status: 'mergeFailed',
-    pullRequestNumber: 12345,
-    timelineIndex: 0,
-    error: 'The merge failed.',
-    createdAt: Date.parse('2034-03-19T10:20:00.000Z'),
+    status: 'merged',
+    pullRequestNumber: id,
+    createdAt,
+    ...overrides,
   }
-  const scrollRef = createRef<HTMLDivElement>()
+}
+
+function renderRows({
+  actions,
+  messages = [],
+  newerMessages = [],
+  gapCount = 0,
+  hasOlderMessages = false,
+  trailingLabels = [],
+}: {
+  actions: readonly AsyncAction[]
+  messages?: readonly MessageFixture[]
+  newerMessages?: readonly MessageFixture[]
+  gapCount?: number
+  hasOlderMessages?: boolean
+  trailingLabels?: readonly string[]
+}) {
+  const gapStart = 100
+  const toRows = (fixtures: readonly MessageFixture[], start: number) =>
+    fixtures.map(({ label, timestamp }, offset) => ({
+      index: start + offset,
+      timestamp,
+      element: <div key={label}>{label}</div>,
+    }))
   act(() => {
     root?.render(
-      <div className="conversation-pane">
-        <ConversationTimeline
-          actions={[action]}
-          hasActiveTool={false}
-          hasOlderMessages={false}
-          loading={false}
-          loadingOlder={false}
-          messageCount={0}
-          messages={[]}
-          onLoadOlder={() => undefined}
-          onScroll={() => undefined}
-          scrollRef={scrollRef}
-          sessionId="parent-session"
-          sessionTitle="Review the sample change"
-          start={0}
-          trailingActions={<div data-testid="trailing-action">Action</div>}
-          trailingMessages={[
-            <div data-testid="descendant-card" key="child-proposal">
-              Child proposal
-            </div>,
-          ]}
-        />
-      </div>,
+      <ConversationTimeline
+        actions={actions}
+        hasActiveTool={false}
+        hasOlderMessages={hasOlderMessages}
+        loading={false}
+        loadingOlder={false}
+        messageCount={messages.length}
+        messages={toRows(messages, 0)}
+        newerMessages={toRows(newerMessages, gapStart)}
+        gapCount={gapCount}
+        gapStart={gapStart}
+        onLoadOlder={() => undefined}
+        onScroll={() => undefined}
+        scrollRef={null}
+        sessionId="parent-session"
+        sessionTitle="Review the sample change"
+        trailingMessages={trailingLabels.map((label) => (
+          <div key={label}>{label}</div>
+        ))}
+      />,
     )
   })
+  return Array.from(
+    container.querySelector('.conversation-scroll')?.children ?? [],
+    (element) => element.textContent,
+  )
+}
 
-  const timeline = container.querySelector('.conversation-scroll')
-  if (timeline === null) throw new Error('Expected the conversation timeline')
-  const order = Array.from(timeline.children).map((element) => {
-    if (element.matches('.conversation-status')) return 'empty-state'
-    if (element.matches('.async-action-item--line')) return 'positioned-action'
-    if (element.matches('[data-testid="trailing-action"]'))
-      return 'trailing-action'
-    if (element.matches('[data-testid="descendant-card"]'))
-      return 'descendant-card'
-    return 'unexpected'
-  })
+const mixedRows = [
+  first,
+  card,
+  { label: 'Unreadable', timestamp: 'unknown' },
+  second,
+]
 
-  expect(order).toEqual([
-    'empty-state',
-    'positioned-action',
-    'trailing-action',
-    'descendant-card',
+it.each([
+  {
+    name: 'before the first later message, below untimed rows',
+    createdAt: at('10:05'),
+    expected: ['First', 'Card', 'Unreadable', 'Merged PR #1', 'Second'],
+  },
+  {
+    name: 'before a message recorded at the same time',
+    createdAt: at('10:10'),
+    expected: ['First', 'Card', 'Unreadable', 'Merged PR #1', 'Second'],
+  },
+  {
+    name: 'at the end when no message is as late',
+    createdAt: at('10:20'),
+    expected: ['First', 'Card', 'Unreadable', 'Second', 'Merged PR #1'],
+  },
+  {
+    name: 'at the top when it predates the whole conversation',
+    createdAt: at('09:00'),
+    expected: ['Merged PR #1', 'First', 'Card', 'Unreadable', 'Second'],
+  },
+  {
+    name: 'before a later message while a card stays at the end',
+    createdAt: at('10:05'),
+    messages: [first, second, card],
+    expected: ['First', 'Merged PR #1', 'Second', 'Card'],
+  },
+])('places a result $name', ({ createdAt, messages = mixedRows, expected }) => {
+  expect(renderRows({ actions: [action(1, createdAt)], messages })).toEqual(
+    expected,
+  )
+})
+
+it.each([
+  {
+    name: 'waits for the older page it belongs to',
+    createdAt: at('09:00'),
+    hasOlderMessages: true,
+    expected: ['Load older messages', 'Card', 'First'],
+  },
+  {
+    name: 'goes above every row once nothing older is left',
+    createdAt: at('09:00'),
+    hasOlderMessages: false,
+    expected: ['Merged PR #1', 'Card', 'First'],
+  },
+  {
+    name: 'shows when it is as old as the oldest timed message',
+    createdAt: at('10:00'),
+    hasOlderMessages: true,
+    expected: ['Load older messages', 'Card', 'Merged PR #1', 'First'],
+  },
+])('$name', ({ createdAt, hasOlderMessages, expected }) => {
+  expect(
+    renderRows({
+      actions: [action(1, createdAt)],
+      messages: [card, first],
+      hasOlderMessages,
+    }),
+  ).toEqual(expected)
+})
+
+it('orders results by position time, then start time, then id', () => {
+  expect(
+    renderRows({
+      actions: [
+        action(3, at('10:30'), { positionedAt: at('10:10') }),
+        action(2, at('10:05')),
+        action(1, at('10:05')),
+      ],
+      messages: [first, second],
+    }),
+  ).toEqual(['First', 'Merged PR #1', 'Merged PR #2', 'Merged PR #3', 'Second'])
+})
+
+it('places a result from the unloaded gap after the gap marker', () => {
+  expect(
+    renderRows({
+      actions: [action(1, at('10:05'))],
+      messages: [first],
+      newerMessages: [second],
+      gapCount: 4,
+    }),
+  ).toEqual([
+    'First',
+    '4 messages not loaded · they load when you scroll here',
+    'Merged PR #1',
+    'Second',
   ])
+})
+
+it('leaves out until-done results and results of other sessions', () => {
+  expect(
+    renderRows({
+      actions: [
+        action(1, at('10:05'), {
+          kind: 'until_done',
+          status: 'untilDoneResumed',
+        }),
+        action(2, at('10:05'), { sessionId: 'another-session' }),
+      ],
+      messages: [first],
+    }),
+  ).toEqual(['First'])
+})
+
+it('renders descendant cards after the async actions', () => {
+  expect(
+    renderRows({
+      actions: [action(1, at('10:20'))],
+      trailingLabels: ['Child proposal'],
+    }),
+  ).toEqual(['No messages yet.', 'Merged PR #1', 'Child proposal'])
+})
+
+it.each([
+  {
+    kind: 'close' as const,
+    status: 'closed' as const,
+    expected: 'Closed session · 10:21',
+  },
+  {
+    kind: 'discard' as const,
+    status: 'closed' as const,
+    expected: 'Closed session and deleted worktree · 10:21',
+  },
+  {
+    kind: 'command' as const,
+    status: 'ranCommand' as const,
+    expected: 'Ran command · 10:20',
+  },
+  {
+    kind: 'work_type' as const,
+    status: 'workTypeSet' as const,
+    expected: 'Work type updated',
+  },
+  {
+    kind: 'undelivered_message' as const,
+    status: 'undeliveredMessageActionFailed' as const,
+    expected: 'Undelivered message action failed',
+  },
+])('labels a $kind result as $expected', ({ kind, status, expected }) => {
+  expect(
+    renderRows({
+      actions: [
+        action(1, new Date(2034, 2, 19, 10, 20).getTime(), {
+          kind,
+          status,
+          retryable: false,
+          completedAt: new Date(2034, 2, 19, 10, 21).getTime(),
+        }),
+      ],
+    }),
+  ).toEqual(['No messages yet.', expected])
 })

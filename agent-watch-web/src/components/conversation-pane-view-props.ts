@@ -25,7 +25,6 @@ import type { WorkTypeOption, WorkTypeStatus } from '#work-type-api'
 
 export type ConversationPaneViewProps = {
   session: Session
-  actionTimelineIndex?: number | undefined
   vibeMode?: VibeMode | undefined
   sessions?: readonly Session[]
   messages: readonly ChatItem[]
@@ -85,7 +84,7 @@ export type ConversationPaneViewProps = {
     messageId: string,
     mode: RewindMode,
     draft: string,
-    timelineIndex?: number,
+    messageTimestamp?: string,
   ) => Promise<boolean>
   onOpenInTerminal?: () => void
   onSelectSession: (id: string) => void

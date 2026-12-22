@@ -32,7 +32,6 @@ type ReviewDocumentPanelContainerProps = {
   refreshDocument: () => void
   run: ReturnType<typeof useSessionOperations>['run']
   feedback: ReturnType<typeof useOptionalAsyncActionFeedback>
-  actionTimelineIndex?: number
   isMobile: boolean
   onSelectDocument: (id: string) => void
   onOpenConflict: () => void
@@ -50,7 +49,6 @@ export function ReviewDocumentPanelContainer({
   refreshDocument,
   run,
   feedback,
-  actionTimelineIndex,
   isMobile,
   onSelectDocument,
   onOpenConflict,
@@ -74,7 +72,6 @@ export function ReviewDocumentPanelContainer({
       sessionTitle,
       feedback,
       {
-        timelineIndex: actionTimelineIndex,
         invalidateReads,
         refreshDocument,
         onOpenDraftConflict: openDraftConflict,
@@ -210,7 +207,6 @@ export function ReviewDocumentPanelContainer({
               document.frontmatter,
               false,
             ),
-            timelineIndex: actionTimelineIndex,
             invalidateReads,
             refreshDocument,
             onOpenDraftConflict: openDraftConflict,
@@ -230,7 +226,6 @@ export function ReviewDocumentPanelContainer({
           feedback,
           {
             frontmatter: frontmatterForReviewFinish(document.frontmatter, true),
-            timelineIndex: actionTimelineIndex,
             invalidateReads,
             refreshDocument,
             onOpenDraftConflict: openDraftConflict,

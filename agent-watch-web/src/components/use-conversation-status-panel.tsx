@@ -27,7 +27,6 @@ import type { BackgroundTask, Session, SessionTreeNode } from '#types'
 type UseConversationStatusPanelOptions = {
   session: Session
   sessionRefreshRevision?: number
-  actionTimelineIndex?: number | undefined
   reviewDocumentSummaries?: ReviewDocumentSummariesState | null
   onRetryReviewDocumentSummaries?: () => void
   backgroundTasks: readonly BackgroundTask[]
@@ -50,7 +49,6 @@ type UseConversationStatusPanelOptions = {
 export function useConversationStatusPanel({
   session,
   sessionRefreshRevision = 0,
-  actionTimelineIndex,
   backgroundTasks,
   sessionTree = null,
   sessionTreeError = null,
@@ -311,9 +309,6 @@ export function useConversationStatusPanel({
                     refreshDocument={refreshSelectedReviewDocument}
                     run={run}
                     feedback={actionFeedback}
-                    {...(actionTimelineIndex === undefined
-                      ? {}
-                      : { actionTimelineIndex })}
                     isMobile={isMobile}
                     onSelectDocument={setSelectedReviewDocumentId}
                     onOpenConflict={() => {
