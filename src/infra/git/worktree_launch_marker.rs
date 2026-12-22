@@ -171,7 +171,7 @@ mod tests {
             .set_modified(SystemTime::now() - GRACE_PERIOD - Duration::from_secs(1))
             .unwrap();
 
-        assert_eq!(has_recent_launch(git_dir.path()).unwrap(), false);
+        assert!(!has_recent_launch(git_dir.path()).unwrap());
     }
 
     #[test]
@@ -183,7 +183,7 @@ mod tests {
 
         drop(marker);
 
-        assert_eq!(try_lock_exclusive(&probe).unwrap(), true);
+        assert!(try_lock_exclusive(&probe).unwrap());
         drop(cloned_file);
     }
 }
