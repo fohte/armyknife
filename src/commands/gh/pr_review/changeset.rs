@@ -390,7 +390,7 @@ mod tests {
         false
     )]
     #[case::older_matching_reply_is_postable(
-        "2024-01-15T09:30:00Z",
+        "2024-01-15T09:59:59Z",
         Some("2024-01-15T10:00:00.400Z"),
         true
     )]
