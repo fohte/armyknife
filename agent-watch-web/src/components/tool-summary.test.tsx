@@ -27,7 +27,7 @@ it('renders grouped tool activity as the collapsed row', () => {
   expect(
     renderToStaticMarkup(
       <ToolSummary
-        summary="Edit artifact-one.rs, artifact-two.rs  Read ×3  Grep ×1  Bash ×1 · 1 failed"
+        summary="Edit artifact-one.rs, artifact-two.rs  Read ×4  Grep ×1 · 1 failed"
         operations={[
           { tool: 'Edit', target: 'artifact-one.rs', failed: false },
           { tool: 'Edit', target: 'artifact-two.rs', failed: false },
@@ -35,12 +35,12 @@ it('renders grouped tool activity as the collapsed row', () => {
           { tool: 'Read', target: 'two.rs', failed: false },
           { tool: 'Read', target: 'three.rs', failed: false },
           { tool: 'Grep', target: 'TODO', failed: false },
-          { tool: 'Bash', target: 'fictional failure command', failed: true },
+          { tool: 'Read', target: 'fictional failure command', failed: true },
         ]}
       />,
     ),
   ).toBe(
-    '<details class="chat-tool-summary" data-has-operations="true"><summary><span class="chat-tool-summary-text">Edit artifact-one.rs, artifact-two.rs  Read ×3  Grep ×1  Bash ×1</span><span class="chat-tool-summary-failed">· 1 failed</span></summary><ul class="chat-tool-operations"><li data-has-target="true" data-failed="false"><span class="chat-tool-name">Edit</span><code class="chat-tool-target">artifact-one.rs</code><span class="chat-tool-operation-status" role="img" aria-label="Succeeded">✓</span></li><li data-has-target="true" data-failed="false"><span class="chat-tool-name">Edit</span><code class="chat-tool-target">artifact-two.rs</code><span class="chat-tool-operation-status" role="img" aria-label="Succeeded">✓</span></li><li data-has-target="true" data-failed="false"><span class="chat-tool-name">Read</span><code class="chat-tool-target">one.rs</code><span class="chat-tool-operation-status" role="img" aria-label="Succeeded">✓</span></li><li data-has-target="true" data-failed="false"><span class="chat-tool-name">Read</span><code class="chat-tool-target">two.rs</code><span class="chat-tool-operation-status" role="img" aria-label="Succeeded">✓</span></li><li data-has-target="true" data-failed="false"><span class="chat-tool-name">Read</span><code class="chat-tool-target">three.rs</code><span class="chat-tool-operation-status" role="img" aria-label="Succeeded">✓</span></li><li data-has-target="true" data-failed="false"><span class="chat-tool-name">Grep</span><code class="chat-tool-target">TODO</code><span class="chat-tool-operation-status" role="img" aria-label="Succeeded">✓</span></li><li data-has-target="true" data-failed="true"><span class="chat-tool-name">Bash</span><code class="chat-tool-target">fictional failure command</code><span class="chat-tool-operation-status" role="img" aria-label="Failed">✕</span></li></ul></details>',
+    '<details class="chat-tool-summary" data-has-operations="true"><summary><span class="chat-tool-summary-text">Edit artifact-one.rs, artifact-two.rs  Read ×4  Grep ×1</span><span class="chat-tool-summary-failed">· 1 failed</span></summary><ul class="chat-tool-operations"><li data-has-target="true" data-failed="false"><span class="chat-tool-name">Edit</span><code class="chat-tool-target">artifact-one.rs</code><span class="chat-tool-operation-status" role="img" aria-label="Succeeded">✓</span></li><li data-has-target="true" data-failed="false"><span class="chat-tool-name">Edit</span><code class="chat-tool-target">artifact-two.rs</code><span class="chat-tool-operation-status" role="img" aria-label="Succeeded">✓</span></li><li data-has-target="true" data-failed="false"><span class="chat-tool-name">Read</span><code class="chat-tool-target">one.rs</code><span class="chat-tool-operation-status" role="img" aria-label="Succeeded">✓</span></li><li data-has-target="true" data-failed="false"><span class="chat-tool-name">Read</span><code class="chat-tool-target">two.rs</code><span class="chat-tool-operation-status" role="img" aria-label="Succeeded">✓</span></li><li data-has-target="true" data-failed="false"><span class="chat-tool-name">Read</span><code class="chat-tool-target">three.rs</code><span class="chat-tool-operation-status" role="img" aria-label="Succeeded">✓</span></li><li data-has-target="true" data-failed="false"><span class="chat-tool-name">Grep</span><code class="chat-tool-target">TODO</code><span class="chat-tool-operation-status" role="img" aria-label="Succeeded">✓</span></li><li data-has-target="true" data-failed="true"><span class="chat-tool-name">Read</span><code class="chat-tool-target">fictional failure command</code><span class="chat-tool-operation-status" role="img" aria-label="Failed">✕</span></li></ul></details>',
   )
 })
 
@@ -51,13 +51,13 @@ it('renders expanded operations as tool, target, and status rows', () => {
         summary="2 actions · 1 file edited"
         operations={[
           { tool: 'Read', target: 'src/feature.rs', failed: false },
-          { tool: 'exec', target: 'printf hello', failed: false },
+          { tool: 'Grep', target: 'printf hello', failed: false },
         ]}
         open
       />,
     ),
   ).toBe(
-    '<details class="chat-tool-summary" data-has-operations="true" open=""><summary><span class="chat-tool-summary-text">2 tool calls</span><span class="chat-tool-summary-collapse">‹ Collapse</span></summary><ul class="chat-tool-operations"><li data-has-target="true" data-failed="false"><span class="chat-tool-name">Read</span><code class="chat-tool-target">src/feature.rs</code><span class="chat-tool-operation-status" role="img" aria-label="Succeeded">✓</span></li><li data-has-target="true" data-failed="false"><span class="chat-tool-name">exec</span><code class="chat-tool-target">printf hello</code><span class="chat-tool-operation-status" role="img" aria-label="Succeeded">✓</span></li></ul></details>',
+    '<details class="chat-tool-summary" data-has-operations="true" open=""><summary><span class="chat-tool-summary-text">2 tool calls</span><span class="chat-tool-summary-collapse">‹ Collapse</span></summary><ul class="chat-tool-operations"><li data-has-target="true" data-failed="false"><span class="chat-tool-name">Read</span><code class="chat-tool-target">src/feature.rs</code><span class="chat-tool-operation-status" role="img" aria-label="Succeeded">✓</span></li><li data-has-target="true" data-failed="false"><span class="chat-tool-name">Grep</span><code class="chat-tool-target">printf hello</code><span class="chat-tool-operation-status" role="img" aria-label="Succeeded">✓</span></li></ul></details>',
   )
 })
 
@@ -111,12 +111,12 @@ it('summarizes one edit by file name and counts the other tools', () => {
       },
       {
         type: 'tool_use',
-        tool: 'Shell',
+        tool: 'Grep',
         target: 'printf fixture',
         failed: false,
       },
     ]),
-  ).toBe('Thought ×2 · Edit client.ts · Read ×2 · Shell ×1')
+  ).toBe('Thought ×2 · Edit client.ts · Read ×2 · Grep ×1')
 })
 
 it.each([
@@ -197,7 +197,7 @@ it('counts grouped thoughts and tool calls in the expanded heading', () => {
     },
     {
       type: 'tool_use' as const,
-      tool: 'Shell',
+      tool: 'Grep',
       target: 'echo fixture',
       failed: false,
     },
@@ -206,7 +206,7 @@ it('counts grouped thoughts and tool calls in the expanded heading', () => {
   expect(
     renderToStaticMarkup(
       <ToolSummary
-        summary="Thought ×2 · Read ×2 · Edit ×1 · Shell ×1"
+        summary="Thought ×2 · Read ×2 · Edit ×1 · Grep ×1"
         operations={[]}
         items={items}
         open
@@ -214,7 +214,7 @@ it('counts grouped thoughts and tool calls in the expanded heading', () => {
       />,
     ),
   ).toBe(
-    '<details class="chat-tool-summary" data-has-operations="true" open=""><summary><span class="chat-tool-summary-text">2 thoughts · 4 tool calls</span><span class="chat-tool-summary-collapse">‹ Collapse</span></summary><ul class="chat-tool-operations"><li class="chat-tool-thought"><details><summary><span class="chat-tool-name">Thought</span><span class="chat-tool-thought-preview">Review the first fictional detail.</span><span class="chat-tool-thought-length">34 chars</span></summary><p class="chat-tool-thought-full">Review the first fictional detail.</p></details></li><li class="chat-tool-thought"><details><summary><span class="chat-tool-name">Thought</span><span class="chat-tool-thought-preview">Review the second fictional detail.</span><span class="chat-tool-thought-length">35 chars</span></summary><p class="chat-tool-thought-full">Review the second fictional detail.</p></details></li><li data-has-target="true" data-failed="false" data-has-status="false"><span class="chat-tool-name">Read</span><code class="chat-tool-target">fixture/a.rs</code></li><li data-has-target="true" data-failed="false" data-has-status="false"><span class="chat-tool-name">Read</span><code class="chat-tool-target">fixture/b.rs</code></li><li data-has-target="true" data-failed="false" data-has-status="false"><span class="chat-tool-name">Edit</span><code class="chat-tool-target">fixture/c.rs</code></li><li data-has-target="true" data-failed="false" data-has-status="false"><span class="chat-tool-name">Shell</span><code class="chat-tool-target">echo fixture</code></li></ul></details>',
+    '<details class="chat-tool-summary" data-has-operations="true" open=""><summary><span class="chat-tool-summary-text">2 thoughts · 4 tool calls</span><span class="chat-tool-summary-collapse">‹ Collapse</span></summary><ul class="chat-tool-operations"><li class="chat-tool-thought"><details><summary><span class="chat-tool-name">Thought</span><span class="chat-tool-thought-preview">Review the first fictional detail.</span><span class="chat-tool-thought-length">34 chars</span></summary><p class="chat-tool-thought-full">Review the first fictional detail.</p></details></li><li class="chat-tool-thought"><details><summary><span class="chat-tool-name">Thought</span><span class="chat-tool-thought-preview">Review the second fictional detail.</span><span class="chat-tool-thought-length">35 chars</span></summary><p class="chat-tool-thought-full">Review the second fictional detail.</p></details></li><li data-has-target="true" data-failed="false" data-has-status="false"><span class="chat-tool-name">Read</span><code class="chat-tool-target">fixture/a.rs</code></li><li data-has-target="true" data-failed="false" data-has-status="false"><span class="chat-tool-name">Read</span><code class="chat-tool-target">fixture/b.rs</code></li><li data-has-target="true" data-failed="false" data-has-status="false"><span class="chat-tool-name">Edit</span><code class="chat-tool-target">fixture/c.rs</code></li><li data-has-target="true" data-failed="false" data-has-status="false"><span class="chat-tool-name">Grep</span><code class="chat-tool-target">echo fixture</code></li></ul></details>',
   )
 })
 
@@ -273,7 +273,7 @@ it('keeps failure status attached to the matching operation', () => {
   )
 })
 
-it('keeps long targets as plain text for CSS ellipsis', () => {
+it('renders a long shell target as wrapped plain text before highlighting', () => {
   const target = `echo ${'x'.repeat(241)}`
 
   expect(
@@ -285,7 +285,7 @@ it('keeps long targets as plain text for CSS ellipsis', () => {
       />,
     ),
   ).toBe(
-    `<details class="chat-tool-summary" data-has-operations="true" open=""><summary><span class="chat-tool-summary-text">1 tool call</span><span class="chat-tool-summary-collapse">‹ Collapse</span></summary><ul class="chat-tool-operations"><li data-has-target="true" data-failed="false"><span class="chat-tool-name">Bash</span><code class="chat-tool-target">${target}</code><span class="chat-tool-operation-status" role="img" aria-label="Succeeded">✓</span></li></ul></details>`,
+    `<details class="chat-tool-summary" data-has-operations="true" open=""><summary><span class="chat-tool-summary-text">1 tool call</span><span class="chat-tool-summary-collapse">‹ Collapse</span></summary><ul class="chat-tool-operations"><li data-has-target="true" data-failed="false" data-shell-command="true"><span class="chat-tool-name">Bash</span><div class="chat-tool-shell-target"><pre class="syntax-code-block chat-tool-shell-code" data-language="bash"><code class="language-bash"><span class="chat-tool-shell-line">${target}</span></code></pre></div><span class="chat-tool-operation-status" role="img" aria-label="Succeeded">✓</span></li></ul></details>`,
   )
 })
 
@@ -296,12 +296,12 @@ it('omits unknown status when the summary only has an aggregate failure count', 
         summary="2 actions · 1 failed"
         operations={[
           { tool: 'Read', target: 'artifact-one.rs' },
-          { tool: 'Bash', target: 'fixture command', failed: true },
+          { tool: 'Read', target: 'fixture command', failed: true },
         ]}
         open
       />,
     ),
   ).toBe(
-    '<details class="chat-tool-summary" data-has-operations="true" open=""><summary><span class="chat-tool-summary-text">2 tool calls</span><span class="chat-tool-summary-collapse">‹ Collapse</span></summary><ul class="chat-tool-operations"><li data-has-target="true" data-failed="false" data-has-status="false"><span class="chat-tool-name">Read</span><code class="chat-tool-target">artifact-one.rs</code></li><li data-has-target="true" data-failed="true"><span class="chat-tool-name">Bash</span><code class="chat-tool-target">fixture command</code><span class="chat-tool-operation-status" role="img" aria-label="Failed">✕</span></li></ul></details>',
+    '<details class="chat-tool-summary" data-has-operations="true" open=""><summary><span class="chat-tool-summary-text">2 tool calls</span><span class="chat-tool-summary-collapse">‹ Collapse</span></summary><ul class="chat-tool-operations"><li data-has-target="true" data-failed="false" data-has-status="false"><span class="chat-tool-name">Read</span><code class="chat-tool-target">artifact-one.rs</code></li><li data-has-target="true" data-failed="true"><span class="chat-tool-name">Read</span><code class="chat-tool-target">fixture command</code><span class="chat-tool-operation-status" role="img" aria-label="Failed">✕</span></li></ul></details>',
   )
 })

@@ -13,6 +13,21 @@ it('renders code before the highlighter loads', () => {
   )
 })
 
+it('keeps line wrappers and whitespace when highlighting is unavailable', () => {
+  expect(
+    renderToStaticMarkup(
+      <SyntaxCodeBlock
+        code={'first line\n\nthird line\n'}
+        language="bash"
+        lineClassName="command-line"
+        highlightingEnabled={false}
+      />,
+    ),
+  ).toBe(
+    '<pre class="syntax-code-block" data-language="bash"><code class="language-bash"><span class="command-line">first line</span>\n<span class="command-line"></span>\n<span class="command-line">third line</span>\n<span class="command-line"></span></code></pre>',
+  )
+})
+
 it('leaves unsupported languages without syntax tokens', async () => {
   const { highlightCode } = await import('./syntax-highlighter')
 

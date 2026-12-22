@@ -22,6 +22,16 @@ const conversationWidthDecorator: Decorator = (Story) => (
   </div>
 )
 
+const phoneWidthDecorator: Decorator = (Story) => (
+  <div
+    className="conversation-pane"
+    data-mobile="true"
+    style={{ boxSizing: 'border-box', width: 'min(100%, 390px)' }}
+  >
+    <Story />
+  </div>
+)
+
 const meta = {
   component: ToolSummary,
   args: {
@@ -180,6 +190,77 @@ export const ThinkingWithoutToolsFormsItsOwnSummary: Story = {
     ],
   },
   decorators: [conversationWidthDecorator],
+}
+
+export const EightShellLinesNeedNoExpansion: Story = {
+  name: 'eight shell lines appear without an expansion button',
+  args: {
+    open: true,
+    operations: [
+      {
+        tool: 'Bash',
+        target: [
+          'printf "first fixture line"',
+          'printf "second fixture line"',
+          'printf "third fixture line"',
+          'printf "fourth fixture line"',
+          'printf "fifth fixture line"',
+          'printf "sixth fixture line"',
+          'printf "seventh fixture line"',
+          'printf "eighth fixture line"',
+        ].join('\n'),
+        failed: false,
+      },
+    ],
+  },
+}
+
+export const NineShellLinesCanExpand: Story = {
+  name: 'nine shell lines reveal the remaining line when expanded',
+  args: {
+    open: true,
+    operations: [
+      {
+        tool: 'CommandExecution',
+        target: [
+          'printf "first fixture line"',
+          'printf "second fixture line"',
+          'printf "third fixture line"',
+          'printf "fourth fixture line"',
+          'printf "fifth fixture line"',
+          'printf "sixth fixture line"',
+          'printf "seventh fixture line"',
+          'printf "eighth fixture line"',
+          'printf "ninth fixture line"',
+        ].join('\n'),
+        failed: false,
+      },
+    ],
+  },
+}
+
+export const LongShellLineWrapsOnPhone: Story = {
+  name: 'a long shell line wraps inside a phone sized conversation',
+  args: {
+    open: true,
+    operations: [{ tool: 'bash', target: 'x'.repeat(300), failed: false }],
+  },
+  decorators: [phoneWidthDecorator],
+}
+
+export const ShellAndFileRowsStayAligned: Story = {
+  name: 'shell and file rows share the same tool name column',
+  args: {
+    open: true,
+    operations: [
+      {
+        tool: 'Bash',
+        target: "printf '%s\\n' 'fixture output' | sort",
+        failed: false,
+      },
+      { tool: 'Read', target: 'fixture/source.rs', failed: false },
+    ],
+  },
 }
 
 export const ThoughtRowsUseTouchSizedTargetsOnIPhone: Story = {

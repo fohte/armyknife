@@ -2,6 +2,7 @@ import '#components/tool-summary.css'
 
 import { type ReactNode, useState } from 'react'
 
+import { SyntaxCodeBlock } from '#components/syntax-code-block'
 import type { ToolGroupItem, ToolOperation } from '#types'
 
 type ToolSummaryOperation = Omit<ToolOperation, 'target'> & {
@@ -20,6 +21,16 @@ const fileEditToolNames = new Set([
   'fileChange',
 ])
 
+const shellCommandToolNames = new Set([
+  'Bash',
+  'bash',
+  'exec',
+  'shell',
+  'Shell',
+  'CommandExecution',
+  'commandExecution',
+])
+
 type ToolSummaryProps = {
   summary: string
   operations: readonly ToolSummaryOperation[]
@@ -34,21 +45,65 @@ type ToolOperationRowProps = {
   operation: ToolSummaryOperation
   failedSuffix: string | undefined
   showOperationStatus: boolean
+  isOpen: boolean
+}
+
+function ShellCommandTarget({
+  command,
+  highlightingEnabled,
+}: {
+  command: string
+  highlightingEnabled: boolean
+}) {
+  const [showAll, setShowAll] = useState(false)
+  const lines = command.split('\n')
+  const lineCount = lines.length - (command.endsWith('\n') ? 1 : 0)
+  const hasMore = lineCount > 8
+  const displayCode =
+    hasMore && !showAll ? lines.slice(0, 8).join('\n') : command
+
+  return (
+    <div className="chat-tool-shell-target">
+      <SyntaxCodeBlock
+        className="chat-tool-shell-code"
+        code={command}
+        displayCode={displayCode}
+        language="bash"
+        lineClassName="chat-tool-shell-line"
+        highlightingEnabled={highlightingEnabled}
+      />
+      {hasMore && !showAll ? (
+        <button
+          className="chat-tool-shell-expand"
+          onClick={() => {
+            setShowAll(true)
+          }}
+          type="button"
+        >
+          Show all {lineCount} lines
+        </button>
+      ) : null}
+    </div>
+  )
 }
 
 function ToolOperationRow({
   operation,
   failedSuffix,
   showOperationStatus,
+  isOpen,
 }: ToolOperationRowProps) {
+  const target =
+    typeof operation.target === 'string' && operation.target.length > 0
+      ? operation.target
+      : undefined
+  const hasTarget = target !== undefined
+  const isShellCommand = shellCommandToolNames.has(operation.tool)
   return (
     <li
-      data-has-target={
-        typeof operation.target === 'string' && operation.target.length > 0
-          ? 'true'
-          : 'false'
-      }
+      data-has-target={hasTarget ? 'true' : 'false'}
       data-failed={operation.failed === true ? 'true' : 'false'}
+      data-shell-command={isShellCommand && hasTarget ? 'true' : undefined}
       data-has-status={
         !showOperationStatus ||
         (operation.failed === undefined && failedSuffix !== undefined)
@@ -57,8 +112,12 @@ function ToolOperationRow({
       }
     >
       <span className="chat-tool-name">{operation.tool}</span>
-      {typeof operation.target === 'string' && operation.target.length > 0 ? (
-        <code className="chat-tool-target">{operation.target}</code>
+      {hasTarget ? (
+        isShellCommand ? (
+          <ShellCommandTarget command={target} highlightingEnabled={isOpen} />
+        ) : (
+          <code className="chat-tool-target">{target}</code>
+        )
       ) : null}
       {showOperationStatus &&
       (operation.failed !== undefined || failedSuffix === undefined) ? (
@@ -208,6 +267,7 @@ export function ToolSummary({
                 operation={item}
                 failedSuffix={undefined}
                 showOperationStatus={showOperationStatus}
+                isOpen={isOpen}
               />
             ),
           )}
@@ -220,6 +280,7 @@ export function ToolSummary({
               operation={operation}
               failedSuffix={failedSuffix}
               showOperationStatus={showOperationStatus}
+              isOpen={isOpen}
             />
           ))}
         </ul>

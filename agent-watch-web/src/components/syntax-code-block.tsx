@@ -11,6 +11,8 @@ type SyntaxCodeBlockProps = {
   displayCode?: string
   language: string
   className?: string
+  lineClassName?: string
+  highlightingEnabled?: boolean
   children?: ReactNode
   links?: SyntaxCodeBlockLink[]
   copyable?: boolean
@@ -120,11 +122,35 @@ function renderHighlightedCode(
   return rendered
 }
 
+function renderHighlightedLines(
+  code: string,
+  result: TokensResult,
+  lineClassName: string,
+): ReactNode[] | null {
+  const tokens = flattenTokens(result)
+  if (tokens.map((token) => token.content).join('') !== code) return null
+
+  let offset = 0
+  return code.split('\n').flatMap((line, index, lines) => {
+    const start = offset
+    const end = start + line.length
+    offset = end + 1
+    return [
+      <span className={lineClassName} key={String(index)}>
+        {renderTokenRange(tokens, start, end)}
+      </span>,
+      ...(index < lines.length - 1 ? ['\n'] : []),
+    ]
+  })
+}
+
 export function SyntaxCodeBlock({
   code,
   displayCode,
   language,
   className,
+  lineClassName,
+  highlightingEnabled = true,
   children,
   links = [],
   copyable = false,
@@ -141,9 +167,13 @@ export function SyntaxCodeBlock({
   const highlightedContent =
     highlighted === null
       ? null
-      : renderHighlightedCode(visibleCode, highlighted, links)
+      : lineClassName === undefined
+        ? renderHighlightedCode(visibleCode, highlighted, links)
+        : renderHighlightedLines(visibleCode, highlighted, lineClassName)
 
   useEffect(() => {
+    if (!highlightingEnabled) return
+
     let active = true
     void import('./syntax-highlighter')
       .then(({ highlightCode }) => highlightCode(visibleCode, language))
@@ -164,7 +194,17 @@ export function SyntaxCodeBlock({
     return () => {
       active = false
     }
-  }, [visibleCode, language])
+  }, [visibleCode, language, highlightingEnabled])
+
+  const plainContent =
+    lineClassName === undefined
+      ? (children ?? visibleCode)
+      : visibleCode.split('\n').flatMap((line, index, lines) => [
+          <span className={lineClassName} key={String(index)}>
+            {line}
+          </span>,
+          ...(index < lines.length - 1 ? ['\n'] : []),
+        ])
 
   const pre = (
     <pre
@@ -172,7 +212,7 @@ export function SyntaxCodeBlock({
       data-language={language}
     >
       <code className={`language-${language}`}>
-        {highlightedContent ?? children ?? visibleCode}
+        {highlightedContent ?? plainContent}
       </code>
     </pre>
   )
