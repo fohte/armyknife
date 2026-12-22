@@ -8,8 +8,6 @@
 
 Register provider hooks once. Keep existing entries in each file and add these commands under its top-level `hooks` object.
 
-Existing hook registrations using `a agent hook <event> [--engine <engine>]` remain accepted during migration.
-
 ### Claude Code
 
 Add the following entries to `~/.claude/settings.json`:
