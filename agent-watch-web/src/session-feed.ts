@@ -77,7 +77,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
 
-function isSession(value: unknown): value is Session {
+export function isSession(value: unknown): value is Session {
   if (!isRecord(value)) {
     return false
   }

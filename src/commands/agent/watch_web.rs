@@ -15,6 +15,7 @@ mod limits;
 mod messages;
 mod model_options;
 mod paths;
+mod references;
 mod repository_component;
 mod repository_labels;
 mod restart;
@@ -601,6 +602,11 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
             session_enrichment.clone(),
             session_action_locks.clone(),
         ))
+        .merge(references::router(sessions::ReferencedSessions::new(
+            read_store.clone(),
+            session_enrichment.clone(),
+            loaders.clone(),
+        )))
         .merge(sessions::router(
             read_store.clone(),
             session_enrichment,
@@ -1038,6 +1044,46 @@ mod tests {
                 expected_status,
                 expected_content_type.map(str::to_owned),
                 expected_body.to_owned(),
+            )
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn references_route_answers_a_request_for_nothing(
+        isolated_read_store: IsolatedReadStore,
+    ) {
+        let request = Request::builder()
+            .method("POST")
+            .uri("/api/references")
+            .header(HOST, "localhost")
+            .header(ORIGIN, "http://localhost")
+            .header(CONTENT_TYPE, "application/json")
+            .body(Body::from("{}"))
+            .unwrap();
+
+        let response = app(
+            isolated_read_store.store,
+            watch::channel(false).1,
+            SessionStoreWatch {
+                events: tokio::sync::broadcast::channel(1).1,
+                available: true,
+                sessions_dir: None,
+            },
+            watch::channel(false).1,
+            None,
+            super::actions::SessionActionLocks::default(),
+        )
+        .oneshot(request)
+        .await
+        .unwrap();
+
+        assert_eq!(
+            response_snapshot(response).await,
+            (
+                StatusCode::OK,
+                Some("application/json".to_owned()),
+                r#"{"sessions":[]}"#.to_owned(),
             )
         );
     }

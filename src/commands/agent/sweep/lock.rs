@@ -6,21 +6,23 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 
+use crate::shared::file_lock::LockedFile;
+
 /// Held while sessions are acted on: by a one-shot run for its whole length,
 /// and by the daemon for each wake-up.
-pub(super) async fn lock_pass(sessions_dir: &Path) -> Result<File> {
+pub(super) async fn lock_pass(sessions_dir: &Path) -> Result<LockedFile> {
     let file = open(sessions_dir, "sweep.lock")?;
     // The holder may be a whole sweep run, too long to block a runtime thread.
-    tokio::task::spawn_blocking(move || file.lock().map(|()| file))
+    tokio::task::spawn_blocking(move || file.lock().map(|()| LockedFile::new(file)))
         .await?
         .context("locking the sweep pass")
 }
 
 /// Held for the daemon's whole life so that only one runs.
-pub(super) fn lock_daemon(sessions_dir: &Path) -> Result<File> {
+pub(super) fn lock_daemon(sessions_dir: &Path) -> Result<LockedFile> {
     let file = open(sessions_dir, "sweep-daemon.lock")?;
     match file.try_lock() {
-        Ok(()) => Ok(file),
+        Ok(()) => Ok(LockedFile::new(file)),
         Err(TryLockError::WouldBlock) => bail!("another sweep daemon is already running"),
         Err(TryLockError::Error(error)) => Err(error).context("locking the sweep daemon"),
     }
@@ -59,6 +61,26 @@ mod tests {
     }
 
     #[rstest]
+    #[tokio::test]
+    async fn unlocks_a_pass_while_a_cloned_descriptor_remains_open() {
+        let dir = TempDir::new().unwrap();
+        let lock = lock_pass(dir.path()).await.unwrap();
+        let cloned_file = lock.try_clone().unwrap();
+        drop(lock);
+
+        let probe = File::options()
+            .write(true)
+            .open(dir.path().join("sweep.lock"))
+            .unwrap();
+        let probe_is_unlocked = probe
+            .try_lock()
+            .map_err(|error| std::io::Error::from(error).kind());
+
+        assert_eq!(probe_is_unlocked, Ok(()));
+        drop(cloned_file);
+    }
+
+    #[rstest]
     fn allows_one_daemon_at_a_time() {
         let dir = TempDir::new().unwrap();
         let try_lock = || {
@@ -67,6 +89,7 @@ mod tests {
                 .map_err(|error| error.to_string())
         };
         let first = lock_daemon(dir.path()).unwrap();
+        let cloned_file = first.try_clone().unwrap();
 
         let while_held = try_lock();
         drop(first);
@@ -79,5 +102,6 @@ mod tests {
                 Ok(())
             ),
         );
+        drop(cloned_file);
     }
 }

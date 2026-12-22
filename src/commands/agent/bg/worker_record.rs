@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use super::super::bg_storage;
 use crate::shared::cache;
+use crate::shared::file_lock::LockedFile;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) enum WorkerRecordData {
@@ -66,7 +67,7 @@ impl WorkerRecordData {
 
 pub(super) struct WorkerRecord {
     // Keeping this descriptor open holds the advisory lock for the worker's lifetime.
-    _file: File,
+    _file: LockedFile,
     path: PathBuf,
 }
 
@@ -111,7 +112,7 @@ fn create_in(root: &Path, session_id: &str, data: &WorkerRecordData) -> Result<W
         .and_then(|name| name.to_str())
         .context("worker record path has no file name")?;
     let temp_path = dir.join(format!(".{file_name}.{}.tmp", Uuid::new_v4()));
-    let mut file = OpenOptions::new()
+    let file = OpenOptions::new()
         .read(true)
         .write(true)
         .create_new(true)
@@ -122,17 +123,21 @@ fn create_in(root: &Path, session_id: &str, data: &WorkerRecordData) -> Result<W
         // Scanners can only see the path after its lock is already held.
         file.lock()
             .with_context(|| format!("failed to lock worker record: {}", temp_path.display()))?;
-        serde_json::to_writer(&mut file, data)?;
-        file.write_all(b"\n")?;
+        let file = LockedFile::new(file);
+        let mut writer = &*file;
+        serde_json::to_writer(&mut writer, data)?;
+        writer.write_all(b"\n")?;
         fs::rename(&temp_path, &path)
             .with_context(|| format!("failed to publish worker record: {}", path.display()))?;
-        Ok(())
+        Ok(file)
     })();
-    if let Err(error) = result {
-        let _ = fs::remove_file(&temp_path);
-        return Err(error);
+    match result {
+        Ok(file) => Ok(WorkerRecord { _file: file, path }),
+        Err(error) => {
+            let _ = fs::remove_file(&temp_path);
+            Err(error)
+        }
     }
-    Ok(WorkerRecord { _file: file, path })
 }
 
 fn remove_record(path: &Path) -> Result<()> {
@@ -192,11 +197,12 @@ pub(super) fn recover_in(
                 return Err(error).with_context(|| format!("failed to lock {}", path.display()));
             }
         }
+        let file = LockedFile::new(file);
         // The worker may have removed the path after this scan opened its descriptor.
         if !same_file(&path, &file)? {
             continue;
         }
-        let data: WorkerRecordData = match serde_json::from_reader(&file) {
+        let data: WorkerRecordData = match serde_json::from_reader(&*file) {
             Ok(data) => data,
             Err(error) => {
                 tracing::warn!(
@@ -295,6 +301,10 @@ mod tests {
         let (_directory, root) = temp_storage;
         let record = create_in(&root, SESSION_ID, &auto_data()).expect("record should be created");
         let record_path = record.path.clone();
+        let cloned_file = record
+            ._file
+            .try_clone()
+            .expect("worker record file should clone");
         drop(record);
         let mut recovered = Vec::new();
 
@@ -308,6 +318,7 @@ mod tests {
             (found, recovered, record_path.exists()),
             (true, vec![TASK_ID.to_owned()], false)
         );
+        drop(cloned_file);
     }
 
     #[rstest]
