@@ -14522,11 +14522,11 @@ it('keeps following the bottom when a resolved card and reply arrive together', 
     [...messages.slice(0, 1), resolvedCard, ...messages.slice(1), firstReply],
     0,
   )
-  const afterFirstReply = () => ({
+  const afterFirstReply = {
     scrollTop: scroll.scrollTop,
     atBottom:
       scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= 24,
-  })
+  }
 
   setHeight(862)
   renderConversationMessages(
@@ -14541,7 +14541,7 @@ it('keeps following the bottom when a resolved card and reply arrive together', 
   )
 
   const actual = () => ({
-    afterFirstReply: afterFirstReply(),
+    afterFirstReply,
     afterNextReply: scroll.scrollTop,
   })
   expect(actual()).toEqual({
