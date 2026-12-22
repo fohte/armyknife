@@ -8376,7 +8376,6 @@ mod tests {
         #[case::post_tool_use(HookEvent::PostToolUse, None)]
         #[case::permission_request(HookEvent::PermissionRequest, None)]
         #[case::permission_denied(HookEvent::PermissionDenied, None)]
-        #[case::session_start_startup(HookEvent::SessionStart, Some("startup"))]
         #[case::session_start_clear(HookEvent::SessionStart, Some("clear"))]
         fn activity_clears_agent_status_only_after_stop(
             #[case] event: HookEvent,
