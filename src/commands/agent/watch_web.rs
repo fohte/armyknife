@@ -16,6 +16,8 @@ mod messages;
 mod model_options;
 mod paths;
 mod references;
+mod repository_component;
+mod repository_labels;
 mod restart;
 mod review_document;
 mod rewind;
@@ -623,6 +625,7 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
         .merge(freeze_profiler::router())
         .merge(directories::router())
         .merge(model_options::router())
+        .merge(repository_labels::router())
         .merge(events::router(
             read_store,
             enrichment_updates,

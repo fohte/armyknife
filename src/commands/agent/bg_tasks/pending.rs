@@ -262,6 +262,41 @@ pub(crate) fn scan_pending_in(tasks_root: &Path, session_id: &str) -> Result<Pen
     })
 }
 
+/// Returns the processes named by the session's task markers, or `None` when it
+/// has none. Unlike the scans above, this never removes a stale marker.
+pub(crate) fn marker_pids_in(tasks_root: &Path, session_id: &str) -> Result<Option<Vec<u32>>> {
+    let dir = session_tasks_dir(tasks_root, session_id);
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(error).with_context(|| format!("failed to read {}", dir.display()));
+        }
+    };
+
+    let mut pids = None;
+    for entry in entries {
+        let path = entry
+            .with_context(|| format!("failed to read an entry in {}", dir.display()))?
+            .path();
+        if path
+            .extension()
+            .is_none_or(|extension| extension != "pending")
+        {
+            continue;
+        }
+        let pids = pids.get_or_insert_with(Vec::new);
+        // A marker being written or removed just now names no process yet.
+        if let Ok(content) = fs::read_to_string(&path)
+            && let Ok(record) = serde_json::from_str::<TaskRecord>(&content)
+        {
+            let named = [record.parent_pid, record.worker_pid, record.command_pid];
+            pids.extend(named.into_iter().flatten());
+        }
+    }
+    Ok(pids)
+}
+
 /// Keeps the pending-task check and its lifecycle action atomic with task registration.
 pub(crate) fn with_pending_scan_in<T>(
     tasks_root: &Path,
@@ -357,8 +392,8 @@ mod tests {
 
     use super::super::registry::marker_path;
     use super::{
-        PendingTask, command_pid_is_alive, pending_marker_sessions_in, pending_tasks_in,
-        try_pending_task_in,
+        PendingTask, command_pid_is_alive, marker_pids_in, pending_marker_sessions_in,
+        pending_tasks_in, try_pending_task_in,
     };
     use crate::shared::hex;
 
@@ -375,6 +410,46 @@ mod tests {
             command_pid_is_alive(command_pid, |_| process_alive),
             expected,
         );
+    }
+
+    #[rstest]
+    #[case::no_marker(&[], None)]
+    #[case::other_files_only(&[("notes.txt", "{}")], None)]
+    #[case::processes_of_every_marker(
+        &[
+            (
+                "a1b2c3d4-e5f6-4789-8abc-def012345678.pending",
+                r#"{"parent_pid":41,"worker_pid":null,"command_pid":43}"#,
+            ),
+            (
+                "b2c3d4e5-f6a7-4890-9bcd-ef0123456789.pending",
+                r#"{"worker_pid":42}"#,
+            ),
+        ],
+        Some(vec![41, 42, 43])
+    )]
+    #[case::half_written_marker(
+        &[("a1b2c3d4-e5f6-4789-8abc-def012345678.pending", "{")],
+        Some(vec![])
+    )]
+    fn lists_the_processes_named_by_markers(
+        #[case] files: &[(&str, &str)],
+        #[case] expected: Option<Vec<u32>>,
+    ) {
+        let tasks_root = TempDir::new().expect("task registry directory should be created");
+        let directory = tasks_root.path().join(hex::encode(b"fixture-session"));
+        for (name, content) in files {
+            fs::create_dir_all(&directory).expect("session directory should be created");
+            fs::write(directory.join(name), content).expect("file should be written");
+        }
+
+        let mut pids =
+            marker_pids_in(tasks_root.path(), "fixture-session").expect("markers should be read");
+        if let Some(pids) = &mut pids {
+            pids.sort_unstable();
+        }
+
+        assert_eq!(pids, expected);
     }
 
     #[test]
