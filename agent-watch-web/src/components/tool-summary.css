@@ -79,21 +79,21 @@
 .chat-tool-operations li {
   display: grid;
   min-width: 0;
-  grid-template-columns: 44px minmax(0, 1fr) 16px;
+  grid-template-columns: 56px minmax(0, 1fr) 16px;
   align-items: baseline;
   gap: 3px 12px;
 }
 
 .chat-tool-operations li[data-has-target='false'] {
-  grid-template-columns: 44px 16px;
+  grid-template-columns: 56px 16px;
 }
 
 .chat-tool-operations li[data-has-target='true'][data-has-status='false'] {
-  grid-template-columns: 44px minmax(0, 1fr);
+  grid-template-columns: 56px minmax(0, 1fr);
 }
 
 .chat-tool-operations li[data-has-target='false'][data-has-status='false'] {
-  grid-template-columns: 44px;
+  grid-template-columns: 56px;
 }
 
 .chat-tool-operations .chat-tool-thought {
@@ -104,8 +104,8 @@
 .chat-tool-thought details > summary {
   display: grid;
   min-width: 0;
-  grid-template-columns: max-content minmax(0, 1fr) 10px;
-  gap: 3px 8px;
+  grid-template-columns: 56px minmax(0, 1fr) 16px;
+  gap: 3px 12px;
   list-style: none;
 }
 
@@ -147,7 +147,7 @@
 
 .chat-tool-thought-full {
   display: none;
-  margin: 4px 0 4px 56px;
+  margin: 4px 0 4px 68px;
   color: var(--aw-text-body);
   font-size: 12.5px;
   white-space: pre-wrap;
@@ -176,6 +176,67 @@
   font-family: var(--font-mono);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.chat-tool-shell-target {
+  min-width: 0;
+  margin: 2px 0;
+}
+
+.syntax-code-block.chat-tool-shell-code {
+  display: block;
+  overflow: hidden;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--aw-text-body);
+  font-size: 11.5px;
+  line-height: 19px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.syntax-code-block.chat-tool-shell-code code {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.chat-tool-shell-line {
+  display: block;
+  min-height: 19px;
+  padding-inline-start: 2ch;
+  text-indent: -2ch;
+  overflow-wrap: anywhere;
+}
+
+.chat-tool-shell-expand {
+  display: block;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--aw-text-muted);
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: #52525b;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.conversation-pane[data-mobile='true'] .syntax-code-block.chat-tool-shell-code {
+  font-size: 12px;
+}
+
+.conversation-pane[data-mobile='true'] .chat-tool-shell-expand {
+  min-height: 44px;
+  font-size: 13px;
+}
+
+.conversation-pane[data-mobile='true'] .chat-tool-thought-full {
+  margin-left: 0;
 }
 
 .chat-tool-operation-status {
