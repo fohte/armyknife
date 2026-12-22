@@ -105,26 +105,36 @@ mod tests {
 
     #[rstest]
     #[case::never_launched(Launch::Absent, false)]
-    #[case::still_running(Launch::Running, true)]
-    #[case::just_finished(Launch::Finished, true)]
+    #[case::running_past_the_grace_period(Launch::Running, true)]
+    #[case::just_finished_after_a_long_launch(Launch::Finished, true)]
     #[case::finished_long_ago(Launch::Expired, false)]
     #[case::failed(Launch::Failed, false)]
     fn detects_a_recent_launch(#[case] launch: Launch, #[case] expected: bool) {
         let git_dir = tempfile::tempdir().unwrap();
         let place = || WorktreeLaunchMarker::place(git_dir.path()).unwrap();
+        // An aged marker only counts through its lock or a later `finish`.
+        let age = || {
+            open_lock_file(&git_dir.path().join(MARKER_FILE_NAME), "test")
+                .unwrap()
+                .set_modified(SystemTime::now() - GRACE_PERIOD - Duration::from_secs(1))
+                .unwrap();
+        };
         let _running = match launch {
             Launch::Absent => None,
-            Launch::Running => Some(place()),
+            Launch::Running => {
+                let marker = place();
+                age();
+                Some(marker)
+            }
             Launch::Finished => {
-                place().finish();
+                let marker = place();
+                age();
+                marker.finish();
                 None
             }
             Launch::Expired => {
                 place().finish();
-                open_lock_file(&git_dir.path().join(MARKER_FILE_NAME), "test")
-                    .unwrap()
-                    .set_modified(SystemTime::now() - GRACE_PERIOD - Duration::from_secs(1))
-                    .unwrap();
+                age();
                 None
             }
             Launch::Failed => {
