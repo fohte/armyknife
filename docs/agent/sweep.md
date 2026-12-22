@@ -55,7 +55,7 @@ Only one daemon can run at a time, and it takes turns with `a agent sweep run`. 
 
 For each open pull request that `Stopped` or `Paused` sessions wait on, the daemon holds one [GitHub Event Streams](https://docs.github.com/en/integrations/how-tos/using-github-event-streams) subscription. It checks the pull request again on each event and each time the stream connects, as events sent while disconnected are not replayed. A subscription expires after 24 hours; the daemon then checks the pull request and subscribes again if it is still open. It deletes a subscription once no session waits on the pull request, for example after a session is closed or resumed, and deletes at startup those an earlier daemon left behind. A dry run subscribes to nothing.
 
-Event Streams is in public preview: GitHub admits accounts from a waitlist and limits each to 100 subscriptions. When it refuses a subscription or its stream, the daemon logs `agent.sweep.pull_request_subscribe_failed` or `agent.sweep.pull_request_stream_failed` and tries again only at the next check of that session, without falling back to periodic checks. A stream refused after it has connected is instead treated as an expired subscription.
+Event Streams is in public preview: GitHub admits accounts from a waitlist and limits each to 100 subscriptions. When it refuses a subscription or its stream, the daemon logs `agent.sweep.pull_request_subscribe_failed` or `agent.sweep.pull_request_stream_failed` and tries again only at the next check of that session, without falling back to periodic checks. A stream refused after it has connected is instead treated as an expired subscription. A subscription request still rate-limited after five retries counts as refused.
 
 ## Investigating a sweep
 
