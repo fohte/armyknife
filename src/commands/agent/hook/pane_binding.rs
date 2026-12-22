@@ -11,13 +11,12 @@
 use std::path::Path;
 
 use crate::commands::agent::pane::process::{
-    has_parent_agent_process, pane_has_live_agent_process,
+    has_parent_agent_process, pane_tree_has_agent_process,
 };
 use crate::commands::agent::store;
 use crate::commands::agent::types::{
     Engine, HookInput, TMUX_SESSION_OPTION, TMUX_SESSION_OPTION_LEGACY,
 };
-use crate::infra::process::ProcessSnapshot;
 use crate::infra::tmux::{self, PaneInfo, PaneInfoWithOption};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -125,18 +124,9 @@ pub(super) fn has_other_session_on_pane(
 
 fn find_by_session_option(session_id: &str) -> Option<PaneInfo> {
     let panes = tmux::list_all_panes_with_option(TMUX_SESSION_OPTION, TMUX_SESSION_OPTION_LEGACY);
-    if !panes
-        .iter()
-        .any(|pane| pane.option_value.as_deref() == Some(session_id))
-    {
-        return None;
-    }
-
-    let snapshot = ProcessSnapshot::capture()?;
     let pane_id = unique_live_pane_for_session(&panes, session_id, |pane_id| {
-        tmux::get_pane_pid(pane_id).is_some_and(|pane_pid| {
-            pane_has_live_agent_process(pane_pid, Engine::Codex, Some(&snapshot))
-        })
+        tmux::get_pane_pid(pane_id)
+            .is_some_and(|pane_pid| pane_tree_has_agent_process(pane_pid, Engine::Codex))
     })?;
 
     tmux::get_pane_info_by_pane_id(pane_id)

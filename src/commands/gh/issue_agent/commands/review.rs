@@ -221,6 +221,7 @@ fn review_exit_code(
         &[
             ReviewDocumentAction::PostComment,
             ReviewDocumentAction::UpdateIssue,
+            ReviewDocumentAction::CreateIssue,
         ],
     )
 }
@@ -355,6 +356,8 @@ mod tests {
     #[rstest]
     #[case::comment_posted(true, Some(ReviewDocumentAction::PostComment), true, 5)]
     #[case::issue_updated(true, Some(ReviewDocumentAction::UpdateIssue), true, 5)]
+    // Creating the issue consumes the approval record.
+    #[case::issue_created(false, Some(ReviewDocumentAction::CreateIssue), true, 5)]
     #[case::unrelated_successful_action_does_not_approve(
         false,
         Some(ReviewDocumentAction::CreatePr),
@@ -376,6 +379,12 @@ mod tests {
     #[case::failed_issue_update_with_approval_record(
         true,
         Some(ReviewDocumentAction::UpdateIssue),
+        false,
+        1
+    )]
+    #[case::failed_issue_creation_with_approval_record(
+        true,
+        Some(ReviewDocumentAction::CreateIssue),
         false,
         1
     )]
