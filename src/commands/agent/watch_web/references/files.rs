@@ -276,9 +276,13 @@ mod tests {
             ))
             .unwrap();
 
+        let none = json!({"found": [], "failed": []});
         assert_eq!(
             respond(&repo, request).await,
-            (StatusCode::OK, json!({"sessions": [], "files": [found]})),
+            (
+                StatusCode::OK,
+                json!({"sessions": [], "files": [found], "tasks": none, "github": none}),
+            ),
         );
     }
 
