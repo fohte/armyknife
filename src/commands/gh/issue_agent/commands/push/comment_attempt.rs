@@ -70,7 +70,7 @@ pub(super) fn load_attempts(
         };
         let posted =
             find_posted_comment(&attempt.body, remote_comments, &ctx.current_user, &attempt);
-        if attempt.body != comment.body {
+        if !comment_bodies_equal(&attempt.body, &comment.body) {
             if let Some(posted) = posted {
                 if !dry_run {
                     post_attempt::remove(&path)?;
