@@ -33,6 +33,7 @@ import { UNTITLED_SESSION_TITLE } from '#components/session-heading'
 import { SessionStatusPanel } from '#components/session-status-panel'
 import { clearSessionAttachments } from '#components/use-composer-message'
 import { useConversationMessageHighlight } from '#components/use-conversation-message-highlight'
+import { useConversationPaneActionsData } from '#components/use-conversation-pane-actions-data'
 import { useConversationPaneResumeRetry } from '#components/use-conversation-pane-resume-retry'
 import { useConversationStatusPanel } from '#components/use-conversation-status-panel'
 import { useSessionLinkTargets } from '#session-link-targets'
@@ -43,6 +44,7 @@ import {
 import type {
   BackgroundTask,
   ChatItem,
+  ConversationResponse,
   PendingCard,
   RewindMode,
   Session,
@@ -131,6 +133,115 @@ const actions: SessionActions = {
   openInTerminal: true,
   rewind: false,
 }
+
+it('does not confirm pending operations from another session during an actions refresh', async () => {
+  const foreignSessionId = 'other-session'
+  const pendingOperations = [
+    {
+      id: 1,
+      operation: {
+        type: 'permission',
+        sessionId: foreignSessionId,
+        action: 'approve',
+        requestId: 'foreign-permission',
+      },
+      status: 'sent',
+    },
+    {
+      id: 2,
+      operation: {
+        type: 'answer',
+        sessionId: foreignSessionId,
+        requestId: 'foreign-question',
+        answers: { 'Which option?': 'First option' },
+      },
+      status: 'sent',
+    },
+    {
+      id: 3,
+      operation: {
+        type: 'proposal_answer',
+        sessionId: foreignSessionId,
+        seq: 5,
+        choice: 0,
+        comment: null,
+      },
+      status: 'sent',
+    },
+    {
+      id: 4,
+      operation: {
+        type: 'todo_resolve',
+        sessionId: foreignSessionId,
+        seq: 6,
+        resolution: 'completed',
+        comment: null,
+      },
+      status: 'sent',
+    },
+  ] satisfies ReturnType<typeof useSessionOperations>['pendingOperations']
+  const emptyConversation: ConversationResponse = {
+    messages: [],
+    backgroundTasks: [],
+    start: 0,
+    total: 0,
+    hasUnansweredProposal: false,
+    activeQuestionIndex: null,
+  }
+  const fetcher = vi.fn<typeof fetch>(() =>
+    Promise.resolve(jsonResponse(actions)),
+  )
+  const confirm = vi.fn<ReturnType<typeof useSessionOperations>['confirm']>()
+  const refreshFinished = vi.fn()
+  const setError = vi.fn<(message: string | null) => void>()
+  vi.stubGlobal('fetch', fetcher)
+
+  function ActionsRefreshHarness() {
+    const currentSessionId = useRef(session.id)
+    const conversationRef = useRef(emptyConversation)
+    const messageError = useRef<string | null>(null)
+    const { refreshActions } = useConversationPaneActionsData({
+      sessionId: session.id,
+      currentSessionId,
+      conversationRef,
+      pendingOperations,
+      messageError,
+      confirm,
+      setError,
+    })
+    useEffect(() => {
+      void refreshActions().then(refreshFinished)
+    }, [refreshActions])
+    return null
+  }
+
+  root = createRoot(container)
+  act(() => {
+    root?.render(<ActionsRefreshHarness />)
+  })
+  const refreshCompleted = await waitForState(
+    () => refreshFinished.mock.calls.length === 1,
+  )
+  if (!refreshCompleted)
+    throw new Error('Expected the actions refresh to finish')
+
+  function getRefreshResult() {
+    return {
+      requests: fetcher.mock.calls.map(([input, init]) => ({
+        url: requestUrl(input),
+        method: init?.method ?? 'GET',
+      })),
+      confirmedOperations: confirm.mock.calls.map(([operation]) => ({
+        type: operation.type,
+        sessionId: operation.sessionId,
+      })),
+    }
+  }
+  expect(getRefreshResult()).toEqual({
+    requests: [{ url: '/api/sessions/sample-session/actions', method: 'GET' }],
+    confirmedOperations: [],
+  })
+})
 
 it('retries a stuck resume through the session operation and Activity flow', async () => {
   let startup: 'stuck' | 'pending' = 'stuck'

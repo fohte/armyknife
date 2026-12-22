@@ -43,6 +43,7 @@ export function useConversationPaneActionsData({
       confirmedActions: SessionActions | null,
     ) => {
       for (const pending of pendingOperationsRef.current) {
+        if (pending.operation.sessionId !== sessionId) continue
         const isConfirmed = isConversationOperationConfirmed(
           confirmedConversation,
           pending.operation,
