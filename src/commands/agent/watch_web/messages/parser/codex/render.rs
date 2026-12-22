@@ -34,6 +34,7 @@ impl CodexParserState {
                             &mut items,
                             text.decode()?,
                             id,
+                            event.timestamp,
                         ) {
                             message_ids.record(turn_id.as_deref());
                         }
@@ -61,7 +62,7 @@ impl CodexParserState {
                         }
                     }
                     CodexEffect::Thinking { text } => {
-                        tools.record_thinking(text.decode()?, None);
+                        tools.record_thinking(text.decode()?, None, event.timestamp);
                     }
                     CodexEffect::TurnFailed { reason, timestamp } => {
                         tools.flush_into(&mut items);
@@ -80,7 +81,7 @@ impl CodexParserState {
                         });
                     }
                     CodexEffect::ToolAction(action) => {
-                        tools.record_codex_action(action.clone());
+                        tools.record_codex_action(action.clone(), event.timestamp);
                     }
                     CodexEffect::EditedFiles(paths) => {
                         tools.record_codex_edited_files(paths.clone());

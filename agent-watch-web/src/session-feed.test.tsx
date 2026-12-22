@@ -492,6 +492,7 @@ it('delivers session metadata and enriched pull request status', async () => {
           hasSessionTree: true,
           workType: 'release-guide',
           workTypeNavLabel: 'Guides',
+          workTypeDisplay: { icon: 'book', color: '#0c2238' },
           category: 'in_progress',
           activityStatus: 'waiting',
           waitingReason: 'waiting for a synthetic check',
@@ -537,6 +538,7 @@ it('delivers session metadata and enriched pull request status', async () => {
             hasSessionTree: true,
             workType: 'release-guide',
             workTypeNavLabel: 'Guides',
+            workTypeDisplay: { icon: 'book', color: '#0c2238' },
             category: 'in_progress',
             activityStatus: 'waiting',
             waitingReason: 'waiting for a synthetic check',
@@ -579,6 +581,10 @@ const invalidSessionCases: {
   { name: 'a non-boolean ended state', overrides: { isEnded: 'true' } },
   { name: 'a non-boolean closed state', overrides: { isClosed: 'true' } },
   {
+    name: 'a work type display without a color',
+    overrides: { workTypeDisplay: { icon: 'book' } },
+  },
+  {
     name: 'a non-boolean sweep-signaled state',
     overrides: { isSweepSignaled: 'true' },
   },
@@ -587,20 +593,16 @@ const invalidSessionCases: {
     overrides: { isPaused: false, vibeMode: { mode: 'inherited' } },
   },
   {
-    name: 'a negative review document count',
-    overrides: { reviewDocumentCount: -1 },
+    name: 'a non-array review document ID list',
+    overrides: { reviewDocumentIds: 'fixture-review' },
   },
   {
-    name: 'a fractional review document count',
-    overrides: { reviewDocumentCount: 1.5 },
+    name: 'a non-string review document ID',
+    overrides: { reviewDocumentIds: ['fixture-review', 7] },
   },
   {
     name: 'a non-boolean until-done needs-action marker',
     overrides: { untilDoneNeedsAction: 'true' },
-  },
-  {
-    name: 'a string review document count',
-    overrides: { reviewDocumentCount: '2' },
   },
   {
     name: 'a waiting until-done state without a task ID',
@@ -682,56 +684,57 @@ it.each(invalidSessionCases)(
 it.each([
   {
     name: 'a waiting state with saved targets',
-    untilDone: {
-      waiting: true,
-      taskId: 'sample-task-id',
-      targets: [untilDoneTarget],
+    fields: {
+      untilDone: {
+        waiting: true,
+        taskId: 'sample-task-id',
+        targets: [untilDoneTarget],
+      },
+      untilDoneNeedsAction: true,
     },
-    untilDoneNeedsAction: true,
   },
   {
     name: 'an idle state without targets',
-    untilDone: { waiting: false, targets: [] },
-    untilDoneNeedsAction: undefined,
+    fields: { untilDone: { waiting: false, targets: [] } },
   },
-])(
-  'accepts $name in the session feed',
-  async ({ untilDone, untilDoneNeedsAction }) => {
-    const source = new FakeEventSource()
-    const received = deferred<undefined>()
-    const waitingSession = {
-      ...session('sample-session', 'Sample session', 18),
-      untilDone,
-      ...(untilDoneNeedsAction === undefined ? {} : { untilDoneNeedsAction }),
-    }
-    const responses: unknown[] = []
-    const stop = startSessionFeed(
-      (response) => {
-        responses.push(response)
-        received.resolve(undefined)
-      },
-      () => {},
-      {
-        fetcher: vi
-          .fn<typeof fetch>()
-          .mockResolvedValue(
-            jsonResponse({ revision: 1, sessions: [waitingSession] }),
-          ),
-        createEventSource: () => source,
-      },
-    )
-
-    await received.promise
-    stop()
-
-    expect(responses).toEqual([
-      {
-        revision: 1,
-        sessions: [waitingSession],
-      },
-    ])
+  {
+    name: 'open review document IDs',
+    fields: { reviewDocumentIds: ['fixture-review-a', 'fixture-review-b'] },
   },
-)
+])('accepts $name in the session feed', async ({ fields }) => {
+  const source = new FakeEventSource()
+  const received = deferred<undefined>()
+  const acceptedSession = {
+    ...session('sample-session', 'Sample session', 18),
+    ...fields,
+  }
+  const responses: unknown[] = []
+  const stop = startSessionFeed(
+    (response) => {
+      responses.push(response)
+      received.resolve(undefined)
+    },
+    () => {},
+    {
+      fetcher: vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(
+          jsonResponse({ revision: 1, sessions: [acceptedSession] }),
+        ),
+      createEventSource: () => source,
+    },
+  )
+
+  await received.promise
+  stop()
+
+  expect(responses).toEqual([
+    {
+      revision: 1,
+      sessions: [acceptedSession],
+    },
+  ])
+})
 
 it('coalesces session events and refreshes when the stream reconnects', async () => {
   vi.useFakeTimers()

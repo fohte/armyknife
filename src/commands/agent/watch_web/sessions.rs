@@ -18,9 +18,6 @@ use super::session_enrichment::{
 };
 use crate::commands::agent::bg_tasks;
 use crate::commands::agent::proposal::ProposalBody;
-use crate::commands::agent::review_queue::{
-    ReviewDocumentQueue, review_document_queue_with_state_reader,
-};
 use crate::commands::agent::session_status;
 use crate::commands::agent::store;
 #[cfg(test)]
@@ -30,7 +27,9 @@ use crate::commands::agent::types::{
 };
 use crate::commands::agent::user_turn::{UserTurnKind, user_turns};
 use crate::commands::agent::vibe::VibeState;
-use crate::commands::agent::work_types::SessionWorkType;
+use crate::commands::agent::work_types::{
+    SessionWorkType, SessionWorkTypeView, WorkTypeDisplayView, work_type_views_by_session_id,
+};
 use crate::infra::github::{PrCiState, PrState};
 use crate::infra::tq::{TqClient, TqTaskDetails, TqTaskSearchResult, TqTaskSummary};
 use crate::shared::config::Config;
@@ -132,6 +131,7 @@ struct SessionRowView {
     engine: Engine,
     work_type: Option<String>,
     work_type_nav_label: Option<String>,
+    work_type_display: Option<WorkTypeDisplayView>,
     category: SessionCategory,
     kind: Option<SessionKind>,
     title: String,
@@ -145,7 +145,7 @@ struct SessionRowView {
 struct SessionRowDetails {
     category: SessionCategory,
     kind: Option<SessionKind>,
-    work_type_nav_label: Option<String>,
+    work_type_view: SessionWorkTypeView,
     title: String,
     preview: Option<String>,
     elapsed_seconds: u64,
@@ -160,7 +160,8 @@ impl SessionRowView {
             id: session.session_id.clone(),
             engine: session.engine,
             work_type: session.work_type.clone(),
-            work_type_nav_label: details.work_type_nav_label,
+            work_type_nav_label: details.work_type_view.nav_label,
+            work_type_display: details.work_type_view.display,
             category: details.category,
             kind: details.kind,
             title: details.title,
@@ -260,10 +261,8 @@ struct SessionView {
     todo_later_title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pending_card_revision: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    review_document_id: Option<String>,
-    #[serde(skip_serializing_if = "is_zero")]
-    review_document_count: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    review_document_ids: Vec<String>,
     // Side-table writes can change `/messages` without changing serialized session fields.
     #[serde(skip)]
     rev: i64,
@@ -298,7 +297,7 @@ pub(super) struct SessionSnapshot {
     web_states: Vec<store::WatchWebSessionState>,
     title_by_id: HashMap<String, String>,
     repo_by_id: HashMap<String, String>,
-    work_type_nav_labels_by_id: HashMap<String, Option<String>>,
+    work_type_views_by_id: HashMap<String, SessionWorkTypeView>,
     session_revisions: HashMap<String, i64>,
     agent_response_timestamps: HashMap<String, DateTime<Utc>>,
     unanswered_proposal_titles: HashMap<String, String>,
@@ -430,10 +429,6 @@ trait SessionSource: Clone + Send + Sync + 'static {
         }
     }
 
-    fn review_document_queue(&self, _session: &Session) -> ReviewDocumentQueue {
-        ReviewDocumentQueue::Unmanaged
-    }
-
     fn now(&self) -> DateTime<Utc>;
 }
 
@@ -486,12 +481,6 @@ impl SessionSource for LiveSessionSource {
 
     fn retain_session_pr_snapshots(&self, sessions: &[Session]) -> impl Future<Output = ()> + Send {
         self.enrichment.retain_session_pr_snapshots(sessions)
-    }
-
-    fn review_document_queue(&self, session: &Session) -> ReviewDocumentQueue {
-        review_document_queue_with_state_reader(session, |session_id| {
-            self.store.load_review_state(session_id)
-        })
     }
 
     fn now(&self) -> DateTime<Utc> {
@@ -608,12 +597,8 @@ async fn list_sessions<S: SessionSource>(
         .map(|turn| (turn.session.session_id.as_str(), turn.kind))
         .collect::<HashMap<_, _>>();
     let sessions_for_review_documents = response_sessions.clone();
-    let review_document_source = source.clone();
-    let review_document_states = tokio::task::spawn_blocking(move || {
-        super::review_document::review_document_session_states(
-            &sessions_for_review_documents,
-            |session| review_document_source.review_document_queue(session),
-        )
+    let review_document_ids = tokio::task::spawn_blocking(move || {
+        super::review_document::open_review_document_ids(&sessions_for_review_documents)
     })
     .await
     .map_err(|error| {
@@ -813,18 +798,18 @@ async fn list_sessions<S: SessionSource>(
                 .signed_duration_since(last_conversation_activity_at)
                 .num_seconds()
                 .max(0) as u64;
-            let work_type_nav_label = snapshot
-                .work_type_nav_labels_by_id
+            let work_type_view = snapshot
+                .work_type_views_by_id
                 .get(&session.session_id)
                 .cloned()
-                .flatten();
+                .unwrap_or_default();
             SessionView {
                 row: SessionRowView::new(
                     session,
                     SessionRowDetails {
                         category,
                         kind,
-                        work_type_nav_label,
+                        work_type_view,
                         title,
                         preview,
                         elapsed_seconds,
@@ -910,12 +895,10 @@ async fn list_sessions<S: SessionSource>(
                     .get(&session.session_id)
                     .and_then(|summary| summary.first_title.clone()),
                 pending_card_revision: pending_card_revisions.get(&session.session_id).cloned(),
-                review_document_id: review_document_states
+                review_document_ids: review_document_ids
                     .get(&session.session_id)
-                    .and_then(|state| state.editor_id.clone()),
-                review_document_count: review_document_states
-                    .get(&session.session_id)
-                    .map_or(0, |state| state.count),
+                    .cloned()
+                    .unwrap_or_default(),
                 rev: session_revisions
                     .get(&session.session_id)
                     .copied()
@@ -990,8 +973,9 @@ fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<Sessio
     let closed_session_ids = read_store.closed_session_ids()?;
 
     let mut config = config::load_config_or_default();
-    let work_type_nav_labels_by_id = crate::commands::agent::work_types::nav_labels_by_session_id(
-        &config,
+    let work_type_views_by_id = work_type_views_by_session_id(
+        &config.agent,
+        &config.repos,
         sessions.iter().map(|session| SessionWorkType {
             session_id: &session.session_id,
             cwd: &session.cwd,
@@ -1009,7 +993,7 @@ fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<Sessio
         web_states: read_store.watch_web_session_states()?,
         title_by_id,
         repo_by_id,
-        work_type_nav_labels_by_id,
+        work_type_views_by_id,
         session_revisions,
         agent_response_timestamps,
         unanswered_proposal_titles,
@@ -1120,7 +1104,7 @@ mod tests {
     };
     use crate::shared::config::{
         AgentStatusConfig, AgentStatusState, AgentWorkTypeColor, AgentWorkTypeConfig,
-        AgentWorkTypeNamedColor,
+        AgentWorkTypeMarkerConfig, AgentWorkTypeNamedColor,
     };
     use axum::body::{Body, to_bytes};
     use axum::http::{Request, StatusCode};
@@ -1257,13 +1241,12 @@ mod tests {
         session_revisions: HashMap<String, i64>,
         session_store_dir: Option<PathBuf>,
         agent_response_timestamps: HashMap<String, DateTime<Utc>>,
-        work_type_nav_labels: HashMap<String, String>,
+        work_types: HashMap<String, AgentWorkTypeConfig>,
+        work_type_fallback: Option<AgentWorkTypeMarkerConfig>,
         agent_statuses: HashMap<String, AgentStatusConfig>,
         message_loaders: super::super::messages::RouteLoaders,
         vibe_config: Arc<Config>,
         question_preview_error: bool,
-        review_document_queue_calls: Arc<AtomicUsize>,
-        review_document_queue_thread_id: Arc<Mutex<Option<std::thread::ThreadId>>>,
         now: DateTime<Utc>,
     }
 
@@ -1293,6 +1276,22 @@ mod tests {
                         self.pending_card_revisions.clone(),
                     ),
                 };
+            let agent_config = AgentConfig {
+                work_types: self.work_types.clone(),
+                work_type_fallback: self.work_type_fallback.clone(),
+                statuses: self.agent_statuses.clone(),
+                ..AgentConfig::default()
+            };
+            let work_type_views_by_id = work_type_views_by_session_id(
+                &agent_config,
+                &HashMap::new(),
+                self.all_sessions.iter().map(|session| SessionWorkType {
+                    session_id: &session.session_id,
+                    cwd: &session.cwd,
+                    work_type: session.work_type.as_deref(),
+                }),
+                &self.repo_by_id,
+            );
             Ok(SessionSnapshot {
                 revision,
                 sessions: self.sessions.clone(),
@@ -1301,41 +1300,14 @@ mod tests {
                 web_states: self.web_states.clone(),
                 title_by_id: self.title_by_id.clone(),
                 repo_by_id: self.repo_by_id.clone(),
-                work_type_nav_labels_by_id: self
-                    .all_sessions
-                    .iter()
-                    .filter_map(|session| {
-                        let work_type = session.work_type.as_deref()?;
-                        self.work_type_nav_labels
-                            .get(work_type)
-                            .map(|label| (session.session_id.clone(), Some(label.clone())))
-                    })
-                    .collect(),
+                work_type_views_by_id,
                 session_revisions,
                 agent_response_timestamps: self.agent_response_timestamps.clone(),
                 unanswered_proposal_titles: self.unanswered_proposal_titles.clone(),
                 unanswered_todo_titles: self.unanswered_todo_titles.clone(),
                 folded_todo_summaries: self.folded_todo_summaries.clone(),
                 pending_card_revisions,
-                agent_config: AgentConfig {
-                    work_types: self
-                        .work_type_nav_labels
-                        .iter()
-                        .map(|(work_type, nav_label)| {
-                            (
-                                work_type.clone(),
-                                AgentWorkTypeConfig {
-                                    icon: "◇".to_string(),
-                                    color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Cyan),
-                                    nav_label: Some(nav_label.clone()),
-                                    persistent: false,
-                                },
-                            )
-                        })
-                        .collect(),
-                    statuses: self.agent_statuses.clone(),
-                    ..AgentConfig::default()
-                },
+                agent_config,
                 vibe_config: self.vibe_config.clone(),
                 vibe_ancestor_loader: {
                     let archived_ancestors = self.archived_ancestors.clone();
@@ -1456,17 +1428,6 @@ mod tests {
             }
         }
 
-        fn review_document_queue(&self, _session: &Session) -> ReviewDocumentQueue {
-            self.review_document_queue_calls
-                .fetch_add(1, Ordering::Relaxed);
-            *self
-                .review_document_queue_thread_id
-                .lock()
-                .expect("review document queue thread lock should not be poisoned") =
-                Some(std::thread::current().id());
-            ReviewDocumentQueue::Unmanaged
-        }
-
         fn now(&self) -> DateTime<Utc> {
             self.now
         }
@@ -1487,15 +1448,21 @@ mod tests {
                 snapshot.agent_config.work_types.insert(
                     "fixture-work-type".to_string(),
                     AgentWorkTypeConfig {
-                        icon: "◇".to_string(),
+                        icon: "code".to_string(),
                         color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Cyan),
                         nav_label: Some("Synthetic label".to_string()),
                         persistent: false,
                     },
                 );
-                snapshot.work_type_nav_labels_by_id.insert(
+                snapshot.work_type_views_by_id.insert(
                     "child-session".to_string(),
-                    Some("Synthetic label".to_string()),
+                    SessionWorkTypeView {
+                        nav_label: Some("Synthetic label".to_string()),
+                        display: Some(WorkTypeDisplayView {
+                            icon: "code".to_string(),
+                            color: None,
+                        }),
+                    },
                 );
                 snapshot
                     .sessions
@@ -1712,7 +1679,8 @@ mod tests {
             session_revisions: HashMap::new(),
             session_store_dir: None,
             agent_response_timestamps: HashMap::new(),
-            work_type_nav_labels: HashMap::new(),
+            work_types: HashMap::new(),
+            work_type_fallback: None,
             agent_statuses: HashMap::new(),
             message_loaders: super::super::messages::RouteLoaders::new(
                 |_| Ok(Vec::new()),
@@ -1722,8 +1690,6 @@ mod tests {
             ),
             vibe_config: Arc::new(Config::default()),
             question_preview_error: false,
-            review_document_queue_calls: Arc::default(),
-            review_document_queue_thread_id: Arc::default(),
             now: Utc.timestamp_opt(1_100, 0).unwrap(),
         }
     }
@@ -2667,6 +2633,7 @@ mod tests {
                 "engine": "claude",
                 "workType": null,
                 "workTypeNavLabel": null,
+                "workTypeDisplay": null,
                 "category": "later",
                 "isActive": true,
                 "kind": "Stopped",
@@ -2704,32 +2671,46 @@ mod tests {
         );
     }
 
+    #[rstest]
+    #[case::configured_work_type(
+        Some("sample-role"),
+        serde_json::json!("Sample roles"),
+        serde_json::json!({ "icon": "code", "color": "#0c2238" })
+    )]
+    #[case::fallback_without_work_type(
+        None,
+        serde_json::Value::Null,
+        serde_json::json!({ "icon": "ellipsis", "color": null })
+    )]
     #[tokio::test]
-    async fn session_tree_route_resolves_work_type_nav_label() {
+    async fn session_tree_route_resolves_work_type_label_and_display(
+        #[case] work_type: Option<&str>,
+        #[case] expected_nav_label: serde_json::Value,
+        #[case] expected_display: serde_json::Value,
+    ) {
         let mut source = source();
-        source.sessions[0].work_type = Some("sample-role".to_string());
+        source.sessions[0].work_type = work_type.map(str::to_string);
         source.all_sessions[0] = source.sessions[0].clone();
-        source.vibe_config = Arc::new(Config {
-            agent: AgentConfig {
-                work_types: HashMap::from([(
-                    "sample-role".to_string(),
-                    AgentWorkTypeConfig {
-                        icon: "◇".to_string(),
-                        color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Cyan),
-                        nav_label: Some("Sample roles".to_string()),
-                        persistent: false,
-                    },
-                )]),
-                ..AgentConfig::default()
+        source.work_types = HashMap::from([(
+            "sample-role".to_string(),
+            AgentWorkTypeConfig {
+                icon: "code".to_string(),
+                color: AgentWorkTypeColor::Rgb([12, 34, 56]),
+                nav_label: Some("Sample roles".to_string()),
+                persistent: false,
             },
-            ..Config::default()
+        )]);
+        source.work_type_fallback = Some(AgentWorkTypeMarkerConfig {
+            icon: "ellipsis".to_string(),
+            color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Gray),
         });
 
         let (status, tree) = session_tree_response(source, "child-session").await;
 
         let mut expected = expected_child_tree(serde_json::json!({ "mode": "repo_disabled" }));
-        expected["sessions"][0]["workType"] = serde_json::json!("sample-role");
-        expected["sessions"][0]["workTypeNavLabel"] = serde_json::json!("Sample roles");
+        expected["sessions"][0]["workType"] = serde_json::json!(work_type);
+        expected["sessions"][0]["workTypeNavLabel"] = expected_nav_label;
+        expected["sessions"][0]["workTypeDisplay"] = expected_display;
 
         assert_eq!((status, tree), (StatusCode::OK, expected));
     }
@@ -2818,6 +2799,7 @@ mod tests {
                         "engine": "claude",
                         "workType": null,
                         "workTypeNavLabel": null,
+                        "workTypeDisplay": null,
                         "category": "in_progress",
                         "isActive": true,
                         "kind": null,
@@ -2893,6 +2875,7 @@ mod tests {
                         "engine": "codex",
                         "workType": "development",
                         "workTypeNavLabel": null,
+                        "workTypeDisplay": null,
                         "category": "later",
                         "isActive": true,
                         "kind": "Stopped",
@@ -2920,6 +2903,7 @@ mod tests {
                         "engine": "claude",
                         "workType": null,
                         "workTypeNavLabel": null,
+                        "workTypeDisplay": null,
                         "category": "needs_action",
                         "isActive": true,
                         "kind": "Stopped",
@@ -3080,6 +3064,10 @@ mod tests {
                     .and_then(|work_type| response.work_type_nav_labels.get(work_type))
                     .cloned()
                     .unwrap_or(serde_json::Value::Null),
+                "workTypeDisplay": response
+                    .work_type
+                    .and_then(|work_type| response.work_type_nav_labels.get(work_type))
+                    .map(|_| serde_json::json!({ "icon": "code", "color": null })),
                 "category": category,
                 "isPaused": details.is_paused,
                 "activityStatus": if category == "in_progress" { "working" } else { "stopped" },
@@ -3462,9 +3450,15 @@ mod tests {
         ));
         source.sessions[0].work_type = Some("release-guide".to_string());
         source.all_sessions[0].work_type = Some("release-guide".to_string());
-        source
-            .work_type_nav_labels
-            .insert("release-guide".to_string(), "Guides".to_string());
+        source.work_types.insert(
+            "release-guide".to_string(),
+            AgentWorkTypeConfig {
+                icon: "code".to_string(),
+                color: AgentWorkTypeColor::Named(AgentWorkTypeNamedColor::Cyan),
+                nav_label: Some("Guides".to_string()),
+                persistent: false,
+            },
+        );
         let mut expected = expected_response(
             "needs_action",
             None,
@@ -3497,8 +3491,8 @@ mod tests {
                 "exposedUrl": "https://review.example.test/crit"
             }
         ]);
-        expected["sessions"][0]["reviewDocumentId"] = serde_json::json!("fixture-review");
-        expected["sessions"][0]["reviewDocumentCount"] = serde_json::json!(2);
+        expected["sessions"][0]["reviewDocumentIds"] =
+            serde_json::json!(["fixture-review", "queued-review"]);
         expected["sessions"][0]["lastPromptedAt"] = serde_json::json!("1970-01-01T00:15:00Z");
         expected["sessions"][0]["isWaitingForCritReview"] = serde_json::json!(true);
         expected["sessions"][0]["preview"] = serde_json::json!("Check the sample page");
@@ -3607,58 +3601,6 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
-    async fn sessions_route_resolves_review_document_queue_off_the_request_thread(
-        mut source: TestSessionSource,
-    ) {
-        let review_document_dir = tempfile::TempDir::new().unwrap();
-        let review_document_path = review_document_dir.path().join("fixture-document.md");
-        std::fs::write(&review_document_path, "fixture").unwrap();
-        let _review_lock =
-            crate::shared::human_in_the_loop::LockGuard::acquire(&review_document_path).unwrap();
-        source.sessions[0].pending_human_review_ids.insert(format!(
-            "fixture-review\0v2\0{}\0{}\0",
-            42,
-            review_document_path.display()
-        ));
-        let review_document_queue_calls = source.review_document_queue_calls.clone();
-        let review_document_queue_thread_id = source.review_document_queue_thread_id.clone();
-        let request_thread_id = std::thread::current().id();
-        let response = sessions_response(source).await;
-        let queue_was_resolved_off_request_thread = review_document_queue_thread_id
-            .lock()
-            .expect("review document queue thread lock should not be poisoned")
-            .as_ref()
-            .is_some_and(|thread_id| *thread_id != request_thread_id);
-
-        assert_eq!(
-            (
-                response.0,
-                review_document_queue_calls.load(Ordering::Relaxed),
-                queue_was_resolved_off_request_thread,
-            ),
-            (StatusCode::OK, 1, true),
-        );
-    }
-
-    #[rstest]
-    #[tokio::test]
-    async fn sessions_route_skips_review_document_queue_without_a_marker(
-        source: TestSessionSource,
-    ) {
-        let review_document_queue_calls = source.review_document_queue_calls.clone();
-        let response = sessions_response(source).await;
-
-        assert_eq!(
-            (
-                response.0,
-                review_document_queue_calls.load(Ordering::Relaxed)
-            ),
-            (StatusCode::OK, 0),
-        );
-    }
-
-    #[rstest]
-    #[tokio::test]
     async fn sessions_route_returns_deltas_for_known_tokens_and_full_data_for_unknown_tokens(
         mut source: TestSessionSource,
     ) {
@@ -3695,6 +3637,7 @@ mod tests {
             .clone();
         updated_child["elapsedSeconds"] = serde_json::json!(102);
         updated_child["workTypeNavLabel"] = serde_json::json!("Synthetic label");
+        updated_child["workTypeDisplay"] = serde_json::json!({ "icon": "code", "color": null });
         let mut fallback_child = updated_child.clone();
         fallback_child["elapsedSeconds"] = serde_json::json!(104);
         let mut full_without_token = full.clone();

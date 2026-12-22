@@ -13,7 +13,6 @@ const issueComment: ReviewDocumentSummary = {
     title: 'Delivery retries stop too early',
   },
   startedAt: Date.now() - 60_000,
-  isEditor: true,
   canSave: true,
   canFinish: true,
 }
@@ -23,7 +22,6 @@ const prDraft: ReviewDocumentSummary = {
   kind: 'pr_draft',
   target: { repository: 'example/service', branch: 'feature/retry-limit' },
   startedAt: Date.now() - 60_000,
-  isEditor: true,
   canSave: true,
   canFinish: true,
 }
@@ -44,6 +42,15 @@ const prDraftWithUnavailableLookup: ReviewDocumentSummary = {
     branch: 'feature/retry-limit',
     pullRequestLookupUnavailable: true,
   },
+}
+
+const newIssueDraft: ReviewDocumentSummary = {
+  id: 'fixture-new-issue',
+  kind: 'draft',
+  target: { repository: 'example/service' },
+  startedAt: Date.now() - 60_000,
+  canSave: true,
+  canFinish: true,
 }
 
 const viewport = (Story: ComponentType) => (
@@ -140,11 +147,43 @@ export const CommentIsPosting: Story = {
   },
 }
 
+export const NewIssueCanBeCreated: Story = {
+  name: 'A new issue draft can be sent back or created immediately',
+  args: {
+    summary: newIssueDraft,
+  },
+}
+
+export const NewIssueIsBeingCreated: Story = {
+  name: 'The dimmed action row says the new issue is being created',
+  args: {
+    summary: newIssueDraft,
+    status: 'submitting',
+    pendingAction: 'create_issue',
+  },
+}
+
 export const NewerDraftVersionIsAvailable: Story = {
   name: 'The action area notes that a newer draft version is available',
   args: {
     summary: prDraft,
     newerVersionAvailable: true,
+  },
+}
+
+export const EditorUnsavedRefusesPrimaryButton: Story = {
+  name: 'An alert above the buttons says Create PR was refused for unsaved input in tmux',
+  args: {
+    summary: prDraft,
+    refusedButtonLabel: 'Create PR',
+  },
+}
+
+export const EditorUnsavedRefusesSendBack: Story = {
+  name: 'An alert above the buttons says Send back was refused for unsaved input in tmux',
+  args: {
+    summary: prDraft,
+    refusedButtonLabel: 'Send back',
   },
 }
 

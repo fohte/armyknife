@@ -268,7 +268,7 @@ mod tests {
         let errors = stop_hung_processes_with(
             &[ObservedFailureRecord {
                 pid: 19,
-                command: "agent hook".to_owned(),
+                command: "agent hook event".to_owned(),
                 started_at_ms: 1_000,
                 timestamp_ms: 31 * 60 * 1_000,
                 kind: ObservedFailureRecordKind::Hung,

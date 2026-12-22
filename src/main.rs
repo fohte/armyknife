@@ -1,8 +1,7 @@
 use anyhow::Result;
 use armyknife::cli::{Cli, Commands};
 use armyknife::commands::agent::{
-    AgentCommands, BgCommands, CompatCommands, HookCommands, InternalCommands, MoreCommands,
-    is_caller_target_error,
+    AgentCommands, BgCommands, HookCommands, InternalCommands, MoreCommands, is_caller_target_error,
 };
 use armyknife::shared;
 use armyknife::shared::update;
@@ -106,20 +105,13 @@ fn should_auto_update(command: &Commands) -> bool {
 }
 
 fn should_auto_update_for_build(command: &Commands, release_build: bool) -> bool {
-    let skip_for_agent_command = match command {
-        Commands::Agent(AgentCommands::Hook(args)) => {
-            args.legacy_event.is_some()
-                || args.command.is_none()
-                || matches!(
-                    &args.command,
-                    Some(HookCommands::Event(_) | HookCommands::Attribution(_))
-                )
-        }
-        Commands::Agent(AgentCommands::Compatibility(CompatCommands::Attribution(_)))
-        | Commands::Agent(AgentCommands::Compatibility(CompatCommands::ArchiveDetached(_)))
-        | Commands::Agent(AgentCommands::Internal(InternalCommands::ArchiveDetached(_))) => true,
-        _ => false,
-    };
+    let skip_for_agent_command = matches!(
+        command,
+        Commands::Agent(
+            AgentCommands::Hook(HookCommands::Event(_) | HookCommands::Attribution(_))
+                | AgentCommands::Internal(InternalCommands::ArchiveDetached(_))
+        )
+    );
 
     release_build
         && !skip_for_agent_command
@@ -268,12 +260,8 @@ mod tests {
     #[rstest]
     #[case::release_config_command(&["a", "config", "get", "sample"], true, true)]
     #[case::development_config_command(&["a", "config", "get", "sample"], false, false)]
-    #[case::release_legacy_agent_hook(&["a", "agent", "hook", "stop"], true, false)]
-    #[case::release_legacy_agent_hook_engine_first(&["a", "agent", "hook", "--engine", "codex", "stop"], true, false)]
     #[case::release_namespaced_agent_hook(&["a", "agent", "hook", "event", "stop"], true, false)]
-    #[case::release_legacy_attribution(&["a", "agent", "attribution", "pre-tool-use", "claude-code"], true, false)]
     #[case::release_namespaced_attribution(&["a", "agent", "hook", "attribution", "pre-tool-use", "claude-code"], true, false)]
-    #[case::release_legacy_archive(&["a", "agent", "archive-detached", "--thread-id", "sample-thread", "--parent-pid", "42"], true, false)]
     #[case::release_namespaced_archive(&["a", "agent", "internal", "archive-detached", "--thread-id", "sample-thread", "--parent-pid", "42"], true, false)]
     #[case::release_update_command(&["a", "update"], true, false)]
     #[case::release_update_guard(&["a", "update-guard"], true, false)]
@@ -312,8 +300,6 @@ mod tests {
     #[rstest]
     #[case::canonical_agent_name(&["a", "agent", "peer", "list"], "agent peer list")]
     #[case::namespaced_hook_name(&["a", "agent", "hook", "event", "stop"], "agent hook event")]
-    #[case::legacy_hook_name(&["a", "agent", "hook", "stop"], "agent hook")]
-    #[case::legacy_attribution_name(&["a", "agent", "attribution", "pre-tool-use", "codex"], "agent attribution pre-tool-use")]
     #[case::namespaced_attribution_name(&["a", "agent", "hook", "attribution", "pre-tool-use", "codex"], "agent hook attribution pre-tool-use")]
     #[case::agent_alias(&["a", "cc", "peer", "list"], "agent peer list")]
     fn resolves_canonical_nested_command_names(#[case] argv: &[&str], #[case] expected: &str) {
@@ -363,22 +349,6 @@ mod tests {
             "hook",
             "tmux",
             "internal",
-            "codex-subagent-stop",
-            "cleanup-stale-sessions",
-            "attribution",
-            "permission-notification",
-            "usage",
-            "mark-read",
-            "resurrect",
-            "auto-compact",
-            "window-status",
-            "pane-has-paused",
-            "clean-detached",
-            "generate-title-detached",
-            "archive-detached",
-            "archive-tq-session-detached",
-            "parent-notification",
-            "codex-subagent-stop-worker",
         ])
     )]
     #[case::no_agent_command(Command::new("a"), None)]

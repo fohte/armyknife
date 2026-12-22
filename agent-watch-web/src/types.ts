@@ -65,12 +65,20 @@ type ParentSession = {
   title: string | null
 }
 
+/** The work type icon the server resolved from the armyknife config. */
+export type WorkTypeDisplay = {
+  icon: string
+  /** `#rrggbb`, or null for a terminal color that has no fixed value here. */
+  color: string | null
+}
+
 export type Session = {
   id: string
   launchId?: string | null
   engine?: 'claude' | 'codex'
   workType?: string | null
   workTypeNavLabel?: string | null
+  workTypeDisplay?: WorkTypeDisplay | null
   category: SessionCategory
   isEnded?: boolean
   isArchived?: boolean
@@ -106,8 +114,7 @@ export type Session = {
   critUrl?: string | null
   isWaitingForCritReview?: boolean
   webUis?: { name: string; url: string; exposedUrl?: string | null }[]
-  reviewDocumentId?: string | null
-  reviewDocumentCount?: number
+  reviewDocumentIds?: string[]
   laterUntil?: string | null
   isToday?: boolean
   todoLaterCount?: number
@@ -123,6 +130,7 @@ export type SessionTreeNode = {
   parentId: string | null
   engine?: 'claude' | 'codex'
   workType?: string | null
+  workTypeDisplay?: WorkTypeDisplay | null
   category: SessionCategory
   isActive: boolean
   kind: SessionKind | null
@@ -138,14 +146,11 @@ export type SessionTreeNode = {
 
 export type SessionLinkTarget = Pick<Session, 'id' | 'repo'> & {
   task:
-    | (Pick<SessionTask, 'id' | 'number' | 'title'> &
-        Partial<Pick<SessionTask, 'priority'>>)
+    | (Pick<SessionTask, 'number'> & Partial<Pick<SessionTask, 'priority'>>)
     | null
-  linkedTaskCount?: number | undefined
 } & {
   title?: Session['title'] | undefined
-  engine?: Session['engine'] | undefined
-  workType?: Session['workType'] | undefined
+  category?: Session['category'] | undefined
   kind?: Session['kind'] | undefined
   preview?: Session['preview'] | undefined
   elapsedSeconds?: Session['elapsedSeconds'] | undefined
@@ -225,14 +230,20 @@ export type ChatItem =
       caption: string | null
       timestamp?: string
     }
-  | { type: 'assistant'; id?: string; text: string }
-  | { type: 'narration'; text: string; thinkingDurationMs?: number }
+  | { type: 'assistant'; id?: string; text: string; timestamp?: string }
+  | {
+      type: 'narration'
+      text: string
+      thinkingDurationMs?: number
+      timestamp?: string
+    }
   | { type: 'thinking'; text: string; thinkingDurationMs?: number }
   | {
       type: 'tool_summary'
       summary: string
       operations?: ToolOperation[]
       items?: ToolGroupItem[]
+      timestamp?: string
     }
   | {
       type: 'tool_in_progress'

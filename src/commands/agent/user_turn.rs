@@ -2,7 +2,9 @@ use std::cmp::Ordering;
 
 use super::types::{DisplayStatus, Session, SessionStatus};
 use crate::shared::config::{AgentConfig, AgentStatusState};
-use crate::shared::human_in_the_loop::{is_active_pr_draft_review_marker, review_document_path};
+use crate::shared::human_in_the_loop::{
+    is_active_pr_draft_review_marker, is_displayable_review_marker, review_document_path,
+};
 
 /// Variant order is the shared next-action priority used by tmux status and watch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -124,10 +126,10 @@ fn user_turn<'a>(session: &'a Session, agent_config: &AgentConfig) -> Option<Use
 }
 
 fn has_pending_review_document(session: &Session) -> bool {
-    session
-        .pending_human_review_ids
-        .iter()
-        .any(|id| review_document_path(id).is_some() || is_active_pr_draft_review_marker(id))
+    session.pending_human_review_ids.iter().any(|id| {
+        (review_document_path(id).is_some() || is_active_pr_draft_review_marker(id))
+            && is_displayable_review_marker(id)
+    })
 }
 
 fn waiting_input_user_turn(session: &Session) -> Option<UserTurnKind> {
@@ -274,6 +276,8 @@ mod tests {
         let mut session = session("waiting", timestamp(1));
         let review_dir = TempDir::new().expect("review fixture directory should be created");
         let review_document_path = review_dir.path().join("fixture-document.md");
+        std::fs::write(&review_document_path, "Fixture body.")
+            .expect("review document should be written");
         let _review_lock = LockGuard::acquire(&review_document_path)
             .expect("review document lock should be active");
         match expected {
@@ -353,6 +357,7 @@ mod tests {
         session.status = SessionStatus::WaitingInput;
         let temp_dir = TempDir::new().expect("review fixture directory should be created");
         let review_path = temp_dir.path().join("fixture-draft.md");
+        std::fs::write(&review_path, "Fixture draft.").expect("review draft should be written");
         let review_path = review_path.display().to_string();
         let marker = match format {
             "v2" => [
@@ -367,6 +372,26 @@ mod tests {
             _ => unreachable!("test case uses a known marker format"),
         };
         session.pending_human_review_ids.insert(marker);
+
+        assert_eq!(
+            next_user_turn(&[session], &AgentConfig::default()).map(|turn| turn.kind),
+            None
+        );
+    }
+
+    #[rstest]
+    #[case::pr_draft("pr-draft-review:example-review")]
+    #[case::document("review-marker")]
+    fn review_without_its_document_does_not_create_a_body_turn(#[case] id: &str) {
+        let mut session = session("waiting", timestamp(1));
+        session.status = SessionStatus::WaitingInput;
+        let temp_dir = TempDir::new().expect("review fixture directory should be created");
+        let review_path = temp_dir.path().join("fixture-draft.md");
+        let _review_lock =
+            LockGuard::acquire(&review_path).expect("review lock should be acquired");
+        session
+            .pending_human_review_ids
+            .insert([id, "v2", "123", &review_path.display().to_string(), "queue"].join("\0"));
 
         assert_eq!(
             next_user_turn(&[session], &AgentConfig::default()).map(|turn| turn.kind),

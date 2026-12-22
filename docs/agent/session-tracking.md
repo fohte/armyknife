@@ -8,8 +8,6 @@
 
 Register provider hooks once. Keep existing entries in each file and add these commands under its top-level `hooks` object.
 
-Existing hook registrations using `a agent hook <event> [--engine <engine>]` remain accepted during migration.
-
 ### Claude Code
 
 Add the following entries to `~/.claude/settings.json`:
@@ -161,7 +159,7 @@ Claude Code records the model from `SessionStart` or `PostModelSwitch`; if neith
 | `Running`      | The session is working.                                                                    |
 | `WaitingInput` | The session is waiting for user input or a permission decision.                            |
 | `Stopped`      | The main turn is idle and waiting for another prompt; background work can still be active. |
-| `Paused`       | Armyknife stopped an idle process while keeping its record resumable.                      |
+| `Paused`       | The agent process was stopped, but the user did not end the session; it can be resumed.    |
 | `Ended`        | The session ended or was explicitly closed; its record may remain available for resume.    |
 | `Failed`       | The agent reported a failed turn, such as an API error.                                    |
 
@@ -171,9 +169,13 @@ Permission notifications are delayed so a later event can resolve a request befo
 
 A Claude Code `Stop` normally records `Stopped`. If the stop is not classified, armyknife asks the agent to report why it stopped and keeps the session `Running` until that response arrives. `StopFailure` marks it `Failed`; the next user prompt returns it to `Running` when no permission request is pending. These transitions are handled in [`hook.rs`](../../src/commands/agent/hook.rs).
 
-`Paused` and `Ended` are different: `Paused` means armyknife stopped an idle process and can resume it; `Ended` means the agent exited or a close/takeover was confirmed. Claude Code's `SessionEnd` confirms an exit. Codex may fire `SessionEnd` during app-server shutdown, so that event records `Stopped` (or preserves `Paused`); `a agent codex`, `a agent resume`, and `a agent close` mark Codex `Ended` after confirming exit. See [`session_lifecycle.rs`](../../src/commands/agent/hook/session_lifecycle.rs).
+`Paused` and `Ended` are different: `Paused` means armyknife or the system (such as the OOM killer or a reboot) stopped the agent and the session can be resumed; `Ended` means the user exited the agent or a close/takeover was confirmed. A takeover (a new session starting in a pane) ends only the session that the pane option named before it was overwritten, and only if that session's record still points at the pane (see [`pane_takeover.rs`](../../src/commands/agent/hook/pane_takeover.rs)). Claude Code's `SessionEnd` confirms an exit, except when its reason is `other`, which a closed pane and a signaled process both report. Such an event records `Ended` when the recorded tmux server is running without the pane or the session has no pane, and `Paused` when the pane remains or the server cannot be queried. Closing a server's last pane also stops the server, so that session may be recorded as `Paused`. A Claude Code process killed with `SIGKILL` runs no hook, so its record keeps the previous status until [sweep](sweep.md) marks it `Paused`. Sweep does that once it confirms that the process is gone; a session without a tmux pane has to be `Stopped` for that.
 
-On `SessionStart`, armyknife starts stale-session cleanup in the background and configures tmux pane lifecycle hooks when it can identify the tmux server. This recovers records after a tmux server crash and archives sessions whose pane or working directory is gone.
+Codex may fire `SessionEnd` during app-server shutdown, so that event records `Stopped` (or preserves `Paused`). `a agent codex` and `a agent resume` record `Paused` when a signal kills the Codex process and `Ended` on any other exit, but leave a record as it is when it is already `Paused` or sweep asked it to stop. A tmux server shutdown or a reboot can also stop these wrappers before they record anything; the record then keeps the status it had until sweep marks it `Paused` the same way. `a agent close` marks Codex `Ended`. See [`session_lifecycle.rs`](../../src/commands/agent/hook/session_lifecycle.rs).
+
+On `SessionStart`, armyknife starts stale-session cleanup in the background and configures tmux pane lifecycle hooks when it can identify the tmux server. Cleanup archives sessions whose pane or working directory is gone. A pane on a stopped tmux server counts as unknown, not gone, because restoring tmux brings it back. A `Paused` session untouched for seven days is archived too, unless its pane may still belong to it.
+
+Archiving keeps unanswered proposals and todos, which can be answered once the session is restored, and until-done waits, which do not resume the session before then. Seven days after archiving, cleanup deletes the record along with its cards, unless it is a `Paused` record whose pane may still belong to it or an ancestor of a session that is still kept. See [`cleanup.rs`](../../src/commands/agent/store/cleanup.rs).
 
 ## Inspecting the current context
 

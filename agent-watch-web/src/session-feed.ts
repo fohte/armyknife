@@ -6,7 +6,11 @@ import {
   isUntilDoneResult,
 } from '#components/conversation-pane-response'
 import { createEventSourceReconnectScheduler } from '#session-feed/reconnect'
-import { isPullRequest, isSessionTask } from '#session-record-validation'
+import {
+  isPullRequest,
+  isSessionTask,
+  isWorkTypeDisplay,
+} from '#session-record-validation'
 import {
   isPageVisible,
   type PageVisibilityTarget,
@@ -115,13 +119,9 @@ function isSession(value: unknown): value is Session {
       typeof value['waitingForBackgroundTasks'] === 'boolean') &&
     (value['hasSessionTree'] === undefined ||
       typeof value['hasSessionTree'] === 'boolean') &&
-    (value['reviewDocumentId'] === undefined ||
-      value['reviewDocumentId'] === null ||
-      typeof value['reviewDocumentId'] === 'string') &&
-    (value['reviewDocumentCount'] === undefined ||
-      (typeof value['reviewDocumentCount'] === 'number' &&
-        Number.isInteger(value['reviewDocumentCount']) &&
-        value['reviewDocumentCount'] >= 0)) &&
+    (value['reviewDocumentIds'] === undefined ||
+      (Array.isArray(value['reviewDocumentIds']) &&
+        value['reviewDocumentIds'].every((id) => typeof id === 'string'))) &&
     (value['pendingCardRevision'] === undefined ||
       typeof value['pendingCardRevision'] === 'string') &&
     (value['untilDone'] === undefined || isUntilDone(value['untilDone'])) &&
@@ -135,6 +135,9 @@ function isSession(value: unknown): value is Session {
     (value['workTypeNavLabel'] === undefined ||
       value['workTypeNavLabel'] === null ||
       typeof value['workTypeNavLabel'] === 'string') &&
+    (value['workTypeDisplay'] === undefined ||
+      value['workTypeDisplay'] === null ||
+      isWorkTypeDisplay(value['workTypeDisplay'])) &&
     typeof category === 'string' &&
     (kind === null || typeof kind === 'string') &&
     typeof value['title'] === 'string' &&

@@ -15,8 +15,6 @@ a agent hook attribution prepare-commit-msg "$1"
 
 The hook resolves the calling session using the provider environment and session record described in [session tracking](session-tracking.md). It reads the session's provider, model, and effort from armyknife's session record.
 
-The previous `a agent attribution ...` form remains accepted during migration.
-
 For a usable session record, it adds the provider's co-author identity and the recorded model identifier without normalization. Claude Code uses its `Claude Code` name and `noreply@anthropic.com` address; Codex uses `Codex` and `noreply@openai.com`. A non-empty, trailer-safe effort is included after the model. For example, the trailer has this general shape:
 
 ```text

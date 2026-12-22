@@ -44,4 +44,6 @@ If another agent's Crit pane already uses the same port, `a agent crit add` exit
 
 ## Completing a review from watch-web
 
-A successful matching review action in watch-web can complete the waiting review without an editor gesture, and the review command returns 5. For a PR draft, watch-web's `CreatePr` action creates the PR; after PR creation completes, `a ai pr-draft submit` reuses it. A failed action does not count as approval: the review command returns 1.
+watch-web can save, finish, or act on any review whose editor is still running, including one that tmux is not showing because it is queued or the floating pane is closed. A successful matching review action in watch-web can complete the waiting review without an editor gesture, and the review command returns 5. For a PR draft, watch-web's `CreatePr` action creates the PR; after PR creation completes, `a ai pr-draft submit` reuses it. A failed action does not count as approval: the review command returns 1.
+
+Finishing a review, or running one of its actions, kills the editor. watch-web therefore refuses both while nvim has unsaved input or does not answer in time, and leaves the document and the editor as they are: save or discard the input in that editor, then try again. Save skips this check, and editors other than nvim are not checked.

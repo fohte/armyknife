@@ -1,8 +1,14 @@
 import '#components/review-document-panel/direct-actions.css'
 
-import { reviewDocumentActionLabel } from '#components/review-document-action-label'
+import {
+  refusedActionTitle,
+  reviewDocumentActionLabel,
+} from '#components/review-document-action-label'
 import { isJsonObject } from '#components/review-document-panel/json'
-import type { ReviewDocumentSummary } from '#components/review-document-summary'
+import {
+  isNewIssueDraft,
+  type ReviewDocumentSummary,
+} from '#components/review-document-summary'
 import type { ReviewDocumentAction } from '#session-operation-types'
 import type { JsonValue } from '#types'
 
@@ -18,8 +24,9 @@ type ReviewDocumentActionsProps = {
   unsavedChanges: boolean
   newerVersionAvailable: boolean
   error: string | null
+  refusedButtonLabel?: string | undefined
   onSave: () => void
-  onFinish: () => void
+  onFinish: (buttonLabel: string) => void
   onApproveForTranslation: () => void
   onSubmit: (action: ReviewDocumentAction) => void
 }
@@ -36,6 +43,7 @@ export function ReviewDocumentActions({
   unsavedChanges,
   newerVersionAvailable,
   error,
+  refusedButtonLabel,
   onSave,
   onFinish,
   onApproveForTranslation,
@@ -44,6 +52,9 @@ export function ReviewDocumentActions({
   const busy =
     status === 'saving' || status === 'finishing' || status === 'submitting'
   const kind = summary?.kind
+  const isNewIssue = isNewIssueDraft(summary)
+  const creatingIssue =
+    status === 'submitting' && pendingAction === 'create_issue'
   const stepsValue = isJsonObject(frontmatter) ? frontmatter['steps'] : null
   const steps =
     stepsValue !== undefined && isJsonObject(stepsValue) ? stepsValue : null
@@ -72,7 +83,9 @@ export function ReviewDocumentActions({
           ? 'post_replies'
           : kind === 'issue_body'
             ? 'update_issue'
-            : null
+            : isNewIssue
+              ? 'create_issue'
+              : null
   const primaryLabel =
     kind === 'issue_comment'
       ? 'Post comment'
@@ -84,7 +97,11 @@ export function ReviewDocumentActions({
           ? 'Post replies'
           : kind === 'issue_body'
             ? 'Update issue'
-            : 'Finish'
+            : isNewIssue
+              ? creatingIssue
+                ? 'Creating issue…'
+                : 'Create issue'
+              : 'Finish'
   const actionLabel =
     pendingAction === 'post_comment'
       ? 'Posting comment…'
@@ -112,13 +129,25 @@ export function ReviewDocumentActions({
               : `${prDraftLabel} updates the existing PR on ${summary.target.repository ?? 'the repository'} right away. Send back returns your edits to the session.`
           : kind === 'review_replies'
             ? `Post replies posts them on PR #${String(summary?.target.pullRequestNumber ?? '')} right away. Send back returns your edits to the session.`
-            : `Update issue updates it right away. Send back returns your edits to the session.`
+            : isNewIssue
+              ? `Create issue creates it on ${summary?.target.repository ?? 'the repository'} right away. Send back returns your edits to the session.`
+              : `Update issue updates it right away. Send back returns your edits to the session.`
   const sendBackTitle =
     kind === 'issue_comment'
       ? 'Close the editor without approving. The session reads your edits and revises the comment.'
       : kind === 'review_replies'
         ? 'Close the editor without approving. The session reads your edits and revises the replies.'
         : 'Close the editor without approving. The session reads your edits and revises the draft.'
+  const editorUnsavedAlert =
+    refusedButtonLabel === undefined ? null : (
+      <div className="review-document-editor-unsaved" role="alert">
+        <span aria-hidden="true" />
+        <div>
+          <strong>{`${refusedActionTitle(refusedButtonLabel)} · the editor in tmux has unsaved input`}</strong>
+          <span>{`Save or discard it in tmux, then press ${refusedButtonLabel} again. Your edits here are kept.`}</span>
+        </div>
+      </div>
+    )
 
   return (
     <footer
@@ -131,6 +160,7 @@ export function ReviewDocumentActions({
       ) : null}
       {primaryAction === null ? (
         <>
+          {editorUnsavedAlert}
           <span aria-live="polite" className="review-document-status">
             {status === 'saving'
               ? 'Saving…'
@@ -156,7 +186,9 @@ export function ReviewDocumentActions({
             className="review-document-finish"
             disabled={!canFinish || busy}
             type="button"
-            onClick={onFinish}
+            onClick={() => {
+              onFinish('Finish')
+            }}
           >
             Finish
           </button>
@@ -200,7 +232,11 @@ export function ReviewDocumentActions({
               })}
             </ol>
           ) : null}
-          <div className="review-document-direct-button-row">
+          {editorUnsavedAlert}
+          <div
+            className="review-document-direct-button-row"
+            data-creating={creatingIssue}
+          >
             {isMobile ? null : (
               <button
                 className="review-document-save"
@@ -216,7 +252,9 @@ export function ReviewDocumentActions({
               disabled={!canFinish || busy}
               title={sendBackTitle}
               type="button"
-              onClick={onFinish}
+              onClick={() => {
+                onFinish('Send back')
+              }}
             >
               Send back
             </button>

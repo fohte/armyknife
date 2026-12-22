@@ -64,7 +64,7 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Session {
     pub session_id: String,
     /// ID of the watch-web request that launched this session.
@@ -201,7 +201,7 @@ pub struct Session {
     /// `status == Stopped`; other statuses ignore it.
     #[serde(default)]
     pub read_at: Option<DateTime<Utc>>,
-    /// Set by `sweep::signal_session` when it requests shutdown without yet
+    /// Set by `sweep::pause::signal_session` when it requests shutdown without yet
     /// confirming the session as `Paused` (a live agent pid still resolved
     /// at request time), so `status` stays `Stopped` in the
     /// meantime. While set, a `SessionEnd` hook firing on the still-Stopped
@@ -209,7 +209,7 @@ pub struct Session {
     /// not that the user ended it themselves -- see the
     /// `SessionEnd` handler in `hook.rs`. Cleared by any other hook event
     /// (the process is still responding, so sweep's earlier signal is no
-    /// longer relevant) and by `sweep::confirm_paused`.
+    /// longer relevant) and by `sweep::pause::confirm_paused`.
     #[serde(default)]
     pub sweep_signaled: bool,
     /// Set when armyknife blocks a Stop for a missing status, so the next

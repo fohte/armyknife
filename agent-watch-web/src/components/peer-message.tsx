@@ -1,5 +1,6 @@
 import '#components/peer-message.css'
 
+import { belongsToAnotherControl } from '#components/belongs-to-another-control'
 import { ImageLightbox } from '#components/image-lightbox'
 import { MarkdownMessage } from '#components/markdown-message'
 import { useCurrentSessionLinkTarget } from '#components/markdown-session-links'
@@ -68,21 +69,10 @@ export function PeerMessage({
           foundTarget === undefined ? undefined : `Open ${sessionName}`
         }
         onClick={(event) => {
-          if (
-            event.target instanceof Element &&
-            event.target.closest('a, button') !== null
-          ) {
-            return
-          }
-          openSession()
+          if (!belongsToAnotherControl(event)) openSession()
         }}
         onKeyDown={(event) => {
-          if (
-            event.target instanceof Element &&
-            event.target.closest('a, button') !== null
-          ) {
-            return
-          }
+          if (belongsToAnotherControl(event)) return
           if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault()
             openSession()

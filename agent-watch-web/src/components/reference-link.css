@@ -1,0 +1,37 @@
+a.reference-link {
+  color: var(--aw-text-primary);
+  text-decoration-color: var(--aw-text-muted);
+  text-decoration-line: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 4px;
+}
+
+a.reference-link:focus-visible {
+  border-radius: var(--aw-radius);
+  outline: 2px solid var(--aw-border-emphasis);
+  outline-offset: 2px;
+}
+
+/* Tailwind preflight makes svg a block. */
+.reference-link-icon {
+  display: inline-block;
+  margin-right: 4px;
+  vertical-align: -2px;
+}
+
+.reference-link-identifier {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+
+.reference-link-identifier + .reference-link-title {
+  margin-left: 6px;
+}
+
+.reference-popover {
+  z-index: 50;
+}
+
+.mobile-sheet.reference-sheet {
+  padding: 4px 4px max(34px, env(safe-area-inset-bottom));
+}

@@ -8,12 +8,13 @@ a agent sweep install
 a agent sweep status
 ```
 
-Use `a agent sweep --help` for the available commands and flags. A one-shot run can be invoked directly; `install`, `uninstall`, and `status` manage the periodic macOS LaunchAgent.
+Use `a agent sweep --help` for the available commands and flags. A one-shot run can be invoked directly; `install`, `uninstall`, and `status` manage the periodic macOS LaunchAgent. `daemon` runs sweep as a [resident process](#resident-process) instead.
 
 ## What a sweep does
 
+- **Recover sessions whose process died.** A process killed with `SIGKILL`, for example under memory pressure, runs no hook, so `a agent peer notify` cannot resume its session. Before retrying notifications, sweep records such a `Running`, `WaitingInput`, `Stopped`, or `Failed` session with a tmux pane as `Paused` and drops its pending tasks and permission requests. It leaves a session alone while the record is less than a minute old or it cannot confirm that no process runs it, for example while the tmux server is down. This pass runs even when auto-pause is disabled. Codex turns are reconciled before it, so a session that reconciliation marks `Failed` or `Stopped` is recorded as `Paused` on a later run. A dead Codex session with a tmux pane is usually paused before it is old enough for reconciliation to mark it `Ended`.
 - **Pause idle sessions.** A session must be `Stopped` for the configured timeout. Pending background work and recent unsent composer edits protect it from being treated as idle. Sweep does not signal a process with an active Claude Code Remote Control connection. On the first shutdown request for Codex, sweep tries Ctrl+D only when the process is a descendant of its recorded tmux pane, then falls back to SIGTERM if it remains alive; otherwise it sends SIGTERM directly. Claude Code receives SIGTERM directly. A shutdown request alone does not confirm exit, so the session remains `Stopped` until its process is gone; it is then marked `Paused` and can be resumed later. See [session tracking](session-tracking.md) for session states and [sessions](sessions.md) for resuming.
-- **Reconcile Codex turns.** Sweep checks running Codex sessions against the app server and updates sessions whose latest turn failed or was interrupted. An old session with no live pane and an unloaded thread is marked `Ended` only when the app server confirms that its rollout is missing. A failed app-server check leaves the session unchanged for that pass.
+- **Reconcile Codex turns.** Sweep checks running Codex sessions against the app server and updates sessions whose latest turn failed or was interrupted. An old session with no live pane and an unloaded thread is marked `Ended` only when the app server confirms that its rollout is missing. A pane on a stopped tmux server counts as unknown, not missing, so it does not lead to `Ended`. A failed app-server check leaves the session unchanged for that pass; dead-session recovery can still pause it, and its failed turn then goes unreported.
 - **Close completed worktrees.** An idle `Stopped` or `Paused` session with a linked worktree is closed through the regular close path after its pull request is merged. Pending background work or a configured `waiting` status set after the merge prevents automatic close. The normal close cleanup runs and the delegating session is notified. A successful close sends a desktop notification with the pull request number and title.
 - **Retry undelivered notifications.** Recent background-task completion messages are retried for sessions that can still receive them. Sweep also sends a delayed unreported-stop notification to a parent when a delegated session remains stopped and the corresponding notification template is configured.
 - **Remove stale registrations and temporary directories.** Unreachable local Crit and web UI links are cleared while live Crit daemons are retained. Review markers left by a killed review are removed from every session, including ended and archived ones, once neither the process that recorded the marker nor the document's review lock is alive; markers without a document path are kept. Temporary `agent-<session-id>` directories for ended sessions are removed; directories without a session record are removed only after they are old. An empty or unreadable session store leaves these directories untouched.
@@ -22,7 +23,7 @@ Use `a agent sweep --help` for the available commands and flags. A one-shot run 
 
 On macOS, `a agent sweep install` installs a per-user LaunchAgent that runs sweep at login and every five minutes afterward. It invokes `a agent sweep run` through `/bin/zsh -lc` so the user's login `PATH` exposes `a` and `tmux`, including Homebrew installations. An eligible session may therefore wait up to five minutes past its configured idle timeout for the next pass; if its process stays alive after a shutdown request, it remains `Stopped` until a later pass confirms exit. The LaunchAgent stays installed when auto-pause is disabled in config; that setting disables only the auto-pause pass. `a agent sweep uninstall` removes the agent; `a agent sweep status` reports whether it is installed and bootstrapped. The plist is `~/Library/LaunchAgents/fohte.armyknife.cc-sweep.plist`. Launchd stderr goes to `cc/logs/sweep.log` under the armyknife cache (for a standard release build, `~/.cache/armyknife/cc/logs/sweep.log`); it falls back to `/tmp/armyknife-cc-sweep.log` if the cache path cannot be resolved. These service commands are not supported on other operating systems.
 
-On other systems, schedule `a agent sweep run` with the platform's job scheduler. Sweep is a one-shot command; it does not keep its own scheduler running.
+On other systems, schedule `a agent sweep run` with the platform's job scheduler.
 
 Configure auto-pause under `agent.auto_pause`. For example, increase the idle window when stopped sessions should remain available longer:
 
@@ -32,7 +33,29 @@ agent:
     timeout: 45m
 ```
 
-Set `agent.auto_pause.enabled: false` to disable only the auto-pause pass. Codex reconciliation, merged-pull-request cleanup, notification retries, stale-registration cleanup, and the installed LaunchAgent remain in place. Passing `--timeout` overrides the configured timeout for that invocation and enables auto-pause for that run, even when the setting is disabled. See [config-schema.json](../config-schema.json) for the full setting descriptions and defaults.
+Set `agent.auto_pause.enabled: false` to disable only the auto-pause pass. Dead-session recovery, Codex reconciliation, merged-pull-request cleanup, notification retries, stale-registration cleanup, and the installed LaunchAgent remain in place. Passing `--timeout` overrides the configured timeout for that invocation and enables auto-pause for that run, even when the setting is disabled. See [config-schema.json](../config-schema.json) for the full setting descriptions and defaults.
+
+## Resident process
+
+`a agent sweep daemon` runs every pass once at startup, then stays running and wakes only when the session store changes, a deadline comes, a process a session depends on exits, or GitHub reports a change to a [pull request it follows](#pull-request-subscriptions). It runs each pass for the sessions such an event concerns, in place of a scheduled `a agent sweep run`. What no such event reports waits for a later one or a daemon restart, as noted below:
+
+- **Auto-pause, Codex turn reconciliation, and unreported-stop notifications** run when their deadlines come. A process that ignores a shutdown request is asked again after five minutes.
+- **Dead-session recovery** runs a minute after the session's process exits, which leaves time for its end to be recorded.
+- **Merged-worktree close** runs at daemon start, when a session becomes `Stopped` or `Paused` with no background task, and when the open pull request of such a session changes on GitHub. A check that cannot reach GitHub is retried every five minutes, up to 12 times. The daemon then logs `agent.sweep.merged_check_given_up` and does not check the session again until it next becomes `Stopped` or `Paused`, the daemon restarts, or a subscription the session still waits on reports a change.
+- **Notification retries** run when a session's status changes or a background task's process exits. A failed retry waits for the next such event.
+- **Local link cleanup** runs five minutes after a link is added and when the Crit daemon serving one exits. Other web UI servers are not waited on, so their links are cleared only at those times or at daemon start.
+- **Review marker cleanup** runs when the processes holding a review exit.
+- **Temporary directory cleanup** runs a minute after a session ends. The directory of a deleted record is removed once it is old; other directories without a record are removed only at daemon start.
+
+Once started, the daemon logs a failure and tries again instead of exiting. A deadline that passes while the machine sleeps may be acted on late.
+
+Only one daemon can run at a time, and it takes turns with `a agent sweep run`. It reads the configuration once, at startup. `install` does not set it up: the LaunchAgent runs `sweep run`.
+
+### Pull request subscriptions
+
+For each open pull request that `Stopped` or `Paused` sessions wait on, the daemon holds one [GitHub Event Streams](https://docs.github.com/en/integrations/how-tos/using-github-event-streams) subscription. It checks the pull request again on each event and each time the stream connects, as events sent while disconnected are not replayed. A subscription expires after 24 hours; the daemon then checks the pull request and subscribes again if it is still open. It deletes a subscription once no session waits on the pull request, for example after a session is closed or resumed, and deletes at startup those an earlier daemon left behind. A dry run subscribes to nothing.
+
+Event Streams is in public preview: GitHub admits accounts from a waitlist and limits each to 100 subscriptions. When it refuses a subscription or its stream, the daemon logs `agent.sweep.pull_request_subscribe_failed` or `agent.sweep.pull_request_stream_failed` and tries again only at the next check of that session, without falling back to periodic checks. A stream refused after it has connected is instead treated as an expired subscription. A subscription request still rate-limited after five retries counts as refused.
 
 ## Investigating a sweep
 
@@ -49,8 +72,8 @@ LOG="$HOME/.cache/armyknife/logs/armyknife.log.$(date +%F)"
 jq -c 'select(.session == "sample-session")' "$LOG"
 ```
 
-If a session remains `Stopped`, compare its last activity with the configured timeout and check whether background work or a composer draft is still pending. A signal request alone does not mean the process exited; later sweep runs continue checking it. For dry-run results, `agent.sweep.dry_run_pause` means no live PID was found and the session would be confirmed `Paused`; `agent.sweep.dry_run_signal` means a live PID was found and would receive a shutdown request. If an expected Codex update or merged-worktree close is missing, inspect that session's log records for the failed lookup or skipped pass before changing its status manually.
+If a session remains `Stopped`, compare its last activity with the configured timeout and check whether background work or a composer draft is still pending. A signal request alone does not mean the process exited; later sweep runs continue checking it. For dry-run results, `agent.sweep.dry_run_pause_dead_session` means the process is gone and the session would be recorded as `Paused`; `agent.sweep.dry_run_pause` means no live PID was found and the session would be confirmed `Paused`; `agent.sweep.dry_run_signal` means a live PID was found and would receive a shutdown request. If an expected Codex update or merged-worktree close is missing, inspect that session's log records for the failed lookup or skipped pass before changing its status manually.
 
 Sweep also protects a `Paused` session during the timeout after its latest update. After that, it considers only a live process whose resume arguments identify that session. If the process started after the pause, sweep waits until the timeout has elapsed since its start time, with the OS timestamp precision allowance included; ambiguous or unavailable start times are left alone.
 
-Implementation: [sweep command](../../src/commands/agent/sweep/mod.rs), [Codex turn reconciliation](../../src/commands/agent/sweep/codex_turn_status.rs), and [merged-worktree cleanup](../../src/commands/agent/sweep/merged_close.rs).
+Implementation: [sweep command](../../src/commands/agent/sweep/mod.rs), [resident process](../../src/commands/agent/sweep/daemon.rs), [pull request subscriptions](../../src/commands/agent/sweep/daemon/subscriptions.rs), [dead-session recovery](../../src/commands/agent/sweep/dead_sessions.rs), [Codex turn reconciliation](../../src/commands/agent/sweep/codex_turn_status.rs), and [merged-worktree cleanup](../../src/commands/agent/sweep/merged_close.rs).

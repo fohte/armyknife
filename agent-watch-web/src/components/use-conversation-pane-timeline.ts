@@ -1,6 +1,5 @@
 import { useMemo } from 'react'
 
-import type { AsyncAction } from '#async-action-feedback'
 import { createConversationTimelineGroups } from '#components/conversation-pane-timeline-messages'
 import type { ConversationPaneViewProps } from '#components/conversation-pane-view-props'
 import { getConversationStatusBandState } from '#components/conversation-status-band-state'
@@ -16,7 +15,6 @@ type UseConversationPaneTimelineOptions = {
   mobileMessageActionsIndex: number | null
   onMobileMessageTap: (index: number | null) => void
   onRewind: NonNullable<ConversationPaneViewProps['onRewind']>
-  actions: readonly AsyncAction[]
 }
 
 export function useConversationPaneTimeline({
@@ -29,7 +27,6 @@ export function useConversationPaneTimeline({
   mobileMessageActionsIndex,
   onMobileMessageTap,
   onRewind,
-  actions,
 }: UseConversationPaneTimelineOptions) {
   const {
     session,
@@ -46,7 +43,7 @@ export function useConversationPaneTimeline({
     start = 0,
     hasUnansweredProposal,
     backgroundTasks = [],
-    editorReviewDocument,
+    reviewDocumentSummaries,
     actions: sessionActions,
     actionsReady = true,
     isMobile = false,
@@ -132,35 +129,18 @@ export function useConversationPaneTimeline({
   const {
     activeTool,
     conversationMessageCount,
-    conversationMessageIndices,
-    elements: conversationMessageElements,
     hasUnansweredProposal: hasPendingProposal,
   } = messagePages.conversation
   const timelineGroups = createConversationTimelineGroups({
-    conversation: {
-      elements: conversationMessageElements,
-      conversationMessageIndices,
-    },
+    conversation: messagePages.conversation,
     newer: messagePages.newer,
-    linkedWindow: {
-      elements: messagePages.linkedWindow.elements,
-      conversationMessageIndices:
-        messagePages.linkedWindow.conversationMessageIndices,
-    },
+    linkedWindow: messagePages.linkedWindow,
     conversationStart: start,
     linkedWindowActive: linkedWindow,
     newerStart,
     newerCount: newerMessages.length,
     latestStart,
   })
-  const timelineActions = actions.map((action) =>
-    linkedWindow && action.timelineIndex !== undefined
-      ? {
-          ...action,
-          timelineIndex: action.timelineIndex + latestStart - start,
-        }
-      : action,
-  )
   const visibleMessageCount = linkedWindow
     ? messagePages.linkedWindow.conversationMessageCount +
       messagePages.newer.conversationMessageCount +
@@ -171,7 +151,7 @@ export function useConversationPaneTimeline({
     messages,
     backgroundTasks,
     ...(activeTool === undefined ? {} : { activeTool }),
-    editorReviewDocument: editorReviewDocument ?? null,
+    reviewDocumentSummaries: reviewDocumentSummaries ?? null,
   })
   return {
     activeTool,
@@ -181,8 +161,6 @@ export function useConversationPaneTimeline({
     newerGapCount: timelineGroups.gapCount,
     newerTimelineMessages: timelineGroups.newer,
     statusBandState,
-    timelineActions,
     descendantTimelineMessages: messagePages.trailing.elements,
-    timelineStart: linkedWindow ? linkedWindowStart : start,
   }
 }

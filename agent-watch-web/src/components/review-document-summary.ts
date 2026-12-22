@@ -12,7 +12,6 @@ export type ReviewDocumentSummary = {
     threadCount?: number
   }
   startedAt?: number
-  isEditor: boolean
   canSave: boolean
   canFinish: boolean
 }
@@ -23,9 +22,69 @@ export function isNewIssueDraft(
   return summary?.kind === 'draft' && summary.target.repository !== undefined
 }
 
-export type EditorReviewDocumentState =
-  | { status: 'ready'; summary: ReviewDocumentSummary }
-  | { status: 'unavailable' }
+export function kindLabel(summary: ReviewDocumentSummary) {
+  if (isNewIssueDraft(summary)) return 'New issue'
+  switch (summary.kind) {
+    case 'pr_draft':
+      return 'PR draft'
+    case 'issue_comment':
+      return 'Issue comment'
+    case 'issue_body':
+      return 'Issue'
+    case 'review_replies':
+      return 'Review replies'
+    case 'draft':
+      return 'Draft'
+  }
+}
+
+export function targetLabel(summary: ReviewDocumentSummary) {
+  const { target } = summary
+  switch (summary.kind) {
+    case 'pr_draft':
+      return [target.repository, target.branch].filter(Boolean).join(' · ')
+    case 'issue_comment':
+    case 'issue_body':
+      return [
+        target.repository,
+        target.issueNumber === undefined
+          ? null
+          : `#${String(target.issueNumber)}`,
+      ]
+        .filter(Boolean)
+        .join(' ')
+    case 'review_replies':
+      return [
+        target.repository,
+        target.pullRequestNumber === undefined
+          ? null
+          : `PR #${String(target.pullRequestNumber)}`,
+      ]
+        .filter(Boolean)
+        .join(' ')
+    case 'draft':
+      return target.path ?? target.repository ?? ''
+  }
+}
+
+export function shortTargetLabel(summary: ReviewDocumentSummary) {
+  const { target } = summary
+  switch (summary.kind) {
+    case 'pr_draft':
+      return target.branch ?? target.repository ?? ''
+    case 'issue_comment':
+    case 'issue_body':
+      return target.issueNumber === undefined
+        ? (target.repository ?? '')
+        : `#${String(target.issueNumber)}`
+    case 'review_replies':
+      return target.pullRequestNumber === undefined
+        ? 'Review replies'
+        : `PR #${String(target.pullRequestNumber)}`
+    case 'draft':
+      return target.path?.split('/').at(-1) ?? target.repository ?? 'Draft'
+  }
+}
 
 export type ReviewDocumentSummariesState =
   | { status: 'ready'; summaries: ReviewDocumentSummary[] }
@@ -71,7 +130,6 @@ export function isReviewDocumentSummaryList(
           (typeof item['startedAt'] === 'number' &&
             Number.isSafeInteger(item['startedAt']) &&
             item['startedAt'] >= 0)) &&
-        typeof item['isEditor'] === 'boolean' &&
         typeof item['canSave'] === 'boolean' &&
         typeof item['canFinish'] === 'boolean',
     )

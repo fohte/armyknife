@@ -48,7 +48,7 @@ export type UseConversationMessageElementsOptions = {
     messageId: string,
     mode: RewindMode,
     draft: string,
-    timelineIndex?: number,
+    messageTimestamp?: string,
   ) => Promise<boolean>
   pendingActions: PendingPermissionActions
   now: Date
@@ -345,6 +345,9 @@ export function useConversationMessageElements({
       conversationMessageCount: conversationMessages.length,
       conversationMessageIndices: conversationMessages.map(
         ({ index }) => start + index,
+      ),
+      conversationMessageTimestamps: conversationMessages.map(({ message }) =>
+        'timestamp' in message ? message.timestamp : undefined,
       ),
       elements: rows.map(({ element }) => element),
       hasUnansweredProposal,

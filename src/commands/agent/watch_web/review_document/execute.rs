@@ -4,25 +4,26 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Json;
 use axum::extract::{Path as RoutePath, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use super::metadata::ReviewDocumentKind;
+use super::metadata::{ReviewDocumentKind, ReviewDocumentTarget};
 use super::related_issue_titles::IssueTitleLookup;
 use super::{
     ReviewDocumentActionRegistry as ActionRegistry, ReviewDocumentEditLock,
-    ReviewDocumentEditRequest, ReviewDocumentRoots, ReviewDocumentSummary, ReviewQueueLoader,
-    SessionLoader, active_review_document, save,
+    ReviewDocumentEditRequest, ReviewDocumentRoots, ReviewDocumentSummary, SessionLoader,
+    UnsavedInputCheck, find_review_document, save,
 };
+use crate::commands::agent::types::Session;
 use crate::commands::ai::pr_draft::{ExpectedPullRequestTarget, ExpectedPullRequestTargetMismatch};
 pub(super) use crate::shared::human_in_the_loop::ReviewDocumentAction;
 use crate::shared::human_in_the_loop::{
-    LockGuard, ReviewDocumentActionResult, clear_action_result, document_hash,
-    save_action_document_snapshot, save_action_result,
+    LockGuard, ReviewDocumentActionResult, ReviewDocumentMarker, clear_action_result,
+    document_hash, save_action_document_snapshot, save_action_result,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,6 +82,7 @@ pub(super) struct ReviewDocumentActionResponse {
 pub(super) enum ReviewDocumentActionError {
     Status(StatusCode),
     DraftChanged,
+    EditorUnsaved,
 }
 
 impl From<StatusCode> for ReviewDocumentActionError {
@@ -94,6 +96,7 @@ impl From<save::ReviewDocumentSaveError> for ReviewDocumentActionError {
         match error {
             save::ReviewDocumentSaveError::Status(status) => Self::Status(status),
             save::ReviewDocumentSaveError::RevisionConflict => Self::DraftChanged,
+            save::ReviewDocumentSaveError::UnsavedEditorInput => Self::EditorUnsaved,
         }
     }
 }
@@ -101,14 +104,10 @@ impl From<save::ReviewDocumentSaveError> for ReviewDocumentActionError {
 impl IntoResponse for ReviewDocumentActionError {
     fn into_response(self) -> Response {
         match self {
-            Self::DraftChanged => (
-                StatusCode::CONFLICT,
-                Json(serde_json::json!({
-                    "code": "review_document_changed",
-                    "error": "This draft changed after it was opened. Refresh the draft and try the action again."
-                })),
-            )
-                .into_response(),
+            Self::DraftChanged => save::ReviewDocumentSaveError::RevisionConflict.into_response(),
+            Self::EditorUnsaved => {
+                save::ReviewDocumentSaveError::UnsavedEditorInput.into_response()
+            }
             Self::Status(StatusCode::CONFLICT) => (
                 StatusCode::CONFLICT,
                 Json(serde_json::json!({
@@ -123,18 +122,22 @@ impl IntoResponse for ReviewDocumentActionError {
 }
 
 pub(super) async fn execute_review_document(
-    State((load_session, load_review_queue, edit_lock, roots, actions, _, _)): State<(
+    State((load_session, edit_lock, roots, actions, _, _)): State<(
         SessionLoader,
-        ReviewQueueLoader,
         ReviewDocumentEditLock,
         ReviewDocumentRoots,
         ActionRegistry,
         IssueTitleLookup,
         super::pull_request_number::PullRequestNumberLookup,
     )>,
+    Extension(has_unsaved_input): Extension<UnsavedInputCheck>,
     RoutePath(session_id): RoutePath<String>,
     Json(request): Json<ReviewDocumentActionRequest>,
 ) -> Result<Json<ReviewDocumentActionResponse>, ReviewDocumentActionError> {
+    let finish = save::FinishReview {
+        signal: b'1',
+        has_unsaved_input,
+    };
     let edit_guard = edit_lock.lock().await;
     let key = (session_id.clone(), request.id.clone());
     let existing = actions.lock().await.records.get(&key).cloned();
@@ -171,25 +174,16 @@ pub(super) async fn execute_review_document(
                 }));
             }
             if starts_new_review {
-                let session = load_session(&session_id)
-                    .map_err(|error| {
-                        tracing::warn!(%error, "failed to load session for a new review");
-                        StatusCode::INTERNAL_SERVER_ERROR
-                    })?
-                    .ok_or(StatusCode::NOT_FOUND)?;
-                let queue = load_review_queue(&session);
-                let marker = active_review_document(&session, queue.clone())
-                    .filter(|marker| marker.id == request.id)
-                    .ok_or(StatusCode::NOT_FOUND)?;
-                let summary = super::summary_for_marker(&session, &marker, queue, &roots);
-                validate_action(summary.kind, request.action)?;
+                let (session, marker) =
+                    load_live_review_document(&load_session, &session_id, &request.id)?;
+                let summary = super::summary_for_marker(&marker, &roots, &session.cwd);
+                validate_action(summary.kind, &summary.target, request.action)?;
                 validate_expected_pr_target(request.action, request.expected_pull_request_target)?;
                 let frontmatter =
                     approved_frontmatter(summary.kind, request.action, request.frontmatter)?;
                 clear_previous_action_result(&marker.path)?;
                 let saved_revision = save::save_document_for_session(
                     load_session.clone(),
-                    load_review_queue.clone(),
                     session_id.clone(),
                     ReviewDocumentEditRequest {
                         id: request.id.clone(),
@@ -197,7 +191,7 @@ pub(super) async fn execute_review_document(
                         frontmatter: frontmatter.clone(),
                         body: request.body.clone(),
                     },
-                    Some(b'1'),
+                    Some(finish),
                 )
                 .await?;
                 let document_hash = document_hash(&marker.path).map_err(|error| {
@@ -231,9 +225,11 @@ pub(super) async fn execute_review_document(
                 ) {
                     (record.clone(), record.revision.clone(), retrying)
                 } else {
+                    // The first attempt normally closes the editor and removes its marker, and
+                    // saving alone would answer 409 for that instead of 404.
+                    load_live_review_document(&load_session, &session_id, &request.id)?;
                     let saved_revision = save::save_document_for_session(
                         load_session.clone(),
-                        load_review_queue.clone(),
                         session_id.clone(),
                         ReviewDocumentEditRequest {
                             id: request.id.clone(),
@@ -241,7 +237,7 @@ pub(super) async fn execute_review_document(
                             frontmatter: frontmatter.clone(),
                             body: request.body.clone(),
                         },
-                        Some(b'1'),
+                        Some(finish),
                     )
                     .await?;
                     let updated = ActionRecord {
@@ -261,25 +257,16 @@ pub(super) async fn execute_review_document(
             }
         }
         None => {
-            let session = load_session(&session_id)
-                .map_err(|error| {
-                    tracing::warn!(%error, "failed to load session for review document action");
-                    StatusCode::INTERNAL_SERVER_ERROR
-                })?
-                .ok_or(StatusCode::NOT_FOUND)?;
-            let queue = load_review_queue(&session);
-            let marker = active_review_document(&session, queue.clone())
-                .filter(|marker| marker.id == request.id)
-                .ok_or(StatusCode::NOT_FOUND)?;
-            let summary = super::summary_for_marker(&session, &marker, queue, &roots);
-            validate_action(summary.kind, request.action)?;
+            let (session, marker) =
+                load_live_review_document(&load_session, &session_id, &request.id)?;
+            let summary = super::summary_for_marker(&marker, &roots, &session.cwd);
+            validate_action(summary.kind, &summary.target, request.action)?;
             validate_expected_pr_target(request.action, request.expected_pull_request_target)?;
             let frontmatter =
                 approved_frontmatter(summary.kind, request.action, request.frontmatter)?;
             clear_previous_action_result(&marker.path)?;
             let saved_revision = save::save_document_for_session(
                 load_session.clone(),
-                load_review_queue.clone(),
                 session_id.clone(),
                 ReviewDocumentEditRequest {
                     id: request.id.clone(),
@@ -287,7 +274,7 @@ pub(super) async fn execute_review_document(
                     frontmatter: frontmatter.clone(),
                     body: request.body.clone(),
                 },
-                Some(b'1'),
+                Some(finish),
             )
             .await?;
             let document_hash = document_hash(&marker.path).map_err(|error| {
@@ -417,6 +404,24 @@ pub(super) async fn execute_review_document(
     }
 }
 
+/// Loads the draft an action writes to, which counts as missing once its editor has exited.
+fn load_live_review_document(
+    load_session: &SessionLoader,
+    session_id: &str,
+    document_id: &str,
+) -> Result<(Session, ReviewDocumentMarker), StatusCode> {
+    let session = load_session(session_id)
+        .map_err(|error| {
+            tracing::warn!(%error, "failed to load session for review document action");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let marker = find_review_document(&session, document_id)
+        .filter(|marker| LockGuard::is_locked(&marker.path))
+        .ok_or(StatusCode::NOT_FOUND)?;
+    Ok((session, marker))
+}
+
 fn clear_previous_action_result(document_path: &Path) -> Result<(), StatusCode> {
     clear_action_result(document_path).map_err(|error| {
         tracing::warn!(%error, "failed to clear previous review action result");
@@ -447,6 +452,7 @@ async fn wait_for_review_child_exit(path: &Path) -> anyhow::Result<()> {
 
 fn validate_action(
     kind: ReviewDocumentKind,
+    target: &ReviewDocumentTarget,
     action: ReviewDocumentAction,
 ) -> Result<(), StatusCode> {
     let valid = matches!(
@@ -463,6 +469,14 @@ fn validate_action(
                 ReviewDocumentKind::IssueBody,
                 ReviewDocumentAction::UpdateIssue
             )
+    ) || matches!(
+        // A draft with a repository is a new issue; other drafts are plain files.
+        (kind, &target.repository, action),
+        (
+            ReviewDocumentKind::Draft,
+            Some(_),
+            ReviewDocumentAction::CreateIssue
+        )
     );
     if valid {
         Ok(())
@@ -510,6 +524,7 @@ fn approved_frontmatter(
         ReviewDocumentAction::PostComment
             | ReviewDocumentAction::PostReplies
             | ReviewDocumentAction::UpdateIssue
+            | ReviewDocumentAction::CreateIssue
     ) {
         root.insert("submit".to_owned(), serde_json::Value::Bool(true));
     }
@@ -560,6 +575,20 @@ pub(super) async fn run_action(record: &ActionRecord) -> anyhow::Result<String> 
             .await?;
             Ok("Issue body updated.".to_owned())
         }
+        ReviewDocumentAction::CreateIssue => {
+            let repo = record
+                .summary
+                .target
+                .repository
+                .as_deref()
+                .ok_or_else(|| anyhow::anyhow!("Repository is unavailable"))?;
+            crate::commands::gh::issue_agent::commands::push::create_review_document_issue(
+                crate::infra::github::GitHubClient::get()?,
+                &record.path,
+                repo,
+            )
+            .await
+        }
         ReviewDocumentAction::PostReplies => {
             let pr_number = record
                 .summary
@@ -607,7 +636,9 @@ mod tests {
         ActionStatus, ReviewDocumentAction, ReviewDocumentActionRequest, approved_frontmatter,
         same_action_content, should_run_again, validate_action,
     };
-    use crate::commands::agent::watch_web::review_document::metadata::ReviewDocumentKind;
+    use crate::commands::agent::watch_web::review_document::metadata::{
+        ReviewDocumentKind, ReviewDocumentTarget,
+    };
     use crate::commands::ai::pr_draft::ExpectedPullRequestTarget;
     use axum::http::StatusCode;
     use axum::response::IntoResponse;
@@ -675,28 +706,65 @@ mod tests {
     #[rstest]
     #[case::issue_comment(
         ReviewDocumentKind::IssueComment,
+        None,
         ReviewDocumentAction::PostComment,
         true
     )]
-    #[case::pr_draft(ReviewDocumentKind::PrDraft, ReviewDocumentAction::CreatePr, true)]
+    #[case::pr_draft(
+        ReviewDocumentKind::PrDraft,
+        None,
+        ReviewDocumentAction::CreatePr,
+        true
+    )]
     #[case::review_replies(
         ReviewDocumentKind::ReviewReplies,
+        None,
         ReviewDocumentAction::PostReplies,
         true
     )]
-    #[case::issue_body(ReviewDocumentKind::IssueBody, ReviewDocumentAction::UpdateIssue, true)]
+    #[case::issue_body(
+        ReviewDocumentKind::IssueBody,
+        None,
+        ReviewDocumentAction::UpdateIssue,
+        true
+    )]
+    #[case::new_issue_draft(
+        ReviewDocumentKind::Draft,
+        Some("sample-owner/sample-repo"),
+        ReviewDocumentAction::CreateIssue,
+        true
+    )]
+    #[case::plain_file_draft(
+        ReviewDocumentKind::Draft,
+        None,
+        ReviewDocumentAction::CreateIssue,
+        false
+    )]
+    #[case::existing_issue_body(
+        ReviewDocumentKind::IssueBody,
+        Some("sample-owner/sample-repo"),
+        ReviewDocumentAction::CreateIssue,
+        false
+    )]
     #[case::wrong_kind(
         ReviewDocumentKind::IssueBody,
+        None,
         ReviewDocumentAction::PostComment,
         false
     )]
     fn action_matches_only_its_document_kind(
         #[case] kind: ReviewDocumentKind,
+        #[case] repository: Option<&str>,
         #[case] action: ReviewDocumentAction,
         #[case] expected_valid: bool,
     ) {
+        let target = ReviewDocumentTarget {
+            repository: repository.map(str::to_owned),
+            ..ReviewDocumentTarget::default()
+        };
+
         assert_eq!(
-            validate_action(kind, action),
+            validate_action(kind, &target, action),
             if expected_valid {
                 Ok(())
             } else {
@@ -755,6 +823,12 @@ mod tests {
         ReviewDocumentAction::PostComment,
         json!({ "submit": false }),
         json!({ "submit": true })
+    )]
+    #[case::new_issue(
+        ReviewDocumentKind::Draft,
+        ReviewDocumentAction::CreateIssue,
+        json!({ "title": "Example title", "submit": false }),
+        json!({ "title": "Example title", "submit": true })
     )]
     fn direct_action_marks_the_document_approved(
         #[case] kind: ReviewDocumentKind,

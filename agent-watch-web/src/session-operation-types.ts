@@ -8,6 +8,7 @@ const REVIEW_DOCUMENT_ACTIONS = [
   'create_pr',
   'post_replies',
   'update_issue',
+  'create_issue',
 ] as const
 
 export type ReviewDocumentAction = (typeof REVIEW_DOCUMENT_ACTIONS)[number]

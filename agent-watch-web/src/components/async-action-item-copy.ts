@@ -2,6 +2,7 @@ import {
   type AsyncAction,
   isAsyncActionFailureStatus,
 } from '#async-action-model'
+import { refusedActionTitle } from '#components/review-document-action-label'
 
 export function copyAsyncAction(action: AsyncAction) {
   const pr =
@@ -30,6 +31,13 @@ export function copyAsyncAction(action: AsyncAction) {
         return action.kind === 'review_document'
           ? reviewDocumentConflictCopy(action.reviewDocumentAction)
           : { title: '', line: '' }
+      case 'editorUnsaved': {
+        if (action.reviewDocumentAction === undefined) {
+          return { title: '', line: '' }
+        }
+        const title = `${refusedActionTitle(action.reviewDocumentAction)} · editor has unsaved input`
+        return { title, line: title }
+      }
       case 'merging':
         return action.kind === 'merge'
           ? { title: `Merging ${pr}`, line: `Merging ${pr}…` }
@@ -283,31 +291,10 @@ export function copyAsyncAction(action: AsyncAction) {
 }
 
 function reviewDocumentConflictCopy(actionLabel: string | undefined) {
-  const title = (() => {
-    switch (actionLabel) {
-      case 'Create PR':
-        return 'Did not create PR · draft was rewritten'
-      case 'Submit PR':
-        return 'Did not submit PR · draft was rewritten'
-      case 'Post comment':
-        return 'Did not post comment · draft was rewritten'
-      case 'Post replies':
-        return 'Did not post replies · draft was rewritten'
-      case 'Update issue':
-        return 'Did not update issue · draft was rewritten'
-      case 'Save draft':
-        return 'Did not save draft · draft was rewritten'
-      case 'Send back':
-        return 'Did not send back · draft was rewritten'
-      case 'Approve for translation':
-        return 'Did not approve for translation · draft was rewritten'
-      case 'Approve draft':
-        return 'Did not approve draft · draft was rewritten'
-      default:
-        return actionLabel?.startsWith('Update PR #') === true
-          ? `Did not update ${actionLabel.slice('Update '.length)} · draft was rewritten`
-          : 'Review action could not proceed · draft was rewritten'
-    }
-  })()
+  const refused =
+    actionLabel === undefined
+      ? 'Review action could not proceed'
+      : refusedActionTitle(actionLabel)
+  const title = `${refused} · draft was rewritten`
   return { title, line: title }
 }

@@ -298,6 +298,7 @@ mod tests {
         transcript_messages.extend((0..30).map(|index| ChatItem::Assistant {
             id: None,
             text: format!("Fixture message {index}."),
+            timestamp: None,
         }));
         let mut enriched_messages = transcript_messages.clone();
         enriched_messages.insert(2, stored_attachment());
@@ -312,6 +313,7 @@ mod tests {
         messages.extend((0..40).map(|index| ChatItem::Assistant {
             id: None,
             text: format!("Fixture message {index}."),
+            timestamp: None,
         }));
         let anchor_digests = super::epoch_identity_digests(&messages[1..])
             .unwrap()
@@ -336,6 +338,7 @@ mod tests {
             .map(|index| ChatItem::Assistant {
                 id: None,
                 text: format!("Fixture message {index}."),
+                timestamp: None,
             })
             .collect::<Vec<_>>();
         let mut cursor = MessageEpochCursor::from_messages(&messages).unwrap();
@@ -354,6 +357,7 @@ mod tests {
         messages.extend((0..40).map(|index| ChatItem::Assistant {
             id: None,
             text: format!("Fixture message {index}."),
+            timestamp: None,
         }));
         let cursor = MessageEpochCursor::from_messages(&messages).unwrap();
         let mut reparsed_messages = messages.clone();
@@ -384,6 +388,7 @@ mod tests {
         messages.extend((0..30).map(|index| ChatItem::Assistant {
             id: None,
             text: format!("Fixture message {index}."),
+            timestamp: None,
         }));
         let cursor = MessageEpochCursor::from_messages(&messages).unwrap();
 
@@ -402,6 +407,7 @@ mod tests {
             .map(|index| ChatItem::Assistant {
                 id: None,
                 text: format!("Fixture message {index}."),
+                timestamp: None,
             })
             .collect::<Vec<_>>();
         let cursor = MessageEpochCursor {

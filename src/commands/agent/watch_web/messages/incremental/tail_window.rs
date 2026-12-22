@@ -651,6 +651,7 @@ mod tests {
                         ChatItem::Assistant {
                             id: Some("fixture-before".to_string()),
                             text: "Before".to_string(),
+                            timestamp: Some("2026-06-01T11:59:00+00:00".to_string()),
                         },
                         proposals[1].item.clone(),
                         ChatItem::Todo {
@@ -667,6 +668,7 @@ mod tests {
                         ChatItem::Assistant {
                             id: Some("fixture-after".to_string()),
                             text: "After".to_string(),
+                            timestamp: Some("2026-06-01T12:01:00+00:00".to_string()),
                         },
                         proposals[2].item.clone(),
                         ChatItem::Todo {
@@ -734,6 +736,7 @@ mod tests {
                         ChatItem::Assistant {
                             id: Some("fixture-before".to_owned()),
                             text: "Before".to_owned(),
+                            timestamp: Some("2026-06-01T11:59:00+00:00".to_owned()),
                         },
                         ChatItem::LaterUntilDoneEvent {
                             kind: EventKind::Armyknife,
@@ -753,6 +756,7 @@ mod tests {
                         ChatItem::Assistant {
                             id: Some("fixture-after".to_owned()),
                             text: "After".to_owned(),
+                            timestamp: Some("2026-06-01T12:01:00+00:00".to_owned()),
                         },
                     ],
                     tail_window_start: Some(cutoff),

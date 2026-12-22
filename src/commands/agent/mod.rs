@@ -7,6 +7,7 @@ mod bg;
 mod bg_storage;
 pub(crate) mod bg_tasks;
 mod browser;
+mod card_ref;
 pub(crate) mod claude_messaging;
 pub(crate) mod claude_registry;
 pub(crate) mod claude_sessions;
@@ -18,7 +19,6 @@ mod codex;
 pub(crate) mod codex_steer;
 mod codex_subagent_stop;
 mod compact_transcript_slim;
-mod compat;
 mod crit;
 mod current;
 mod delegated_request_notification;
@@ -44,6 +44,7 @@ pub(crate) mod peer;
 mod peer_message;
 mod profile;
 mod proposal;
+mod restart_codex_app_server;
 mod resume;
 mod resurrect;
 pub(crate) mod review_queue;
@@ -77,6 +78,7 @@ mod web_ui;
 mod window_status;
 pub(crate) mod work_type_cmd;
 pub(crate) mod work_types;
+mod worktree_usage;
 
 use clap::{Command as ClapCommand, CommandFactory, Subcommand};
 
@@ -98,7 +100,6 @@ pub(crate) use close::close_worktree_path;
 pub(crate) use close::{SessionLifecyclePersistenceError, close_from_watch_web};
 pub use codex::CodexArgs;
 pub use codex_subagent_stop::{CodexSubagentStopArgs, CodexSubagentStopWorkerArgs};
-pub use compat::CompatCommands;
 pub use crit::CritCommands;
 pub use focus::FocusArgs;
 pub use generate_title_detached::GenerateTitleDetachedArgs;
@@ -107,13 +108,14 @@ pub use hook::permission_notification::DelayedPermissionNotificationArgs;
 pub use list::ListArgs;
 pub use mark_read::MarkReadArgs;
 pub use message_link::{MessageCommands, MessageLinkArgs};
-pub use namespaces::{HookCommands, HookNamespaceArgs, InternalCommands, TmuxCommands};
+pub use namespaces::{HookCommands, InternalCommands, TmuxCommands};
 pub use new::NewArgs;
 pub use pane::status::HasPausedArgs;
 pub use parent_notification::ParentNotificationArgs;
 pub use peer::PeerCommands;
 pub use profile::{OverrideProfileArgs, ProfileCommands, UseProfileArgs};
 pub use proposal::ProposalCommands;
+pub use restart_codex_app_server::RestartCodexAppServerArgs;
 pub use resume::ResumeArgs;
 pub use resurrect::ResurrectCommands;
 pub use status::StatusCommands;
@@ -173,8 +175,8 @@ pub enum AgentCommands {
     More(MoreCommands),
 
     /// Provider hook commands and hook event handling
-    #[command(hide = true)]
-    Hook(HookNamespaceArgs),
+    #[command(hide = true, subcommand)]
+    Hook(HookCommands),
 
     /// Tmux integration commands
     #[command(hide = true, subcommand)]
@@ -183,9 +185,6 @@ pub enum AgentCommands {
     /// Internal commands used by armyknife and provider integrations
     #[command(hide = true, subcommand)]
     Internal(InternalCommands),
-
-    #[command(flatten)]
-    Compatibility(CompatCommands),
 }
 
 #[derive(clap::Args, Clone, PartialEq, Eq)]
@@ -277,10 +276,9 @@ impl AgentCommands {
             Self::Profile(command) => profile::run(command)?,
             Self::Help(args) => return print_agent_help(args),
             Self::More(command) => return command.run().await,
-            Self::Hook(args) => namespaces::run_hook(args)?,
+            Self::Hook(command) => namespaces::run_hook(command)?,
             Self::Tmux(command) => namespaces::run_tmux(command)?,
             Self::Internal(command) => namespaces::run_internal(command).await?,
-            Self::Compatibility(command) => command.run().await?,
         }
         Ok(None)
     }

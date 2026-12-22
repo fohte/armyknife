@@ -6,7 +6,6 @@ import type {
   StartAsyncActionOptions,
   UntilDoneActionRecord,
 } from '#async-action-model'
-import type { ShiftActionTimelineIndicesOptions } from '#async-action-timeline'
 
 export type AsyncActionRetryUpdate = Pick<
   StartAsyncActionOptions,
@@ -31,9 +30,6 @@ export type AsyncActionFeedbackValue = {
   ) => void
   retry: (id: number) => void
   retryWith: (id: number, update: AsyncActionRetryUpdate) => void
-  shiftActionTimelineIndices: (
-    options: ShiftActionTimelineIndicesOptions,
-  ) => void
   requestMergeRetryConfirmation: (id: number) => void
   consumeMergeRetryConfirmation: (id: number) => void
   finishMergeRetryConfirmation: (id: number) => void

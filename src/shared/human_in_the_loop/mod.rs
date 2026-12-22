@@ -10,6 +10,7 @@ mod action_result;
 mod approval;
 mod document;
 mod editor;
+mod editor_unsaved;
 mod error;
 pub mod exit_code;
 mod launch;
@@ -19,7 +20,7 @@ mod pending_review;
 mod queue_entry;
 mod review_completion;
 mod review_finish;
-mod session_watch;
+mod review_wait;
 mod tmux;
 pub(crate) use action_result::{
     ReviewDocumentAction, ReviewDocumentActionResult, action_result_after_review_completion,
@@ -28,8 +29,8 @@ pub(crate) use action_result::{
     take_action_document_snapshot,
 };
 pub(crate) use pending_review::{
-    ReviewDocumentMarker, is_active_pr_draft_review_marker, is_live_review_marker,
-    review_document_marker, review_document_path,
+    ReviewDocumentMarker, is_active_pr_draft_review_marker, is_displayable_review_marker,
+    is_live_review_marker, review_document_marker, review_document_path, review_marker_holders,
 };
 pub(crate) use review_completion::complete_review;
 pub use review_finish::ReviewFinishReason;
@@ -38,13 +39,16 @@ pub(crate) use review_finish::{
     request_review_finish, signal_review_finish_and_wait,
 };
 use review_finish::{
-    create_fifo_at_path, path_with_suffix, remove_fifo_if_present, try_read_fifo_byte,
+    create_fifo_at_path, open_fifo_writer, path_with_suffix, remove_fifo_if_present,
+    try_read_fifo_byte,
 };
 
 pub(crate) use approval::canonical_document_path;
 pub use approval::{ApprovalManager, TEST_APPROVAL_DIR_OVERRIDE};
 pub use document::{Document, DocumentSchema};
 pub use editor::{LaunchOptions, launch_terminal, run_editor};
+use editor_unsaved::editor_address_path;
+pub(crate) use editor_unsaved::editor_has_unsaved_input;
 pub use error::{HumanInTheLoopError, Result};
 pub use lock::{CleanupGuard, LockGuard};
 pub use tmux::get_tmux_target;
@@ -68,8 +72,6 @@ pub(crate) const PR_DRAFT_REVIEW_MARKER: &str = "pr-draft-review:";
 /// call succeeds but the terminal window never initializes.
 const TERMINAL_STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
 const FIFO_POLL_INTERVAL: Duration = Duration::from_millis(100);
-const REVIEW_SESSION_CHECK_INTERVAL: Duration = Duration::from_secs(2);
-const MAX_CONSECUTIVE_SESSION_CHECK_FAILURES: usize = 3;
 
 #[cfg(test)]
 struct TestWorkerDeadline {
@@ -211,7 +213,6 @@ where
         document_path.to_path_buf()
     };
 
-    let mut session_watch = session_watch::SessionWatch::new();
     // Held until the review ends, then shows the next queued review.
     let mut queue_entry = None;
     start_review_with_marker::<S, _, _>(
@@ -240,10 +241,8 @@ where
             })
         },
         |session| {
-            session_watch.is_running(std::time::Instant::now(), || {
-                crate::infra::shpool::session_is_alive(session)
-                    .map_err(|error| HumanInTheLoopError::CommandFailed(format!("{error:#}")))
-            })
+            crate::infra::shpool::session_shell_pid(session)
+                .map_err(|error| HumanInTheLoopError::CommandFailed(format!("{error:#}")))
         },
     )
 }
@@ -258,12 +257,12 @@ pub(crate) struct ReviewResult<S> {
 fn start_review_with_launcher<S, L, P>(
     document_path: &Path,
     launch_review: L,
-    is_session_alive: P,
+    resolve_shell_pid: P,
 ) -> Result<Option<Document<S>>>
 where
     S: DocumentSchema,
     L: FnOnce(&Path, &Path, &str) -> Result<Option<String>>,
-    P: FnMut(&str) -> Result<bool>,
+    P: FnMut(&str) -> Result<Option<u32>>,
 {
     start_review_with_marker(
         document_path,
@@ -271,7 +270,7 @@ where
         |document_path, done_fifo_path, _finish_fifo_path, lock_id| {
             launch_review(document_path, done_fifo_path, lock_id).map(ReviewLaunch::without_queue)
         },
-        is_session_alive,
+        resolve_shell_pid,
     )
     .map(|review| review.map(|review| review.document))
 }
@@ -295,12 +294,12 @@ fn start_review_with_marker<S, L, P>(
     document_path: &Path,
     pending_review_marker: Option<&str>,
     launch_review: L,
-    is_session_alive: P,
+    mut resolve_shell_pid: P,
 ) -> Result<Option<ReviewResult<S>>>
 where
     S: DocumentSchema,
     L: FnOnce(&Path, &Path, &Path, &str) -> Result<ReviewLaunch>,
-    P: FnMut(&str) -> Result<bool>,
+    P: FnMut(&str) -> Result<Option<u32>>,
 {
     let lock_path = LockGuard::lock_path(document_path);
     let lock_guard = match LockGuard::acquire(document_path) {
@@ -320,6 +319,11 @@ where
     // re-reading the whole file, which keeps token usage proportional to the
     // edit size rather than the file size.
     let pre_edit = std::fs::read_to_string(document_path)?;
+
+    // The address a previous review left must not be queried during this one.
+    let address_path = editor_address_path(document_path);
+    let _ = std::fs::remove_file(&address_path);
+    let _address_cleanup = tempfile::TempPath::try_from_path(address_path)?;
 
     // Create a FIFO for the review-complete process to signal completion.
     // The FifoCleanupGuard ensures the FIFO is removed on early return.
@@ -350,10 +354,17 @@ where
             review.queue_key.as_deref(),
         );
         if let Some(session) = review.session.as_deref() {
-            wait_for_fifo_signal_or_session_exit(done_fifo_reader, session, is_session_alive)?
+            review_wait::wait_for_fifo_signal_or_process_exit(
+                done_fifo_reader,
+                &done_fifo_path,
+                || resolve_shell_pid(session),
+            )?
         } else {
-            // GUI terminal launches have no tmux pane to monitor.
-            wait_for_fifo_signal(done_fifo_reader, &done_fifo_path)?
+            review_wait::wait_for_fifo_signal_or_process_exit(
+                done_fifo_reader,
+                &done_fifo_path,
+                || lock_guard.review_child_pid(),
+            )?
         }
     };
 
@@ -439,161 +450,35 @@ fn create_fifo_with_suffix(document_path: &Path, suffix: &str) -> Result<PathBuf
     create_fifo_at_path(&path_with_suffix(document_path, suffix))
 }
 
-/// Block until the writer sends a signal byte on the FIFO.
-///
-/// On Linux, clearing `O_NONBLOCK` and reading blocks until data arrives.
-/// On macOS, however, reading a FIFO with no writer attached returns `Ok(0)`
-/// (spurious EOF) even after clearing `O_NONBLOCK`. To handle this portably,
-/// when `read` returns `Ok(0)` we close the fd and re-open the FIFO in
-/// blocking mode. The blocking `open` itself will wait until a writer connects,
-/// and the subsequent `read` will return the signal byte.
-#[cfg(unix)]
-fn wait_for_fifo_signal(file: std::fs::File, fifo_path: &Path) -> Result<u8> {
-    use std::io::{self, Read};
-    use std::os::unix::io::AsRawFd;
-
-    // Clear O_NONBLOCK so read blocks until data arrives
-    let fd = file.as_raw_fd();
-    unsafe {
-        let flags = libc::fcntl(fd, libc::F_GETFL);
-        if flags != -1 {
-            libc::fcntl(fd, libc::F_SETFL, flags & !libc::O_NONBLOCK);
-        }
-    }
-
-    let mut file = file;
-    let mut buf = [0u8; 1];
-    loop {
-        match file.read(&mut buf) {
-            Ok(n) if n > 0 => return Ok(buf[0]),
-            Ok(_) => {
-                // Ok(0) = spurious EOF (macOS: no writer connected yet).
-                // Re-open in blocking mode; the open itself blocks until a writer connects.
-                // Open the new fd before dropping the old one to maintain continuous
-                // reader presence on the FIFO, preventing the writer's O_NONBLOCK open
-                // from getting ENXIO.
-                file = std::fs::File::open(fifo_path)?;
-            }
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(error.into()),
-        }
-    }
-}
-
-/// Wait for the completion signal while periodically checking the editor session.
-#[cfg(unix)]
-fn wait_for_fifo_signal_or_session_exit(
-    file: std::fs::File,
-    session: &str,
-    is_session_alive: impl FnMut(&str) -> Result<bool>,
-) -> Result<u8> {
-    wait_for_fifo_signal_or_session_exit_with_interval(
-        file,
-        session,
-        REVIEW_SESSION_CHECK_INTERVAL,
-        is_session_alive,
-    )
-}
-
-fn wait_for_fifo_signal_or_session_exit_with_interval(
-    file: std::fs::File,
-    session: &str,
-    check_interval: Duration,
-    mut is_session_alive: impl FnMut(&str) -> Result<bool>,
-) -> Result<u8> {
-    use std::time::Instant;
-
-    let mut next_session_check = Instant::now();
-    let mut consecutive_check_failures = 0;
-    poll_fifo_signal(file, |file| {
-        if Instant::now() >= next_session_check {
-            match is_session_alive(session) {
-                Ok(true) => consecutive_check_failures = 0,
-                Ok(false) => {
-                    consecutive_check_failures = 0;
-                    return Ok(if let Some(signal) = try_read_fifo_byte(file)? {
-                        FifoPollAction::Signaled(signal)
-                    } else {
-                        FifoPollAction::Abort(HumanInTheLoopError::ReviewSessionClosed)
-                    });
-                }
-                Err(error) => {
-                    consecutive_check_failures += 1;
-                    tracing::warn!(
-                        session,
-                        consecutive_check_failures,
-                        max_consecutive_failures = MAX_CONSECUTIVE_SESSION_CHECK_FAILURES,
-                        error = %error,
-                        "Review session liveness check failed"
-                    );
-                    if consecutive_check_failures >= MAX_CONSECUTIVE_SESSION_CHECK_FAILURES {
-                        return Err(error);
-                    }
-                }
-            }
-            next_session_check = Instant::now() + check_interval;
-        }
-        Ok(FifoPollAction::Continue)
-    })
-}
-
-enum FifoPollAction {
-    Continue,
-    Signaled(u8),
-    Abort(HumanInTheLoopError),
-}
-
-fn poll_fifo_signal(
-    mut file: std::fs::File,
-    mut check: impl FnMut(&mut std::fs::File) -> Result<FifoPollAction>,
-) -> Result<u8> {
-    use std::thread::sleep;
-
-    loop {
-        if let Some(signal) = try_read_fifo_byte(&mut file)? {
-            return Ok(signal);
-        }
-
-        match check(&mut file)? {
-            FifoPollAction::Continue => {
-                // This polls FIFO readability and caller liveness; kqueue or poll(2) can watch the FIFO.
-                // ast-grep-ignore: no-polling-timer
-                sleep(FIFO_POLL_INTERVAL)
-            }
-            FifoPollAction::Signaled(signal) => return Ok(signal),
-            FifoPollAction::Abort(error) => return Err(error),
-        }
-    }
-}
-
-/// Like `wait_for_fifo_signal` but gives up after `timeout`, returning a
-/// `TerminalLaunchFailed` error. Used for the started-FIFO so a dead terminal
-/// emulator doesn't cause the parent process to hang.
+/// Wait for a FIFO signal until `timeout`, returning `TerminalLaunchFailed` on expiry.
+/// Used for the started-FIFO so a dead terminal emulator doesn't cause the parent process to hang.
 ///
 /// On macOS a FIFO with no writer attached returns `Ok(0)` from `read` (spurious
 /// EOF). To handle that while honoring a deadline we stay in non-blocking mode
 /// and poll with short sleeps until either data arrives or the deadline passes.
 #[cfg(unix)]
 fn wait_for_fifo_signal_with_timeout(
-    file: std::fs::File,
+    mut file: std::fs::File,
     _fifo_path: &Path,
     timeout: Duration,
 ) -> Result<()> {
     use std::time::Instant;
 
     let deadline = Instant::now() + timeout;
-    poll_fifo_signal(file, |_| {
-        if Instant::now() >= deadline {
-            Ok(FifoPollAction::Abort(
-                HumanInTheLoopError::TerminalLaunchFailed {
-                    timeout_secs: timeout.as_secs(),
-                },
-            ))
-        } else {
-            Ok(FifoPollAction::Continue)
+    loop {
+        if try_read_fifo_byte(&mut file)?.is_some() {
+            return Ok(());
         }
-    })
-    .map(|_| ())
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(HumanInTheLoopError::TerminalLaunchFailed {
+                timeout_secs: timeout.as_secs(),
+            });
+        }
+        // This polls for the terminal's startup signal, and only until the deadline above.
+        // ast-grep-ignore: no-polling-timer
+        std::thread::sleep(FIFO_POLL_INTERVAL.min(remaining));
+    }
 }
 
 /// RAII guard that removes the FIFO file on drop.
@@ -671,22 +556,7 @@ pub(crate) fn signal_fifo_with_byte(fifo_path: &Path, byte: u8) {
 
 pub(crate) fn try_signal_fifo_with_byte(fifo_path: &Path, byte: u8) -> std::io::Result<()> {
     #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
-
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
-            .open(fifo_path)?;
-        if !file.metadata()?.file_type().is_fifo() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "review signal path is not a FIFO",
-            ));
-        }
-        file.write_all(&[byte])?;
-    }
+    open_fifo_writer(fifo_path)?.write_all(&[byte])?;
 
     #[cfg(not(unix))]
     let _ = (fifo_path, byte);
@@ -697,8 +567,6 @@ pub(crate) fn try_signal_fifo_with_byte(fifo_path: &Path, byte: u8) -> std::io::
 #[cfg(test)]
 #[cfg(unix)]
 mod tests {
-    use std::cell::Cell;
-
     use super::*;
     use indoc::indoc;
     use rstest::{fixture, rstest};
@@ -738,6 +606,24 @@ mod tests {
         ReviewDocumentFixture {
             _temp_dir: temp_dir,
             path,
+        }
+    }
+
+    #[test]
+    #[ignore = "spawned by the killed review child integration test"]
+    fn killed_review_child_worker() {
+        let document_path = PathBuf::from(
+            std::env::var_os("ARMYKNIFE_REVIEW_TEST_DOCUMENT").expect("document path"),
+        );
+        let lock_id = std::env::var("ARMYKNIFE_REVIEW_TEST_LOCK_ID").expect("lock ID");
+        let ready_file =
+            PathBuf::from(std::env::var_os("ARMYKNIFE_REVIEW_TEST_READY_FILE").expect("ready"));
+        let _cleanup_guard =
+            CleanupGuard::new(&document_path, &lock_id, None).expect("register review child");
+        std::fs::write(ready_file, "ready").expect("write ready marker");
+
+        loop {
+            std::thread::park();
         }
     }
 
@@ -823,7 +709,7 @@ mod tests {
                 review_child = Some(ChildGuard(child));
                 Ok(ReviewLaunch::without_queue(None))
             },
-            |_| Ok(true),
+            |_| Ok(Some(std::process::id())),
         );
         std::io::stdout()
             .flush()
@@ -913,141 +799,6 @@ mod tests {
     }
 
     #[rstest]
-    fn wait_for_fifo_signal_or_session_exit_prefers_a_completion_signal(
-        fifo_reader: FifoReaderFixture,
-    ) {
-        signal_fifo_with_byte(&fifo_reader.fifo_path, b'0');
-
-        let result =
-            wait_for_fifo_signal_or_session_exit(fifo_reader.reader, "review-session", |_| {
-                Ok(false)
-            })
-            .map_err(|error| error.to_string());
-
-        assert_eq!(result, Ok(b'0'));
-    }
-
-    #[rstest]
-    fn wait_for_fifo_signal_or_session_exit_reads_signal_written_before_session_ends(
-        fifo_reader: FifoReaderFixture,
-    ) {
-        let writer_path = fifo_reader.fifo_path.clone();
-        let result =
-            wait_for_fifo_signal_or_session_exit(fifo_reader.reader, "review-session", move |_| {
-                signal_fifo_with_byte(&writer_path, b'0');
-                Ok(false)
-            })
-            .map_err(|error| error.to_string());
-
-        assert_eq!(result, Ok(b'0'));
-    }
-
-    #[rstest]
-    fn wait_for_fifo_signal_or_session_exit_completes_while_session_is_alive(
-        fifo_reader: FifoReaderFixture,
-    ) {
-        let writer_path = fifo_reader.fifo_path.clone();
-        let writer = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(50));
-            signal_fifo_with_byte(&writer_path, b'0');
-        });
-
-        let result =
-            wait_for_fifo_signal_or_session_exit(fifo_reader.reader, "review-session", |_| {
-                Ok(true)
-            })
-            .map_err(|error| error.to_string());
-        writer.join().expect("writer thread");
-
-        assert_eq!(result, Ok(b'0'));
-    }
-
-    #[rstest]
-    fn wait_for_fifo_signal_or_session_exit_retries_a_transient_session_query_failure(
-        fifo_reader: FifoReaderFixture,
-    ) {
-        let checks = Cell::new(0);
-        let writer_path = fifo_reader.fifo_path.clone();
-        let result = wait_for_fifo_signal_or_session_exit_with_interval(
-            fifo_reader.reader,
-            "review-session",
-            Duration::ZERO,
-            |_| {
-                let check_count = checks.get() + 1;
-                checks.set(check_count);
-                if check_count == 1 {
-                    return Err(HumanInTheLoopError::CommandFailed(
-                        "tmux is unavailable".into(),
-                    ));
-                }
-
-                signal_fifo_with_byte(&writer_path, b'0');
-                Ok(true)
-            },
-        )
-        .map_err(|error| error.to_string());
-
-        assert_eq!((result, checks.get()), (Ok(b'0'), 2));
-    }
-
-    #[rstest]
-    fn wait_for_fifo_signal_or_session_exit_resets_failures_after_a_successful_check(
-        fifo_reader: FifoReaderFixture,
-    ) {
-        let checks = Cell::new(0);
-        let writer_path = fifo_reader.fifo_path.clone();
-        let result = wait_for_fifo_signal_or_session_exit_with_interval(
-            fifo_reader.reader,
-            "review-session",
-            Duration::ZERO,
-            |_| {
-                let check_count = checks.get() + 1;
-                checks.set(check_count);
-                match check_count {
-                    1 | 3 | 4 => Err(HumanInTheLoopError::CommandFailed(
-                        "tmux is unavailable".into(),
-                    )),
-                    5 => {
-                        signal_fifo_with_byte(&writer_path, b'0');
-                        Ok(true)
-                    }
-                    _ => Ok(true),
-                }
-            },
-        )
-        .map_err(|error| error.to_string());
-
-        assert_eq!((result, checks.get()), (Ok(b'0'), 5));
-    }
-
-    #[rstest]
-    fn wait_for_fifo_signal_or_session_exit_stops_after_consecutive_session_query_failures(
-        fifo_reader: FifoReaderFixture,
-    ) {
-        let checks = Cell::new(0);
-        let result = wait_for_fifo_signal_or_session_exit_with_interval(
-            fifo_reader.reader,
-            "review-session",
-            Duration::ZERO,
-            |_| {
-                checks.set(checks.get() + 1);
-                Err(HumanInTheLoopError::CommandFailed(
-                    "tmux is unavailable".into(),
-                ))
-            },
-        )
-        .map_err(|error| error.to_string());
-
-        assert_eq!(
-            (result, checks.get()),
-            (
-                Err("Command failed: tmux is unavailable".into()),
-                MAX_CONSECUTIVE_SESSION_CHECK_FAILURES,
-            ),
-        );
-    }
-
-    #[rstest]
     fn create_fifo_with_suffix_appends_suffix() {
         let temp = TempDir::new().expect("tempdir");
         let doc = temp.path().join("foo.md");
@@ -1099,7 +850,7 @@ mod tests {
                 signal_fifo_with_byte(done_fifo_path, b'0');
                 Ok(None)
             },
-            |_| Ok(true),
+            |_| Ok(Some(std::process::id())),
         )
         .expect("start review")
         .map(|document| (document.path, document.frontmatter));
@@ -1115,7 +866,12 @@ mod tests {
     }
 
     #[rstest]
-    fn start_review_returns_the_watch_web_action_result(review_document: ReviewDocumentFixture) {
+    #[case::document_stays(false)]
+    #[case::action_moved_the_document(true)]
+    fn start_review_returns_the_watch_web_action_result(
+        review_document: ReviewDocumentFixture,
+        #[case] moves_document: bool,
+    ) {
         let document_path = review_document.path;
         let expected_result = ReviewDocumentActionResult::new(
             ReviewDocumentAction::CreatePr,
@@ -1129,11 +885,15 @@ mod tests {
             &document_path,
             None,
             |path, done_fifo_path, _finish_fifo_path, _lock_id| {
+                if moves_document {
+                    save_action_document_snapshot(path, "draft")?;
+                    std::fs::remove_file(path)?;
+                }
                 save_action_result(path, &expected_result)?;
                 signal_fifo_with_byte(done_fifo_path, b'1');
                 Ok(ReviewLaunch::without_queue(None))
             },
-            |_| Ok(true),
+            |_| Ok(Some(std::process::id())),
         )
         .expect("start review")
         .map(|review| (review.action_result, review.finish_reason));
@@ -1163,7 +923,7 @@ mod tests {
                 signal_fifo_with_byte(done_fifo_path, b'0');
                 Ok(None)
             },
-            |_| Ok(true),
+            |_| Ok(Some(std::process::id())),
         )
         .expect("start review")
         .map(|document| (document.path, document.frontmatter));
@@ -1184,7 +944,7 @@ mod tests {
         let result = start_review_with_launcher::<ReviewTestSchema, _, _>(
             &document_path,
             |_, _, _| Err(HumanInTheLoopError::CommandFailed("launch failed".into())),
-            |_| Ok(true),
+            |_| Ok(Some(std::process::id())),
         )
         .map(|document| document.map(|document| document.path))
         .map_err(|error| error.to_string());
@@ -1210,7 +970,7 @@ mod tests {
                 signal_fifo_with_byte(done_fifo_path, b'0');
                 Ok(None)
             },
-            |_| Ok(true),
+            |_| Ok(Some(std::process::id())),
         )
         .expect("start review")
         .map(|document| (document.path, document.frontmatter));
@@ -1243,7 +1003,7 @@ mod tests {
                 launch_called = true;
                 Ok(None)
             },
-            |_| Ok(true),
+            |_| Ok(Some(std::process::id())),
         )
         .expect("skip existing review")
         .map(|document| document.path);
@@ -1286,7 +1046,7 @@ mod tests {
                     "review-session".to_string(),
                 )))
             },
-            |_| Ok(false),
+            |_| Ok(Some(u32::MAX)),
         )
         .map(|document| document.is_some())
         .map_err(|error| error.to_string());
@@ -1308,6 +1068,215 @@ mod tests {
                 false,
                 4,
             ),
+        );
+    }
+
+    #[rstest]
+    fn start_review_returns_and_cleans_up_when_review_process_is_killed(
+        review_document: ReviewDocumentFixture,
+    ) {
+        use std::process::Stdio;
+
+        let document_path = review_document.path;
+        let cache_home = TempDir::new().expect("cache home should be created");
+        let session_id = "review-parent-session";
+        let ready_file = document_path.with_extension("review-child-ready");
+        let worker_done_file = document_path.with_extension("review-parent-worker-done");
+        let mut command = crate::infra::process::new_command(
+            std::env::current_exe().expect("current test executable should be found"),
+        );
+        command
+            .args([
+                "--exact",
+                "shared::human_in_the_loop::tests::killed_review_parent_worker",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("ARMYKNIFE_REVIEW_TEST_DOCUMENT", &document_path)
+            .env("ARMYKNIFE_REVIEW_TEST_READY_FILE", &ready_file)
+            .env(
+                "ARMYKNIFE_REVIEW_TEST_PARENT_WORKER_DONE_FILE",
+                &worker_done_file,
+            )
+            .env("XDG_CACHE_HOME", cache_home.path())
+            .env("ARMYKNIFE_SESSION_ID", session_id)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let status = crate::infra::process::spawn(command)
+            .expect("review parent worker should spawn")
+            .wait()
+            .expect("review parent worker should exit");
+
+        assert_eq!((status.success(), worker_done_file.exists()), (true, true));
+    }
+
+    #[test]
+    #[ignore = "spawned by the killed review process integration test"]
+    fn killed_review_parent_worker() {
+        use std::os::unix::process::ExitStatusExt;
+        use std::process::Stdio;
+
+        let _deadline = TestWorkerDeadline::new(Duration::from_secs(30));
+        let document_path = PathBuf::from(
+            std::env::var_os("ARMYKNIFE_REVIEW_TEST_DOCUMENT").expect("document path"),
+        );
+        let ready_file = PathBuf::from(
+            std::env::var_os("ARMYKNIFE_REVIEW_TEST_READY_FILE").expect("ready file path"),
+        );
+        let worker_done_file = PathBuf::from(
+            std::env::var_os("ARMYKNIFE_REVIEW_TEST_PARENT_WORKER_DONE_FILE")
+                .expect("worker completion file path"),
+        );
+        let session_id = std::env::var("ARMYKNIFE_SESSION_ID").expect("session ID");
+        let sessions_dir = crate::commands::agent::store::sessions_dir()
+            .expect("session directory should resolve");
+        let session: crate::commands::agent::types::Session =
+            serde_json::from_value(serde_json::json!({
+                "session_id": session_id.clone(),
+                "cwd": "/tmp/example",
+                "transcript_path": null,
+                "tmux_info": null,
+                "status": "stopped",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-01T00:00:00Z",
+                "last_message": null,
+            }))
+            .expect("session fixture should deserialize");
+        crate::commands::agent::store::save_session_to(&sessions_dir, &session)
+            .expect("session fixture should save");
+        let mut child_reaper = None;
+        let mut launched_at = None;
+
+        let result = start_review_with_marker::<ReviewTestSchema, _, _>(
+            &document_path,
+            None,
+            |document_path, _done_fifo_path, _finish_fifo_path, lock_id| {
+                let mut command = crate::infra::process::new_command(std::env::current_exe()?);
+                command
+                    .args([
+                        "--exact",
+                        "shared::human_in_the_loop::tests::killed_review_child_worker",
+                        "--ignored",
+                        "--nocapture",
+                    ])
+                    .env("ARMYKNIFE_REVIEW_TEST_DOCUMENT", document_path)
+                    .env("ARMYKNIFE_REVIEW_TEST_LOCK_ID", lock_id)
+                    .env("ARMYKNIFE_REVIEW_TEST_READY_FILE", &ready_file)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
+                let mut child = crate::infra::process::spawn(command)?;
+
+                let started_at = std::time::Instant::now();
+                while !ready_file.exists() && started_at.elapsed() < Duration::from_secs(5) {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                if !ready_file.exists() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(HumanInTheLoopError::CommandFailed(
+                        "review child did not register its lock PID".into(),
+                    ));
+                }
+
+                let child_session_id = session_id.clone();
+                let child_sessions_dir = sessions_dir.clone();
+                child_reaper = Some(std::thread::spawn(move || {
+                    let started_at = std::time::Instant::now();
+                    let pending_review_was_recorded = loop {
+                        let session = crate::commands::agent::store::load_session_from(
+                            &child_sessions_dir,
+                            &child_session_id,
+                        )
+                        .ok()
+                        .flatten();
+                        if session
+                            .is_some_and(|session| !session.pending_human_review_ids.is_empty())
+                        {
+                            break true;
+                        }
+                        if started_at.elapsed() >= Duration::from_secs(5) {
+                            break false;
+                        }
+                        std::thread::sleep(Duration::from_millis(10));
+                    };
+                    let child_kill_succeeded = child.kill().is_ok();
+                    let status = child.wait().expect("review child should exit");
+                    (pending_review_was_recorded, child_kill_succeeded, status)
+                }));
+                launched_at = Some(std::time::Instant::now());
+                Ok(ReviewLaunch::without_queue(None))
+            },
+            |_| Ok(None),
+        )
+        .map(|review| review.is_some())
+        .map_err(|error| error.to_string());
+        let (pending_review_was_recorded, child_kill_succeeded, child_status) = child_reaper
+            .expect("review child should be launched")
+            .join()
+            .expect("review child reaper should finish");
+        let session_after_review =
+            crate::commands::agent::store::load_session_from(&sessions_dir, &session_id)
+                .expect("session should load after review")
+                .expect("session should exist after review");
+        let done_fifo_path = path_with_suffix(&document_path, ".done");
+        let finish_fifo_path = finish_request_fifo_path(&document_path);
+        let finish_ack_fifo_path = finish_ack_fifo_path(&document_path);
+
+        assert_eq!(
+            (
+                result,
+                child_status.signal(),
+                child_kill_succeeded,
+                pending_review_was_recorded,
+                session_after_review.pending_human_review_ids.is_empty(),
+                launched_at.is_some_and(|started_at| started_at.elapsed() < Duration::from_secs(8)),
+                LockGuard::is_locked(&document_path),
+                done_fifo_path.exists(),
+                finish_fifo_path.exists(),
+                finish_ack_fifo_path.exists(),
+                exit_code::REVIEW_SESSION_CLOSED,
+            ),
+            (
+                Err("Review editor session ended before the review completed".into()),
+                Some(libc::SIGKILL),
+                true,
+                true,
+                true,
+                true,
+                false,
+                false,
+                false,
+                false,
+                4,
+            ),
+        );
+        std::fs::write(worker_done_file, "done").expect("worker completion marker should write");
+    }
+
+    #[rstest]
+    fn start_review_keeps_no_editor_address_across_reviews(review_document: ReviewDocumentFixture) {
+        let document_path = review_document.path;
+        let address_path = editor_address_path(&document_path);
+        std::fs::write(&address_path, "previous review").expect("write stale address");
+        let mut stale_address_was_present = None;
+
+        start_review_with_launcher::<ReviewTestSchema, _, _>(
+            &document_path,
+            |_, done_fifo_path, _lock_id| {
+                stale_address_was_present = Some(address_path.exists());
+                std::fs::write(&address_path, "this review")?;
+                signal_fifo_with_byte(done_fifo_path, b'0');
+                Ok(None)
+            },
+            |_| Ok(Some(std::process::id())),
+        )
+        .expect("start review");
+
+        assert_eq!(
+            (stale_address_was_present, address_path.exists()),
+            (Some(false), false)
         );
     }
 

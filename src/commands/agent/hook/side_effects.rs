@@ -1,18 +1,19 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use super::super::tmux_sync::{LiveTmuxStatusSyncer, TmuxStatusSyncer};
+use super::super::tmux_sync::{LiveTmuxStatusSyncer, ResolvedWorkTypes, TmuxStatusSyncer};
 #[cfg(test)]
 use super::super::types::HookEvent;
 use super::super::types::{
     HookInput, Session, SessionPrContext, SessionStatus, TMUX_SESSION_OPTION,
+    resolve_session_option,
 };
 #[cfg(not(test))]
 use super::super::{archive_tq_session_detached, bg};
-use crate::commands::agent::work_types::WorkTypes;
 use crate::infra::tmux;
 
 pub(super) type PrContextCapture = Arc<dyn Fn(&Path) -> Option<SessionPrContext> + Send + Sync>;
+pub(super) type PanePidQuery = fn(Option<&str>, &str) -> tmux::Result<Option<u32>>;
 
 #[cfg(test)]
 type TitleGenerationCall = (String, String, Option<String>, bool);
@@ -31,6 +32,7 @@ pub(super) trait PaneBindingOperations: Send + Sync {
         is_session_start: bool,
         cached_has_parent_agent: Option<bool>,
     ) -> super::pane_binding::Resolution;
+    fn session_id(&self, pane_id: &str) -> Option<String>;
     fn set_session_id(&self, pane_id: &str, session_id: &str);
     fn current_socket_path(&self) -> anyhow::Result<Option<String>>;
 }
@@ -47,9 +49,20 @@ impl PaneBindingOperations for LivePaneBindingOperations {
         super::pane_binding::resolve(input, is_session_start, cached_has_parent_agent)
     }
 
+    fn session_id(&self, pane_id: &str) -> Option<String> {
+        resolve_session_option(|option| tmux::get_pane_option(pane_id, option))
+    }
+
     fn set_session_id(&self, pane_id: &str, session_id: &str) {
         // Session metadata remains useful if tmux cannot persist the pane option.
-        let _ = tmux::set_pane_option(pane_id, TMUX_SESSION_OPTION, session_id);
+        if let Err(error) = tmux::set_pane_option(pane_id, TMUX_SESSION_OPTION, session_id) {
+            tracing::warn!(
+                event = "agent.hook.pane_binding.write_failed",
+                pane_id,
+                session = session_id,
+                error = %error,
+            );
+        }
     }
 
     fn current_socket_path(&self) -> anyhow::Result<Option<String>> {
@@ -82,6 +95,8 @@ pub(super) struct SideEffects {
     /// Keep SessionStart(resume) from waiting for message delivery readiness.
     pub(super) redeliver_bg_notifications: bool,
     pub(super) pane_binding: Option<Arc<dyn PaneBindingOperations>>,
+    /// Looks up a pane's process ID on the tmux server it was recorded on.
+    pub(super) pane_pid: Option<PanePidQuery>,
     /// Test-only sink that records the group ids passed to
     /// `remove_notification_group`. Lets tests assert the call happened
     /// without invoking hammerspoon.
@@ -135,6 +150,7 @@ impl SideEffects {
             track_bg_run_tasks: true,
             redeliver_bg_notifications: true,
             pane_binding: Some(Arc::new(LivePaneBindingOperations)),
+            pane_pid: Some(tmux::get_pane_pid_for_socket),
             #[cfg(test)]
             removed_notification_groups: None,
             #[cfg(test)]
@@ -166,6 +182,7 @@ impl SideEffects {
             track_bg_run_tasks: false,
             redeliver_bg_notifications: false,
             pane_binding: None,
+            pane_pid: None,
             #[cfg(test)]
             removed_notification_groups: None,
             #[cfg(test)]
@@ -198,6 +215,12 @@ impl SideEffects {
                 pane_info: None,
                 has_parent_agent: cached_has_parent_agent,
             })
+    }
+
+    pub(super) fn pane_session_id(&self, pane_id: &str) -> Option<String> {
+        self.pane_binding
+            .as_ref()
+            .and_then(|binding| binding.session_id(pane_id))
     }
 
     pub(super) fn set_pane_session_id(&self, pane_id: &str, session_id: &str) {
@@ -332,7 +355,7 @@ impl SideEffects {
         pane_id: Option<&str>,
         status: Option<SessionStatus>,
         session: Option<&Session>,
-        work_types: Option<&WorkTypes>,
+        work_types: Option<ResolvedWorkTypes<'_>>,
         sessions_dir: &Path,
     ) {
         #[cfg(test)]

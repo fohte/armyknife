@@ -22,6 +22,16 @@ const conversationWidthDecorator: Decorator = (Story) => (
   </div>
 )
 
+const phoneWidthDecorator: Decorator = (Story) => (
+  <div
+    className="conversation-pane"
+    data-mobile="true"
+    style={{ boxSizing: 'border-box', width: 'min(100%, 390px)' }}
+  >
+    <Story />
+  </div>
+)
+
 const meta = {
   component: ToolSummary,
   args: {
@@ -30,7 +40,7 @@ const meta = {
       { tool: 'Read', target: 'src/sample.rs', failed: false },
       {
         tool: 'exec',
-        target: "printf '%s\\n' 'hello' | grep hello",
+        target: 'const result = await run({cmd: "build preview"})',
         failed: false,
       },
       {
@@ -56,6 +66,21 @@ export const ExpandedSummaryShowsToolTargets: Story = {
   args: { open: true },
 }
 
+export const ExecInputUsesJavaScriptHighlighting: Story = {
+  name: 'the exec input stays intact with JavaScript syntax highlighting',
+  args: {
+    summary: 'exec ×1',
+    operations: [
+      {
+        tool: 'exec',
+        target: 'const result = await run({cmd: "build preview"})',
+        failed: false,
+      },
+    ],
+    open: true,
+  },
+}
+
 export const FailedSummaryHighlightsFailures: Story = {
   name: 'the failed operation is highlighted in red',
   args: {
@@ -63,7 +88,7 @@ export const FailedSummaryHighlightsFailures: Story = {
     operations: [
       { tool: 'Read', target: 'src/sample.rs', failed: false },
       { tool: 'Edit', target: 'src/sample.rs', failed: false },
-      { tool: 'exec', target: 'fictional failure command', failed: true },
+      { tool: 'Bash', target: 'echo fictional failure', failed: true },
     ],
   },
 }
@@ -182,6 +207,109 @@ export const ThinkingWithoutToolsFormsItsOwnSummary: Story = {
   decorators: [conversationWidthDecorator],
 }
 
+export const EightShellLinesNeedNoExpansion: Story = {
+  name: 'eight shell lines appear without an expansion button',
+  args: {
+    open: true,
+    operations: [
+      {
+        tool: 'Bash',
+        target: [
+          'printf "first fixture line"',
+          'printf "second fixture line"',
+          'printf "third fixture line"',
+          'printf "fourth fixture line"',
+          'printf "fifth fixture line"',
+          'printf "sixth fixture line"',
+          'printf "seventh fixture line"',
+          'printf "eighth fixture line"',
+        ].join('\n'),
+        failed: false,
+      },
+    ],
+  },
+}
+
+const nineLineShellCommand = [
+  'printf "first fixture line"',
+  'printf "second fixture line"',
+  'printf "third fixture line"',
+  'printf "fourth fixture line"',
+  'printf "fifth fixture line"',
+  'printf "sixth fixture line"',
+  'printf "seventh fixture line"',
+  'printf "eighth fixture line"',
+  'printf "ninth fixture line"',
+].join('\n')
+
+export const NineShellLinesCanExpand: Story = {
+  name: 'nine shell lines show the first eight and an expansion button',
+  args: {
+    open: true,
+    operations: [
+      {
+        tool: 'CommandExecution',
+        target: nineLineShellCommand,
+        failed: false,
+      },
+    ],
+  },
+}
+
+export const NineShellLinesCanExpandOnPhone: Story = {
+  name: 'nine shell lines show a touch sized expansion button on a phone',
+  args: {
+    open: true,
+    operations: [
+      {
+        tool: 'Bash',
+        target: nineLineShellCommand,
+        failed: false,
+      },
+    ],
+  },
+  decorators: [phoneWidthDecorator],
+}
+
+export const ExpandedNineShellLines: Story = {
+  name: 'all nine shell lines are visible after expansion',
+  args: {
+    open: true,
+    showAllCommandLines: true,
+    operations: [
+      {
+        tool: 'CommandExecution',
+        target: nineLineShellCommand,
+        failed: false,
+      },
+    ],
+  },
+}
+
+export const LongShellLineWrapsOnPhone: Story = {
+  name: 'a long shell line wraps inside a phone sized conversation',
+  args: {
+    open: true,
+    operations: [{ tool: 'bash', target: 'x'.repeat(300), failed: false }],
+  },
+  decorators: [phoneWidthDecorator],
+}
+
+export const ShellAndFileRowsStayAligned: Story = {
+  name: 'shell and file rows share the same tool name column',
+  args: {
+    open: true,
+    operations: [
+      {
+        tool: 'Bash',
+        target: "printf '%s\\n' 'fixture output' | sort",
+        failed: false,
+      },
+      { tool: 'Read', target: 'fixture/source.rs', failed: false },
+    ],
+  },
+}
+
 export const ThoughtRowsUseTouchSizedTargetsOnIPhone: Story = {
   name: 'Expanded thought rows use touch sized targets on an iPhone',
   args: {
@@ -197,6 +325,7 @@ export const ThoughtRowsUseTouchSizedTargetsOnIPhone: Story = {
       },
     ],
     open: true,
+    openThoughts: true,
   },
   parameters: { viewport: { defaultViewport: 'mobile2' } },
   decorators: [

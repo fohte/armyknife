@@ -123,7 +123,7 @@ pub struct AgentConfig {
     #[serde(default)]
     pub work_types: HashMap<String, AgentWorkTypeConfig>,
 
-    /// Display configuration used in `a agent watch` when a session has no recorded work type.
+    /// Marker for a session without a work type, or whose work type is not configured or has an icon that cannot be drawn.
     #[serde(default)]
     pub work_type_fallback: Option<AgentWorkTypeMarkerConfig>,
 

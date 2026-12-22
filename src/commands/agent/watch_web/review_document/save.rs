@@ -1,26 +1,50 @@
+use axum::Json;
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 
 use crate::shared::human_in_the_loop::{
-    ReviewDocumentOperationLock, finish_ack_fifo_path, finish_request_fifo_path, open_fifo_reader,
-    signal_review_finish_and_wait,
+    LockGuard, ReviewDocumentOperationLock, finish_ack_fifo_path, finish_request_fifo_path,
+    open_fifo_reader, signal_review_finish_and_wait,
 };
 
 use super::{
-    ReviewDocumentEditRequest, ReviewQueueLoader, SessionLoader, active_review_document,
-    review_document_revision, select_review_document,
+    ReviewDocumentEditRequest, SessionLoader, UnsavedInputCheck, find_review_document,
+    review_document_revision,
 };
+
+/// Ends the review once the document is written.
+pub(super) struct FinishReview {
+    pub(super) signal: u8,
+    pub(super) has_unsaved_input: UnsavedInputCheck,
+}
 
 #[derive(Debug)]
 pub(super) enum ReviewDocumentSaveError {
     Status(StatusCode),
     RevisionConflict,
+    UnsavedEditorInput,
 }
 
-impl ReviewDocumentSaveError {
-    pub(super) fn status_code(self) -> StatusCode {
+impl IntoResponse for ReviewDocumentSaveError {
+    fn into_response(self) -> Response {
         match self {
-            Self::Status(status) => status,
-            Self::RevisionConflict => StatusCode::CONFLICT,
+            Self::Status(status) => status.into_response(),
+            Self::RevisionConflict => (
+                StatusCode::CONFLICT,
+                Json(serde_json::json!({
+                    "code": "review_document_changed",
+                    "error": "This draft changed after it was opened. Refresh the draft and try the action again."
+                })),
+            )
+                .into_response(),
+            Self::UnsavedEditorInput => (
+                StatusCode::CONFLICT,
+                Json(serde_json::json!({
+                    "code": "review_editor_unsaved",
+                    "error": "The editor in tmux has unsaved input. Save or discard it in tmux, then try the action again."
+                })),
+            )
+                .into_response(),
         }
     }
 }
@@ -33,10 +57,9 @@ impl From<StatusCode> for ReviewDocumentSaveError {
 
 pub(super) async fn save_document_for_session(
     load_session: SessionLoader,
-    load_review_queue: ReviewQueueLoader,
     session_id: String,
     request: ReviewDocumentEditRequest,
-    finish_signal: Option<u8>,
+    finish: Option<FinishReview>,
 ) -> Result<String, ReviewDocumentSaveError> {
     tokio::task::spawn_blocking(move || {
         let session = load_session(&session_id)
@@ -45,10 +68,9 @@ pub(super) async fn save_document_for_session(
                 StatusCode::INTERNAL_SERVER_ERROR
             })?
             .ok_or(StatusCode::NOT_FOUND)?;
-        let queue = load_review_queue(&session);
-        let marker = active_review_document(&session, queue).ok_or(StatusCode::NOT_FOUND)?;
-        if marker.id != request.id {
-            return Err(StatusCode::CONFLICT.into());
+        let marker = find_review_document(&session, &request.id).ok_or(StatusCode::CONFLICT)?;
+        if !LockGuard::is_locked(&marker.path) {
+            return Err(StatusCode::NOT_FOUND.into());
         }
         let review_lock = ReviewDocumentOperationLock::acquire(&marker.path).map_err(|error| {
             tracing::warn!(%error, "failed to lock active review document for editing");
@@ -65,12 +87,8 @@ pub(super) async fn save_document_for_session(
             })?
             .ok_or(StatusCode::NOT_FOUND)?;
         let current_marker =
-            select_review_document(&current_session, load_review_queue(&current_session))
-                .ok_or(StatusCode::NOT_FOUND)?;
-        if current_marker.id != request.id
-            || current_marker.path != marker.path
-            || !review_lock.is_active(&marker.path)
-        {
+            find_review_document(&current_session, &request.id).ok_or(StatusCode::CONFLICT)?;
+        if current_marker.path != marker.path || !review_lock.is_active(&marker.path) {
             return Err(StatusCode::CONFLICT.into());
         }
         let current_content = std::fs::read(&marker.path).map_err(|error| {
@@ -88,7 +106,14 @@ pub(super) async fn save_document_for_session(
         if !is_fifo(&fifo_path) {
             return Err(StatusCode::CONFLICT.into());
         }
-        let mut ack_reader = if finish_signal.is_some() {
+        // Finishing kills the editor, which would drop what it has not written.
+        if finish
+            .as_ref()
+            .is_some_and(|finish| (finish.has_unsaved_input)(&marker.path))
+        {
+            return Err(ReviewDocumentSaveError::UnsavedEditorInput);
+        }
+        let mut ack_reader = if finish.is_some() {
             Some(
                 open_fifo_reader(&finish_ack_fifo_path(&marker.path)).map_err(|error| {
                     tracing::warn!(%error, "failed to open review finish acknowledgement FIFO");
@@ -101,7 +126,7 @@ pub(super) async fn save_document_for_session(
         let content = render_review_document(&marker.path, request.frontmatter, &request.body)?;
         let revision = review_document_revision(content.as_bytes());
         overwrite_review_document(&marker.path, content.as_bytes(), &request.revision)?;
-        if let Some(signal) = finish_signal {
+        if let Some(FinishReview { signal, .. }) = finish {
             let ack_reader = ack_reader
                 .as_mut()
                 .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;

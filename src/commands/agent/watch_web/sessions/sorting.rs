@@ -55,6 +55,7 @@ mod tests {
                 engine: Engine::Claude,
                 work_type: None,
                 work_type_nav_label: None,
+                work_type_display: None,
                 category,
                 kind: None,
                 title: id.to_string(),
@@ -106,8 +107,7 @@ mod tests {
             todo_later_count: 0,
             todo_later_title: None,
             pending_card_revision: None,
-            review_document_id: None,
-            review_document_count: 0,
+            review_document_ids: Vec::new(),
             rev: 0,
         }
     }

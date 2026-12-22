@@ -26,6 +26,7 @@ use crate::shared::human_in_the_loop::{
 };
 
 use changeset::{ChangeSet, CommentChange, DetectOptions, IssueAddress, LocalState, RemoteState};
+pub(crate) use create::create_review_document_issue;
 use detect::{ConflictCheckInput, check_conflicts};
 use field_comparison::compare_issue_fields;
 
@@ -417,7 +418,10 @@ async fn reconcile_review_comment_push(
                     .author
                     .as_ref()
                     .is_some_and(|author| author.login == ctx.current_user)
-                && remote_comment.created_at >= retry_started_at
+                && crate::infra::github::created_at_is_at_or_after_attempt(
+                    &remote_comment.created_at,
+                    &retry_started_at,
+                )
         }) {
             set_comment_snapshot(&mut advanced, remote_comment);
             posted_new_comment_paths.push(

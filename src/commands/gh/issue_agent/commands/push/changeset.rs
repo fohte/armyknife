@@ -157,14 +157,6 @@ fn detect_milestone_change(local: &IssueMetadata, remote: &Issue) -> Option<Mile
 }
 
 impl<'a> ChangeSet<'a> {
-    pub(crate) fn detect(
-        local: &LocalState<'a>,
-        remote: &RemoteState<'a>,
-        options: &DetectOptions<'a>,
-    ) -> anyhow::Result<Self> {
-        Self::detect_with_base(local, remote, options, None)
-    }
-
     pub(crate) fn detect_with_base(
         local: &LocalState<'a>,
         remote: &RemoteState<'a>,

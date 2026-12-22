@@ -292,11 +292,14 @@ impl CodexParserState {
                                 .position(|pending| pending.call_id == call_id)
                         {
                             let completed = self.pending_tool_calls.remove(index);
-                            effects.push(CodexEffect::ToolAction(codex_tool_summary_record(
-                                &completed.name,
-                                completed.input.as_ref(),
-                                codex_tool_failed(payload),
-                            )));
+                            effects.push(CodexEffect::ToolAction(
+                                codex_tool_summary_record(
+                                    &completed.name,
+                                    completed.input.as_ref(),
+                                    codex_tool_failed(payload),
+                                )
+                                .with_started_at(completed.started_at),
+                            ));
                         }
                     }
                     Some("fileChange") => {
@@ -343,11 +346,10 @@ impl CodexParserState {
                 let failed = payload.get("type").and_then(Value::as_str) == Some("turn_aborted")
                     || failed_task_complete;
                 for pending in self.pending_tool_calls.drain(..) {
-                    effects.push(CodexEffect::ToolAction(codex_tool_summary_record(
-                        &pending.name,
-                        pending.input.as_ref(),
-                        failed,
-                    )));
+                    effects.push(CodexEffect::ToolAction(
+                        codex_tool_summary_record(&pending.name, pending.input.as_ref(), failed)
+                            .with_started_at(pending.started_at),
+                    ));
                 }
                 if failed_task_complete {
                     effects.push(CodexEffect::TurnFailed {
@@ -528,10 +530,12 @@ mod tests {
                 ChatItem::Assistant {
                     id: Some("fixture-turn:1".to_owned()),
                     text: "First fictional response.".to_owned(),
+                    timestamp: None,
                 },
                 ChatItem::Assistant {
                     id: Some("fixture-turn:2".to_owned()),
                     text: "Second fictional response.".to_owned(),
+                    timestamp: None,
                 },
             ],
         );
@@ -540,8 +544,8 @@ mod tests {
     #[test]
     fn groups_codex_reasoning_summary_with_the_following_tool_call() {
         let transcript = indoc! {r#"
-            {"type":"response_item","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"Review the fictional request."}]}}
-            {"type":"response_item","payload":{"type":"custom_tool_call","name":"Read","input":{"file_path":"src/fixture.rs"}}}
+            {"type":"response_item","timestamp":"2026-06-01T12:00:00Z","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"Review the fictional request."}]}}
+            {"type":"response_item","timestamp":"2026-06-01T12:01:00Z","payload":{"type":"custom_tool_call","name":"Read","input":{"file_path":"src/fixture.rs"}}}
         "#};
 
         assert_eq!(
@@ -564,6 +568,7 @@ mod tests {
                         failed: false,
                     },
                 ],
+                timestamp: Some("2026-06-01T12:00:00+00:00".to_string()),
             }],
         );
     }
@@ -580,6 +585,7 @@ mod tests {
             vec![ChatItem::Assistant {
                 id: None,
                 text: "Fixture response.".to_string(),
+                timestamp: None,
             }],
         );
     }
@@ -715,10 +721,12 @@ mod tests {
                 ChatItem::Assistant {
                     id: Some("fixture-turn:1".to_owned()),
                     text: "First fictional response.".to_owned(),
+                    timestamp: None,
                 },
                 ChatItem::Assistant {
                     id: Some("fixture-turn:2".to_owned()),
                     text: "Second fictional response.".to_owned(),
+                    timestamp: None,
                 },
             ],
             Vec::new(),
@@ -752,7 +760,14 @@ mod tests {
         let output = parser.render(None).unwrap();
         assert_eq!(
             output,
-            (vec![ChatItem::Assistant { id: None, text }], Vec::new())
+            (
+                vec![ChatItem::Assistant {
+                    id: None,
+                    text,
+                    timestamp: Some("2026-06-01T12:00:00+00:00".to_owned())
+                }],
+                Vec::new()
+            )
         );
     }
 
@@ -797,6 +812,7 @@ mod tests {
                         ChatItem::Assistant {
                             id: None,
                             text: "Before the todo.".to_string(),
+                            timestamp: Some("2026-06-01T12:00:00+00:00".to_string()),
                         },
                         ChatItem::User {
                             id: None,
@@ -814,6 +830,7 @@ mod tests {
                         ChatItem::Assistant {
                             id: None,
                             text: "Before the todo.".to_string(),
+                            timestamp: Some("2026-06-01T12:00:00+00:00".to_string()),
                         },
                         ChatItem::Todo {
                             seq: 1,
@@ -1021,6 +1038,7 @@ mod tests {
             ChatItem::Assistant {
                 id: None,
                 text: "Fictional response.".to_string(),
+                timestamp: None,
             },
             ChatItem::User {
                 id: None,
@@ -1085,6 +1103,7 @@ mod tests {
                     ChatItem::Assistant {
                         id: None,
                         text: "before".to_string(),
+                        timestamp: Some("2026-06-01T12:00:00+00:00".to_string()),
                     },
                     ChatItem::Todo {
                         seq: 1,
@@ -1134,6 +1153,7 @@ mod tests {
                     ChatItem::Assistant {
                         id: None,
                         text: "before".to_string(),
+                        timestamp: Some("2026-06-01T12:00:00+00:00".to_string()),
                     },
                     ChatItem::User {
                         id: None,
@@ -1386,10 +1406,12 @@ mod tests {
                 ChatItem::ToolSummary {
                     summary: "exec ×1".to_string(),
                     operations: vec![operation("exec", Some("printf 'fictional command output'"))],
+                    timestamp: None,
                 },
                 ChatItem::Assistant {
                     id: None,
                     text: "The settings now use the shared parser.".to_string(),
+                    timestamp: None,
                 },
                 ChatItem::Peer {
                     direction: PeerDirection::From,
@@ -1406,7 +1428,7 @@ mod tests {
     }
 
     #[test]
-    fn records_timestamps_for_user_messages_without_marking_assistant_text() {
+    fn records_timestamps_for_user_messages_and_assistant_text() {
         let transcript = indoc! {r#"
             {"type":"event_msg","timestamp":"2026-11-11T10:00:00Z","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"Text","text":"Human request."}]}}}
             {"type":"response_item","timestamp":"2026-11-11T10:01:00Z","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Assistant response."}]}}
@@ -1426,6 +1448,7 @@ mod tests {
                 ChatItem::Assistant {
                     id: None,
                     text: "Assistant response.".to_string(),
+                    timestamp: Some("2026-11-11T10:01:00+00:00".to_string()),
                 },
             ]
         );
@@ -1484,6 +1507,7 @@ mod tests {
                     Some("echo fixture"),
                     failed,
                 )],
+                timestamp: None,
             }]
         );
     }
@@ -1501,6 +1525,23 @@ mod tests {
             vec![ChatItem::ToolSummary {
                 summary: "exec ×1".to_string(),
                 operations: vec![operation("exec", Some("printf 'fictional command output'"))],
+                timestamp: None,
+            }]
+        );
+    }
+
+    #[test]
+    fn times_an_action_without_a_call_at_its_record() {
+        let transcript = indoc! {r#"
+            {"type":"event_msg","timestamp":"2026-06-01T12:00:30Z","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"fixture-command-id","command":"echo fixture","cwd":"/fixture/project","duration":1,"exit_code":0,"status":"completed"}}}
+        "#};
+
+        assert_eq!(
+            parse(Cursor::new(transcript), None).unwrap(),
+            vec![ChatItem::ToolSummary {
+                summary: "CommandExecution ×1".to_string(),
+                operations: vec![operation("CommandExecution", Some("echo fixture"))],
+                timestamp: Some("2026-06-01T12:00:30+00:00".to_string()),
             }]
         );
     }
@@ -1508,8 +1549,8 @@ mod tests {
     #[test]
     fn marks_failed_custom_tool_call_outputs() {
         let transcript = indoc! {r#"
-            {"type":"response_item","payload":{"type":"custom_tool_call","call_id":"fixture-call-id","name":"exec","input":"false"}}
-            {"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"fixture-call-id","output":"fixture failure","is_error":true}}
+            {"type":"response_item","timestamp":"2026-06-01T12:00:00Z","payload":{"type":"custom_tool_call","call_id":"fixture-call-id","name":"exec","input":"false"}}
+            {"type":"response_item","timestamp":"2026-06-01T12:00:30Z","payload":{"type":"custom_tool_call_output","call_id":"fixture-call-id","output":"fixture failure","is_error":true}}
         "#};
 
         assert_eq!(
@@ -1517,6 +1558,29 @@ mod tests {
             vec![ChatItem::ToolSummary {
                 summary: "exec ×1 · 1 failed".to_string(),
                 operations: vec![operation_with_failure("exec", Some("false"), true)],
+                timestamp: Some("2026-06-01T12:00:00+00:00".to_string()),
+            }]
+        );
+    }
+
+    #[test]
+    fn times_parallel_tool_calls_at_the_earliest_call() {
+        let transcript = indoc! {r#"
+            {"type":"response_item","timestamp":"2026-06-01T12:00:00Z","payload":{"type":"custom_tool_call","call_id":"fixture-first-call","name":"exec","input":"echo first"}}
+            {"type":"response_item","timestamp":"2026-06-01T12:00:05Z","payload":{"type":"custom_tool_call","call_id":"fixture-second-call","name":"exec","input":"echo second"}}
+            {"type":"response_item","timestamp":"2026-06-01T12:00:10Z","payload":{"type":"custom_tool_call_output","call_id":"fixture-second-call","output":"second"}}
+            {"type":"response_item","timestamp":"2026-06-01T12:00:30Z","payload":{"type":"custom_tool_call_output","call_id":"fixture-first-call","output":"first"}}
+        "#};
+
+        assert_eq!(
+            parse(Cursor::new(transcript), None).unwrap(),
+            vec![ChatItem::ToolSummary {
+                summary: "exec ×2".to_string(),
+                operations: vec![
+                    operation("exec", Some("echo second")),
+                    operation("exec", Some("echo first")),
+                ],
+                timestamp: Some("2026-06-01T12:00:00+00:00".to_string()),
             }]
         );
     }
@@ -1534,6 +1598,7 @@ mod tests {
             vec![ChatItem::ToolSummary {
                 summary: "Edit fixture-one.rs, fixture-two.rs  exec ×1".to_string(),
                 operations: vec![operation("exec", Some("printf 'fictional command output'"))],
+                timestamp: None,
             }]
         );
     }
@@ -1549,6 +1614,7 @@ mod tests {
             vec![ChatItem::ToolSummary {
                 summary: "Edit fixture.rs".to_string(),
                 operations: vec![operation("FileChange", Some("src/fixture.rs"))],
+                timestamp: None,
             }]
         );
     }
@@ -1631,6 +1697,7 @@ mod tests {
         let transcript = [
             json!({
                 "type": "response_item",
+                "timestamp": "2026-06-01T12:00:00Z",
                 "payload": {
                     "type": "custom_tool_call",
                     "call_id": "fixture-unanswered-call",
@@ -1638,7 +1705,11 @@ mod tests {
                     "input": "printf 'fictional command output'",
                 },
             }),
-            json!({"type": "event_msg", "payload": {"type": event_type}}),
+            json!({
+                "type": "event_msg",
+                "timestamp": "2026-06-01T12:00:30Z",
+                "payload": {"type": event_type},
+            }),
             json!({
                 "type": "event_msg",
                 "payload": {
@@ -1693,6 +1764,7 @@ mod tests {
                     operation("CommandExecution", Some("printf fixture")),
                     operation("FileChange", Some("src/fixture.rs")),
                 ],
+                timestamp: Some("2026-06-01T12:00:00+00:00".to_string()),
             }]
         );
     }
@@ -1710,6 +1782,7 @@ mod tests {
                 ChatItem::ToolSummary {
                     summary: "exec ×1 · 1 failed".to_string(),
                     operations: vec![operation_with_failure("exec", Some("echo fixture"), true)],
+                    timestamp: None,
                 },
                 ChatItem::Event {
                     kind: EventKind::System,
@@ -1754,6 +1827,7 @@ mod tests {
             vec![ChatItem::ToolSummary {
                 summary: "exec ×1".to_string(),
                 operations: vec![operation("exec", Some(command))],
+                timestamp: None,
             }]
         );
     }
@@ -1773,6 +1847,7 @@ mod tests {
                 ChatItem::ToolSummary {
                     summary: "exec ×1".to_string(),
                     operations: vec![operation("exec", Some("printf done"))],
+                    timestamp: None,
                 },
                 ChatItem::ToolInProgress {
                     tool: "exec".to_string(),
@@ -1793,6 +1868,7 @@ mod tests {
             vec![ChatItem::ToolSummary {
                 summary: "read_resource ×1".to_string(),
                 operations: vec![operation("read_resource", Some("fixture/resource.json"))],
+                timestamp: None,
             }]
         );
     }

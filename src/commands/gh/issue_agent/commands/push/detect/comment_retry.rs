@@ -1,6 +1,7 @@
 use crate::commands::gh::issue_agent::body_compare::comment_bodies_equal;
 use crate::commands::gh::issue_agent::models::Comment;
 use crate::commands::gh::issue_agent::storage::LocalComment;
+use crate::infra::github::created_at_is_at_or_after_attempt;
 use chrono::{DateTime, Utc};
 
 use super::super::changeset::CommentChange;
@@ -34,7 +35,7 @@ fn was_posted_since_attempt(
 ) -> bool {
     retry_started_at.is_some_and(|started_at| {
         remote_comments.iter().any(|remote_comment| {
-            remote_comment.created_at >= started_at
+            created_at_is_at_or_after_attempt(&remote_comment.created_at, &started_at)
                 && remote_comment
                     .author
                     .as_ref()

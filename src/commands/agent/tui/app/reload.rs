@@ -4,7 +4,6 @@ use crate::commands::agent::store;
 #[cfg(test)]
 use crate::commands::agent::types::Engine;
 use crate::commands::agent::types::{Session, SessionStatus};
-use crate::infra::tmux;
 use anyhow::Result;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -42,18 +41,11 @@ impl App {
         self.apply_session_store_changes(changes)
     }
 
+    /// Never deletes records, because a missing pane can come back once tmux is
+    /// restored. Removing them is left to cleanup.
     pub(crate) fn apply_session_store_changes(
         &mut self,
         changes: store::SessionStoreChanges,
-    ) -> Result<(bool, bool)> {
-        self.apply_session_store_changes_with(changes, is_session_stale, store::delete_session)
-    }
-
-    fn apply_session_store_changes_with(
-        &mut self,
-        changes: store::SessionStoreChanges,
-        mut is_stale: impl FnMut(&Session) -> bool,
-        mut delete_session: impl FnMut(&str) -> Result<bool>,
     ) -> Result<(bool, bool)> {
         let selection = self.selection_anchor();
         let revision_changed = changes.revision > self.session_store_revision;
@@ -80,17 +72,7 @@ impl App {
                     self.vibe_enabled_session_ids.remove(&session_id);
                 }
 
-                if is_stale(&session) {
-                    if delete_session(&session_id)? {
-                        self.remove_session(&session_id);
-                        self.vibe_enabled_session_ids.remove(&session_id);
-                        visible_state_changed |= was_visible;
-                    } else {
-                        self.upsert_session(session);
-                        visible_state_changed = true;
-                        new_session_created |= !was_visible;
-                    }
-                } else if session.status == SessionStatus::Ended {
+                if session.status == SessionStatus::Ended {
                     self.remove_session(&session_id);
                     visible_state_changed |= was_visible;
                 } else {
@@ -356,20 +338,6 @@ impl App {
     }
 }
 
-/// Checks if a session is stale (TTY no longer exists).
-/// Ended and Paused sessions are never considered stale -- they are retained
-/// for `claude -c` resume even after their pane dies.
-fn is_session_stale(session: &Session) -> bool {
-    if matches!(session.status, SessionStatus::Ended | SessionStatus::Paused) {
-        return false;
-    }
-    let Some(info) = session.tmux_info.as_ref() else {
-        return false;
-    };
-    tmux::is_pane_alive_for_socket(info.socket_path.as_deref(), &info.pane_id)
-        .is_ok_and(|is_alive| !is_alive)
-}
-
 /// Builds the title cache for all sessions.
 pub(super) fn build_title_cache(sessions: &[Session]) -> HashMap<String, String> {
     sessions
@@ -401,6 +369,7 @@ mod tests {
     use super::*;
     use crate::commands::agent::tui::session_rows::SessionTask;
     use crate::commands::agent::tui::tq_snapshot::TqSnapshot;
+    use crate::commands::agent::types::TmuxInfo;
     use crate::commands::agent::work_types::{WorkTypeResolver, WorkTypes};
     use chrono::{TimeDelta, TimeZone, Utc};
     use rstest::{fixture, rstest};
@@ -491,31 +460,51 @@ mod tests {
     }
 
     #[test]
-    fn stale_session_with_pending_todo_stays_visible_when_deletion_is_blocked() {
-        let stale = create_test_session("todo-session");
-        let mut app = create_test_app(vec![stale.clone()]);
+    fn reload_keeps_the_record_and_card_of_a_session_whose_pane_is_gone() {
+        let temp_dir = tempfile::tempdir().expect("temp directory should be created");
+        let cache_home = temp_dir.path().display().to_string();
+        let sessions_dir = temp_dir.path().join("armyknife/cc/sessions");
+        let mut session = create_test_session("paneless-session");
+        session.tmux_info = Some(TmuxInfo {
+            session_name: "sample".to_string(),
+            window_name: "sample".to_string(),
+            window_index: 0,
+            pane_id: "%1".to_string(),
+            socket_path: Some(temp_dir.path().join("tmux.sock").display().to_string()),
+        });
+        store::save_session_to(&sessions_dir, &session).expect("session should save");
+        store::add_agent_proposal_in(&sessions_dir, &session.session_id, "{}")
+            .expect("proposal should save");
+        let changes =
+            store::session_changes_since(&sessions_dir, 0).expect("session changes should load");
+        let mut app = create_test_app(vec![session]);
 
-        let result = app
-            .apply_session_store_changes_with(
-                store::SessionStoreChanges {
-                    changed_sessions: vec![stale],
-                    existing_session_ids: HashSet::from(["todo-session".to_string()]),
-                    revision: 1,
-                },
-                |_| true,
-                |_| Ok(false),
-            )
-            .expect("session-store changes should apply");
+        // A store write made by the reload has to reach the records asserted below.
+        temp_env::with_vars([("XDG_CACHE_HOME", Some(cache_home.as_str()))], || {
+            app.apply_session_store_changes(changes)
+        })
+        .expect("session-store changes should apply");
 
         assert_eq!(
             (
-                result,
                 app.sessions
                     .iter()
                     .map(|session| session.session_id.as_str())
                     .collect::<Vec<_>>(),
+                store::load_session_from(&sessions_dir, "paneless-session")
+                    .expect("session should load")
+                    .map(|session| session.status),
+                store::agent_proposals_from(&sessions_dir, "paneless-session")
+                    .expect("proposals should load")
+                    .into_iter()
+                    .map(|proposal| (proposal.body, proposal.resolved_at))
+                    .collect::<Vec<_>>(),
             ),
-            ((true, false), vec!["todo-session"]),
+            (
+                vec!["paneless-session"],
+                Some(SessionStatus::Running),
+                vec![("{}".to_string(), None)],
+            ),
         );
     }
 

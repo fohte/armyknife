@@ -30,12 +30,11 @@ import type { JsonValue } from '#types'
 
 type ReviewDocumentPanelProps = {
   summary?: ReviewDocumentSummary
-  summaries?: readonly ReviewDocumentSummary[]
   relatedIssueTitles?: Readonly<Record<string, string>> | undefined
+  labelSuggestions?: readonly string[] | undefined
   isMobile?: boolean
   canSave?: boolean
   canFinish?: boolean
-  onSelectDocument?: (id: string) => void
   onOpenFocus?: () => void
   baseDocument?: ReviewDocumentResponse | null
   frontmatter: JsonValue
@@ -53,12 +52,13 @@ type ReviewDocumentPanelProps = {
   reeditBannerDismissed?: boolean
   refreshError?: string | null
   error?: string | null
+  refusedButtonLabel?: string | undefined
   view?: 'edit' | 'preview'
   onFrontmatterChange?: (value: JsonValue) => void
   onBodyChange?: (value: string) => void
   onViewChange?: (view: 'edit' | 'preview') => void
   onSave?: () => void
-  onFinish?: () => void
+  onFinish?: (buttonLabel: string) => void
   onApproveForTranslation?: () => void
   onSubmit?: (action: ReviewDocumentAction) => void
   onCompare?: () => void
@@ -221,12 +221,11 @@ function FieldEditor({
 
 export function ReviewDocumentPanel({
   summary,
-  summaries = [],
   relatedIssueTitles,
+  labelSuggestions,
   isMobile = false,
   canSave = true,
   canFinish = true,
-  onSelectDocument = () => undefined,
   onOpenFocus = () => undefined,
   baseDocument = null,
   frontmatter,
@@ -244,13 +243,16 @@ export function ReviewDocumentPanel({
   reeditBannerDismissed = false,
   refreshError = null,
   error = null,
+  refusedButtonLabel,
   view = 'preview',
   onFrontmatterChange = () => undefined,
   onBodyChange = () => undefined,
   onViewChange = () => undefined,
   onSave = () => undefined,
   onFinish = () => undefined,
-  onApproveForTranslation = onFinish,
+  onApproveForTranslation = () => {
+    onFinish('Approve for translation')
+  },
   onSubmit = () => undefined,
   onCompare = () => undefined,
   onBackToEditing = () => undefined,
@@ -276,7 +278,6 @@ export function ReviewDocumentPanel({
   const isIssueBody = summary?.kind === 'issue_body'
   const isApprovalDocument = isIssueBody || summary?.kind === 'review_replies'
   const isIssueDocument = isIssueBody || isIssueDraft
-  const showIssueDraftEditor = isIssueDraft && view === 'edit'
   const showFrontmatterEntries =
     visibleFrontmatterEntries === null || visibleFrontmatterEntries.length > 0
   const showFrontmatter =
@@ -296,13 +297,15 @@ export function ReviewDocumentPanel({
     >
       <ReviewDocumentNavigation
         {...(summary === undefined ? {} : { summary })}
-        summaries={summaries}
         title={
           isJsonObject(frontmatter) && typeof frontmatter['title'] === 'string'
             ? frontmatter['title']
             : ''
         }
-        hideTitle={conflict === 'compare' && summary?.kind === 'pr_draft'}
+        hideTitle={
+          isIssueDocument ||
+          (conflict === 'compare' && summary?.kind === 'pr_draft')
+        }
         canSave={canSave}
         busy={busy}
         notices={
@@ -334,7 +337,6 @@ export function ReviewDocumentPanel({
             onFrontmatterChange({ ...frontmatter, title })
           }
         }}
-        onSelectDocument={onSelectDocument}
       />
       <div className="review-document-content">
         <ReviewDocumentPanelConflictStatus
@@ -358,11 +360,12 @@ export function ReviewDocumentPanel({
           />
         ) : (
           <>
-            {isIssueDocument && (!isIssueDraft || showIssueDraftEditor) ? (
+            {isIssueDocument ? (
               <ReviewDocumentPreview
                 mode="frontmatter"
                 {...(summary === undefined ? {} : { summary })}
                 relatedIssueTitles={relatedIssueTitles}
+                labelSuggestions={labelSuggestions}
                 body={body}
                 frontmatter={frontmatter}
                 disabled={!canSave || busy}
@@ -488,6 +491,7 @@ export function ReviewDocumentPanel({
           unsavedChanges={unsavedChanges}
           newerVersionAvailable={conflict === 'none' && newerVersionAvailable}
           error={error}
+          refusedButtonLabel={refusedButtonLabel}
           onSave={onSave}
           onFinish={onFinish}
           onApproveForTranslation={onApproveForTranslation}

@@ -16,6 +16,17 @@
   gap: 8px;
 }
 
+.review-document-direct-button-row[data-creating='true'] {
+  opacity: 0.5;
+}
+
+/* The row already dims, so its disabled buttons must not dim a second time. */
+.review-document-direct-actions
+  .review-document-direct-button-row[data-creating='true']
+  button:disabled {
+  opacity: 1;
+}
+
 .review-document-direct-actions button {
   flex: 0 0 auto;
   height: 30px;
@@ -65,6 +76,39 @@
   margin: 0;
   color: #d4d4d8;
   font-size: 12px;
+}
+
+.review-document-editor-unsaved {
+  box-sizing: border-box;
+  display: flex;
+  width: 100%;
+  align-items: flex-start;
+  gap: 8px;
+  border: 1px solid #3a2f0b;
+  padding: 8px 10px;
+  background: #1c1708;
+  font-size: 12px;
+}
+
+.review-document-editor-unsaved > span {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  margin-top: 6px;
+  background: var(--aw-color-warning);
+}
+
+.review-document-editor-unsaved > div {
+  min-width: 0;
+}
+
+.review-document-editor-unsaved strong {
+  display: block;
+  color: #fef3c7;
+}
+
+.review-document-editor-unsaved div > span {
+  color: var(--aw-text-body);
 }
 
 .review-document-pr-stages {
@@ -141,4 +185,8 @@
   .review-document-direct-button-row
   .review-document-send-back {
   margin-left: 0;
+}
+
+.session-status-panel[data-size='phone'] .review-document-editor-unsaved {
+  font-size: 12.5px;
 }

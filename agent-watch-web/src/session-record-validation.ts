@@ -1,7 +1,15 @@
-import type { PullRequest, SessionTask } from '#types'
+import type { PullRequest, SessionTask, WorkTypeDisplay } from '#types'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
+}
+
+export function isWorkTypeDisplay(value: unknown): value is WorkTypeDisplay {
+  return (
+    isRecord(value) &&
+    typeof value['icon'] === 'string' &&
+    (value['color'] === null || typeof value['color'] === 'string')
+  )
 }
 
 export function isSessionTask(value: unknown): value is SessionTask {

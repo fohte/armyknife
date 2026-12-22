@@ -7,6 +7,7 @@ export type AsyncActionStatus =
   | 'reviewDocumentActionFailed'
   | 'prConflict'
   | 'draftConflict'
+  | 'editorUnsaved'
   | 'runningCommand'
   | 'ranCommand'
   | 'commandFailed'
@@ -79,7 +80,8 @@ export type AsyncAction = {
   pullRequestOwner?: string
   pullRequestRepo?: string
   pullRequestHeadSha?: string
-  timelineIndex?: number
+  // Epoch ms that places the result line in the conversation instead of createdAt.
+  positionedAt?: number
   untilDoneTarget?: string
   workTypeName?: string
   message?: string
@@ -118,6 +120,7 @@ export type AsyncActionOutcome =
     }
   | { status: 'prConflict'; message: string }
   | { status: 'draftConflict'; message: string }
+  | { status: 'editorUnsaved' }
   | {
       status: 'ranCommand' | 'commandTimedOut'
       commandOutputIndex?: number
@@ -178,7 +181,7 @@ type StartAsyncActionBaseOptions = {
   pullRequestOwner?: string
   pullRequestRepo?: string
   pullRequestHeadSha?: string
-  timelineIndex?: number
+  positionedAt?: number
   untilDoneTarget?: string
   workTypeName?: string
   createdAt?: number
@@ -218,6 +221,7 @@ export function isAsyncActionFailureStatus(status: AsyncActionStatus) {
     status === 'reviewDocumentActionFailed' ||
     status === 'prConflict' ||
     status === 'draftConflict' ||
+    status === 'editorUnsaved' ||
     status === 'launchFailed' ||
     status === 'untilDoneFailed' ||
     status === 'restartAllPartial' ||

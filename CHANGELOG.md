@@ -1,5 +1,121 @@
 # Changelog
 
+## [0.1.1175](https://github.com/fohte/armyknife/compare/v0.1.1174...v0.1.1175) (2026-12-22)
+
+
+### Features
+
+* **agent-watch-web:** show full shell commands ([#2896](https://github.com/fohte/armyknife/issues/2896)) ([bfccfa6](https://github.com/fohte/armyknife/commit/bfccfa641082a0e11abc659186eefb7eecfa4b8e))
+* **agent/watch-web:** add repository labels API ([#2905](https://github.com/fohte/armyknife/issues/2905)) ([58dc106](https://github.com/fohte/armyknife/commit/58dc1065cdd2eec43691a5b2854fac8cbf73522e))
+* **agent:** bound Codex app-server restarts ([#2903](https://github.com/fohte/armyknife/issues/2903)) ([f58aee4](https://github.com/fohte/armyknife/commit/f58aee4de44dbe2a22ff9c12a41b9000406e59f2))
+* **agent:** run all sweep passes in the daemon ([#2908](https://github.com/fohte/armyknife/issues/2908)) ([4eacbd0](https://github.com/fohte/armyknife/commit/4eacbd0a8dc9c36bceffdb7cc24988dea001da3f))
+* **issue-agent:** support named cache drafts ([#2899](https://github.com/fohte/armyknife/issues/2899)) ([8d14832](https://github.com/fohte/armyknife/commit/8d14832c9f129670183f9bea5fe549b5ac858ab2))
+
+
+### Bug Fixes
+
+* **agent-watch-web:** hide issue title in heading ([#2902](https://github.com/fohte/armyknife/issues/2902)) ([3c33431](https://github.com/fohte/armyknife/commit/3c33431b56986fdb5e5a32f10943bab3b023c4eb))
+* **agent-watch-web:** refuse to end a review while nvim has unsaved input ([#2901](https://github.com/fohte/armyknife/issues/2901)) ([33ac065](https://github.com/fohte/armyknife/commit/33ac0655b35affda944835ec1fd90b0a5f2fb037))
+* **gh/issue-agent:** prevent duplicates on retry ([#2904](https://github.com/fohte/armyknife/issues/2904)) ([478ae6d](https://github.com/fohte/armyknife/commit/478ae6d5d0ddbef70eec23765db07f2d37bef67f))
+* **gh:** match same-second retry posts ([#2912](https://github.com/fohte/armyknife/issues/2912)) ([0dffcc3](https://github.com/fohte/armyknife/commit/0dffcc3a1b1256822f2bf2643a07e036534578fc))
+* **hitl:** detect review exits outside tmux ([#2897](https://github.com/fohte/armyknife/issues/2897)) ([4610ccc](https://github.com/fohte/armyknife/commit/4610ccc60613b101d4b14fee550256f816c476f2))
+* **hitl:** expose the lock liveness check to the parent module ([#2911](https://github.com/fohte/armyknife/issues/2911)) ([2247503](https://github.com/fohte/armyknife/commit/22475039500c417daf7b5fcfd982383baa5b8f17))
+* **infra/git:** unlock launch marker locks ([#2910](https://github.com/fohte/armyknife/issues/2910)) ([5566b10](https://github.com/fohte/armyknife/commit/5566b10aa8ed09e180fab403b65539ea6b9d9be2))
+
+## [0.1.1174](https://github.com/fohte/armyknife/compare/v0.1.1173...v0.1.1174) (2026-12-22)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** show new issue metadata ([#2895](https://github.com/fohte/armyknife/issues/2895)) ([b2263c1](https://github.com/fohte/armyknife/commit/b2263c1dee8754f6fa8d740ad81274af409a767e))
+
+## [0.1.1173](https://github.com/fohte/armyknife/compare/v0.1.1172...v0.1.1173) (2026-12-22)
+
+
+### Features
+
+* **agent:** add a resident sweep daemon ([#2891](https://github.com/fohte/armyknife/issues/2891)) ([bfd7754](https://github.com/fohte/armyknife/commit/bfd77547661cd835cdd81be413615471eae961f3))
+
+
+### Bug Fixes
+
+* **agent-watch-web:** restore row focus on Escape ([#2892](https://github.com/fohte/armyknife/issues/2892)) ([f66b3a0](https://github.com/fohte/armyknife/commit/f66b3a0b6d36483298351d06fb123a18ac45d613))
+* **agent-watch-web:** stop showing open drafts as queued for the editor ([#2889](https://github.com/fohte/armyknife/issues/2889)) ([ca9e12a](https://github.com/fohte/armyknife/commit/ca9e12a16c8c12768ffc0a46de6a5637bb5f2b24))
+
+## [0.1.1172](https://github.com/fohte/armyknife/compare/v0.1.1171...v0.1.1172) (2026-12-22)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** clear stale tool calls ([#2888](https://github.com/fohte/armyknife/issues/2888)) ([f12ccf1](https://github.com/fohte/armyknife/commit/f12ccf1114180f6375cd42996133557a14dff74f))
+
+## [0.1.1171](https://github.com/fohte/armyknife/compare/v0.1.1170...v0.1.1171) (2026-12-22)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** place action results by time ([#2884](https://github.com/fohte/armyknife/issues/2884)) ([57f87bd](https://github.com/fohte/armyknife/commit/57f87bddd8b9c9f87a526f2a41cd0f9dd8bebc58))
+* **agent:** mark dead sessions as Paused in sweep ([#2886](https://github.com/fohte/armyknife/issues/2886)) ([837a6f6](https://github.com/fohte/armyknife/commit/837a6f6540a13ba9ad00afe5442deca51e0f6e8f))
+
+## [0.1.1170](https://github.com/fohte/armyknife/compare/v0.1.1169...v0.1.1170) (2026-12-22)
+
+
+### Features
+
+* **agent-watch-web:** show child crit reviews in parent conversations ([#2878](https://github.com/fohte/armyknife/issues/2878)) ([e5ca510](https://github.com/fohte/armyknife/commit/e5ca51052642425b85895f67b0327437bb996e60))
+* **agent-watch-web:** support creating new issues ([#2874](https://github.com/fohte/armyknife/issues/2874)) ([e3b1501](https://github.com/fohte/armyknife/commit/e3b150125668ccb54d9d79a4eb8471b67abeace9))
+* **agent:** define a reference notation and apply it to CLI output ([#2881](https://github.com/fohte/armyknife/issues/2881)) ([ce75181](https://github.com/fohte/armyknife/commit/ce751815f738972b949ab5e813c777195e49faf2))
+* **agent:** draw work type icons from configured Codicon names ([#2877](https://github.com/fohte/armyknife/issues/2877)) ([1a2d66c](https://github.com/fohte/armyknife/commit/1a2d66c439b1a9e67837adfc4a86a27981922c24))
+* **agent:** remove old command forms ([#2872](https://github.com/fohte/armyknife/issues/2872)) ([edcc66b](https://github.com/fohte/armyknife/commit/edcc66be4218ff0638ba247a7477246ab89dcd7f))
+
+
+### Bug Fixes
+
+* **agent-watch-web:** collapse questions that ended unanswered ([#2869](https://github.com/fohte/armyknife/issues/2869)) ([3487570](https://github.com/fohte/armyknife/commit/348757053449240a2efbd1c47346ed8f438f3747))
+* **agent-watch-web:** open Compare on stale saves ([#2873](https://github.com/fohte/armyknife/issues/2873)) ([6ff54bc](https://github.com/fohte/armyknife/commit/6ff54bc717cad84c885bb83e86386ef7b94fbd2b))
+* **agent:** hide reviews whose draft file is gone ([#2875](https://github.com/fohte/armyknife/issues/2875)) ([e03f1f8](https://github.com/fohte/armyknife/commit/e03f1f82ae473dac7e972ca5624dbeaad97462cb))
+* **agent:** keep until-done waits after archiving ([#2879](https://github.com/fohte/armyknife/issues/2879)) ([725fb8a](https://github.com/fohte/armyknife/commit/725fb8aa421bf1e49fa7ad5cdd9e2da5988fda4f))
+* **agent:** refuse to reuse a worktree in use ([#2876](https://github.com/fohte/armyknife/issues/2876)) ([adb97e8](https://github.com/fohte/armyknife/commit/adb97e865cde51f71dcdc4fff0426af68d1a1c69))
+* **doctor:** copy the session database in one step ([#2882](https://github.com/fohte/armyknife/issues/2882)) ([e077152](https://github.com/fohte/armyknife/commit/e077152eb997db877ab9a492ef4d72a4fee0f7c6))
+
+## [0.1.1169](https://github.com/fohte/armyknife/compare/v0.1.1168...v0.1.1169) (2026-12-22)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** allow actions on drafts hidden in tmux ([#2862](https://github.com/fohte/armyknife/issues/2862)) ([0d86de6](https://github.com/fohte/armyknife/commit/0d86de665c384adde1dbed532a56e46d380f367d))
+* **agent-watch-web:** stop showing Claude's own retry as a user approval ([#2866](https://github.com/fohte/armyknife/issues/2866)) ([89fbb79](https://github.com/fohte/armyknife/commit/89fbb7908948d301b91753fd9abd45d8e1f79ab8))
+* **agent:** keep sessions on watch list reload ([#2865](https://github.com/fohte/armyknife/issues/2865)) ([2ea7bd1](https://github.com/fohte/armyknife/commit/2ea7bd1e4e1fca542b00fcd36f85082feb2f9c14))
+* **agent:** stop Codex hooks from spawning ps ([#2864](https://github.com/fohte/armyknife/issues/2864)) ([fc2c889](https://github.com/fohte/armyknife/commit/fc2c889bb78318730b7e5d3680c226ad34b7d2f8))
+
+## [0.1.1168](https://github.com/fohte/armyknife/compare/v0.1.1167...v0.1.1168) (2026-12-22)
+
+
+### Features
+
+* **agent-watch-web:** add issue creation action ([#2861](https://github.com/fohte/armyknife/issues/2861)) ([db7e1fe](https://github.com/fohte/armyknife/commit/db7e1fe954e6be4cf78f4a0fb7950c058ec9c08a))
+
+
+### Bug Fixes
+
+* **agent-watch-web:** stop showing finished questions as pending ([#2846](https://github.com/fohte/armyknife/issues/2846)) ([73d42e7](https://github.com/fohte/armyknife/commit/73d42e7e32e99dbaa43b7053187d554a65f1b2da))
+* **agent:** treat failed Codex turns as idle on close ([#2848](https://github.com/fohte/armyknife/issues/2848)) ([6740307](https://github.com/fohte/armyknife/commit/67403078ee8058584558e87d6a509fa15d3bf9ab))
+* **hitl:** stop polling during macOS review waits ([#2854](https://github.com/fohte/armyknife/issues/2854)) ([b17690d](https://github.com/fohte/armyknife/commit/b17690d1ac2682d33dfdebd4ab4432a5e9acfcb1))
+
+## [0.1.1167](https://github.com/fohte/armyknife/compare/v0.1.1166...v0.1.1167) (2026-12-22)
+
+
+### Bug Fixes
+
+* **agent:** keep system-stopped sessions resumable ([#2856](https://github.com/fohte/armyknife/issues/2856)) ([cf4ce5d](https://github.com/fohte/armyknife/commit/cf4ce5de008fe6629df7854a390439d4e35473fd))
+
+## [0.1.1166](https://github.com/fohte/armyknife/compare/v0.1.1165...v0.1.1166) (2026-12-22)
+
+
+### Bug Fixes
+
+* **agent:** check the owner of a reused tmux pane ([#2855](https://github.com/fohte/armyknife/issues/2855)) ([f4ba7ca](https://github.com/fohte/armyknife/commit/f4ba7ca141564114afb7cb951600b0847857bae0))
+
 ## [0.1.1165](https://github.com/fohte/armyknife/compare/v0.1.1164...v0.1.1165) (2026-12-22)
 
 

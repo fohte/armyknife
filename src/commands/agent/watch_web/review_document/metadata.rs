@@ -65,7 +65,6 @@ pub(super) struct ReviewDocumentSummary {
     pub(super) target: ReviewDocumentTarget,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) started_at: Option<u64>,
-    pub(super) is_editor: bool,
     pub(super) can_save: bool,
     pub(super) can_finish: bool,
 }
@@ -74,7 +73,6 @@ pub(super) fn summarize(
     roots: &ReviewDocumentRoots,
     marker: &ReviewDocumentMarker,
     session_cwd: &Path,
-    is_editor: bool,
     can_save: bool,
     can_finish: bool,
 ) -> ReviewDocumentSummary {
@@ -87,7 +85,6 @@ pub(super) fn summarize(
             .try_into()
             .ok()
             .filter(|started_at| *started_at > 0),
-        is_editor,
         can_save,
         can_finish,
     }
@@ -152,22 +149,26 @@ fn classify_cached(
                     .and_then(|value| value.get("readonly"))
                     .and_then(|value| value.get("number"))
                     .and_then(serde_yaml::Value::as_i64);
-                let issue_metadata =
-                    if components[2] != "new" && (title.is_none() || issue_number.is_none()) {
-                        path.parent().and_then(read_issue_metadata)
-                    } else {
-                        None
-                    };
+                let issue_metadata = if title.is_none() || issue_number.is_none() {
+                    path.parent().and_then(read_issue_metadata)
+                } else {
+                    None
+                };
+                let issue_number = issue_number
+                    .or_else(|| issue_metadata.as_ref().map(|metadata| metadata.number));
+                // A new issue draft can sit in a directory of any name, so only
+                // the lack of an issue number marks it. A numbered directory is
+                // an existing issue even when its frontmatter is broken.
+                let kind = if issue_number.is_some() || components[2].parse::<u64>().is_ok() {
+                    ReviewDocumentKind::IssueBody
+                } else {
+                    ReviewDocumentKind::Draft
+                };
                 return (
-                    if components[2] == "new" {
-                        ReviewDocumentKind::Draft
-                    } else {
-                        ReviewDocumentKind::IssueBody
-                    },
+                    kind,
                     ReviewDocumentTarget {
                         repository,
-                        issue_number: issue_number
-                            .or_else(|| issue_metadata.as_ref().map(|metadata| metadata.number)),
+                        issue_number,
                         title: title.or_else(|| {
                             issue_metadata
                                 .as_ref()
@@ -271,4 +272,138 @@ fn read_frontmatter(path: &Path) -> Option<serde_yaml::Value> {
 fn parse_frontmatter(content: &str) -> Option<serde_yaml::Value> {
     let (_, yaml, _) = crate::shared::yaml_frontmatter::split_frontmatter(content)?;
     serde_yaml::from_str(yaml).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use indoc::indoc;
+    use rstest::rstest;
+    use tempfile::TempDir;
+
+    use super::*;
+
+    const NEW_DRAFT: &str = indoc! {"
+        ---
+        title: Sample issue
+        ---
+        Body.
+    "};
+
+    const NUMBERED_DRAFT: &str = indoc! {"
+        ---
+        title: Sample issue
+        readonly:
+          number: 7319
+        ---
+        Body.
+    "};
+
+    const BROKEN_DRAFT: &str = indoc! {"
+        ---
+        title: [
+        ---
+        Body.
+    "};
+
+    const METADATA: &str = indoc! {r#"
+        {
+          "number": 5843,
+          "title": "Sample stored issue",
+          "state": "OPEN",
+          "labels": [],
+          "assignees": [],
+          "milestone": null,
+          "author": "sample-author",
+          "createdAt": "2026-01-01T00:00:00Z",
+          "updatedAt": "2026-01-02T00:00:00Z"
+        }
+    "#};
+
+    #[rstest]
+    #[case::new_directory(
+        "new",
+        NEW_DRAFT,
+        None,
+        ReviewDocumentKind::Draft,
+        None,
+        Some("Sample issue")
+    )]
+    #[case::suffixed_new_directory(
+        "new-retry-limit",
+        NEW_DRAFT,
+        None,
+        ReviewDocumentKind::Draft,
+        None,
+        Some("Sample issue")
+    )]
+    #[case::broken_new_draft(
+        "new-retry-limit",
+        BROKEN_DRAFT,
+        None,
+        ReviewDocumentKind::Draft,
+        None,
+        None
+    )]
+    #[case::number_in_frontmatter(
+        "new-retry-limit",
+        NUMBERED_DRAFT,
+        None,
+        ReviewDocumentKind::IssueBody,
+        Some(7319),
+        Some("Sample issue")
+    )]
+    #[case::number_in_metadata(
+        "new",
+        NEW_DRAFT,
+        Some(METADATA),
+        ReviewDocumentKind::IssueBody,
+        Some(5843),
+        Some("Sample issue")
+    )]
+    #[case::broken_numbered_directory(
+        "7319",
+        BROKEN_DRAFT,
+        None,
+        ReviewDocumentKind::IssueBody,
+        None,
+        None
+    )]
+    fn classifies_an_issue_body_by_its_issue_number(
+        #[case] directory: &str,
+        #[case] content: &str,
+        #[case] metadata: Option<&str>,
+        #[case] kind: ReviewDocumentKind,
+        #[case] issue_number: Option<i64>,
+        #[case] title: Option<&str>,
+    ) {
+        let temp_dir = TempDir::new().expect("fixture directory should be created");
+        let roots = ReviewDocumentRoots {
+            pr_draft: temp_dir.path().join("pr-body-draft"),
+            issue_agent: temp_dir.path().join("gh-issue-agent"),
+            pr_review: temp_dir.path().join("gh-pr-review"),
+        };
+        let issue_dir = roots
+            .issue_agent
+            .join("sample-owner/sample-repo")
+            .join(directory);
+        std::fs::create_dir_all(&issue_dir).expect("issue directory should be created");
+        std::fs::write(issue_dir.join("issue.md"), content).expect("issue should be written");
+        if let Some(metadata) = metadata {
+            std::fs::write(issue_dir.join("metadata.json"), metadata)
+                .expect("metadata should be written");
+        }
+
+        assert_eq!(
+            classify(&issue_dir.join("issue.md"), &roots, temp_dir.path()),
+            (
+                kind,
+                ReviewDocumentTarget {
+                    repository: Some("sample-owner/sample-repo".to_owned()),
+                    issue_number,
+                    title: title.map(str::to_owned),
+                    ..ReviewDocumentTarget::default()
+                },
+            ),
+        );
+    }
 }

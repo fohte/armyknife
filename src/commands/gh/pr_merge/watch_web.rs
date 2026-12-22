@@ -34,7 +34,7 @@ where
     .await?;
     match &outcome {
         MergeOutcome::Merged(merged) => {
-            println!("PR #{pr_number} merged.");
+            println!("{owner}/{repo}#{pr_number} merged.");
             let _ = std::io::stdout().flush();
             if let Err(error) = close_worktree(merged.clone()).await {
                 eprintln!(
@@ -44,10 +44,12 @@ where
             }
         }
         MergeOutcome::AlreadyMerged(_) => {
-            println!("PR #{pr_number} was already merged.");
+            println!("{owner}/{repo}#{pr_number} was already merged.");
         }
         MergeOutcome::Enqueued(message) => {
-            println!("PR #{pr_number} was added to the merge queue and has not merged: {message}");
+            println!(
+                "{owner}/{repo}#{pr_number} was added to the merge queue and has not merged: {message}"
+            );
         }
     }
     Ok(outcome)
