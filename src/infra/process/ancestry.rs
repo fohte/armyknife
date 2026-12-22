@@ -169,14 +169,17 @@ fn parse_macos_process_argv(args: &[u8]) -> Option<Vec<String>> {
         offset += 1;
     }
 
-    // Environment variables follow the arguments, so take exactly `argc` strings.
+    // Environment variables follow the arguments, so take at most `argc` strings.
+    // A truncated argument area still identifies the process by `argv[0]`.
     let argv = args
         .get(offset..)?
         .split_inclusive(|&byte| byte == 0)
         .take(argc)
-        .map(|arg| Some(String::from_utf8_lossy(arg.strip_suffix(b"\0")?).into_owned()))
-        .collect::<Option<Vec<_>>>()?;
-    (argv.len() == argc && argv.first().is_some_and(|argv0| !argv0.is_empty())).then_some(argv)
+        .map_while(|arg| Some(String::from_utf8_lossy(arg.strip_suffix(b"\0")?).into_owned()))
+        .collect::<Vec<_>>();
+    argv.first()
+        .is_some_and(|argv0| !argv0.is_empty())
+        .then_some(argv)
 }
 
 /// Looks up the parent PID of `pid` without spawning a process.
@@ -292,24 +295,22 @@ mod macos_tests {
     use super::parse_macos_process_argv;
     use rstest::rstest;
 
-    #[test]
-    fn parse_macos_process_argv_skips_exec_path_padding_and_environment() {
-        let mut args = 2_i32.to_ne_bytes().to_vec();
-        args.extend_from_slice(b"/agent/versions/1.2.3\0\0/agent/bin/claude\0--flag\0KEY=value\0");
-
-        assert_eq!(
-            parse_macos_process_argv(&args),
-            Some(vec!["/agent/bin/claude".to_string(), "--flag".to_string()]),
-        );
-    }
-
     #[rstest]
-    #[case::missing_argc(&[])]
-    #[case::nonpositive_argc(&[0, 0, 0, 0])]
-    #[case::unterminated_exec_path(&[1, 0, 0, 0, b'x'])]
-    #[case::missing_argv0(&[1, 0, 0, 0, b'x', 0])]
-    #[case::fewer_arguments_than_argc(&[2, 0, 0, 0, b'x', 0, b'a', 0])]
-    fn parse_macos_process_argv_rejects_incomplete_arguments(#[case] args: &[u8]) {
-        assert_eq!(parse_macos_process_argv(args), None);
+    #[case::skips_exec_path_padding_and_environment(
+        b"\x02\0\0\0/agent/versions/1.2.3\0\0/agent/bin/claude\0--flag\0KEY=value\0",
+        Some(vec!["/agent/bin/claude", "--flag"])
+    )]
+    #[case::fewer_arguments_than_argc(b"\x02\0\0\0x\0a\0", Some(vec!["a"]))]
+    #[case::unterminated_last_argument(b"\x02\0\0\0x\0a\0--fl", Some(vec!["a"]))]
+    #[case::missing_argc(b"", None)]
+    #[case::nonpositive_argc(b"\0\0\0\0", None)]
+    #[case::unterminated_exec_path(b"\x01\0\0\0x", None)]
+    #[case::missing_argv0(b"\x01\0\0\0x\0", None)]
+    #[case::unterminated_argv0(b"\x01\0\0\0x\0a", None)]
+    fn parse_macos_process_argv_cases(#[case] args: &[u8], #[case] expected: Option<Vec<&str>>) {
+        assert_eq!(
+            parse_macos_process_argv(args),
+            expected.map(|argv| argv.into_iter().map(str::to_string).collect()),
+        );
     }
 }
