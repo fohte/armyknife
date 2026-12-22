@@ -23,11 +23,11 @@ Use `a agent sweep --help` for the available commands and flags. A one-shot run 
 
 On macOS, `a agent sweep install` installs a per-user LaunchAgent that keeps the [resident process](#resident-process) running from login onward, starting it again if it exits. It replaces a LaunchAgent installed earlier, including one that runs sweep on an interval.
 
-The LaunchAgent runs the binary that ran `install`, without a shell. As launchd passes little of the user's environment on, `install` records `PATH`, the locale, and the variables that locate tmux, configuration, and agent data ([the list](../../src/commands/agent/sweep/service.rs)) from the shell that runs it. Run `install` again after changing one of them or moving the binary.
+The LaunchAgent starts the binary that ran `install` through a zsh login shell, as launchd passes little of the user's environment on. The resident process has the environment that the login startup files, such as `.zprofile`, set when it started; `.zshrc` is not read. Run `install` again to restart it after changing that environment, or after moving the binary.
 
 `a agent sweep uninstall` removes the agent; `a agent sweep status` reports whether it is installed and bootstrapped, and the pid of the resident process. The plist is `~/Library/LaunchAgents/fohte.armyknife.cc-sweep.plist`. Launchd stderr goes to `cc/logs/sweep.log` under the armyknife cache (for a standard release build, `~/.cache/armyknife/cc/logs/sweep.log`); it falls back to `/tmp/armyknife-cc-sweep.log` if the cache path cannot be resolved. These service commands are not supported on other operating systems.
 
-On other systems, schedule `a agent sweep run` with the platform's job scheduler.
+On other systems, keep `a agent sweep daemon` running with the platform's service manager.
 
 Configure auto-pause under `agent.auto_pause`. For example, increase the idle window when stopped sessions should remain available longer:
 
@@ -51,9 +51,9 @@ Set `agent.auto_pause.enabled: false` to disable only the auto-pause pass. Dead-
 - **Review marker cleanup** runs when the processes holding a review exit.
 - **Temporary directory cleanup** runs a minute after a session ends. The directory of a deleted record is removed once it is old; other directories without a record are removed only at daemon start.
 
-Once started, the daemon logs a failure and tries again instead of exiting. It exits only when it cannot restart as a replaced binary, and the LaunchAgent then starts it again. A deadline that passes while the machine sleeps may be acted on late.
+The daemon can exit with an error while it starts. Once started, it logs a failure and tries again, and exits with an error only when it cannot restart as a replaced binary. The LaunchAgent starts it again whenever it exits. A deadline that passes while the machine sleeps may be acted on late.
 
-Only one daemon can run at a time, and it takes turns with `a agent sweep run`. It reads the configuration once, at startup; run `a agent sweep install` again to restart an installed one after changing it. When `a update`, or anything else, replaces its binary, the daemon restarts as the new one between passes. It does not run the automatic update itself.
+Only one daemon runs at a time, and a second one waits for it to exit. The daemon takes turns with `a agent sweep run`. It reads the configuration once, at startup; run `a agent sweep install` again to restart an installed one after changing it. When `a update`, or anything else, replaces its binary, the daemon restarts as the new one between passes. It does not run the automatic update itself.
 
 ### Pull request subscriptions
 
