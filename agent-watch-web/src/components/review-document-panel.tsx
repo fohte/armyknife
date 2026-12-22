@@ -286,6 +286,9 @@ export function ReviewDocumentPanel({
                   <div
                     className="review-document-view-toggle"
                     aria-label="Body view"
+                    onMouseDown={(event) => {
+                      event.preventDefault()
+                    }}
                   >
                     <button
                       aria-pressed={view === 'preview'}
