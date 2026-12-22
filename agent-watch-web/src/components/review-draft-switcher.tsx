@@ -26,7 +26,7 @@ type ReviewDraftSwitcherProps = {
   children: ReactNode
 }
 
-// New issues of one repository share every part of their target.
+// New issues of one repository all have the same short target label.
 function draftName(summary: ReviewDocumentSummary) {
   const { title } = summary.target
   return isNewIssueDraft(summary) && title !== undefined && title !== ''
