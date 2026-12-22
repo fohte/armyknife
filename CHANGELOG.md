@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.1.1175](https://github.com/fohte/armyknife/compare/v0.1.1174...v0.1.1175) (2026-12-22)
+
+
+### Features
+
+* **agent-watch-web:** show full shell commands ([#2896](https://github.com/fohte/armyknife/issues/2896)) ([bfccfa6](https://github.com/fohte/armyknife/commit/bfccfa641082a0e11abc659186eefb7eecfa4b8e))
+* **agent/watch-web:** add repository labels API ([#2905](https://github.com/fohte/armyknife/issues/2905)) ([58dc106](https://github.com/fohte/armyknife/commit/58dc1065cdd2eec43691a5b2854fac8cbf73522e))
+* **agent:** bound Codex app-server restarts ([#2903](https://github.com/fohte/armyknife/issues/2903)) ([f58aee4](https://github.com/fohte/armyknife/commit/f58aee4de44dbe2a22ff9c12a41b9000406e59f2))
+* **agent:** run all sweep passes in the daemon ([#2908](https://github.com/fohte/armyknife/issues/2908)) ([4eacbd0](https://github.com/fohte/armyknife/commit/4eacbd0a8dc9c36bceffdb7cc24988dea001da3f))
+* **issue-agent:** support named cache drafts ([#2899](https://github.com/fohte/armyknife/issues/2899)) ([8d14832](https://github.com/fohte/armyknife/commit/8d14832c9f129670183f9bea5fe549b5ac858ab2))
+
+
+### Bug Fixes
+
+* **agent-watch-web:** hide issue title in heading ([#2902](https://github.com/fohte/armyknife/issues/2902)) ([3c33431](https://github.com/fohte/armyknife/commit/3c33431b56986fdb5e5a32f10943bab3b023c4eb))
+* **agent-watch-web:** refuse to end a review while nvim has unsaved input ([#2901](https://github.com/fohte/armyknife/issues/2901)) ([33ac065](https://github.com/fohte/armyknife/commit/33ac0655b35affda944835ec1fd90b0a5f2fb037))
+* **gh/issue-agent:** prevent duplicates on retry ([#2904](https://github.com/fohte/armyknife/issues/2904)) ([478ae6d](https://github.com/fohte/armyknife/commit/478ae6d5d0ddbef70eec23765db07f2d37bef67f))
+* **gh:** match same-second retry posts ([#2912](https://github.com/fohte/armyknife/issues/2912)) ([0dffcc3](https://github.com/fohte/armyknife/commit/0dffcc3a1b1256822f2bf2643a07e036534578fc))
+* **hitl:** detect review exits outside tmux ([#2897](https://github.com/fohte/armyknife/issues/2897)) ([4610ccc](https://github.com/fohte/armyknife/commit/4610ccc60613b101d4b14fee550256f816c476f2))
+* **hitl:** expose the lock liveness check to the parent module ([#2911](https://github.com/fohte/armyknife/issues/2911)) ([2247503](https://github.com/fohte/armyknife/commit/22475039500c417daf7b5fcfd982383baa5b8f17))
+* **infra/git:** unlock launch marker locks ([#2910](https://github.com/fohte/armyknife/issues/2910)) ([5566b10](https://github.com/fohte/armyknife/commit/5566b10aa8ed09e180fab403b65539ea6b9d9be2))
+
 ## [0.1.1174](https://github.com/fohte/armyknife/compare/v0.1.1173...v0.1.1174) (2026-12-22)
 
 
