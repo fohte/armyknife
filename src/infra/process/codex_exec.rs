@@ -1,7 +1,23 @@
 use std::collections::HashSet;
 
-use super::command_line::is_codex_exec_args;
-use crate::infra::process::{ProcessInfo, get_process_info};
+use super::{ProcessInfo, get_process_info};
+
+const SHORT_OPTIONS_WITH_VALUES: &[&str] = &["-c", "-i", "-m", "-p", "-s", "-C", "-a"];
+const LONG_OPTIONS_WITH_VALUES: &[&str] = &[
+    "--config",
+    "--enable",
+    "--disable",
+    "--remote",
+    "--remote-auth-token-env",
+    "--image",
+    "--model",
+    "--local-provider",
+    "--profile",
+    "--sandbox",
+    "--cd",
+    "--add-dir",
+    "--ask-for-approval",
+];
 
 /// Returns whether the nearest `codex` ancestor of `pid` is running its exec command.
 /// Reads only the ancestor chain instead of spawning `ps` for the whole process table.
@@ -23,6 +39,25 @@ fn has_codex_exec_ancestor_with(
             return is_codex_exec_args(info.argv.iter().skip(1).map(String::as_str));
         }
         next = Some(info.parent_pid);
+    }
+    false
+}
+
+/// Returns whether the arguments following `codex` select its exec command.
+fn is_codex_exec_args<'a>(mut args: impl Iterator<Item = &'a str>) -> bool {
+    while let Some(argument) = args.next() {
+        if argument == "--" {
+            return false;
+        }
+        if !argument.starts_with('-') {
+            return argument == "exec" || argument == "e";
+        }
+        // `--option=value` and `-ovalue` carry their value, so only the bare option takes the next argument.
+        if LONG_OPTIONS_WITH_VALUES.contains(&argument)
+            || SHORT_OPTIONS_WITH_VALUES.contains(&argument)
+        {
+            let _ = args.next();
+        }
     }
     false
 }

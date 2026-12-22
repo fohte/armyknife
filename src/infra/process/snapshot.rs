@@ -11,14 +11,12 @@ pub(crate) fn current_caller_pane_pid() -> Option<u32> {
 }
 
 mod caller;
-mod codex_exec;
 mod command_line;
 mod worktree;
 
 use command_line::{parse_ps_args_output, resume_process_key};
 
 pub use caller::find_caller_pids_in_path;
-pub(crate) use codex_exec::has_codex_exec_ancestor;
 pub use worktree::{ProcessInPath, SHELL_COMMANDS, find_non_shell_processes_in_path};
 pub(crate) use worktree::{WorktreeProcessInspection, inspect_worktree_processes};
 
@@ -40,7 +38,6 @@ struct ProcessRow {
     pid: u32,
     ppid: u32,
     comm: String,
-    command_line: String,
     pgid: Option<libc::pid_t>,
 }
 
@@ -107,8 +104,7 @@ impl ProcessSnapshot {
             Some(ProcessRow {
                 pid,
                 ppid,
-                comm: comm.clone(),
-                command_line: comm,
+                comm,
                 pgid,
             })
         });
@@ -127,8 +123,8 @@ impl ProcessSnapshot {
                 .or_default()
                 .push((row.pid, row.comm.clone()));
             parents.insert(row.pid, row.ppid);
+            command_lines.insert(row.pid, row.comm.clone());
             comms.insert(row.pid, row.comm);
-            command_lines.insert(row.pid, row.command_line);
             if let Some(pgid) = row.pgid {
                 pgids.insert(row.pid, pgid);
             }

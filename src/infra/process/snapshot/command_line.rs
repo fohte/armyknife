@@ -1,41 +1,6 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-const SHORT_OPTIONS_WITH_VALUES: &[&str] = &["-c", "-i", "-m", "-p", "-s", "-C", "-a"];
-const LONG_OPTIONS_WITH_VALUES: &[&str] = &[
-    "--config",
-    "--enable",
-    "--disable",
-    "--remote",
-    "--remote-auth-token-env",
-    "--image",
-    "--model",
-    "--local-provider",
-    "--profile",
-    "--sandbox",
-    "--cd",
-    "--add-dir",
-    "--ask-for-approval",
-];
-/// Returns whether the arguments following `codex` select its exec command.
-pub(super) fn is_codex_exec_args<'a>(mut args: impl Iterator<Item = &'a str>) -> bool {
-    while let Some(argument) = args.next() {
-        if argument == "--" {
-            return false;
-        }
-        if !argument.starts_with('-') {
-            return argument == "exec" || argument == "e";
-        }
-        // `--option=value` and `-ovalue` carry their value, so only the bare option takes the next argument.
-        if LONG_OPTIONS_WITH_VALUES.contains(&argument)
-            || SHORT_OPTIONS_WITH_VALUES.contains(&argument)
-        {
-            let _ = args.next();
-        }
-    }
-    false
-}
-
 pub(super) fn parse_ps_args_output(text: &str) -> HashMap<u32, String> {
     text.lines()
         .filter_map(|line| {
