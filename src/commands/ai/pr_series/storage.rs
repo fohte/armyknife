@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use super::model::PrSeriesPlan;
 use crate::infra::git::file_lock::{lock_exclusive, open_lock_file};
+use crate::shared::file_lock::LockedFile;
 
 const PLAN_DIRECTORY: &str = "pr-series";
 
@@ -84,6 +85,7 @@ fn save_task_number_alias_at(directory: &Path, task_number: u32, task_id: &str) 
     let lock_path = directory.join(format!("task-number-{task_number}.lock"));
     let lock_file = open_lock_file(&lock_path, "PR series task number alias")?;
     lock_exclusive(&lock_file, "PR series task number alias")?;
+    let _lock_file = LockedFile::new(lock_file);
     reject_symlink(&path)?;
 
     let mut temp_file = tempfile::NamedTempFile::new_in(directory).with_context(|| {
@@ -129,6 +131,7 @@ fn load_task_number_alias_at(directory: &Path, task_number: u32) -> Result<Optio
     let lock_path = directory.join(format!("task-number-{task_number}.lock"));
     let lock_file = open_lock_file(&lock_path, "PR series task number alias")?;
     lock_exclusive(&lock_file, "PR series task number alias")?;
+    let _lock_file = LockedFile::new(lock_file);
     reject_symlink(&path)?;
     let task_id = fs::read_to_string(&path).with_context(|| {
         format!(
@@ -150,6 +153,7 @@ fn save_plan_at(directory: &Path, task_id: &str, plan: &PrSeriesPlan) -> Result<
     let lock_path = directory.join(format!("{task_id}.lock"));
     let lock_file = open_lock_file(&lock_path, "PR series plan")?;
     lock_exclusive(&lock_file, "PR series plan")?;
+    let _lock_file = LockedFile::new(lock_file);
     reject_symlink(&path)?;
 
     // The lock covers the replacement so concurrent worktrees cannot interleave writes.
@@ -195,6 +199,7 @@ fn load_plan_if_present_at(directory: &Path, task_id: &str) -> Result<Option<PrS
     let lock_path = directory.join(format!("{task_id}.lock"));
     let lock_file = open_lock_file(&lock_path, "PR series plan")?;
     lock_exclusive(&lock_file, "PR series plan")?;
+    let _lock_file = LockedFile::new(lock_file);
     reject_symlink(&path)?;
     let content = fs::read_to_string(&path)
         .with_context(|| format!("failed to read PR series plan: {}", path.display()))?;

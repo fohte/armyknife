@@ -1,9 +1,9 @@
-use std::fs::File;
 use std::path::Path;
 
 use super::WithdrawalReason;
 use super::resolution_lock::lock_resolution_file;
 use super::{bump_session_revision, open_connection, validate_session_id};
+use crate::shared::file_lock::LockedFile;
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, TransactionBehavior, params, params_from_iter};
@@ -110,7 +110,10 @@ impl TodoResolution {
     }
 }
 
-pub(crate) fn lock_agent_todo_resolution(sessions_dir: &Path, session_id: &str) -> Result<File> {
+pub(crate) fn lock_agent_todo_resolution(
+    sessions_dir: &Path,
+    session_id: &str,
+) -> Result<LockedFile> {
     validate_session_id(session_id)?;
     lock_resolution_file(sessions_dir, "todo-resolution-locks", session_id)
 }

@@ -1,4 +1,4 @@
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -8,6 +8,7 @@ use super::{
     PostReplacementFailure, SlimArgs, SlimResult, TranscriptCommands, slim_transcript,
     validate_session_id,
 };
+use crate::shared::file_lock::LockedFile;
 
 const LOCK_DIRECTORY: &str = "agent-transcript-slim";
 
@@ -59,7 +60,7 @@ fn resolve_transcript_path(args: &SlimArgs) -> Result<PathBuf> {
         .context("resolve Claude Code home directory")
 }
 
-fn lock_transcript(session_id: &str, transcript_path: &Path) -> Result<(File, File)> {
+fn lock_transcript(session_id: &str, transcript_path: &Path) -> Result<(LockedFile, LockedFile)> {
     let cache_dir =
         crate::shared::cache::base_dir().context("resolve armyknife cache directory")?;
     let canonical_path = fs::canonicalize(transcript_path).with_context(|| {
@@ -73,12 +74,12 @@ fn lock_transcript(session_id: &str, transcript_path: &Path) -> Result<(File, Fi
     Ok((session_lock, transcript_lock))
 }
 
-fn lock_transcript_session_in(cache_dir: &Path, session_id: &str) -> Result<File> {
+fn lock_transcript_session_in(cache_dir: &Path, session_id: &str) -> Result<LockedFile> {
     let digest = crate::shared::hex::encode(&Sha256::digest(session_id.as_bytes()));
     lock_transcript_in(cache_dir, &digest)
 }
 
-fn lock_transcript_path_in(cache_dir: &Path, transcript_path: &Path) -> Result<File> {
+fn lock_transcript_path_in(cache_dir: &Path, transcript_path: &Path) -> Result<LockedFile> {
     let mut hasher = Sha256::new();
     hasher.update(b"transcript-path\0");
     hasher.update(transcript_path.as_os_str().as_encoded_bytes());
@@ -86,7 +87,7 @@ fn lock_transcript_path_in(cache_dir: &Path, transcript_path: &Path) -> Result<F
     lock_transcript_in(cache_dir, &digest)
 }
 
-fn lock_transcript_in(cache_dir: &Path, digest: &str) -> Result<File> {
+fn lock_transcript_in(cache_dir: &Path, digest: &str) -> Result<LockedFile> {
     let lock_dir = cache_dir.join(LOCK_DIRECTORY);
     fs::create_dir_all(&lock_dir).with_context(|| {
         format!(
@@ -104,7 +105,7 @@ fn lock_transcript_in(cache_dir: &Path, digest: &str) -> Result<File> {
     lock_file
         .lock()
         .with_context(|| format!("lock transcript slim resource {}", lock_path.display()))?;
-    Ok(lock_file)
+    Ok(LockedFile::new(lock_file))
 }
 
 fn slim_failure_event(error: &anyhow::Error) -> &'static str {
@@ -130,9 +131,37 @@ mod tests {
     use tempfile::tempdir;
 
     use super::{
-        LOCK_DIRECTORY, SlimArgs, lock_transcript_path_in, lock_transcript_session_in,
-        resolve_transcript_path, slim_failure_event,
+        LOCK_DIRECTORY, SlimArgs, lock_transcript_in, lock_transcript_path_in,
+        lock_transcript_session_in, resolve_transcript_path, slim_failure_event,
     };
+
+    #[test]
+    fn unlocks_while_a_cloned_file_descriptor_remains_open() {
+        let directory = tempdir().expect("lock root should be created");
+        let digest = "fixture-digest";
+        let locked_file = lock_transcript_in(directory.path(), digest)
+            .expect("transcript lock should be acquired");
+        let cloned_file = locked_file.try_clone().unwrap();
+        drop(locked_file);
+
+        let probe = OpenOptions::new()
+            .write(true)
+            .open(
+                directory
+                    .path()
+                    .join(LOCK_DIRECTORY)
+                    .join(format!("{digest}.lock")),
+            )
+            .expect("probe handle should open");
+        assert_eq!(
+            probe
+                .try_lock()
+                .map_err(|error| std::io::Error::from(error).kind()),
+            Ok(()),
+        );
+
+        drop(cloned_file);
+    }
 
     #[test]
     fn session_lock_prevents_a_second_slim_from_running_concurrently() {
