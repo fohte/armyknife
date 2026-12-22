@@ -1,43 +1,51 @@
 #[cfg(target_os = "linux")]
 use std::fs;
+use std::path::Path;
 
 use super::identity::{ProcessIdentity, process_identity};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ProcessInfo {
     pub(crate) parent_pid: u32,
-    pub(crate) argv0: String,
+    pub(crate) argv: Vec<String>,
+}
+
+impl ProcessInfo {
+    /// Basename of `argv[0]`, which is what `ps -o comm=` shows on macOS.
+    pub(crate) fn name(&self) -> Option<&str> {
+        Path::new(self.argv.first()?).file_name()?.to_str()
+    }
 }
 
 fn process_info_if_stable(
     before: ProcessIdentity,
-    argv0: String,
+    argv: Vec<String>,
     after: ProcessIdentity,
 ) -> Option<ProcessInfo> {
     (before == after).then_some(ProcessInfo {
         parent_pid: before.parent_pid,
-        argv0,
+        argv,
     })
 }
 
-/// Reads a process's parent PID and argv[0] without spawning a process.
+/// Reads a process's parent PID and argv without spawning a process.
 pub(crate) fn get_process_info(pid: u32) -> Option<ProcessInfo> {
     #[cfg(target_os = "linux")]
     {
         let before = process_identity(pid)?;
         let cmdline = fs::read(format!("/proc/{pid}/cmdline")).ok()?;
-        let argv0 = parse_linux_process_argv0(&cmdline)?;
+        let argv = parse_linux_process_argv(&cmdline)?;
         let after = process_identity(pid)?;
-        process_info_if_stable(before, argv0, after)
+        process_info_if_stable(before, argv, after)
     }
 
     #[cfg(target_os = "macos")]
     {
         let process_pid = libc::pid_t::try_from(pid).ok()?;
         let before = process_identity(pid)?;
-        let argv0 = process_argv0(process_pid)?;
+        let argv = process_argv(process_pid)?;
         let after = process_identity(pid)?;
-        process_info_if_stable(before, argv0, after)
+        process_info_if_stable(before, argv, after)
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -47,8 +55,57 @@ pub(crate) fn get_process_info(pid: u32) -> Option<ProcessInfo> {
     }
 }
 
+/// Lists the direct children of `pid` without spawning a process.
+pub(crate) fn get_child_pids(pid: u32) -> Vec<u32> {
+    #[cfg(target_os = "linux")]
+    {
+        // Each thread's `children` file lists only the processes that thread forked.
+        let Ok(tasks) = fs::read_dir(format!("/proc/{pid}/task")) else {
+            return Vec::new();
+        };
+        tasks
+            .flatten()
+            .filter_map(|task| fs::read_to_string(task.path().join("children")).ok())
+            .flat_map(|children| {
+                children
+                    .split_whitespace()
+                    .filter_map(|child| child.parse().ok())
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let Ok(pid) = libc::pid_t::try_from(pid) else {
+            return Vec::new();
+        };
+        let mut children: [libc::pid_t; 256] = [0; 256];
+        // SAFETY: `children` provides the writable bytes passed as the buffer size.
+        let count = unsafe {
+            libc::proc_listchildpids(
+                pid,
+                children.as_mut_ptr().cast(),
+                std::mem::size_of_val(&children) as libc::c_int,
+            )
+        };
+        // Unlike `proc_listpids`, this returns a number of PIDs rather than of bytes.
+        children
+            .iter()
+            .take(usize::try_from(count).unwrap_or(0))
+            .filter_map(|&child| u32::try_from(child).ok())
+            .collect()
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = pid;
+        Vec::new()
+    }
+}
+
 #[cfg(target_os = "macos")]
-fn process_argv0(pid: libc::pid_t) -> Option<String> {
+fn process_argv(pid: libc::pid_t) -> Option<Vec<String>> {
     let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
     let mut size = 0;
     // SAFETY: `mib` contains the sysctl key and `size` is a valid output pointer.
@@ -83,16 +140,17 @@ fn process_argv0(pid: libc::pid_t) -> Option<String> {
         return None;
     }
     args.truncate(actual_size);
-    parse_macos_process_argv0(&args)
+    parse_macos_process_argv(&args)
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn parse_macos_process_argv0(args: &[u8]) -> Option<String> {
+fn parse_macos_process_argv(args: &[u8]) -> Option<Vec<String>> {
     let argc_size = std::mem::size_of::<i32>();
     let argc = i32::from_ne_bytes(args.get(..argc_size)?.try_into().ok()?);
     if argc <= 0 {
         return None;
     }
+    let argc = usize::try_from(argc).ok()?;
 
     let mut offset = argc_size;
     let executable_path_len = args.get(offset..)?.iter().position(|&byte| byte == 0)?;
@@ -101,14 +159,14 @@ fn parse_macos_process_argv0(args: &[u8]) -> Option<String> {
         offset += 1;
     }
 
-    let argv0 = args.get(offset..)?;
-    let argv0_len = argv0.iter().position(|&byte| byte == 0)?;
-    let argv0 = argv0.get(..argv0_len)?;
-    if argv0.is_empty() {
-        return None;
-    }
-
-    Some(String::from_utf8_lossy(argv0).into_owned())
+    // Environment variables follow the arguments, so take exactly `argc` strings.
+    let argv = args
+        .get(offset..)?
+        .split_inclusive(|&byte| byte == 0)
+        .take(argc)
+        .map(|arg| Some(String::from_utf8_lossy(arg.strip_suffix(b"\0")?).into_owned()))
+        .collect::<Option<Vec<_>>>()?;
+    (argv.len() == argc && argv.first().is_some_and(|argv0| !argv0.is_empty())).then_some(argv)
 }
 
 /// Looks up the parent PID of `pid` without spawning a process.
@@ -117,12 +175,16 @@ pub fn get_parent_pid(pid: u32) -> Option<u32> {
 }
 
 #[cfg(any(target_os = "linux", test))]
-fn parse_linux_process_argv0(cmdline: &[u8]) -> Option<String> {
-    let argv0 = cmdline.split(|&byte| byte == 0).next()?;
-    if argv0.is_empty() {
-        return None;
-    }
-    Some(String::from_utf8_lossy(argv0).into_owned())
+fn parse_linux_process_argv(cmdline: &[u8]) -> Option<Vec<String>> {
+    let argv = cmdline
+        .strip_suffix(b"\0")
+        .unwrap_or(cmdline)
+        .split(|&byte| byte == 0)
+        .map(|arg| String::from_utf8_lossy(arg).into_owned())
+        .collect::<Vec<_>>();
+    argv.first()
+        .is_some_and(|argv0| !argv0.is_empty())
+        .then_some(argv)
 }
 
 #[cfg(test)]
@@ -135,7 +197,7 @@ mod tests {
     #[case::stable_identity(
         ProcessIdentity { parent_pid: 7, start_time: ProcessStartTime::Linux(42) },
         ProcessIdentity { parent_pid: 7, start_time: ProcessStartTime::Linux(42) },
-        Some(ProcessInfo { parent_pid: 7, argv0: "claude".to_string() }),
+        Some(ProcessInfo { parent_pid: 7, argv: vec!["claude".to_string()] }),
     )]
     #[case::reused_pid(
         ProcessIdentity { parent_pid: 7, start_time: ProcessStartTime::Linux(42) },
@@ -153,7 +215,7 @@ mod tests {
         #[case] expected: Option<ProcessInfo>,
     ) {
         assert_eq!(
-            process_info_if_stable(before, "claude".to_string(), after),
+            process_info_if_stable(before, vec!["claude".to_string()], after),
             expected,
         );
     }
@@ -171,45 +233,63 @@ mod tests {
 
     #[test]
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    fn get_process_info_reads_the_current_process_argv0() {
-        let expected_argv0 = std::env::args_os()
-            .next()
-            .map(|arg| arg.to_string_lossy().into_owned());
+    fn get_process_info_reads_the_current_process_argv() {
+        let expected_argv = std::env::args_os()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
         assert_eq!(
-            super::get_process_info(std::process::id()).map(|info| info.argv0),
-            expected_argv0,
+            super::get_process_info(std::process::id()).map(|info| info.argv),
+            Some(expected_argv),
         );
+    }
+
+    #[test]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    fn get_child_pids_lists_the_current_process_under_its_parent() {
+        let current_pid = std::process::id();
+        // SAFETY: `getppid` has no preconditions and does not access memory through pointers.
+        let parent_pid = unsafe { libc::getppid() };
+        let listed = super::get_child_pids(u32::try_from(parent_pid).expect("parent pid"))
+            .into_iter()
+            // The test runner may have other children at the same time.
+            .filter(|&pid| pid == current_pid)
+            .collect::<Vec<_>>();
+        assert_eq!(listed, vec![current_pid]);
     }
 }
 
 #[cfg(test)]
 mod linux_tests {
-    use super::parse_linux_process_argv0;
+    use super::parse_linux_process_argv;
     use rstest::rstest;
 
     #[rstest]
-    #[case::bare_name(b"claude\0--flag\0", Some("claude"))]
-    #[case::path_name(b"/agent/bin/codex\0--flag\0", Some("/agent/bin/codex"))]
+    #[case::bare_name(b"claude\0--flag\0", Some(vec!["claude", "--flag"]))]
+    #[case::path_name(b"/agent/bin/codex\0--flag\0", Some(vec!["/agent/bin/codex", "--flag"]))]
+    #[case::argument_with_spaces(b"codex\0two words\0", Some(vec!["codex", "two words"]))]
     #[case::empty_cmdline(b"", None)]
     #[case::empty_argv0(b"\0claude\0", None)]
-    fn parse_linux_process_argv0_cases(#[case] cmdline: &[u8], #[case] expected: Option<&str>) {
-        assert_eq!(parse_linux_process_argv0(cmdline).as_deref(), expected,);
+    fn parse_linux_process_argv_cases(#[case] cmdline: &[u8], #[case] expected: Option<Vec<&str>>) {
+        assert_eq!(
+            parse_linux_process_argv(cmdline),
+            expected.map(|argv| argv.into_iter().map(str::to_string).collect()),
+        );
     }
 }
 
 #[cfg(test)]
 mod macos_tests {
-    use super::parse_macos_process_argv0;
+    use super::parse_macos_process_argv;
     use rstest::rstest;
 
     #[test]
-    fn parse_macos_process_argv0_skips_exec_path_and_padding() {
+    fn parse_macos_process_argv_skips_exec_path_padding_and_environment() {
         let mut args = 2_i32.to_ne_bytes().to_vec();
-        args.extend_from_slice(b"/agent/versions/1.2.3\0\0/agent/bin/claude\0--flag\0");
+        args.extend_from_slice(b"/agent/versions/1.2.3\0\0/agent/bin/claude\0--flag\0KEY=value\0");
 
         assert_eq!(
-            parse_macos_process_argv0(&args).as_deref(),
-            Some("/agent/bin/claude"),
+            parse_macos_process_argv(&args),
+            Some(vec!["/agent/bin/claude".to_string(), "--flag".to_string()]),
         );
     }
 
@@ -218,7 +298,8 @@ mod macos_tests {
     #[case::nonpositive_argc(&[0, 0, 0, 0])]
     #[case::unterminated_exec_path(&[1, 0, 0, 0, b'x'])]
     #[case::missing_argv0(&[1, 0, 0, 0, b'x', 0])]
-    fn parse_macos_process_argv0_rejects_incomplete_arguments(#[case] args: &[u8]) {
-        assert_eq!(parse_macos_process_argv0(args), None);
+    #[case::fewer_arguments_than_argc(&[2, 0, 0, 0, b'x', 0, b'a', 0])]
+    fn parse_macos_process_argv_rejects_incomplete_arguments(#[case] args: &[u8]) {
+        assert_eq!(parse_macos_process_argv(args), None);
     }
 }

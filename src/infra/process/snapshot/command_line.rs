@@ -17,93 +17,20 @@ const LONG_OPTIONS_WITH_VALUES: &[&str] = &[
     "--add-dir",
     "--ask-for-approval",
 ];
-const CODEX_SUBCOMMANDS: &[&str] = &[
-    "agents",
-    "exec",
-    "e",
-    "review",
-    "login",
-    "logout",
-    "mcp",
-    "plugin",
-    "app-server",
-    "remote-control",
-    "app",
-    "completion",
-    "update",
-    "doctor",
-    "sandbox",
-    "debug",
-    "apply",
-    "a",
-    "resume",
-    "queue",
-    "archive",
-    "delete",
-    "migrate-rollouts",
-    "migrate-nfs-db",
-    "unarchive",
-    "fork",
-    "cloud",
-    "features",
-    "help",
-];
-
-pub(super) fn is_codex_exec_command_line(command_line: &str) -> bool {
-    let mut args = command_line.split_whitespace();
-    let Some(executable) = args.next() else {
-        return false;
-    };
-    if Path::new(executable)
-        .file_name()
-        .and_then(|name| name.to_str())
-        != Some("codex")
-    {
-        return false;
-    }
-
-    // `ps` flattens argv, so config values containing spaces can span tokens.
-    let mut config_value_may_continue = false;
+/// Returns whether the arguments following `codex` select its exec command.
+pub(super) fn is_codex_exec_args<'a>(mut args: impl Iterator<Item = &'a str>) -> bool {
     while let Some(argument) = args.next() {
         if argument == "--" {
             return false;
         }
         if !argument.starts_with('-') {
-            if argument == "exec" || argument == "e" {
-                return true;
-            }
-            if CODEX_SUBCOMMANDS.contains(&argument) || !config_value_may_continue {
-                return false;
-            }
-            continue;
+            return argument == "exec" || argument == "e";
         }
-
-        if argument.starts_with("--") {
-            let option = argument
-                .split_once('=')
-                .map_or(argument, |(option, _)| option);
-            if LONG_OPTIONS_WITH_VALUES.contains(&option) {
-                config_value_may_continue |= option == "--config";
-                if !argument.contains('=') {
-                    let _ = args.next();
-                }
-            }
-            continue;
-        }
-
-        if let Some(option) = SHORT_OPTIONS_WITH_VALUES
-            .iter()
-            .find(|option| argument == **option)
+        // `--option=value` and `-ovalue` carry their value, so only the bare option takes the next argument.
+        if LONG_OPTIONS_WITH_VALUES.contains(&argument)
+            || SHORT_OPTIONS_WITH_VALUES.contains(&argument)
         {
-            config_value_may_continue |= *option == "-c";
             let _ = args.next();
-            continue;
-        }
-        if let Some(option) = SHORT_OPTIONS_WITH_VALUES
-            .iter()
-            .find(|option| argument.starts_with(**option))
-        {
-            config_value_may_continue |= *option == "-c";
         }
     }
     false

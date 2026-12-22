@@ -1,8 +1,7 @@
 //! Detects whether a tmux pane's process tree already has a live agent
 //! (Claude Code or Codex) process running.
 
-use std::collections::HashSet;
-use std::path::Path;
+use std::collections::{HashSet, VecDeque};
 
 use crate::commands::agent::types::Engine;
 use crate::infra::process::{ProcessInfo, ProcessSnapshot};
@@ -30,6 +29,37 @@ pub fn pane_has_live_agent_process(
     snapshot
         .find_self_or_descendant_by_command(pane_pid, engine.process_name(), MAX_DESCENDANT_NODES)
         .is_some()
+}
+
+/// Like [`pane_has_live_agent_process`], but reads only the pane's process tree
+/// instead of spawning `ps` for the whole process table.
+pub(crate) fn pane_tree_has_agent_process(pane_pid: u32, engine: Engine) -> bool {
+    pane_tree_has_agent_process_with(
+        pane_pid,
+        engine,
+        crate::infra::process::get_process_info,
+        crate::infra::process::get_child_pids,
+    )
+}
+
+fn pane_tree_has_agent_process_with(
+    pane_pid: u32,
+    engine: Engine,
+    mut get_process_info: impl FnMut(u32) -> Option<ProcessInfo>,
+    mut get_child_pids: impl FnMut(u32) -> Vec<u32>,
+) -> bool {
+    let mut queue = VecDeque::from([pane_pid]);
+    for _ in 0..MAX_DESCENDANT_NODES {
+        let Some(pid) = queue.pop_front() else {
+            break;
+        };
+        // The agent can run below a process that cannot be inspected, such as a root-owned `login`.
+        if get_process_info(pid).is_some_and(|info| info.name() == Some(engine.process_name())) {
+            return true;
+        }
+        queue.extend(get_child_pids(pid));
+    }
+    false
 }
 
 /// Returns whether another agent process is between the hook and its pane process.
@@ -60,7 +90,7 @@ fn has_parent_agent_process_with(
             );
             return None;
         };
-        if current_pid != pid && is_agent_argv0(&info.argv0) {
+        if current_pid != pid && is_agent_process(&info) {
             agent_ancestor_count += 1;
         }
         if current_pid == pane_pid || info.parent_pid <= 1 || info.parent_pid == current_pid {
@@ -72,18 +102,16 @@ fn has_parent_agent_process_with(
     Some(agent_ancestor_count > 1)
 }
 
-fn is_agent_argv0(argv0: &str) -> bool {
-    let Some(process_name) = Path::new(argv0).file_name().and_then(|name| name.to_str()) else {
-        return false;
-    };
+fn is_agent_process(info: &ProcessInfo) -> bool {
     [Engine::Claude, Engine::Codex]
         .into_iter()
-        .any(|engine| process_name == engine.process_name())
+        .any(|engine| info.name() == Some(engine.process_name()))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::has_parent_agent_process_with;
+    use super::{has_parent_agent_process_with, pane_tree_has_agent_process_with};
+    use crate::commands::agent::types::Engine;
     use crate::infra::process::ProcessInfo;
     use indoc::indoc;
     use rstest::rstest;
@@ -196,14 +224,65 @@ mod tests {
         );
     }
 
+    #[rstest]
+    #[case::pane_process_is_the_agent("200 100 codex", true)]
+    #[case::agent_below_a_shell(
+        indoc! {"
+            200 100 zsh
+            300 200 /agent/bin/codex
+        "},
+        true,
+    )]
+    #[case::agent_below_an_uninspectable_pane_process(
+        indoc! {"
+            300 200 zsh
+            400 300 codex
+        "},
+        true,
+    )]
+    #[case::only_the_other_engine(
+        indoc! {"
+            200 100 zsh
+            300 200 claude
+        "},
+        false,
+    )]
+    #[case::agent_outside_the_pane(
+        indoc! {"
+            200 100 zsh
+            300 100 codex
+        "},
+        false,
+    )]
+    fn pane_tree_has_agent_process_cases(#[case] process_table: &str, #[case] expected: bool) {
+        let processes = parse_process_table(process_table);
+        let children = |parent: u32| -> Vec<u32> {
+            processes
+                .iter()
+                .filter(|(_, info)| info.parent_pid == parent)
+                .map(|(&pid, _)| pid)
+                .collect()
+        };
+
+        assert_eq!(
+            pane_tree_has_agent_process_with(
+                200,
+                Engine::Codex,
+                |pid| processes.get(&pid).cloned(),
+                children,
+            ),
+            expected,
+        );
+    }
+
     fn parse_process_table(text: &str) -> HashMap<u32, ProcessInfo> {
         text.lines()
             .filter_map(|line| {
                 let mut columns = line.split_whitespace();
                 let pid = columns.next()?.parse::<u32>().ok()?;
                 let parent_pid = columns.next()?.parse::<u32>().ok()?;
-                let argv0 = columns.next()?.to_string();
-                Some((pid, ProcessInfo { parent_pid, argv0 }))
+                let argv = vec![columns.next()?.to_string()];
+                Some((pid, ProcessInfo { parent_pid, argv }))
             })
             .collect()
     }

@@ -1,43 +1,94 @@
 use std::collections::HashSet;
 
-use super::command_line::is_codex_exec_command_line;
-use super::{ProcessRow, ProcessSnapshot};
+use super::command_line::is_codex_exec_args;
+use crate::infra::process::{ProcessInfo, get_process_info};
 
-impl ProcessSnapshot {
-    /// Builds process topology from args output for Codex hook ancestry checks.
-    pub(super) fn from_ancestor_args_output(text: &str) -> Self {
-        let rows = text.lines().filter_map(|line| {
-            let mut columns = line.split_whitespace();
-            let pid = columns.next()?.parse::<u32>().ok()?;
-            let ppid = columns.next()?.parse::<u32>().ok()?;
-            let command_line = columns.collect::<Vec<_>>().join(" ");
-            let executable = command_line.split_whitespace().next()?;
-            Some(ProcessRow {
-                pid,
-                ppid,
-                comm: executable.to_string(),
-                command_line,
-                pgid: None,
+/// Returns whether the nearest `codex` ancestor of `pid` is running its exec command.
+/// Reads only the ancestor chain instead of spawning `ps` for the whole process table.
+pub(crate) fn has_codex_exec_ancestor(pid: u32) -> bool {
+    has_codex_exec_ancestor_with(pid, get_process_info)
+}
+
+fn has_codex_exec_ancestor_with(
+    pid: u32,
+    mut get_process_info: impl FnMut(u32) -> Option<ProcessInfo>,
+) -> bool {
+    let mut visited = HashSet::from([pid]);
+    let mut next = get_process_info(pid).map(|info| info.parent_pid);
+    while let Some(parent) = next.filter(|&parent| visited.insert(parent)) {
+        let Some(info) = get_process_info(parent) else {
+            break;
+        };
+        if info.name() == Some("codex") {
+            return is_codex_exec_args(info.argv.iter().skip(1).map(String::as_str));
+        }
+        next = Some(info.parent_pid);
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use rstest::rstest;
+
+    use super::has_codex_exec_ancestor_with;
+    use crate::infra::process::ProcessInfo;
+
+    /// Builds `(pid, parent_pid, argv)` rows into a process lookup.
+    fn process_table(rows: &[(u32, u32, &[&str])]) -> HashMap<u32, ProcessInfo> {
+        rows.iter()
+            .map(|&(pid, parent_pid, argv)| {
+                let argv = argv.iter().map(ToString::to_string).collect();
+                (pid, ProcessInfo { parent_pid, argv })
             })
-        });
-        Self::from_process_rows(rows)
+            .collect()
     }
 
-    /// Returns whether the nearest `codex` ancestor is running its exec command.
-    pub(crate) fn has_codex_exec_ancestor(&self, pid: u32) -> bool {
-        let mut current = pid;
-        let mut visited = HashSet::from([pid]);
-        while let Some(&parent) = self.parents.get(&current) {
-            if !visited.insert(parent) {
-                break;
-            }
-            if self.comm_basename(parent) == Some("codex") {
-                return self
-                    .command_line(parent)
-                    .is_some_and(is_codex_exec_command_line);
-            }
-            current = parent;
-        }
-        false
+    #[rstest]
+    #[case::exec(&["codex", "exec", "prompt"], true)]
+    #[case::exec_alias(&["codex", "e", "prompt"], true)]
+    #[case::config_before_exec(&["codex", "-c", "feature.flag=true", "exec", "prompt"], true)]
+    #[case::config_value_with_spaces(
+        &["codex", "-c", "feature.flag=true extra", "exec", "prompt"],
+        true
+    )]
+    #[case::config_alias_before_exec(
+        &["codex", "--config", "feature.flag=true", "e", "prompt"],
+        true
+    )]
+    #[case::attached_option_value(&["codex", "--model=sample-model", "exec"], true)]
+    #[case::executable_path_with_spaces(&["/opt/Sample Tool/codex", "exec"], true)]
+    #[case::tui(&["codex"], false)]
+    #[case::tui_with_options(&["codex", "--model", "sample-model", "--no-alt-screen"], false)]
+    #[case::tui_prompt_mentions_exec(&["codex", "please explain exec"], false)]
+    #[case::option_value_named_exec(&["codex", "--model", "exec", "resume", "session-id"], false)]
+    #[case::resume(&["codex", "resume", "session-id"], false)]
+    #[case::app_server(&["codex", "app-server"], false)]
+    #[case::prompt_after_terminator(&["codex", "--", "exec", "prompt"], false)]
+    #[case::not_codex(&["sample-tool", "exec"], false)]
+    fn identifies_codex_exec_ancestor(#[case] argv: &[&str], #[case] expected: bool) {
+        let processes =
+            process_table(&[(10, 1, &["init"]), (20, 10, argv), (30, 20, &["armyknife"])]);
+
+        assert_eq!(
+            has_codex_exec_ancestor_with(30, |pid| processes.get(&pid).cloned()),
+            expected,
+        );
+    }
+
+    #[test]
+    fn uses_the_nearest_codex_ancestor() {
+        let processes = process_table(&[
+            (10, 1, &["init"]),
+            (20, 10, &["codex", "exec", "prompt"]),
+            (25, 20, &["codex"]),
+            (30, 25, &["armyknife"]),
+        ]);
+
+        assert!(!has_codex_exec_ancestor_with(30, |pid| {
+            processes.get(&pid).cloned()
+        }));
     }
 }

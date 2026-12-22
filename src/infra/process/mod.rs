@@ -24,7 +24,7 @@ mod snapshot;
 use snapshot::list_process_cwds;
 
 pub use ancestry::get_parent_pid;
-pub(crate) use ancestry::{ProcessInfo, get_process_info};
+pub(crate) use ancestry::{ProcessInfo, get_child_pids, get_process_info};
 pub(crate) use exit_wait::process_exit_event_unavailable;
 pub(crate) use exit_wait::wait_for_process_exit_event;
 pub(crate) use exit_wait::{Wake, dir_entry_names, wait_for_exit_or_dir_change};
@@ -42,7 +42,8 @@ pub use snapshot::{
     find_non_shell_processes_in_path,
 };
 pub(crate) use snapshot::{
-    WorktreeProcessInspection, current_caller_pane_pid, inspect_worktree_processes,
+    WorktreeProcessInspection, current_caller_pane_pid, has_codex_exec_ancestor,
+    inspect_worktree_processes,
 };
 
 pub(crate) fn new_command(program: impl AsRef<OsStr>) -> Command {
