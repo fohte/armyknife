@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 
+import { MarkdownSessionLinksProvider } from '#components/markdown-session-links'
 import { ReviewDocumentPanel } from '#components/review-document-panel'
 import type { ReviewDocumentSummary } from '#components/review-document-summary'
 import { SessionStatusPanel } from '#components/session-status-panel'
@@ -98,10 +99,12 @@ function IssueMetadataHarness({
   initialFrontmatter,
   initialView = 'edit',
   body = 'Sample issue body.',
+  onOpenFocus,
 }: {
   initialFrontmatter: JsonValue
   initialView?: 'edit' | 'preview'
   body?: string
+  onOpenFocus?: () => void
 }) {
   const [frontmatter, setFrontmatter] = useState(initialFrontmatter)
   const [view, setView] = useState(initialView)
@@ -124,6 +127,7 @@ function IssueMetadataHarness({
         body={body}
         labelSuggestions={['sample-ops']}
         view={view}
+        onOpenFocus={onOpenFocus}
         onFrontmatterChange={setFrontmatter}
         onViewChange={setView}
       />
@@ -2061,7 +2065,53 @@ it('commits a label suggestion while opening the assignee field', async () => {
   })
 })
 
-it('preserves a label suggestion when switching the body to Edit', async () => {
+it('adds only the selected label suggestion', async () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <IssueMetadataHarness
+        initialFrontmatter={{
+          title: 'Sample issue',
+          labels: [],
+          assignees: [],
+          parentIssue: '',
+          subIssues: [],
+        }}
+      />,
+    ),
+  )
+
+  await act(async () => {
+    await userEvent.fill(
+      queryRequiredElement('input[aria-label="Add label"]'),
+      'sample',
+    )
+    await userEvent.click(
+      queryRequiredElement('.review-document-label-suggestion'),
+    )
+  })
+
+  const labelValues = Array.from(
+    container.querySelectorAll(
+      '.review-document-issue-labels .review-document-issue-chip',
+    ),
+    (chip) => chip.textContent.replace('×', '').trim(),
+  )
+  const labelInputValue = container.querySelector<HTMLInputElement>(
+    'input[aria-label="Add label"]',
+  )?.value
+  const suggestionOpen = container
+    .querySelector<HTMLInputElement>('input[aria-label="Add label"]')
+    ?.getAttribute('aria-expanded')
+  const snapshot = () => ({ labelValues, labelInputValue, suggestionOpen })
+  expect(snapshot()).toEqual({
+    labelValues: ['sample-ops'],
+    labelInputValue: '',
+    suggestionOpen: 'false',
+  })
+})
+
+it('commits a label when switching the body to Edit', async () => {
   root = createRoot(container)
   act(() =>
     root?.render(
@@ -2091,21 +2141,33 @@ it('preserves a label suggestion when switching the body to Edit', async () => {
   const editSelected = container
     .querySelector('.review-document-view-toggle button:nth-child(2)')
     ?.getAttribute('aria-pressed')
-  const labelValue = container.querySelector<HTMLInputElement>(
+  const labelValues = Array.from(
+    container.querySelectorAll(
+      '.review-document-issue-labels .review-document-issue-chip',
+    ),
+    (chip) => chip.textContent.replace('×', '').trim(),
+  )
+  const labelInputValue = container.querySelector<HTMLInputElement>(
     'input[aria-label="Add label"]',
   )?.value
   const suggestionOpen = container
     .querySelector<HTMLInputElement>('input[aria-label="Add label"]')
     ?.getAttribute('aria-expanded')
-  const snapshot = () => ({ editSelected, labelValue, suggestionOpen })
+  const snapshot = () => ({
+    editSelected,
+    labelValues,
+    labelInputValue,
+    suggestionOpen,
+  })
   expect(snapshot()).toEqual({
     editSelected: 'true',
-    labelValue: 'sample',
-    suggestionOpen: 'true',
+    labelValues: ['sample'],
+    labelInputValue: '',
+    suggestionOpen: 'false',
   })
 })
 
-it('preserves a label suggestion when removing a sub-issue', async () => {
+it('commits a label while removing a sub-issue', async () => {
   root = createRoot(container)
   act(() =>
     root?.render(
@@ -2136,21 +2198,24 @@ it('preserves a label suggestion when removing a sub-issue', async () => {
   const subIssueCount = container.querySelectorAll(
     '.review-document-issue-sub-items .review-document-issue-reference',
   ).length
-  const labelValue = container.querySelector<HTMLInputElement>(
-    'input[aria-label="Add label"]',
-  )?.value
+  const labelValues = Array.from(
+    container.querySelectorAll(
+      '.review-document-issue-labels .review-document-issue-chip',
+    ),
+    (chip) => chip.textContent.replace('×', '').trim(),
+  )
   const suggestionOpen = container
     .querySelector<HTMLInputElement>('input[aria-label="Add label"]')
     ?.getAttribute('aria-expanded')
-  const snapshot = () => ({ subIssueCount, labelValue, suggestionOpen })
+  const snapshot = () => ({ subIssueCount, labelValues, suggestionOpen })
   expect(snapshot()).toEqual({
     subIssueCount: 0,
-    labelValue: 'sample',
-    suggestionOpen: 'true',
+    labelValues: ['sample'],
+    suggestionOpen: 'false',
   })
 })
 
-it('opens body details while preserving a label suggestion', async () => {
+it('opens body details and commits a label', async () => {
   root = createRoot(container)
   act(() =>
     root?.render(
@@ -2192,27 +2257,87 @@ Sample body.
     container.querySelector(
       '.review-document-preview-column .markdown-details-body',
     ) !== null
-  const labelValue = container.querySelector<HTMLInputElement>(
-    'input[aria-label="Add label"]',
-  )?.value
+  const labelValues = Array.from(
+    container.querySelectorAll(
+      '.review-document-issue-labels .review-document-issue-chip',
+    ),
+    (chip) => chip.textContent.replace('×', '').trim(),
+  )
   const labelSuggestionsOpen = container
     .querySelector<HTMLInputElement>('input[aria-label="Add label"]')
     ?.getAttribute('aria-expanded')
   const snapshot = () => ({
     detailsExpanded,
     detailsBodyVisible,
-    labelValue,
+    labelValues,
     labelSuggestionsOpen,
   })
   expect(snapshot()).toEqual({
     detailsExpanded: 'true',
     detailsBodyVisible: true,
-    labelValue: 'sample',
-    labelSuggestionsOpen: 'true',
+    labelValues: ['sample'],
+    labelSuggestionsOpen: 'false',
   })
 })
 
-it('commits a parent issue value when opening the draft full width', async () => {
+it('opens a body web UI link and commits a label', async () => {
+  const webUi = {
+    name: 'Sample editor',
+    url: 'https://example.test/editor/',
+  }
+  const openedLinks: [string, string][] = []
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <MarkdownSessionLinksProvider
+        sessions={[]}
+        webUis={[webUi]}
+        onOpenWebUi={(selectedWebUi, url) => {
+          openedLinks.push([selectedWebUi.name, url])
+        }}
+      >
+        <IssueMetadataHarness
+          initialFrontmatter={{
+            title: 'Sample issue',
+            labels: [],
+            assignees: [],
+            parentIssue: '',
+            subIssues: [],
+          }}
+          initialView="preview"
+          body="[Sample link](https://example.test/editor/page)"
+        />
+      </MarkdownSessionLinksProvider>,
+    ),
+  )
+
+  await act(async () => {
+    await userEvent.fill(
+      queryRequiredElement('input[aria-label="Add label"]'),
+      'sample',
+    )
+    await userEvent.click(queryRequiredElement('.markdown-web-ui-link a'))
+  })
+
+  const labelValues = Array.from(
+    container.querySelectorAll(
+      '.review-document-issue-labels .review-document-issue-chip',
+    ),
+    (chip) => chip.textContent.replace('×', '').trim(),
+  )
+  const suggestionOpen = container
+    .querySelector<HTMLInputElement>('input[aria-label="Add label"]')
+    ?.getAttribute('aria-expanded')
+  const snapshot = () => ({ openedLinks, labelValues, suggestionOpen })
+  expect(snapshot()).toEqual({
+    openedLinks: [['Sample editor', 'https://example.test/editor/page']],
+    labelValues: ['sample'],
+    suggestionOpen: 'false',
+  })
+})
+
+it('opens the draft full width and commits a parent issue value', async () => {
+  const focusCalls: string[] = []
   root = createRoot(container)
   act(() =>
     root?.render(
@@ -2223,6 +2348,9 @@ it('commits a parent issue value when opening the draft full width', async () =>
           assignees: [],
           parentIssue: 'sample-owner/sample-repo#41',
           subIssues: [],
+        }}
+        onOpenFocus={() => {
+          focusCalls.push('opened')
         }}
       />,
     ),
@@ -2246,8 +2374,9 @@ it('commits a parent issue value when opening the draft full width', async () =>
   )?.textContent
   const parentInputOpen =
     container.querySelector('input[aria-label="Set parent issue"]') !== null
-  const snapshot = () => ({ parentReference, parentInputOpen })
+  const snapshot = () => ({ focusCalls, parentReference, parentInputOpen })
   expect(snapshot()).toEqual({
+    focusCalls: ['opened'],
     parentReference: 'sample-owner/sample-repo#42',
     parentInputOpen: false,
   })

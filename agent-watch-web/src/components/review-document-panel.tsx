@@ -189,12 +189,20 @@ export function ReviewDocumentPanel({
       <div
         className="review-document-content"
         onMouseDown={(event) => {
+          if (event.defaultPrevented) return
           const target = event.target
           if (!(target instanceof Element)) return
-          if (target.closest('.review-document-full-width') !== null) return
-          if (target.closest('a, button, input[type="checkbox"]') !== null) {
-            event.preventDefault()
-          }
+          if (target.closest('a, button, input[type="checkbox"]') === null)
+            return
+          const focusedElement = document.activeElement
+          event.preventDefault()
+          window.addEventListener(
+            'mouseup',
+            () => {
+              if (focusedElement instanceof HTMLElement) focusedElement.blur()
+            },
+            { capture: true, once: true },
+          )
         }}
       >
         {refreshError === null || conflict === 'compare' ? null : (
