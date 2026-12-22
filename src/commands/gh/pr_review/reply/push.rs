@@ -1017,7 +1017,7 @@ mod tests {
         let post_attempt_path = storage
             .threads_path()
             .with_file_name("threads.md.post-attempt");
-        let comment = |database_id, author, body, created_at, reply_to, path, line| {
+        let comment = |database_id, author, body, created_at, reply_to: Option<i64>, path, line| {
             serde_json::json!({
                 "databaseId": database_id,
                 "author": { "login": author },
