@@ -465,7 +465,7 @@ it.each([
   },
   {
     name: 'a listed session that has ended through the app',
-    session: { ...linkedSession, endedAt: '2026-11-09T22:00:00.000Z' },
+    session: { ...linkedSession, isEnded: true },
     opened: { app: [[linkedSession.id]], view: [] },
   },
 ])('opens $name', ({ session, opened }) => {

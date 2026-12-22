@@ -143,7 +143,7 @@ export function SessionLink(props: SessionLinkProps) {
   const openSession =
     isTextReference &&
     references !== null &&
-    (currentSession === undefined || closed)
+    (currentSession === undefined || currentSession.isEnded === true)
       ? references.open
       : onSelectSession
   const openBesideModifier = getCommandPaletteModifierLabel(

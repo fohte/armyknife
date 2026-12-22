@@ -25,6 +25,7 @@ export function toSessionLinkTarget({
     category,
     kind,
     preview,
+    isEnded,
     ...(isClosed === true || (isEnded === true && category === 'done')
       ? { endedAt: updatedAt ?? null }
       : {}),

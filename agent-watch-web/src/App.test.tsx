@@ -11594,6 +11594,29 @@ it('opens a closed session from a link in a conversation', async () => {
   })
 })
 
+// The Inbox leaves out ended sessions, whatever their category.
+it('opens a listed session that ended while it awaited an answer', async () => {
+  mockReferencedSessionFetch([])
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      session('session-a', 'Current session'),
+      { ...session(closedSessionId, 'Ended session'), isEnded: true },
+    ],
+  })
+  await settleReferencedSession()
+  clickClosedSessionLink()
+  await settleReferencedSession()
+
+  expect(readOpenConversation()).toEqual({
+    title: 'Ended session',
+    ended: 'This session has ended',
+    listedTitles: ['Current session'],
+    url: `?session=${closedSessionId}`,
+  })
+})
+
 it('opens a closed session clicked during its lookup once the lookup ends', async () => {
   let answerLookup: () => void = () => undefined
   mockReferencedSessionFetch(
