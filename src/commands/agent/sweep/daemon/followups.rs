@@ -18,7 +18,7 @@ use super::check_codex_turns;
 use super::jobs::{Jobs, Pass};
 use crate::commands::agent::bg_tasks;
 use crate::commands::agent::crit::daemon_registry::live_crit_pids_for_ports;
-use crate::commands::agent::session_status::include_pending_status_in;
+use crate::commands::agent::session_status::include_pending_status_in_with_cleanup;
 use crate::commands::agent::store;
 use crate::commands::agent::types::{Session, SessionStatus};
 use crate::infra::process::is_process_alive;
@@ -181,7 +181,7 @@ impl Followups {
         }
         // Before the pause, so that a failed turn still reaches its parent.
         check_codex_turns(&self.dirs.sessions, self.dry_run, config, &due);
-        let checked = with_live_probe(|probe| {
+        let checked = with_live_probe(self.dry_run, |probe| {
             for id in &due {
                 let found =
                     dead_sessions::check_session(&self.dirs.sessions, id, now, probe, self.dry_run);
@@ -268,11 +268,15 @@ impl Followups {
         let closed = merged_close::close_merged_sessions_with_session_reader(
             self.dry_run,
             &config.agent,
-            || {
+            |remove_empty_directory| {
                 let mut sessions = Vec::new();
                 for id in &due {
                     if let Some(mut session) = store::load_session_from(&self.dirs.sessions, id)? {
-                        include_pending_status_in(&mut session, &self.dirs.bg_tasks);
+                        include_pending_status_in_with_cleanup(
+                            &mut session,
+                            &self.dirs.bg_tasks,
+                            remove_empty_directory,
+                        );
                         sessions.push(session);
                     }
                 }
@@ -425,8 +429,9 @@ fn retry_if_failed<T>(
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use std::fs::{self, File, FileTimes};
     use std::path::Path;
+    use std::time::{Duration, SystemTime};
 
     use chrono::TimeZone;
     use rstest::rstest;
@@ -451,6 +456,10 @@ mod tests {
     }
 
     fn followups(root: &Path) -> Followups {
+        followups_with_dry_run(root, false)
+    }
+
+    fn followups_with_dry_run(root: &Path, dry_run: bool) -> Followups {
         Followups::new(
             Dirs {
                 sessions: root.join("sessions"),
@@ -458,7 +467,7 @@ mod tests {
                 crit_sessions: root.join("crit-sessions"),
                 tmp: root.join("tmp"),
             },
-            false,
+            dry_run,
         )
     }
 
@@ -667,6 +676,41 @@ mod tests {
             followups.jobs.take_due(Pass::MergedClose, now),
             vec![SESSION_ID.to_string()]
         );
+    }
+
+    #[rstest]
+    #[case::normal_run_cleans_empty_directory(false, false)]
+    #[case::dry_run_preserves_empty_directory(true, true)]
+    #[tokio::test]
+    async fn merged_close_keeps_dry_run_from_removing_an_empty_task_directory(
+        #[case] dry_run: bool,
+        #[case] expected_directory_exists: bool,
+    ) {
+        let root = TempDir::new().expect("temp dir");
+        let mut followups = followups_with_dry_run(root.path(), dry_run);
+        let now = Utc::now();
+        let session = stopped();
+        store::save_session_to(&root.path().join("sessions"), &session).expect("save session");
+        let task_dir = root
+            .path()
+            .join("bg-tasks")
+            .join(crate::shared::hex::encode(SESSION_ID.as_bytes()));
+        fs::create_dir_all(&task_dir).expect("create task dir");
+        let marker = task_dir.join("00000000-0000-4000-8000-000000000001.pending");
+        fs::write(&marker, "invalid marker").expect("write stale marker");
+        File::open(&marker)
+            .expect("stale marker should be opened")
+            .set_times(
+                FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(10 * 60)),
+            )
+            .expect("stale marker time should be set");
+        followups
+            .jobs
+            .run_at(Pass::MergedClose, SESSION_ID, Some(now));
+
+        followups.run_due(now, &[], &Config::default()).await;
+
+        assert_eq!(task_dir.exists(), expected_directory_exists);
     }
 
     #[rstest]
