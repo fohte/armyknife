@@ -227,6 +227,16 @@ pub async fn fetch_pr_data(
     include_resolved: bool,
 ) -> Result<PrData> {
     let client = GitHubClient::get()?;
+    fetch_pr_data_with_client(client, owner, repo, pr_number, include_resolved).await
+}
+
+pub(crate) async fn fetch_pr_data_with_client(
+    client: &GitHubClient,
+    owner: &str,
+    repo: &str,
+    pr_number: u64,
+    include_resolved: bool,
+) -> Result<PrData> {
     let mut threads: Vec<ReviewThread> = Vec::new();
     let mut reviews: Vec<Review> = Vec::new();
     let mut pagination = PaginationState::default();

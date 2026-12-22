@@ -37,6 +37,10 @@
 //! ```
 
 use serde_json::json;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 use wiremock::matchers::{body_json, body_string_contains, method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -731,6 +735,22 @@ impl<'a> MockRepoContext<'a> {
         updated_at: &str,
         max_matches: Option<u64>,
     ) {
+        self.graphql_comments_with_created_at_options(
+            comments,
+            "2024-01-01T12:00:00Z",
+            updated_at,
+            max_matches,
+        )
+        .await;
+    }
+
+    pub async fn graphql_comments_with_created_at_options(
+        &self,
+        comments: &[RemoteComment<'_>],
+        created_at: &str,
+        updated_at: &str,
+        max_matches: Option<u64>,
+    ) {
         let nodes: Vec<serde_json::Value> = comments
             .iter()
             .map(|c| {
@@ -738,7 +758,7 @@ impl<'a> MockRepoContext<'a> {
                     "id": c.id,
                     "databaseId": c.database_id,
                     "author": {"login": c.author},
-                    "createdAt": "2024-01-01T12:00:00Z",
+                    "createdAt": created_at,
                     "updatedAt": updated_at,
                     "body": c.body
                 })
@@ -1172,6 +1192,22 @@ impl<'a> MockIssueBuilder<'a> {
             .mount(self.server)
             .await;
     }
+
+    /// Mock a comment creation response that fails after the request may have reached GitHub.
+    pub async fn create_comment_error(self, status: u16) {
+        let owner = self.owner;
+        let repo = self.repo;
+        let number = self.number;
+        Mock::given(method("POST"))
+            .and(path(format!(
+                "/repos/{owner}/{repo}/issues/{number}/comments"
+            )))
+            .respond_with(ResponseTemplate::new(status).set_body_json(json!({
+                "message": "comment response was lost"
+            })))
+            .mount(self.server)
+            .await;
+    }
 }
 
 /// Builder for mocking comment update/delete endpoints.
@@ -1362,6 +1398,45 @@ fn mock_stack(number: u64, pull_requests: &[u64]) -> serde_json::Value {
 }
 
 impl<'a> MockPullRequestBuilder<'a> {
+    /// Mount a successful reply endpoint response.
+    pub async fn reply_comment(self) {
+        self.reply_comment_status_sequence(vec![201]).await;
+    }
+
+    /// Mount a reply endpoint response with the requested status.
+    pub async fn reply_comment_error(self, status: u16) {
+        self.reply_comment_status_sequence(vec![status]).await;
+    }
+
+    /// Mount reply endpoint responses in request order, repeating the last status if needed.
+    pub async fn reply_comment_status_sequence(self, statuses: Vec<u16>) {
+        let owner = self.owner;
+        let repo = self.repo;
+        let statuses = Arc::new(statuses);
+        let calls = Arc::new(AtomicUsize::new(0));
+        Mock::given(method("POST"))
+            .and(path(format!(
+                "/repos/{owner}/{repo}/pulls/{}/comments",
+                self.number
+            )))
+            .respond_with(move |_request: &wiremock::Request| {
+                let index = calls.fetch_add(1, Ordering::SeqCst);
+                let status = statuses
+                    .get(index)
+                    .or_else(|| statuses.last())
+                    .copied()
+                    .unwrap_or(500);
+                let body = if status < 300 {
+                    json!({})
+                } else {
+                    json!({ "message": "reply response was lost" })
+                };
+                ResponseTemplate::new(status).set_body_json(body)
+            })
+            .mount(self.server)
+            .await;
+    }
+
     /// Mount mock for POST /repos/{owner}/{repo}/pulls.
     pub async fn create(self) {
         let owner = self.owner;
