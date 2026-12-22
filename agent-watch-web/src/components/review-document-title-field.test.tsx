@@ -1,6 +1,6 @@
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it } from 'vitest'
 
 import { ReviewDocumentTitleField } from '#components/review-document-title-field'
 
@@ -18,35 +18,74 @@ afterEach(() => {
   container.remove()
 })
 
-it('replaces line breaks with spaces in the title change', () => {
-  const onChange = vi.fn()
-  root = createRoot(container)
-  act(() =>
-    root?.render(
-      <ReviewDocumentTitleField
-        label="PR title"
-        ariaLabel="Draft title"
-        value="First line"
-        disabled={false}
-        onChange={onChange}
-      />,
-    ),
-  )
-  const field = container.querySelector<HTMLTextAreaElement>(
-    'textarea[aria-label="Draft title"]',
-  )
-  if (field === null) throw new Error('The title field was not rendered.')
+it.each([
+  {
+    name: 'one line break',
+    initialValue: 'left right',
+    value: 'left\nright',
+    caret: 5,
+    expectedValue: 'left right',
+  },
+  {
+    name: 'multiple line breaks',
+    initialValue: 'left right',
+    value: 'left\nmiddle\r\nright',
+    caret: 12,
+    expectedValue: 'left middle right',
+  },
+  {
+    name: 'no line breaks',
+    initialValue: 'left right',
+    value: 'left new right',
+    caret: 9,
+    expectedValue: 'left new right',
+  },
+])(
+  'preserves the caret after inserting pasted text with $name',
+  ({ initialValue, value, caret, expectedValue }) => {
+    function StatefulTitleField() {
+      const [title, setTitle] = useState(initialValue)
 
-  act(() => {
-    Object.getOwnPropertyDescriptor(
-      HTMLTextAreaElement.prototype,
-      'value',
-    )?.set?.call(field, 'First line\nSecond line\r\nThird line')
-    field.dispatchEvent(new Event('input', { bubbles: true }))
-  })
+      return (
+        <ReviewDocumentTitleField
+          label="PR title"
+          ariaLabel="Draft title"
+          value={title}
+          disabled={false}
+          onChange={setTitle}
+        />
+      )
+    }
 
-  expect(onChange.mock.calls).toEqual([['First line Second line Third line']])
-})
+    root = createRoot(container)
+    act(() => root?.render(<StatefulTitleField />))
+    const field = container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Draft title"]',
+    )
+    if (field === null) throw new Error('The title field was not rendered.')
+
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        'value',
+      )?.set?.call(field, value)
+      field.setSelectionRange(caret, caret)
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+    const snapshot = () => ({
+      value: field.value,
+      selectionStart: field.selectionStart,
+      selectionEnd: field.selectionEnd,
+    })
+    const expected = {
+      value: expectedValue,
+      selectionStart: caret,
+      selectionEnd: caret,
+    }
+    expect(snapshot()).toEqual(expected)
+  },
+)
 
 it.each([
   { name: 'outside composition', isComposing: false, defaultPrevented: true },

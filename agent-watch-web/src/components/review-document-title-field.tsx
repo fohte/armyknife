@@ -24,7 +24,21 @@ export function ReviewDocumentTitleField({
         rows={1}
         value={value}
         onChange={(event) => {
-          onChange(event.currentTarget.value.replace(/\r\n?|\n/g, ' '))
+          const textarea = event.currentTarget
+          const normalizedValue = textarea.value.replace(/\r\n?|\n/g, ' ')
+
+          if (normalizedValue !== textarea.value) {
+            const { selectionDirection, selectionEnd, selectionStart } =
+              textarea
+            textarea.value = normalizedValue
+            textarea.setSelectionRange(
+              selectionStart,
+              selectionEnd,
+              selectionDirection,
+            )
+          }
+
+          onChange(normalizedValue)
         }}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
