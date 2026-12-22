@@ -6,8 +6,8 @@ use std::time::{Duration, SystemTime};
 
 use super::super::{bg_storage, store};
 use super::registry::{
-    TaskRecord, marker_path, session_tasks_dir, tasks_dir, with_registry_lock,
-    with_registry_lock_if_available,
+    TaskRecord, marker_path, remove_empty_session_dir, session_tasks_dir, tasks_dir,
+    with_registry_lock, with_registry_lock_if_available,
 };
 use crate::infra::process;
 use anyhow::{Context, Result};
@@ -311,6 +311,7 @@ fn marker_is_pending(marker: &Path) -> Result<MarkerState> {
                 error = %error,
             );
             fs::remove_file(marker)?;
+            remove_empty_session_dir(marker.parent());
             return Ok(MarkerState::ClearedStale);
         }
     };
@@ -324,6 +325,7 @@ fn marker_is_pending(marker: &Path) -> Result<MarkerState> {
                 error = %error,
             );
             fs::remove_file(marker)?;
+            remove_empty_session_dir(marker.parent());
             return Ok(MarkerState::ClearedStale);
         }
     };
@@ -341,14 +343,16 @@ fn marker_is_pending(marker: &Path) -> Result<MarkerState> {
         marker = %marker.display(),
     );
     fs::remove_file(marker)?;
+    remove_empty_session_dir(marker.parent());
     Ok(MarkerState::ClearedStale)
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
-    use std::fs::{self, OpenOptions};
+    use std::fs::{self, File, FileTimes, OpenOptions};
     use std::path::PathBuf;
+    use std::time::{Duration, SystemTime};
 
     use chrono::{DateTime, Utc};
     use rstest::rstest;
@@ -557,6 +561,41 @@ mod tests {
                 }],
                 false,
             ),
+        );
+    }
+
+    #[rstest]
+    #[case::empty_directory(false, false)]
+    #[case::directory_with_other_data(true, true)]
+    fn clearing_a_stale_marker_does_not_require_removing_its_session_directory(
+        #[case] has_other_file: bool,
+        #[case] expected_directory_exists: bool,
+    ) {
+        let tasks_root = TempDir::new().expect("task registry directory should be created");
+        let session_id = "fixture-session";
+        let task_id = "00000000-0000-4000-8000-000000000001";
+        let marker = marker_path(tasks_root.path(), session_id, task_id)
+            .expect("task marker path should be valid");
+        let session_dir = marker.parent().expect("marker should have a parent");
+        fs::create_dir_all(session_dir).expect("session task directory should be created");
+        fs::write(&marker, "invalid marker").expect("stale marker should be written");
+        if has_other_file {
+            fs::write(session_dir.join("other-data"), "kept")
+                .expect("other session data should be written");
+        }
+        File::open(&marker)
+            .expect("stale marker should be opened")
+            .set_times(
+                FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(10 * 60)),
+            )
+            .expect("stale marker time should be set");
+
+        assert_eq!(
+            (
+                pending_tasks_in(tasks_root.path(), session_id).map_err(|error| error.to_string()),
+                session_dir.exists(),
+            ),
+            (Ok((Vec::new(), true)), expected_directory_exists),
         );
     }
 

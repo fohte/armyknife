@@ -52,6 +52,7 @@ use crate::shared::active_session::{
 use crate::shared::config;
 use crate::shared::log::short_run_id;
 
+mod bg_task_dir_cleanup;
 mod codex_turn_status;
 mod crit_cleanup;
 mod deferred_stop;
@@ -193,6 +194,12 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
         "agent temporary directory cleanup failed",
         &mut |warning| eprintln!("{warning}"),
     );
+    let bg_task_dir_cleanup = recover_sweep_pass(
+        bg_task_dir_cleanup::remove_empty_bg_task_dirs(args.dry_run),
+        "agent.sweep.bg_task_dir_cleanup_failed",
+        "background task directory cleanup failed",
+        &mut |warning| eprintln!("{warning}"),
+    );
     let deferred_stop_notifications = recover_sweep_pass(
         deferred_stop::notify_ready(
             &sessions_dir,
@@ -216,6 +223,8 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
         merged_closed,
         agent_tmpdirs_removed = agent_tmpdir_cleanup.removed,
         agent_tmpdirs_would_remove = agent_tmpdir_cleanup.would_remove,
+        bg_task_dirs_removed = bg_task_dir_cleanup.removed,
+        bg_task_dirs_would_remove = bg_task_dir_cleanup.would_remove,
         crit_links_cleared,
         review_markers_cleared,
         redelivery_started,
@@ -235,13 +244,14 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
         || codex_updates.total() > 0
         || merged_closed > 0
         || agent_tmpdir_cleanup.removed > 0
+        || bg_task_dir_cleanup.removed > 0
         || crit_links_cleared > 0
         || review_markers_cleared > 0
         || deferred_stop_notifications > 0
         || args.dry_run
     {
         eprintln!(
-            "[armyknife] agent sweep: scanned={} paused={} codex_failed={} codex_interrupted={} codex_orphaned={} merged_closed={} agent_tmpdirs_removed={} agent_tmpdirs_would_remove={} crit_links_cleared={} review_markers_cleared={} redelivery_started={} deferred_stop_notifications={} signaled={} waiting={} active={} (timeout={})",
+            "[armyknife] agent sweep: scanned={} paused={} codex_failed={} codex_interrupted={} codex_orphaned={} merged_closed={} agent_tmpdirs_removed={} agent_tmpdirs_would_remove={} bg_task_dirs_removed={} bg_task_dirs_would_remove={} crit_links_cleared={} review_markers_cleared={} redelivery_started={} deferred_stop_notifications={} signaled={} waiting={} active={} (timeout={})",
             report.scanned,
             report.paused,
             codex_updates.failed,
@@ -250,6 +260,8 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
             merged_closed,
             agent_tmpdir_cleanup.removed,
             agent_tmpdir_cleanup.would_remove,
+            bg_task_dir_cleanup.removed,
+            bg_task_dir_cleanup.would_remove,
             crit_links_cleared,
             review_markers_cleared,
             redelivery_started,

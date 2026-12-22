@@ -205,12 +205,135 @@ pub(crate) fn clear_best_effort(session_id: &str, task_id: &str) {
 
 fn clear_in(tasks_root: &Path, session_id: &str, task_id: &str) -> Result<()> {
     let marker = marker_path(tasks_root, session_id, task_id)?;
-    with_registry_lock(tasks_root, || match fs::remove_file(&marker) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error)
-            .with_context(|| format!("failed to clear background task: {}", marker.display())),
+    with_registry_lock(tasks_root, || {
+        match fs::remove_file(&marker) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(error).with_context(|| {
+                    format!("failed to clear background task: {}", marker.display())
+                });
+            }
+        }
+        remove_empty_session_dir(marker.parent());
+        Ok(())
     })
+}
+
+pub(crate) fn cleanup_empty_session_dirs(
+    tasks_root: &Path,
+    dry_run: bool,
+) -> Result<(usize, usize)> {
+    with_registry_lock(tasks_root, || {
+        let entries = fs::read_dir(tasks_root).with_context(|| {
+            format!(
+                "failed to scan background task registry: {}",
+                tasks_root.display()
+            )
+        })?;
+        let mut removed = 0;
+        let mut would_remove = 0;
+
+        for entry in entries {
+            let entry = entry.with_context(|| {
+                format!(
+                    "failed to read an entry in background task registry: {}",
+                    tasks_root.display()
+                )
+            })?;
+            let path = entry.path();
+            if !is_session_directory(&path) {
+                continue;
+            }
+            let metadata = match fs::symlink_metadata(&path) {
+                Ok(metadata) => metadata,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    tracing::warn!(
+                        event = "agent.sweep.bg_task_dir_metadata_failed",
+                        path = %path.display(),
+                        error = %error,
+                    );
+                    continue;
+                }
+            };
+            if !metadata.is_dir() || metadata.file_type().is_symlink() {
+                continue;
+            }
+            match fs::read_dir(&path) {
+                Ok(mut contents) => match contents.next() {
+                    None => {}
+                    Some(Ok(_)) => continue,
+                    Some(Err(error)) => {
+                        tracing::warn!(
+                            event = "agent.sweep.bg_task_dir_entry_read_failed",
+                            path = %path.display(),
+                            error = %error,
+                        );
+                        continue;
+                    }
+                },
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    tracing::warn!(
+                        event = "agent.sweep.bg_task_dir_read_failed",
+                        path = %path.display(),
+                        error = %error,
+                    );
+                    continue;
+                }
+            }
+
+            if dry_run {
+                would_remove += 1;
+                continue;
+            }
+            match fs::remove_dir(&path) {
+                Ok(()) => removed += 1,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::DirectoryNotEmpty
+                    ) => {}
+                Err(error) => tracing::warn!(
+                    event = "agent.sweep.bg_task_dir_remove_failed",
+                    path = %path.display(),
+                    error = %error,
+                ),
+            }
+        }
+
+        Ok((removed, would_remove))
+    })
+}
+
+fn is_session_directory(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            !name.is_empty()
+                && name.len().is_multiple_of(2)
+                && name.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
+}
+
+pub(super) fn remove_empty_session_dir(path: Option<&Path>) {
+    let Some(path) = path else {
+        return;
+    };
+    match fs::remove_dir(path) {
+        Ok(()) => {}
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::DirectoryNotEmpty
+            ) => {}
+        Err(error) => tracing::warn!(
+            event = "agent.bg_run.task_directory_remove_failed",
+            path = %path.display(),
+            error = %error,
+        ),
+    }
 }
 
 pub(super) fn with_registry_lock<T>(
@@ -261,9 +384,26 @@ fn open_registry_lock_file(tasks_root: &Path) -> Result<std::fs::File> {
 mod tests {
     use std::path::PathBuf;
 
+    use rstest::{fixture, rstest};
     use tempfile::TempDir;
 
-    use super::{TaskRecord, TaskRegistration, marker_path, register_if_active_in};
+    use super::{TaskRecord, TaskRegistration, clear_in, marker_path, register_if_active_in};
+
+    #[fixture]
+    fn registered_marker() -> (TempDir, String, String, PathBuf, PathBuf) {
+        let tasks_root = TempDir::new().expect("task registry directory should be created");
+        let session_id = "fixture-session".to_owned();
+        let task_id = "00000000-0000-4000-8000-000000000001".to_owned();
+        let marker = marker_path(tasks_root.path(), &session_id, &task_id)
+            .expect("task marker path should be valid");
+        let session_dir = marker
+            .parent()
+            .expect("marker should have a parent")
+            .to_path_buf();
+        std::fs::create_dir_all(&session_dir).expect("session task directory should be created");
+        std::fs::write(&marker, "{}").expect("task marker should be written");
+        (tasks_root, session_id, task_id, marker, session_dir)
+    }
 
     #[test]
     fn registration_rechecks_session_status_before_writing_marker() {
@@ -336,6 +476,45 @@ mod tests {
                 command: Some(vec!["synthetic-command".to_owned()]),
                 started_at: None,
             },
+        );
+    }
+
+    #[rstest]
+    fn clear_removes_the_session_directory_after_its_last_marker(
+        registered_marker: (TempDir, String, String, PathBuf, PathBuf),
+    ) {
+        let (tasks_root, session_id, task_id, _, session_dir) = registered_marker;
+
+        clear_in(tasks_root.path(), &session_id, &task_id).expect("task should clear");
+
+        assert_eq!((session_dir.exists(),), (false,));
+    }
+
+    #[rstest]
+    fn clear_keeps_a_session_directory_with_other_files(
+        registered_marker: (TempDir, String, String, PathBuf, PathBuf),
+    ) {
+        let (tasks_root, session_id, task_id, marker, session_dir) = registered_marker;
+        let other_marker = marker_path(
+            tasks_root.path(),
+            &session_id,
+            "00000000-0000-4000-8000-000000000002",
+        )
+        .expect("other task marker path should be valid");
+        std::fs::write(&other_marker, "{}").expect("other task marker should be written");
+        std::fs::write(session_dir.join("other-data"), "kept")
+            .expect("other session data should be written");
+
+        clear_in(tasks_root.path(), &session_id, &task_id).expect("task should clear");
+
+        assert_eq!(
+            (
+                marker.exists(),
+                other_marker.exists(),
+                session_dir.join("other-data").exists(),
+                session_dir.exists(),
+            ),
+            (false, true, true, true),
         );
     }
 }
