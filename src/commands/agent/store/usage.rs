@@ -120,7 +120,10 @@ fn engine_name(engine: Engine) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::record_usage_from;
+    use std::sync::Barrier;
+    use std::time::Duration;
+
+    use super::{database, record_usage_from};
     use crate::commands::agent::store::WatchWebReadStore;
     use crate::commands::agent::types::Engine;
     use crate::commands::agent::usage::model::{
@@ -178,6 +181,50 @@ mod tests {
                 }],
             ),
         );
+    }
+
+    #[rstest]
+    fn records_every_session_while_another_writer_holds_the_lock(sessions_dir: TempDir) {
+        let holder = database::open_connection(sessions_dir.path()).expect("database should open");
+        holder
+            .execute_batch("BEGIN IMMEDIATE")
+            .expect("write lock should be acquired");
+        let expected = (0..20)
+            .map(|index| SessionUsage {
+                session_id: format!("fixture-session-{index:02}"),
+                ..usage()
+            })
+            .collect::<Vec<_>>();
+        let barrier = Barrier::new(expected.len() + 1);
+
+        let errors = std::thread::scope(|scope| {
+            let writers = expected
+                .iter()
+                .map(|session_usage| {
+                    let (barrier, path) = (&barrier, sessions_dir.path());
+                    scope.spawn(move || {
+                        barrier.wait();
+                        record_usage_from(path, session_usage)
+                    })
+                })
+                .collect::<Vec<_>>();
+            barrier.wait();
+            // Held well past a short busy timeout, so writers that give up early fail.
+            std::thread::sleep(Duration::from_millis(500));
+            holder
+                .execute_batch("COMMIT")
+                .expect("write lock should be released");
+            writers
+                .into_iter()
+                .filter_map(|writer| writer.join().expect("writer should not panic").err())
+                .map(|error| format!("{error:#}"))
+                .collect::<Vec<_>>()
+        });
+        let snapshots = WatchWebReadStore::open(sessions_dir.path())
+            .usage_snapshots()
+            .expect("session usage should load");
+
+        assert_eq!((errors, snapshots), (Vec::<String>::new(), expected));
     }
 
     #[rstest]

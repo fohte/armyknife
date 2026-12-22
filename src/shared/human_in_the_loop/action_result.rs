@@ -22,6 +22,7 @@ pub(crate) enum ReviewDocumentAction {
     CreatePr,
     PostReplies,
     UpdateIssue,
+    CreateIssue,
 }
 
 impl ReviewDocumentAction {
@@ -31,11 +32,12 @@ impl ReviewDocumentAction {
             Self::CreatePr => "pull request",
             Self::PostReplies => "pull request replies",
             Self::UpdateIssue => "issue body",
+            Self::CreateIssue => "new issue",
         }
     }
 
     fn allows_missing_document(self) -> bool {
-        matches!(self, Self::CreatePr | Self::PostComment)
+        matches!(self, Self::CreatePr | Self::PostComment | Self::CreateIssue)
     }
 }
 
@@ -362,6 +364,7 @@ mod tests {
     #[case::pr_draft(ReviewDocumentAction::CreatePr)]
     #[case::pr_replies(ReviewDocumentAction::PostReplies)]
     #[case::issue_body(ReviewDocumentAction::UpdateIssue)]
+    #[case::new_issue(ReviewDocumentAction::CreateIssue)]
     fn successful_watch_web_action_remains_available_for_repeated_commands(
         #[case] action: ReviewDocumentAction,
     ) {
@@ -430,6 +433,7 @@ mod tests {
     #[case::pr_draft(ReviewDocumentAction::CreatePr)]
     #[case::pr_replies(ReviewDocumentAction::PostReplies)]
     #[case::issue_body(ReviewDocumentAction::UpdateIssue)]
+    #[case::new_issue(ReviewDocumentAction::CreateIssue)]
     fn changed_document_does_not_reuse_a_previous_action_result(
         #[case] action: ReviewDocumentAction,
     ) {
@@ -463,6 +467,7 @@ mod tests {
     #[case::pr_draft(ReviewDocumentAction::CreatePr)]
     #[case::pr_replies(ReviewDocumentAction::PostReplies)]
     #[case::issue_body(ReviewDocumentAction::UpdateIssue)]
+    #[case::new_issue(ReviewDocumentAction::CreateIssue)]
     fn post_action_document_hash_keeps_a_successful_result_available(
         #[case] action: ReviewDocumentAction,
     ) {
@@ -497,6 +502,7 @@ mod tests {
     #[case::pr_draft(ReviewDocumentAction::CreatePr)]
     #[case::pr_replies(ReviewDocumentAction::PostReplies)]
     #[case::issue_body(ReviewDocumentAction::UpdateIssue)]
+    #[case::new_issue(ReviewDocumentAction::CreateIssue)]
     fn failed_action_result_is_not_used_for_idempotency(#[case] action: ReviewDocumentAction) {
         let directory = TempDir::new().expect("fixture directory should be created");
         let document_path = directory.path().join("review.md");
@@ -563,6 +569,10 @@ mod tests {
         ReviewDocumentAction::UpdateIssue,
         "Watch-web issue body succeeded: Operation result.\nNo further submit or push command is needed."
     )]
+    #[case::new_issue(
+        ReviewDocumentAction::CreateIssue,
+        "Watch-web new issue succeeded: Operation result.\nNo further submit or push command is needed."
+    )]
     fn agent_message_describes_the_completed_action(
         #[case] action: ReviewDocumentAction,
         #[case] expected: &str,
@@ -594,6 +604,10 @@ mod tests {
     #[case::issue_body(
         ReviewDocumentAction::UpdateIssue,
         "Watch-web issue body failed: Temporary failure.\nRetry this action from the watch-web review screen."
+    )]
+    #[case::new_issue(
+        ReviewDocumentAction::CreateIssue,
+        "Watch-web new issue failed: Temporary failure.\nRetry this action from the watch-web review screen."
     )]
     fn failed_action_message_points_to_watch_web_retry(
         #[case] action: ReviewDocumentAction,

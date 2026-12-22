@@ -550,6 +550,7 @@ mod tests {
             super::super::ChatItem::Assistant {
                 id: None,
                 text: "Continue the sample task.".to_owned(),
+                timestamp: None,
             },
         ];
 
@@ -574,6 +575,7 @@ mod tests {
                 super::super::ChatItem::Assistant {
                     id: None,
                     text: "Continue the sample task.".to_owned(),
+                    timestamp: None,
                 },
             ],
         );

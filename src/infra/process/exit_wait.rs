@@ -1,4 +1,5 @@
-//! Blocking wait for a process exit or a directory change, event-driven where the OS allows it.
+//! Blocking waits for a process exit, a directory change, or a readable descriptor, event-driven
+//! where the OS allows it.
 
 use std::fs;
 use std::io;
@@ -9,6 +10,10 @@ use std::time::{Duration, Instant};
 use super::is_process_alive;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use super::process_start_time_matches;
+
+mod readable_fd;
+
+pub(crate) use readable_fd::{FdWake, wait_for_exit_or_readable_fd};
 
 /// How late the polling fallback may notice an event. Coarse on purpose:
 /// callers that need prompt wake-ups run on macOS, where kqueue is used.
@@ -62,18 +67,11 @@ fn wait_for_process_exit_with_kqueue(
     expected_start_time: Option<&str>,
     timeout: Option<Duration>,
 ) -> io::Result<bool> {
-    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-    use std::ptr;
+    use std::os::fd::AsRawFd;
 
     let pid = libc::pid_t::try_from(pid)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "PID is out of range"))?;
-    // SAFETY: `kqueue` takes no arguments and returns a new descriptor or -1.
-    let raw = unsafe { libc::kqueue() };
-    if raw == -1 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: `raw` was just created and nothing else owns it; `OwnedFd` closes it.
-    let kq = unsafe { OwnedFd::from_raw_fd(raw) };
+    let kq = new_kqueue()?;
     let change = new_kevent(
         pid as libc::uintptr_t,
         libc::EVFILT_PROC,
@@ -91,30 +89,7 @@ fn wait_for_process_exit_with_kqueue(
     {
         return Ok(true);
     }
-    let mut event = new_kevent(0, 0, 0, 0);
-    let timespec = timeout.map(|timeout| libc::timespec {
-        tv_sec: libc::time_t::try_from(timeout.as_secs()).unwrap_or(libc::time_t::MAX),
-        tv_nsec: libc::c_long::from(timeout.subsec_nanos()),
-    });
-    // SAFETY: `event` has room for one event and `timespec` outlives the call.
-    let ready = unsafe {
-        libc::kevent(
-            kq.as_raw_fd(),
-            ptr::null(),
-            0,
-            &mut event,
-            1,
-            timespec.as_ref().map_or(ptr::null(), ptr::from_ref),
-        )
-    };
-    if ready == -1 {
-        let error = io::Error::last_os_error();
-        if error.kind() == io::ErrorKind::Interrupted {
-            return wait_for_process_exit_with_kqueue(pid as u32, expected_start_time, timeout);
-        }
-        return Err(error);
-    }
-    Ok(ready != 0)
+    Ok(!wait_for_kqueue_events(kq.as_raw_fd(), 1, timeout)?.is_empty())
 }
 
 #[cfg(target_os = "linux")]
@@ -262,6 +237,19 @@ fn new_kevent(ident: libc::uintptr_t, filter: i16, flags: u16, fflags: u32) -> l
 }
 
 #[cfg(target_os = "macos")]
+fn new_kqueue() -> io::Result<std::os::fd::OwnedFd> {
+    use std::os::fd::{FromRawFd, OwnedFd};
+
+    // SAFETY: `kqueue` takes no arguments and returns a new descriptor or -1.
+    let raw = unsafe { libc::kqueue() };
+    if raw == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `raw` was just created and nothing else owns it; `OwnedFd` closes it.
+    Ok(unsafe { OwnedFd::from_raw_fd(raw) })
+}
+
+#[cfg(target_os = "macos")]
 fn register_kevent(kq: std::os::fd::RawFd, change: &libc::kevent) -> io::Result<()> {
     // SAFETY: `change` is a valid one-element changelist and no eventlist is requested.
     let result = unsafe { libc::kevent(kq, change, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
@@ -269,6 +257,74 @@ fn register_kevent(kq: std::os::fd::RawFd, change: &libc::kevent) -> io::Result<
         return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+
+/// Watches each pid for exit and returns the pids that are already gone.
+#[cfg(target_os = "macos")]
+fn register_process_exit_watches(kq: std::os::fd::RawFd, pids: &[u32]) -> io::Result<Vec<u32>> {
+    let mut exited = Vec::new();
+    for &pid in pids {
+        // Mirrors `is_process_alive`: an unrepresentable or zero pid is not a live process.
+        if pid == 0 || libc::pid_t::try_from(pid).is_err() {
+            exited.push(pid);
+            continue;
+        }
+        let change = new_kevent(
+            pid as libc::uintptr_t,
+            libc::EVFILT_PROC,
+            libc::EV_ADD | libc::EV_ONESHOT,
+            libc::NOTE_EXIT,
+        );
+        match register_kevent(kq, &change) {
+            Ok(()) => {}
+            // ESRCH means the process exited before it could be registered.
+            Err(error) if error.raw_os_error() == Some(libc::ESRCH) => exited.push(pid),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(exited)
+}
+
+/// Returns the events `kq` reports next, or none once `timeout` elapses.
+#[cfg(target_os = "macos")]
+fn wait_for_kqueue_events(
+    kq: std::os::fd::RawFd,
+    capacity: usize,
+    timeout: Option<Duration>,
+) -> io::Result<Vec<libc::kevent>> {
+    let mut events = vec![new_kevent(0, 0, 0, 0); capacity];
+    let capacity = libc::c_int::try_from(events.len()).unwrap_or(libc::c_int::MAX);
+    let deadline = timeout.map(|timeout| Instant::now() + timeout);
+    loop {
+        let timespec = deadline.map(|deadline| {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            libc::timespec {
+                tv_sec: libc::time_t::try_from(remaining.as_secs()).unwrap_or(libc::time_t::MAX),
+                tv_nsec: libc::c_long::from(remaining.subsec_nanos()),
+            }
+        });
+        // SAFETY: `events` has room for `capacity` events, and `timespec` outlives the call.
+        let ready = unsafe {
+            libc::kevent(
+                kq,
+                std::ptr::null(),
+                0,
+                events.as_mut_ptr(),
+                capacity,
+                timespec
+                    .as_ref()
+                    .map_or(std::ptr::null(), std::ptr::from_ref),
+            )
+        };
+        if ready >= 0 {
+            events.truncate(ready as usize);
+            return Ok(events);
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -279,16 +335,9 @@ fn wait_with_kqueue(
     timeout: Option<Duration>,
 ) -> io::Result<Wake> {
     use std::fs::File;
-    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-    use std::ptr;
+    use std::os::fd::AsRawFd;
 
-    // SAFETY: `kqueue` takes no arguments and returns a new descriptor or -1.
-    let raw = unsafe { libc::kqueue() };
-    if raw == -1 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: `raw` was just created and nothing else owns it; `OwnedFd` closes it.
-    let kq = unsafe { OwnedFd::from_raw_fd(raw) };
+    let kq = new_kqueue()?;
 
     // The directory is registered before `known_entries` is compared below, so an entry added
     // after the caller listed it either shows up in that comparison or fires this watch.
@@ -304,76 +353,24 @@ fn wait_with_kqueue(
         ),
     )?;
 
-    let mut exited = Vec::new();
-    for &pid in pids {
-        // Mirrors `is_process_alive`: an unrepresentable or zero pid is not a live process.
-        if pid == 0 || libc::pid_t::try_from(pid).is_err() {
-            exited.push(pid);
-            continue;
-        }
-        let change = new_kevent(
-            pid as libc::uintptr_t,
-            libc::EVFILT_PROC,
-            libc::EV_ADD | libc::EV_ONESHOT,
-            libc::NOTE_EXIT,
-        );
-        match register_kevent(kq.as_raw_fd(), &change) {
-            Ok(()) => {}
-            // ESRCH means the process exited before it could be registered.
-            Err(error) if error.raw_os_error() == Some(libc::ESRCH) => exited.push(pid),
-            Err(error) => return Err(error),
-        }
-    }
+    let exited = register_process_exit_watches(kq.as_raw_fd(), pids)?;
     if let Some(wake) = wake_for_observed_changes(exited, dir_changed(dir, known_entries)) {
         return Ok(wake);
     }
 
     // Room for one event per pid plus the directory, so a batch of exits is reported together.
-    let mut events = vec![new_kevent(0, 0, 0, 0); pids.len() + 1];
-    let capacity = libc::c_int::try_from(events.len()).unwrap_or(libc::c_int::MAX);
-    let deadline = timeout.map(|timeout| Instant::now() + timeout);
-    loop {
-        let timespec = deadline.map(|deadline| {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            libc::timespec {
-                tv_sec: libc::time_t::try_from(remaining.as_secs()).unwrap_or(libc::time_t::MAX),
-                tv_nsec: libc::c_long::from(remaining.subsec_nanos()),
-            }
-        });
-        // SAFETY: `events` has room for `capacity` events, and `timespec` outlives the call.
-        let ready = unsafe {
-            libc::kevent(
-                kq.as_raw_fd(),
-                ptr::null(),
-                0,
-                events.as_mut_ptr(),
-                capacity,
-                timespec.as_ref().map_or(ptr::null(), ptr::from_ref),
-            )
-        };
-        match ready {
-            -1 => {
-                let error = io::Error::last_os_error();
-                if error.kind() != io::ErrorKind::Interrupted {
-                    return Err(error);
-                }
-            }
-            0 => return Ok(Wake::TimedOut),
-            ready => {
-                let exited = events
-                    .iter()
-                    .take(ready as usize)
-                    .filter(|event| event.filter == libc::EVFILT_PROC)
-                    .map(|event| event.ident as u32)
-                    .collect::<Vec<_>>();
-                // Only the directory watch is left when no process exited.
-                let directory_changed = exited.is_empty();
-                return Ok(
-                    wake_for_observed_changes(exited, directory_changed).unwrap_or(Wake::TimedOut)
-                );
-            }
-        }
+    let events = wait_for_kqueue_events(kq.as_raw_fd(), pids.len() + 1, timeout)?;
+    if events.is_empty() {
+        return Ok(Wake::TimedOut);
     }
+    let exited = events
+        .iter()
+        .filter(|event| event.filter == libc::EVFILT_PROC)
+        .map(|event| event.ident as u32)
+        .collect::<Vec<_>>();
+    // Only the directory watch is left when no process exited.
+    let directory_changed = exited.is_empty();
+    Ok(wake_for_observed_changes(exited, directory_changed).unwrap_or(Wake::TimedOut))
 }
 
 #[cfg(test)]

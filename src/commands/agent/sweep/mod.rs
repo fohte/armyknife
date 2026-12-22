@@ -1,10 +1,10 @@
 //! `a agent sweep` subcommand.
 //!
 //! Scans session records to mark terminal Codex turns and pause sessions that
-//! have been `Stopped` for longer than the configured timeout. Runs either as
-//! a one-shot pass, invoked periodically by a launchd agent, or as a resident
-//! process (see `daemon`) that acts on session changes and deadlines, rather
-//! than being spawned on demand from the Stop hook.
+//! have been `Stopped` for longer than the configured timeout. Runs as a
+//! one-shot pass, which a launchd agent starts periodically, or as a resident
+//! process (see `daemon`) that acts on session changes and deadlines. Neither
+//! is spawned on demand from the Stop hook.
 //!
 //! Claude Code (Node.js) can keep running for a long time after receiving
 //! SIGTERM while blocked in known-flaky code paths (a stalled SSE stream, a
@@ -57,6 +57,7 @@ mod lock;
 mod merged_close;
 mod pause;
 mod pending_tasks;
+mod review_marker_cleanup;
 mod schedule;
 mod service;
 mod tmpdir_cleanup;
@@ -69,7 +70,6 @@ pub struct SweepArgs {
 
     /// Override the timeout duration from config (for testing / manual runs).
     /// Accepts human-friendly durations like `30s`, `10m`, `1h30m`.
-    /// Only used when running without a subcommand (i.e. a one-shot sweep).
     #[arg(long, global = true)]
     pub timeout: Option<String>,
 
@@ -172,6 +172,12 @@ async fn run_sweep(args: &SweepArgs, with_pause: bool) -> Result<()> {
         "stale crit-link cleanup failed",
         &mut |warning| eprintln!("{warning}"),
     );
+    let review_markers_cleared = recover_sweep_pass(
+        review_marker_cleanup::clear_dead_markers(&sessions_dir, args.dry_run),
+        "agent.sweep.review_marker_cleanup_failed",
+        "dead review-marker cleanup failed",
+        &mut |warning| eprintln!("{warning}"),
+    );
     let pause_pass = || -> Result<SweepReport> {
         let timeout = auto_pause::parse_duration(&timeout_str)
             .with_context(|| format!("invalid agent.auto_pause.timeout `{timeout_str}`"))?;
@@ -235,6 +241,7 @@ async fn run_sweep(args: &SweepArgs, with_pause: bool) -> Result<()> {
         agent_tmpdirs_removed = agent_tmpdir_cleanup.removed,
         agent_tmpdirs_would_remove = agent_tmpdir_cleanup.would_remove,
         crit_links_cleared,
+        review_markers_cleared,
         redelivery_started,
         deferred_stop_notifications,
         timeout = %timeout_str,
@@ -253,11 +260,12 @@ async fn run_sweep(args: &SweepArgs, with_pause: bool) -> Result<()> {
         || merged_closed > 0
         || agent_tmpdir_cleanup.removed > 0
         || crit_links_cleared > 0
+        || review_markers_cleared > 0
         || deferred_stop_notifications > 0
         || args.dry_run
     {
         eprintln!(
-            "[armyknife] agent sweep: scanned={} paused={} codex_failed={} codex_interrupted={} codex_orphaned={} merged_closed={} agent_tmpdirs_removed={} agent_tmpdirs_would_remove={} crit_links_cleared={} redelivery_started={} deferred_stop_notifications={} signaled={} waiting={} active={} (timeout={})",
+            "[armyknife] agent sweep: scanned={} paused={} codex_failed={} codex_interrupted={} codex_orphaned={} merged_closed={} agent_tmpdirs_removed={} agent_tmpdirs_would_remove={} crit_links_cleared={} review_markers_cleared={} redelivery_started={} deferred_stop_notifications={} signaled={} waiting={} active={} (timeout={})",
             report.scanned,
             report.paused,
             codex_updates.failed,
@@ -267,6 +275,7 @@ async fn run_sweep(args: &SweepArgs, with_pause: bool) -> Result<()> {
             agent_tmpdir_cleanup.removed,
             agent_tmpdir_cleanup.would_remove,
             crit_links_cleared,
+            review_markers_cleared,
             redelivery_started,
             deferred_stop_notifications,
             report.signaled,

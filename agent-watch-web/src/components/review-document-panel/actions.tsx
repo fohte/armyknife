@@ -2,7 +2,10 @@ import '#components/review-document-panel/direct-actions.css'
 
 import { reviewDocumentActionLabel } from '#components/review-document-action-label'
 import { isJsonObject } from '#components/review-document-panel/json'
-import type { ReviewDocumentSummary } from '#components/review-document-summary'
+import {
+  isNewIssueDraft,
+  type ReviewDocumentSummary,
+} from '#components/review-document-summary'
 import type { ReviewDocumentAction } from '#session-operation-types'
 import type { JsonValue } from '#types'
 
@@ -44,6 +47,9 @@ export function ReviewDocumentActions({
   const busy =
     status === 'saving' || status === 'finishing' || status === 'submitting'
   const kind = summary?.kind
+  const isNewIssue = isNewIssueDraft(summary)
+  const creatingIssue =
+    status === 'submitting' && pendingAction === 'create_issue'
   const stepsValue = isJsonObject(frontmatter) ? frontmatter['steps'] : null
   const steps =
     stepsValue !== undefined && isJsonObject(stepsValue) ? stepsValue : null
@@ -72,7 +78,9 @@ export function ReviewDocumentActions({
           ? 'post_replies'
           : kind === 'issue_body'
             ? 'update_issue'
-            : null
+            : isNewIssue
+              ? 'create_issue'
+              : null
   const primaryLabel =
     kind === 'issue_comment'
       ? 'Post comment'
@@ -84,7 +92,11 @@ export function ReviewDocumentActions({
           ? 'Post replies'
           : kind === 'issue_body'
             ? 'Update issue'
-            : 'Finish'
+            : isNewIssue
+              ? creatingIssue
+                ? 'Creating issue…'
+                : 'Create issue'
+              : 'Finish'
   const actionLabel =
     pendingAction === 'post_comment'
       ? 'Posting comment…'
@@ -112,7 +124,9 @@ export function ReviewDocumentActions({
               : `${prDraftLabel} updates the existing PR on ${summary.target.repository ?? 'the repository'} right away. Send back returns your edits to the session.`
           : kind === 'review_replies'
             ? `Post replies posts them on PR #${String(summary?.target.pullRequestNumber ?? '')} right away. Send back returns your edits to the session.`
-            : `Update issue updates it right away. Send back returns your edits to the session.`
+            : isNewIssue
+              ? `Create issue creates it on ${summary?.target.repository ?? 'the repository'} right away. Send back returns your edits to the session.`
+              : `Update issue updates it right away. Send back returns your edits to the session.`
   const sendBackTitle =
     kind === 'issue_comment'
       ? 'Close the editor without approving. The session reads your edits and revises the comment.'
@@ -200,7 +214,10 @@ export function ReviewDocumentActions({
               })}
             </ol>
           ) : null}
-          <div className="review-document-direct-button-row">
+          <div
+            className="review-document-direct-button-row"
+            data-creating={creatingIssue}
+          >
             {isMobile ? null : (
               <button
                 className="review-document-save"

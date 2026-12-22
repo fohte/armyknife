@@ -8,7 +8,7 @@ use super::hooks::{HookContext, HookRunner, PRE_PR_REVIEW_HOOK, default_runner, 
 use crate::shared::config::load_config;
 use crate::shared::human_in_the_loop::{
     CleanupGuard, Document, DocumentSchema, FifoSignalGuard, Result as HilResult,
-    ReviewDocumentAction, ReviewDocumentActionResult, ReviewHandler, complete_review,
+    ReviewDocumentAction, ReviewDocumentActionResult, ReviewHandler, complete_review, exit_code,
     start_review_with_completion,
 };
 
@@ -158,8 +158,6 @@ fn run_impl(args: &ReviewArgs, run_hook: HookRunner<'_>) -> anyhow::Result<()> {
         );
     }
 
-    use crate::shared::human_in_the_loop::exit_code;
-
     let review =
         exit_code::exit_on_review_failure(start_review_with_completion::<Frontmatter, _>(
             &draft_path,
@@ -177,27 +175,35 @@ fn run_impl(args: &ReviewArgs, run_hook: HookRunner<'_>) -> anyhow::Result<()> {
     };
 
     let steps_changed = review.document.frontmatter.steps != before.frontmatter.steps;
-    if !review_was_approved(steps_changed, review.action_result.as_ref()) {
-        eprintln!("No steps changed. Review not approved.");
-        crate::shared::run_journal::finish_exit_code(exit_code::NOT_APPROVED);
-        std::process::exit(exit_code::NOT_APPROVED);
-    }
-
-    if steps_changed {
+    let code = review_exit_code(steps_changed, review.action_result.as_ref());
+    if code == exit_code::NOT_APPROVED {
+        // A failed watch-web action leaves the steps changed.
+        let reason = if steps_changed {
+            ""
+        } else {
+            "No steps changed. "
+        };
+        eprintln!("{reason}Review not approved.");
+    } else if steps_changed {
         eprintln!("Review completed. Steps updated.");
+    }
+    if code != 0 {
+        crate::shared::run_journal::finish_exit_code(code);
+        std::process::exit(code);
     }
 
     Ok(())
 }
 
-fn review_was_approved(
+fn review_exit_code(
     steps_changed: bool,
     action_result: Option<&ReviewDocumentActionResult>,
-) -> bool {
-    steps_changed
-        || action_result.is_some_and(|result| {
-            result.succeeded && result.action == ReviewDocumentAction::CreatePr
-        })
+) -> i32 {
+    exit_code::for_completed_review(
+        steps_changed,
+        action_result,
+        &[ReviewDocumentAction::CreatePr],
+    )
 }
 
 pub fn run_complete(args: &ReviewCompleteArgs) -> anyhow::Result<()> {
@@ -233,31 +239,33 @@ mod tests {
     use std::sync::Mutex;
 
     #[rstest::rstest]
-    #[case::pr_created_without_step_changes(
-        false,
-        Some(ReviewDocumentAction::CreatePr),
-        true,
-        true
-    )]
+    #[case::pr_created_without_step_changes(false, Some(ReviewDocumentAction::CreatePr), true, 5)]
+    #[case::pr_created_with_step_changes(true, Some(ReviewDocumentAction::CreatePr), true, 5)]
     #[case::unrelated_successful_action_does_not_approve(
         false,
         Some(ReviewDocumentAction::PostReplies),
         true,
-        false
+        1
     )]
-    #[case::failed_pr_creation_does_not_approve(
+    #[case::failed_pr_creation_without_step_changes(
         false,
         Some(ReviewDocumentAction::CreatePr),
         false,
-        false
+        1
     )]
-    #[case::no_action_and_no_step_changes_remains_unapproved(false, None, false, false)]
-    #[case::editor_step_changes_still_succeed(true, None, false, true)]
-    fn review_was_approved_uses_create_pr_result_and_preserves_editor_approval(
+    #[case::failed_pr_creation_with_step_changes(
+        true,
+        Some(ReviewDocumentAction::CreatePr),
+        false,
+        1
+    )]
+    #[case::no_action_and_no_step_changes_remains_unapproved(false, None, false, 1)]
+    #[case::editor_step_changes_still_succeed(true, None, false, 0)]
+    fn review_exit_code_tells_whether_a_submit_is_left(
         #[case] steps_changed: bool,
         #[case] action: Option<ReviewDocumentAction>,
         #[case] action_succeeded: bool,
-        #[case] expected: bool,
+        #[case] expected: i32,
     ) {
         let action_result = action.map(|action| {
             ReviewDocumentActionResult::new(
@@ -270,7 +278,7 @@ mod tests {
         });
 
         assert_eq!(
-            review_was_approved(steps_changed, action_result.as_ref()),
+            review_exit_code(steps_changed, action_result.as_ref()),
             expected,
         );
     }

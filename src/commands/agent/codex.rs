@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 use clap::Args;
 
 use super::codex_steer;
-use super::types::{TMUX_SESSION_OPTION, resolve_session_option};
+use super::types::resolve_session_option;
 use crate::infra::tmux;
 use crate::shared::command::{self, find_command_path};
 use crate::shared::env_var::EnvVars;
@@ -68,8 +68,7 @@ pub fn run(args: &CodexArgs) -> Result<()> {
                 client.wait_for_thread_started_with_timeout(&cwd, THREAD_STARTED_TIMEOUT);
             match thread_id {
                 Ok(thread_id) => {
-                    if let Err(error) =
-                        tmux::set_pane_option(&pane_id, TMUX_SESSION_OPTION, &thread_id)
+                    if let Err(error) = super::hook::bind_codex_thread_to_pane(&pane_id, &thread_id)
                     {
                         tracing::warn!(
                             event = "agent.codex.thread_binding.err",
@@ -100,16 +99,20 @@ pub fn run(args: &CodexArgs) -> Result<()> {
 }
 
 fn finish_codex_exit(status: ExitStatus, pane_id: Option<&str>) -> Result<()> {
-    record_codex_cli_exit(pane_id, None);
+    record_codex_cli_exit(status, pane_id, None);
     finish_child_status(status)
 }
 
-pub(super) fn record_codex_cli_exit(pane_id: Option<&str>, fallback_session_id: Option<&str>) {
+pub(super) fn record_codex_cli_exit(
+    status: ExitStatus,
+    pane_id: Option<&str>,
+    fallback_session_id: Option<&str>,
+) {
     record_codex_cli_exit_with(
         pane_id,
         fallback_session_id,
         |pane_id| resolve_session_option(|option| tmux::get_pane_option(pane_id, option)),
-        super::hook::codex_process_exited,
+        |session_id| super::hook::codex_process_exited(session_id, status),
     )
 }
 
@@ -117,12 +120,12 @@ fn record_codex_cli_exit_with(
     pane_id: Option<&str>,
     fallback_session_id: Option<&str>,
     resolve_session_id: impl FnOnce(&str) -> Option<String>,
-    end_session: impl FnOnce(&str) -> Result<()>,
+    record_exit: impl FnOnce(&str) -> Result<()>,
 ) {
     let session_id = pane_id
         .and_then(resolve_session_id)
         .or_else(|| fallback_session_id.map(str::to_owned));
-    let result = session_id.as_deref().map_or(Ok(()), end_session);
+    let result = session_id.as_deref().map_or(Ok(()), record_exit);
     log_session_end_error(result, pane_id, session_id.as_deref());
 }
 
@@ -133,7 +136,7 @@ fn log_session_end_error(result: Result<()>, pane_id: Option<&str>, session_id: 
             pane_id = pane_id.unwrap_or("unknown"),
             session = session_id.unwrap_or("unknown"),
             error = %error,
-            "failed to mark Codex session ended after CLI exit"
+            "failed to record Codex CLI exit"
         );
     }
 }

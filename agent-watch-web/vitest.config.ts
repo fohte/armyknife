@@ -76,6 +76,7 @@ const appTestFiles = [
   'src/components/image-lightbox.browser.test.tsx',
   'src/components/attachment-preview-list.browser.test.tsx',
   'src/components/question-card.test.tsx',
+  'src/components/ended-question-card.test.tsx',
   'src/components/proposal-card.test.tsx',
   'src/components/todo-card.test.tsx',
   'src/components/file-attachment-card.test.tsx',

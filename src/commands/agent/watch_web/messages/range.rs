@@ -359,6 +359,7 @@ mod tests {
         ChatItem::Assistant {
             id: None,
             text: format!("Fixture message {index}."),
+            timestamp: None,
         }
     }
 
@@ -576,6 +577,7 @@ mod tests {
                 .map(|index| ChatItem::Assistant {
                     id: None,
                     text: format!("Fixture message {index}."),
+                    timestamp: None,
                 })
                 .collect(),
             ..ConversationResponse::default()
@@ -596,6 +598,7 @@ mod tests {
                     .map(|index| ChatItem::Assistant {
                         id: None,
                         text: format!("Fixture message {index}."),
+                        timestamp: None,
                     })
                     .collect(),
                 ..ConversationResponse::default()
@@ -628,6 +631,7 @@ mod tests {
                 .map(|index| ChatItem::Assistant {
                     id: None,
                     text: format!("Fixture message {index}."),
+                    timestamp: None,
                 })
                 .collect(),
             message_image_sources: std::collections::BTreeMap::from([
@@ -656,10 +660,12 @@ mod tests {
                     ChatItem::Assistant {
                         id: None,
                         text: "Fixture message 2.".to_owned(),
+                        timestamp: None,
                     },
                     ChatItem::Assistant {
                         id: None,
                         text: "Fixture message 3.".to_owned(),
+                        timestamp: None,
                     },
                 ],
                 std::collections::BTreeMap::from([(3, sources("last"))]),
@@ -680,6 +686,7 @@ mod tests {
                 .map(|index| ChatItem::Assistant {
                     id: None,
                     text: format!("Fixture message {index}."),
+                    timestamp: None,
                 })
                 .collect(),
             initial_epoch: true,
@@ -712,6 +719,7 @@ mod tests {
             .map(|index| ChatItem::Assistant {
                 id: None,
                 text: format!("Fixture message {index}."),
+                timestamp: None,
             })
             .collect::<Vec<_>>();
         let epoch_start = 80;
@@ -747,6 +755,7 @@ mod tests {
                     .map(|index| ChatItem::Assistant {
                         id: None,
                         text: format!("Fixture message {index}."),
+                        timestamp: None,
                     })
                     .collect::<Vec<_>>(),
                 std::collections::BTreeMap::from([(5, sources)]),
@@ -760,6 +769,7 @@ mod tests {
             .map(|index| ChatItem::Assistant {
                 id: None,
                 text: format!("Fixture message {index}."),
+                timestamp: None,
             })
             .collect::<Vec<_>>();
         let epoch = MessageEpochCursor::from_messages(&messages).and_then(|cursor| cursor.encode());
@@ -797,6 +807,7 @@ mod tests {
             .map(|index| ChatItem::Assistant {
                 id: None,
                 text: format!("Fixture message {index}."),
+                timestamp: None,
             })
             .collect::<Vec<_>>();
         let epoch_start = 120;
@@ -809,10 +820,12 @@ mod tests {
         messages[219] = ChatItem::Assistant {
             id: None,
             text: "Updated fixture tail message.".to_owned(),
+            timestamp: None,
         };
         messages.push(ChatItem::Assistant {
             id: None,
             text: "Appended fixture message.".to_owned(),
+            timestamp: None,
         });
 
         let mut actual_refresh = ConversationResponse {

@@ -1,4 +1,5 @@
 use super::{DisplayStatus, Engine, Session, SessionStatus, StatusColor};
+use crate::shared::human_in_the_loop::is_displayable_review_marker;
 
 impl Session {
     pub(crate) fn is_living(&self) -> bool {
@@ -34,33 +35,43 @@ impl Session {
         !self.pending_permission_agent_ids.is_empty()
     }
 
-    pub(crate) fn status_after_interrupted_codex_turn(&self) -> SessionStatus {
-        if self.has_pending_permission_requests() {
-            SessionStatus::WaitingInput
-        } else {
-            SessionStatus::Stopped
+    /// Status implied by the latest Codex turn. Codex fires no `Stop` hook for
+    /// a failed or interrupted turn, so the stored status stays `Running`.
+    pub(crate) fn status_after_codex_turn(&self, turn_status: &str) -> Option<SessionStatus> {
+        match turn_status {
+            "failed" => Some(SessionStatus::Failed),
+            "interrupted" if self.has_pending_permission_requests() => {
+                Some(SessionStatus::WaitingInput)
+            }
+            "interrupted" => Some(SessionStatus::Stopped),
+            _ => None,
         }
     }
 
     /// Presentation status for this session. A stopped main loop with pending
     /// background work is `WaitingInput` when the Crit client is waiting for a
-    /// review or a Human-in-the-Loop review is pending, and `Background`
-    /// otherwise. Codex hooks do not report background task IDs, so its review
-    /// markers also qualify for this display state.
+    /// review or a Human-in-the-Loop review is still live with its document in
+    /// place, and `Background` otherwise. Codex hooks do not report background
+    /// task IDs, so its review markers also qualify for this display state.
     /// Notifications, `auto_pause`, `auto_compact`, and `sweep` read persisted
     /// status or `has_pending_bg_tasks` directly and must not switch to this.
     pub fn display_status(&self) -> DisplayStatus {
-        let has_pending_bg_tasks = self.has_pending_bg_tasks();
-        let has_review_wait_marker =
-            self.is_waiting_for_crit_review() || !self.pending_human_review_ids.is_empty();
-        let codex_review_wait = self.engine == Engine::Codex && has_review_wait_marker;
-
-        if self.status == SessionStatus::Stopped && (has_pending_bg_tasks || codex_review_wait) {
-            return if has_review_wait_marker {
-                DisplayStatus::WaitingInput
-            } else {
-                DisplayStatus::Background
-            };
+        // Checking a marker inspects a process, a lock file, and the document,
+        // and the TUI calls this for every session on each redraw.
+        if self.status == SessionStatus::Stopped
+            && (self.has_pending_bg_tasks() || self.engine == Engine::Codex)
+        {
+            if self.is_waiting_for_crit_review()
+                || self
+                    .pending_human_review_ids
+                    .iter()
+                    .any(|id| is_displayable_review_marker(id))
+            {
+                return DisplayStatus::WaitingInput;
+            }
+            if self.has_pending_bg_tasks() {
+                return DisplayStatus::Background;
+            }
         }
         if self.is_unread_stopped() {
             return DisplayStatus::UnreadStopped;
@@ -364,6 +375,142 @@ mod tests {
         }
 
         assert_eq!(session.display_status(), expected_status);
+    }
+
+    enum Editor {
+        Gone,
+        OwnerRunning,
+        HoldingLock,
+    }
+
+    enum Draft {
+        Written,
+        Deleted,
+    }
+
+    #[rstest]
+    #[case::codex_gone(
+        Engine::Codex,
+        false,
+        Some(()),
+        Editor::Gone,
+        Draft::Written,
+        DisplayStatus::Stopped
+    )]
+    #[case::codex_gone_unread(
+        Engine::Codex,
+        false,
+        None,
+        Editor::Gone,
+        Draft::Written,
+        DisplayStatus::UnreadStopped
+    )]
+    #[case::codex_gone_with_background_task(
+        Engine::Codex,
+        true,
+        Some(()),
+        Editor::Gone,
+        Draft::Written,
+        DisplayStatus::Background
+    )]
+    #[case::claude_gone_with_background_task(
+        Engine::Claude,
+        true,
+        Some(()),
+        Editor::Gone,
+        Draft::Written,
+        DisplayStatus::Background
+    )]
+    #[case::codex_owner_running(
+        Engine::Codex,
+        false,
+        Some(()),
+        Editor::OwnerRunning,
+        Draft::Written,
+        DisplayStatus::WaitingInput
+    )]
+    #[case::claude_owner_running_with_background_task(
+        Engine::Claude,
+        true,
+        Some(()),
+        Editor::OwnerRunning,
+        Draft::Written,
+        DisplayStatus::WaitingInput
+    )]
+    #[case::codex_holding_lock(
+        Engine::Codex,
+        false,
+        Some(()),
+        Editor::HoldingLock,
+        Draft::Written,
+        DisplayStatus::WaitingInput
+    )]
+    #[case::codex_owner_running_without_draft(
+        Engine::Codex,
+        false,
+        Some(()),
+        Editor::OwnerRunning,
+        Draft::Deleted,
+        DisplayStatus::Stopped
+    )]
+    #[case::claude_owner_running_with_background_task_without_draft(
+        Engine::Claude,
+        true,
+        Some(()),
+        Editor::OwnerRunning,
+        Draft::Deleted,
+        DisplayStatus::Background
+    )]
+    #[case::codex_holding_lock_without_draft(
+        Engine::Codex,
+        false,
+        Some(()),
+        Editor::HoldingLock,
+        Draft::Deleted,
+        DisplayStatus::Stopped
+    )]
+    fn only_the_marker_of_an_open_review_keeps_a_stopped_session_waiting(
+        #[case] engine: Engine,
+        #[case] has_background_task: bool,
+        #[case] read_marker: Option<()>,
+        #[case] editor: Editor,
+        #[case] draft: Draft,
+        #[case] expected: DisplayStatus,
+    ) {
+        let temp_dir = tempfile::TempDir::new().expect("temp dir creation should succeed");
+        let draft_path = temp_dir.path().join("draft.md");
+        if matches!(draft, Draft::Written) {
+            std::fs::write(&draft_path, "Fixture draft.").expect("draft should be written");
+        }
+        let pid = std::process::id();
+        let process_started_at = match editor {
+            Editor::OwnerRunning => crate::infra::process::process_start_time(pid)
+                .expect("own process start time should be readable"),
+            Editor::Gone | Editor::HoldingLock => "exited".to_string(),
+        };
+        let _lock = matches!(editor, Editor::HoldingLock).then(|| {
+            crate::shared::human_in_the_loop::LockGuard::acquire(&draft_path)
+                .expect("review lock should be acquired")
+        });
+        let mut session = session(SessionStatus::Stopped, read_marker.map(|()| Utc::now()));
+        session.engine = engine;
+        if has_background_task {
+            session.pending_bg_task_ids.insert("task-1".to_string());
+        }
+        session.pending_human_review_ids.insert(
+            [
+                "review-id",
+                "v3",
+                "123",
+                &draft_path.display().to_string(),
+                "",
+                &pid.to_string(),
+                &process_started_at,
+            ]
+            .join("\0"),
+        );
+
+        assert_eq!(session.display_status(), expected);
     }
 
     #[rstest]

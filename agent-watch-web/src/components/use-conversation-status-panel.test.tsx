@@ -915,7 +915,35 @@ it('saves the edited document and sends the same edits before finishing review',
   ])
 })
 
-it('sends new issue approval through the existing review finish API', async () => {
+it.each([
+  {
+    button: 'Create issue',
+    request: {
+      url: '/api/sessions/fixture-session/review-document/action',
+      method: 'POST',
+      body: {
+        id: 'fixture-new-issue',
+        revision: 'fixture-revision-a',
+        frontmatter: { title: 'Fixture issue title', submit: true },
+        body: 'Fixture issue body.',
+        action: 'create_issue',
+      },
+    },
+  },
+  {
+    button: 'Send back',
+    request: {
+      url: '/api/sessions/fixture-session/review-document/finish',
+      method: 'POST',
+      body: {
+        id: 'fixture-new-issue',
+        revision: 'fixture-revision-a',
+        frontmatter: { title: 'Fixture issue title', submit: false },
+        body: 'Fixture issue body.',
+      },
+    },
+  },
+])('sends the $button request of a new issue draft', async (testCase) => {
   const requests: { url: string; method: string; body: unknown }[] = []
   const fetcher = vi.fn<typeof fetch>((input, init) => {
     const url = requestUrl(input)
@@ -929,7 +957,7 @@ it('sends new issue approval through the existing review finish API', async () =
           ? {
               id: 'fixture-new-issue',
               revision: 'fixture-revision-a',
-              frontmatter: { title: 'Fixture issue title', submit: false },
+              frontmatter: { title: 'Fixture issue title', submit: true },
               body: 'Fixture issue body.',
             }
           : { success: true, revision: 'fixture-revision-b' },
@@ -961,9 +989,7 @@ it('sends new issue approval through the existing review finish API', async () =
   )
 
   await act(async () => {
-    await page.getByRole('button', { name: 'Edit', exact: true }).click()
-    await page.getByRole('checkbox', { name: 'submit' }).click()
-    await page.getByRole('button', { name: 'Finish' }).click()
+    await page.getByRole('button', { name: testCase.button }).click()
   })
   await waitForState(() => requests.length === 2)
 
@@ -973,16 +999,7 @@ it('sends new issue approval through the existing review finish API', async () =
       method: 'GET',
       body: null,
     },
-    {
-      url: '/api/sessions/fixture-session/review-document/finish',
-      method: 'POST',
-      body: {
-        id: 'fixture-new-issue',
-        revision: 'fixture-revision-a',
-        frontmatter: { title: 'Fixture issue title', submit: true },
-        body: 'Fixture issue body.',
-      },
-    },
+    testCase.request,
   ])
 })
 

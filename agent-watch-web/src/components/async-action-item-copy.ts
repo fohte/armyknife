@@ -295,6 +295,8 @@ function reviewDocumentConflictCopy(actionLabel: string | undefined) {
         return 'Did not post replies · draft was rewritten'
       case 'Update issue':
         return 'Did not update issue · draft was rewritten'
+      case 'Create issue':
+        return 'Did not create issue · draft was rewritten'
       case 'Save draft':
         return 'Did not save draft · draft was rewritten'
       case 'Send back':

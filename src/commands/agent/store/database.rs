@@ -158,16 +158,15 @@ pub(super) enum StoredSession {
 }
 
 pub(crate) fn open_connection(sessions_dir: &Path) -> Result<Connection> {
-    open_connection_with_options(sessions_dir, BUSY_TIMEOUT, true)
+    open_connection_with_options(sessions_dir, true)
 }
 
 pub(crate) fn open_usage_connection(sessions_dir: &Path) -> Result<Connection> {
-    open_connection_with_options(sessions_dir, Duration::from_millis(100), false)
+    open_connection_with_options(sessions_dir, false)
 }
 
 fn open_connection_with_options(
     sessions_dir: &Path,
-    busy_timeout: Duration,
     import_legacy_data: bool,
 ) -> Result<Connection> {
     fs::create_dir_all(sessions_dir)
@@ -176,7 +175,7 @@ fn open_connection_with_options(
     let database_path = sessions_dir.join("sessions.db");
     let mut connection = Connection::open(&database_path)
         .with_context(|| format!("opening session database {}", database_path.display()))?;
-    connection.busy_timeout(busy_timeout)?;
+    connection.busy_timeout(BUSY_TIMEOUT)?;
     connection.pragma_update(None, "journal_mode", "WAL")?;
     initialization::run(&mut connection, sessions_dir, import_legacy_data)?;
 
@@ -434,6 +433,12 @@ impl SessionLock {
 
     pub(crate) fn has_incomplete_todos(&self) -> Result<bool> {
         has_incomplete_todos(&self.connection, &self.session_id)
+    }
+
+    /// Stays uncommitted until the record is saved or deleted through this lock.
+    pub(crate) fn withdraw_incomplete_todos(&self) -> Result<()> {
+        self.ensure_transaction()?;
+        todos::withdraw_incomplete_todos(&self.connection, &self.session_id)
     }
 
     fn ensure_transaction(&self) -> Result<()> {

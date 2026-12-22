@@ -10,6 +10,8 @@ a agent new --worktree=sample-feature --prompt "Implement the sample feature"
 
 The branch name is resolved using the configured `agent.worktree.branch_prefix` (default: `fohte/`). When the branch already exists locally or on `origin`, armyknife checks it out; if it is already attached to a linked worktree, that worktree is reused. Otherwise, armyknife creates a branch from `--from` or the repository's `origin/main` or `origin/master` branch. Omitting the branch generates one from the prompt.
 
+A linked worktree is not reused while a session uses it, as defined in [Close or keep a worktree](#close-or-keep-a-worktree) and including the caller's own session, or while another launch in it is running or succeeded within the last 60 seconds. The command then fails before running any hook or opening a window; choose a different branch name, or close the session with `a agent close <session-id> --keep-worktree`. Outside watch-web, a session started without a prompt is not recorded as live until its first prompt, so its worktree can be reused once those 60 seconds have passed.
+
 The new worktree is placed under the repository's configured `agent.worktree.dir`. Use `a config get agent.worktree` to inspect effective settings and `docs/config-schema.json` for their descriptions and defaults.
 
 Worktree sessions use `agent.worktree.layout` for their tmux window. For a Codex launch, panes configured with `claude` are changed to plain `codex`; existing `codex` panes and other commands are left as configured. See [profiles](profiles.md) for how the engine and launch settings are selected.

@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
+import { EndedQuestionCard } from '#components/ended-question-card'
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { ProposalCard } from '#components/proposal-card'
 import { QuestionCard } from '#components/question-card'
@@ -865,6 +866,39 @@ it('leaves a number shortcut to the proposal card that owns the target', () => {
     proposalCalls: [],
     selectedProposalOptions: [true, false],
     defaultPrevented: true,
+  })
+})
+
+it('ignores a number shortcut typed on an ended question', () => {
+  const onAnswer = vi.fn(() => Promise.resolve(true))
+  root ??= createRoot(container)
+  act(() => {
+    root?.render(
+      <>
+        <QuestionCard
+          {...props({ questions: singleChoiceQuestions, onAnswer })}
+        />
+        <EndedQuestionCard questions={singleChoiceQuestions} />
+      </>,
+    )
+  })
+  const endedRow = requireElement(
+    container.querySelector<HTMLButtonElement>('.chat-ended-question-toggle'),
+  )
+
+  const event = dispatchKey(endedRow, '1')
+
+  const snapshot = () => ({
+    answerableCards: container.querySelectorAll(
+      '[data-answerable-single-choice="true"]',
+    ).length,
+    answerCalls: onAnswer.mock.calls,
+    defaultPrevented: event.defaultPrevented,
+  })
+  expect(snapshot()).toEqual({
+    answerableCards: 1,
+    answerCalls: [],
+    defaultPrevented: false,
   })
 })
 

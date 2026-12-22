@@ -77,6 +77,7 @@ mod web_ui;
 mod window_status;
 pub(crate) mod work_type_cmd;
 pub(crate) mod work_types;
+mod worktree_usage;
 
 use clap::{Command as ClapCommand, CommandFactory, Subcommand};
 

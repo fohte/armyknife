@@ -120,6 +120,7 @@ mod tests {
             ChatItem::Assistant {
                 id: Some(format!("message-{index}")),
                 text: format!("message text {index}"),
+                timestamp: None,
             }
         }
     }
