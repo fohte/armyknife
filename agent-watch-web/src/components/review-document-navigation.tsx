@@ -91,15 +91,9 @@ export function ReviewDocumentNavigation({
           {notices == null ? null : (
             <div className="review-document-navigation-notices">{notices}</div>
           )}
-          {hideTitle ? (
-            description === null ? null : (
-              <div className="review-document-heading">
-                <p className="review-document-description">{description}</p>
-              </div>
-            )
-          ) : (
+          {hideTitle && description === null ? null : (
             <div className="review-document-heading">
-              {summary.kind === 'pr_draft' ? (
+              {hideTitle ? null : summary.kind === 'pr_draft' ? (
                 <label className="review-document-title-field">
                   <span className="review-document-title-label">
                     PR title <code>title</code>
