@@ -6,7 +6,7 @@ use clap::{Args, Subcommand};
 use serde::{Deserialize, Serialize};
 
 use super::error::CcError;
-use super::{delegated_request_notification, store};
+use super::{card_ref, delegated_request_notification, store};
 use crate::shared::env_var::EnvVars;
 
 #[derive(Subcommand, Clone, PartialEq, Eq)]
@@ -54,7 +54,8 @@ pub struct AddArgs {}
 
 #[derive(Args, Clone, PartialEq, Eq)]
 pub struct EditArgs {
-    /// Sequence number printed when the proposal was recorded
+    /// Number of the proposal, as `4` or `proposal-4`
+    #[arg(value_parser = |value: &str| card_ref::parse_seq(value, "proposal-"))]
     seq: i64,
 }
 
@@ -62,13 +63,15 @@ pub struct EditArgs {
 pub struct GetArgs {
     /// Session ID that owns the proposal
     session_id: String,
-    /// Sequence number printed when the proposal was recorded
+    /// Number of the proposal, as `4` or `proposal-4`
+    #[arg(value_parser = |value: &str| card_ref::parse_seq(value, "proposal-"))]
     seq: i64,
 }
 
 #[derive(Args, Clone, PartialEq, Eq)]
 pub struct WithdrawArgs {
-    /// Sequence number printed when the proposal was recorded
+    /// Number of the proposal, as `4` or `proposal-4`
+    #[arg(value_parser = |value: &str| card_ref::parse_seq(value, "proposal-"))]
     seq: i64,
     /// Optional reason for withdrawing the proposal
     #[arg(long)]
@@ -172,7 +175,7 @@ fn edit(args: &EditArgs) -> Result<()> {
     let sessions_dir = store::sessions_dir()?;
     let stdin = std::io::stdin();
     edit_proposal(&sessions_dir, &session_id, args.seq, stdin.lock())?;
-    println!("Edited proposal {}", args.seq);
+    println!("Edited proposal-{}", args.seq);
     Ok(())
 }
 
@@ -198,7 +201,7 @@ fn withdraw(args: &WithdrawArgs) -> Result<()> {
         args.seq,
         args.comment.as_deref(),
     )?;
-    println!("Withdrew proposal {}", args.seq);
+    println!("Withdrew proposal-{}", args.seq);
     Ok(())
 }
 
@@ -238,7 +241,7 @@ fn add() -> Result<()> {
         },
     )? {
         delegated_request_notification::RequestOutcome::Recorded(seq) => {
-            println!("Recorded proposal {seq}")
+            println!("Recorded proposal-{seq}")
         }
         delegated_request_notification::RequestOutcome::Forwarded => {
             println!(
@@ -316,6 +319,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use clap::Parser;
+    use clap::error::ErrorKind;
     use indoc::indoc;
     use rstest::{fixture, rstest};
     use serde_json::Value;
@@ -805,11 +809,13 @@ mod tests {
     }
 
     #[rstest]
-    fn parses_the_withdraw_command_and_optional_comment() {
+    #[case::number("3")]
+    #[case::reference("proposal-3")]
+    fn parses_the_withdraw_command_and_optional_comment(#[case] seq: &str) {
         let cli = ProposalCli::try_parse_from([
             "proposal",
             "withdraw",
-            "3",
+            seq,
             "--comment",
             "No longer needed.",
         ])
@@ -824,8 +830,10 @@ mod tests {
     }
 
     #[rstest]
-    fn parses_the_edit_command_sequence() {
-        let cli = ProposalCli::try_parse_from(["proposal", "edit", "3"])
+    #[case::number("3")]
+    #[case::reference("proposal-3")]
+    fn parses_the_edit_command_sequence(#[case] seq: &str) {
+        let cli = ProposalCli::try_parse_from(["proposal", "edit", seq])
             .expect("edit arguments should parse");
         let actual = match cli.command {
             ProposalCommands::Edit(args) => args.seq,
@@ -838,8 +846,10 @@ mod tests {
     }
 
     #[rstest]
-    fn parses_the_get_command_session_and_sequence() {
-        let cli = ProposalCli::try_parse_from(["proposal", "get", "session-b", "4"])
+    #[case::number("4")]
+    #[case::reference("proposal-4")]
+    fn parses_the_get_command_session_and_sequence(#[case] seq: &str) {
+        let cli = ProposalCli::try_parse_from(["proposal", "get", "session-b", seq])
             .expect("get arguments should parse");
         let actual = match cli.command {
             ProposalCommands::Get(args) => (args.session_id, args.seq),
@@ -849,6 +859,18 @@ mod tests {
         };
 
         assert_eq!(actual, ("session-b".to_string(), 4));
+    }
+
+    #[rstest]
+    #[case::another_kind("todo-3")]
+    #[case::not_a_number("proposal-three")]
+    #[case::negative_number("proposal--3")]
+    fn rejects_a_sequence_that_does_not_name_a_proposal(#[case] seq: &str) {
+        let error = ProposalCli::try_parse_from(["proposal", "edit", seq])
+            .err()
+            .map(|error| error.kind());
+
+        assert_eq!(error, Some(ErrorKind::ValueValidation));
     }
 
     #[rstest]

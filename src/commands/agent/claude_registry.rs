@@ -47,15 +47,20 @@ fn parse_registry_file<'de, T: Deserialize<'de>>(content: &'de str) -> serde_jso
 
 /// Reads every `~/.claude/sessions/*.json` file into a `session_id ->
 /// RegistryEntry` map, keeping only the most recently started entry per
-/// `session_id` (see `RegistryEntry::started_at`). Files that don't parse
-/// (unrelated `.lock`/`.key` companions, a corrupted or future/incompatible
-/// format) are silently skipped rather than failing the whole scan --
-/// callers treat a missing entry as "unresolvable".
-fn load_registry_entries_in(home: &Path) -> HashMap<String, RegistryEntry> {
+/// `session_id` (see `RegistryEntry::started_at`) among those `is_running`
+/// accepts. Files that can't be read or parsed (unrelated `.lock`/`.key`
+/// companions, a corrupted or future/incompatible format) are skipped, so their
+/// sessions look unregistered; only a failure to list the directory is an error.
+fn load_registry_entries_in(
+    home: &Path,
+    is_running: impl Fn(&RegistryEntry) -> bool,
+) -> std::io::Result<HashMap<String, RegistryEntry>> {
     let dir = home.join(".claude").join("sessions");
 
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return HashMap::new();
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(HashMap::new()),
+        Err(error) => return Err(error),
     };
 
     let mut best: HashMap<String, RegistryEntry> = HashMap::new();
@@ -72,6 +77,9 @@ fn load_registry_entries_in(home: &Path) -> HashMap<String, RegistryEntry> {
         let Ok(parsed) = parse_registry_file::<RegistryEntry>(&content) else {
             continue;
         };
+        if !is_running(&parsed) {
+            continue;
+        }
 
         let is_older = best
             .get(&parsed.session_id)
@@ -81,21 +89,54 @@ fn load_registry_entries_in(home: &Path) -> HashMap<String, RegistryEntry> {
         }
     }
 
-    best
+    Ok(best)
+}
+
+/// Whether the process that wrote `entry` still runs. A process that started
+/// after the entry was written took over the pid of one that exited.
+fn is_registrant_running(entry: &RegistryEntry) -> bool {
+    if !crate::infra::process::is_process_alive(entry.pid) {
+        return false;
+    }
+    let registered_at = entry
+        .started_at
+        .and_then(|millis| i64::try_from(millis).ok())
+        .and_then(DateTime::from_timestamp_millis);
+    let Some((registered_at, process_started_at)) =
+        registered_at.zip(crate::infra::process::process_started_at(entry.pid))
+    else {
+        return true;
+    };
+    let resolution =
+        TimeDelta::milliseconds(1).max(crate::infra::process::process_start_time_resolution());
+    process_started_at.signed_duration_since(registered_at) <= resolution
+}
+
+/// Whether a running Claude Code process has registered `session_id`. Fails
+/// when the registry cannot be read, which does not mean that none has.
+pub(crate) fn has_running_process(session_id: &str) -> anyhow::Result<bool> {
+    let home = crate::shared::dirs::home_dir().context("failed to find the home directory")?;
+    let entries = load_registry_entries_in(&home, is_registrant_running)
+        .context("failed to read the Claude Code session registry")?;
+    Ok(entries.contains_key(session_id))
 }
 
 /// Reads every `~/.claude/sessions/*.json` file and returns a
-/// `session_id -> name` map. Entries with no name are skipped -- callers
-/// treat a missing entry as "name unresolvable".
+/// `session_id -> name` map of running processes. Entries with no name are
+/// skipped -- callers treat a missing entry as "name unresolvable".
 pub fn load_name_map() -> HashMap<String, String> {
     let Some(home) = crate::shared::dirs::home_dir() else {
         return HashMap::new();
     };
-    load_name_map_in(&home)
+    load_name_map_in(&home, is_registrant_running)
 }
 
-fn load_name_map_in(home: &Path) -> HashMap<String, String> {
-    load_registry_entries_in(home)
+fn load_name_map_in(
+    home: &Path,
+    is_running: impl Fn(&RegistryEntry) -> bool,
+) -> HashMap<String, String> {
+    load_registry_entries_in(home, is_running)
+        .unwrap_or_default()
         .into_iter()
         .filter_map(|(session_id, entry)| {
             entry
@@ -124,18 +165,23 @@ pub struct PeerConnection {
 /// session ID is unknown).
 pub fn load_peer_connection(session_id: &str) -> Option<PeerConnection> {
     let home = crate::shared::dirs::home_dir()?;
-    load_peer_connection_in(&home, session_id)
+    load_peer_connection_in(&home, session_id, is_registrant_running)
 }
 
 /// Looks up the newest registry entry whose tmux location exactly matches
 /// `tmux`, such as `session:@12.%34`.
 pub fn load_peer_connection_by_tmux(tmux: &str) -> Option<PeerConnection> {
     let home = crate::shared::dirs::home_dir()?;
-    load_peer_connection_by_tmux_in(&home, tmux)
+    load_peer_connection_by_tmux_in(&home, tmux, is_registrant_running)
 }
 
-fn load_peer_connection_by_tmux_in(home: &Path, tmux: &str) -> Option<PeerConnection> {
-    load_registry_entries_in(home)
+fn load_peer_connection_by_tmux_in(
+    home: &Path,
+    tmux: &str,
+    is_running: impl Fn(&RegistryEntry) -> bool,
+) -> Option<PeerConnection> {
+    load_registry_entries_in(home, is_running)
+        .unwrap_or_default()
         .into_values()
         .filter(|entry| entry.tmux.as_deref() == Some(tmux))
         .max_by_key(|entry| entry.started_at)
@@ -265,8 +311,13 @@ fn has_remote_control_in(home: &Path, pid: u32) -> anyhow::Result<bool> {
         .is_some_and(|id| !id.is_empty()))
 }
 
-fn load_peer_connection_in(home: &Path, session_id: &str) -> Option<PeerConnection> {
-    load_registry_entries_in(home)
+fn load_peer_connection_in(
+    home: &Path,
+    session_id: &str,
+    is_running: impl Fn(&RegistryEntry) -> bool,
+) -> Option<PeerConnection> {
+    load_registry_entries_in(home, is_running)
+        .unwrap_or_default()
         .remove(session_id)
         .map(|entry| PeerConnection {
             session_id: entry.session_id,
@@ -435,7 +486,7 @@ mod tests {
         let home = TempDir::new().unwrap();
         write_files(home.path(), files);
 
-        let map = load_name_map_in(home.path());
+        let map = load_name_map_in(home.path(), |_| true);
 
         assert_eq!(map, expected_map(expected));
     }
@@ -444,9 +495,89 @@ mod tests {
     fn load_name_map_in_returns_empty_when_sessions_dir_is_missing() {
         let home = TempDir::new().unwrap();
 
-        let map = load_name_map_in(home.path());
+        let map = load_name_map_in(home.path(), |_| true);
 
         assert_eq!(map, HashMap::new());
+    }
+
+    #[test]
+    fn entries_of_processes_that_are_gone_do_not_resolve() {
+        let home = TempDir::new().unwrap();
+        let own = std::process::id();
+        let gone = u32::MAX;
+        write_files(
+            home.path(),
+            &[
+                (
+                    "1.json",
+                    &format!(r#"{{"pid":{gone},"sessionId":"exited","name":"exited"}}"#),
+                ),
+                // Registered before this process, which now holds the pid, started.
+                (
+                    "2.json",
+                    &format!(
+                        r#"{{"pid":{own},"sessionId":"reused","name":"reused","startedAt":1000}}"#
+                    ),
+                ),
+                (
+                    "3.json",
+                    &format!(r#"{{"pid":{own},"sessionId":"resumed","name":"running"}}"#),
+                ),
+                // Newer than the running entry of the same session.
+                (
+                    "4.json",
+                    &format!(
+                        r#"{{"pid":{gone},"sessionId":"resumed","name":"newer","startedAt":2000}}"#
+                    ),
+                ),
+            ],
+        );
+
+        let map = load_name_map_in(home.path(), is_registrant_running);
+
+        assert_eq!(map, expected_map(&[("resumed", "running")]));
+    }
+
+    #[rstest]
+    #[case::registered_after_the_process_started(std::process::id(), Some(1_000), true)]
+    #[case::registered_before_the_process_started(std::process::id(), Some(-60_000), false)]
+    #[case::no_registration_time(std::process::id(), None, true)]
+    #[case::exited_process(u32::MAX, None, false)]
+    fn registrant_runs_unless_it_exited_or_lost_its_pid(
+        #[case] pid: u32,
+        #[case] registered_after_millis: Option<i64>,
+        #[case] expected: bool,
+    ) {
+        let own_start = crate::infra::process::process_started_at(std::process::id())
+            .expect("own start time")
+            .timestamp_millis();
+        let entry = RegistryEntry {
+            session_id: "aaa".to_string(),
+            pid,
+            name: None,
+            started_at: registered_after_millis
+                .map(|offset| u64::try_from(own_start + offset).expect("positive timestamp")),
+            messaging_socket_path: None,
+            tmux: None,
+        };
+
+        assert_eq!(is_registrant_running(&entry), expected);
+    }
+
+    #[test]
+    fn load_registry_entries_in_fails_when_the_registry_cannot_be_read() {
+        let home = TempDir::new().unwrap();
+        fs::create_dir(home.path().join(".claude")).unwrap();
+        fs::write(home.path().join(".claude").join("sessions"), "").unwrap();
+
+        let result = load_registry_entries_in(home.path(), |_| true);
+
+        assert_eq!(
+            result
+                .map(|entries| entries.len())
+                .map_err(|error| error.kind()),
+            Err(std::io::ErrorKind::NotADirectory),
+        );
     }
 
     #[rstest]
@@ -517,7 +648,7 @@ mod tests {
         let home = TempDir::new().unwrap();
         write_files(home.path(), files);
 
-        let connection = load_peer_connection_in(home.path(), session_id);
+        let connection = load_peer_connection_in(home.path(), session_id, |_| true);
 
         assert_eq!(connection, expected);
     }
@@ -526,7 +657,7 @@ mod tests {
     fn load_peer_connection_in_returns_none_when_sessions_dir_is_missing() {
         let home = TempDir::new().unwrap();
 
-        let connection = load_peer_connection_in(home.path(), "aaa");
+        let connection = load_peer_connection_in(home.path(), "aaa", |_| true);
 
         assert_eq!(connection, None);
     }
@@ -592,7 +723,7 @@ mod tests {
         let home = TempDir::new().unwrap();
         write_files(home.path(), files);
 
-        let connection = load_peer_connection_by_tmux_in(home.path(), tmux);
+        let connection = load_peer_connection_by_tmux_in(home.path(), tmux, |_| true);
 
         assert_eq!(connection, expected);
     }

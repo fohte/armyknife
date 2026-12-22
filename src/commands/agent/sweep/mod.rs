@@ -22,7 +22,8 @@
 //! and confirm it as `Paused` there and then, rather than misreading the
 //! still-`Stopped` status as the user manually ending the session.
 //!
-//! Auto-pause only considers Stopped sessions. A separate pass closes idle
+//! Auto-pause only considers Stopped sessions. An earlier pass records active
+//! sessions whose process is gone as `Paused`. A separate pass closes idle
 //! Stopped or Paused sessions after their linked-worktree pull request merges.
 //! Another retries recent background completion notifications that could not be
 //! delivered, waking the session when it is Paused.
@@ -55,6 +56,7 @@ use crate::shared::log::short_run_id;
 mod bg_task_dir_cleanup;
 mod codex_turn_status;
 mod crit_cleanup;
+mod dead_sessions;
 mod deferred_stop;
 mod merged_close;
 mod pending_tasks;
@@ -148,6 +150,23 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
         "dead review-marker cleanup failed",
         &mut |warning| eprintln!("{warning}"),
     );
+    // Runs before the dead-session pass, which would otherwise pause a session
+    // whose failed turn has to reach its parent.
+    let codex_result = codex_turn_status::mark_finished_codex_sessions(
+        &sessions_dir,
+        &LiveTmuxStatusSyncer,
+        args.dry_run,
+        orphan_timeout,
+        &config.agent,
+    );
+    // Runs before the pause and redelivery passes so that both see dead
+    // sessions as `Paused`.
+    let dead_sessions_paused = recover_sweep_pass(
+        dead_sessions::pause_dead_sessions(&sessions_dir, args.dry_run),
+        "agent.sweep.dead_session_pause_failed",
+        "dead-session pause failed",
+        &mut |warning| eprintln!("{warning}"),
+    );
     let pause_pass = || -> Result<SweepReport> {
         let timeout = auto_pause::parse_duration(&timeout_str)
             .with_context(|| format!("invalid agent.auto_pause.timeout `{timeout_str}`"))?;
@@ -171,19 +190,10 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
             args.dry_run,
         )
     };
-    let codex_status_pass = || {
-        codex_turn_status::mark_finished_codex_sessions(
-            &sessions_dir,
-            &LiveTmuxStatusSyncer,
-            args.dry_run,
-            orphan_timeout,
-            &config.agent,
-        )
-    };
     let (report, codex_updates, merged_closed, redelivery_started) = run_sweep_passes(
         pause_enabled,
         pause_pass,
-        codex_status_pass,
+        || codex_result,
         || merged_close::close_merged_sessions(args.dry_run, &config.agent),
         || undelivered_redelivery::spawn_recent(&sessions_dir, args.dry_run),
         |warning| eprintln!("{warning}"),
@@ -228,6 +238,7 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
         bg_task_dirs_would_remove = bg_task_dir_cleanup.would_remove,
         crit_links_cleared,
         review_markers_cleared,
+        dead_sessions_paused,
         redelivery_started,
         deferred_stop_notifications,
         timeout = %timeout_str,
@@ -248,13 +259,15 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
         || bg_task_dir_cleanup.removed > 0
         || crit_links_cleared > 0
         || review_markers_cleared > 0
+        || dead_sessions_paused > 0
         || deferred_stop_notifications > 0
         || args.dry_run
     {
         eprintln!(
-            "[armyknife] agent sweep: scanned={} paused={} codex_failed={} codex_interrupted={} codex_orphaned={} merged_closed={} agent_tmpdirs_removed={} agent_tmpdirs_would_remove={} bg_task_dirs_removed={} bg_task_dirs_would_remove={} crit_links_cleared={} review_markers_cleared={} redelivery_started={} deferred_stop_notifications={} signaled={} waiting={} active={} (timeout={})",
+            "[armyknife] agent sweep: scanned={} paused={} dead_sessions_paused={} codex_failed={} codex_interrupted={} codex_orphaned={} merged_closed={} agent_tmpdirs_removed={} agent_tmpdirs_would_remove={} bg_task_dirs_removed={} bg_task_dirs_would_remove={} crit_links_cleared={} review_markers_cleared={} redelivery_started={} deferred_stop_notifications={} signaled={} waiting={} active={} (timeout={})",
             report.scanned,
             report.paused,
+            dead_sessions_paused,
             codex_updates.failed,
             codex_updates.interrupted,
             codex_updates.orphaned,
