@@ -85,9 +85,14 @@ function updateChatItems(
 export function applyConversationOperation(
   conversation: ConversationResponse,
   operation: SessionOperation,
+  conversationSessionId?: string,
 ): ConversationResponse {
   let messages = conversation.messages
   let total = conversation.total
+  let pendingDescendantCards = conversation.pendingDescendantCards
+  const ownsOperation =
+    conversationSessionId === undefined ||
+    operation.sessionId === conversationSessionId
   switch (operation.type) {
     case 'message': {
       const messageCountBefore = operation.messageCountBefore
@@ -151,33 +156,65 @@ export function applyConversationOperation(
       })
       break
     case 'proposal_answer':
-      messages = updateChatItems(messages, (message) =>
-        message.type === 'proposal' && message.seq === operation.seq
-          ? {
-              ...message,
-              answer: { choice: operation.choice, comment: operation.comment },
-              resolved: true,
-            }
-          : message,
+      if (ownsOperation) {
+        messages = updateChatItems(messages, (message) =>
+          message.type === 'proposal' && message.seq === operation.seq
+            ? {
+                ...message,
+                answer: {
+                  choice: operation.choice,
+                  comment: operation.comment,
+                },
+                resolved: true,
+              }
+            : message,
+        )
+      }
+      pendingDescendantCards = pendingDescendantCards?.filter(
+        (card) =>
+          !(
+            card.sessionId === operation.sessionId &&
+            card.item.type === 'proposal' &&
+            card.item.seq === operation.seq
+          ),
       )
       break
     case 'todo_resolve':
-      messages = updateChatItems(messages, (message) =>
-        message.type === 'todo' && message.seq === operation.seq
-          ? {
-              ...message,
-              completed: true,
-              resolution: operation.resolution,
-              comment: operation.comment,
-            }
-          : message,
+      if (ownsOperation) {
+        messages = updateChatItems(messages, (message) =>
+          message.type === 'todo' && message.seq === operation.seq
+            ? {
+                ...message,
+                completed: true,
+                resolution: operation.resolution,
+                comment: operation.comment,
+              }
+            : message,
+        )
+      }
+      pendingDescendantCards = pendingDescendantCards?.filter(
+        (card) =>
+          !(
+            card.sessionId === operation.sessionId &&
+            card.item.type === 'todo' &&
+            card.item.seq === operation.seq
+          ),
       )
       break
     case 'todo_fold':
-      messages = updateChatItems(messages, (message) =>
-        message.type === 'todo' && message.seq === operation.seq
-          ? { ...message, folded: operation.folded }
-          : message,
+      if (ownsOperation) {
+        messages = updateChatItems(messages, (message) =>
+          message.type === 'todo' && message.seq === operation.seq
+            ? { ...message, folded: operation.folded }
+            : message,
+        )
+      }
+      pendingDescendantCards = pendingDescendantCards?.map((card) =>
+        card.sessionId === operation.sessionId &&
+        card.item.type === 'todo' &&
+        card.item.seq === operation.seq
+          ? { ...card, item: { ...card.item, folded: operation.folded } }
+          : card,
       )
       break
     case 'permission_retry':
@@ -201,6 +238,7 @@ export function applyConversationOperation(
     ...conversation,
     messages,
     total,
+    ...(pendingDescendantCards === undefined ? {} : { pendingDescendantCards }),
     hasUnansweredProposal: messages.some(
       (message) =>
         message.type === 'proposal' &&
@@ -220,7 +258,36 @@ export function isConversationOperationConfirmed(
   conversation: ConversationResponse,
   operation: SessionOperation,
   actions: SessionActions | null,
+  conversationSessionId?: string,
 ) {
+  if (
+    conversationSessionId !== undefined &&
+    operation.sessionId !== conversationSessionId &&
+    (operation.type === 'proposal_answer' ||
+      operation.type === 'todo_resolve' ||
+      operation.type === 'todo_fold')
+  ) {
+    const card = conversation.pendingDescendantCards?.find(
+      (pendingCard) =>
+        pendingCard.sessionId === operation.sessionId &&
+        pendingCard.item.seq === operation.seq &&
+        ((operation.type === 'proposal_answer' &&
+          pendingCard.item.type === 'proposal') ||
+          ((operation.type === 'todo_resolve' ||
+            operation.type === 'todo_fold') &&
+            pendingCard.item.type === 'todo')),
+    )
+    if (
+      operation.type === 'proposal_answer' ||
+      operation.type === 'todo_resolve'
+    ) {
+      return card === undefined
+    }
+    return (
+      card?.item.type === 'todo' &&
+      (card.item.folded ?? false) === operation.folded
+    )
+  }
   switch (operation.type) {
     case 'message':
       return (

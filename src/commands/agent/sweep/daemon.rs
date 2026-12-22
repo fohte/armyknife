@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::thread;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use tokio::sync::mpsc;
 use tracing::Instrument;
@@ -22,9 +22,11 @@ use super::pause::{self, PauseContext, RETRY_AFTER, SweepReport, after};
 use super::schedule::Schedule;
 use super::{SweepArgs, codex_turn_status, deferred_stop, lock, recover_sweep_pass};
 use crate::infra::github::GitHubClient;
-use crate::infra::process::{process_start_time, wait_for_process_exit_event};
+use crate::infra::process::{exec_replace, process_start_time, wait_for_process_exit_event};
 use crate::shared::config::{self, Config};
+use crate::shared::executable_replacement::ReplacementWatch;
 use crate::shared::log::short_run_id;
+use crate::shared::run_journal;
 use followups::{Dirs, Followups};
 
 mod followups;
@@ -41,6 +43,7 @@ enum Event {
     /// GitHub ended the subscription to the pull request at this URL, which the
     /// watch of this generation followed.
     SubscriptionEnded(String, u64),
+    ExecutableReplaced,
 }
 
 struct Daemon {
@@ -62,8 +65,15 @@ struct Daemon {
 
 pub(super) async fn run(args: &SweepArgs) -> Result<()> {
     let sessions_dir = store::sessions_dir()?;
-    let _daemon_lock = lock::lock_daemon(&sessions_dir)?;
     let (events, mut received) = mpsc::unbounded_channel();
+    let startup = tracing::info_span!("agent.sweep", run_id = %short_run_id());
+    // Before the wait for the lock and the startup pass, so that a replacement
+    // during either is noticed.
+    let executable = std::env::current_exe()?;
+    startup.in_scope(|| report_replacement(&executable, events.clone()))?;
+    let daemon_lock = lock::lock_daemon(&sessions_dir)
+        .instrument(startup.clone())
+        .await?;
     // Watching and reading the revision both precede the startup pass, so that
     // nothing written while it runs is missed.
     let store_events = events.clone();
@@ -91,7 +101,6 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
 
     let config = config::load_config_or_default();
     let (auto_pause_on, value) = super::pause_setting(args, &config);
-    let startup = tracing::info_span!("agent.sweep", run_id = %short_run_id());
     let pause_timeout = if auto_pause_on {
         startup.in_scope(|| {
             recover_sweep_pass(
@@ -139,7 +148,8 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
 
     let mut woken_by = Vec::new();
     loop {
-        // No failure here may end the daemon: nothing would restart it.
+        // No failure of a pass may end the daemon: a restart would lose its
+        // schedule and retry counts.
         let wake_at = match lock::lock_pass(&daemon.sessions_dir).await {
             Ok(_pass_lock) => {
                 let wake_at = daemon.wake(&woken_by).await;
@@ -173,7 +183,33 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
         };
         woken_by.extend(first);
         woken_by.extend(std::iter::from_fn(|| received.try_recv().ok()));
+        // Here, between passes, so that none is cut off.
+        if woken_by.contains(&Event::ExecutableReplaced) {
+            let span = tracing::info_span!("agent.sweep", run_id = %short_run_id());
+            span.in_scope(|| tracing::info!(event = "agent.sweep.executable_replaced"));
+            run_journal::record_exec_handoff();
+            // The new daemon takes this lock, and exec alone would leave it held
+            // while a child that has not exec'd yet shares the file.
+            drop(daemon_lock);
+            let error = exec_replace(&executable, std::env::args_os().skip(1));
+            span.in_scope(|| tracing::warn!(event = "agent.sweep.restart_failed", %error));
+            return Err(error).context("restarting as the replaced executable");
+        }
     }
+}
+
+/// Sends `Event::ExecutableReplaced` once the file at `executable` is replaced,
+/// unless it cannot be watched.
+fn report_replacement(executable: &Path, events: mpsc::UnboundedSender<Event>) -> Result<()> {
+    let mut replacement = ReplacementWatch::start(executable)?;
+    tokio::spawn(
+        async move {
+            replacement.replaced().await;
+            let _ = events.send(Event::ExecutableReplaced);
+        }
+        .in_current_span(),
+    );
+    Ok(())
 }
 
 /// Marks the Codex sessions among `ids` whose turn failed or was interrupted.
@@ -219,6 +255,8 @@ impl Daemon {
                     &Event::SubscriptionEnded(ref url, generation) => {
                         self.followups.subscription_ended(url, generation, now);
                     }
+                    // `run` acts on it before it gets here.
+                    Event::ExecutableReplaced => {}
                 }
             }
             let mut read_again_at = None;
@@ -445,6 +483,7 @@ mod tests {
     use crate::commands::agent::sweep::pause::{Evaluation, Wait};
     use crate::commands::agent::test_support::deferred_stop_delegate;
     use crate::commands::agent::types::{Session, SessionStatus};
+    use crate::shared::testing::{ExecutableReplacement, executable_replacement};
 
     fn stopped(session_id: &str) -> Session {
         Session {
@@ -497,6 +536,26 @@ mod tests {
     /// Whole minutes from `start`, to compare times taken from the clock.
     fn minutes_from(start: DateTime<Utc>, at: Option<DateTime<Utc>>) -> Option<i64> {
         at.map(|at| (at - start).num_minutes())
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn reports_the_replacement_of_its_executable(
+        executable_replacement: ExecutableReplacement,
+    ) {
+        let ExecutableReplacement {
+            directory: _directory,
+            executable,
+            replacement,
+            ..
+        } = executable_replacement;
+        let (events, mut received) = mpsc::unbounded_channel();
+
+        report_replacement(&executable, events).expect("watch the executable");
+        fs::rename(&replacement, &executable).expect("replace the executable");
+        let event = tokio::time::timeout(Duration::from_secs(10), received.recv()).await;
+
+        assert_eq!(event.ok().flatten(), Some(Event::ExecutableReplaced));
     }
 
     #[rstest]

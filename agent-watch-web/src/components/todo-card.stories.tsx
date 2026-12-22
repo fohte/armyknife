@@ -64,12 +64,12 @@ export const TodoIsFoldedForLater: Story = {
 }
 
 export const TodoWasAddedFolded: Story = {
-  name: 'A to-do added folded is marked for a later check',
+  name: 'A to-do set later by the session shows who deferred it',
   args: { folded: true, addedFolded: true },
 }
 
 export const TodoWasAddedFoldedOnPhone: Story = {
-  name: 'A phone shows an added-folded to-do in two rows',
+  name: 'The phone shows a session-deferred to-do in two rows',
   args: { folded: true, addedFolded: true },
   parameters: { viewport: { defaultViewport: 'mobile1' } },
 }

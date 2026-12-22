@@ -81,6 +81,12 @@ export const Closed: Story = {
   decorators: [desktopViewport],
 }
 
+export const PhoneClosed: Story = {
+  name: 'The phone Labels field shows selected labels with an empty input',
+  args: { initialInputValue: '' },
+  decorators: [phoneViewport],
+}
+
 export const Disabled: Story = {
   name: 'The Labels field is disabled and labels cannot be removed',
   args: { disabled: true, initialInputValue: '' },

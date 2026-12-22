@@ -51,6 +51,7 @@ pub fn run_editor(
     editor_command_with_args(editor_command, file_path, window_title).status()
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ReviewEditorOutcome {
     Exited(ExitStatus),
     FinishRequested(u8),
@@ -90,15 +91,36 @@ pub(super) fn run_editor_for_review(
         file_path,
         window_title,
     ))?;
-    wait_for_editor_or_finish_request(&mut child, &mut finish_fifo_reader)
+    wait_for_editor_or_finish_request(&mut child, &mut finish_fifo_reader, file_path)
 }
 
 pub(super) fn wait_for_editor_or_finish_request(
     child: &mut impl ReviewEditorChild,
     finish_fifo_reader: &mut std::fs::File,
+    document_path: &Path,
+) -> super::Result<ReviewEditorOutcome> {
+    wait_for_editor_or_finish_request_with(child, finish_fifo_reader, document_path, |path| {
+        super::editor_has_unsaved_input(path)
+    })
+}
+
+pub(super) fn wait_for_editor_or_finish_request_with(
+    child: &mut impl ReviewEditorChild,
+    finish_fifo_reader: &mut std::fs::File,
+    document_path: &Path,
+    mut has_unsaved_input: impl FnMut(&Path) -> bool,
 ) -> super::Result<ReviewEditorOutcome> {
     loop {
         if let Some(signal) = super::try_read_fifo_byte(finish_fifo_reader)? {
+            if has_unsaved_input(document_path) {
+                if let Err(error) = super::try_signal_fifo_with_byte(
+                    &super::finish_ack_fifo_path(document_path),
+                    super::ReviewFinishAcknowledgement::UnsavedEditorInput.signal_byte(),
+                ) {
+                    tracing::warn!(%error, "failed to acknowledge rejected review finish request");
+                }
+                continue;
+            }
             child.terminate_and_wait()?;
             return Ok(ReviewEditorOutcome::FinishRequested(signal));
         }
@@ -461,9 +483,29 @@ fn create_ghostty_wrapper_script(
 
 #[cfg(test)]
 mod tests {
+    use std::process::ExitStatus;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::time::Duration;
+
     use rstest::rstest;
 
     use super::*;
+
+    struct WaitingChild {
+        terminations: Arc<AtomicUsize>,
+    }
+
+    impl ReviewEditorChild for WaitingChild {
+        fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
+            Ok(None)
+        }
+
+        fn terminate_and_wait(&mut self) -> std::io::Result<()> {
+            self.terminations.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
 
     #[rstest]
     #[case::nvim(
@@ -482,5 +524,67 @@ mod tests {
         let command = review_editor_command(editor_command, Path::new("/tmp/draft.md"), None);
 
         assert_eq!(command.get_args().collect::<Vec<_>>(), expected_args);
+    }
+
+    #[rstest]
+    #[case::watch_web_finish(b'0')]
+    #[case::watch_web_action(b'1')]
+    #[case::replies_pushed(b'p')]
+    #[case::threads_resolved(b't')]
+    #[case::pull_request_closed(b'c')]
+    #[case::pull_request_merged(b'm')]
+    fn keeps_the_editor_open_until_unsaved_input_is_cleared(#[case] signal: u8) {
+        let directory = tempfile::tempdir().expect("review directory should be created");
+        let document_path = directory.path().join("review.md");
+        let finish_fifo_path = super::super::finish_request_fifo_path(&document_path);
+        let finish_ack_fifo_path = super::super::finish_ack_fifo_path(&document_path);
+        super::super::create_fifo_at_path(&finish_fifo_path)
+            .expect("finish FIFO should be created");
+        super::super::create_fifo_at_path(&finish_ack_fifo_path)
+            .expect("acknowledgement FIFO should be created");
+        let mut finish_reader = super::super::open_fifo_reader(&finish_fifo_path)
+            .expect("finish FIFO should be opened");
+        let mut ack_reader = super::super::open_fifo_reader(&finish_ack_fifo_path)
+            .expect("acknowledgement FIFO should be opened");
+        let unsaved_input = Arc::new(AtomicBool::new(true));
+        let terminations = Arc::new(AtomicUsize::new(0));
+        let request_actor = {
+            let document_path = document_path.clone();
+            let unsaved_input = unsaved_input.clone();
+            let terminations = terminations.clone();
+            std::thread::spawn(move || {
+                let mut child = WaitingChild { terminations };
+                wait_for_editor_or_finish_request_with(
+                    &mut child,
+                    &mut finish_reader,
+                    &document_path,
+                    |_| unsaved_input.load(Ordering::SeqCst),
+                )
+            })
+        };
+
+        super::super::signal_fifo_with_byte(&finish_fifo_path, signal);
+        let rejected_ack = super::super::review_finish::wait_for_finish_ack(
+            &mut ack_reader,
+            Duration::from_secs(2),
+        )
+        .expect("unsaved request should be acknowledged");
+        let finish_fifo_remains = finish_fifo_path.exists();
+        unsaved_input.store(false, Ordering::SeqCst);
+        super::super::signal_fifo_with_byte(&finish_fifo_path, signal);
+        let accepted = request_actor
+            .join()
+            .expect("review editor waiter should exit")
+            .expect("clean request should finish the review");
+
+        assert_eq!(
+            (
+                rejected_ack,
+                finish_fifo_remains,
+                accepted,
+                terminations.load(Ordering::SeqCst),
+            ),
+            (b'2', true, ReviewEditorOutcome::FinishRequested(signal), 1,),
+        );
     }
 }

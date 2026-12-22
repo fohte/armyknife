@@ -870,6 +870,34 @@ it('leaves a number shortcut to the proposal card that owns the target', () => {
   })
 })
 
+it('leaves number shortcuts to the open pending proposal list', () => {
+  const onAnswer = vi.fn(() => Promise.resolve(true))
+  renderQuestion(
+    props({
+      sessionId: 'sample-session',
+      questions: singleChoiceQuestions,
+      keyboardActive: false,
+      onAnswer,
+    }),
+  )
+
+  const event = dispatchKey(window, '2')
+
+  function getShortcutState() {
+    return {
+      answerCalls: onAnswer.mock.calls,
+      selected: choiceButton('South').getAttribute('aria-pressed'),
+      defaultPrevented: event.defaultPrevented,
+    }
+  }
+
+  expect(getShortcutState()).toEqual({
+    answerCalls: [],
+    selected: 'false',
+    defaultPrevented: false,
+  })
+})
+
 it('ignores a number shortcut typed on an ended question', () => {
   const onAnswer = vi.fn(() => Promise.resolve(true))
   root ??= createRoot(container)

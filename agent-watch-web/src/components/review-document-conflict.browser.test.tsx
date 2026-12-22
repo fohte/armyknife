@@ -160,8 +160,9 @@ it('keeps unsaved edits and shows the rewrite band after an external refresh', a
   await waitForState(() => documentRequests === 1)
   await waitForState(
     () =>
-      container.querySelector<HTMLInputElement>('[aria-label="Draft title"]')
-        ?.value === 'Original title',
+      container.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="Draft title"]',
+      )?.value === 'Original title',
   )
   await editDraft('My title', 'My draft body.')
   externalRewrite = true
@@ -174,8 +175,8 @@ it('keeps unsaved edits and shows the rewrite band after an external refresh', a
   )
 
   const snapshot = () => ({
-    title: container.querySelector<HTMLInputElement>(
-      '[aria-label="Draft title"]',
+    title: container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Draft title"]',
     )?.value,
     body: container.querySelector('.review-document-body')?.textContent,
     banner: normalizeBannerText(
@@ -217,8 +218,9 @@ it('keeps edited fields on the latest revision and saves them when Keep my versi
   await waitForState(() => documentRequests === 1)
   await waitForState(
     () =>
-      container.querySelector<HTMLInputElement>('[aria-label="Draft title"]')
-        ?.value === 'Original title',
+      container.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="Draft title"]',
+      )?.value === 'Original title',
   )
   await editDraft('My title', 'My draft body.')
   act(() => {
@@ -488,8 +490,9 @@ it('loads the latest draft and keeps the prior edits available after Use latest 
   await waitForState(() => documentRequests === 1)
   await waitForState(
     () =>
-      container.querySelector<HTMLInputElement>('[aria-label="Draft title"]')
-        ?.value === 'Original title',
+      container.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="Draft title"]',
+      )?.value === 'Original title',
   )
   await editDraft('My title', '- My draft body.')
   act(() => {
@@ -511,8 +514,8 @@ it('loads the latest draft and keeps the prior edits available after Use latest 
   )
 
   const snapshot = () => ({
-    title: container.querySelector<HTMLInputElement>(
-      '[aria-label="Draft title"]',
+    title: container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Draft title"]',
     )?.value,
     body: container.querySelector('.review-document-body')?.textContent,
     previousEdits: Array.from(
@@ -578,8 +581,9 @@ it('keeps edits from each re-edit available after another rewrite', async () => 
   await waitForState(() => documentRequests === 1)
   await waitForState(
     () =>
-      container.querySelector<HTMLInputElement>('[aria-label="Draft title"]')
-        ?.value === 'Original title',
+      container.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="Draft title"]',
+      )?.value === 'Original title',
   )
   await editDraft('My title', '- My draft body.')
   act(() => {
@@ -607,8 +611,8 @@ it('keeps edits from each re-edit available after another rewrite', async () => 
   })
 
   const snapshot = () => ({
-    title: container.querySelector<HTMLInputElement>(
-      '[aria-label="Draft title"]',
+    title: container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Draft title"]',
     )?.value,
     body: container.querySelector('.review-document-body')?.textContent,
     previousEdits: Array.from(
@@ -669,8 +673,9 @@ it('shows a PR conflict toast whose Compare button opens the draft comparison', 
   await waitForState(() => documentRequests === 1)
   await waitForState(
     () =>
-      container.querySelector<HTMLInputElement>('[aria-label="Draft title"]')
-        ?.value === 'Original title',
+      container.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="Draft title"]',
+      )?.value === 'Original title',
   )
   await editDraft('My title', 'Opening line.\nMy middle line.\nClosing line.')
   await act(async () => {
@@ -826,8 +831,9 @@ it('shows the latest draft refresh failure after Create PR reports a conflict', 
   await waitForState(() => documentRequests === 1)
   await waitForState(
     () =>
-      container.querySelector<HTMLInputElement>('[aria-label="Draft title"]')
-        ?.value === 'Original title',
+      container.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="Draft title"]',
+      )?.value === 'Original title',
   )
   await editDraft('My title', 'My draft body.')
   await act(async () => {
@@ -906,8 +912,9 @@ it('keeps a loaded comparison visible when a focus refresh fails', async () => {
   await waitForState(() => documentRequests === 1)
   await waitForState(
     () =>
-      container.querySelector<HTMLInputElement>('[aria-label="Draft title"]')
-        ?.value === 'Original title',
+      container.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="Draft title"]',
+      )?.value === 'Original title',
   )
   await editDraft('My title', 'My draft body.')
   act(() => {
