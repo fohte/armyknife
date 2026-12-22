@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
+use super::super::worktree_usage::path_is_within_worktree;
 use super::child;
 use super::children::plan_worktree_children_to_close;
 use super::{CloseArgs, CloseRuntime, Engine, EnvVars, LiveCloseRuntime, Session, SessionStatus};
@@ -490,14 +491,6 @@ fn is_caller_pane_session(session: &Session, current_pane_id: Option<&str>) -> b
 pub(super) fn linked_worktree_root(path: &Path) -> Option<PathBuf> {
     let repo = GitRepo::open_at(path).ok()?;
     repo.is_worktree().then(|| repo.workdir().to_path_buf())
-}
-
-pub(super) fn path_is_within_worktree(path: &Path, worktree_root: &Path) -> bool {
-    let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let worktree_root = worktree_root
-        .canonicalize()
-        .unwrap_or_else(|_| worktree_root.to_path_buf());
-    path.starts_with(worktree_root)
 }
 
 fn select_worktree_sessions<'a>(sessions: &'a [Session], worktree_root: &Path) -> Vec<&'a Session> {
