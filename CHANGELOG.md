@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.1.1166](https://github.com/fohte/armyknife/compare/v0.1.1165...v0.1.1166) (2026-12-22)
+
+
+### Bug Fixes
+
+* **agent:** check the owner of a reused tmux pane ([#2855](https://github.com/fohte/armyknife/issues/2855)) ([f4ba7ca](https://github.com/fohte/armyknife/commit/f4ba7ca141564114afb7cb951600b0847857bae0))
+
+## [0.1.1165](https://github.com/fohte/armyknife/compare/v0.1.1164...v0.1.1165) (2026-12-22)
+
+
+### Bug Fixes
+
+* **agent:** bind Codex panes before the first turn ([#2851](https://github.com/fohte/armyknife/issues/2851)) ([1a42e65](https://github.com/fohte/armyknife/commit/1a42e657477ef0fff7fa13fc0616171ca74e3dec))
+* **agent:** stop showing killed reviews as waiting ([#2849](https://github.com/fohte/armyknife/issues/2849)) ([850ad67](https://github.com/fohte/armyknife/commit/850ad67040703c8ff2dc5a34c386af92b1f3abf6))
+* **agent:** wait 5s for the lock on usage writes ([#2850](https://github.com/fohte/armyknife/issues/2850)) ([a4f35e7](https://github.com/fohte/armyknife/commit/a4f35e74bd3e73b486bddbcf9c5f0a2f2c695a41))
+* **review:** make exit codes tell whether to push ([#2852](https://github.com/fohte/armyknife/issues/2852)) ([1b42496](https://github.com/fohte/armyknife/commit/1b42496a83a10a2ee7cb6dff99a5a364aff2e933))
+
+## [0.1.1164](https://github.com/fohte/armyknife/compare/v0.1.1163...v0.1.1164) (2026-12-22)
+
+
+### Bug Fixes
+
+* **agent:** preserve declared status on compaction ([#2845](https://github.com/fohte/armyknife/issues/2845)) ([d0e90df](https://github.com/fohte/armyknife/commit/d0e90dfa370912bf521d6e7a376651cfa7fdd6bc))
+
 ## [0.1.1163](https://github.com/fohte/armyknife/compare/v0.1.1162...v0.1.1163) (2026-12-16)
 
 

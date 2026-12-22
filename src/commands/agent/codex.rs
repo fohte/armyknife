@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 use clap::Args;
 
 use super::codex_steer;
-use super::types::{TMUX_SESSION_OPTION, resolve_session_option};
+use super::types::resolve_session_option;
 use crate::infra::tmux;
 use crate::shared::command::{self, find_command_path};
 use crate::shared::env_var::EnvVars;
@@ -68,8 +68,7 @@ pub fn run(args: &CodexArgs) -> Result<()> {
                 client.wait_for_thread_started_with_timeout(&cwd, THREAD_STARTED_TIMEOUT);
             match thread_id {
                 Ok(thread_id) => {
-                    if let Err(error) =
-                        tmux::set_pane_option(&pane_id, TMUX_SESSION_OPTION, &thread_id)
+                    if let Err(error) = super::hook::bind_codex_thread_to_pane(&pane_id, &thread_id)
                     {
                         tracing::warn!(
                             event = "agent.codex.thread_binding.err",

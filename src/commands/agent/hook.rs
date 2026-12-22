@@ -36,10 +36,12 @@ use crate::shared::config::Config;
 use crate::shared::env_var::{EnvVars, parse_ancestor_session_ids};
 use crate::shared::log::short_run_id;
 
+mod agent_status;
 mod background_tasks;
 mod config_cache;
 mod delegated_question;
 mod pane_binding;
+mod pane_takeover;
 pub(super) mod permission_notification;
 mod permission_request;
 mod permission_retry;
@@ -68,6 +70,7 @@ use self::config_cache::{
     HookConfigCache, PersistentSkillSessionHint, cached_hook_config, new_hook_config_cache,
     persistent_skill_session, remember_persistent_skill_session,
 };
+use self::pane_takeover::bind_session_to_pane;
 #[cfg(test)]
 use self::process::{
     process_hook_event_impl_with_config_cache,
@@ -370,72 +373,15 @@ pub(super) fn mark_session_ended_after_close_if_unchanged(
     )
 }
 
-/// Ends prior sessions attached to `pane_id` when another session takes it.
-/// Claude sessions are evicted only when Paused; a new Codex thread confirms
-/// that the previous Codex thread no longer owns the pane.
-fn end_sessions_on_pane_takeover(
-    sessions_dir: &Path,
-    pane_id: &str,
-    current_session_id: &str,
-    side_effects: &SideEffects,
-) {
-    let Ok(sessions) = store::list_all_sessions_from(sessions_dir) else {
-        return;
-    };
-    let now = Utc::now();
-    for listed_session in sessions {
-        let Some(mut session) = store::load_session_from(sessions_dir, &listed_session.session_id)
-            .ok()
-            .flatten()
-        else {
-            continue;
-        };
-        if session.archived_at.is_some() {
-            continue;
-        }
-
-        let matches_pane = session
-            .tmux_info
-            .as_ref()
-            .is_some_and(|info| info.pane_id == pane_id);
-        if session.session_id == current_session_id || !matches_pane {
-            continue;
-        }
-
-        if session.engine == Engine::Codex {
-            if session.status != SessionStatus::Ended
-                && let Err(error) = session_lifecycle::end_codex_session_in(
-                    &session.session_id,
-                    sessions_dir,
-                    side_effects,
-                )
-            {
-                tracing::warn!(
-                    event = "agent.hook.codex_takeover_end_failed",
-                    session = %session.session_id,
-                    error = %error,
-                );
-            }
-            continue;
-        }
-
-        if session.status != SessionStatus::Paused {
-            continue;
-        }
-
-        session.status = SessionStatus::Ended;
-        session.updated_at = now;
-        if let Err(error) = store::save_session_to(sessions_dir, &session) {
-            tracing::warn!(
-                event = "agent.hook.pane_takeover_end_failed",
-                session = %session.session_id,
-                error = %error,
-            );
-            continue;
-        }
-        crate::shared::cleanup::withdraw_ended_session_cards(sessions_dir, &session.session_id);
-        side_effects.archive_tq_session(&session.session_id);
-    }
+/// Binds the pane of a manually launched Codex, ahead of its hooks.
+pub(super) fn bind_codex_thread_to_pane(pane_id: &str, thread_id: &str) -> Result<()> {
+    bind_session_to_pane(
+        &store::sessions_dir()?,
+        pane_id,
+        thread_id,
+        &SideEffects::all(),
+    );
+    Ok(())
 }
 
 fn session_needs_pane_binding(sessions_dir: &Path, session_id: &str) -> Result<bool> {
@@ -524,16 +470,6 @@ fn tmux_info_from_pane(
             })
         })
         .transpose()
-}
-
-fn bind_session_to_pane(
-    sessions_dir: &Path,
-    pane_info: &tmux::PaneInfo,
-    session_id: &str,
-    side_effects: &SideEffects,
-) {
-    side_effects.set_pane_session_id(&pane_info.pane_id, session_id);
-    end_sessions_on_pane_takeover(sessions_dir, &pane_info.pane_id, session_id, side_effects);
 }
 
 fn ensure_watch_web_user_marker(
@@ -858,7 +794,12 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
             };
             let tmux_info = if is_watch_web_launch {
                 if let Some(pane_info) = pane_info.as_ref() {
-                    bind_session_to_pane(sessions_dir, pane_info, &input.session_id, side_effects);
+                    bind_session_to_pane(
+                        sessions_dir,
+                        &pane_info.pane_id,
+                        &input.session_id,
+                        side_effects,
+                    );
                 }
                 tmux_info_from_pane(pane_info.as_ref(), side_effects)?
             } else {
@@ -892,7 +833,12 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
         }
 
         if let Some(pane_info) = pane_info.as_ref() {
-            bind_session_to_pane(sessions_dir, pane_info, &input.session_id, side_effects);
+            bind_session_to_pane(
+                sessions_dir,
+                &pane_info.pane_id,
+                &input.session_id,
+                side_effects,
+            );
         }
     }
 
@@ -907,7 +853,12 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
         && session_needs_pane_binding(sessions_dir, &input.session_id)?
         && let Some(pane_info) = pane_info.as_ref()
     {
-        bind_session_to_pane(sessions_dir, pane_info, &input.session_id, side_effects);
+        bind_session_to_pane(
+            sessions_dir,
+            &pane_info.pane_id,
+            &input.session_id,
+            side_effects,
+        );
     }
 
     let tmux_info = tmux_info_from_pane(pane_info.as_ref(), side_effects)?;
@@ -1026,22 +977,7 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
         session.stop_blocked_by_armyknife = false;
     }
 
-    // Status belongs to the main thread. Peer messages, task notifications,
-    // Notification hooks, subagent hooks, and SessionStart(resume) can update
-    // state without resuming its work.
-    if matches!(event, HookEvent::Stop | HookEvent::StopFailure) {
-        session.agent_status_clear_pending = session.agent_status.is_some();
-    } else if input.agent_id.is_none()
-        && ((event == HookEvent::UserPromptSubmit && !is_notification_turn)
-            || (session.agent_status_clear_pending
-                && event != HookEvent::Notification
-                && !is_notification_turn
-                && !(event == HookEvent::SessionStart
-                    && input.source.as_deref() == Some("resume"))))
-    {
-        session.agent_status = None;
-        session.agent_status_clear_pending = false;
-    }
+    agent_status::update(&mut session, event, &input, is_notification_turn);
 
     // Track per-agent permission-request waits. Each concurrently running
     // agent (main thread or subagent) gets its own key in
@@ -2780,11 +2716,11 @@ mod tests {
         );
     }
 
-    struct TqArchiveContext {
-        temp_dir: tempfile::TempDir,
-        archived_calls: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
-        side_effects: SideEffects,
-        session_end_cards: crate::commands::agent::test_support::SessionEndCardFixture,
+    pub(super) struct TqArchiveContext {
+        pub(super) temp_dir: tempfile::TempDir,
+        pub(super) archived_calls: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+        pub(super) side_effects: SideEffects,
+        pub(super) session_end_cards: crate::commands::agent::test_support::SessionEndCardFixture,
     }
 
     type PaneBindingResolveCall = (bool, Option<bool>);
@@ -2837,6 +2773,16 @@ mod tests {
             }
         }
 
+        fn session_id(&self, pane_id: &str) -> Option<String> {
+            self.option_writes
+                .lock()
+                .expect("pane option writes lock should not be poisoned")
+                .iter()
+                .rev()
+                .find(|(written_pane_id, ..)| written_pane_id == pane_id)
+                .map(|(.., session_id)| session_id.clone())
+        }
+
         fn set_session_id(&self, pane_id: &str, session_id: &str) {
             self.option_writes
                 .lock()
@@ -2854,7 +2800,7 @@ mod tests {
     }
 
     #[fixture]
-    fn tq_archive_context() -> TqArchiveContext {
+    pub(super) fn tq_archive_context() -> TqArchiveContext {
         let archived_calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let mut side_effects = SideEffects::none();
         side_effects.tq_archive = true;
@@ -2870,7 +2816,7 @@ mod tests {
     type ExpectedSessionEndCardState = crate::commands::agent::test_support::AgentCardState;
     type ExpectedHookSessionEnd = (SessionStatus, bool, Vec<String>);
 
-    fn expected_session_end_card_state(withdrawn: bool) -> ExpectedSessionEndCardState {
+    pub(super) fn expected_session_end_card_state(withdrawn: bool) -> ExpectedSessionEndCardState {
         let todo_resolution = withdrawn.then_some(store::TodoResolution::Withdrawn);
         let proposal_resolution = withdrawn.then_some(store::ProposalResolution::Withdrawn);
         let withdrawal_reason = withdrawn.then_some(store::WithdrawalReason::SessionEnded);
@@ -8090,7 +8036,10 @@ mod tests {
         #[rstest]
         #[case::claude(Engine::Claude)]
         #[case::codex(Engine::Codex)]
-        fn user_prompt_submit_clears_agent_status(#[case] engine: Engine) {
+        fn user_prompt_submit_clears_agent_status(
+            #[case] engine: Engine,
+            #[values(false, true)] clear_pending: bool,
+        ) {
             let temp_dir = create_temp_sessions_dir();
             let mut existing = create_test_session(None);
             existing.agent_status = Some(AgentStatus {
@@ -8098,7 +8047,7 @@ mod tests {
                 note: "waiting for CI".to_string(),
                 set_at: None,
             });
-            existing.agent_status_clear_pending = true;
+            existing.agent_status_clear_pending = clear_pending;
             store::save_session_to(temp_dir.path(), &existing).expect("session should save");
             let mut input = create_test_input(None);
             input.engine = engine;
@@ -8321,6 +8270,14 @@ mod tests {
             Some("resume"),
             SessionStatus::Stopped
         )]
+        #[case::pre_compact(HookEvent::PreCompact, None, None, SessionStatus::Stopped)]
+        #[case::session_start_compact(
+            HookEvent::SessionStart,
+            None,
+            Some("compact"),
+            SessionStatus::Stopped
+        )]
+        #[case::post_model_switch(HookEvent::PostModelSwitch, None, None, SessionStatus::Stopped)]
         fn activity_clears_agent_status_after_non_activity_event(
             #[case] event: HookEvent,
             #[case] notification_type: Option<&str>,
@@ -8370,6 +8327,48 @@ mod tests {
                     (Some(expected_status.clone()), true, SessionStatus::Stopped),
                     (Some(expected_status), true, event_status),
                     (None, false, SessionStatus::Running),
+                ]
+            );
+        }
+
+        #[rstest]
+        #[case::pre_tool_use(HookEvent::PreToolUse, None)]
+        #[case::post_tool_use(HookEvent::PostToolUse, None)]
+        #[case::permission_request(HookEvent::PermissionRequest, None)]
+        #[case::permission_denied(HookEvent::PermissionDenied, None)]
+        #[case::session_start_clear(HookEvent::SessionStart, Some("clear"))]
+        fn activity_clears_agent_status_only_after_stop(
+            #[case] event: HookEvent,
+            #[case] source: Option<&str>,
+        ) {
+            let temp_dir = create_temp_sessions_dir();
+            let expected_status = AgentStatus {
+                kind: "external_wait".to_string(),
+                note: "waiting for CI".to_string(),
+                set_at: None,
+            };
+            let mut existing = create_test_session(None);
+            existing.agent_status = Some(expected_status.clone());
+            store::save_session_to(temp_dir.path(), &existing).expect("session should save");
+
+            let states = [event, HookEvent::Stop, event].map(|event| {
+                process_hook_event_impl(
+                    event,
+                    create_test_input_with_source(None, source),
+                    temp_dir.path(),
+                    &SideEffects::none(),
+                )
+                .expect("hook should succeed");
+                let (agent_status, clear_pending, _) = load_agent_status_state(temp_dir.path());
+                (agent_status, clear_pending)
+            });
+
+            assert_eq!(
+                states,
+                [
+                    (Some(expected_status.clone()), false),
+                    (Some(expected_status), true),
+                    (None, false),
                 ]
             );
         }
@@ -8719,240 +8718,6 @@ mod tests {
                 .expect("session should exist after user-prompt-submit");
             assert_eq!(session.session_id, "test-123");
             assert_eq!(session.status, SessionStatus::Running);
-        }
-    }
-
-    mod end_sessions_on_pane_takeover_tests {
-        use super::*;
-        use chrono::Utc;
-        use rstest::{fixture, rstest};
-        use tempfile::TempDir;
-
-        #[fixture]
-        fn temp_dir() -> TempDir {
-            TempDir::new().expect("temp dir creation should succeed")
-        }
-
-        fn make_session(session_id: &str, pane_id: &str) -> Session {
-            let now = Utc::now();
-            Session {
-                launch_id: None,
-                archived_at: None,
-                pr_context: None,
-                created_pr_urls: Vec::new(),
-                session_id: session_id.to_string(),
-                work_type: None,
-                work_type_pinned: false,
-                vibe_enabled: false,
-                launched_with_vibe: false,
-                child_launch: Default::default(),
-                crit_urls: Vec::new(),
-                crit_not_waiting_urls: Default::default(),
-                web_uis: Vec::new(),
-                pending_human_review_ids: Default::default(),
-                cwd: std::path::PathBuf::from("/tmp/test"),
-                transcript_path: None,
-                tty: None,
-                tmux_info: Some(TmuxInfo {
-                    session_name: "main".into(),
-                    window_name: "win".into(),
-                    window_index: 0,
-                    pane_id: pane_id.to_string(),
-                    socket_path: None,
-                }),
-                status: SessionStatus::Paused,
-                created_at: now,
-                updated_at: now,
-                last_prompted_at: None,
-                last_message: None,
-                current_tool: None,
-                current_tool_name: None,
-                label: None,
-                ancestor_session_ids: Vec::new(),
-                pending_bg_task_ids: BTreeSet::new(),
-                pending_agent_task_ids: BTreeSet::new(),
-                pending_permission_agent_ids: BTreeSet::new(),
-                pending_permission_request_ids: Default::default(),
-                read_at: None,
-                sweep_signaled: false,
-                stop_blocked_by_armyknife: false,
-                agent_status: None,
-                agent_status_clear_pending: false,
-                engine: Engine::Claude,
-                model: None,
-                effort: None,
-                persistent_skill: None,
-            }
-        }
-
-        #[rstest]
-        #[case::ends_on_pane_takeover(
-            (Engine::Claude, SessionStatus::Paused),
-            "old",
-            "%42",
-            ("%42", "new"),
-            (
-                SessionStatus::Ended,
-                vec!["old".to_string()],
-                Vec::<String>::new(),
-            ),
-            true,
-        )]
-        #[case::keeps_when_session_id_matches(
-            // `claude -c <same-id>` resume: session_id matches, must be left
-            // as Paused so the running hook later transitions it back.
-            (Engine::Claude, SessionStatus::Paused),
-            "same",
-            "%42",
-            ("%42", "same"),
-            (
-                SessionStatus::Paused,
-                Vec::<String>::new(),
-                Vec::<String>::new(),
-            ),
-            false,
-        )]
-        #[case::keeps_when_pane_differs(
-            (Engine::Claude, SessionStatus::Paused),
-            "other",
-            "%99",
-            ("%42", "new"),
-            (
-                SessionStatus::Paused,
-                Vec::<String>::new(),
-                Vec::<String>::new(),
-            ),
-            false,
-        )]
-        #[case::keeps_when_not_paused(
-            // A Running session sharing the pane (shouldn't happen in practice
-            // but guards against accidental termination of active sessions).
-            (Engine::Claude, SessionStatus::Running),
-            "active",
-            "%42",
-            ("%42", "new"),
-            (
-                SessionStatus::Running,
-                Vec::<String>::new(),
-                Vec::<String>::new(),
-            ),
-            false,
-        )]
-        #[case::ends_codex_after_daemon_restart(
-            (Engine::Codex, SessionStatus::Stopped),
-            "old-codex",
-            "%42",
-            ("%42", "new-codex"),
-            (
-                SessionStatus::Ended,
-                vec!["old-codex".to_string()],
-                vec!["old-codex".to_string()],
-            ),
-            true,
-        )]
-        #[case::ends_running_codex_on_thread_switch(
-            (Engine::Codex, SessionStatus::Running),
-            "active-codex",
-            "%42",
-            ("%42", "new-codex"),
-            (
-                SessionStatus::Ended,
-                vec!["active-codex".to_string()],
-                vec!["active-codex".to_string()],
-            ),
-            true,
-        )]
-        fn end_sessions_on_pane_takeover_cases(
-            tq_archive_context: TqArchiveContext,
-            #[case] engine_status: (Engine, SessionStatus),
-            #[case] session_id: &str,
-            #[case] session_pane: &str,
-            #[case] takeover: (&str, &str),
-            #[case] expected: (SessionStatus, Vec<String>, Vec<String>),
-            #[case] expected_cards_withdrawn: bool,
-        ) {
-            let (engine, initial_status) = engine_status;
-            let TqArchiveContext {
-                temp_dir,
-                archived_calls,
-                mut side_effects,
-                session_end_cards,
-            } = tq_archive_context;
-            let mut session = make_session(session_id, session_pane);
-            session.engine = engine;
-            session.status = initial_status;
-            store::save_session_to(temp_dir.path(), &session).expect("save");
-            session_end_cards.add_to(temp_dir.path(), session_id);
-            let removed = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-            side_effects.removed_notification_groups = Some(removed.clone());
-
-            end_sessions_on_pane_takeover(temp_dir.path(), takeover.0, takeover.1, &side_effects);
-
-            let reloaded = store::load_session_from(temp_dir.path(), session_id)
-                .expect("load")
-                .expect("session exists");
-            let recorded = (
-                reloaded.status,
-                archived_calls.lock().expect("lock").clone(),
-                removed.lock().expect("lock").clone(),
-                crate::commands::agent::test_support::agent_card_state(temp_dir.path(), session_id)
-                    .expect("cards should load"),
-            );
-            assert_eq!(
-                recorded,
-                (
-                    expected.0,
-                    expected.1,
-                    expected.2,
-                    expected_session_end_card_state(expected_cards_withdrawn),
-                ),
-            );
-        }
-
-        #[rstest]
-        fn archived_codex_session_is_ignored_on_pane_takeover(
-            tq_archive_context: TqArchiveContext,
-        ) {
-            let TqArchiveContext {
-                temp_dir,
-                archived_calls,
-                mut side_effects,
-                ..
-            } = tq_archive_context;
-            let archived_at = Utc::now();
-            let mut session = make_session("archived-codex", "%42");
-            session.engine = Engine::Codex;
-            session.status = SessionStatus::Stopped;
-            session.archived_at = Some(archived_at);
-            store::save_session_to(temp_dir.path(), &session).expect("save");
-            let removed = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-            side_effects.removed_notification_groups = Some(removed.clone());
-
-            end_sessions_on_pane_takeover(temp_dir.path(), "%42", "new-codex", &side_effects);
-
-            let reloaded = store::load_session_from(temp_dir.path(), "archived-codex")
-                .expect("load")
-                .expect("session exists");
-            assert_eq!(
-                (
-                    reloaded.status,
-                    reloaded.archived_at,
-                    archived_calls.lock().expect("lock").clone(),
-                    removed.lock().expect("lock").clone(),
-                ),
-                (
-                    SessionStatus::Stopped,
-                    Some(archived_at),
-                    Vec::<String>::new(),
-                    Vec::<String>::new(),
-                ),
-            );
-        }
-
-        #[rstest]
-        fn missing_sessions_dir_is_noop(temp_dir: TempDir) {
-            let missing = temp_dir.path().join("does-not-exist");
-            end_sessions_on_pane_takeover(&missing, "%42", "new", &SideEffects::none());
         }
     }
 

@@ -131,14 +131,14 @@ pub(super) struct ReplyReviewStatus {
 impl ReplyReviewStatus {
     pub(super) fn completion_reason(
         &self,
-        drafted_thread_ids: &HashSet<String>,
+        awaited_thread_ids: &HashSet<String>,
     ) -> Option<ReviewFinishReason> {
         match &self.state {
             PrState::Merged => Some(ReviewFinishReason::PullRequestMerged),
             PrState::Closed => Some(ReviewFinishReason::PullRequestClosed),
             PrState::Open
-                if !drafted_thread_ids.is_empty()
-                    && drafted_thread_ids
+                if !awaited_thread_ids.is_empty()
+                    && awaited_thread_ids
                         .iter()
                         .all(|thread_id| self.resolved_thread_ids.contains(thread_id)) =>
             {

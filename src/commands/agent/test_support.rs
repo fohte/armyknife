@@ -5,6 +5,7 @@ use chrono::{TimeZone, Utc};
 use rstest::fixture;
 
 use super::types::{Engine, Session, SessionStatus};
+use crate::infra::tmux::{CommandFailedError, TmuxError};
 
 pub(super) type AgentCardState = (
     Vec<(
@@ -147,6 +148,16 @@ impl SessionEndCardFixture {
         )
         .expect("pending proposal should be recorded");
     }
+}
+
+/// The error of a tmux command that found no server on its socket.
+pub(super) fn stopped_server_error() -> TmuxError {
+    TmuxError::CommandFailed(CommandFailedError {
+        command: "tmux".to_string(),
+        args: vec!["list-panes".to_string()],
+        message: "command exited with non-zero status".to_string(),
+        stderr: Some("no server running on /fixture/tmux.sock".to_string()),
+    })
 }
 
 #[fixture]
