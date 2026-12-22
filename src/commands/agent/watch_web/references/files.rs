@@ -1,9 +1,12 @@
 //! The file kind of `POST /api/references`, and `GET /api/references/file` for the content of
-//! one such file. Both go through [`read`], so a path is linked only when it can be served.
+//! one such file. Both go through [`read_text_file`], so a path is linked only when it can be
+//! served.
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::fs;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use axum::Json;
 use axum::extract::{Query, State};
@@ -34,9 +37,19 @@ pub(super) async fn lookup(
     references: Vec<FileReference>,
 ) -> Result<Vec<FileReference>, StatusCode> {
     blocking(move || {
+        // One request names many paths of the same few sessions.
+        let mut roots = HashMap::new();
         let mut found = Vec::new();
         for reference in references {
-            if read(&store, &reference)?.is_some() {
+            let root = match roots.entry(reference.session_id.clone()) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => entry.insert(session_root(&store, &reference.session_id)?),
+            };
+            if root
+                .as_deref()
+                .and_then(|root| read_text_file(root, &reference.path))
+                .is_some()
+            {
                 found.push(reference);
             }
         }
@@ -49,7 +62,11 @@ pub(super) async fn content(
     State(store): State<store::WatchWebReadStore>,
     Query(reference): Query<FileReference>,
 ) -> Result<Json<FileContent>, StatusCode> {
-    let content = blocking(move || read(&store, &reference)).await?;
+    let content = blocking(move || {
+        Ok(session_root(&store, &reference.session_id)?
+            .and_then(|root| read_text_file(&root, &reference.path)))
+    })
+    .await?;
     Ok(Json(FileContent { content }))
 }
 
@@ -66,27 +83,32 @@ async fn blocking<T: Send + 'static>(
         })
 }
 
-fn read(
+/// The root of the repository that the session works in.
+fn session_root(
     store: &store::WatchWebReadStore,
-    reference: &FileReference,
-) -> anyhow::Result<Option<String>> {
+    session_id: &str,
+) -> anyhow::Result<Option<PathBuf>> {
     // A peer can be addressed by something other than a session ID, which the store rejects.
-    if store::validate_session_id(&reference.session_id).is_err() {
+    if store::validate_session_id(session_id).is_err() {
         return Ok(None);
     }
     Ok(store
-        .load_session(&reference.session_id)?
-        .and_then(|session| read_text_file(&session.cwd, &reference.path)))
+        .load_session(session_id)?
+        .and_then(|session| repository_root(&session.cwd)))
 }
 
-/// The content of `path` in the repository that `cwd` belongs to, if it is a UTF-8 text file of
-/// at most [`MAX_BYTES`] that resolves to somewhere inside that repository.
-fn read_text_file(cwd: &Path, path: &str) -> Option<String> {
+/// The root of the repository that `cwd` belongs to.
+fn repository_root(cwd: &Path) -> Option<PathBuf> {
     // A removed worktree under the main checkout resolves to the main checkout.
     let root = cwd.ancestors().find(|dir| dir.join(".git").exists())?;
-    let root = fs::canonicalize(root).ok()?;
+    fs::canonicalize(root).ok()
+}
+
+/// The content of `path` under `root`, if it is a UTF-8 text file of at most [`MAX_BYTES`] that
+/// resolves to somewhere inside `root`.
+fn read_text_file(root: &Path, path: &str) -> Option<String> {
     let resolved = fs::canonicalize(root.join(path)).ok()?;
-    if !resolved.starts_with(&root) {
+    if !resolved.starts_with(root) {
         return None;
     }
     let mut options = fs::OpenOptions::new();
@@ -125,7 +147,7 @@ mod tests {
     use tempfile::TempDir;
     use tower::ServiceExt;
 
-    use super::{MAX_BYTES, read_text_file};
+    use super::{MAX_BYTES, read_text_file, repository_root};
     use crate::commands::agent::store::{self, WatchWebReadStore};
     use crate::commands::agent::types::Session;
     use crate::commands::agent::watch_web::app_with_assets;
@@ -191,7 +213,9 @@ mod tests {
         #[case] path: &str,
         #[case] expected: Option<String>,
     ) {
-        assert_eq!(read_text_file(&repo.root.join(cwd), path), expected);
+        let content =
+            repository_root(&repo.root.join(cwd)).and_then(|root| read_text_file(&root, path));
+        assert_eq!(content, expected);
     }
 
     async fn respond(repo: &Repo, request: Request<Body>) -> (StatusCode, Value) {
