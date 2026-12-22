@@ -220,7 +220,9 @@ fn review_was_approved(
             result.succeeded
                 && matches!(
                     result.action,
-                    ReviewDocumentAction::PostComment | ReviewDocumentAction::UpdateIssue
+                    ReviewDocumentAction::PostComment
+                        | ReviewDocumentAction::UpdateIssue
+                        | ReviewDocumentAction::CreateIssue
                 )
         })
 }
@@ -361,6 +363,12 @@ mod tests {
     #[case::issue_updated_without_approval_record(
         false,
         Some(ReviewDocumentAction::UpdateIssue),
+        true,
+        true
+    )]
+    #[case::issue_created_without_approval_record(
+        false,
+        Some(ReviewDocumentAction::CreateIssue),
         true,
         true
     )]
