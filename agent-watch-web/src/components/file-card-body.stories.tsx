@@ -1,9 +1,9 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { FileCardBody } from '#components/file-card-body'
+import { fileIconPath } from '#components/file-icon'
 import { retrySource } from '#components/file-story-fixtures.test'
 import { ReferenceCard } from '#components/reference-card'
-import { sessionBubbleIcon } from '#components/session-reference-state'
 
 const meta = {
   component: FileCardBody,
@@ -11,7 +11,7 @@ const meta = {
   render: (args) => (
     <ReferenceCard
       content={{
-        icon: sessionBubbleIcon,
+        icon: fileIconPath,
         reference: 'src/notify/retry.ts:12-14',
         body: <FileCardBody {...args} />,
         hint: 'Click to read the file',
