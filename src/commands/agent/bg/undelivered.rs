@@ -446,14 +446,8 @@ mod tests {
             .expect("lock after release should succeed")
             .is_some();
 
-        assert_eq!(
-            (
-                second_lock,
-                lock_after_release,
-                cloned_file.metadata().is_ok()
-            ),
-            (false, true, true),
-        );
+        assert_eq!((second_lock, lock_after_release), (false, true),);
+        drop(cloned_file);
     }
 
     #[test]

@@ -315,14 +315,10 @@ mod tests {
         .expect("record scan should succeed");
 
         assert_eq!(
-            (
-                found,
-                recovered,
-                record_path.exists(),
-                cloned_file.metadata().is_ok(),
-            ),
-            (true, vec![TASK_ID.to_owned()], false, true)
+            (found, recovered, record_path.exists()),
+            (true, vec![TASK_ID.to_owned()], false)
         );
+        drop(cloned_file);
     }
 
     #[rstest]

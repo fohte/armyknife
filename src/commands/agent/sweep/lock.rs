@@ -74,12 +74,12 @@ mod tests {
             .write(true)
             .open(dir.path().join("sweep.lock"))
             .unwrap();
-        let probe_is_unlocked = probe.try_lock().is_ok();
+        let probe_is_unlocked = probe
+            .try_lock()
+            .map_err(|error| std::io::Error::from(error).kind());
 
-        assert_eq!(
-            (probe_is_unlocked, cloned_file.metadata().is_ok()),
-            (true, true),
-        );
+        assert_eq!(probe_is_unlocked, Ok(()));
+        drop(cloned_file);
     }
 
     #[rstest]
@@ -98,12 +98,12 @@ mod tests {
         let after_release = try_lock();
 
         assert_eq!(
-            (while_held, after_release, cloned_file.metadata().is_ok()),
+            (while_held, after_release),
             (
                 Err("another sweep daemon is already running".to_string()),
-                Ok(()),
-                true,
+                Ok(())
             ),
         );
+        drop(cloned_file);
     }
 }

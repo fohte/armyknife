@@ -56,7 +56,12 @@ mod tests {
             .write(true)
             .open(path)
             .unwrap();
-        assert_eq!(probe.try_lock().map_err(|error| error.kind()), Ok(()));
+        assert_eq!(
+            probe
+                .try_lock()
+                .map_err(|error| std::io::Error::from(error).kind()),
+            Ok(()),
+        );
 
         drop(cloned_file);
     }
