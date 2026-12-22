@@ -657,7 +657,7 @@ mod tests {
             let issue_md_path = draft_dir.join("issue.md");
             approve_file(&issue_md_path);
 
-            let mock = mock_create(42, "Body.\n").await;
+            let mock = mock_create(42, "Body.").await;
             let client = mock.client();
             let message = create_review_document_issue(&client, &issue_md_path, "owner/repo")
                 .await
@@ -723,34 +723,37 @@ mod tests {
                 std::fs::create_dir_all(&issue_dir).unwrap();
             }
 
-            let mock = mock_create(42, "Body.\n").await;
+            let mock = mock_create(42, "Body.").await;
             let client = mock.client();
             let message = create_review_document_issue(&client, &issue_md_path, "owner/repo")
                 .await
                 .map_err(|error| error.to_string());
 
+            let failure = failure.replace("<issue_dir>", &issue_dir.display().to_string());
             assert_eq!(
                 message,
-                Ok(format!(
-                    "https://github.com/owner/repo/issues/42\n\
-                     Issue #42 created on GitHub, but {}. \
-                     Run 'a gh issue-agent pull 42 -R owner/repo' to fetch it.",
-                    failure.replace("<issue_dir>", &issue_dir.display().to_string())
-                ))
+                Ok(formatdoc! {"
+                    https://github.com/owner/repo/issues/42
+                    Issue #42 created on GitHub, but {failure}. Run 'a gh issue-agent pull 42 -R owner/repo' to fetch it."})
             );
         }
 
         #[rstest]
-        #[case::empty_title(indoc! {"
-            ---
-            title: ''
-            submit: true
-            ---
-        "})]
-        #[case::rejected_by_github(REVIEWED_DRAFT)]
+        #[case::empty_title(
+            indoc! {"
+                ---
+                title: ''
+                submit: true
+                ---
+            "},
+            "Failed to parse issue.md: Title cannot be empty"
+        )]
+        // No create endpoint is mounted, so GitHub answers with an error.
+        #[case::rejected_by_github(REVIEWED_DRAFT, "GitHub API error: Unknown error (HTTP 404)")]
         #[tokio::test]
         async fn test_create_review_document_issue_fails_when_nothing_was_created(
             #[case] draft: &str,
+            #[case] expected_error: &str,
         ) {
             let temp = TempDir::new().unwrap();
             let new_dir = setup_new_issue_dir(temp.path());
@@ -758,18 +761,23 @@ mod tests {
             let issue_md_path = new_dir.join("issue.md");
             approve_file(&issue_md_path);
 
-            // No create endpoint is mounted, so GitHub answers with an error.
             let mock = GitHubMockServer::start().await;
             let client = mock.client();
-            let result = create_review_document_issue(&client, &issue_md_path, "owner/repo").await;
+            let result = create_review_document_issue(&client, &issue_md_path, "owner/repo")
+                .await
+                .map_err(|error| error.to_string());
 
             assert_eq!(
                 (
-                    result.is_err(),
+                    result,
                     file_names(&new_dir),
                     ApprovalManager::new(&issue_md_path).exists(),
                 ),
-                (true, vec!["issue.md".to_string()], true)
+                (
+                    Err(expected_error.to_string()),
+                    vec!["issue.md".to_string()],
+                    true
+                )
             );
         }
 
@@ -811,7 +819,7 @@ mod tests {
                 approve_file(&issue_md_path);
             }
 
-            let mock = mock_create(43, "Another body.\n").await;
+            let mock = mock_create(43, "Another body.").await;
             let client = mock.client();
             let result = run_create_with_client(&make_args(None, false), new_dir, &client)
                 .await
