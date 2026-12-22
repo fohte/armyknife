@@ -23,6 +23,7 @@ type QuestionCardProps = {
   questions: QuestionPrompt[]
   defaultAnswers?: Record<string, string>
   canAnswer: boolean
+  keyboardActive?: boolean
   isMobile: boolean
   showTerminalFallback: boolean
   canOpenInTerminal: boolean
@@ -54,6 +55,7 @@ export function QuestionCard({
   questions,
   defaultAnswers = {},
   canAnswer,
+  keyboardActive = true,
   isMobile,
   showTerminalFallback,
   canOpenInTerminal,
@@ -98,6 +100,7 @@ export function QuestionCard({
       : undefined
   const showNumberShortcuts =
     !isMobile &&
+    keyboardActive &&
     canAnswer &&
     singleChoiceQuestion !== undefined &&
     !resolved &&
@@ -258,7 +261,13 @@ export function QuestionCard({
     return () => {
       window.removeEventListener('keydown', onQuestionKeyDown)
     }
-  }, [answerSingleChoice, showNumberShortcuts, singleChoiceQuestion])
+  }, [
+    answerSingleChoice,
+    keyboardActive,
+    sessionId,
+    showNumberShortcuts,
+    singleChoiceQuestion,
+  ])
 
   const handleKeyDownCapture = (event: KeyboardEvent<HTMLElement>) => {
     if (

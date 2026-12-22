@@ -253,6 +253,13 @@ fn load_conversation_with_tail_window_from(
             .conversation
             .background_tasks
             .extend(loaders.background_tasks(session_id)?);
+        cached.conversation.pending_cards = super::pending_cards::own_pending_cards(
+            session_id,
+            &super::super::sessions::cached_session_display_name(&session),
+            &cached.conversation.messages,
+            &proposal_items,
+            &todos,
+        );
         if options.mark_resolved_queued_prompts {
             cache::mark_resolved_queued_prompts(
                 loaders,
@@ -365,6 +372,14 @@ fn load_conversation_with_tail_window_from(
     }
     conversation.initial_epoch =
         options.tail_window_limit.is_some() && session.engine == Engine::Claude;
+
+    conversation.pending_cards = super::pending_cards::own_pending_cards(
+        session_id,
+        &super::super::sessions::cached_session_display_name(&session),
+        &conversation.messages,
+        &proposal_items,
+        &todos,
+    );
 
     supplement_skill_suggestions(&mut conversation, &session, loaders);
 

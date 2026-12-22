@@ -119,37 +119,6 @@ const mergedMessages: ChatItem[] = [
   },
 ]
 
-const descendantProposal: ChatItem = {
-  type: 'proposal',
-  seq: 7,
-  title: 'Choose the validation window',
-  summary: 'The child session is waiting for a decision.',
-  options: [
-    {
-      label: 'Brief window',
-      description: null,
-      pros: [],
-      cons: [],
-      recommended: false,
-    },
-    {
-      label: 'Extended window',
-      description: null,
-      pros: [],
-      cons: [],
-      recommended: true,
-    },
-  ],
-  answer: null,
-  resolved: false,
-  resolution: null,
-  comment: null,
-  sourceSession: {
-    id: 'child-session-validation',
-    title: 'Validate the rollout',
-  },
-}
-
 function ConversationTimelineStory({
   actions,
   gapCount = 0,
@@ -157,7 +126,6 @@ function ConversationTimelineStory({
   gapLoadingCount = gapCount,
   isMobile,
   messages,
-  trailingMessages = [],
 }: {
   actions: readonly AsyncAction[]
   gapCount?: number
@@ -165,7 +133,6 @@ function ConversationTimelineStory({
   gapLoadingCount?: number
   isMobile: boolean
   messages: readonly ChatItem[]
-  trailingMessages?: readonly ChatItem[]
 }) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const messageRows = messages.map((message, index) => ({
@@ -190,25 +157,6 @@ function ConversationTimelineStory({
       </Fragment>
     ),
   }))
-  const trailingMessageElements = trailingMessages.map((message, index) => (
-    <Fragment key={`trailing-message-${String(index)}`}>
-      <ConversationMessageRow
-        actions={sessionActions}
-        actionsReady
-        isMobile={isMobile}
-        message={message}
-        pendingAction={null}
-        openInTerminalStatus={null}
-        onAction={() => Promise.resolve(true)}
-        onOpenInTerminal={() => undefined}
-        onSelectSession={() => undefined}
-        sessionEngine="claude"
-        sessionId={sessionId}
-        now={new Date('2034-03-19T10:20:00.000Z')}
-      />
-    </Fragment>
-  ))
-
   return (
     <div
       className="conversation-pane"
@@ -233,7 +181,6 @@ function ConversationTimelineStory({
         scrollRef={scrollRef}
         sessionId={sessionId}
         sessionTitle={sessionTitle}
-        trailingMessages={trailingMessageElements}
       />
     </div>
   )
@@ -297,15 +244,6 @@ export const DesktopConversationShowsTheRunningCommandAtItsStartPosition: Story 
     name: 'The running command stays beside its starting messages with its start time',
     args: { actions: [runningCommand] },
   }
-
-export const ConversationShowsAChildCardAfterItsTimelineActions: Story = {
-  name: 'A child proposal follows the parent timeline actions',
-  args: {
-    actions: [mergeFailure],
-    messages: failedMessages,
-    trailingMessages: [descendantProposal],
-  },
-}
 
 export const IPhoneConversationShowsTheRunningCommandAtItsStartPosition: Story =
   {

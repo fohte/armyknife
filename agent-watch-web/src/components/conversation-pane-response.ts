@@ -8,7 +8,7 @@ import type {
   ChatItem,
   ConversationResponse,
   JsonValue,
-  PendingDescendantCard,
+  PendingCard,
   SessionActions,
   SkillSuggestion,
   ToolGroupItem,
@@ -390,15 +390,16 @@ function isSkillSuggestion(value: unknown): value is SkillSuggestion {
   )
 }
 
-function isPendingDescendantCard(
-  value: unknown,
-): value is PendingDescendantCard {
+function isPendingCard(value: unknown): value is PendingCard {
   return (
     isRecord(value) &&
     typeof value['sessionId'] === 'string' &&
     typeof value['sessionTitle'] === 'string' &&
+    (value['own'] === undefined || typeof value['own'] === 'boolean') &&
     isChatItem(value['item']) &&
     (value['item'].type === 'proposal' || value['item'].type === 'todo') &&
+    typeof value['item'].createdAt === 'string' &&
+    Number.isFinite(Date.parse(value['item'].createdAt)) &&
     (value['imageSources'] === undefined ||
       (isRecord(value['imageSources']) &&
         Object.values(value['imageSources']).every(
@@ -421,7 +422,7 @@ export function isConversationResponse(
     value['messages'].every(isChatItem) &&
     (value['pendingDescendantCards'] === undefined ||
       (Array.isArray(value['pendingDescendantCards']) &&
-        value['pendingDescendantCards'].every(isPendingDescendantCard))) &&
+        value['pendingDescendantCards'].every(isPendingCard))) &&
     (value['messageImageSources'] === undefined ||
       isMessageImageSources(value['messageImageSources'])) &&
     (value['confirmedQueuedPromptIds'] === undefined ||
