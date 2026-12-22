@@ -72,10 +72,15 @@ impl Followups {
         let mut again = Vec::new();
         for id in due {
             let failures = self.failed_checks.remove(id).unwrap_or_default();
-            // One that is given up on starts over at its next event.
-            if checked.is_err() && failures < MERGED_CHECK_RETRIES {
+            if checked.is_ok() {
+                continue;
+            }
+            if failures < MERGED_CHECK_RETRIES {
                 self.failed_checks.insert(id.clone(), failures + 1);
                 again.push(id.clone());
+            } else {
+                // The count starts over the next time the session is checked.
+                tracing::warn!(event = "agent.sweep.merged_check_given_up", session = %id);
             }
         }
         let checked = retry_if_failed(&mut self.jobs, checked, Pass::MergedClose, &again, now);
@@ -113,12 +118,14 @@ mod tests {
 
     use chrono::TimeZone;
     use rstest::rstest;
+    use serde_json::json;
     use tempfile::TempDir;
 
     use super::super::tests::{SESSION_ID, followups, stopped, with_status};
     use super::*;
     use crate::commands::agent::sweep::pause::{RETRY_AFTER, after};
     use crate::commands::agent::types::{Session, SessionStatus};
+    use crate::shared::testing::capture_json_events;
 
     const PR_URL: &str = "https://github.com/owner/repo/pull/1";
 
@@ -246,18 +253,31 @@ mod tests {
         let far_future = Utc.with_ymd_and_hms(2100, 1, 1, 0, 0, 0).unwrap();
 
         // The failures that are retried, the one given up on, and a later one.
-        let retried: Vec<bool> = (0..MERGED_CHECK_RETRIES + 2)
-            .map(|_| {
-                followups.take_in_check(Ok(unreached()), &[SESSION_ID.to_string()], now);
-                !followups
-                    .jobs
-                    .take_due(Pass::MergedClose, far_future)
-                    .is_empty()
-            })
-            .collect();
+        let (retried, logged) = capture_json_events(tracing::Level::WARN, || {
+            (0..MERGED_CHECK_RETRIES + 2)
+                .map(|_| {
+                    followups.take_in_check(Ok(unreached()), &[SESSION_ID.to_string()], now);
+                    !followups
+                        .jobs
+                        .take_due(Pass::MergedClose, far_future)
+                        .is_empty()
+                })
+                .collect::<Vec<bool>>()
+        });
 
         let mut expected = vec![true; MERGED_CHECK_RETRIES as usize];
         expected.extend([false, true]);
-        assert_eq!(retried, expected);
+        let failed = json!({
+            "event": "agent.sweep.daemon_pass_failed",
+            "pass": "MergedClose",
+            "error": "pull requests could not be fetched",
+        });
+        let mut expected_logs = vec![failed.clone(); MERGED_CHECK_RETRIES as usize];
+        expected_logs.extend([
+            json!({ "event": "agent.sweep.merged_check_given_up", "session": SESSION_ID }),
+            failed.clone(),
+            failed,
+        ]);
+        assert_eq!((retried, logged), (expected, expected_logs));
     }
 }
