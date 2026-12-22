@@ -17,11 +17,11 @@ export function useReviewDocumentSummaries(session: Session) {
   // Compared by value: the feed sends a new array with every update.
   const documentIds = JSON.stringify(session.reviewDocumentIds ?? [])
   const retrySummaries = useCallback(() => {
+    setLoaded(null)
     setSummaryRequest((request) => request + 1)
   }, [])
 
   useEffect(() => {
-    setLoaded(null)
     if (documentIds === '[]') return
 
     let current = true
@@ -46,11 +46,19 @@ export function useReviewDocumentSummaries(session: Session) {
     }
   }, [documentIds, session.id, summaryRequest])
 
-  return {
-    summaries:
-      loaded?.sessionId === session.id && loaded.documentIds === documentIds
-        ? loaded.summaries
-        : null,
-    retrySummaries,
+  const openSummaries = (): ReviewDocumentSummariesState | null => {
+    if (loaded?.sessionId !== session.id) return null
+    if (loaded.documentIds === documentIds) return loaded.summaries
+    if (loaded.summaries.status !== 'ready') return null
+    // Returning null during a reload would remount the panel and lose its input.
+    const openIds = session.reviewDocumentIds ?? []
+    const stillOpen = loaded.summaries.summaries.filter((summary) =>
+      openIds.includes(summary.id),
+    )
+    return stillOpen.length === 0
+      ? null
+      : { status: 'ready', summaries: stillOpen }
   }
+
+  return { summaries: openSummaries(), retrySummaries }
 }

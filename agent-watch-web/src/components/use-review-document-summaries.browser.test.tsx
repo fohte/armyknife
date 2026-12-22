@@ -30,17 +30,17 @@ function requestUrl(input: RequestInfo | URL) {
   return input.url
 }
 
-function summaryListResponse(id: string) {
+function summaryListResponse(...ids: string[]) {
   return new Response(
-    JSON.stringify([
-      {
+    JSON.stringify(
+      ids.map((id) => ({
         id,
         kind: 'issue_comment',
         target: { issueNumber: 1234 },
         canSave: true,
         canFinish: true,
-      },
-    ]),
+      })),
+    ),
     { status: 200, headers: { 'Content-Type': 'application/json' } },
   )
 }
@@ -129,6 +129,84 @@ it('reloads the list when a draft is replaced and the count stays the same', asy
     list: container.textContent,
   })
   expect(snapshot()).toEqual({ requests: 2, list: 'fixture-review-b' })
+})
+
+it.each([
+  {
+    name: 'a draft is added',
+    before: ['fixture-review-a'],
+    after: ['fixture-review-a', 'fixture-review-b'],
+    shown: 'fixture-review-a',
+  },
+  {
+    name: 'a draft is closed',
+    before: ['fixture-review-a', 'fixture-review-b'],
+    after: ['fixture-review-b'],
+    shown: 'fixture-review-b',
+  },
+  {
+    name: 'the only draft is replaced',
+    before: ['fixture-review-a'],
+    after: ['fixture-review-b'],
+    shown: 'loading',
+  },
+])(
+  'shows the loaded drafts that are still open while $name',
+  async ({ before, after, shown }) => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(summaryListResponse(...before))
+      .mockReturnValueOnce(new Promise<Response>(() => undefined))
+    vi.stubGlobal('fetch', fetcher)
+    const render = (ids: string[]) => {
+      act(() =>
+        root?.render(
+          <SummariesView session={{ ...session, reviewDocumentIds: ids }} />,
+        ),
+      )
+    }
+
+    render(before)
+    await waitForText(before.join())
+    render(after)
+
+    const snapshot = () => ({
+      requests: fetcher.mock.calls.length,
+      list: container.textContent,
+    })
+    expect(snapshot()).toEqual({ requests: 2, list: shown })
+  },
+)
+
+it('discards a list that arrives after a newer one', async () => {
+  let resolveFirst: (response: Response) => void = () => undefined
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockReturnValueOnce(
+      new Promise<Response>((resolve) => {
+        resolveFirst = resolve
+      }),
+    )
+    .mockResolvedValueOnce(summaryListResponse('fixture-review-b'))
+  vi.stubGlobal('fetch', fetcher)
+  const render = (id: string) => {
+    act(() =>
+      root?.render(
+        <SummariesView session={{ ...session, reviewDocumentIds: [id] }} />,
+      ),
+    )
+  }
+
+  render('fixture-review-a')
+  render('fixture-review-b')
+  await waitForText('fixture-review-b')
+  await act(async () => {
+    resolveFirst(summaryListResponse('fixture-review-a'))
+    await new Promise((resolve) => window.setTimeout(resolve, 20))
+  })
+
+  const snapshot = () => ({ list: container.textContent })
+  expect(snapshot()).toEqual({ list: 'fixture-review-b' })
 })
 
 it('retries an unavailable draft list', async () => {

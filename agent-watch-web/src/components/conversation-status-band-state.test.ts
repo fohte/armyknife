@@ -207,6 +207,17 @@ const statusCases: StatusCase[] = [
     expected: { kind: 'draft-review', detail: '4 drafts' },
   },
   {
+    name: 'a draft opened after the list was loaded',
+    input: {
+      session: {
+        ...session,
+        reviewDocumentIds: [issueComment.id, prDraft.id],
+      },
+      reviewDocumentSummaries: { status: 'ready', summaries: [issueComment] },
+    },
+    expected: { kind: 'draft-review', detail: '2 drafts' },
+  },
+  {
     name: 'multiple drafts and Crit review',
     input: {
       session: {

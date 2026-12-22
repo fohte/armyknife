@@ -56,7 +56,8 @@ function draftReviewDetail(
   }
   const summaries = state?.summaries ?? []
   const [first] = summaries
-  if (first === undefined) return countLabel
+  // A list that is still reloading lacks the drafts opened after it was loaded.
+  if (first === undefined || summaries.length !== count) return countLabel
   if (count === 1) {
     const kind = kindLabel(first)
     const target = shortTargetLabel(first)
