@@ -58,6 +58,9 @@ use crate::commands::agent::types::Session;
 use crate::commands::agent::watch_web::session_enrichment::SessionEnrichmentCache;
 use crate::infra::tq::{TqEvent, TqEventSubscription};
 use crate::shared::env_var::EnvVars;
+use crate::shared::executable_replacement::{
+    ExecutableIdentity, ExecutableWatcher, create_watcher_or_warn, wait_for_replacement,
+};
 use session_store_watcher::SessionStoreWatcher;
 
 #[derive(Args, Clone, PartialEq, Eq)]
@@ -302,11 +305,10 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
     let session_store_watcher_available = session_store_watcher.is_some();
 
     let executable = std::env::current_exe()?;
-    let mut executable_identity = restart::ExecutableIdentity::read(&executable)?;
-    let mut executable_watcher =
-        restart::create_watcher_or_warn(|| restart::ExecutableWatcher::new(&executable));
+    let mut executable_identity = ExecutableIdentity::read(&executable)?;
+    let mut executable_watcher = create_watcher_or_warn(|| ExecutableWatcher::new(&executable));
     let mut startup_replacement_pending = executable_watcher.is_some()
-        && restart::ExecutableIdentity::read(&executable)? != executable_identity;
+        && ExecutableIdentity::read(&executable)? != executable_identity;
     let (listener, address) = bind_listener(args.port).await?;
     ensure_port_allowed(address.port(), own_session_id.as_deref())?;
     let restart_args = restart_args_with_port(std::env::args_os().skip(1), address.port());
@@ -379,7 +381,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
         let server = watch_web_server;
         match restart::wait_for_server_or_restart(
             server,
-            restart::wait_for_replacement(
+            wait_for_replacement(
                 &executable,
                 executable_identity,
                 &mut startup_replacement_pending,
@@ -399,7 +401,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
                     Ok(_) => {}
                     Err(error) => {
                         eprintln!("Could not restart the Agent Watch Web UI: {error}");
-                        if let Ok(identity) = restart::ExecutableIdentity::read(&executable) {
+                        if let Ok(identity) = ExecutableIdentity::read(&executable) {
                             executable_identity = identity;
                         }
                     }
