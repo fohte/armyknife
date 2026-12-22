@@ -273,7 +273,7 @@ impl RestartBackend for SystemRestartBackend {
             }
         };
         let mut client = None;
-        let mut connection_error = None;
+        let mut connection_error: Option<String> = None;
         select_turns(candidates, timeout, |session_id, deadline| {
             if let Some(error) = &connection_error {
                 return Err(anyhow!(error.clone()));
