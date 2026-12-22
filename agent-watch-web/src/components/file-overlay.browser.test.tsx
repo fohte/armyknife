@@ -6,6 +6,7 @@ import { page, userEvent } from 'vitest/browser'
 
 import { FileOverlay } from '#components/file-overlay'
 import { MarkdownCommandContextProvider } from '#components/markdown-command-context'
+import { MarkdownSessionLinksProvider } from '#components/markdown-session-links'
 
 let container: HTMLDivElement
 let root: Root
@@ -114,6 +115,53 @@ it('previews Markdown without command buttons and shows its source', async () =>
     headings: [],
     lineNumbers: ['1', '2', '3'],
   })
+})
+
+it('raises the card of a link over the file and closes it first on Esc', async () => {
+  const id = '0f9a3c1e-5b7d-4e2a-9c4f-1d6b8a2e7f30'
+  root.render(
+    <MarkdownSessionLinksProvider
+      isMobile
+      sessions={[{ id, repo: 'example/sample', task: null }]}
+    >
+      <FileOverlay
+        mobile
+        reference={{
+          text: 'docs/guide.md',
+          path: 'docs/guide.md',
+          lines: null,
+        }}
+        content={{ status: 'found', value: `Ask ${id}.\n` }}
+        onClose={onClose}
+      />
+    </MarkdownSessionLinksProvider>,
+  )
+  // A card under the file is not what is hit at its center.
+  const shownCardAndCloses = () => {
+    const card = document.querySelector('.reference-sheet')
+    const box = card?.getBoundingClientRect()
+    const hit =
+      box === undefined
+        ? null
+        : document.elementFromPoint(
+            box.x + box.width / 2,
+            box.y + box.height / 2,
+          )
+    return {
+      card:
+        card === null ? 'closed' : card.contains(hit) ? 'on top' : 'covered',
+      closes: onClose.mock.calls.length,
+    }
+  }
+
+  await userEvent.click(page.getByRole('link'))
+  await expect.poll(shownCardAndCloses).toEqual({ card: 'on top', closes: 0 })
+
+  await userEvent.keyboard('{Escape}')
+  await expect.poll(shownCardAndCloses).toEqual({ card: 'closed', closes: 0 })
+
+  await userEvent.keyboard('{Escape}')
+  await expect.poll(shownCardAndCloses).toEqual({ card: 'closed', closes: 1 })
 })
 
 it('closes on a press outside, not on a selection that ends outside', async () => {

@@ -1,7 +1,7 @@
 import '#components/reference-link.css'
 
 import { Tooltip } from '@base-ui/react/tooltip'
-import { type MouseEvent, type ReactNode, useState } from 'react'
+import { type MouseEvent, type ReactNode, useRef, useState } from 'react'
 
 import { isModifiedClick } from '#components/is-modified-click'
 import { MobileSheet } from '#components/mobile-sheet'
@@ -50,9 +50,15 @@ export function ReferenceLink(props: ReferenceLinkProps) {
   const { opensInPlace = false, expanded } = props
   const [internalOpen, setInternalOpen] = useState(false)
   const isOpen = open ?? internalOpen
+  const anchorRef = useRef<HTMLAnchorElement>(null)
+  // The card of a link in a modal dialog goes into the dialog, which covers
+  // the rest of the page.
+  const [dialog, setDialog] = useState<HTMLDialogElement>()
   const setOpen = (next: boolean) => {
     setInternalOpen(next)
-    if (next) props.onShowCard?.()
+    if (!next) return
+    setDialog(anchorRef.current?.closest('dialog') ?? undefined)
+    props.onShowCard?.()
   }
   const target = newTab
     ? { rel: 'noopener noreferrer', target: '_blank' }
@@ -70,6 +76,7 @@ export function ReferenceLink(props: ReferenceLinkProps) {
 
   const link = (
     <a
+      ref={anchorRef}
       className="reference-link"
       href={href}
       title={props.anchorTitle}
@@ -121,7 +128,7 @@ export function ReferenceLink(props: ReferenceLinkProps) {
               setOpen(false)
             }}
             focusContainer
-            portal
+            portal={dialog ?? true}
             stopPropagation
           >
             <ReferenceCard
@@ -144,7 +151,7 @@ export function ReferenceLink(props: ReferenceLinkProps) {
   return (
     <Tooltip.Root open={isOpen} onOpenChange={setOpen}>
       <Tooltip.Trigger delay={200} render={link} />
-      <Tooltip.Portal>
+      <Tooltip.Portal container={dialog}>
         <Tooltip.Positioner className="reference-popover" sideOffset={8}>
           <Tooltip.Popup>
             {isOpen ? <ReferenceCard content={card} /> : null}

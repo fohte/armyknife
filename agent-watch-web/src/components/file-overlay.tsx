@@ -24,11 +24,14 @@ export function FileOverlay({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.isComposing) return
+      const target = event.target instanceof Element ? event.target : null
+      // The sheet of a link in the file is inside this dialog and closes itself.
+      const sheet = target?.closest('.mobile-sheet-overlay') ?? null
+      if (sheet !== null && dialogRef.current?.contains(sheet) === true) return
       event.stopPropagation()
-      const target =
-        event.target instanceof Element ? event.target.closest('dialog') : null
+      const dialog = target?.closest('dialog') ?? null
       // A dialog opened from the file, such as an enlarged image, closes itself.
-      if (target !== null && target !== dialogRef.current) return
+      if (dialog !== null && dialog !== dialogRef.current) return
       event.preventDefault()
       dialogRef.current?.close()
     }
