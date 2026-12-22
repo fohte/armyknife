@@ -73,6 +73,12 @@ vi.mock('#components/conversation-message', async (importOriginal) => {
   }
 })
 
+vi.mock('#components/use-session-work-type', async () => {
+  const { createEmptySessionWorkType } =
+    await import('#components/use-session-work-type-fixtures.test')
+  return { useSessionWorkType: createEmptySessionWorkType }
+})
+
 class FakeTranscriptEventSource {
   private readonly listeners = new Map<string, Set<EventListener>>()
   closed = false

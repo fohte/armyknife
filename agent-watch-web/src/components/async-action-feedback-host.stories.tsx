@@ -173,6 +173,7 @@ const desktopFailureAction = {
     ],
     commitInspectionUnavailable: false,
     processInspectionUnavailable: false,
+    worktrees: [],
   },
   createdAt: 1_799_000_000_000,
 }

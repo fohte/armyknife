@@ -38,10 +38,7 @@ export function AppWorkspaceSessionConfirmations({
       {discardConfirmation === undefined ? null : (
         <SessionDiscardConfirmation
           sessionName={discardConfirmation.sessionName}
-          branchName={discardConfirmation.branchName}
-          worktreePath={discardConfirmation.worktreePath}
-          changes={discardConfirmation.changes}
-          commits={discardConfirmation.commits}
+          worktrees={discardConfirmation.worktrees}
           reviewAgain={discardConfirmation.reviewAgain}
           mobile={isMobile}
           onCancel={onCancelDiscard}

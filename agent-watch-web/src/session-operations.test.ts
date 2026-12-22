@@ -183,10 +183,12 @@ const requests: {
       keepWorktree: false,
       stopAndClose: true,
       discard: {
-        path: '/workspace/sample-worktree',
-        branch: 'feature/sample-change',
-        changes: [{ status: 'M', path: 'src/sample.ts' }],
-        commits: ['sample-sha'],
+        'test-session': {
+          path: '/workspace/sample-worktree',
+          branch: 'feature/sample-change',
+          changes: [{ status: 'M', path: 'src/sample.ts' }],
+          commits: ['sample-sha'],
+        },
       },
     },
     path: 'close',
@@ -194,10 +196,12 @@ const requests: {
       keepWorktree: false,
       stopAndClose: true,
       discard: {
-        path: '/workspace/sample-worktree',
-        branch: 'feature/sample-change',
-        changes: [{ status: 'M', path: 'src/sample.ts' }],
-        commits: ['sample-sha'],
+        'test-session': {
+          path: '/workspace/sample-worktree',
+          branch: 'feature/sample-change',
+          changes: [{ status: 'M', path: 'src/sample.ts' }],
+          commits: ['sample-sha'],
+        },
       },
     },
   },
@@ -1199,6 +1203,7 @@ it('returns current close checks when a confirmed discard no longer matches', as
             reason: null,
             processes: [],
             processInspectionUnavailable: false,
+            worktrees: [],
           },
         },
         { status: 409 },
@@ -1212,10 +1217,12 @@ it('returns current close checks when a confirmed discard no longer matches', as
     keepWorktree: false,
     stopAndClose: true,
     discard: {
-      path: '/workspace/sample-worktree',
-      branch: 'feature/sample-change',
-      changes: [{ status: 'M', path: 'src/sample.ts' }],
-      commits: ['sample-sha'],
+      'test-session': {
+        path: '/workspace/sample-worktree',
+        branch: 'feature/sample-change',
+        changes: [{ status: 'M', path: 'src/sample.ts' }],
+        commits: ['sample-sha'],
+      },
     },
   })
   const actual = result.match(
@@ -1252,6 +1259,7 @@ it('returns current close checks when a confirmed discard no longer matches', as
       reason: null,
       processes: [],
       processInspectionUnavailable: false,
+      worktrees: [],
     },
   })
 })

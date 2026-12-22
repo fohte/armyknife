@@ -114,6 +114,10 @@ const appTestFiles = [
   'src/components/running-tasks-panel.test.tsx',
   'src/components/session-tasks-panel.test.tsx',
   'src/components/agent-usage-context.browser.test.tsx',
+  'src/components/persistent-work-type-actions.browser.test.tsx',
+  'src/components/persistent-work-type-status.browser.test.tsx',
+  'src/components/session-usage-row.browser.test.tsx',
+  'src/components/use-session-work-type.browser.test.tsx',
   'src/components/quota-panel.browser.test.tsx',
 ]
 const unitTestExcludedFiles = [
@@ -122,6 +126,7 @@ const unitTestExcludedFiles = [
   // These shared fixtures and helpers match Vitest's test-file pattern but have no test suites.
   'src/new-session-story-fixtures.test.ts',
   'src/components/peer-message-fixtures.test.ts',
+  'src/components/use-session-work-type-fixtures.test.ts',
   'src/image-lightbox-state.test.ts',
   'src/components/permission-command-helpers.test.ts',
 ]

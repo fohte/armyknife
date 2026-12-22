@@ -315,6 +315,44 @@
   opacity: 0.5;
 }
 
+.conversation-actions-menu-chevron {
+  margin-left: auto;
+}
+
+.conversation-work-type-menu {
+  display: flex;
+  width: min(360px, calc(100vw - 32px));
+  max-height: min(520px, calc(100vh - 32px));
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  padding: 14px 16px;
+}
+
+.conversation-work-type-option {
+  min-height: 30px;
+  gap: 8px;
+  padding: 0 6px;
+}
+
+.conversation-work-type-menu .persistent-work-type-card-content {
+  padding: 0;
+}
+
+.conversation-work-type-icon-space {
+  width: 14px;
+  flex: 0 0 14px;
+}
+
+.conversation-work-type-clear {
+  min-height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--aw-border);
+  background: transparent;
+  color: var(--aw-text-body);
+  white-space: nowrap;
+}
+
 .conversation-actions-menu-close {
   display: flex;
   min-height: 36px;

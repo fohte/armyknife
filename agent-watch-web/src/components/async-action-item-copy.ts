@@ -221,6 +221,30 @@ export function copyAsyncAction(action: AsyncAction) {
           title: 'Could not cancel scheduled restarts',
           line: 'Could not cancel scheduled restarts',
         }
+      case 'settingWorkType':
+        return action.kind === 'work_type'
+          ? {
+              title:
+                action.workTypeName === undefined
+                  ? 'Clearing work type'
+                  : `Setting work type to ${action.workTypeName}`,
+              line:
+                action.workTypeName === undefined
+                  ? 'Clearing work type…'
+                  : `Setting work type to ${action.workTypeName}…`,
+            }
+          : { title: '', line: '' }
+      case 'workTypeSet':
+        return action.kind === 'work_type'
+          ? { title: 'Work type updated', line: 'Work type updated' }
+          : { title: '', line: '' }
+      case 'workTypeFailed':
+        return action.kind === 'work_type'
+          ? {
+              title: 'Work type update failed',
+              line: 'Work type update failed',
+            }
+          : { title: '', line: '' }
     }
   })()
   const icon =
@@ -235,7 +259,8 @@ export function copyAsyncAction(action: AsyncAction) {
     action.status === 'launching' ||
     action.status === 'untilDoneNotifying' ||
     action.status === 'restartingAll' ||
-    action.status === 'cancelingAllRestarts'
+    action.status === 'cancelingAllRestarts' ||
+    action.status === 'settingWorkType'
       ? 'running'
       : action.status === 'merged' ||
           action.status === 'closed' ||
@@ -246,7 +271,8 @@ export function copyAsyncAction(action: AsyncAction) {
           action.status === 'untilDoneResumed' ||
           action.status === 'launched' ||
           action.status === 'restartedAll' ||
-          action.status === 'canceledAllRestarts'
+          action.status === 'canceledAllRestarts' ||
+          action.status === 'workTypeSet'
         ? 'success'
         : action.status === 'queued'
           ? 'queued'

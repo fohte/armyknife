@@ -60,6 +60,11 @@ export function ConversationPaneHeader({
   onLater,
   onClose,
   onRestartSession,
+  workTypes = [],
+  workTypeStatus = null,
+  skillModifiedAt = null,
+  workTypePending = false,
+  onSelectWorkType,
 }: ConversationPaneHeaderProps) {
   const [isEditingTitle, setIsEditingTitle] = useState(titleEditing)
   const [titleDraft, setTitleDraft] = useState(session.title)
@@ -72,6 +77,10 @@ export function ConversationPaneHeader({
     if (isMobile && !open && statusPanelOpen) onToggleStatusPanel()
   }
   const [mobileVibeOpen, setMobileVibeOpen] = useState(false)
+  const currentWorkType =
+    workTypeStatus === null
+      ? (session.workType ?? null)
+      : workTypeStatus.work_type
   const canRestart = actions?.restart === true && onRestartSession !== undefined
   const restartWhenIdlePending = session.restartWhenIdle === true
   const pullRequests = getSessionPullRequests(session)
@@ -321,6 +330,13 @@ export function ConversationPaneHeader({
                 setMobileVibeOpen(true)
               }}
               onRestartSession={onRestartSession}
+              repository={session.repo}
+              workTypes={workTypes}
+              currentWorkType={currentWorkType}
+              workTypeStatus={workTypeStatus}
+              skillModifiedAt={skillModifiedAt}
+              workTypePending={workTypePending}
+              {...(onSelectWorkType === undefined ? {} : { onSelectWorkType })}
             />
             {vibeMode === undefined ? null : (
               <VibeModeControl
@@ -401,11 +417,10 @@ export function ConversationPaneHeader({
                       Close
                     </Button>
                   ) : null}
-                  {(
-                    session.category === 'done'
-                      ? canRestart
-                      : onClose !== undefined || canRestart
-                  ) ? (
+                  {(session.category === 'done'
+                    ? canRestart
+                    : onClose !== undefined || canRestart) ||
+                  onSelectWorkType !== undefined ? (
                     <ConversationHeaderActionsMenu
                       isMobile={false}
                       sessionId={session.id}
@@ -420,6 +435,15 @@ export function ConversationPaneHeader({
                         : { onClose })}
                       onEditTitle={editTitle}
                       onRestartSession={onRestartSession}
+                      repository={session.repo}
+                      workTypes={workTypes}
+                      currentWorkType={currentWorkType}
+                      workTypeStatus={workTypeStatus}
+                      skillModifiedAt={skillModifiedAt}
+                      workTypePending={workTypePending}
+                      {...(onSelectWorkType === undefined
+                        ? {}
+                        : { onSelectWorkType })}
                     />
                   ) : null}
                   {actions?.openInTerminal === true ? (

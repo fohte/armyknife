@@ -1,5 +1,61 @@
 # Changelog
 
+## [0.1.1163](https://github.com/fohte/armyknife/compare/v0.1.1162...v0.1.1163) (2026-12-16)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** discard descendant worktrees ([#2842](https://github.com/fohte/armyknife/issues/2842)) ([84cb1b4](https://github.com/fohte/armyknife/commit/84cb1b47beea1df7382c49d02ce1baf6971caf05))
+
+## [0.1.1162](https://github.com/fohte/armyknife/compare/v0.1.1161...v0.1.1162) (2026-12-16)
+
+
+### Bug Fixes
+
+* **agent:** preserve status on notification turns ([#2841](https://github.com/fohte/armyknife/issues/2841)) ([831450e](https://github.com/fohte/armyknife/commit/831450ef8da2817865c129bce6e3e6a5481e6be6))
+
+## [0.1.1161](https://github.com/fohte/armyknife/compare/v0.1.1160...v0.1.1161) (2026-12-16)
+
+
+### Bug Fixes
+
+* **agent:** skip notifications for done agents ([#2839](https://github.com/fohte/armyknife/issues/2839)) ([a62b91d](https://github.com/fohte/armyknife/commit/a62b91d47b2858d07025eb8381d1a6653e185360))
+
+## [0.1.1160](https://github.com/fohte/armyknife/compare/v0.1.1159...v0.1.1160) (2026-12-16)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** show close failure causes ([#2837](https://github.com/fohte/armyknife/issues/2837)) ([0107c76](https://github.com/fohte/armyknife/commit/0107c761b35f9ba620696706203e7f362315af82))
+
+## [0.1.1159](https://github.com/fohte/armyknife/compare/v0.1.1158...v0.1.1159) (2026-12-13)
+
+
+### Features
+
+* **agent-watch-web:** show role, change work type ([#2835](https://github.com/fohte/armyknife/issues/2835)) ([8927bdc](https://github.com/fohte/armyknife/commit/8927bdcef6840f90ff72b855508655859669b127))
+
+## [0.1.1158](https://github.com/fohte/armyknife/compare/v0.1.1157...v0.1.1158) (2026-12-13)
+
+
+### Features
+
+* **agent:** organize agent help into tiers ([#2833](https://github.com/fohte/armyknife/issues/2833)) ([65b5a67](https://github.com/fohte/armyknife/commit/65b5a670dda3516ba15526b49218106f792074e7))
+
+## [0.1.1157](https://github.com/fohte/armyknife/compare/v0.1.1156...v0.1.1157) (2026-12-12)
+
+
+### Features
+
+* **agent:** allow live session work type changes ([#2830](https://github.com/fohte/armyknife/issues/2830)) ([ccf4174](https://github.com/fohte/armyknife/commit/ccf41748119db005ef1d337279621cee66f4cf5f))
+
+## [0.1.1156](https://github.com/fohte/armyknife/compare/v0.1.1155...v0.1.1156) (2026-12-12)
+
+
+### Features
+
+* **agent:** group integration commands ([#2822](https://github.com/fohte/armyknife/issues/2822)) ([9b7390e](https://github.com/fohte/armyknife/commit/9b7390eb4523708b4b046e1107b08af3d2838ed0))
+
 ## [0.1.1155](https://github.com/fohte/armyknife/compare/v0.1.1154...v0.1.1155) (2026-12-12)
 
 

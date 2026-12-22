@@ -1,6 +1,20 @@
+import '#components/work-type-menu.css'
+
 import { Menu } from '@base-ui/react/menu'
-import { Clock3, Ellipsis, Hourglass, RotateCcw, X } from 'lucide-react'
+import {
+  Check,
+  ChevronRight,
+  Clock3,
+  Ellipsis,
+  Hourglass,
+  Pin,
+  RotateCcw,
+  X,
+} from 'lucide-react'
 import type { Ref } from 'react'
+
+import { PersistentWorkTypeStatus } from '#components/persistent-work-type-status'
+import type { WorkTypeOption, WorkTypeStatus } from '#work-type-api'
 
 type DesktopConversationActionsMenuProps = {
   canRestart?: boolean
@@ -12,6 +26,14 @@ type DesktopConversationActionsMenuProps = {
   onLater?: (() => void) | undefined
   onRestart?: () => void
   onRestartWhenIdle?: () => void
+  workTypes?: readonly WorkTypeOption[]
+  repository?: string | undefined
+  currentWorkType?: string | null
+  workTypeStatus?: WorkTypeStatus | null
+  skillModifiedAt?: string | null
+  workTypeMenuOpen?: boolean
+  workTypePending?: boolean
+  onSelectWorkType?: (workType: string | null) => void
 }
 
 export function DesktopConversationActionsMenu({
@@ -24,6 +46,14 @@ export function DesktopConversationActionsMenu({
   onLater,
   onRestart,
   onRestartWhenIdle,
+  workTypes = [],
+  repository = 'this repository',
+  currentWorkType = null,
+  workTypeStatus = null,
+  skillModifiedAt = null,
+  workTypeMenuOpen,
+  workTypePending = false,
+  onSelectWorkType,
 }: DesktopConversationActionsMenuProps) {
   return (
     <Menu.Root open={open}>
@@ -42,6 +72,99 @@ export function DesktopConversationActionsMenu({
             className="conversation-actions-menu"
             finalFocus={suppressFocusRestore ? false : undefined}
           >
+            {onSelectWorkType === undefined ? null : (
+              <Menu.SubmenuRoot open={workTypeMenuOpen}>
+                <Menu.SubmenuTrigger className="conversation-actions-menu-item">
+                  <Pin aria-hidden="true" size={15} />
+                  <span>Work type</span>
+                  <ChevronRight
+                    aria-hidden="true"
+                    className="conversation-actions-menu-chevron"
+                    size={14}
+                  />
+                </Menu.SubmenuTrigger>
+                <Menu.Portal>
+                  <Menu.Positioner side="right" align="start" sideOffset={4}>
+                    <Menu.Popup className="conversation-actions-menu conversation-work-type-menu">
+                      <PersistentWorkTypeStatus
+                        cardHeading="Work type"
+                        presentation="card"
+                        skillModifiedAt={skillModifiedAt}
+                        status={workTypeStatus}
+                        workType={currentWorkType}
+                      />
+                      {workTypes.length === 0 ? null : (
+                        <>
+                          <div className="work-type-menu-divider" />
+                          <div className="work-type-menu-list">
+                            <div className="work-type-menu-heading">
+                              Work types in {repository}
+                            </div>
+                            <div
+                              aria-label="Work type"
+                              className="work-type-menu-options"
+                              role="group"
+                            >
+                              {workTypes.map((workType) => (
+                                <Menu.Item
+                                  aria-checked={
+                                    currentWorkType === workType.name
+                                  }
+                                  className="conversation-actions-menu-item conversation-work-type-option"
+                                  disabled={workTypePending}
+                                  key={workType.name}
+                                  role="menuitemradio"
+                                  onClick={() => {
+                                    onSelectWorkType(workType.name)
+                                  }}
+                                >
+                                  {currentWorkType === workType.name ? (
+                                    <Check aria-hidden="true" size={14} />
+                                  ) : (
+                                    <span className="conversation-work-type-icon-space" />
+                                  )}
+                                  <span className="work-type-menu-option-copy">
+                                    {workType.name}
+                                  </span>
+                                  {workType.persistent ? (
+                                    <span className="work-type-menu-persistent">
+                                      <Pin aria-hidden="true" size={11} />
+                                      persistent
+                                    </span>
+                                  ) : null}
+                                </Menu.Item>
+                              ))}
+                            </div>
+                          </div>
+                        </>
+                      )}
+                      {workTypes.length > 0 || currentWorkType !== null ? (
+                        <div className="work-type-menu-footer">
+                          {workTypes.length === 0 ? null : (
+                            <span>Applies at the next hook</span>
+                          )}
+                          {currentWorkType === null ? null : (
+                            <Menu.Item
+                              className="conversation-actions-menu-item conversation-work-type-clear"
+                              disabled={workTypePending}
+                              onClick={() => {
+                                onSelectWorkType(null)
+                              }}
+                            >
+                              <X aria-hidden="true" size={14} />
+                              <span>Clear role</span>
+                            </Menu.Item>
+                          )}
+                        </div>
+                      ) : null}
+                    </Menu.Popup>
+                  </Menu.Positioner>
+                </Menu.Portal>
+              </Menu.SubmenuRoot>
+            )}
+            {onSelectWorkType === undefined ? null : (
+              <Menu.Separator className="conversation-actions-menu-separator" />
+            )}
             {onLater === undefined ? null : (
               <Menu.Item
                 className="conversation-actions-menu-item"

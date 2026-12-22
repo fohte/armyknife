@@ -141,6 +141,16 @@ it('closes Activity before opening discard and review-again dialogs', () => {
       processes: [],
       commitInspectionUnavailable: false,
       processInspectionUnavailable: false,
+      worktrees: [
+        {
+          sessionId: 'example-session',
+          path: '/worktrees/example-project',
+          changes: [{ status: 'M', path: 'src/example.ts' }],
+          commits: [],
+          commitInspectionUnavailable: false,
+          branch: 'feature/example-work',
+        },
+      ],
     },
     createdAt: 1_800_000_000_020,
   }

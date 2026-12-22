@@ -1,6 +1,6 @@
 # Agent sessions in tmux
 
-Armyknife associates tracked sessions with tmux panes so that session actions, window indicators, and restore hooks can find the same conversation after pane changes. Configure the agent hooks described in [session tracking setup](session-tracking.md#setup) before relying on these integrations.
+Armyknife associates tracked sessions with tmux panes so that session actions, window indicators, and restore hooks can find the same conversation after pane changes. Configure the agent hooks described in [session tracking setup](session-tracking.md#setup) before relying on these integrations. Previous root-level tmux command forms remain accepted during migration.
 
 ## Window status and title
 
@@ -12,7 +12,7 @@ Reference the options from `window-status-format`:
 set -g window-status-format '#{@armyknife-cc-window-status}#I:#{?#{@armyknife-cc-window-title},#{@armyknife-cc-window-title},#W}'
 ```
 
-The status option is updated when session state changes, and the status bar is refreshed only when the rendered status or title changes. The symbols have the meanings described in [Agent Watch](watch.md). Use `a agent window-status <window_id>` to print the status on demand for inspection or for a polling-based format.
+The status option is updated when session state changes, and the status bar is refreshed only when the rendered status or title changes. The symbols have the meanings described in [Agent Watch](watch.md). Use `a agent tmux window-status <window_id>` to print the status on demand for inspection or for a polling-based format.
 
 ## Pane borders
 
@@ -29,10 +29,10 @@ set -g pane-border-format '#{@armyknife-cc-pane-status}#{@armyknife-agent-status
 A stopped session is shown as unread until its pane is focused; another Stop event makes it unread again. To clear the mark when focus changes through tmux key bindings or the mouse, add this hook to tmux configuration:
 
 ```tmux
-set-hook -g pane-focus-in 'run-shell -b "a agent mark-read -t #{pane_id}"'
+set-hook -g pane-focus-in 'run-shell -b "a agent tmux mark-read -t #{pane_id}"'
 ```
 
-The `-b` option runs `a agent mark-read` in the background so a focus transition does not wait for the disk update. Without the hook, the TUI's focus action still marks the session read.
+The `-b` option runs `a agent tmux mark-read` in the background so a focus transition does not wait for the disk update. Without the hook, the TUI's focus action still marks the session read.
 
 ## Status bar action
 
@@ -51,8 +51,8 @@ set -g status-right '#(a agent list --tmux)'
 tmux-resurrect does not preserve tmux pane user options. Its post-save and post-restore hooks can save and reapply armyknife's session association and the metadata needed to reconstruct the session tree and launch engine:
 
 ```tmux
-set -g @resurrect-hook-post-save-all '$HOME/.cargo/bin/a agent resurrect save'
-set -g @resurrect-hook-post-restore-all '$HOME/.cargo/bin/a agent resurrect restore'
+set -g @resurrect-hook-post-save-all '$HOME/.cargo/bin/a agent tmux resurrect save'
+set -g @resurrect-hook-post-restore-all '$HOME/.cargo/bin/a agent tmux resurrect restore'
 ```
 
 Use `$HOME` instead of `~` in these option values because tmux escapes a leading tilde before tmux-resurrect evaluates the hook.
@@ -67,4 +67,4 @@ For prompt renderers, armyknife maintains a marker file while a pane's session i
 test -e "${TMPDIR:-/tmp}/armyknife-cc-paused-${USER:-unknown}-${TMUX_PANE}"
 ```
 
-The marker is removed for every other session state. `a agent pane-has-paused <pane_id>` is available for manual inspection; prompt renderers can read the file directly to avoid a tmux command on each prompt render.
+The marker is removed for every other session state. `a agent tmux pane-has-paused <pane_id>` is available for manual inspection; prompt renderers can read the file directly to avoid a tmux command on each prompt render.

@@ -1,6 +1,7 @@
+use std::collections::HashSet;
 use std::future::Future;
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::Result;
 
@@ -8,8 +9,14 @@ use super::children::{
     close_descendants, include_closed_children_context, plan_children_to_close,
     validate_close_sessions,
 };
-use super::{CloseArgs, Session, TmuxInfo};
-use crate::infra::tmux;
+use super::confirmed_discard::{
+    discard_session_ids_are_closing, ensure_confirmed_discard_matches_target,
+    take_confirmed_discard,
+};
+use super::session_worktree::{
+    SessionWorktreeContext, find_shared_worktree_session_ids, write_worktree_kept_warning,
+};
+use super::{CloseArgs, Session};
 
 pub(super) async fn close_session_value(
     session: &Session,
@@ -91,7 +98,7 @@ pub(crate) async fn close_session_value_from_watch_web(
     keep_worktree: bool,
     stop_and_close: bool,
     close_children: Option<bool>,
-    discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscard>,
+    discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscards>,
 ) -> Result<()> {
     let mut closed_children = Vec::new();
     let result = close_session_value_from_watch_web_with_children(
@@ -111,7 +118,7 @@ async fn close_session_value_from_watch_web_with_children(
     keep_worktree: bool,
     stop_and_close: bool,
     close_children: Option<bool>,
-    discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscard>,
+    mut discard: Option<crate::shared::worktree_delete::discard::ConfirmedDiscards>,
     closed_children: &mut Vec<String>,
 ) -> Result<()> {
     let descendants = super::watch_web_children::plan_watch_web_children_to_close(
@@ -119,6 +126,21 @@ async fn close_session_value_from_watch_web_with_children(
         close_children,
         super::super::store::list_all_sessions,
     )?;
+    if let Some(discards) = &discard {
+        let mut closing_session_ids = descendants
+            .iter()
+            .map(|descendant| descendant.session_id.clone())
+            .collect::<HashSet<_>>();
+        closing_session_ids.insert(session.session_id.clone());
+        if !discard_session_ids_are_closing(discards, &closing_session_ids) {
+            return Err(
+                crate::shared::worktree_delete::discard::DiscardMismatchError::new(
+                    crate::shared::worktree_delete::discard::DiscardVerificationError::TargetChanged,
+                )
+                .into(),
+            );
+        }
+    }
     if !descendants.is_empty() {
         super::validate_close_session(session, false, stop_and_close)?;
         close_descendants(
@@ -128,13 +150,20 @@ async fn close_session_value_from_watch_web_with_children(
             super::super::store::list_all_sessions,
             |sessions| validate_close_sessions(sessions, false, stop_and_close),
             |child| {
+                let child_discard =
+                    take_confirmed_discard(&mut discard, &child.session_id).map(|discard| {
+                        crate::shared::worktree_delete::discard::ConfirmedDiscards::from([(
+                            child.session_id.clone(),
+                            discard,
+                        )])
+                    });
                 Box::pin(async move {
                     close_session_value_from_watch_web(
                         &child,
                         false,
                         stop_and_close,
                         Some(false),
-                        None,
+                        child_discard,
                     )
                     .await
                 })
@@ -142,15 +171,12 @@ async fn close_session_value_from_watch_web_with_children(
         )
         .await?;
     }
+    let discard = take_confirmed_discard(&mut discard, &session.session_id);
     let linked_worktree_root = super::worktree::linked_worktree_root(&session.cwd);
-    if discard.is_some() && linked_worktree_root.is_none() {
-        return Err(
-            crate::shared::worktree_delete::discard::DiscardMismatchError::new(
-                crate::shared::worktree_delete::discard::DiscardVerificationError::TargetChanged,
-            )
-            .into(),
-        );
-    }
+    ensure_confirmed_discard_matches_target(
+        discard.as_ref(),
+        linked_worktree_root.is_some() && !keep_worktree,
+    )?;
     let runtime = super::LiveCloseRuntime;
     let runtime_ref = &runtime;
 
@@ -390,13 +416,6 @@ where
     }
 }
 
-struct SessionWorktreeContext<'a> {
-    session: &'a Session,
-    force: bool,
-    parent_session_id: Option<&'a str>,
-    worktree_root: &'a Path,
-}
-
 async fn close_session_value_with_worktree<P, F>(
     context: SessionWorktreeContext<'_>,
     find_shared_sessions: impl FnOnce(&SessionWorktreeContext<'_>) -> Result<Vec<String>>,
@@ -431,65 +450,6 @@ where
     .await
 }
 
-fn find_shared_worktree_session_ids(context: &SessionWorktreeContext<'_>) -> Result<Vec<String>> {
-    let sessions = super::super::store::list_sessions()?;
-    let mut pane_liveness = tmux::PaneLiveness::default();
-    collect_shared_worktree_session_ids(
-        context,
-        &sessions,
-        super::super::store::load_session,
-        |info| {
-            pane_liveness.cache_socket(
-                info.socket_path.as_deref(),
-                tmux::list_all_pane_ids_for_socket,
-            );
-            pane_liveness.is_alive(info.socket_path.as_deref(), &info.pane_id)
-        },
-    )
-}
-
-fn collect_shared_worktree_session_ids(
-    context: &SessionWorktreeContext<'_>,
-    sessions: &[Session],
-    load_session: impl FnOnce(&str) -> Result<Option<Session>>,
-    mut is_pane_alive: impl FnMut(&TmuxInfo) -> Option<bool>,
-) -> Result<Vec<String>> {
-    let mut session_ids = sessions
-        .iter()
-        .filter(|session| {
-            session.session_id != context.session.session_id
-                && super::worktree::path_is_within_worktree(&session.cwd, context.worktree_root)
-                && !session
-                    .tmux_info
-                    .as_ref()
-                    .is_some_and(|info| is_pane_alive(info) == Some(false))
-        })
-        .map(|session| session.session_id.clone())
-        .collect::<Vec<_>>();
-
-    // A missing caller record cannot establish that its cwd is outside this worktree.
-    if let Some(parent_session_id) = context.parent_session_id
-        && !sessions
-            .iter()
-            .any(|session| session.session_id == parent_session_id)
-        && load_session(parent_session_id)?.is_none()
-    {
-        session_ids.push(parent_session_id.to_string());
-    }
-
-    session_ids.sort();
-    session_ids.dedup();
-    Ok(session_ids)
-}
-
-fn write_worktree_kept_warning(writer: &mut impl Write, session_ids: &[String]) -> io::Result<()> {
-    writeln!(
-        writer,
-        "Keeping worktree because these agent sessions still use it: {}",
-        session_ids.join(", ")
-    )
-}
-
 fn close_session_value_without_worktree(
     session: &Session,
     args: &CloseArgs,
@@ -508,11 +468,12 @@ mod tests {
     use chrono::Utc;
     use rstest::{fixture, rstest};
 
+    use super::super::session_worktree::collect_shared_worktree_session_ids;
     use super::super::test_support::{
         FakeRuntime, kill_pane_call, pane_exists_call, pane_session_call, resolve_pid_call, session,
     };
     use super::*;
-    use crate::commands::agent::types::SessionStatus;
+    use crate::commands::agent::types::{SessionStatus, TmuxInfo};
 
     fn linked_session(session_id: &str, cwd: &str, pane_id: Option<&str>) -> Session {
         let mut session = session();
@@ -941,50 +902,6 @@ mod tests {
                 "Keeping worktree because these agent sessions still use it: live-session, parent-session, unknown-session, untracked-session\n".to_string(),
             ),
         );
-    }
-
-    #[rstest]
-    fn collects_only_other_non_stale_sessions_inside_the_worktree(
-        shared_worktree_sessions: (Session, Vec<Session>),
-    ) {
-        let (target_session, sessions) = shared_worktree_sessions;
-        let actual = collect_shared_worktree_session_ids(
-            &context(&target_session, false, Some("parent-session")),
-            &sessions,
-            |_| {
-                Err(anyhow::anyhow!(
-                    "the registered caller should not be loaded"
-                ))
-            },
-            pane_liveness,
-        )
-        .map_err(|error| error.to_string());
-
-        assert_eq!(
-            actual,
-            Ok(vec![
-                "live-session".to_string(),
-                "parent-session".to_string(),
-                "unknown-session".to_string(),
-                "untracked-session".to_string(),
-            ]),
-        );
-    }
-
-    #[test]
-    fn treats_an_unresolved_child_caller_as_using_the_worktree() {
-        let mut target_session = linked_session("child", "/tmp/worktrees/feature", Some("%child"));
-        target_session.ancestor_session_ids = vec!["parent-session".to_string()];
-
-        let actual = collect_shared_worktree_session_ids(
-            &context(&target_session, false, Some("parent-session")),
-            &[target_session.clone()],
-            |_| Ok(None),
-            |_| None,
-        )
-        .map_err(|error| error.to_string());
-
-        assert_eq!(actual, Ok(vec!["parent-session".to_string()]));
     }
 
     #[tokio::test]

@@ -15,6 +15,11 @@ pub(super) fn is_peer_message(prompt: Option<&str>) -> bool {
     })
 }
 
+pub(super) fn is_notification_prompt(prompt: Option<&str>) -> bool {
+    is_peer_message(prompt)
+        || prompt.is_some_and(|prompt| task_notification_envelope(prompt).is_some())
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct ExtractedPeerMessage {
     pub(super) sender_id: Option<String>,

@@ -1,9 +1,9 @@
-//! `a agent auto-compact schedule` — the detached worker spawned by the Stop
+//! `a agent internal auto-compact schedule` — the detached worker spawned by the Stop
 //! hook.
 //!
 //! Lifecycle:
 //! 1. Stop hook fires `spawn_in_background(session_id)`, which forks a fresh
-//!    `a agent auto-compact schedule --session <id>` process and returns
+//!    `a agent internal auto-compact schedule --session <id>` process and returns
 //!    immediately so the hook stays well under its budget.
 //! 2. Schedule reads `@armyknife-auto-compact-timer-pid` from the session's
 //!    tmux pane. If a previous schedule worker is still sleeping for this
@@ -66,8 +66,8 @@ pub struct ScheduleArgs {
     pub session: String,
 }
 
-/// Spawns a detached `a agent auto-compact schedule --session <id>` so the
-/// Stop hook can return immediately. Errors are swallowed (logged to
+/// Spawns a detached `a agent internal auto-compact schedule --session <id>`
+/// so the Stop hook can return immediately. Errors are swallowed (logged to
 /// stderr) — failing the hook for an opportunistic optimization is the
 /// wrong trade.
 #[cfg(not(test))]
@@ -76,7 +76,14 @@ pub fn spawn_in_background(session_id: &str) {
         "agent.auto_compact.spawn",
         "agent.auto_compact.spawn_failed",
         session_id,
-        &["agent", "auto-compact", "schedule", "--session", session_id],
+        &[
+            "agent",
+            "internal",
+            "auto-compact",
+            "schedule",
+            "--session",
+            session_id,
+        ],
     );
 }
 

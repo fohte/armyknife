@@ -58,6 +58,7 @@ pub(super) fn spawn(session: &Session, agent_key: &str, message: &str) {
         .unwrap_or_default();
     let args = [
         "agent",
+        "internal",
         "permission-notification",
         "--session",
         session.session_id.as_str(),

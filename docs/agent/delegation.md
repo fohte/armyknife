@@ -48,11 +48,11 @@ Use [status-and-requests.md](status-and-requests.md) for creating and resolving 
 
 The unreported-stop and failed-stop templates apply to delegated sessions as defined above. The merge template follows a separate worktree-cleanup condition. Each template is optional; an omitted template disables its notification. Notifications use the peer delivery path, so a paused recipient may be resumed.
 
-| Setting                        | When it is sent                                                                                                                                                                                                                                                     | Template values                  |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
-| `merge_notification`           | After a successfully removed worktree is confirmed to have a merged PR and a child session was tracked in that worktree. The PR URL must still be resolvable. Delivery failures do not prevent worktree removal.                                                    | `{branch}`, `{pr_url}`           |
-| `unreported_stop_notification` | When a delegated child stops without having sent its parent a peer message newer than both its previous completed Stop check and the latest delivered message from its direct parent. If the Stop hook blocks or background work is pending, the check is deferred. | `{session_id}`, `{last_message}` |
-| `failed_stop_notification`     | When a delegated turn fails: Claude Code’s `StopFailure` event or a failed Codex turn detected by sweep.                                                                                                                                                            | `{session_id}`, `{error}`        |
+| Setting                        | When it is sent                                                                                                                                                                                                                                                                                                                                                                               | Template values                  |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
+| `merge_notification`           | After a successfully removed worktree is confirmed to have a merged PR and a child session was tracked in that worktree. The PR URL must still be resolvable. Delivery failures do not prevent worktree removal.                                                                                                                                                                              | `{branch}`, `{pr_url}`           |
+| `unreported_stop_notification` | When a delegated child stops without having sent its parent a peer message newer than both its previous completed Stop check and the latest delivered message from its direct parent. If the Stop hook blocks or background work is pending, the check is deferred. The notification is skipped and any deferred stop is cleared when the child's configured agent status resolves to `done`. | `{session_id}`, `{last_message}` |
+| `failed_stop_notification`     | When a delegated turn fails: Claude Code’s `StopFailure` event or a failed Codex turn detected by sweep.                                                                                                                                                                                                                                                                                      | `{session_id}`, `{error}`        |
 
 For example, these templates keep each event distinct in the parent’s conversation:
 
@@ -92,7 +92,7 @@ Codex does not provide Claude Code’s peer messaging path for native subagents.
     "SubagentStop": [
       {
         "hooks": [
-          { "type": "command", "command": "a agent codex-subagent-stop" }
+          { "type": "command", "command": "a agent hook codex-subagent-stop" }
         ]
       }
     ]
@@ -101,5 +101,7 @@ Codex does not provide Claude Code’s peer messaging path for native subagents.
 ```
 
 The hook starts a detached worker that waits for the specific child turn to finish, then queues its result for the parent thread. Codex starts that queued item after the parent becomes idle; it does not interrupt an active parent turn or wake armyknife’s `wait_agent`. The queued result identifies the child thread and turn and includes the final answer or failure reason. Long answers may be shortened, with a note to inspect the child turn for the complete result.
+
+The previous `a agent codex-subagent-stop` form remains accepted during migration.
 
 If the child turn is still unresolved when the worker stops checking, a later hook invocation can retry it. Repeated hook invocations for the same completed turn do not queue duplicate results. The parent status check and queue request are separate: if the parent reads the result from its native mailbox first, the queued item may still start an extra turn later. Codex cannot queue input to a parent that is itself a native multi-agent v2 subagent.

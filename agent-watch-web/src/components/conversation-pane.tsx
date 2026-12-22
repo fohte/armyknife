@@ -29,6 +29,7 @@ import {
   type SessionTreeCallbacks,
   useSessionTree,
 } from '#components/use-session-tree'
+import { useSessionWorkType } from '#components/use-session-work-type'
 import { useStartupDeadlineRefresh } from '#components/use-startup-deadline-refresh'
 import { useSessionLinkTargets } from '#session-link-targets'
 import { useSessionOperations } from '#session-operation-context'
@@ -180,6 +181,11 @@ export function ConversationPane({
     refreshKey,
     pendingOperations,
     confirm,
+  })
+  const workType = useSessionWorkType({
+    sessionId: session.id,
+    sessionTitle: session.title,
+    refreshKey,
   })
   useStartupDeadlineRefresh({
     startup: actions?.startup,
@@ -446,6 +452,11 @@ export function ConversationPane({
       {...(onRestartSession === undefined ? {} : { onRestartSession })}
       isToday={isToday}
       onToggleToday={onToggleToday}
+      workTypes={workType.workTypes}
+      workTypeStatus={workType.status}
+      skillModifiedAt={workType.skillModifiedAt}
+      workTypePending={workType.pending}
+      onSelectWorkType={workType.setWorkType}
     />
   )
 

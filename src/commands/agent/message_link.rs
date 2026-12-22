@@ -88,7 +88,9 @@ mod tests {
             command.push("--user-message");
         }
         let cli = Cli::try_parse_from(command).unwrap();
-        let Commands::Agent(AgentCommands::Message(MessageCommands::Link(args))) = cli.command
+        let Commands::Agent(AgentCommands::More(super::super::MoreCommands::Message(
+            MessageCommands::Link(args),
+        ))) = cli.command
         else {
             panic!("expected the message link command");
         };

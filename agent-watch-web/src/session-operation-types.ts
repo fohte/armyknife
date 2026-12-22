@@ -46,7 +46,7 @@ export type SessionOperation =
       keepWorktree: boolean
       stopAndClose?: boolean
       closeChildren?: boolean
-      discard?: ConfirmedDiscard
+      discard?: Record<string, ConfirmedDiscard>
     }
   | { type: 'focus'; sessionId: string }
   | { type: 'resume'; sessionId: string }
@@ -158,6 +158,15 @@ type ConfirmedDiscard = {
   commits: string[]
 }
 
+type CloseDiscardWorktree = {
+  sessionId: string
+  path: string
+  changes: { status: CloseChangeStatus; path: string }[]
+  commits: { sha: string; subject: string }[]
+  commitInspectionUnavailable: boolean
+  branch: string | null
+}
+
 export type CloseWorktreeChecks = {
   path: string
   files: string[]
@@ -169,6 +178,18 @@ export type CloseWorktreeChecks = {
   reason: string | null
   processes: { pid: number; name: string }[]
   processInspectionUnavailable: boolean
+  worktrees: CloseDiscardWorktree[]
+}
+
+export function canDiscardWorktrees(
+  checks: Pick<CloseWorktreeChecks, 'worktrees'>,
+): boolean {
+  return (
+    checks.worktrees.length > 0 &&
+    checks.worktrees.every(
+      ({ commitInspectionUnavailable }) => !commitInspectionUnavailable,
+    )
+  )
 }
 
 export type SessionOperationError = Error & {

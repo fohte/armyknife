@@ -14,6 +14,7 @@ import { type AsyncAction } from '#async-action-feedback'
 import { copyAsyncAction } from '#components/async-action-item-copy'
 import { AsyncActionItemUntilDone } from '#components/async-action-item-until-done'
 import { CloseChecksList } from '#components/close-checks-list'
+import { canDiscardWorktrees } from '#session-operation-types'
 
 type AsyncActionItemProps = {
   action: AsyncAction
@@ -77,7 +78,8 @@ export function AsyncActionItem({
   const canDiscard =
     closeFailedWithChecks &&
     action.discardable === true &&
-    action.checks?.commitInspectionUnavailable === false
+    action.checks !== undefined &&
+    canDiscardWorktrees(action.checks)
   const showDiscardControls = closeFailedWithChecks && canDiscard
   const discardChanged =
     action.kind === 'discard' && action.status === 'deleteChanged'

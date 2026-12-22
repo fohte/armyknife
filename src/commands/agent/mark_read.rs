@@ -7,7 +7,7 @@ use super::tmux_sync::{LiveTmuxStatusSyncer, TmuxStatusSyncer};
 use super::types::resolve_session_option;
 use crate::infra::tmux;
 
-#[derive(Args, Clone, PartialEq, Eq)]
+#[derive(Args, Clone, Debug, PartialEq, Eq)]
 pub struct MarkReadArgs {
     /// Tmux pane ID (e.g. `%17`). Defaults to the current pane.
     #[arg(short = 't', long = "target")]

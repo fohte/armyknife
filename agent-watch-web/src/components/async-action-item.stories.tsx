@@ -409,6 +409,16 @@ const failedCloseWithDiscard = {
     processes: [],
     commitInspectionUnavailable: false,
     processInspectionUnavailable: false,
+    worktrees: [
+      {
+        sessionId: 'example-session',
+        path: '/worktrees/example-project',
+        changes: [{ status: 'M' as const, path: 'src/example.ts' }],
+        commits: [],
+        commitInspectionUnavailable: false,
+        branch: 'feature/example-work',
+      },
+    ],
   },
 }
 
@@ -468,6 +478,19 @@ export const UncommittedFilesAreListed: Story = {
         processes: [],
         commitInspectionUnavailable: false,
         processInspectionUnavailable: false,
+        worktrees: [
+          {
+            sessionId: 'example-session',
+            path: '/worktrees/example-project',
+            changes: [
+              { status: 'M' as const, path: 'src/example.ts' },
+              { status: '??' as const, path: 'src/example.test.ts' },
+            ],
+            commits: [],
+            commitInspectionUnavailable: false,
+            branch: 'feature/example-work',
+          },
+        ],
       },
     },
   },
@@ -503,6 +526,7 @@ export const NewChangesRequireAnotherReview: Story = {
         processes: [],
         commitInspectionUnavailable: false,
         processInspectionUnavailable: false,
+        worktrees: [],
       },
       createdAt: 1_800_000_000_000,
     },
@@ -534,6 +558,7 @@ export const RunningProcessBlocksDiscard: Story = {
         processes: [{ pid: 12345, name: 'example-server' }],
         commitInspectionUnavailable: false,
         processInspectionUnavailable: false,
+        worktrees: [],
       },
       createdAt: 1_800_000_000_000,
     },
@@ -610,6 +635,7 @@ export const UnmergedBranchShowsItsReason: Story = {
         processes: [],
         commitInspectionUnavailable: false,
         processInspectionUnavailable: false,
+        worktrees: [],
       },
     },
   },
@@ -635,6 +661,7 @@ export const RunningProcessesAreListed: Story = {
         ],
         commitInspectionUnavailable: false,
         processInspectionUnavailable: false,
+        worktrees: [],
       },
     },
   },
@@ -662,6 +689,7 @@ export const AllThreeChecksAreVisible: Story = {
         processes: [{ pid: 12345, name: 'example-server' }],
         commitInspectionUnavailable: false,
         processInspectionUnavailable: false,
+        worktrees: [],
       },
     },
   },
@@ -684,6 +712,7 @@ export const ProcessCheckIsUnavailable: Story = {
         processes: [],
         commitInspectionUnavailable: false,
         processInspectionUnavailable: true,
+        worktrees: [],
       },
     },
   },
@@ -1309,6 +1338,56 @@ export const CancelAllRestartsRequestFailed: Story = {
       ...cancelAllRestartsAction,
       status: 'cancelAllRestartsFailed',
       error: 'The cancellation request could not be completed.',
+    },
+    form: 'row',
+  },
+}
+
+const workTypeAction: AsyncAction = {
+  id: 94,
+  kind: 'work_type',
+  sessionId: 'sample-session',
+  sessionTitle: 'Example session',
+  workTypeName: 'sample-role',
+  status: 'settingWorkType',
+  createdAt: 1_800_000_000_000,
+}
+
+export const WorkTypeUpdateInProgress: Story = {
+  name: 'Activity shows a work type update in progress.',
+  args: { action: workTypeAction, form: 'row' },
+}
+
+export const WorkTypeUpdateSucceeded: Story = {
+  name: 'Activity confirms the work type was updated.',
+  args: {
+    action: { ...workTypeAction, status: 'workTypeSet' },
+    form: 'row',
+  },
+}
+
+export const WorkTypeUpdateFailed: Story = {
+  name: 'Activity shows why the work type update failed.',
+  args: {
+    action: {
+      ...workTypeAction,
+      status: 'workTypeFailed',
+      error: 'The selected work type is no longer available.',
+    },
+    form: 'row',
+  },
+}
+
+export const WorkTypeClearInProgress: Story = {
+  name: 'Activity shows a work type being cleared.',
+  args: {
+    action: {
+      id: 95,
+      kind: 'work_type',
+      sessionId: 'sample-session',
+      sessionTitle: 'Example session',
+      status: 'settingWorkType',
+      createdAt: 1_800_000_000_000,
     },
     form: 'row',
   },

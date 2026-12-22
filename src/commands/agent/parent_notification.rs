@@ -21,6 +21,7 @@ pub(super) fn spawn(session_id: &str, recipient_session_id: &str, message: &str)
         session_id,
         &[
             "agent",
+            "internal",
             "parent-notification",
             "--session-id",
             session_id,
@@ -71,7 +72,9 @@ mod tests {
         ])
         .expect("notification arguments should parse");
 
-        let crate::cli::Commands::Agent(AgentCommands::ParentNotification(args)) = cli.command
+        let crate::cli::Commands::Agent(AgentCommands::Compatibility(
+            super::super::compat::CompatCommands::ParentNotification(args),
+        )) = cli.command
         else {
             panic!("CLI should parse a parent notification");
         };

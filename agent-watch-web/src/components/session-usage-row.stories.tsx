@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import type { SessionUsage } from '#agent-usage'
 import { SessionUsageRow } from '#components/session-usage-row'
+import type { WorkTypeStatus } from '#work-type-api'
 
 const claudeUsage: SessionUsage = {
   sessionId: 'example-claude-session',
@@ -47,6 +48,24 @@ const codexUsage: SessionUsage = {
   version: '0.2.0',
 }
 
+const appliedRoleStatus: WorkTypeStatus = {
+  session_id: 'sample-session',
+  engine: 'claude',
+  work_type: 'sample-role',
+  pinned: true,
+  persistent: true,
+  current_skill_path:
+    '/work/example-org/example-repo/.agents/skills/sample-role/SKILL.md',
+  current_skill_version: 'abcdef0123456789',
+  version_in_context: 'abcdef0123456789',
+  context_skill_name: 'sample-role',
+  injected_at: '2026-12-01T10:42:00.000Z',
+  delivery_next_part: null,
+  delivery_parts: null,
+  error: null,
+  status: 'applied',
+}
+
 const meta = {
   component: SessionUsageRow,
   args: { usage: claudeUsage },
@@ -86,4 +105,14 @@ export const MobileWrapsTheUsageRow: Story = {
       </div>
     ),
   ],
+}
+
+export const RolePopoverIsOpen: Story = {
+  name: 'The usage row shows the open role popover',
+  args: {
+    usage: claudeUsage,
+    roleOpen: true,
+    workTypeStatus: appliedRoleStatus,
+    skillModifiedAt: '2026-12-01T10:51:00.000Z',
+  },
 }

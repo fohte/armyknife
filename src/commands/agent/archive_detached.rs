@@ -14,7 +14,7 @@ use crate::infra::process;
 const PARENT_EXIT_TIMEOUT: Duration = Duration::from_secs(300);
 const EVENT_TARGET: &str = "armyknife::commands::agent::archive_detached";
 
-#[derive(Args, Clone, PartialEq, Eq)]
+#[derive(Args, Clone, Debug, PartialEq, Eq)]
 pub struct ArchiveDetachedArgs {
     /// Codex thread to archive after the cleanup process exits.
     #[arg(long)]
@@ -29,6 +29,7 @@ pub fn spawn_after_parent_exit(thread_id: &str) -> Result<()> {
     let parent_pid = std::process::id().to_string();
     let args = [
         "agent",
+        "internal",
         "archive-detached",
         "--thread-id",
         thread_id,

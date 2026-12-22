@@ -225,7 +225,7 @@ mod tests {
     use crate::commands::agent::store;
     use crate::commands::agent::types::Session;
     use crate::commands::agent::types::WebUiRegistration;
-    use crate::commands::agent::{AgentCommands, WebUiCommands};
+    use crate::commands::agent::{AgentCommands, MoreCommands, WebUiCommands};
 
     #[fixture]
     fn sessions_dir() -> tempfile::TempDir {
@@ -424,7 +424,9 @@ mod tests {
             "Design editor",
         ])
         .expect("web UI registration command should parse");
-        let Commands::Agent(AgentCommands::WebUi(WebUiCommands::Add(args))) = parsed.command else {
+        let Commands::Agent(AgentCommands::More(MoreCommands::WebUi(WebUiCommands::Add(args)))) =
+            parsed.command
+        else {
             panic!("expected web UI registration command");
         };
 
@@ -513,7 +515,8 @@ mod tests {
     fn parses_web_ui_remove_command() {
         let remove = Cli::try_parse_from(["a", "agent", "web-ui", "remove", "Sample editor"])
             .expect("web UI remove command should parse");
-        let Commands::Agent(AgentCommands::WebUi(WebUiCommands::Remove(args))) = remove.command
+        let Commands::Agent(AgentCommands::More(MoreCommands::WebUi(WebUiCommands::Remove(args)))) =
+            remove.command
         else {
             panic!("expected web UI remove command");
         };
@@ -526,7 +529,9 @@ mod tests {
             .expect("web UI list command should parse");
         assert!(matches!(
             list.command,
-            Commands::Agent(AgentCommands::WebUi(WebUiCommands::List))
+            Commands::Agent(AgentCommands::More(MoreCommands::WebUi(
+                WebUiCommands::List
+            )))
         ));
     }
 }

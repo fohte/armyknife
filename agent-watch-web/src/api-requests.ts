@@ -56,7 +56,30 @@ function isCloseWorktreeChecks(value: unknown): value is CloseWorktreeChecks {
         typeof process['pid'] === 'number' &&
         typeof process['name'] === 'string',
     ) &&
-    typeof value['processInspectionUnavailable'] === 'boolean'
+    typeof value['processInspectionUnavailable'] === 'boolean' &&
+    Array.isArray(value['worktrees']) &&
+    value['worktrees'].every(
+      (worktree) =>
+        isRecord(worktree) &&
+        typeof worktree['sessionId'] === 'string' &&
+        typeof worktree['path'] === 'string' &&
+        Array.isArray(worktree['changes']) &&
+        worktree['changes'].every(
+          (change) =>
+            isRecord(change) &&
+            isCloseChangeStatus(change['status']) &&
+            typeof change['path'] === 'string',
+        ) &&
+        Array.isArray(worktree['commits']) &&
+        worktree['commits'].every(
+          (commit) =>
+            isRecord(commit) &&
+            typeof commit['sha'] === 'string' &&
+            typeof commit['subject'] === 'string',
+        ) &&
+        typeof worktree['commitInspectionUnavailable'] === 'boolean' &&
+        (typeof worktree['branch'] === 'string' || worktree['branch'] === null),
+    )
   )
 }
 
