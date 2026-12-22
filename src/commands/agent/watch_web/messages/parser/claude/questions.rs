@@ -39,10 +39,6 @@ pub(super) fn tool_use_result_answers(tool_use_result: &Value) -> Option<Vec<(St
     (!answers.is_empty()).then_some(answers)
 }
 
-pub(super) fn is_question_cancelled(text: &str) -> bool {
-    text.trim() == "The user cancelled this question."
-}
-
 fn parse_quoted_json_string(value: &str) -> Option<(String, &str)> {
     if !value.starts_with('"') {
         return None;
@@ -64,14 +60,8 @@ fn parse_quoted_json_string(value: &str) -> Option<(String, &str)> {
     None
 }
 
-pub(super) fn mark_questions_cancelled(items: &mut [ChatItem], question_indices: &[usize]) {
-    for index in question_indices {
-        if let Some(ChatItem::Question { cancelled, .. }) = items.get_mut(*index) {
-            *cancelled = true;
-        }
-    }
-}
-
+/// The tool result ends the question, so a prompt it leaves unanswered
+/// (timeout, cancel, error) is marked cancelled rather than pending.
 pub(super) fn apply_question_answers(
     items: &mut [ChatItem],
     question_indices: &[usize],
@@ -79,10 +69,15 @@ pub(super) fn apply_question_answers(
 ) {
     let mut remaining_answers = answers.to_vec();
     for index in question_indices {
-        let Some(ChatItem::Question { questions, .. }) = items.get_mut(*index) else {
+        let Some(ChatItem::Question {
+            questions,
+            cancelled,
+            ..
+        }) = items.get_mut(*index)
+        else {
             continue;
         };
-        for question in questions {
+        for question in questions.iter_mut() {
             if let Some(answer_index) = remaining_answers
                 .iter()
                 .position(|(asked, _)| asked == &question.question)
@@ -91,6 +86,7 @@ pub(super) fn apply_question_answers(
                 question.answer = Some(selected_answer);
             }
         }
+        *cancelled = questions.iter().any(|question| question.answer.is_none());
     }
 }
 

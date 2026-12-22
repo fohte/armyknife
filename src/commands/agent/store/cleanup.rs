@@ -88,13 +88,23 @@ where
                 .tmux_info
                 .as_ref()
                 .is_some_and(|info| pane_state.is_alive(info) == Some(false));
+        // A long-paused record is archived before it can be deleted, as tmux may still restore it.
+        let expired_pause = session.status == SessionStatus::Paused
+            && session.archived_at.is_none()
+            && now - session.updated_at > retention
+            && !may_own_pane(session, &context, PaneQuery::Cached);
         let orphaned = session.status != SessionStatus::Ended && !cwd_exists(&session.cwd);
 
-        if (stale_pane || orphaned)
-            && archive_stale_session(dir, session_id, session, stale_pane, now, &cwd_exists)
-        {
-            changed_any = true;
-            crate::shared::cleanup::withdraw_ended_session_cards(dir, session_id);
+        if stale_pane || expired_pause || orphaned {
+            changed_any |= archive_stale_session(
+                dir,
+                session_id,
+                session,
+                stale_pane,
+                expired_pause,
+                now,
+                &cwd_exists,
+            );
         }
     }
 
@@ -153,7 +163,8 @@ where
     else {
         return false;
     };
-    if current.engine == Engine::Codex {
+    // Only an unarchived record is kept for its incomplete todos.
+    if current.engine == Engine::Codex && current.archived_at.is_none() {
         match session_lock.has_incomplete_todos() {
             Ok(true) => return false,
             Ok(false) => {}
@@ -208,6 +219,13 @@ where
         session_lock
     };
 
+    // Deletion refuses incomplete todos. Proposals go with the row through its delete trigger.
+    if current.archived_at.is_some()
+        && let Err(error) = session_lock.withdraw_incomplete_todos()
+    {
+        warn_cleanup_entry_failure(session_id, "withdraw_incomplete_todos", &error);
+        return false;
+    }
     let removed = match session_lock.delete() {
         Ok(removed) => removed,
         Err(error) => {
@@ -242,6 +260,7 @@ fn archive_stale_session<G>(
     session_id: &str,
     session: &Session,
     stale_pane: bool,
+    expired_pause: bool,
     now: DateTime<Utc>,
     cwd_exists: &G,
 ) -> bool
@@ -263,7 +282,7 @@ where
     };
     if current.archived_at.is_some()
         || current.updated_at != session.updated_at
-        || (stale_pane
+        || ((stale_pane || expired_pause)
             && (current.status != session.status || current.tmux_info != session.tmux_info))
     {
         return false;
@@ -274,6 +293,7 @@ where
         (true, true) => "pane_missing_and_cwd_missing",
         (true, false) => "pane_missing",
         (false, true) => "cwd_missing",
+        (false, false) if expired_pause => "paused_retention_expired",
         (false, false) => return false,
     };
     current.archived_at = Some(now);
@@ -340,23 +360,26 @@ enum PaneQuery {
 }
 
 fn is_collectable(session: &Session, context: &CleanupContext<'_>, pane_query: PaneQuery) -> bool {
-    if session.status == SessionStatus::Paused
-        && session.tmux_info.as_ref().is_some_and(|info| {
-            let ownership = match pane_query {
-                PaneQuery::Cached => context
-                    .pane_state
-                    .belongs_to_session(info, &session.session_id),
-                PaneQuery::Fresh => context
-                    .pane_state
-                    .recheck_belongs_to_session(info, &session.session_id),
-            };
-            ownership != Some(false)
-        })
-    {
+    if session.status == SessionStatus::Paused && may_own_pane(session, context, pane_query) {
         return false;
     }
 
     is_expired_for_retention(session, context)
+}
+
+/// True unless tmux confirms that the recorded pane is not this session's.
+fn may_own_pane(session: &Session, context: &CleanupContext<'_>, pane_query: PaneQuery) -> bool {
+    session.tmux_info.as_ref().is_some_and(|info| {
+        let ownership = match pane_query {
+            PaneQuery::Cached => context
+                .pane_state
+                .belongs_to_session(info, &session.session_id),
+            PaneQuery::Fresh => context
+                .pane_state
+                .recheck_belongs_to_session(info, &session.session_id),
+        };
+        ownership != Some(false)
+    })
 }
 
 fn is_expired_for_retention(session: &Session, context: &CleanupContext<'_>) -> bool {
@@ -375,23 +398,26 @@ fn is_expired_archive(session: &Session, now: DateTime<Utc>, retention: TimeDelt
 }
 
 fn is_expired_ended(session: &Session, now: DateTime<Utc>, retention: TimeDelta) -> bool {
-    matches!(session.status, SessionStatus::Ended | SessionStatus::Paused)
-        && now - session.updated_at > retention
+    session.status == SessionStatus::Ended && now - session.updated_at > retention
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::pane_liveness::CachedSessionPaneState;
     use super::super::test_support::{
         IncompleteTodoSession, TestSessionDir, incomplete_todo_session, make_session,
         test_session_dir,
     };
     use super::*;
-    use crate::commands::agent::test_support::{agent_card_state, session_end_cards};
+    use crate::commands::agent::test_support::{
+        agent_card_state, session_end_cards, stopped_server_error,
+    };
     use crate::commands::agent::types::{SessionStatus, TmuxInfo};
     use crate::shared::testing::capture_json_events;
     use chrono::Utc;
     use rstest::{fixture, rstest};
     use std::cell::{Cell, RefCell};
+    use std::collections::BTreeMap;
 
     struct ExpiredPausedSession {
         test_session_dir: TestSessionDir,
@@ -450,6 +476,24 @@ mod tests {
             now,
             session,
         }
+    }
+
+    #[fixture]
+    fn expired_archived_paused_session(
+        expired_paused_session: ExpiredPausedSession,
+    ) -> ExpiredPausedSession {
+        let mut archived = expired_paused_session;
+        archived.session.archived_at = Some(archived.session.updated_at);
+        super::super::save_session_to(&archived.test_session_dir.sessions_dir, &archived.session)
+            .expect("expired archived session should save");
+        archived
+    }
+
+    fn stored_archived_at(sessions_dir: &Path, session_id: &str) -> Option<DateTime<Utc>> {
+        super::super::load_session_from(sessions_dir, session_id)
+            .expect("session lookup should succeed")
+            .expect("session should remain stored")
+            .archived_at
     }
 
     fn stored_session_ids(sessions_dir: &Path) -> Vec<String> {
@@ -538,6 +582,15 @@ mod tests {
         expected_event: "agent.store.cleanup.session_deleted",
         expected_reason: "retention_expired",
     })]
+    #[case::paused_retention_expired(CleanupLogCase {
+        session_id: "paused-session",
+        status: SessionStatus::Paused,
+        pane_is_alive: true,
+        cwd_exists: true,
+        retention_expired: true,
+        expected_event: "agent.store.cleanup.session_archived",
+        expected_reason: "paused_retention_expired",
+    })]
     fn cleanup_logs_session_action_and_reason(
         test_session_dir: TestSessionDir,
         #[case] case: CleanupLogCase,
@@ -585,8 +638,37 @@ mod tests {
     #[case::pane_is_missing(Some(false), Some(false), true)]
     #[case::pane_is_reused(Some(true), Some(false), true)]
     #[case::tmux_state_is_unknown(None, None, false)]
-    fn expired_paused_session_is_collected_only_without_its_pane(
+    fn expired_paused_session_is_archived_only_without_its_pane(
         expired_paused_session: ExpiredPausedSession,
+        #[case] pane_is_alive: Option<bool>,
+        #[case] pane_belongs_to_session: Option<bool>,
+        #[case] expected_archived: bool,
+    ) {
+        let pane_state = TestPaneState::new(
+            pane_is_alive,
+            pane_belongs_to_session,
+            pane_belongs_to_session,
+        );
+        let sessions_dir = &expired_paused_session.test_session_dir.sessions_dir;
+        let now = expired_paused_session.now;
+        let (changed, _) = cleanup_and_stored_session_ids(sessions_dir, &pane_state, now);
+
+        assert_eq!(
+            (
+                changed,
+                stored_archived_at(sessions_dir, &expired_paused_session.session.session_id),
+            ),
+            (expected_archived, expected_archived.then_some(now)),
+        );
+    }
+
+    #[rstest]
+    #[case::same_session_pane(Some(true), Some(true), false)]
+    #[case::pane_is_missing(Some(false), Some(false), true)]
+    #[case::pane_is_reused(Some(true), Some(false), true)]
+    #[case::tmux_state_is_unknown(None, None, false)]
+    fn expired_archived_paused_session_is_collected_only_without_its_pane(
+        expired_archived_paused_session: ExpiredPausedSession,
         #[case] pane_is_alive: Option<bool>,
         #[case] pane_belongs_to_session: Option<bool>,
         #[case] expected_removed: bool,
@@ -597,9 +679,11 @@ mod tests {
             pane_belongs_to_session,
         );
         let (changed, session_ids) = cleanup_and_stored_session_ids(
-            &expired_paused_session.test_session_dir.sessions_dir,
+            &expired_archived_paused_session
+                .test_session_dir
+                .sessions_dir,
             &pane_state,
-            expired_paused_session.now,
+            expired_archived_paused_session.now,
         );
         assert_eq!(
             (changed, session_ids),
@@ -608,7 +692,7 @@ mod tests {
                 if expected_removed {
                     Vec::new()
                 } else {
-                    vec![expired_paused_session.session.session_id]
+                    vec![expired_archived_paused_session.session.session_id]
                 },
             ),
         );
@@ -616,18 +700,24 @@ mod tests {
 
     #[rstest]
     fn fresh_pane_ownership_recheck_preserves_a_session_resumed_during_cleanup(
-        expired_paused_session: ExpiredPausedSession,
+        expired_archived_paused_session: ExpiredPausedSession,
     ) {
         let pane_state = TestPaneState::new(Some(false), Some(false), Some(true));
         let (changed, session_ids) = cleanup_and_stored_session_ids(
-            &expired_paused_session.test_session_dir.sessions_dir,
+            &expired_archived_paused_session
+                .test_session_dir
+                .sessions_dir,
             &pane_state,
-            expired_paused_session.now,
+            expired_archived_paused_session.now,
         );
 
         assert_eq!(
             (changed, session_ids, pane_state.fresh_recheck_count.get(),),
-            (false, vec![expired_paused_session.session.session_id], 1,),
+            (
+                false,
+                vec![expired_archived_paused_session.session.session_id],
+                1,
+            ),
         );
     }
 
@@ -660,7 +750,8 @@ mod tests {
         let now = Utc::now();
         let mut session = make_session("expired-codex-session", Engine::Codex);
         session.status = SessionStatus::Paused;
-        session.updated_at = now - TimeDelta::days(super::super::ENDED_SESSION_RETENTION_DAYS + 1);
+        session.archived_at =
+            Some(now - TimeDelta::days(super::super::ENDED_SESSION_RETENTION_DAYS + 1));
         super::super::save_session_to(&test_session_dir.sessions_dir, &session)
             .expect("expired Codex session should save");
         let pane_state = TestPaneState::new(Some(false), Some(false), Some(false));
@@ -712,20 +803,17 @@ mod tests {
     }
 
     #[rstest]
-    #[case::pane_gone(false, true, true)]
-    #[case::cwd_gone(true, false, true)]
-    #[case::live_session(true, true, false)]
-    fn stale_session_cleanup_withdraws_unanswered_cards(
+    #[case::pane_gone(false, true)]
+    #[case::cwd_gone(true, false)]
+    fn archiving_a_stale_session_keeps_its_status_and_unanswered_cards(
         test_session_dir: TestSessionDir,
         #[case] pane_is_alive: bool,
         #[case] cwd_exists: bool,
-        #[case] is_archived: bool,
     ) {
         let TestSessionDir { sessions_dir, .. } = test_session_dir;
         let now = Utc::now();
         let session_id = "session-with-cards";
-        let mut session = make_session(session_id, Engine::Claude);
-        session.updated_at = now;
+        let session = make_session(session_id, Engine::Claude);
         super::super::save_session_to(&sessions_dir, &session)
             .expect("session save should succeed");
         session_end_cards().add_to(&sessions_dir, session_id);
@@ -741,42 +829,116 @@ mod tests {
         )
         .expect("stale session cleanup should succeed");
 
-        let archived_at = super::super::load_session_from(&sessions_dir, session_id)
+        let stored = super::super::load_session_from(&sessions_dir, session_id)
             .expect("session lookup should succeed")
-            .expect("session should remain stored")
-            .archived_at;
-        let withdrawn_comment =
-            is_archived.then_some("Withdrawn because the session ended.".to_string());
-        let withdrawal_reason = is_archived.then_some(super::super::WithdrawalReason::SessionEnded);
+            .map(|session| (session.status, session.archived_at));
         assert_eq!(
             (
-                archived_at,
+                stored,
                 agent_card_state(&sessions_dir, session_id).expect("agent cards should load"),
             ),
             (
-                is_archived.then_some(now),
+                Some((SessionStatus::Stopped, Some(now))),
                 (
                     vec![
                         (1, Some(super::super::TodoResolution::Completed), None, None),
-                        (
-                            2,
-                            is_archived.then_some(super::super::TodoResolution::Withdrawn),
-                            withdrawal_reason,
-                            withdrawn_comment.clone(),
-                        ),
+                        (2, None, None, None),
                     ],
-                    vec![
-                        (1, None, true, None, None),
-                        (
-                            2,
-                            is_archived.then_some(super::super::ProposalResolution::Withdrawn),
-                            is_archived,
-                            withdrawal_reason,
-                            withdrawn_comment,
-                        ),
-                    ],
+                    vec![(1, None, true, None, None), (2, None, false, None, None)],
                 ),
             ),
+        );
+    }
+
+    #[rstest]
+    #[case::cwd_exists(true, false)]
+    #[case::cwd_is_gone(false, true)]
+    fn cleanup_on_a_stopped_server_archives_only_for_a_missing_cwd(
+        test_session_dir: TestSessionDir,
+        #[case] cwd_exists: bool,
+        #[case] expected_archived: bool,
+    ) {
+        let sessions_dir = test_session_dir.sessions_dir;
+        let now = Utc::now();
+        let long_ago = now - TimeDelta::days(super::super::ENDED_SESSION_RETENTION_DAYS + 1);
+        let stopped = make_session("stopped-session", Engine::Claude);
+        let mut paused = make_session("paused-session", Engine::Claude);
+        paused.status = SessionStatus::Paused;
+        paused.updated_at = long_ago;
+        let mut archived = make_session("archived-session", Engine::Claude);
+        archived.status = SessionStatus::Paused;
+        archived.archived_at = Some(long_ago);
+        for session in [&stopped, &paused, &archived] {
+            super::super::save_session_to(&sessions_dir, session).expect("session should save");
+        }
+        let pane_state = CachedSessionPaneState::new(|_: Option<&str>| Err(stopped_server_error()));
+
+        let changed = cleanup_stale_sessions_in_with_archive_at_storage(
+            &sessions_dir,
+            None,
+            &pane_state,
+            |_| cwd_exists,
+            now,
+            |_| Ok(()),
+        )
+        .expect("session cleanup should succeed");
+
+        let stored = super::super::database::all_sessions(&sessions_dir)
+            .expect("sessions should load")
+            .into_iter()
+            .map(|session| (session.session_id, (session.status, session.archived_at)))
+            .collect::<BTreeMap<_, _>>();
+        let archived_now = expected_archived.then_some(now);
+        assert_eq!(
+            (changed, stored),
+            (
+                expected_archived,
+                BTreeMap::from([
+                    (
+                        "archived-session".to_string(),
+                        (SessionStatus::Paused, Some(long_ago)),
+                    ),
+                    (
+                        "paused-session".to_string(),
+                        (SessionStatus::Paused, archived_now),
+                    ),
+                    (
+                        "stopped-session".to_string(),
+                        (SessionStatus::Stopped, archived_now),
+                    ),
+                ]),
+            ),
+        );
+    }
+
+    #[rstest]
+    #[case::claude(Engine::Claude)]
+    #[case::codex(Engine::Codex)]
+    fn expired_archived_session_is_collected_despite_pending_cards(
+        test_session_dir: TestSessionDir,
+        #[case] engine: Engine,
+    ) {
+        let sessions_dir = test_session_dir.sessions_dir;
+        let now = Utc::now();
+        let session_id = "session-with-cards";
+        let mut session = make_session(session_id, engine);
+        session.archived_at =
+            Some(now - TimeDelta::days(super::super::ENDED_SESSION_RETENTION_DAYS + 1));
+        super::super::save_session_to(&sessions_dir, &session)
+            .expect("session save should succeed");
+        session_end_cards().add_to(&sessions_dir, session_id);
+
+        let pane_state = TestPaneState::new(None, None, None);
+        let (changed, session_ids) =
+            cleanup_and_stored_session_ids(&sessions_dir, &pane_state, now);
+
+        assert_eq!(
+            (
+                changed,
+                session_ids,
+                agent_card_state(&sessions_dir, session_id).expect("agent cards should load"),
+            ),
+            (true, Vec::<String>::new(), (Vec::new(), Vec::new())),
         );
     }
 
@@ -809,6 +971,7 @@ mod tests {
             &test_session_dir.sessions_dir,
             session_id,
             &session,
+            false,
             false,
             now,
             &|_| false,

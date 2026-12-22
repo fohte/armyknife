@@ -2250,6 +2250,38 @@ mod tests {
             None,
         )], true)]
     )]
+    #[case::timed_out_without_answer_is_cancelled(
+        indoc! {r#"
+            {"type":"assistant","message":{"content":[{"type":"tool_use","id":"fixture-question-timeout","name":"AskUserQuestion","input":{"questions":[{"question":"Which fixture option should be used?","options":[{"label":"First option"},{"label":"Second option"}]}]}}]}}
+            {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"fixture-question-timeout","content":"No response after 300s — the user may be away from keyboard."}]},"toolUseResult":{"questions":[{"question":"Which fixture option should be used?"}],"answers":{},"annotations":{},"afkTimeoutMs":300000}}
+        "#},
+        vec![question_group_with_cancelled(vec![question_prompt(
+            "Which fixture option should be used?",
+            vec![question_choice("First option"), question_choice("Second option")],
+            false,
+            None,
+        )], true)]
+    )]
+    #[case::partially_answered_is_cancelled(
+        indoc! {r#"
+            {"type":"assistant","message":{"content":[{"type":"tool_use","id":"fixture-question-partial","name":"AskUserQuestion","input":{"questions":[{"question":"Which output format?","options":[{"label":"Markdown"},{"label":"Plain text"}]},{"question":"Include examples?","options":[{"label":"Yes"},{"label":"No"}]}]}}]}}
+            {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"fixture-question-partial","content":"Your questions have been answered: \"Which output format?\"=\"Markdown\"."}]},"toolUseResult":{"questions":[{"question":"Which output format?"},{"question":"Include examples?"}],"answers":{"Which output format?":"Markdown"},"annotations":{}}}
+        "#},
+        vec![question_group_with_cancelled(vec![
+            question_prompt(
+                "Which output format?",
+                vec![question_choice("Markdown"), question_choice("Plain text")],
+                false,
+                Some("Markdown"),
+            ),
+            question_prompt(
+                "Include examples?",
+                vec![question_choice("Yes"), question_choice("No")],
+                false,
+                None,
+            ),
+        ], true)]
+    )]
     fn parses_question_answers_from_tool_results(
         #[case] transcript: &str,
         #[case] expected: Vec<ChatItem>,

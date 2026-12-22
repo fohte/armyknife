@@ -2381,6 +2381,16 @@ mod tests {
         }),
         "Issue body updated."
     )]
+    #[case::new_issue(
+        "new_issue",
+        "create_issue",
+        "owner/repository/new/issue.md",
+        serde_json::json!({
+            "title": "Example issue",
+            "submit": false
+        }),
+        "https://github.com/owner/repository/issues/7319"
+    )]
     #[tokio::test]
     async fn web_action_on_a_hidden_draft_saves_its_result(
         #[case] kind: &str,
@@ -2405,7 +2415,7 @@ mod tests {
         };
         let root = match kind {
             "pr_draft" => &roots.pr_draft,
-            "issue_comment" | "issue_body" => &roots.issue_agent,
+            "issue_comment" | "issue_body" | "new_issue" => &roots.issue_agent,
             "pr_replies" => &roots.pr_review,
             _ => unreachable!(),
         };
@@ -2486,6 +2496,7 @@ mod tests {
             "post_comment" => ReviewDocumentAction::PostComment,
             "post_replies" => ReviewDocumentAction::PostReplies,
             "update_issue" => ReviewDocumentAction::UpdateIssue,
+            "create_issue" => ReviewDocumentAction::CreateIssue,
             _ => unreachable!(),
         };
 

@@ -26,6 +26,7 @@ use crate::shared::human_in_the_loop::{
 };
 
 use changeset::{ChangeSet, CommentChange, DetectOptions, IssueAddress, LocalState, RemoteState};
+pub(crate) use create::create_review_document_issue;
 use detect::{ConflictCheckInput, check_conflicts};
 use field_comparison::compare_issue_fields;
 
