@@ -14550,7 +14550,7 @@ it('keeps following the bottom when a resolved card and reply arrive together', 
   })
 })
 
-it('keeps a visible row anchored while an older page is loading during card insertion', () => {
+it('keeps a visible row anchored while the older button is visible during card insertion', () => {
   const messages: ChatItem[] = Array.from({ length: 8 }, (_, index) => ({
     type: 'assistant',
     id: `fixture-older-row-${String(index)}`,
@@ -14573,45 +14573,38 @@ it('keeps a visible row anchored while an older page is loading during card inse
   const setHeight = mockScrollDimensions(scroll, 1000, 100)
   mockConversationChildRects(scroll)
   renderConversationMessages(messages.slice(), 50)
-  scrollToPosition(scroll, 254)
+  scrollToPosition(scroll, 50)
   const visibleRow = requireElement(
     Array.from(scroll.children).find(
       (child) =>
-        child.getAttribute('data-message-id') === 'fixture-older-row-3',
+        child.getAttribute('data-message-id') === 'fixture-older-row-0',
     ) ?? null,
   )
   const visibleRowTop = visibleRow.getBoundingClientRect().top
+  const olderButton = requireElement(
+    scroll.querySelector<HTMLButtonElement>('.conversation-load-older'),
+  )
+  const scrollBounds = scroll.getBoundingClientRect()
+  const olderButtonVisible =
+    olderButton.getBoundingClientRect().top < scrollBounds.bottom &&
+    olderButton.getBoundingClientRect().bottom > scrollBounds.top
   act(() => {
-    requireElement(
-      scroll.querySelector<HTMLButtonElement>('.conversation-load-older'),
-    ).click()
+    olderButton.click()
   })
   renderConversationMessages(messages.slice(), 50, false, true)
 
   setHeight(1074)
-  renderConversationMessages(
-    [...messages.slice(0, 1), resolvedCard, ...messages.slice(1)],
-    50,
-    false,
-    true,
-  )
+  renderConversationMessages([resolvedCard, ...messages], 50, false, true)
   const afterCardInsertion = {
     scrollTop: scroll.scrollTop,
     visibleRowTop: visibleRow.getBoundingClientRect().top,
   }
 
   setHeight(1814)
-  renderConversationMessages(
-    [
-      ...olderMessages,
-      ...messages.slice(0, 1),
-      resolvedCard,
-      ...messages.slice(1),
-    ],
-    40,
-  )
+  renderConversationMessages([...olderMessages, resolvedCard, ...messages], 40)
 
   const actual = () => ({
+    olderButtonVisible,
     afterCardInsertion,
     afterOlderPage: {
       scrollTop: scroll.scrollTop,
@@ -14620,8 +14613,9 @@ it('keeps a visible row anchored while an older page is loading during card inse
     initialVisibleRowTop: visibleRowTop,
   })
   expect(actual()).toEqual({
-    afterCardInsertion: { scrollTop: 328, visibleRowTop },
-    afterOlderPage: { scrollTop: 1068, visibleRowTop },
+    olderButtonVisible: true,
+    afterCardInsertion: { scrollTop: 124, visibleRowTop },
+    afterOlderPage: { scrollTop: 864, visibleRowTop },
     initialVisibleRowTop: visibleRowTop,
   })
 })

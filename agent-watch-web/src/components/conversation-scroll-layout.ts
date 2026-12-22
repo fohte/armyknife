@@ -10,7 +10,8 @@ export function readConversationChildLayout(
   scrollContainer: HTMLDivElement,
 ): ConversationChildLayout[] {
   return Array.from(scrollContainer.children).flatMap((child) =>
-    child instanceof HTMLElement
+    child instanceof HTMLElement &&
+    !child.classList.contains('conversation-load-older')
       ? [
           {
             element: child,
