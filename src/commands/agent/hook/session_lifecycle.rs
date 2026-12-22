@@ -204,8 +204,9 @@ pub(super) fn codex_process_exited_in(
     Ok(())
 }
 
-/// Records a Claude `SessionEnd`. A session stopped by armyknife or by the
-/// system stays resumable as `Paused`; any other exit ends it.
+/// Records a Claude `SessionEnd`: `Paused` if armyknife requested the stop or
+/// something other than the user may have stopped a session in tmux, and
+/// `Ended` otherwise.
 pub(super) fn claude_session_end_hook_in(
     session: &Session,
     reason: Option<&str>,
