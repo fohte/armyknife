@@ -46,6 +46,7 @@ Run `a <command> --help` for current command options.
 - [Worktrees](docs/agent/worktrees.md)
 - [Delegation](docs/agent/delegation.md)
 - [Session status and user requests](docs/agent/status-and-requests.md)
+- [Reference notation](docs/agent/references.md)
 - [Background tasks](docs/agent/background-tasks.md)
 - [Agent profiles](docs/agent/profiles.md)
 - [Work types](docs/agent/work-types.md)
