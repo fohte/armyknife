@@ -38,7 +38,7 @@ impl GitHubClient {
             "resource_url": pr_url,
             "event_types": ["com.github.pull_request.state.changed.v1"],
         });
-        let response = send_with_backoff(&mut 0, || {
+        let response = send_with_backoff(pr_url, &mut 0, || {
             self.http.post(self.url("/event-subscriptions")).json(&body)
         })
         .await?;
@@ -90,7 +90,7 @@ impl EventStream<'_> {
     pub async fn next_event(&mut self) -> Result<StreamEvent> {
         loop {
             let Some(reader) = &mut self.reader else {
-                let response = send_with_backoff(&mut self.failures, || {
+                let response = send_with_backoff(&self.route, &mut self.failures, || {
                     self.client
                         .http
                         .get(self.client.url(&self.route))
@@ -113,6 +113,7 @@ impl EventStream<'_> {
                 frame @ (Some(Frame::Reconnect) | None) => {
                     tracing::info!(
                         event = "github.event_stream.disconnected",
+                        resource = %self.route,
                         requested = frame.is_some(),
                     );
                     self.reader = None;
@@ -125,6 +126,7 @@ impl EventStream<'_> {
 
 /// Send a request until it succeeds or GitHub rejects it for good, backing off after failures.
 async fn send_with_backoff(
+    resource: &str,
     failures: &mut u32,
     request: impl Fn() -> RequestBuilder,
 ) -> Result<Response> {
@@ -163,6 +165,7 @@ async fn send_with_backoff(
         *failures += 1;
         tracing::warn!(
             event = "github.event_stream.request_failed",
+            resource,
             failures = *failures,
             %reason,
         );
@@ -187,6 +190,7 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
+    use crate::shared::testing::capture_json_events_async;
 
     fn client_for(server: &MockServer) -> GitHubClient {
         GitHubClient::with_base_url(&server.uri(), "test-token").unwrap()
@@ -389,6 +393,76 @@ mod tests {
         assert_eq!(
             (event, started_at.elapsed() >= Duration::from_secs(2)),
             (StreamEvent::Connected, true),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn should_log_which_pull_request_failed_to_subscribe() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(503))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(201).set_body_json(json!({ "id": "sub_1" })))
+            .mount(&server)
+            .await;
+        let client = client_for(&server);
+
+        let (id, events) = capture_json_events_async(
+            tracing::Level::WARN,
+            client.create_event_subscription("https://github.com/owner/repo/pull/1"),
+        )
+        .await;
+
+        assert_eq!(
+            (id.unwrap(), events),
+            (
+                "sub_1".to_string(),
+                vec![json!({
+                    "event": "github.event_stream.request_failed",
+                    "resource": "https://github.com/owner/repo/pull/1",
+                    "failures": 1,
+                    "reason": "503 Service Unavailable",
+                })],
+            ),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn should_log_which_stream_lost_its_connection() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(sse(""))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        // A final error ends the reconnection, so that the second call returns.
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(404))
+            .mount(&server)
+            .await;
+        let client = client_for(&server);
+        let mut stream = client.event_stream("sub_1");
+
+        let (_, events) = capture_json_events_async(tracing::Level::INFO, async {
+            stream.next_event().await.unwrap();
+            stream.next_event().await.unwrap_err();
+        })
+        .await;
+
+        assert_eq!(
+            events,
+            vec![json!({
+                "event": "github.event_stream.disconnected",
+                "resource": "/event-subscriptions/sub_1/events",
+                "requested": false,
+            })],
         );
     }
 
