@@ -5,6 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
+use futures_util::future::join_all;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tracing::Instrument;
@@ -14,6 +15,8 @@ use crate::commands::agent::store;
 use crate::infra::github::{GitHubClient, StreamEvent};
 
 struct Watch {
+    /// Tells it from the other watches the same pull request has had.
+    generation: u64,
     session_ids: BTreeSet<String>,
     /// Dropping it ends `task`, which then deletes the subscription.
     cancel: Option<oneshot::Sender<()>>,
@@ -25,6 +28,8 @@ pub(super) struct Subscriptions {
     events: mpsc::UnboundedSender<Event>,
     /// Keyed by pull request URL.
     watches: HashMap<String, Watch>,
+    /// That of the newest watch.
+    generation: u64,
 }
 
 impl Subscriptions {
@@ -33,6 +38,7 @@ impl Subscriptions {
             sessions_dir,
             events,
             watches: HashMap::new(),
+            generation: 0,
         }
     }
 
@@ -52,12 +58,14 @@ impl Subscriptions {
             None => (BTreeSet::new(), None),
         };
         session_ids.insert(session_id.to_string());
+        self.generation += 1;
         let (cancel, cancelled) = oneshot::channel();
         let task = tokio::spawn(
             follow(
                 client,
                 self.sessions_dir.clone(),
                 url.to_string(),
+                Event::SubscriptionEnded(url.to_string(), self.generation),
                 self.events.clone(),
                 previous.filter(|task| !task.is_finished()),
                 cancelled,
@@ -65,6 +73,7 @@ impl Subscriptions {
             .instrument(tracing::Span::current()),
         );
         let watch = Watch {
+            generation: self.generation,
             session_ids,
             cancel: Some(cancel),
             task,
@@ -80,6 +89,10 @@ impl Subscriptions {
                 watch.cancel = None;
             }
         }
+        // A cancelled one stays until its subscription is deleted, so that
+        // `watch` can wait for that.
+        self.watches
+            .retain(|_, watch| watch.cancel.is_some() || !watch.task.is_finished());
     }
 
     pub(super) fn sessions_of(&self, url: &str) -> Vec<String> {
@@ -89,8 +102,16 @@ impl Subscriptions {
     }
 
     /// Drops the pull request whose subscription GitHub ended, and returns the
-    /// sessions that waited on it.
-    pub(super) fn end(&mut self, url: &str) -> BTreeSet<String> {
+    /// sessions that waited on it. Does nothing when another watch has replaced
+    /// the one of `generation`.
+    pub(super) fn end(&mut self, url: &str, generation: u64) -> BTreeSet<String> {
+        if self
+            .watches
+            .get(url)
+            .is_none_or(|watch| watch.generation != generation)
+        {
+            return BTreeSet::new();
+        }
         self.watches
             .remove(url)
             .map_or_else(BTreeSet::new, |watch| watch.session_ids)
@@ -122,8 +143,10 @@ pub(super) async fn delete_leftovers(
             return;
         }
     };
-    for id in ids {
-        if let Err(error) = client.delete_event_subscription(&id).await {
+    // Together, so that a GitHub that does not answer holds up the first cycle
+    // only as long as one request.
+    join_all(ids.iter().map(|id| async move {
+        if let Err(error) = client.delete_event_subscription(id).await {
             tracing::warn!(
                 event = "agent.sweep.pull_request_unsubscribe_failed",
                 subscription = %id,
@@ -131,17 +154,19 @@ pub(super) async fn delete_leftovers(
             );
         }
         // Forgotten even so: what is left behind expires within 24 hours.
-        forget(sessions_dir, &id);
-    }
+        forget(sessions_dir, id);
+    }))
+    .await;
 }
 
 /// Subscribes to the pull request at `url` and reports its changes until
 /// `cancel` is dropped. Deletes the subscription afterwards unless GitHub has
-/// dropped it.
+/// dropped it, in which case `ended` is reported.
 async fn follow(
     client: &'static GitHubClient,
     sessions_dir: PathBuf,
     url: String,
+    ended: Event,
     events: mpsc::UnboundedSender<Event>,
     previous: Option<JoinHandle<()>>,
     mut cancel: oneshot::Receiver<()>,
@@ -178,7 +203,7 @@ async fn follow(
 
     if report_changes(client, &id, &url, &events, &mut cancel).await {
         forget(&sessions_dir, &id);
-        let _ = events.send(Event::SubscriptionEnded(url));
+        let _ = events.send(ended);
         return;
     }
     match client.delete_event_subscription(&id).await {
@@ -434,7 +459,10 @@ mod tests {
         assert_eq!(
             (reported, writes(&server).await, records(&sessions_dir)),
             (
-                [check(), Some(Event::SubscriptionEnded(PR_URL.to_string()))],
+                [
+                    check(),
+                    Some(Event::SubscriptionEnded(PR_URL.to_string(), 1))
+                ],
                 vec!["POST /event-subscriptions".to_string()],
                 Vec::<String>::new(),
             ),
@@ -531,11 +559,23 @@ mod tests {
     #[tokio::test]
     async fn resubscribing_waits_for_the_previous_subscription_to_be_deleted(harness: Harness) {
         let Harness {
+            sessions_dir,
             mut received,
             mut subscriptions,
-            ..
         } = harness;
-        let server = mock_github(created(), sse(""), sse("")).await;
+        let server = mock_github(
+            ResponseTemplate::new(201).set_body_json(json!({ "id": "sub_2" })),
+            sse(""),
+            sse(""),
+        )
+        .await;
+        Mock::given(method("POST"))
+            .respond_with(created())
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        // Slow enough for a subscription that did not wait to get ahead of it.
         Mock::given(method("DELETE"))
             .respond_with(ResponseTemplate::new(204).set_delay(Duration::from_secs(1)))
             .with_priority(1)
@@ -547,12 +587,52 @@ mod tests {
 
         subscriptions.unwatch("fixture-first");
         subscriptions.watch(client, "fixture-first", PR_URL);
-        let during_deletion = tokio::time::timeout(Duration::from_millis(500), received.recv())
-            .await
-            .ok();
-        let after_deletion = receive(&mut received).await;
+        let reported = receive(&mut received).await;
 
-        assert_eq!((during_deletion, after_deletion), (None, check()));
+        // The first one is still recorded unless its deletion was waited for.
+        assert_eq!(
+            (reported, records(&sessions_dir)),
+            (check(), vec!["sub_2".to_string()]),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn ignores_the_end_of_a_watch_that_has_been_replaced(harness: Harness) {
+        let Harness {
+            mut subscriptions, ..
+        } = harness;
+        let server = mock_github(ResponseTemplate::new(422), sse(""), sse("")).await;
+        let client = client_for(&server);
+        for _ in 0..2 {
+            subscriptions.watch(client, "fixture-first", PR_URL);
+            settle(&mut subscriptions).await;
+        }
+
+        assert_eq!(
+            [subscriptions.end(PR_URL, 1), subscriptions.end(PR_URL, 2)],
+            [
+                BTreeSet::new(),
+                BTreeSet::from(["fixture-first".to_string()])
+            ],
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn forgets_a_pull_request_that_no_session_waits_on(harness: Harness) {
+        let Harness {
+            mut subscriptions, ..
+        } = harness;
+        let server = mock_github(created(), sse(""), sse("")).await;
+        subscriptions.watch(client_for(&server), "fixture-first", PR_URL);
+        subscriptions.unwatch("fixture-first");
+        settle(&mut subscriptions).await;
+
+        // Any session leaving clears out what has finished since.
+        subscriptions.unwatch("fixture-second");
+
+        assert_eq!(subscriptions.watches.len(), 0);
     }
 
     #[rstest]
@@ -578,8 +658,11 @@ mod tests {
 
         delete_leftovers(sessions_dir.path(), || Ok(client)).await;
 
+        // Sent together, so in either order.
+        let mut deletions = writes(&server).await;
+        deletions.sort();
         assert_eq!(
-            (writes(&server).await, records(&sessions_dir)),
+            (deletions, records(&sessions_dir)),
             (
                 vec![
                     "DELETE /event-subscriptions/sub_1".to_string(),
@@ -587,6 +670,30 @@ mod tests {
                 ],
                 Vec::<String>::new(),
             ),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test(start_paused = true)]
+    async fn unanswered_deletions_are_waited_for_together() {
+        let server = MockServer::start().await;
+        Mock::given(method("DELETE"))
+            .respond_with(ResponseTemplate::new(204).set_delay(Duration::from_secs(60)))
+            .mount(&server)
+            .await;
+        let sessions_dir = TempDir::new().expect("temp dir");
+        for id in ["sub_1", "sub_2"] {
+            store::record_event_subscription(sessions_dir.path(), id, PR_URL).expect("record");
+        }
+        let client = client_for(&server);
+        let started_at = tokio::time::Instant::now();
+
+        delete_leftovers(sessions_dir.path(), || Ok(client)).await;
+
+        // The time one request is given.
+        assert_eq!(
+            (started_at.elapsed().as_secs(), records(&sessions_dir)),
+            (15, Vec::<String>::new()),
         );
     }
 }
