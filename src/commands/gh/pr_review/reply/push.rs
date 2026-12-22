@@ -199,8 +199,7 @@ async fn run_push_after_access_with_storage(
     let include_resolved = local.threads.iter().any(|thread| thread.resolve);
 
     // Fetch latest remote state
-    let remote =
-        fetch_pr_data_with_client(client, owner, repo, args.pr_number, include_resolved).await?;
+    let remote = fetch_pr_data_with_client(client, owner, repo, args.pr_number, true).await?;
 
     let current_user = if local
         .threads
@@ -262,6 +261,7 @@ async fn run_push_after_access_with_storage(
             repo,
             args.pr_number,
             &post_attempt_path,
+            include_resolved,
         )?;
     }
 
@@ -315,9 +315,23 @@ fn refresh_recovered_threads(
     repo: &str,
     pr_number: u64,
     post_attempt_path: &std::path::Path,
+    include_resolved: bool,
 ) -> anyhow::Result<()> {
     verify_push_content_matches_file(&storage.threads_path(), content)?;
-    refresh_threads(storage, remote, owner, repo, pr_number, post_attempt_path)
+    let remote = if include_resolved {
+        remote.clone()
+    } else {
+        PrData {
+            reviews: remote.reviews.clone(),
+            threads: remote
+                .threads
+                .iter()
+                .filter(|thread| !thread.is_resolved)
+                .cloned()
+                .collect(),
+        }
+    };
+    refresh_threads(storage, &remote, owner, repo, pr_number, post_attempt_path)
 }
 
 fn refresh_threads(
@@ -515,6 +529,13 @@ mod tests {
                 <!-- /comment -->
                 Draft reply
 
+                <!-- thread: RT_resolved path: src/other.rs:3 -->
+                - [ ] resolve
+                <!-- comment: @reviewer 2024-01-15T08:00:00Z -->
+                Resolved review comment
+                <!-- /comment -->
+                Resolved reply
+
             "})
             .expect("fixture threads should be written");
         let post_attempt_path = storage
@@ -522,15 +543,26 @@ mod tests {
             .with_file_name("threads.md.post-attempt");
         post_attempt::write(
             &post_attempt_path,
-            &HashMap::from([(
-                "RT_example".to_string(),
-                PostAttempt {
-                    started_at: chrono::DateTime::parse_from_rfc3339("2024-01-15T10:00:00Z")
-                        .expect("fixture timestamp should parse")
-                        .with_timezone(&chrono::Utc),
-                    body: "Draft reply".to_string(),
-                },
-            )]),
+            &HashMap::from([
+                (
+                    "RT_example".to_string(),
+                    PostAttempt {
+                        started_at: chrono::DateTime::parse_from_rfc3339("2024-01-15T10:00:00Z")
+                            .expect("fixture timestamp should parse")
+                            .with_timezone(&chrono::Utc),
+                        body: "Draft reply".to_string(),
+                    },
+                ),
+                (
+                    "RT_resolved".to_string(),
+                    PostAttempt {
+                        started_at: chrono::DateTime::parse_from_rfc3339("2024-01-15T10:00:00Z")
+                            .expect("fixture timestamp should parse")
+                            .with_timezone(&chrono::Utc),
+                        body: "Resolved reply".to_string(),
+                    },
+                ),
+            ]),
         )
         .expect("post attempt should be saved");
         let mock = GitHubMockServer::start().await;
@@ -580,20 +612,36 @@ mod tests {
                 "diffSide": "RIGHT",
                 "startDiffSide": null,
                 "comments": {
-                    "nodes": [{
-                        "databaseId": 3,
-                        "author": { "login": "reviewer" },
-                        "body": "Resolved review comment",
-                        "createdAt": "2024-01-15T08:00:00Z",
-                        "path": "src/other.rs",
-                        "line": 3,
-                        "startLine": null,
-                        "originalLine": 3,
-                        "originalStartLine": null,
-                        "diffHunk": "@@ other @@",
-                        "replyTo": null,
-                        "pullRequestReview": { "databaseId": 1 }
-                    }]
+                    "nodes": [
+                        {
+                            "databaseId": 3,
+                            "author": { "login": "reviewer" },
+                            "body": "Resolved review comment",
+                            "createdAt": "2024-01-15T08:00:00Z",
+                            "path": "src/other.rs",
+                            "line": 3,
+                            "startLine": null,
+                            "originalLine": 3,
+                            "originalStartLine": null,
+                            "diffHunk": "@@ other @@",
+                            "replyTo": null,
+                            "pullRequestReview": { "databaseId": 1 }
+                        },
+                        {
+                            "databaseId": 4,
+                            "author": { "login": "testuser" },
+                            "body": "Resolved reply",
+                            "createdAt": "2024-01-15T10:01:00Z",
+                            "path": "src/other.rs",
+                            "line": 3,
+                            "startLine": null,
+                            "originalLine": 3,
+                            "originalStartLine": null,
+                            "diffHunk": "@@ other @@",
+                            "replyTo": { "databaseId": 3 },
+                            "pullRequestReview": { "databaseId": 1 }
+                        }
+                    ]
                 }
             }),
         ])
@@ -677,6 +725,7 @@ mod tests {
             "repository",
             42,
             &post_attempt_path,
+            false,
         )
         .map_err(|error| error.to_string());
 
@@ -696,6 +745,104 @@ mod tests {
                 changed_content.to_owned(),
                 true,
             ),
+        );
+    }
+
+    #[tokio::test]
+    async fn push_posts_a_draft_reply_to_a_thread_resolved_after_pull() {
+        let directory = TempDir::new().expect("fixture directory should be created");
+        let storage = ThreadStorage::with_dir(directory.path().join("owner/repository/42"));
+        storage
+            .write_threads(indoc! {"
+                ---
+                pr: 42
+                repo: owner/repository
+                pulled_at: 2024-01-15T10:00:00Z
+                submit: true
+                ---
+
+                <!-- thread: RT_resolved path: src/example.rs:9 -->
+                - [ ] resolve
+                <!-- comment: @reviewer 2024-01-15T09:00:00Z -->
+                Review comment
+                <!-- /comment -->
+                Draft reply
+
+            "})
+            .expect("fixture threads should be written");
+        let post_attempt_path = storage
+            .threads_path()
+            .with_file_name("threads.md.post-attempt");
+        let mock = GitHubMockServer::start().await;
+        mock.current_user("testuser").await;
+        mock.graphql_pr_review_data(vec![serde_json::json!({
+            "id": "RT_resolved",
+            "isResolved": true,
+            "diffSide": "RIGHT",
+            "startDiffSide": null,
+            "comments": {
+                "nodes": [{
+                    "databaseId": 1,
+                    "author": { "login": "reviewer" },
+                    "body": "Review comment",
+                    "createdAt": "2024-01-15T09:00:00Z",
+                    "path": "src/example.rs",
+                    "line": 9,
+                    "startLine": null,
+                    "originalLine": 9,
+                    "originalStartLine": null,
+                    "diffHunk": "@@ example @@",
+                    "replyTo": null,
+                    "pullRequestReview": { "databaseId": 1 }
+                }]
+            }
+        })])
+        .await;
+        mock.repo("owner", "repository")
+            .pull_request(42)
+            .reply_comment()
+            .await;
+        let client = mock.client();
+
+        let result = run_push_after_access_with_storage(
+            &ReplyPushArgs {
+                pr_number: 42,
+                repo: None,
+                dry_run: false,
+                force: false,
+                no_review: true,
+            },
+            "owner",
+            "repository",
+            storage.clone(),
+            &client,
+        )
+        .await
+        .map_err(|error| error.to_string());
+        let refreshed = MarkdownParser::parse(
+            &storage
+                .read_threads()
+                .expect("refreshed threads should be readable"),
+        )
+        .expect("refreshed threads should parse");
+        let post_count = mock
+            .received_requests()
+            .await
+            .into_iter()
+            .filter(|request| {
+                request.method.as_str() == "POST"
+                    && request.url.path() == "/repos/owner/repository/pulls/42/comments"
+            })
+            .count();
+
+        assert_eq!(
+            (
+                result,
+                post_count,
+                refreshed.threads.len(),
+                post_attempt_path.exists(),
+            ),
+            (Ok(()), 1, 0, false),
         );
     }
 
