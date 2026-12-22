@@ -9,6 +9,8 @@ use indoc::indoc;
 use serde::Deserialize;
 
 mod partial_graphql;
+mod recent_issues;
+pub(crate) use recent_issues::RecentCreatedIssue;
 
 use super::error::{GitHubError, Result, api_error_from_response};
 #[cfg(not(test))]
@@ -47,17 +49,6 @@ pub struct GitHubClient {
     pub(crate) http: reqwest::Client,
     pub(crate) base_url: String,
     pub(crate) graphql_url: String,
-}
-
-/// Issue fields used to reconcile an ambiguous issue creation response.
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct RecentCreatedIssue {
-    pub(crate) number: i64,
-    pub(crate) title: String,
-    pub(crate) body: Option<String>,
-    pub(crate) created_at: chrono::DateTime<chrono::Utc>,
-    pub(crate) viewer_did_author: bool,
 }
 
 /// Global singleton instance of GitHubClient, initialized lazily.
@@ -399,58 +390,6 @@ impl GitHubClient {
             // Populated separately by get_sub_issues
             sub_issues: vec![],
         })
-    }
-
-    /// List the 100 newest issues updated since the given time for create retry reconciliation.
-    pub(crate) async fn recent_issues_created_by_viewer(
-        &self,
-        owner: &str,
-        repo: &str,
-        since: chrono::DateTime<chrono::Utc>,
-    ) -> Result<Vec<RecentCreatedIssue>> {
-        #[derive(Debug, Deserialize)]
-        struct Data {
-            repository: Repository,
-        }
-
-        #[derive(Debug, Deserialize)]
-        struct Repository {
-            issues: Issues,
-        }
-
-        #[derive(Debug, Deserialize)]
-        struct Issues {
-            nodes: Vec<RecentCreatedIssue>,
-        }
-
-        const QUERY: &str = indoc! {"
-            query($owner: String!, $repo: String!, $since: DateTime!) {
-                repository(owner: $owner, name: $repo) {
-                    issues(first: 100, orderBy: {field: CREATED_AT, direction: DESC}, filterBy: {since: $since}) {
-                        nodes {
-                            number
-                            title
-                            body
-                            createdAt
-                            viewerDidAuthor
-                        }
-                    }
-                }
-            }
-        "};
-
-        let data: Data = self
-            .graphql(
-                QUERY,
-                serde_json::json!({
-                    "owner": owner,
-                    "repo": repo,
-                    "since": since.to_rfc3339(),
-                }),
-            )
-            .await?;
-
-        Ok(data.repository.issues.nodes)
     }
 
     /// Update an issue's body.
