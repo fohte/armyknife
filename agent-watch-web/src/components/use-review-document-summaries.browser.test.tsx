@@ -178,6 +178,33 @@ it.each([
   },
 )
 
+it('does not return the previous session list before the next one arrives', async () => {
+  const fetcher = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(summaryListResponse('fixture-review-document'))
+    .mockReturnValueOnce(new Promise<Response>(() => undefined))
+  vi.stubGlobal('fetch', fetcher)
+  const render = (id: string) => {
+    act(() => root?.render(<SummariesView session={{ ...session, id }} />))
+  }
+
+  render('fixture-session-a')
+  await waitForText('fixture-review-document')
+  render('fixture-session-b')
+
+  const snapshot = () => ({
+    requests: fetcher.mock.calls.map(([input]) => requestUrl(input)),
+    list: container.textContent,
+  })
+  expect(snapshot()).toEqual({
+    requests: [
+      '/api/sessions/fixture-session-a/review-documents',
+      '/api/sessions/fixture-session-b/review-documents',
+    ],
+    list: 'loading',
+  })
+})
+
 it('discards a list that arrives after a newer one', async () => {
   let resolveFirst: (response: Response) => void = () => undefined
   const fetcher = vi
