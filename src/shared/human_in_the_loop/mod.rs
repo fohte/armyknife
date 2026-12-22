@@ -10,6 +10,7 @@ mod action_result;
 mod approval;
 mod document;
 mod editor;
+mod editor_unsaved;
 mod error;
 pub mod exit_code;
 mod launch;
@@ -46,6 +47,8 @@ pub(crate) use approval::canonical_document_path;
 pub use approval::{ApprovalManager, TEST_APPROVAL_DIR_OVERRIDE};
 pub use document::{Document, DocumentSchema};
 pub use editor::{LaunchOptions, launch_terminal, run_editor};
+use editor_unsaved::editor_address_path;
+pub(crate) use editor_unsaved::editor_has_unsaved_input;
 pub use error::{HumanInTheLoopError, Result};
 pub use lock::{CleanupGuard, LockGuard};
 pub use tmux::get_tmux_target;
@@ -291,7 +294,7 @@ fn start_review_with_marker<S, L, P>(
     document_path: &Path,
     pending_review_marker: Option<&str>,
     launch_review: L,
-    resolve_shell_pid: P,
+    mut resolve_shell_pid: P,
 ) -> Result<Option<ReviewResult<S>>>
 where
     S: DocumentSchema,
@@ -316,6 +319,11 @@ where
     // re-reading the whole file, which keeps token usage proportional to the
     // edit size rather than the file size.
     let pre_edit = std::fs::read_to_string(document_path)?;
+
+    // The address a previous review left must not be queried during this one.
+    let address_path = editor_address_path(document_path);
+    let _ = std::fs::remove_file(&address_path);
+    let _address_cleanup = tempfile::TempPath::try_from_path(address_path)?;
 
     // Create a FIFO for the review-complete process to signal completion.
     // The FifoCleanupGuard ensures the FIFO is removed on early return.
@@ -346,15 +354,17 @@ where
             review.queue_key.as_deref(),
         );
         if let Some(session) = review.session.as_deref() {
-            review_wait::wait_for_fifo_signal_or_session_exit(
+            review_wait::wait_for_fifo_signal_or_process_exit(
                 done_fifo_reader,
                 &done_fifo_path,
-                session,
-                resolve_shell_pid,
+                || resolve_shell_pid(session),
             )?
         } else {
-            // GUI terminal launches have no tmux pane to monitor.
-            wait_for_fifo_signal(done_fifo_reader, &done_fifo_path)?
+            review_wait::wait_for_fifo_signal_or_process_exit(
+                done_fifo_reader,
+                &done_fifo_path,
+                || lock_guard.review_child_pid(),
+            )?
         }
     };
 
@@ -440,50 +450,8 @@ fn create_fifo_with_suffix(document_path: &Path, suffix: &str) -> Result<PathBuf
     create_fifo_at_path(&path_with_suffix(document_path, suffix))
 }
 
-/// Block until the writer sends a signal byte on the FIFO.
-///
-/// On Linux, clearing `O_NONBLOCK` and reading blocks until data arrives.
-/// On macOS, however, reading a FIFO with no writer attached returns `Ok(0)`
-/// (spurious EOF) even after clearing `O_NONBLOCK`. To handle this portably,
-/// when `read` returns `Ok(0)` we close the fd and re-open the FIFO in
-/// blocking mode. The blocking `open` itself will wait until a writer connects,
-/// and the subsequent `read` will return the signal byte.
-#[cfg(unix)]
-fn wait_for_fifo_signal(file: std::fs::File, fifo_path: &Path) -> Result<u8> {
-    use std::io::{self, Read};
-    use std::os::unix::io::AsRawFd;
-
-    // Clear O_NONBLOCK so read blocks until data arrives
-    let fd = file.as_raw_fd();
-    unsafe {
-        let flags = libc::fcntl(fd, libc::F_GETFL);
-        if flags != -1 {
-            libc::fcntl(fd, libc::F_SETFL, flags & !libc::O_NONBLOCK);
-        }
-    }
-
-    let mut file = file;
-    let mut buf = [0u8; 1];
-    loop {
-        match file.read(&mut buf) {
-            Ok(n) if n > 0 => return Ok(buf[0]),
-            Ok(_) => {
-                // Ok(0) = spurious EOF (macOS: no writer connected yet).
-                // Re-open in blocking mode; the open itself blocks until a writer connects.
-                // Open the new fd before dropping the old one to maintain continuous
-                // reader presence on the FIFO, preventing the writer's O_NONBLOCK open
-                // from getting ENXIO.
-                file = std::fs::File::open(fifo_path)?;
-            }
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(error.into()),
-        }
-    }
-}
-
-/// Like `wait_for_fifo_signal` but gives up after `timeout`, returning a
-/// `TerminalLaunchFailed` error. Used for the started-FIFO so a dead terminal
-/// emulator doesn't cause the parent process to hang.
+/// Wait for a FIFO signal until `timeout`, returning `TerminalLaunchFailed` on expiry.
+/// Used for the started-FIFO so a dead terminal emulator doesn't cause the parent process to hang.
 ///
 /// On macOS a FIFO with no writer attached returns `Ok(0)` from `read` (spurious
 /// EOF). To handle that while honoring a deadline we stay in non-blocking mode
@@ -638,6 +606,24 @@ mod tests {
         ReviewDocumentFixture {
             _temp_dir: temp_dir,
             path,
+        }
+    }
+
+    #[test]
+    #[ignore = "spawned by the killed review child integration test"]
+    fn killed_review_child_worker() {
+        let document_path = PathBuf::from(
+            std::env::var_os("ARMYKNIFE_REVIEW_TEST_DOCUMENT").expect("document path"),
+        );
+        let lock_id = std::env::var("ARMYKNIFE_REVIEW_TEST_LOCK_ID").expect("lock ID");
+        let ready_file =
+            PathBuf::from(std::env::var_os("ARMYKNIFE_REVIEW_TEST_READY_FILE").expect("ready"));
+        let _cleanup_guard =
+            CleanupGuard::new(&document_path, &lock_id, None).expect("register review child");
+        std::fs::write(ready_file, "ready").expect("write ready marker");
+
+        loop {
+            std::thread::park();
         }
     }
 
@@ -1082,6 +1068,215 @@ mod tests {
                 false,
                 4,
             ),
+        );
+    }
+
+    #[rstest]
+    fn start_review_returns_and_cleans_up_when_review_process_is_killed(
+        review_document: ReviewDocumentFixture,
+    ) {
+        use std::process::Stdio;
+
+        let document_path = review_document.path;
+        let cache_home = TempDir::new().expect("cache home should be created");
+        let session_id = "review-parent-session";
+        let ready_file = document_path.with_extension("review-child-ready");
+        let worker_done_file = document_path.with_extension("review-parent-worker-done");
+        let mut command = crate::infra::process::new_command(
+            std::env::current_exe().expect("current test executable should be found"),
+        );
+        command
+            .args([
+                "--exact",
+                "shared::human_in_the_loop::tests::killed_review_parent_worker",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("ARMYKNIFE_REVIEW_TEST_DOCUMENT", &document_path)
+            .env("ARMYKNIFE_REVIEW_TEST_READY_FILE", &ready_file)
+            .env(
+                "ARMYKNIFE_REVIEW_TEST_PARENT_WORKER_DONE_FILE",
+                &worker_done_file,
+            )
+            .env("XDG_CACHE_HOME", cache_home.path())
+            .env("ARMYKNIFE_SESSION_ID", session_id)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let status = crate::infra::process::spawn(command)
+            .expect("review parent worker should spawn")
+            .wait()
+            .expect("review parent worker should exit");
+
+        assert_eq!((status.success(), worker_done_file.exists()), (true, true));
+    }
+
+    #[test]
+    #[ignore = "spawned by the killed review process integration test"]
+    fn killed_review_parent_worker() {
+        use std::os::unix::process::ExitStatusExt;
+        use std::process::Stdio;
+
+        let _deadline = TestWorkerDeadline::new(Duration::from_secs(30));
+        let document_path = PathBuf::from(
+            std::env::var_os("ARMYKNIFE_REVIEW_TEST_DOCUMENT").expect("document path"),
+        );
+        let ready_file = PathBuf::from(
+            std::env::var_os("ARMYKNIFE_REVIEW_TEST_READY_FILE").expect("ready file path"),
+        );
+        let worker_done_file = PathBuf::from(
+            std::env::var_os("ARMYKNIFE_REVIEW_TEST_PARENT_WORKER_DONE_FILE")
+                .expect("worker completion file path"),
+        );
+        let session_id = std::env::var("ARMYKNIFE_SESSION_ID").expect("session ID");
+        let sessions_dir = crate::commands::agent::store::sessions_dir()
+            .expect("session directory should resolve");
+        let session: crate::commands::agent::types::Session =
+            serde_json::from_value(serde_json::json!({
+                "session_id": session_id.clone(),
+                "cwd": "/tmp/example",
+                "transcript_path": null,
+                "tmux_info": null,
+                "status": "stopped",
+                "created_at": "2026-01-01T00:00:00Z",
+                "updated_at": "2026-01-01T00:00:00Z",
+                "last_message": null,
+            }))
+            .expect("session fixture should deserialize");
+        crate::commands::agent::store::save_session_to(&sessions_dir, &session)
+            .expect("session fixture should save");
+        let mut child_reaper = None;
+        let mut launched_at = None;
+
+        let result = start_review_with_marker::<ReviewTestSchema, _, _>(
+            &document_path,
+            None,
+            |document_path, _done_fifo_path, _finish_fifo_path, lock_id| {
+                let mut command = crate::infra::process::new_command(std::env::current_exe()?);
+                command
+                    .args([
+                        "--exact",
+                        "shared::human_in_the_loop::tests::killed_review_child_worker",
+                        "--ignored",
+                        "--nocapture",
+                    ])
+                    .env("ARMYKNIFE_REVIEW_TEST_DOCUMENT", document_path)
+                    .env("ARMYKNIFE_REVIEW_TEST_LOCK_ID", lock_id)
+                    .env("ARMYKNIFE_REVIEW_TEST_READY_FILE", &ready_file)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
+                let mut child = crate::infra::process::spawn(command)?;
+
+                let started_at = std::time::Instant::now();
+                while !ready_file.exists() && started_at.elapsed() < Duration::from_secs(5) {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                if !ready_file.exists() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(HumanInTheLoopError::CommandFailed(
+                        "review child did not register its lock PID".into(),
+                    ));
+                }
+
+                let child_session_id = session_id.clone();
+                let child_sessions_dir = sessions_dir.clone();
+                child_reaper = Some(std::thread::spawn(move || {
+                    let started_at = std::time::Instant::now();
+                    let pending_review_was_recorded = loop {
+                        let session = crate::commands::agent::store::load_session_from(
+                            &child_sessions_dir,
+                            &child_session_id,
+                        )
+                        .ok()
+                        .flatten();
+                        if session
+                            .is_some_and(|session| !session.pending_human_review_ids.is_empty())
+                        {
+                            break true;
+                        }
+                        if started_at.elapsed() >= Duration::from_secs(5) {
+                            break false;
+                        }
+                        std::thread::sleep(Duration::from_millis(10));
+                    };
+                    let child_kill_succeeded = child.kill().is_ok();
+                    let status = child.wait().expect("review child should exit");
+                    (pending_review_was_recorded, child_kill_succeeded, status)
+                }));
+                launched_at = Some(std::time::Instant::now());
+                Ok(ReviewLaunch::without_queue(None))
+            },
+            |_| Ok(None),
+        )
+        .map(|review| review.is_some())
+        .map_err(|error| error.to_string());
+        let (pending_review_was_recorded, child_kill_succeeded, child_status) = child_reaper
+            .expect("review child should be launched")
+            .join()
+            .expect("review child reaper should finish");
+        let session_after_review =
+            crate::commands::agent::store::load_session_from(&sessions_dir, &session_id)
+                .expect("session should load after review")
+                .expect("session should exist after review");
+        let done_fifo_path = path_with_suffix(&document_path, ".done");
+        let finish_fifo_path = finish_request_fifo_path(&document_path);
+        let finish_ack_fifo_path = finish_ack_fifo_path(&document_path);
+
+        assert_eq!(
+            (
+                result,
+                child_status.signal(),
+                child_kill_succeeded,
+                pending_review_was_recorded,
+                session_after_review.pending_human_review_ids.is_empty(),
+                launched_at.is_some_and(|started_at| started_at.elapsed() < Duration::from_secs(8)),
+                LockGuard::is_locked(&document_path),
+                done_fifo_path.exists(),
+                finish_fifo_path.exists(),
+                finish_ack_fifo_path.exists(),
+                exit_code::REVIEW_SESSION_CLOSED,
+            ),
+            (
+                Err("Review editor session ended before the review completed".into()),
+                Some(libc::SIGKILL),
+                true,
+                true,
+                true,
+                true,
+                false,
+                false,
+                false,
+                false,
+                4,
+            ),
+        );
+        std::fs::write(worker_done_file, "done").expect("worker completion marker should write");
+    }
+
+    #[rstest]
+    fn start_review_keeps_no_editor_address_across_reviews(review_document: ReviewDocumentFixture) {
+        let document_path = review_document.path;
+        let address_path = editor_address_path(&document_path);
+        std::fs::write(&address_path, "previous review").expect("write stale address");
+        let mut stale_address_was_present = None;
+
+        start_review_with_launcher::<ReviewTestSchema, _, _>(
+            &document_path,
+            |_, done_fifo_path, _lock_id| {
+                stale_address_was_present = Some(address_path.exists());
+                std::fs::write(&address_path, "this review")?;
+                signal_fifo_with_byte(done_fifo_path, b'0');
+                Ok(None)
+            },
+            |_| Ok(Some(std::process::id())),
+        )
+        .expect("start review");
+
+        assert_eq!(
+            (stale_address_was_present, address_path.exists()),
+            (Some(false), false)
         );
     }
 

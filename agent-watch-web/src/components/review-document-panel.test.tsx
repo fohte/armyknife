@@ -581,6 +581,21 @@ it.each([
     },
   },
   {
+    name: 'an existing issue',
+    kind: 'issue_body' as const,
+    target: {
+      repository: 'example/web-app',
+      issueNumber: 412,
+      title: 'Delivery checks fail on the fourth attempt',
+    },
+    expected: {
+      kind: 'Issue',
+      target: 'example/web-app #412',
+      title: undefined,
+      description: 'Edit this issue',
+    },
+  },
+  {
     name: 'a new issue draft',
     kind: 'draft' as const,
     target: { repository: 'example/web-app' },
@@ -623,6 +638,58 @@ it.each([
   expect(snapshot()).toEqual({
     ...expected,
     opened: 'Opened 3m ago',
+  })
+})
+
+it('shows only the description in an existing issue heading in Compare', () => {
+  const summary = {
+    id: 'fixture-issue-body-compare',
+    kind: 'issue_body' as const,
+    target: {
+      repository: 'sample-owner/sample-repo',
+      issueNumber: 42,
+      title: 'Sample issue title',
+    },
+    canSave: true,
+    canFinish: true,
+  }
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={summary}
+        frontmatter={{ title: 'Sample issue title', labels: ['sample-label'] }}
+        body="Sample issue body."
+        conflict="compare"
+        baseDocument={{
+          id: 'fixture-base',
+          revision: 'fixture-base-revision',
+          body: 'Previous issue body.',
+          frontmatter: {},
+        }}
+        latestDocument={{
+          id: 'fixture-latest',
+          revision: 'fixture-latest-revision',
+          body: 'Latest issue body.',
+          frontmatter: {},
+        }}
+      />,
+    ),
+  )
+
+  const snapshot = () => ({
+    kind: container.querySelector('.review-document-kind')?.textContent,
+    target: container.querySelector('.review-document-target')?.textContent,
+    title: container.querySelector('.review-document-title')?.textContent,
+    description: container.querySelector('.review-document-description')
+      ?.textContent,
+  })
+
+  expect(snapshot()).toEqual({
+    kind: 'Issue',
+    target: 'sample-owner/sample-repo #42',
+    title: undefined,
+    description: 'Edit this issue',
   })
 })
 
@@ -3128,3 +3195,68 @@ it('offers a retry when the latest draft cannot be loaded for comparison', async
     backButton: 'Back to editing',
   })
 })
+
+it.each([
+  {
+    button: 'Send back',
+    summary: {
+      id: 'fixture-pr-draft',
+      kind: 'pr_draft' as const,
+      target: { branch: 'feature/example' },
+      canSave: true,
+      canFinish: true,
+    },
+    title: 'Did not send back · the editor in tmux has unsaved input',
+    next: 'Save or discard it in tmux, then press Send back again. Your edits here are kept.',
+  },
+  {
+    button: 'Finish',
+    summary: {
+      id: 'fixture-plain-draft',
+      kind: 'draft' as const,
+      target: { path: 'docs/example.md' },
+      canSave: true,
+      canFinish: true,
+    },
+    title: 'Did not finish · the editor in tmux has unsaved input',
+    next: 'Save or discard it in tmux, then press Finish again. Your edits here are kept.',
+  },
+])(
+  'alerts that $button was refused for unsaved input in tmux',
+  async ({ button, summary, title, next }) => {
+    const finishedWith: string[] = []
+    root = createRoot(container)
+    act(() =>
+      root?.render(
+        <ReviewDocumentPanel
+          summary={summary}
+          frontmatter={{ title: 'Fixture title' }}
+          body="Fixture body"
+          refusedButtonLabel={button}
+          onFinish={(label) => {
+            finishedWith.push(label)
+          }}
+        />,
+      ),
+    )
+
+    await act(async () => {
+      await page.getByRole('button', { name: button, exact: true }).click()
+    })
+
+    const snapshot = () => ({
+      alerts: Array.from(
+        container.querySelectorAll('[role="alert"]'),
+        (alert) => ({
+          title: alert.querySelector('strong')?.textContent,
+          next: alert.querySelector(':scope > div > span')?.textContent,
+        }),
+      ),
+      finishedWith,
+    })
+    expect(snapshot()).toEqual({
+      alerts: [{ title, next }],
+      finishedWith: [button],
+    })
+  },
+)

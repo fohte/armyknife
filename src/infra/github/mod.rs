@@ -13,6 +13,7 @@ mod pr_merge;
 mod pr_number;
 mod pr_stack;
 mod repo;
+mod repository_labels;
 
 pub use client::GitHubClient;
 pub use error::GitHubError;

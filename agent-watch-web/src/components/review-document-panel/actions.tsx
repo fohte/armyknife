@@ -1,6 +1,9 @@
 import '#components/review-document-panel/direct-actions.css'
 
-import { reviewDocumentActionLabel } from '#components/review-document-action-label'
+import {
+  refusedActionTitle,
+  reviewDocumentActionLabel,
+} from '#components/review-document-action-label'
 import { isJsonObject } from '#components/review-document-panel/json'
 import {
   isNewIssueDraft,
@@ -21,8 +24,9 @@ type ReviewDocumentActionsProps = {
   unsavedChanges: boolean
   newerVersionAvailable: boolean
   error: string | null
+  refusedButtonLabel?: string | undefined
   onSave: () => void
-  onFinish: () => void
+  onFinish: (buttonLabel: string) => void
   onApproveForTranslation: () => void
   onSubmit: (action: ReviewDocumentAction) => void
 }
@@ -39,6 +43,7 @@ export function ReviewDocumentActions({
   unsavedChanges,
   newerVersionAvailable,
   error,
+  refusedButtonLabel,
   onSave,
   onFinish,
   onApproveForTranslation,
@@ -133,6 +138,16 @@ export function ReviewDocumentActions({
       : kind === 'review_replies'
         ? 'Close the editor without approving. The session reads your edits and revises the replies.'
         : 'Close the editor without approving. The session reads your edits and revises the draft.'
+  const editorUnsavedAlert =
+    refusedButtonLabel === undefined ? null : (
+      <div className="review-document-editor-unsaved" role="alert">
+        <span aria-hidden="true" />
+        <div>
+          <strong>{`${refusedActionTitle(refusedButtonLabel)} · the editor in tmux has unsaved input`}</strong>
+          <span>{`Save or discard it in tmux, then press ${refusedButtonLabel} again. Your edits here are kept.`}</span>
+        </div>
+      </div>
+    )
 
   return (
     <footer
@@ -145,6 +160,7 @@ export function ReviewDocumentActions({
       ) : null}
       {primaryAction === null ? (
         <>
+          {editorUnsavedAlert}
           <span aria-live="polite" className="review-document-status">
             {status === 'saving'
               ? 'Saving…'
@@ -170,7 +186,9 @@ export function ReviewDocumentActions({
             className="review-document-finish"
             disabled={!canFinish || busy}
             type="button"
-            onClick={onFinish}
+            onClick={() => {
+              onFinish('Finish')
+            }}
           >
             Finish
           </button>
@@ -214,6 +232,7 @@ export function ReviewDocumentActions({
               })}
             </ol>
           ) : null}
+          {editorUnsavedAlert}
           <div
             className="review-document-direct-button-row"
             data-creating={creatingIssue}
@@ -233,7 +252,9 @@ export function ReviewDocumentActions({
               disabled={!canFinish || busy}
               title={sendBackTitle}
               type="button"
-              onClick={onFinish}
+              onClick={() => {
+                onFinish('Send back')
+              }}
             >
               Send back
             </button>

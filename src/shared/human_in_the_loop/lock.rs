@@ -1,16 +1,17 @@
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use crate::infra::process::{is_process_alive, process_start_time, process_start_time_matches};
 
+use self::record::{LockRecord, write_staging_record};
 use super::error::{HumanInTheLoopError, Result};
 use crate::infra::tmux;
 
-const LOCK_FILE_MAGIC: &str = "armyknife-review-lock-v1";
+mod record;
 
 /// RAII guard for the lock file owned by a review launcher.
 pub struct LockGuard {
@@ -114,6 +115,25 @@ impl LockGuard {
         &self.lock_id
     }
 
+    pub(crate) fn review_child_pid(&self) -> Result<Option<u32>> {
+        let Some(file) = open_existing_lock(&self.lock_path)? else {
+            return Ok(None);
+        };
+        let _file_lock = AdvisoryLock::exclusive(&file)?;
+        if !same_file_at_path(&file, &self.lock_path) {
+            return Ok(None);
+        }
+
+        let Some(record) = read_record(&file)? else {
+            return Ok(None);
+        };
+        if record.id != self.lock_id {
+            return Ok(None);
+        }
+
+        Ok(record.review_child_pids().next())
+    }
+
     /// Prevent this guard from removing the lock file on drop.
     pub fn disarm(&mut self) {
         self.disarmed = true;
@@ -126,129 +146,6 @@ impl Drop for LockGuard {
             release_holder(&self.lock_path, &self.lock_id, self.holder_pid);
         }
     }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct LockRecord {
-    id: String,
-    pids: Vec<u32>,
-    process_start_times: BTreeMap<u32, String>,
-}
-
-impl LockRecord {
-    fn serialize(&self) -> Vec<u8> {
-        let mut contents = String::new();
-        contents.push_str(LOCK_FILE_MAGIC);
-        contents.push('\n');
-        contents.push_str("id=");
-        contents.push_str(&self.id);
-        contents.push('\n');
-        for pid in &self.pids {
-            contents.push_str("pid=");
-            contents.push_str(&pid.to_string());
-            contents.push('\n');
-        }
-        for (pid, start_time) in &self.process_start_times {
-            contents.push_str("process_start=");
-            contents.push_str(&pid.to_string());
-            contents.push(':');
-            contents.push_str(start_time);
-            contents.push('\n');
-        }
-        contents.into_bytes()
-    }
-
-    fn parse(contents: &[u8]) -> Option<Self> {
-        if !contents.ends_with(b"\n") {
-            return None;
-        }
-
-        let contents = std::str::from_utf8(contents).ok()?;
-        let mut lines = contents.lines();
-        if lines.next()? != LOCK_FILE_MAGIC {
-            return None;
-        }
-
-        let id = lines.next()?.strip_prefix("id=")?.to_string();
-        if id.is_empty() {
-            return None;
-        }
-
-        let mut pids = Vec::new();
-        let mut process_start_times = BTreeMap::new();
-        for line in lines {
-            if let Some(value) = line.strip_prefix("pid=") {
-                let pid = value.parse::<u32>().ok()?;
-                if pid == 0 {
-                    return None;
-                }
-                pids.push(pid);
-            } else {
-                let value = line.strip_prefix("process_start=")?;
-                let (pid, start_time) = value.split_once(':')?;
-                let pid = pid.parse::<u32>().ok()?;
-                if pid == 0 || start_time.is_empty() {
-                    return None;
-                }
-                process_start_times.insert(pid, start_time.to_string());
-            }
-        }
-
-        if pids.is_empty() || process_start_times.keys().any(|pid| !pids.contains(pid)) {
-            return None;
-        }
-
-        Some(Self {
-            id,
-            pids,
-            process_start_times,
-        })
-    }
-
-    fn has_live_holder(&self, mut is_alive: impl FnMut(u32) -> bool) -> bool {
-        self.pids
-            .iter()
-            .copied()
-            .any(|pid| self.holder_is_alive(pid, &mut is_alive))
-    }
-
-    fn has_live_review_child(&self, mut is_alive: impl FnMut(u32) -> bool) -> bool {
-        // The launcher acquires first; CleanupGuard appends review child PIDs.
-        self.pids
-            .iter()
-            .copied()
-            .skip(1)
-            .any(|pid| self.holder_is_alive(pid, &mut is_alive))
-    }
-
-    fn holder_is_alive(&self, pid: u32, is_alive: &mut impl FnMut(u32) -> bool) -> bool {
-        self.process_start_times.get(&pid).map_or_else(
-            || is_alive(pid),
-            |start_time| process_start_time_matches(pid, start_time),
-        )
-    }
-}
-
-fn write_staging_record(lock_path: &Path, record: &LockRecord) -> io::Result<PathBuf> {
-    let mut staging_path = lock_path.as_os_str().to_os_string();
-    staging_path.push(format!(".{}.tmp", uuid::Uuid::new_v4()));
-    let staging_path = PathBuf::from(staging_path);
-    let mut staging_file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&staging_path)?;
-
-    if let Err(error) = staging_file
-        .write_all(&record.serialize())
-        .and_then(|()| staging_file.sync_all())
-    {
-        let _ = fs::remove_file(&staging_path);
-        return Err(error);
-    }
-
-    Ok(staging_path)
 }
 
 fn inspect_lock<T>(
@@ -571,6 +468,8 @@ impl Drop for CleanupGuard {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
     use indoc::indoc;
     use rstest::{fixture, rstest};
@@ -802,6 +701,30 @@ mod tests {
         drop(parent_guard);
 
         assert_eq!((existed_before_cleanup, lock_path.exists()), (true, false));
+    }
+
+    #[rstest]
+    fn lock_guard_resolves_review_child_pid_from_the_lock_record(
+        review_document: ReviewDocumentFixture,
+    ) {
+        let lock_guard = LockGuard::acquire(&review_document.path).unwrap();
+        let before_registration = lock_guard
+            .review_child_pid()
+            .map_err(|error| error.to_string());
+        register_holder(
+            &LockGuard::lock_path(&review_document.path),
+            lock_guard.lock_id(),
+            u32::MAX,
+        )
+        .unwrap();
+        let after_registration = lock_guard
+            .review_child_pid()
+            .map_err(|error| error.to_string());
+
+        assert_eq!(
+            (before_registration, after_registration),
+            (Ok(None), Ok(Some(u32::MAX))),
+        );
     }
 
     #[rstest]
