@@ -3037,3 +3037,68 @@ it('offers a retry when the latest draft cannot be loaded for comparison', async
     backButton: 'Back to editing',
   })
 })
+
+it.each([
+  {
+    button: 'Send back',
+    summary: {
+      id: 'fixture-pr-draft',
+      kind: 'pr_draft' as const,
+      target: { branch: 'feature/example' },
+      canSave: true,
+      canFinish: true,
+    },
+    title: 'Did not send back · the editor in tmux has unsaved input',
+    next: 'Save or discard it in tmux, then press Send back again. Your edits here are kept.',
+  },
+  {
+    button: 'Finish',
+    summary: {
+      id: 'fixture-plain-draft',
+      kind: 'draft' as const,
+      target: { path: 'docs/example.md' },
+      canSave: true,
+      canFinish: true,
+    },
+    title: 'Did not finish · the editor in tmux has unsaved input',
+    next: 'Save or discard it in tmux, then press Finish again. Your edits here are kept.',
+  },
+])(
+  'alerts that $button was refused for unsaved input in tmux',
+  async ({ button, summary, title, next }) => {
+    const finishedWith: string[] = []
+    root = createRoot(container)
+    act(() =>
+      root?.render(
+        <ReviewDocumentPanel
+          summary={summary}
+          frontmatter={{ title: 'Fixture title' }}
+          body="Fixture body"
+          refusedButtonLabel={button}
+          onFinish={(label) => {
+            finishedWith.push(label)
+          }}
+        />,
+      ),
+    )
+
+    await act(async () => {
+      await page.getByRole('button', { name: button, exact: true }).click()
+    })
+
+    const snapshot = () => ({
+      alerts: Array.from(
+        container.querySelectorAll('[role="alert"]'),
+        (alert) => ({
+          title: alert.querySelector('strong')?.textContent,
+          next: alert.querySelector(':scope > div > span')?.textContent,
+        }),
+      ),
+      finishedWith,
+    })
+    expect(snapshot()).toEqual({
+      alerts: [{ title, next }],
+      finishedWith: [button],
+    })
+  },
+)

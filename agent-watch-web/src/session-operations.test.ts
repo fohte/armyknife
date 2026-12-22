@@ -1317,6 +1317,11 @@ it.each([
     expected:
       'This review action conflicts with the current action state. Wait for it to finish, then retry.',
   },
+  {
+    code: 'review_editor_unsaved',
+    responseError: 'The editor in tmux has unsaved input.',
+    expected: 'The editor in tmux has unsaved input.',
+  },
 ])('explains a review document action conflict ($code)', async (testCase) => {
   vi.stubGlobal(
     'fetch',
@@ -1351,25 +1356,31 @@ it.each([
   {
     name: 'save',
     type: 'review_document_save' as const,
+    code: 'review_document_changed',
+    message: 'The saved draft has a newer revision.',
   },
   {
     name: 'finish',
     type: 'review_document_finish' as const,
+    code: 'review_document_changed',
+    message: 'The saved draft has a newer revision.',
+  },
+  {
+    name: 'finish with unsaved editor input',
+    type: 'review_document_finish' as const,
+    code: 'review_editor_unsaved',
+    message: 'The editor in tmux has unsaved input.',
   },
 ])(
-  'preserves the revision conflict code when $name fails',
-  async ({ type }) => {
+  'preserves the conflict code when $name fails',
+  async ({ type, code, message }) => {
     vi.stubGlobal(
       'fetch',
-      vi.fn<typeof fetch>().mockResolvedValue(
-        Response.json(
-          {
-            code: 'review_document_changed',
-            error: 'The saved draft has a newer revision.',
-          },
-          { status: 409 },
+      vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(
+          Response.json({ code, error: message }, { status: 409 }),
         ),
-      ),
     )
 
     const result = await submitSessionOperation({
@@ -1389,11 +1400,7 @@ it.each([
       }),
     )
 
-    expect(actual).toEqual({
-      type: 'error',
-      code: 'review_document_changed',
-      message: 'The saved draft has a newer revision.',
-    })
+    expect(actual).toEqual({ type: 'error', code, message })
   },
 )
 

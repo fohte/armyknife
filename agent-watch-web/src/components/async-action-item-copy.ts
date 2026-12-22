@@ -2,6 +2,7 @@ import {
   type AsyncAction,
   isAsyncActionFailureStatus,
 } from '#async-action-model'
+import { refusedActionTitle } from '#components/review-document-action-label'
 
 export function copyAsyncAction(action: AsyncAction) {
   const pr =
@@ -30,6 +31,13 @@ export function copyAsyncAction(action: AsyncAction) {
         return action.kind === 'review_document'
           ? reviewDocumentConflictCopy(action.reviewDocumentAction)
           : { title: '', line: '' }
+      case 'editorUnsaved': {
+        if (action.reviewDocumentAction === undefined) {
+          return { title: '', line: '' }
+        }
+        const title = `${refusedActionTitle(action.reviewDocumentAction)} · editor has unsaved input`
+        return { title, line: title }
+      }
       case 'merging':
         return action.kind === 'merge'
           ? { title: `Merging ${pr}`, line: `Merging ${pr}…` }

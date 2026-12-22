@@ -8,13 +8,21 @@ use crate::shared::human_in_the_loop::{
 };
 
 use super::{
-    ReviewDocumentEditRequest, SessionLoader, find_review_document, review_document_revision,
+    ReviewDocumentEditRequest, SessionLoader, UnsavedInputCheck, find_review_document,
+    review_document_revision,
 };
+
+/// Ends the review once the document is written.
+pub(super) struct FinishReview {
+    pub(super) signal: u8,
+    pub(super) has_unsaved_input: UnsavedInputCheck,
+}
 
 #[derive(Debug)]
 pub(super) enum ReviewDocumentSaveError {
     Status(StatusCode),
     RevisionConflict,
+    UnsavedEditorInput,
 }
 
 impl IntoResponse for ReviewDocumentSaveError {
@@ -26,6 +34,14 @@ impl IntoResponse for ReviewDocumentSaveError {
                 Json(serde_json::json!({
                     "code": "review_document_changed",
                     "error": "This draft changed after it was opened. Refresh the draft and try the action again."
+                })),
+            )
+                .into_response(),
+            Self::UnsavedEditorInput => (
+                StatusCode::CONFLICT,
+                Json(serde_json::json!({
+                    "code": "review_editor_unsaved",
+                    "error": "The editor in tmux has unsaved input. Save or discard it in tmux, then try the action again."
                 })),
             )
                 .into_response(),
@@ -43,7 +59,7 @@ pub(super) async fn save_document_for_session(
     load_session: SessionLoader,
     session_id: String,
     request: ReviewDocumentEditRequest,
-    finish_signal: Option<u8>,
+    finish: Option<FinishReview>,
 ) -> Result<String, ReviewDocumentSaveError> {
     tokio::task::spawn_blocking(move || {
         let session = load_session(&session_id)
@@ -90,7 +106,14 @@ pub(super) async fn save_document_for_session(
         if !is_fifo(&fifo_path) {
             return Err(StatusCode::CONFLICT.into());
         }
-        let mut ack_reader = if finish_signal.is_some() {
+        // Finishing kills the editor, which would drop what it has not written.
+        if finish
+            .as_ref()
+            .is_some_and(|finish| (finish.has_unsaved_input)(&marker.path))
+        {
+            return Err(ReviewDocumentSaveError::UnsavedEditorInput);
+        }
+        let mut ack_reader = if finish.is_some() {
             Some(
                 open_fifo_reader(&finish_ack_fifo_path(&marker.path)).map_err(|error| {
                     tracing::warn!(%error, "failed to open review finish acknowledgement FIFO");
@@ -103,7 +126,7 @@ pub(super) async fn save_document_for_session(
         let content = render_review_document(&marker.path, request.frontmatter, &request.body)?;
         let revision = review_document_revision(content.as_bytes());
         overwrite_review_document(&marker.path, content.as_bytes(), &request.revision)?;
-        if let Some(signal) = finish_signal {
+        if let Some(FinishReview { signal, .. }) = finish {
             let ack_reader = ack_reader
                 .as_mut()
                 .ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;

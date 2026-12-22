@@ -51,12 +51,13 @@ type ReviewDocumentPanelProps = {
   reeditBannerDismissed?: boolean
   refreshError?: string | null
   error?: string | null
+  refusedButtonLabel?: string | undefined
   view?: 'edit' | 'preview'
   onFrontmatterChange?: (value: JsonValue) => void
   onBodyChange?: (value: string) => void
   onViewChange?: (view: 'edit' | 'preview') => void
   onSave?: () => void
-  onFinish?: () => void
+  onFinish?: (buttonLabel: string) => void
   onApproveForTranslation?: () => void
   onSubmit?: (action: ReviewDocumentAction) => void
   onCompare?: () => void
@@ -240,13 +241,16 @@ export function ReviewDocumentPanel({
   reeditBannerDismissed = false,
   refreshError = null,
   error = null,
+  refusedButtonLabel,
   view = 'preview',
   onFrontmatterChange = () => undefined,
   onBodyChange = () => undefined,
   onViewChange = () => undefined,
   onSave = () => undefined,
   onFinish = () => undefined,
-  onApproveForTranslation = onFinish,
+  onApproveForTranslation = () => {
+    onFinish('Approve for translation')
+  },
   onSubmit = () => undefined,
   onCompare = () => undefined,
   onBackToEditing = () => undefined,
@@ -482,6 +486,7 @@ export function ReviewDocumentPanel({
           unsavedChanges={unsavedChanges}
           newerVersionAvailable={conflict === 'none' && newerVersionAvailable}
           error={error}
+          refusedButtonLabel={refusedButtonLabel}
           onSave={onSave}
           onFinish={onFinish}
           onApproveForTranslation={onApproveForTranslation}
