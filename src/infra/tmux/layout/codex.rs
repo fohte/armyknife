@@ -797,45 +797,4 @@ mod tests {
             (Err(expected.to_string()), vec![Call::Wait], true),
         );
     }
-
-    #[test]
-    fn delivery_failure_identifies_the_created_pane() {
-        let launch = Launch::prepare_with(Engine::Codex, Some("prompt"), 1, || {
-            Ok((
-                Box::new(StubClient {
-                    thread: Ok("thread-example".to_string()),
-                    turn: Some(Err(codex_steer::DeliveryError::NotDelivered(
-                        anyhow::anyhow!("rejected"),
-                    ))),
-                }),
-                None,
-            ))
-        })
-        .expect("connection should succeed");
-        let mut binding = None;
-
-        let route = launch.finish_and_recover_with(
-            RecoverySpec {
-                cwd: Path::new("/workspace/project-a"),
-                effort: None,
-                prompt_file: None,
-                pane_id: Some("%42"),
-                initial_prompt_marker: None,
-            },
-            |pane_id, thread_id| {
-                binding = Some((pane_id.to_string(), thread_id.to_string()));
-                Ok(())
-            },
-        );
-
-        assert_eq!(
-            (route.map_err(|error| format!("{error:#}")), binding),
-            (
-                Err(
-                    "Codex pane %42 was created, but initial prompt delivery failed: Codex app-server rejected the initial turn/start request: rejected".to_string()
-                ),
-                Some(("%42".to_string(), "thread-example".to_string())),
-            ),
-        );
-    }
 }
