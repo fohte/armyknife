@@ -1,34 +1,14 @@
-import { type MouseEvent, type ReactNode, useContext } from 'react'
+import { type MouseEvent, useContext } from 'react'
 import type { Components } from 'react-markdown'
 
 import { MarkdownComponentContext } from '#components/markdown-component-context'
-import { SessionLink } from '#components/session-link'
+import { useReferenceLinks } from '#components/markdown-reference-links'
 import { findWebUiLink } from '#components/web-ui-link-target'
 
 type MarkdownImageNode = {
   children?: MarkdownImageNode[]
   tagName?: string
   type: string
-}
-
-function renderSessionLink(
-  href: string | undefined,
-  children: ReactNode,
-  sessionIds: ReadonlySet<string>,
-  onSelectSession?: (id: string) => void,
-) {
-  const sessionId = href?.match(
-    /^https:\/\/watch-session\.invalid\/([0-9a-f-]+)$/i,
-  )?.[1]
-  if (sessionId === undefined) return null
-  const normalizedSessionId = sessionId.toLowerCase()
-  return !sessionIds.has(normalizedSessionId) ? (
-    children
-  ) : (
-    <SessionLink onSelectSession={onSelectSession} sessionId={sessionId}>
-      {children}
-    </SessionLink>
-  )
 }
 
 function messageLinkTarget(href: string) {
@@ -83,25 +63,22 @@ export const MarkdownAnchor: NonNullable<Components['a']> = ({
   children,
   ...props
 }) => {
-  const { sessionIds, onSelectSession, onSelectMessage, webUis, onOpenWebUi } =
-    useContext(MarkdownComponentContext)
-  if (node?.tagName !== 'a') return null
-  const sessionLink = renderSessionLink(
-    href,
-    children,
-    sessionIds,
-    onSelectSession,
+  const { onSelectMessage, webUis, onOpenWebUi } = useContext(
+    MarkdownComponentContext,
   )
+  const { renderAnchor } = useReferenceLinks()
+  if (node?.tagName !== 'a') return null
+  const referenceLink = renderAnchor(href, children)
   const webUiLink = findWebUiLink(href, webUis)
   const linkedMarkdownImage =
-    sessionLink === null &&
+    referenceLink === null &&
     href !== undefined &&
     href !== '' &&
     node.children.some(containsMarkdownImage)
   const handleMessageClick = (event: MouseEvent<HTMLAnchorElement>) => {
     selectMessageLink(event, href, onSelectMessage)
   }
-  if (sessionLink === null && webUiLink !== null) {
+  if (referenceLink === null && webUiLink !== null) {
     const handleClick = (event: MouseEvent<HTMLAnchorElement>) => {
       if (selectMessageLink(event, href, onSelectMessage)) return
       if (href === undefined || isModifiedClick(event)) return
@@ -165,7 +142,7 @@ export const MarkdownAnchor: NonNullable<Components['a']> = ({
     )
   }
   return (
-    sessionLink ?? (
+    referenceLink ?? (
       <a
         {...props}
         href={href}
@@ -186,10 +163,10 @@ export const InlineMarkdownAnchor: NonNullable<Components['a']> = ({
   href,
   children,
 }) => {
-  const { sessionIds, onSelectSession } = useContext(MarkdownComponentContext)
+  const { renderAnchor } = useReferenceLinks()
   if (node?.tagName !== 'a') return null
   return (
-    renderSessionLink(href, children, sessionIds, onSelectSession) ?? (
+    renderAnchor(href, children) ?? (
       <span className="markdown-link-text">{href ?? children}</span>
     )
   )
