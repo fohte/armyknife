@@ -182,7 +182,7 @@
   min-width: 0;
 }
 
-.chat-tool-shell-code {
+.syntax-code-block.chat-tool-shell-code {
   display: block;
   overflow: hidden;
   padding: 0;
@@ -195,7 +195,7 @@
   white-space: pre-wrap;
 }
 
-.chat-tool-shell-code code {
+.syntax-code-block.chat-tool-shell-code code {
   display: block;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -224,7 +224,7 @@
   cursor: pointer;
 }
 
-.conversation-pane[data-mobile='true'] .chat-tool-shell-code {
+.conversation-pane[data-mobile='true'] .syntax-code-block.chat-tool-shell-code {
   font-size: 12px;
 }
 

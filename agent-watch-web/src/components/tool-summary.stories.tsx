@@ -215,24 +215,41 @@ export const EightShellLinesNeedNoExpansion: Story = {
   },
 }
 
+const nineLineShellCommand = [
+  'printf "first fixture line"',
+  'printf "second fixture line"',
+  'printf "third fixture line"',
+  'printf "fourth fixture line"',
+  'printf "fifth fixture line"',
+  'printf "sixth fixture line"',
+  'printf "seventh fixture line"',
+  'printf "eighth fixture line"',
+  'printf "ninth fixture line"',
+].join('\n')
+
 export const NineShellLinesCanExpand: Story = {
-  name: 'nine shell lines reveal the remaining line when expanded',
+  name: 'nine shell lines show the first eight and an expansion button',
   args: {
     open: true,
     operations: [
       {
         tool: 'CommandExecution',
-        target: [
-          'printf "first fixture line"',
-          'printf "second fixture line"',
-          'printf "third fixture line"',
-          'printf "fourth fixture line"',
-          'printf "fifth fixture line"',
-          'printf "sixth fixture line"',
-          'printf "seventh fixture line"',
-          'printf "eighth fixture line"',
-          'printf "ninth fixture line"',
-        ].join('\n'),
+        target: nineLineShellCommand,
+        failed: false,
+      },
+    ],
+  },
+}
+
+export const ExpandedNineShellLines: Story = {
+  name: 'all nine shell lines are visible after expansion',
+  args: {
+    open: true,
+    showAllCommandLines: true,
+    operations: [
+      {
+        tool: 'CommandExecution',
+        target: nineLineShellCommand,
         failed: false,
       },
     ],

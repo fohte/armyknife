@@ -39,6 +39,7 @@ type ToolSummaryProps = {
   open?: boolean
   openThoughts?: boolean
   showOperationStatus?: boolean
+  showAllCommandLines?: boolean
 }
 
 type ToolOperationRowProps = {
@@ -46,21 +47,25 @@ type ToolOperationRowProps = {
   failedSuffix: string | undefined
   showOperationStatus: boolean
   isOpen: boolean
+  showAllCommandLines: boolean
 }
 
 function ShellCommandTarget({
   command,
   highlightingEnabled,
+  showAllCommandLines,
 }: {
   command: string
   highlightingEnabled: boolean
+  showAllCommandLines: boolean
 }) {
   const [showAll, setShowAll] = useState(false)
+  const allLinesVisible = showAll || showAllCommandLines
   const lines = command.split('\n')
   const lineCount = lines.length - (command.endsWith('\n') ? 1 : 0)
   const hasMore = lineCount > 8
   const displayCode =
-    hasMore && !showAll ? lines.slice(0, 8).join('\n') : command
+    hasMore && !allLinesVisible ? lines.slice(0, 8).join('\n') : command
 
   return (
     <div className="chat-tool-shell-target">
@@ -72,7 +77,7 @@ function ShellCommandTarget({
         lineClassName="chat-tool-shell-line"
         highlightingEnabled={highlightingEnabled}
       />
-      {hasMore && !showAll ? (
+      {hasMore && !allLinesVisible ? (
         <button
           className="chat-tool-shell-expand"
           onClick={() => {
@@ -92,6 +97,7 @@ function ToolOperationRow({
   failedSuffix,
   showOperationStatus,
   isOpen,
+  showAllCommandLines,
 }: ToolOperationRowProps) {
   const target =
     typeof operation.target === 'string' && operation.target.length > 0
@@ -114,7 +120,11 @@ function ToolOperationRow({
       <span className="chat-tool-name">{operation.tool}</span>
       {hasTarget ? (
         isShellCommand ? (
-          <ShellCommandTarget command={target} highlightingEnabled={isOpen} />
+          <ShellCommandTarget
+            command={target}
+            highlightingEnabled={isOpen}
+            showAllCommandLines={showAllCommandLines}
+          />
         ) : (
           <code className="chat-tool-target">{target}</code>
         )
@@ -185,6 +195,7 @@ export function ToolSummary({
   open = false,
   openThoughts = false,
   showOperationStatus = true,
+  showAllCommandLines = false,
 }: ToolSummaryProps) {
   const [isOpen, setIsOpen] = useState(open)
   const failedSuffix = summary.match(/· \d+ failed$/)?.[0]
@@ -268,6 +279,7 @@ export function ToolSummary({
                 failedSuffix={undefined}
                 showOperationStatus={showOperationStatus}
                 isOpen={isOpen}
+                showAllCommandLines={showAllCommandLines}
               />
             ),
           )}
@@ -281,6 +293,7 @@ export function ToolSummary({
               failedSuffix={failedSuffix}
               showOperationStatus={showOperationStatus}
               isOpen={isOpen}
+              showAllCommandLines={showAllCommandLines}
             />
           ))}
         </ul>

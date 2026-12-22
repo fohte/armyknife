@@ -6,22 +6,47 @@ import type { TokensResult } from 'shiki/types'
 import { CodeBlockCopyButton } from '#components/code-block-copy-button'
 import { useCopyToClipboard } from '#components/use-copy-to-clipboard'
 
-type SyntaxCodeBlockProps = {
+type SyntaxCodeBlockSharedProps = {
   code: string
   displayCode?: string
   language: string
   className?: string
-  lineClassName?: string
   highlightingEnabled?: boolean
-  children?: ReactNode
-  links?: SyntaxCodeBlockLink[]
   copyable?: boolean
 }
+
+type SyntaxCodeBlockProps = SyntaxCodeBlockSharedProps &
+  (
+    | { lineClassName: string; children?: never; links?: never }
+    | {
+        lineClassName?: undefined
+        children?: ReactNode
+        links?: SyntaxCodeBlockLink[]
+      }
+  )
 
 export type SyntaxCodeBlockLink = {
   start: number
   end: number
   render: (children: ReactNode) => ReactNode
+}
+
+function renderLines(
+  code: string,
+  lineClassName: string,
+  renderLine: (line: string, start: number) => ReactNode,
+): ReactNode[] {
+  let offset = 0
+  return code.split('\n').flatMap((line, index, lines) => {
+    const start = offset
+    offset += line.length + 1
+    return [
+      <span className={lineClassName} key={String(index)}>
+        {renderLine(line, start)}
+      </span>,
+      ...(index < lines.length - 1 ? ['\n'] : []),
+    ]
+  })
 }
 
 type HighlightedCode = {
@@ -128,20 +153,16 @@ function renderHighlightedLines(
   lineClassName: string,
 ): ReactNode[] | null {
   const tokens = flattenTokens(result)
-  if (tokens.map((token) => token.content).join('') !== code) return null
-
-  let offset = 0
-  return code.split('\n').flatMap((line, index, lines) => {
-    const start = offset
-    const end = start + line.length
-    offset = end + 1
-    return [
-      <span className={lineClassName} key={String(index)}>
-        {renderTokenRange(tokens, start, end)}
-      </span>,
-      ...(index < lines.length - 1 ? ['\n'] : []),
-    ]
-  })
+  const tokenText = tokens.map((token) => token.content).join('')
+  if (
+    !code.startsWith(tokenText) ||
+    /[^\n]/.test(code.slice(tokenText.length))
+  ) {
+    return null
+  }
+  return renderLines(code, lineClassName, (line, start) =>
+    renderTokenRange(tokens, start, start + line.length),
+  )
 }
 
 export function SyntaxCodeBlock({
@@ -199,12 +220,7 @@ export function SyntaxCodeBlock({
   const plainContent =
     lineClassName === undefined
       ? (children ?? visibleCode)
-      : visibleCode.split('\n').flatMap((line, index, lines) => [
-          <span className={lineClassName} key={String(index)}>
-            {line}
-          </span>,
-          ...(index < lines.length - 1 ? ['\n'] : []),
-        ])
+      : renderLines(visibleCode, lineClassName, (line) => line)
 
   const pre = (
     <pre

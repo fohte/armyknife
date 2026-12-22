@@ -44,71 +44,55 @@ function getThoughtRowState(
   }
 }
 
-function getShellExpansionState(
-  rows: Element[],
-  nineLineCode: Element,
-  initial: ReturnType<typeof getInitialShellState>,
-) {
-  return {
-    initial,
-    expanded: {
-      lineCount: nineLineCode.querySelectorAll('.chat-tool-shell-line').length,
-      button: rows[1]?.querySelector('button')?.textContent ?? null,
-      commandText: nineLineCode.textContent,
+function getToolRowStates(container: HTMLDivElement) {
+  return [...container.querySelectorAll('.chat-tool-operations > li')].map(
+    (row) => ({
+      tool: row.querySelector('.chat-tool-name')?.textContent ?? null,
+      shellCommand: row.getAttribute('data-shell-command') ?? null,
+    }),
+  )
+}
+
+function getShellCommandStates(container: HTMLDivElement) {
+  return [...container.querySelectorAll('.chat-tool-operations > li')].map(
+    (row) => {
+      const code = row.querySelector('.chat-tool-shell-code code')
+      return {
+        lineTexts: [
+          ...(code?.querySelectorAll('.chat-tool-shell-line') ?? []),
+        ].map((line) => line.textContent),
+        commandText: code?.textContent ?? null,
+        expandButton: row.querySelector('button')?.textContent ?? null,
+      }
     },
+  )
+}
+
+function getHighlightState(container: HTMLDivElement) {
+  const details =
+    container.querySelector<HTMLDetailsElement>('.chat-tool-summary')
+  const commandCode = container.querySelector('.chat-tool-shell-code code')
+  return {
+    detailsOpen: details?.open ?? false,
+    highlightCalls: vi.mocked(highlightCode).mock.calls.length,
+    hasHighlightedTokens:
+      (commandCode?.querySelectorAll('span[style]').length ?? 0) > 0,
   }
 }
 
-function getInitialShellState(
-  rows: Element[],
-  eightLineCode: Element,
-  nineLineCode: Element,
-  expandButton: HTMLButtonElement,
-  trailingLineButton: HTMLButtonElement,
-  trailingLineCode: Element,
-) {
+function getPhoneWidthState(container: HTMLDivElement, command: string) {
+  const code = container.querySelector<HTMLElement>('.chat-tool-shell-code')
   return {
-    shellRows: rows.map(
-      (row) => row.getAttribute('data-shell-command') ?? null,
-    ),
-    nameColumnWidths: rows.map(
-      (row) =>
-        row.querySelector('.chat-tool-name')?.getBoundingClientRect().width,
-    ),
-    eightLineCount: eightLineCode.querySelectorAll('.chat-tool-shell-line')
-      .length,
-    eightLineButton: rows[0]?.querySelector('button')?.textContent ?? null,
-    nineLineCount: nineLineCode.querySelectorAll('.chat-tool-shell-line')
-      .length,
-    nineLineButton: expandButton.textContent,
-    trailingLineButton: trailingLineButton.textContent,
-    trailingLineText: trailingLineCode.textContent,
-    eightLineText: eightLineCode.textContent,
-  }
-}
-
-function getPhoneShellState(
-  container: HTMLDivElement,
-  code: HTMLElement,
-  commandCode: Element,
-  command: string,
-  closedState: { highlightedTokens: number; commandText: string | null },
-  closedHighlightCalls: number,
-) {
-  return {
-    closedState,
-    closedHighlightCalls,
-    openState: {
-      highlightedTokens: commandCode.querySelectorAll('span[style]').length > 0,
-      highlightCalls: vi.mocked(highlightCode).mock.calls.length,
-      commandText: commandCode.textContent,
-      codeFits: code.scrollWidth <= code.clientWidth,
-      containerFits: container.scrollWidth <= container.clientWidth,
-      readRow:
-        container.querySelector('.chat-tool-target')?.textContent ?? null,
-    },
     commandLength: command.length,
+    codeFits: code !== null && code.scrollWidth <= code.clientWidth,
+    containerFits: container.scrollWidth <= container.clientWidth,
   }
+}
+
+function getToolNameColumnWidths(container: HTMLDivElement) {
+  return [
+    ...container.querySelectorAll('.chat-tool-operations .chat-tool-name'),
+  ].map((toolName) => toolName.getBoundingClientRect().width)
 }
 
 beforeEach(() => {
@@ -172,7 +156,58 @@ it('shows an expanded thought once and keeps its label visible at mobile width',
   })
 })
 
-it('expands only shell commands and preserves the eight line limit', async () => {
+it('recognizes the supported shell command tool names', () => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ToolSummary
+        summary="Shell ×7 · Read ×1"
+        operations={[
+          { tool: 'Bash', target: 'echo fixture', failed: false },
+          { tool: 'bash', target: 'echo fixture', failed: false },
+          { tool: 'exec', target: 'echo fixture', failed: false },
+          { tool: 'shell', target: 'echo fixture', failed: false },
+          { tool: 'Shell', target: 'echo fixture', failed: false },
+          { tool: 'CommandExecution', target: 'echo fixture', failed: false },
+          { tool: 'commandExecution', target: 'echo fixture', failed: false },
+          { tool: 'Read', target: 'fixture/source.rs', failed: false },
+        ]}
+        open
+      />,
+    )
+  })
+
+  expect(getToolRowStates(container)).toEqual([
+    { tool: 'Bash', shellCommand: 'true' },
+    { tool: 'bash', shellCommand: 'true' },
+    { tool: 'exec', shellCommand: 'true' },
+    { tool: 'shell', shellCommand: 'true' },
+    { tool: 'Shell', shellCommand: 'true' },
+    { tool: 'CommandExecution', shellCommand: 'true' },
+    { tool: 'commandExecution', shellCommand: 'true' },
+    { tool: 'Read', shellCommand: null },
+  ])
+})
+
+it('uses a 56 pixel tool name column for shell and file rows', () => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ToolSummary
+        summary="Bash ×1 · Read ×1"
+        operations={[
+          { tool: 'Bash', target: 'echo fixture', failed: false },
+          { tool: 'Read', target: 'fixture/source.rs', failed: false },
+        ]}
+        open
+      />,
+    )
+  })
+
+  expect(getToolNameColumnWidths(container)).toEqual([56, 56])
+})
+
+it('shows eight lines and expands a nine line shell command', async () => {
   const eightLines = Array.from(
     { length: 8 },
     (_, index) => `line ${String(index + 1)}`,
@@ -185,71 +220,180 @@ it('expands only shell commands and preserves the eight line limit', async () =>
   act(() => {
     root?.render(
       <ToolSummary
-        summary="9 tool calls"
+        summary="Bash ×1 · exec ×1"
         operations={[
           { tool: 'Bash', target: eightLines, failed: false },
-          { tool: 'bash', target: nineLines, failed: false },
-          { tool: 'exec', target: `${nineLines}\n`, failed: false },
-          { tool: 'shell', target: 'echo fixture', failed: false },
-          { tool: 'Shell', target: 'echo fixture', failed: false },
-          { tool: 'CommandExecution', target: 'echo fixture', failed: false },
-          { tool: 'commandExecution', target: 'echo fixture', failed: false },
-          { tool: 'Read', target: 'fixture/source.rs', failed: false },
+          { tool: 'exec', target: nineLines, failed: false },
         ]}
         open
       />,
     )
   })
 
-  const rows = [...container.querySelectorAll('.chat-tool-operations > li')]
-  const eightLineCode = rows[0]?.querySelector('code')
-  const nineLineCode = rows[1]?.querySelector('code')
-  const expandButton = rows[1]?.querySelector('button')
-  const trailingLineButton = rows[2]?.querySelector('button')
-  const trailingLineCode = rows[2]?.querySelector('code')
-  if (
-    !eightLineCode ||
-    !nineLineCode ||
-    !expandButton ||
-    !trailingLineButton ||
-    !trailingLineCode
-  ) {
-    throw new Error('Expected the shell command rows')
-  }
+  expect(getShellCommandStates(container)).toEqual([
+    {
+      lineTexts: eightLines.split('\n'),
+      commandText: eightLines,
+      expandButton: null,
+    },
+    {
+      lineTexts: eightLines.split('\n'),
+      commandText: eightLines,
+      expandButton: 'Show all 9 lines',
+    },
+  ])
 
-  const initial = getInitialShellState(
-    rows,
-    eightLineCode,
-    nineLineCode,
-    expandButton,
-    trailingLineButton,
-    trailingLineCode,
+  const expandButton = container.querySelector(
+    '.chat-tool-operations li:nth-child(2) button',
   )
-
+  if (!expandButton) throw new Error('Expected the nine line expansion button')
   await act(async () => userEvent.click(expandButton))
 
-  const expected = {
-    initial: {
-      shellRows: ['true', 'true', 'true', 'true', 'true', 'true', 'true', null],
-      nameColumnWidths: [56, 56, 56, 56, 56, 56, 56, 56],
-      eightLineCount: 8,
-      eightLineButton: null,
-      nineLineCount: 8,
-      nineLineButton: 'Show all 9 lines',
-      trailingLineButton: 'Show all 9 lines',
-      trailingLineText: eightLines,
-      eightLineText: eightLines,
+  expect(getShellCommandStates(container)).toEqual([
+    {
+      lineTexts: eightLines.split('\n'),
+      commandText: eightLines,
+      expandButton: null,
     },
-    expanded: {
-      lineCount: 9,
-      button: null,
+    {
+      lineTexts: nineLines.split('\n'),
       commandText: nineLines,
+      expandButton: null,
     },
-  }
-  expect(getShellExpansionState(rows, nineLineCode, initial)).toEqual(expected)
+  ])
 })
 
-it('highlights open shell commands and wraps an unbroken line on a phone', async () => {
+it('does not count a final newline as an extra shell command line', () => {
+  const nineLines = Array.from(
+    { length: 9 },
+    (_, index) => `line ${String(index + 1)}`,
+  ).join('\n')
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ToolSummary
+        summary="exec ×1"
+        operations={[{ tool: 'exec', target: `${nineLines}\n`, failed: false }]}
+        open
+      />,
+    )
+  })
+
+  expect(getShellCommandStates(container)).toEqual([
+    {
+      lineTexts: nineLines.split('\n').slice(0, 8),
+      commandText: nineLines.split('\n').slice(0, 8).join('\n'),
+      expandButton: 'Show all 9 lines',
+    },
+  ])
+})
+
+it('does not highlight a closed shell command and highlights it when opened', async () => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ToolSummary
+        summary="Bash ×1"
+        operations={[{ tool: 'Bash', target: 'echo fixture', failed: false }]}
+      />,
+    )
+  })
+
+  await act(async () => {
+    await import('#components/syntax-highlighter')
+    await Promise.resolve()
+  })
+  expect(getHighlightState(container)).toEqual({
+    detailsOpen: false,
+    highlightCalls: 0,
+    hasHighlightedTokens: false,
+  })
+
+  const summary = container.querySelector('.chat-tool-summary > summary')
+  if (!summary) throw new Error('Expected the tool summary toggle')
+  await act(async () => userEvent.click(summary))
+  await vi.waitFor(() => {
+    const highlightState = getHighlightState(container)
+    if (
+      highlightState.highlightCalls === 0 ||
+      !highlightState.hasHighlightedTokens
+    ) {
+      throw new Error('Expected highlighted shell tokens')
+    }
+  })
+  expect(getHighlightState(container)).toEqual({
+    detailsOpen: true,
+    highlightCalls: 1,
+    hasHighlightedTokens: true,
+  })
+})
+
+it('highlights each line of an expanded multi line command without losing blank lines', async () => {
+  const commandLines = [
+    'printf "first fixture line"',
+    '',
+    'printf "third fixture line"',
+    'printf "fourth fixture line"',
+    'printf "fifth fixture line"',
+    'printf "sixth fixture line"',
+    'printf "seventh fixture line"',
+    'printf "eighth fixture line"',
+    'printf "ninth fixture line"',
+  ]
+  const command = `${commandLines.join('\n')}\n`
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ToolSummary
+        summary="Bash ×1"
+        operations={[{ tool: 'Bash', target: command, failed: false }]}
+        open
+      />,
+    )
+  })
+
+  await vi.waitFor(() => {
+    const state = getShellCommandStates(container)[0]
+    if (state?.lineTexts[0] === undefined) {
+      throw new Error('Expected the initial command lines')
+    }
+    if (!container.querySelector('.chat-tool-shell-code span[style]')) {
+      throw new Error('Expected highlighted command tokens')
+    }
+  })
+
+  expect(getShellCommandStates(container)).toEqual([
+    {
+      lineTexts: commandLines.slice(0, 8),
+      commandText: commandLines.slice(0, 8).join('\n'),
+      expandButton: 'Show all 9 lines',
+    },
+  ])
+
+  const expandButton = container.querySelector(
+    '.chat-tool-operations li button',
+  )
+  if (!expandButton) throw new Error('Expected the command expansion button')
+  await act(async () => userEvent.click(expandButton))
+  await vi.waitFor(() => {
+    if (vi.mocked(highlightCode).mock.calls.length < 2) {
+      throw new Error('Expected the expanded command to be highlighted')
+    }
+    if (!container.querySelector('.chat-tool-shell-code span[style]')) {
+      throw new Error('Expected highlighted expanded command tokens')
+    }
+  })
+
+  expect(getShellCommandStates(container)).toEqual([
+    {
+      lineTexts: [...commandLines, ''],
+      commandText: command,
+      expandButton: null,
+    },
+  ])
+})
+
+it('wraps a 300 character shell line at phone width', () => {
   container.className = 'conversation-pane'
   container.dataset.mobile = 'true'
   container.style.width = '390px'
@@ -258,62 +402,16 @@ it('highlights open shell commands and wraps an unbroken line on a phone', async
   act(() => {
     root?.render(
       <ToolSummary
-        summary="Bash ×1 · Read ×1"
-        operations={[
-          { tool: 'Bash', target: command, failed: false },
-          { tool: 'Read', target: 'fixture/source.rs', failed: false },
-        ]}
+        summary="Bash ×1"
+        operations={[{ tool: 'Bash', target: command, failed: false }]}
+        open
       />,
     )
   })
 
-  const summary = container.querySelector('.chat-tool-summary > summary')
-  const code = container.querySelector<HTMLElement>('.chat-tool-shell-code')
-  const commandCode = code?.querySelector('code')
-  if (!summary || !code || !commandCode) {
-    throw new Error('Expected the collapsed shell command row')
-  }
-  const closedState = {
-    highlightedTokens: commandCode.querySelectorAll('span[style]').length,
-    commandText: commandCode.textContent,
-  }
-  await act(async () => {
-    await import('#components/syntax-highlighter')
-    await Promise.resolve()
-  })
-
-  const closedHighlightCalls = vi.mocked(highlightCode).mock.calls.length
-  await act(async () => userEvent.click(summary))
-  await vi.waitFor(() => {
-    if (
-      commandCode.querySelectorAll('span[style]').length === 0 ||
-      vi.mocked(highlightCode).mock.calls.length === 0
-    ) {
-      throw new Error('Expected highlighted shell tokens')
-    }
-  })
-
-  const expected = {
-    closedState: { highlightedTokens: 0, commandText: command },
-    closedHighlightCalls: 0,
-    openState: {
-      highlightedTokens: true,
-      highlightCalls: 1,
-      commandText: command,
-      codeFits: true,
-      containerFits: true,
-      readRow: 'fixture/source.rs',
-    },
+  expect(getPhoneWidthState(container, command)).toEqual({
     commandLength: 300,
-  }
-  expect(
-    getPhoneShellState(
-      container,
-      code,
-      commandCode,
-      command,
-      closedState,
-      closedHighlightCalls,
-    ),
-  ).toEqual(expected)
+    codeFits: true,
+    containerFits: true,
+  })
 })
