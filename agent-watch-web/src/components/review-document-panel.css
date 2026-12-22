@@ -8,7 +8,7 @@
   flex-direction: column;
   overflow: hidden;
   color: #fafafa;
-  background: #0f0f0f;
+  background: #0a0a0a;
   font-family:
     'Helvetica Neue', Arial, 'Hiragino Kaku Gothic ProN', 'Hiragino Sans',
     'Noto Sans JP', sans-serif;
@@ -35,7 +35,7 @@
   flex-direction: column;
   gap: 10px;
   overflow: auto;
-  padding: 8px 18px 14px;
+  padding: 8px 24px 14px;
   border-bottom: 1px solid #2a2a2a;
   color: #d4d4d8;
   font-size: 14px;
@@ -138,7 +138,7 @@
   flex-direction: column;
   gap: 7px;
   margin: 0;
-  padding-left: 18px;
+  padding-left: 24px;
 }
 
 .review-document-body-editor {
@@ -146,7 +146,7 @@
   min-height: 0;
   flex: 1 1 0;
   flex-direction: column;
-  padding: 8px 18px 12px;
+  padding: 8px 24px 12px;
 }
 
 .review-document-body-heading {
@@ -343,14 +343,14 @@
   color: #fafafa;
 }
 
-.session-status-panel[data-size='phone'] .review-document-frontmatter {
+.session-review-panel[data-size='phone'] .review-document-frontmatter {
   max-height: 45%;
   flex: 0 1 auto;
   padding-inline: 16px;
   font-size: 15px;
 }
 
-.session-status-panel[data-size='phone']
+.session-review-panel[data-size='phone']
   .review-document-panel[data-view='preview']
   .review-document-frontmatter {
   flex: 0 0 auto;
@@ -358,20 +358,20 @@
   overflow: visible;
 }
 
-.session-status-panel[data-size='phone'] .review-document-input {
+.session-review-panel[data-size='phone'] .review-document-input {
   min-height: 40px;
   font-size: 16px;
 }
 
-.session-status-panel[data-size='phone'] .review-document-body-editor {
+.session-review-panel[data-size='phone'] .review-document-body-editor {
   padding-inline: 16px;
 }
 
-.session-status-panel[data-size='phone'] .review-document-view-toggle button {
+.session-review-panel[data-size='phone'] .review-document-view-toggle button {
   height: 36px;
   min-height: 36px;
 }
 
-.session-status-panel[data-size='phone'] .review-document-actions {
+.session-review-panel[data-size='phone'] .review-document-actions {
   padding-bottom: 24px;
 }

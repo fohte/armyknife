@@ -156,6 +156,17 @@ export function AppWorkspace({
           showMobileConversation={state.showMobileConversation}
           inboxCollapsed={state.inboxCollapsed}
           statusPanelOpen={state.statusPanelOpen}
+          sessionTabRequest={state.sessionTabRequest}
+          onSessionViewChange={(sessionId, tabId) => {
+            actions.setActiveSessionView((current) =>
+              current?.sessionId === sessionId && current.tabId === tabId
+                ? current
+                : { sessionId, tabId },
+            )
+          }}
+          onSessionTabRequestHandled={() => {
+            actions.setSessionTabRequest(null)
+          }}
           mobileNavOpen={state.mobileNavOpen}
           onOpenNavigation={() => {
             actions.setMobileNavOpen(true)
@@ -186,6 +197,17 @@ export function AppWorkspace({
             if (!actions.orderedSessions.some((session) => session.id === id)) {
               return
             }
+            if (state.newSessionMode === 'form') {
+              actions.switchFromNewSessionToSession(id, false)
+              return
+            }
+            actions.selectSession(id)
+          }}
+          onOpenSessionTab={(id, tabId) => {
+            if (!actions.orderedSessions.some((session) => session.id === id)) {
+              return
+            }
+            actions.setSessionTabRequest({ sessionId: id, tabId })
             if (state.newSessionMode === 'form') {
               actions.switchFromNewSessionToSession(id, false)
               return

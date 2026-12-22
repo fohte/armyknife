@@ -801,27 +801,19 @@ it('opens the oldest item whenever the desktop list opens', async () => {
   expect(getExpandedTitle()).toBe('Choose a sample option')
 })
 
-it('opens the child crit review from its pending row', async () => {
-  render(props({ sessions: [childReview], cards: [], defaultOpen: true }))
+it('opens the child session crit tab from its pending row', async () => {
+  const onOpenSessionTab = vi.fn()
+  render(
+    props({
+      sessions: [childReview],
+      cards: [],
+      defaultOpen: true,
+      onOpenSessionTab,
+    }),
+  )
   await click('.pending-card-review-open')
 
-  expect(
-    document
-      .querySelector('.web-ui-pane.is-fullscreen iframe')
-      ?.getAttribute('src'),
-  ).toBe(`http://${location.hostname}:4100/${childReview.id}`)
-})
-
-it('keeps an opened crit pane mounted when its review leaves the list', async () => {
-  render(props({ sessions: [childReview], cards: [], defaultOpen: true }))
-  await click('.pending-card-review-open')
-  render(props({ sessions: [], cards: [] }))
-
-  expect(
-    document
-      .querySelector('.web-ui-pane.is-fullscreen iframe')
-      ?.getAttribute('src'),
-  ).toBe(`http://${location.hostname}:4100/${childReview.id}`)
+  expect(onOpenSessionTab.mock.calls).toEqual([[childReview.id, 'crit']])
 })
 
 it('opens the child conversation from the review From link', async () => {

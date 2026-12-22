@@ -1,11 +1,11 @@
-import { act, useState } from 'react'
+import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { page } from 'vitest/browser'
 
 import { AsyncActionFeedbackProvider } from '#async-action-feedback'
 import type { ReviewDocumentSummary } from '#components/review-document-summary'
-import { SessionStatusPanel } from '#components/session-status-panel'
+import { SessionViewTabs } from '#components/session-view-tabs'
 import { useConversationStatusPanel } from '#components/use-conversation-status-panel'
 import type { Session } from '#types'
 
@@ -54,30 +54,28 @@ let root: Root | null = null
 let restoreClipboard: (() => void) | null = null
 
 function ConflictHarness() {
-  const [statusPanelOpen, setStatusPanelOpen] = useState(true)
   const panel = useConversationStatusPanel({
     session,
     reviewDocumentSummaries: { status: 'ready', summaries: [summary] },
     backgroundTasks: [],
-    statusPanelOpen,
-    onOpenStatusPanel: () => {
-      setStatusPanelOpen(true)
-    },
     onAction: () => Promise.resolve(true),
-    onCloseStatusPanel: () => undefined,
   })
-  return statusPanelOpen ? (
-    <SessionStatusPanel
-      tabs={panel.tabs}
-      activeTabId={panel.activeTabId}
-      onTabChange={panel.onTabChange}
-      onClose={() => {
-        setStatusPanelOpen(false)
-      }}
-      showCollapseControl={false}
-      size="desktop"
-    />
-  ) : null
+  return (
+    <>
+      <SessionViewTabs
+        tabs={panel.sessionTabs}
+        activeTabId={panel.selectedSessionTabId}
+        onSelect={panel.selectSessionTab}
+      />
+      {panel.sessionTabPanels.map(({ id, content }) =>
+        panel.visitedSessionTabIds.has(id) ? (
+          <div key={id} hidden={panel.selectedSessionTabId !== id}>
+            {content}
+          </div>
+        ) : null,
+      )}
+    </>
+  )
 }
 
 function renderPanel(withFeedback = false) {
@@ -207,6 +205,7 @@ it('keeps edited fields on the latest revision and saves them when Keep my versi
         return Promise.resolve(
           Response.json({ success: true, revision: 'fixture-revision-c' }),
         )
+        await page.getByRole('tab').nth(1).click()
       }
       documentRequests += 1
       return Promise.resolve(
@@ -691,14 +690,6 @@ it('shows a PR conflict toast whose Compare button opens the draft comparison', 
   await waitForState(
     () => container.querySelector('.review-document-conflict-band') !== null,
   )
-  await act(async () => {
-    await page
-      .getByRole('button', { name: 'Close session status panel' })
-      .click()
-  })
-  await waitForState(
-    () => container.querySelector('.session-status-panel') === null,
-  )
   const compareButton = container.querySelector<HTMLButtonElement>(
     '.async-action-item--toast button',
   )
@@ -718,7 +709,7 @@ it('shows a PR conflict toast whose Compare button opens the draft comparison', 
         )?.textContent ?? '',
       ),
     },
-    panelOpen: container.querySelector('.session-status-panel') !== null,
+    panelOpen: container.querySelector('.session-review-panel') !== null,
     activeTab: container.querySelector('[role="tab"][aria-selected="true"]')
       ?.textContent,
     comparison: {
@@ -762,7 +753,7 @@ it('shows a PR conflict toast whose Compare button opens the draft comparison', 
         'The agent rewrote this draft at <time>, after you opened it. Your edits are still in the panel. Compare them with the latest, pick one, then create the PR.',
     },
     panelOpen: true,
-    activeTab: 'Review1',
+    activeTab: 'PR draft',
     comparison: {
       title: 'Compare with the latest',
       subtitle:

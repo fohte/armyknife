@@ -23,11 +23,11 @@
   line-height: 1.4;
 }
 
-.session-status-panel[data-size='phone'] .review-document-title-field {
+.session-review-panel[data-size='phone'] .review-document-title-field {
   font-size: 12.5px;
 }
 
-.session-status-panel[data-size='phone'] .review-document-title-field textarea {
+.session-review-panel[data-size='phone'] .review-document-title-field textarea {
   height: 66px;
   font-size: 16px;
 }

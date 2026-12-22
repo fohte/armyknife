@@ -291,7 +291,6 @@ it('keeps custom desktop dialog portals outside drag regions', () => {
   portalFixture.innerHTML = `
     <div class="confirm-dialog-backdrop"><button>Confirm</button></div>
     <dialog class="image-lightbox-dialog" open><button>Close</button></dialog>
-    <aside class="web-ui-pane is-fullscreen"><a href="#tab">Open</a><button>Close web UI</button></aside>
   `
   document.body.append(portalFixture)
 
@@ -307,22 +306,16 @@ it('keeps custom desktop dialog portals outside drag regions', () => {
   const lightboxButton = requireElement(
     lightbox.querySelector<HTMLButtonElement>('button'),
   )
-  const webUi = requireElement(
-    portalFixture.querySelector<HTMLElement>('.web-ui-pane'),
-  )
-  const webUiControls = Array.from(webUi.children)
   const region = (element: Element) =>
     getComputedStyle(element).getPropertyValue('-webkit-app-region')
   const regions = () => ({
     confirmation: [region(confirmation), region(confirmationButton)],
     lightbox: [region(lightbox), region(lightboxButton)],
-    webUi: [region(webUi), ...webUiControls.map(region)],
   })
 
   expect(regions()).toEqual({
     confirmation: ['no-drag', 'no-drag'],
     lightbox: ['no-drag', 'no-drag'],
-    webUi: ['no-drag', 'no-drag', 'no-drag'],
   })
 })
 

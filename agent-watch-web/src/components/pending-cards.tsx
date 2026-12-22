@@ -3,7 +3,6 @@ import '#components/pending-cards.css'
 import { Button } from '@fohte/ui/button'
 import { X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 
 import type {
   CommandOutputRefresh,
@@ -28,7 +27,6 @@ import {
   useSessionElapsedStore,
 } from '#components/session-elapsed-context'
 import { usePendingCardSelection } from '#components/use-pending-card-selection'
-import { WebUiPane } from '#components/web-ui-pane'
 import type { PendingCard, Session, SessionActions } from '#types'
 import { useLiveElapsedOffsetSeconds } from '#use-live-elapsed-offset-seconds'
 
@@ -52,6 +50,7 @@ type PendingCardsProps = {
     targetSessionId?: string,
   ) => Promise<boolean>
   onSelectSession: (id: string) => void
+  onOpenSessionTab?: (sessionId: string, tabId: string) => void
   onCardEditingChange: (editing: boolean) => void
   onCommandExecuted?: CommandOutputRefresh
   onCommandStarted?: CommandOutputStart
@@ -138,6 +137,7 @@ export function PendingCards({
   actionsReady,
   onAction,
   onSelectSession,
+  onOpenSessionTab,
   onCardEditingChange,
   onCommandExecuted,
   onCommandStarted,
@@ -147,10 +147,6 @@ export function PendingCards({
     ? []
     : pendingReviews(sessions, session.id, elapsedStore)
   const [open, setOpen] = useState(defaultOpen)
-  const [crit, setCrit] = useState<{
-    url: string
-    exposedUrl: string | null
-  } | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const lineRef = useRef<HTMLButtonElement>(null)
   const [editingKey, setEditingKey] = useState<string | null>(null)
@@ -217,7 +213,7 @@ export function PendingCards({
   }, [editingKey, expandedKey, onCardEditingChange, open])
 
   useEffect(() => {
-    if (!open || isMobile || crit !== null) return
+    if (!open || isMobile) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (
         event.key !== 'Escape' ||
@@ -240,7 +236,7 @@ export function PendingCards({
     return () => {
       document.removeEventListener('keydown', onKeyDown, true)
     }
-  }, [crit, isMobile, onCardEditingChange, open])
+  }, [isMobile, onCardEditingChange, open])
 
   const renderedRows = items.map((item, index) => {
     const expanded = index === openIndex
@@ -336,7 +332,7 @@ export function PendingCards({
               review={item.review}
               onSelectSession={onSelectSession}
               onOpenCrit={() => {
-                setCrit(item.review)
+                onOpenSessionTab?.(item.review.id, 'crit')
               }}
             />
           ) : (
@@ -431,7 +427,7 @@ export function PendingCards({
               </div>
             ) : null}
           </div>
-          {open && isMobile && crit === null ? (
+          {open && isMobile ? (
             <MobileSheet
               label={head}
               className={`pending-cards-sheet${isOnlyLater ? ' pending-cards-sheet--later-only' : ''}`}
@@ -463,22 +459,6 @@ export function PendingCards({
           ) : null}
         </>
       )}
-      {crit === null
-        ? null
-        : createPortal(
-            <WebUiPane
-              name="crit"
-              url={crit.url}
-              exposedUrl={crit.exposedUrl}
-              size={isMobile ? 'phone' : 'desktop'}
-              defaultFullscreen
-              closeOnExitFullscreen
-              onClose={() => {
-                setCrit(null)
-              }}
-            />,
-            document.querySelector('.agent-watch-shell') ?? document.body,
-          )}
     </>
   )
 }

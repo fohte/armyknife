@@ -10224,7 +10224,7 @@ it('updates running task elapsed time from the loaded conversation timestamp', a
   expect(snapshot()).toEqual({ before: '1m 1s', after: '1m 2s' })
 })
 
-it('opens a registered web UI when other status tabs are available', () => {
+it('keeps web UI tabs out of the status panel and unopened by default', () => {
   const runningTask: BackgroundTask = {
     id: 'fixture-running-subagent',
     description: 'Inspect the synthetic module',
@@ -10247,7 +10247,6 @@ it('opens a registered web UI when other status tabs are available', () => {
       },
       backgroundTasks: [runningTask],
       onAction: () => Promise.resolve(true),
-      onCloseStatusPanel: () => undefined,
     })
     return (
       <SessionStatusPanel
@@ -10274,17 +10273,14 @@ it('opens a registered web UI when other status tabs are available', () => {
     iframe: container.querySelector('iframe')?.getAttribute('src'),
   })
   expect(snapshot()).toEqual({
-    tabs: [
-      { label: 'Running1', selected: 'false' },
-      { label: 'Design editor', selected: 'true' },
-    ],
-    selectedTab: 'Design editor',
-    webUiPane: true,
-    iframe: 'http://localhost:5000/design/sample/',
+    tabs: [{ label: 'Running1', selected: 'true' }],
+    selectedTab: 'Running1',
+    webUiPane: false,
+    iframe: null,
   })
 })
 
-it('opens a registered deep link when the desktop status panel starts closed', async () => {
+it('opens a registered deep link in the session web UI tab', async () => {
   const webUi = {
     name: 'Canvas editor',
     url: 'http://localhost:43123/studio/',
@@ -10336,21 +10332,51 @@ it('opens a registered deep link when the desktop status panel starts closed', a
     container.querySelector<HTMLAnchorElement>('.markdown-web-ui-link a'),
   )
   await act(async () => userEvent.click(link))
+  const iframe = requireElement(
+    container.querySelector<HTMLIFrameElement>('iframe'),
+  )
+  await act(async () => {
+    await userEvent.click(
+      requireElement(
+        [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+          (tab) => tab.textContent === 'Conversation',
+        ) ?? null,
+      ),
+    )
+  })
+  const conversationHiddenFrame = iframe
+    .closest('.session-view-panel-content')
+    ?.getAttribute('hidden')
+  const composer = requireElement(
+    container.querySelector<HTMLTextAreaElement>('textarea'),
+  )
+  const optionDigitTwo = new KeyboardEvent('keydown', {
+    key: '™',
+    code: 'Digit2',
+    altKey: true,
+    bubbles: true,
+    cancelable: true,
+  })
+  act(() => {
+    composer.dispatchEvent(optionDigitTwo)
+  })
 
   const snapshot = () => ({
     statusPanel: container.querySelector('.session-status-panel') !== null,
     selectedTab: container.querySelector('[role="tab"][aria-selected="true"]')
       ?.textContent,
-    fullscreen: container
-      .querySelector('.web-ui-pane')
-      ?.classList.contains('is-fullscreen'),
     iframe: container.querySelector('iframe')?.getAttribute('src') ?? null,
+    retainedFrame: container.querySelector('iframe') === iframe,
+    conversationHiddenFrame,
+    keyboardPreventedDefault: optionDigitTwo.defaultPrevented,
   })
   expect(snapshot()).toEqual({
-    statusPanel: true,
+    statusPanel: false,
     selectedTab: 'Canvas editor',
-    fullscreen: true,
     iframe: 'http://localhost:43123/studio/pages/sample#page-fakehash',
+    retainedFrame: true,
+    conversationHiddenFrame: '',
+    keyboardPreventedDefault: true,
   })
 })
 
@@ -11404,7 +11430,7 @@ it('keeps the status panel toggle available without a waiting crit URL', () => {
   })
 })
 
-it('opens the Crit review fullscreen from the status band in one click', async () => {
+it('opens the crit session tab from the status band in one click', async () => {
   const fetcher = vi.fn<typeof fetch>((input) => {
     const url = requestUrl(input)
     if (url.endsWith('/messages?limit=100')) {
@@ -11459,30 +11485,26 @@ it('opens the Crit review fullscreen from the status band in one click', async (
       ),
     )
   })
-  const fullscreen = await waitForState(
-    () => container.querySelector('.web-ui-pane.is-fullscreen') !== null,
+  const opened = await waitForState(
+    () => container.querySelector('.web-ui-pane iframe') !== null,
   )
 
   const snapshot = () => ({
-    fullscreen,
+    opened,
     selectedTab: container.querySelector('[role="tab"][aria-selected="true"]')
       ?.textContent,
-    fullscreenControl: container
-      .querySelector('.web-ui-pane-header button[aria-label*="fullscreen"]')
-      ?.getAttribute('aria-label'),
     reviewUrl: container
       .querySelector<HTMLIFrameElement>('.web-ui-pane iframe')
       ?.getAttribute('src'),
   })
   expect(snapshot()).toEqual({
-    fullscreen: true,
+    opened: true,
     selectedTab: 'crit',
-    fullscreenControl: 'Exit crit fullscreen',
     reviewUrl: 'https://crit.example.test/review/fixture',
   })
 })
 
-it('opens the Review tab from the draft review band in one click', async () => {
+it('opens the draft session tab from the review band in one click', async () => {
   const fetcher = vi.fn<typeof fetch>((input) => {
     const url = requestUrl(input)
     if (url.endsWith('/messages?limit=100')) {
@@ -11559,7 +11581,7 @@ it('opens the Review tab from the draft review band in one click', async () => {
   const reviewTab = await waitForState(
     () =>
       container.querySelector('[role="tab"][aria-selected="true"]')
-        ?.textContent === 'Review1',
+        ?.textContent === 'Issue comment',
   )
 
   const snapshot = () => ({
@@ -11571,7 +11593,7 @@ it('opens the Review tab from the draft review band in one click', async () => {
   })
   expect(snapshot()).toEqual({
     reviewTab: true,
-    selectedTab: 'Review1',
+    selectedTab: 'Issue comment',
     reviewAction: 'Open drafts →',
   })
 })
@@ -11714,7 +11736,7 @@ it('keeps a review action result where it started after an epoch reset renumbers
   expect(
     await waitForState(() =>
       [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].some(
-        (button) => button.textContent === 'Review1',
+        (button) => button.textContent === 'Issue comment',
       ),
     ),
   ).toBe(true)
@@ -11722,7 +11744,7 @@ it('keeps a review action result where it started after an epoch reset renumbers
     await userEvent.click(
       requireElement(
         [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
-          (button) => button.textContent === 'Review1',
+          (button) => button.textContent === 'Issue comment',
         ) ?? null,
       ),
     )

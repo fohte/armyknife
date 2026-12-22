@@ -1,0 +1,102 @@
+import { useCallback, useEffect } from 'react'
+
+type UseConversationSessionTabsOptions<TWebUi> = {
+  sessionId: string
+  sessionTabs: readonly { id: string }[]
+  selectedSessionTabId: string
+  selectSessionTab: (id: string) => void
+  isMobile: boolean
+  statusPanelOpen: boolean
+  onCloseStatusPanel: () => void
+  sessionTabRequest: { sessionId: string; tabId: string } | null
+  onSessionTabRequestHandled?: () => void
+  onSessionViewChange?: (sessionId: string, tabId: string) => void
+  onOpenCrit: () => void
+  onOpenWebUi: (webUi: TWebUi, url: string) => void
+}
+
+export function useConversationSessionTabs<TWebUi>({
+  sessionId,
+  sessionTabs,
+  selectedSessionTabId,
+  selectSessionTab,
+  isMobile,
+  statusPanelOpen,
+  onCloseStatusPanel,
+  sessionTabRequest,
+  onSessionTabRequestHandled,
+  onSessionViewChange,
+  onOpenCrit,
+  onOpenWebUi,
+}: UseConversationSessionTabsOptions<TWebUi>) {
+  const openSessionView = useCallback(
+    (id: string) => {
+      selectSessionTab(id)
+      if (isMobile && statusPanelOpen) onCloseStatusPanel()
+    },
+    [isMobile, onCloseStatusPanel, selectSessionTab, statusPanelOpen],
+  )
+  const openCrit = useCallback(() => {
+    onOpenCrit()
+    if (isMobile && statusPanelOpen) onCloseStatusPanel()
+  }, [isMobile, onCloseStatusPanel, onOpenCrit, statusPanelOpen])
+  const openWebUi = useCallback(
+    (webUi: TWebUi, url: string) => {
+      onOpenWebUi(webUi, url)
+      if (isMobile && statusPanelOpen) onCloseStatusPanel()
+    },
+    [isMobile, onCloseStatusPanel, onOpenWebUi, statusPanelOpen],
+  )
+
+  useEffect(() => {
+    onSessionViewChange?.(sessionId, selectedSessionTabId)
+  }, [onSessionViewChange, selectedSessionTabId, sessionId])
+
+  useEffect(() => {
+    if (
+      sessionTabRequest?.sessionId !== sessionId ||
+      !sessionTabs.some(({ id }) => id === sessionTabRequest.tabId)
+    ) {
+      return
+    }
+    openSessionView(sessionTabRequest.tabId)
+    onSessionTabRequestHandled?.()
+  }, [
+    onSessionTabRequestHandled,
+    openSessionView,
+    sessionId,
+    sessionTabRequest,
+    sessionTabs,
+  ])
+
+  useEffect(() => {
+    if (isMobile) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      // Some browsers clear isComposing before dispatching the IME confirmation key.
+      const isLegacyImeKey = Reflect.get(event, 'keyCode') === 229
+      if (
+        !event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        event.isComposing ||
+        isLegacyImeKey ||
+        document.querySelector('[aria-modal="true"]') !== null
+      ) {
+        return
+      }
+      const match = /^(?:Digit|Numpad)([1-9])$/.exec(event.code)
+      if (match === null) return
+      const tab = sessionTabs[Number(match[1]) - 1]
+      if (tab === undefined) return
+      event.preventDefault()
+      openSessionView(tab.id)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [isMobile, openSessionView, sessionTabs])
+
+  return { openSessionView, openCrit, openWebUi }
+}

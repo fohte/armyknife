@@ -13,7 +13,7 @@
   min-width: 0;
   flex-direction: column;
   gap: 6px;
-  padding-inline: 18px;
+  padding-inline: 24px;
 }
 
 .review-document-heading-context {
@@ -21,7 +21,7 @@
   min-width: 0;
   align-items: center;
   gap: 8px;
-  padding-inline: 18px;
+  padding-inline: 24px;
   font-size: 12px;
 }
 
@@ -72,16 +72,16 @@
   overflow-wrap: anywhere;
 }
 
-.session-status-panel[data-size='phone'] .review-document-heading,
-.session-status-panel[data-size='phone'] .review-document-heading-context {
+.session-review-panel[data-size='phone'] .review-document-heading,
+.session-review-panel[data-size='phone'] .review-document-heading-context {
   padding-inline: 16px;
 }
 
-.session-status-panel[data-size='phone'] .review-document-heading-context,
-.session-status-panel[data-size='phone'] .review-document-description {
+.session-review-panel[data-size='phone'] .review-document-heading-context,
+.session-review-panel[data-size='phone'] .review-document-description {
   font-size: 12.5px;
 }
 
-.session-status-panel[data-size='phone'] .review-document-title {
+.session-review-panel[data-size='phone'] .review-document-title {
   font-size: 16px;
 }

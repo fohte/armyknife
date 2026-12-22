@@ -86,6 +86,10 @@ type InboxConversationPanesProps = {
   statusPanelOpen?: boolean
   onToggleStatusPanel?: () => void
   onCloseStatusPanel?: () => void
+  sessionTabRequest?: { sessionId: string; tabId: string } | null
+  onSessionViewChange?: (sessionId: string, tabId: string) => void
+  onSessionTabRequestHandled?: () => void
+  onOpenSessionTab?: (sessionId: string, tabId: string) => void
   onOpenNavigation?: () => void
   mobileNavOpen?: boolean
   onBack: () => void
@@ -119,6 +123,10 @@ export function InboxConversationPanes({
   statusPanelOpen = false,
   onToggleStatusPanel = () => undefined,
   onCloseStatusPanel = () => undefined,
+  sessionTabRequest = null,
+  onSessionViewChange,
+  onSessionTabRequestHandled,
+  onOpenSessionTab,
   onOpenNavigation,
   mobileNavOpen = false,
   onBack,
@@ -376,6 +384,10 @@ export function InboxConversationPanes({
         statusPanelOpen={statusPanelOpen}
         onToggleStatusPanel={onToggleStatusPanel}
         onCloseStatusPanel={onCloseStatusPanel}
+        sessionTabRequest={sessionTabRequest}
+        onSessionViewChange={onSessionViewChange}
+        onSessionTabRequestHandled={onSessionTabRequestHandled}
+        onOpenSessionTab={onOpenSessionTab}
         {...(onOpenNavigation === undefined ? {} : { onOpenNavigation })}
         mobileNavOpen={mobileNavOpen}
         {...(onOptimisticSessionOperation === undefined

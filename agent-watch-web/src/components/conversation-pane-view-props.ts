@@ -9,6 +9,7 @@ import type {
   PermissionRequestIdentity,
 } from '#components/permission-card'
 import type { ReviewDocumentSummariesState } from '#components/review-document-summary'
+import type { SessionViewTab } from '#components/session-view-tabs'
 import type { LinkedConversationMessage } from '#components/use-conversation-message-highlight'
 import type {
   BackgroundTask,
@@ -87,6 +88,7 @@ export type ConversationPaneViewProps = {
   ) => Promise<boolean>
   onOpenInTerminal?: () => void
   onSelectSession: (id: string) => void
+  onOpenSessionTab?: (sessionId: string, tabId: string) => void
   onReviewInCrit?: () => void
   onOpenDrafts?: () => void
   reviewDocumentSummaries?: ReviewDocumentSummariesState | null
@@ -94,7 +96,11 @@ export type ConversationPaneViewProps = {
   statusPanelOpen?: boolean
   mobileStatusPanel?: ReactNode
   pullRequestListTarget?: HTMLElement | null
-  mobileWebUi?: ReactNode
+  sessionTabs?: readonly SessionViewTab[]
+  activeSessionTabId?: string
+  visitedSessionTabIds?: ReadonlySet<string>
+  sessionTabPanels?: readonly { id: string; content: ReactNode }[]
+  onSessionTabChange?: (id: string) => void
   mobileUpdateNotice?: ReactNode
   onToggleStatusPanel?: () => void
   onOpenTasks?: () => void

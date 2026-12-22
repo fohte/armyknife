@@ -109,6 +109,14 @@ function AppContent() {
   )
   const [inboxFilterQuery, setInboxFilterQuery] = useState('')
   const [statusPanelOpen, setStatusPanelOpen] = useState(false)
+  const [activeSessionView, setActiveSessionView] = useState<{
+    sessionId: string
+    tabId: string
+  } | null>(null)
+  const [sessionTabRequest, setSessionTabRequest] = useState<{
+    sessionId: string
+    tabId: string
+  } | null>(null)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [manualInboxCollapsed, setManualInboxCollapsed] = useState<
     boolean | null
@@ -124,10 +132,16 @@ function AppContent() {
   })
   const [loaded, setLoaded] = useState(false)
   const newSession = useNewSession(newSessionMode !== null)
-  const inboxCollapsed = manualInboxCollapsed ?? statusPanelOpen
+  const sessionTabCollapsesInbox =
+    activeSessionView?.sessionId === selectedId &&
+    activeSessionView.tabId !== 'conversation'
+  const inboxCollapsed =
+    manualInboxCollapsed ?? (statusPanelOpen || sessionTabCollapsesInbox)
   const toggleInbox = useCallback(() => {
-    setManualInboxCollapsed((manual) => !(manual ?? statusPanelOpen))
-  }, [statusPanelOpen])
+    setManualInboxCollapsed(
+      (manual) => !(manual ?? (statusPanelOpen || sessionTabCollapsesInbox)),
+    )
+  }, [sessionTabCollapsesInbox, statusPanelOpen])
   const toggleStatusPanel = useCallback(() => {
     setStatusPanelOpen((open) => !open)
   }, [])
@@ -398,6 +412,8 @@ function AppContent() {
             waitingExpanded,
             doneExpanded,
             statusPanelOpen,
+            activeSessionView,
+            sessionTabRequest,
             pendingLaunch,
             projects,
             focusedProjectName,
@@ -435,6 +451,8 @@ function AppContent() {
             setDoneExpanded,
             setMobileNavOpen,
             setStatusPanelOpen,
+            setActiveSessionView,
+            setSessionTabRequest,
             setHideQuietProjects,
             setCommandPaletteOpen,
             setFocusedProjectName,
