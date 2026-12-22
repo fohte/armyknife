@@ -68,6 +68,8 @@ impl Schedule {
         let kept = previous
             .filter(|tracked| tracked.waits_on_the_tasks_of(&session))
             .map(|tracked| tracked.pause);
+        // The marker write wakes the daemon, so preserve a full hook interval
+        // before checking the process again.
         let paused_reap_grace = previous
             .filter(|tracked| {
                 if tracked.record.status != SessionStatus::Paused

@@ -37,8 +37,8 @@ pub struct SweepReport {
     pub signaled: usize,
     /// Stopped sessions whose timeout has not yet elapsed.
     pub waiting: usize,
-    /// Sessions in an active state, with pending background work, an
-    /// unresolved process identity, or a Remote Control connection.
+    /// Sessions left running because they are active or cleanup is blocked by
+    /// pending work, an unresolved process identity, a draft, or Remote Control.
     pub active: usize,
 }
 
@@ -53,28 +53,11 @@ enum ShutdownOutcome {
 /// `Paused` processes, and auto-pauses `Stopped` sessions whose timeout elapsed.
 pub(crate) fn sweep_impl<S, P, T>(
     sessions_dir: &Path,
-    timeout: Duration,
+    stopped_timeout: impl Into<Option<Duration>>,
     sender: &S,
     probe: &P,
     syncer: &T,
     dry_run: bool,
-) -> Result<SweepReport>
-where
-    S: SignalSender + GracefulQuitRequester,
-    P: SessionProbe,
-    T: TmuxStatusSyncer,
-{
-    sweep_impl_with_auto_pause(sessions_dir, timeout, sender, probe, syncer, dry_run, true)
-}
-
-pub(crate) fn sweep_impl_with_auto_pause<S, P, T>(
-    sessions_dir: &Path,
-    timeout: Duration,
-    sender: &S,
-    probe: &P,
-    syncer: &T,
-    dry_run: bool,
-    auto_pause_stopped: bool,
 ) -> Result<SweepReport>
 where
     S: SignalSender + GracefulQuitRequester,
@@ -83,8 +66,7 @@ where
 {
     let ctx = PauseContext {
         sessions_dir,
-        timeout,
-        auto_pause_stopped,
+        stopped_timeout: stopped_timeout.into(),
         sender,
         probe,
         syncer,
@@ -576,8 +558,7 @@ mod tests {
         let evaluation = evaluate(
             &PauseContext {
                 sessions_dir: &test_dir.path,
-                timeout: Duration::from_secs(30 * 60),
-                auto_pause_stopped: true,
+                stopped_timeout: Some(Duration::from_secs(30 * 60)),
                 sender: &RecordingSender::default(),
                 probe: &probe,
                 syncer: &RecordingTmuxStatusSyncer::default(),
@@ -1217,11 +1198,22 @@ mod tests {
         false,
         false,
         false,
+        false,
+    )]
+    #[case::remote_control_rearms_hook_grace(
+        SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
+        true,
+        false,
+        false,
+        false,
+        true,
+        false,
     )]
     #[case::dry_run_waits_for_resume_hook(
         SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
         false,
         true,
+        false,
         false,
         false,
         false,
@@ -1233,6 +1225,7 @@ mod tests {
         false,
         false,
         true,
+        true,
     )]
     #[case::unknown_start_time_keeps_session_active(
         SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
@@ -1241,12 +1234,23 @@ mod tests {
         true,
         false,
         false,
+        false,
     )]
     #[case::draft_keeps_session_active(
         SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
         false,
         false,
         false,
+        true,
+        false,
+        false,
+    )]
+    #[case::draft_rearms_hook_grace(
+        SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
+        false,
+        false,
+        false,
+        true,
         true,
         false,
     )]
@@ -1258,6 +1262,7 @@ mod tests {
         #[case] process_start_unavailable: bool,
         #[case] draft_observed: bool,
         #[case] already_armed: bool,
+        #[case] expected_marker: bool,
     ) {
         let updated_at = Utc::now() - TimeDelta::hours(1);
         let process_started_at = updated_at - TimeDelta::minutes(1);
@@ -1308,9 +1313,194 @@ mod tests {
                 expected_report,
                 Vec::new(),
                 Vec::new(),
-                (SessionStatus::Paused, already_armed, updated_at),
+                (SessionStatus::Paused, expected_marker, updated_at),
             ),
         );
+    }
+
+    #[rstest]
+    #[case::sweep_clears_marker(false, false)]
+    #[case::dry_run_keeps_marker(true, true)]
+    fn clears_paused_reap_marker_when_no_process_matches(
+        test_dir: TestDir,
+        #[case] dry_run: bool,
+        #[case] expected_marker: bool,
+    ) {
+        let updated_at = Utc::now() - TimeDelta::hours(1);
+        let mut session = make_session("fixture-paused-empty", SessionStatus::Paused, updated_at);
+        session.sweep_signaled = true;
+        save_session_to(&test_dir.path, &session).expect("save");
+
+        let sender = RecordingSender::default();
+        let probe = FakeProbe::with_multiple_pids("fixture-paused-empty", &[]);
+        let report = sweep_impl(
+            &test_dir.path,
+            None,
+            &sender,
+            &probe,
+            &RecordingTmuxStatusSyncer::default(),
+            dry_run,
+        )
+        .expect("sweep");
+        let reloaded = store::load_session_from(&test_dir.path, "fixture-paused-empty")
+            .expect("load")
+            .expect("session exists");
+
+        assert_eq!(
+            (
+                report,
+                sender.calls.borrow().clone(),
+                reloaded.sweep_signaled,
+                reloaded.updated_at,
+            ),
+            (
+                SweepReport {
+                    scanned: 1,
+                    ..SweepReport::default()
+                },
+                Vec::new(),
+                expected_marker,
+                updated_at,
+            ),
+        );
+    }
+
+    #[rstest]
+    fn pending_background_tasks_protect_a_paused_process(test_dir: TestDir) {
+        let updated_at = Utc::now() - TimeDelta::hours(1);
+        let mut session = make_session("fixture-paused-pending", SessionStatus::Paused, updated_at);
+        session.sweep_signaled = true;
+        session
+            .pending_bg_task_ids
+            .insert("task-fixture".to_string());
+        save_session_to(&test_dir.path, &session).expect("save");
+
+        let sender = RecordingSender::default();
+        let probe = FakeProbe::with_pids(&[("fixture-paused-pending", 4242)]);
+        let report = sweep_impl(
+            &test_dir.path,
+            None,
+            &sender,
+            &probe,
+            &RecordingTmuxStatusSyncer::default(),
+            false,
+        )
+        .expect("sweep");
+        let reloaded = store::load_session_from(&test_dir.path, "fixture-paused-pending")
+            .expect("load")
+            .expect("session exists");
+
+        assert_eq!(
+            (
+                report,
+                sender.calls.borrow().clone(),
+                reloaded.sweep_signaled,
+                reloaded.pending_bg_task_ids,
+            ),
+            (
+                SweepReport {
+                    scanned: 1,
+                    active: 1,
+                    ..SweepReport::default()
+                },
+                Vec::new(),
+                false,
+                ["task-fixture".to_string()]
+                    .into_iter()
+                    .collect::<std::collections::BTreeSet<_>>(),
+            ),
+        );
+    }
+
+    #[rstest]
+    fn reports_paused_process_hook_and_exit_waits(test_dir: TestDir) {
+        let now = Utc::now();
+        let updated_at = now - TimeDelta::hours(1);
+        save_session_to(
+            &test_dir.path,
+            &make_session("fixture-paused-wait", SessionStatus::Paused, updated_at),
+        )
+        .expect("save");
+
+        let sender = RecordingSender::default();
+        let probe = FakeProbe::with_pids(&[("fixture-paused-wait", 4242)])
+            .with_process_start_times(&[(4242, updated_at)]);
+        let syncer = RecordingTmuxStatusSyncer::default();
+        let context = PauseContext {
+            sessions_dir: &test_dir.path,
+            stopped_timeout: None,
+            sender: &sender,
+            probe: &probe,
+            syncer: &syncer,
+            dry_run: false,
+        };
+        let first_wait = evaluate(
+            &context,
+            "fixture-paused-wait",
+            now,
+            &mut SweepReport::default(),
+        )
+        .expect("first evaluation")
+        .expect("session exists")
+        .wait;
+        let later = now + TimeDelta::minutes(5);
+        let second_wait = evaluate(
+            &context,
+            "fixture-paused-wait",
+            later,
+            &mut SweepReport::default(),
+        )
+        .expect("second evaluation")
+        .expect("session exists")
+        .wait;
+
+        assert_eq!(
+            (first_wait, second_wait, sender.calls.borrow().clone()),
+            (
+                Wait {
+                    at: after(now, RETRY_AFTER),
+                    exit: None,
+                },
+                Wait {
+                    at: after(later, RETRY_AFTER),
+                    exit: Some(4242),
+                },
+                vec![(4242, libc::SIGTERM)],
+            ),
+        );
+    }
+
+    #[rstest]
+    fn leaves_unresolved_paused_processes_to_store_changes(test_dir: TestDir) {
+        let now = Utc::now();
+        save_session_to(
+            &test_dir.path,
+            &make_session("fixture-paused-unresolved", SessionStatus::Paused, now),
+        )
+        .expect("save");
+
+        let sender = RecordingSender::default();
+        let probe = FakeProbe::default();
+        let syncer = RecordingTmuxStatusSyncer::default();
+        let context = PauseContext {
+            sessions_dir: &test_dir.path,
+            stopped_timeout: None,
+            sender: &sender,
+            probe: &probe,
+            syncer: &syncer,
+            dry_run: false,
+        };
+        let wait = evaluate(
+            &context,
+            "fixture-paused-unresolved",
+            now,
+            &mut SweepReport::default(),
+        )
+        .expect("evaluation")
+        .expect("session exists")
+        .wait;
+
+        assert_eq!(wait, Wait::default());
     }
 
     #[rstest]
@@ -1440,26 +1630,10 @@ mod tests {
             (5252, old - TimeDelta::minutes(1)),
         ]);
         let syncer = RecordingTmuxStatusSyncer::default();
-        let first_report = sweep_impl_with_auto_pause(
-            &test_dir.path,
-            Duration::from_secs(60 * 30),
-            &sender,
-            &probe,
-            &syncer,
-            false,
-            false,
-        )
-        .expect("first sweep");
-        let second_report = sweep_impl_with_auto_pause(
-            &test_dir.path,
-            Duration::from_secs(60 * 30),
-            &sender,
-            &probe,
-            &syncer,
-            false,
-            false,
-        )
-        .expect("second sweep");
+        let first_report =
+            sweep_impl(&test_dir.path, None, &sender, &probe, &syncer, false).expect("first sweep");
+        let second_report = sweep_impl(&test_dir.path, None, &sender, &probe, &syncer, false)
+            .expect("second sweep");
 
         assert_eq!(
             (first_report, second_report, sender.calls.borrow().clone(),),

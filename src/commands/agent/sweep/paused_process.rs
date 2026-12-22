@@ -39,7 +39,7 @@ fn prepare_paused_reap(sessions_dir: &Path, session: &Session) -> Result<PausedR
     Ok(preparation)
 }
 
-fn clear_paused_reap_marker(sessions_dir: &Path, session: &Session) -> Result<()> {
+pub(super) fn clear_paused_reap_marker(sessions_dir: &Path, session: &Session) -> Result<()> {
     super::super::store::update_session_in(sessions_dir, &session.session_id, |current| {
         if current.status != SessionStatus::Paused
             || current.updated_at != session.updated_at
@@ -56,15 +56,6 @@ fn count_active_once(report: &mut SweepReport, active_reported: &mut bool) {
     if !*active_reported {
         report.active += 1;
         *active_reported = true;
-    }
-}
-
-fn keep_earliest(current: &mut Option<DateTime<Utc>>, candidate: Option<DateTime<Utc>>) {
-    if let Some(candidate) = candidate {
-        *current = Some(match current.take() {
-            Some(existing) => existing.min(candidate),
-            None => candidate,
-        });
     }
 }
 
@@ -123,6 +114,14 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
         at: after(now, RETRY_AFTER),
         exit: None,
     };
+    if session.has_pending_bg_tasks() {
+        report.active += 1;
+        if !dry_run && session.sweep_signaled {
+            clear_paused_reap_marker(sessions_dir, session)?;
+        }
+        return Ok(Wait::default());
+    }
+
     match probe.resolve_pids_for_paused(session) {
         Ok(None) => {
             tracing::warn!(
@@ -130,10 +129,10 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                 session = %session.session_id,
             );
             report.active += 1;
-            return Ok(retry);
+            return Ok(Wait::default());
         }
         Ok(Some(pids)) if pids.is_empty() => {
-            if !dry_run {
+            if !dry_run && session.sweep_signaled {
                 clear_paused_reap_marker(sessions_dir, session)?;
             }
             return Ok(Wait::default());
@@ -142,12 +141,14 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
             let mut active_reported = false;
             if probe.observe_draft(session, now).observed_at.is_some() {
                 count_active_once(report, &mut active_reported);
+                if !dry_run && session.sweep_signaled {
+                    clear_paused_reap_marker(sessions_dir, session)?;
+                }
                 return Ok(retry);
             }
 
             let mut eligible_pids = Vec::new();
             let mut protected_process = false;
-            let mut protected_until = None;
             for pid in pids {
                 let Some(start_info) = probe.process_start_info(pid) else {
                     tracing::info!(
@@ -156,7 +157,6 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                         pid,
                     );
                     protected_process = true;
-                    keep_earliest(&mut protected_until, retry.at);
                     continue;
                 };
                 if probe.has_remote_control(session, pid) {
@@ -166,19 +166,20 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                         pid,
                     );
                     protected_process = true;
-                    keep_earliest(&mut protected_until, retry.at);
                 } else {
                     eligible_pids.push((pid, start_info.token));
                 }
             }
             if protected_process {
                 count_active_once(report, &mut active_reported);
+                if !dry_run && session.sweep_signaled {
+                    clear_paused_reap_marker(sessions_dir, session)?;
+                }
+                return Ok(retry);
             }
+
             if eligible_pids.is_empty() {
-                return Ok(Wait {
-                    at: protected_until,
-                    exit: None,
-                });
+                return Ok(Wait::default());
             }
 
             if dry_run {
@@ -217,6 +218,7 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                     PausedReapPreparation::Ready => {
                         let mut first_signaled_pid = None;
                         let mut session_changed = false;
+                        let mut process_changed = false;
                         for (pid, start_token) in eligible_pids {
                             match signal_paused_process(
                                 sessions_dir,
@@ -236,13 +238,22 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                                 }
                                 PausedProcessSignalOutcome::ProcessChanged => {
                                     count_active_once(report, &mut active_reported);
-                                    keep_earliest(&mut protected_until, retry.at);
+                                    process_changed = true;
                                 }
                                 PausedProcessSignalOutcome::SessionChanged => {
                                     session_changed = true;
                                     break;
                                 }
                             }
+                        }
+                        if session_changed {
+                            return Ok(Wait::default());
+                        }
+                        if process_changed {
+                            if session.sweep_signaled {
+                                clear_paused_reap_marker(sessions_dir, session)?;
+                            }
+                            return Ok(retry);
                         }
                         if let Some(pid) = first_signaled_pid {
                             report.signaled += 1;
@@ -251,13 +262,7 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                                 exit: Some(pid),
                             });
                         }
-                        if session_changed {
-                            return Ok(Wait::default());
-                        }
-                        return Ok(Wait {
-                            at: protected_until.or(retry.at),
-                            exit: None,
-                        });
+                        return Ok(retry);
                     }
                     PausedReapPreparation::SessionChanged => return Ok(Wait::default()),
                 }

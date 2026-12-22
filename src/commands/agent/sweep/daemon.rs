@@ -219,8 +219,6 @@ impl Daemon {
     /// wait for.
     fn pause_due(&mut self, now: DateTime<Utc>) -> HashMap<u32, String> {
         let mut start_times = HashMap::new();
-        let auto_pause_stopped = self.pause_timeout.is_some();
-        let timeout = self.pause_timeout.unwrap_or_default();
         let due = self.schedule.take_due_pause(now);
         if due.is_empty() {
             return start_times;
@@ -228,8 +226,7 @@ impl Daemon {
         let evaluated = super::with_live_probe(|probe| {
             let ctx = PauseContext {
                 sessions_dir: &self.sessions_dir,
-                timeout,
-                auto_pause_stopped,
+                stopped_timeout: self.pause_timeout,
                 sender: &LibcSignalSender,
                 probe,
                 syncer: &LiveTmuxStatusSyncer,
@@ -248,8 +245,13 @@ impl Daemon {
                         self.schedule.evaluated(session_id, evaluation);
                     }
                     Err(error) => {
+                        let failure_event = if self.pause_timeout.is_some() {
+                            "agent.sweep.auto_pause_failed"
+                        } else {
+                            "agent.sweep.paused_process_reap_failed"
+                        };
                         tracing::warn!(
-                            event = "agent.sweep.auto_pause_failed",
+                            event = failure_event,
                             session = %session_id,
                             error = %format!("{error:#}"),
                         );
@@ -272,8 +274,13 @@ impl Daemon {
         now: DateTime<Utc>,
     ) {
         if let Err(error) = evaluated {
+            let failure_event = if self.pause_timeout.is_some() {
+                "agent.sweep.auto_pause_failed"
+            } else {
+                "agent.sweep.paused_process_reap_failed"
+            };
             tracing::warn!(
-                event = "agent.sweep.auto_pause_failed",
+                event = failure_event,
                 error = %format!("{error:#}"),
             );
             for session_id in due {

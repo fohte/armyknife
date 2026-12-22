@@ -29,7 +29,6 @@ pub struct ProcessSnapshot {
     parents: HashMap<u32, u32>,
     comms: HashMap<u32, String>,
     command_lines: HashMap<u32, String>,
-    resume_processes: HashMap<(String, String), u32>,
     forked_resume_processes: HashMap<(String, String), Vec<u32>>,
     pgids: HashMap<u32, libc::pid_t>,
 }
@@ -134,21 +133,19 @@ impl ProcessSnapshot {
             parents,
             comms,
             command_lines,
-            resume_processes: HashMap::new(),
             forked_resume_processes: HashMap::new(),
             pgids,
         };
-        snapshot.index_resume_processes();
+        snapshot.index_forked_resume_processes();
         snapshot
     }
 
     fn set_command_lines(&mut self, text: &str) {
         self.command_lines = parse_ps_args_output(text);
-        self.index_resume_processes();
+        self.index_forked_resume_processes();
     }
 
-    fn index_resume_processes(&mut self) {
-        self.resume_processes.clear();
+    fn index_forked_resume_processes(&mut self) {
         self.forked_resume_processes.clear();
         for (&pid, command_line) in &self.command_lines {
             let Some((key, forked)) = resume_process_key(command_line) else {
@@ -159,8 +156,6 @@ impl ProcessSnapshot {
                     .entry(key)
                     .or_default()
                     .push(pid);
-            } else {
-                self.resume_processes.insert(key, pid);
             }
         }
     }
@@ -360,13 +355,6 @@ impl ProcessSnapshot {
         Some(matches)
     }
 
-    /// Finds a resumed agent process whose command line names this session.
-    pub(crate) fn find_resume_process(&self, process_name: &str, session_id: &str) -> Option<u32> {
-        self.resume_processes
-            .get(&(process_name.to_string(), session_id.to_string()))
-            .copied()
-    }
-
     /// Finds every non-forked process resuming the requested session.
     pub(crate) fn find_resume_processes(&self, process_name: &str, session_id: &str) -> Vec<u32> {
         let expected = (process_name, session_id);
@@ -549,7 +537,10 @@ mod tests {
         );
 
         assert_eq!(
-            snapshot.find_resume_process(process_name, session_id),
+            snapshot
+                .find_resume_processes(process_name, session_id)
+                .first()
+                .copied(),
             expected
         );
     }
@@ -569,7 +560,10 @@ mod tests {
 
         assert_eq!(
             (
-                snapshot.find_resume_process("claude", "session-alpha"),
+                snapshot
+                    .find_resume_processes("claude", "session-alpha")
+                    .first()
+                    .copied(),
                 snapshot.find_forked_resume_processes("claude", "session-alpha"),
             ),
             (None, vec![200, 300]),

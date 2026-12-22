@@ -62,8 +62,7 @@ pub(crate) struct Evaluation {
 /// What evaluating a session reads and acts through.
 pub(crate) struct PauseContext<'a, S, P, T> {
     pub(crate) sessions_dir: &'a Path,
-    pub(crate) timeout: Duration,
-    pub(crate) auto_pause_stopped: bool,
+    pub(crate) stopped_timeout: Option<Duration>,
     pub(crate) sender: &'a S,
     pub(crate) probe: &'a P,
     pub(crate) syncer: &'a T,
@@ -120,8 +119,7 @@ where
 {
     let &PauseContext {
         sessions_dir,
-        timeout,
-        auto_pause_stopped,
+        stopped_timeout,
         sender,
         probe,
         syncer,
@@ -130,9 +128,15 @@ where
     let retry = Wait::until(after(now, RETRY_AFTER));
     // For a blocker that usually lasts, such as a background command or an
     // unsent draft.
-    let blocked = Wait::until(after(now, timeout.max(RETRY_AFTER)));
+    let blocked = Wait::until(after(
+        now,
+        stopped_timeout.unwrap_or(RETRY_AFTER).max(RETRY_AFTER),
+    ));
 
     if probe.has_pending_bg_run(session) {
+        if session.status == SessionStatus::Paused && session.sweep_signaled && !dry_run {
+            paused_process::clear_paused_reap_marker(sessions_dir, session)?;
+        }
         tracing::info!(
             event = "agent.sweep.bg_run_pending",
             session = %session.session_id,
@@ -153,9 +157,9 @@ where
         );
     }
 
-    if !auto_pause_stopped {
+    let Some(timeout) = stopped_timeout else {
         return Ok(Wait::default());
-    }
+    };
 
     // A resumed process may miss `SessionStart`, so a process started
     // after `session.updated_at` cannot own these pending task ids.

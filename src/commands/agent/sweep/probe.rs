@@ -86,14 +86,14 @@ pub(crate) trait SessionProbe: DraftProbe {
 }
 
 pub(super) struct TmuxSessionProbe<'a, A: DraftProbe> {
-    pub(super) snapshot: Option<&'a ProcessSnapshot>,
-    pub(super) drafts: A,
-    pub(super) pane_snapshots: RefCell<HashMap<Option<String>, PaneProcessSnapshot>>,
-    pub(super) remote_control_observations: RefCell<HashMap<u32, Result<bool, String>>>,
-    pub(super) tasks_dir: PathBuf,
+    snapshot: Option<&'a ProcessSnapshot>,
+    drafts: A,
+    pane_snapshots: RefCell<HashMap<Option<String>, PaneProcessSnapshot>>,
+    remote_control_observations: RefCell<HashMap<u32, Result<bool, String>>>,
+    tasks_dir: PathBuf,
 }
 
-pub(super) type PaneProcessSnapshot =
+type PaneProcessSnapshot =
     std::result::Result<HashMap<String, crate::infra::tmux::PaneProcessInfo>, String>;
 
 /// Descendant walks are bounded to this many processes. A shell hosting
@@ -184,20 +184,20 @@ impl<A: DraftProbe> TmuxSessionProbe<'_, A> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum ResumePidLookup {
+enum ResumePidLookup {
     Matched(u32),
     Forked(Vec<u32>),
     SessionMismatch,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum ResumePidAction {
+enum ResumePidAction {
     UseResumePid(u32),
     LookupPane(Vec<u32>),
     Reject,
 }
 
-pub(super) fn resume_pid_action(lookup: Option<ResumePidLookup>) -> ResumePidAction {
+fn resume_pid_action(lookup: Option<ResumePidLookup>) -> ResumePidAction {
     match lookup {
         Some(ResumePidLookup::Matched(pid)) => ResumePidAction::UseResumePid(pid),
         Some(ResumePidLookup::SessionMismatch) => ResumePidAction::Reject,
@@ -207,13 +207,13 @@ pub(super) fn resume_pid_action(lookup: Option<ResumePidLookup>) -> ResumePidAct
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum PaneProcessIdentity {
+enum PaneProcessIdentity {
     Confirmed,
     DifferentSession,
     Unknown,
 }
 
-pub(super) fn pane_process_identity(
+fn pane_process_identity(
     engine: Engine,
     expected_session_id: &str,
     pane_session_id: Option<&str>,
@@ -245,11 +245,7 @@ pub(super) fn pane_process_identity(
     }
 }
 
-pub(super) fn resume_pid_matches_session(
-    engine: Engine,
-    expected: &str,
-    current: Option<&str>,
-) -> bool {
+fn resume_pid_matches_session(engine: Engine, expected: &str, current: Option<&str>) -> bool {
     engine != Engine::Claude || current.is_none_or(|current| current == expected)
 }
 
@@ -424,7 +420,7 @@ impl<A: DraftProbe> SessionProbe for TmuxSessionProbe<'_, A> {
     }
 }
 
-pub(super) fn resolve_pane_process_pid(
+fn resolve_pane_process_pid(
     engine: Engine,
     expected_session_id: &str,
     pane_process: &crate::infra::tmux::PaneProcessInfo,
@@ -465,7 +461,7 @@ pub(super) fn resolve_pane_process_pid(
     Ok(None)
 }
 
-pub(super) fn unresolved_pane_lookup<T>(forked_resume: bool, reason: &str) -> Result<Option<T>> {
+fn unresolved_pane_lookup<T>(forked_resume: bool, reason: &str) -> Result<Option<T>> {
     if forked_resume {
         Err(anyhow::anyhow!(
             "Could not resolve a forked resume safely: {reason}"
@@ -475,10 +471,7 @@ pub(super) fn unresolved_pane_lookup<T>(forked_resume: bool, reason: &str) -> Re
     }
 }
 
-pub(super) fn no_tmux_pid_resolution<T>(
-    sweep_signaled: bool,
-    forked_resume: bool,
-) -> Result<Option<T>> {
+fn no_tmux_pid_resolution<T>(sweep_signaled: bool, forked_resume: bool) -> Result<Option<T>> {
     if sweep_signaled && !forked_resume {
         Ok(None)
     } else {

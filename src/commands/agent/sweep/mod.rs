@@ -199,20 +199,19 @@ async fn run_sweep(args: &SweepArgs, with_pause: bool) -> Result<()> {
         &mut |warning| eprintln!("{warning}"),
     );
     let pause_pass = || -> Result<SweepReport> {
-        let timeout = if pause_stopped {
-            parse_pause_timeout(timeout_str)?
+        let stopped_timeout = if pause_stopped {
+            Some(parse_pause_timeout(timeout_str)?)
         } else {
-            Duration::ZERO
+            None
         };
         with_live_probe(|probe| {
-            pause::sweep_impl_with_auto_pause(
+            pause::sweep_impl(
                 &sessions_dir,
-                timeout,
+                stopped_timeout,
                 &LibcSignalSender,
                 probe,
                 &LiveTmuxStatusSyncer,
                 args.dry_run,
-                pause_stopped,
             )
         })
     };
