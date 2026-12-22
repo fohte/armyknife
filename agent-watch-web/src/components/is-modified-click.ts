@@ -1,6 +1,6 @@
 import type { MouseEvent } from 'react'
 
-// Such a click is left to the browser, which opens the link elsewhere.
+// Matches the clicks a link must leave to the browser, which opens it elsewhere.
 export function isModifiedClick(event: MouseEvent<HTMLAnchorElement>) {
   return (
     event.button !== 0 ||

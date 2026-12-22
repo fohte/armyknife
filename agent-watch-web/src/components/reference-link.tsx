@@ -12,7 +12,7 @@ import {
 import { ReferenceIcon, type ReferenceState } from '#components/reference-icon'
 
 type ReferenceLinkText =
-  // The reference as the author wrote it, for code and headings.
+  // The reference as the author wrote it, with no state icon or title.
   | {
       children: ReactNode
       state?: undefined

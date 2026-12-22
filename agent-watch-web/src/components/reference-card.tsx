@@ -13,6 +13,7 @@ export type ReferenceCardContent = {
   title?: string | undefined
   state?: Pick<ReferenceState, 'color' | 'label'> | undefined
   meta?: ReactNode
+  // What only some kinds have, such as answer options or a code excerpt.
   body?: ReactNode
   hint: string
   actionLabel: string

@@ -38,6 +38,20 @@ export const LongDetail: Story = {
   name: 'A long detail stops after three lines',
 }
 
+export const WithBody: Story = {
+  args: {
+    content: {
+      ...content,
+      body: (
+        <p style={{ margin: 0, padding: '5px 12px 0' }}>
+          Delete one notification and check that it is sent again.
+        </p>
+      ),
+    },
+  },
+  name: 'A kind can add its own content under the state',
+}
+
 export const Loading: Story = {
   args: { content: { ...content, status: 'loading' } },
   name: 'The card keeps the reference while its details load',

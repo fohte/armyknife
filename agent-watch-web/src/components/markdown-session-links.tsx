@@ -10,7 +10,6 @@ import { reuseEqualValue } from '#components/conversation-message-sharing'
 import type { SessionLinkTarget } from '#types'
 
 type MarkdownSessionLinksValue = {
-  // Selects the phone form of a reference link.
   isMobile?: boolean | undefined
   sessionIds: ReadonlySet<string>
   onSelectSession?: (id: string) => void
