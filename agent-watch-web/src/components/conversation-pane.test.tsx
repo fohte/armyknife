@@ -8545,7 +8545,9 @@ it('posts a proposal answer to its sequence route and refreshes the conversation
               start: 0,
               total: 1,
               hasUnansweredProposal: !proposalAnswered,
-              pendingDescendantCards: proposalAnswered ? [] : [pendingCard],
+              ...(proposalAnswered
+                ? {}
+                : { pendingDescendantCards: [pendingCard] }),
             },
           ),
         ),

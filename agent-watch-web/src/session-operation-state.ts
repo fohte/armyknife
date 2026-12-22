@@ -11,6 +11,10 @@ type PendingCardOperation = Extract<
   SessionOperation,
   { type: 'proposal_answer' | 'todo_resolve' | 'todo_fold' }
 >
+type PendingCardResolutionOperation = Extract<
+  SessionOperation,
+  { type: 'proposal_answer' | 'todo_resolve' }
+>
 
 function isPendingCardForOperation(
   card: PendingCard,
@@ -21,6 +25,39 @@ function isPendingCardForOperation(
     card.item.type ===
       (operation.type === 'proposal_answer' ? 'proposal' : 'todo') &&
     card.item.seq === operation.seq
+  )
+}
+
+function isPendingMessageForOperation(
+  message: ChatItem,
+  operation: PendingCardResolutionOperation,
+) {
+  if (operation.type === 'proposal_answer') {
+    return (
+      message.type === 'proposal' &&
+      message.seq === operation.seq &&
+      !message.resolved
+    )
+  }
+  return (
+    message.type === 'todo' &&
+    message.seq === operation.seq &&
+    !message.completed
+  )
+}
+
+function hasPendingCardForOperation(
+  conversation: ConversationResponse,
+  operation: PendingCardResolutionOperation,
+) {
+  // Empty pending-card lists are omitted from the messages response.
+  return (
+    conversation.messages.some((message) =>
+      isPendingMessageForOperation(message, operation),
+    ) ||
+    conversation.pendingDescendantCards?.some((card) =>
+      isPendingCardForOperation(card, operation),
+    ) === true
   )
 }
 
@@ -308,11 +345,7 @@ export function isConversationOperationConfirmed(
             message.answer?.choice === operation.choice &&
             message.answer.comment === operation.comment &&
             message.resolved,
-        ) ||
-        (conversation.pendingDescendantCards !== undefined &&
-          !conversation.pendingDescendantCards.some((card) =>
-            isPendingCardForOperation(card, operation),
-          ))
+        ) || !hasPendingCardForOperation(conversation, operation)
       )
     case 'todo_resolve':
       return (
@@ -323,11 +356,7 @@ export function isConversationOperationConfirmed(
             message.completed &&
             message.resolution === operation.resolution &&
             message.comment === operation.comment,
-        ) ||
-        (conversation.pendingDescendantCards !== undefined &&
-          !conversation.pendingDescendantCards.some((card) =>
-            isPendingCardForOperation(card, operation),
-          ))
+        ) || !hasPendingCardForOperation(conversation, operation)
       )
     case 'todo_fold':
       return conversation.messages.some(
