@@ -9,6 +9,22 @@ type UseFocusTrapOptions<T extends HTMLElement> = {
   isActive: boolean
 }
 
+// A sheet or dialog opened from inside `container` is portaled out of it and
+// follows it in the document, on top.
+export function isInLayerAbove(target: EventTarget | null, container: Node) {
+  const layer =
+    target instanceof Element
+      ? target.closest('dialog, .mobile-sheet-overlay')
+      : null
+  return (
+    layer !== null &&
+    !container.contains(layer) &&
+    (container.compareDocumentPosition(layer) &
+      Node.DOCUMENT_POSITION_FOLLOWING) !==
+      0
+  )
+}
+
 export function useFocusTrap<T extends HTMLElement>({
   containerRef,
   initialFocusRef,
@@ -25,7 +41,7 @@ export function useFocusTrap<T extends HTMLElement>({
         container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
       ).filter((element) => element.getClientRects().length > 0)
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Tab') return
+      if (event.key !== 'Tab' || isInLayerAbove(event.target, container)) return
       const focusableElements = getFocusableElements()
       const first = focusableElements[0]
       const last = focusableElements.at(-1)
@@ -55,7 +71,11 @@ export function useFocusTrap<T extends HTMLElement>({
       }
     }
     const onFocusIn = (event: FocusEvent) => {
-      if (!(event.target instanceof Node) || container.contains(event.target)) {
+      if (
+        !(event.target instanceof Node) ||
+        container.contains(event.target) ||
+        isInLayerAbove(event.target, container)
+      ) {
         return
       }
       const firstFocusableElement = getFocusableElements()[0]

@@ -3,7 +3,7 @@ import '#index.css'
 import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { userEvent } from 'vitest/browser'
+import { page, userEvent } from 'vitest/browser'
 
 import { MobileSheet } from '#components/mobile-sheet'
 
@@ -176,6 +176,66 @@ it('closes when a pointerdown lands outside the overlay', async () => {
     closeCalls: [[]],
     dialogIsOpen: false,
   })
+})
+
+function NestedSheets() {
+  const [innerOpen, setInnerOpen] = useState(false)
+  const [outerOpen, setOuterOpen] = useState(true)
+
+  return outerOpen ? (
+    <MobileSheet
+      label="Outer sheet"
+      onClose={() => {
+        setOuterOpen(false)
+      }}
+    >
+      <button
+        type="button"
+        onClick={() => {
+          setInnerOpen(true)
+        }}
+      >
+        Open inner sheet
+      </button>
+      {innerOpen ? (
+        <MobileSheet
+          label="Inner sheet"
+          onClose={() => {
+            setInnerOpen(false)
+          }}
+          portal
+        >
+          <button type="button">Inner action</button>
+        </MobileSheet>
+      ) : null}
+    </MobileSheet>
+  ) : null
+}
+
+it('stays open under a sheet opened from it', async () => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(<NestedSheets />)
+  })
+  const openSheets = () =>
+    [...document.querySelectorAll('[role="dialog"]')].map((sheet) =>
+      sheet.getAttribute('aria-label'),
+    )
+
+  await act(async () => {
+    await userEvent.click(
+      page.getByRole('button', { name: 'Open inner sheet' }),
+    )
+  })
+  await act(async () => {
+    await userEvent.click(page.getByRole('button', { name: 'Inner action' }))
+  })
+  expect(openSheets()).toEqual(['Outer sheet', 'Inner sheet'])
+
+  await act(async () => {
+    await userEvent.keyboard('{Escape}')
+  })
+  expect(openSheets()).toEqual(['Outer sheet'])
 })
 
 it('keeps a non-dismissible full-screen sheet open', async () => {

@@ -3,7 +3,7 @@ import '#components/mobile-sheet.css'
 import { type ReactNode, type RefObject, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 
-import { useFocusTrap } from '#components/use-focus-trap'
+import { isInLayerAbove, useFocusTrap } from '#components/use-focus-trap'
 
 type MobileSheetProps = {
   label: string
@@ -49,14 +49,20 @@ export function MobileSheet({
       if (
         event.target instanceof Node &&
         overlay !== null &&
-        !overlay.contains(event.target)
+        !overlay.contains(event.target) &&
+        !isInLayerAbove(event.target, overlay)
       ) {
         onClose()
       }
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) {
+      const overlay = overlayRef.current
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        (overlay !== null && isInLayerAbove(event.target, overlay))
+      ) {
         return
       }
       event.preventDefault()
