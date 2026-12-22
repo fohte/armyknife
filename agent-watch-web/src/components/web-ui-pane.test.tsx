@@ -57,6 +57,12 @@ it.each([
     expectedUrl: 'http://localhost:4100/review/sample',
   },
   {
+    name: 'uses the loopback host for a localhost interface',
+    url: 'http://localhost:4100/review/sample',
+    hostname: '127.0.0.1',
+    expectedUrl: 'http://127.0.0.1:4100/review/sample',
+  },
+  {
     name: 'keeps a remote interface address',
     url: 'https://preview.example.test/review/sample',
     hostname: 'localhost',
@@ -73,6 +79,48 @@ it.each([
     iframe: container.querySelector('iframe')?.getAttribute('src'),
   })
   expect(snapshot()).toEqual({ url: expectedUrl, iframe: expectedUrl })
+})
+
+it('uses the exposed URL when opened from a remote watch host', () => {
+  const localUrl = 'http://127.0.0.1:4100/review/sample'
+  const exposedUrl = 'https://preview.example.test/review/sample'
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <WebUiPane
+        name="Preview"
+        url={localUrl}
+        exposedUrl={exposedUrl}
+        hostname="watch.example.test"
+      />,
+    )
+  })
+
+  const snapshot = () => ({
+    url: container.querySelector('.web-ui-pane-url')?.textContent,
+    link: container.querySelector<HTMLAnchorElement>('a')?.getAttribute('href'),
+    iframe: container.querySelector('iframe')?.getAttribute('src'),
+  })
+  expect(snapshot()).toEqual({
+    url: exposedUrl,
+    link: exposedUrl,
+    iframe: exposedUrl,
+  })
+})
+
+it('keeps a malformed interface URL without throwing', () => {
+  const url = 'not-a-url'
+  root = createRoot(container)
+  act(() => {
+    root?.render(<WebUiPane name="Preview" url={url} hostname="localhost" />)
+  })
+
+  const snapshot = () => ({
+    url: container.querySelector('.web-ui-pane-url')?.textContent,
+    link: container.querySelector<HTMLAnchorElement>('a')?.getAttribute('href'),
+    iframe: container.querySelector('iframe')?.getAttribute('src'),
+  })
+  expect(snapshot()).toEqual({ url, link: url, iframe: url })
 })
 
 it('keeps the existing local-only availability message', () => {
