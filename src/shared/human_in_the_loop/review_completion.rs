@@ -594,6 +594,8 @@ mod tests {
             saved_document: saved_document.to_string(),
             raw_status,
         };
+        let finish_fifo_path = super::super::finish_request_fifo_path(&document_path);
+        create_fifo_at_path(&finish_fifo_path).expect("finish FIFO should be created");
         let done_fifo_path = document_path.with_extension("done");
         create_fifo_at_path(&done_fifo_path).expect("done FIFO should be created");
         let mut done_reader = open_fifo_reader(&done_fifo_path).expect("done reader should open");
@@ -613,7 +615,7 @@ mod tests {
             None,
             &handler,
             &runner,
-            None,
+            Some(&finish_fifo_path),
             &cleanup_guard,
             Some(&mut done_signal),
         )
@@ -649,6 +651,7 @@ mod tests {
                 finished_documents,
                 done_bytes_read,
                 done_signal_byte,
+                finish_fifo_path.exists(),
             ),
             (
                 Ok(()),
@@ -657,6 +660,7 @@ mod tests {
                 Vec::new(),
                 1,
                 [b'0'],
+                false,
             ),
         );
     }
