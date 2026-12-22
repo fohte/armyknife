@@ -1531,6 +1531,22 @@ mod tests {
     }
 
     #[test]
+    fn times_an_action_without_a_call_at_its_record() {
+        let transcript = indoc! {r#"
+            {"type":"event_msg","timestamp":"2026-06-01T12:00:30Z","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"fixture-command-id","command":"echo fixture","cwd":"/fixture/project","duration":1,"exit_code":0,"status":"completed"}}}
+        "#};
+
+        assert_eq!(
+            parse(Cursor::new(transcript), None).unwrap(),
+            vec![ChatItem::ToolSummary {
+                summary: "CommandExecution ×1".to_string(),
+                operations: vec![operation("CommandExecution", Some("echo fixture"))],
+                timestamp: Some("2026-06-01T12:00:30+00:00".to_string()),
+            }]
+        );
+    }
+
+    #[test]
     fn marks_failed_custom_tool_call_outputs() {
         let transcript = indoc! {r#"
             {"type":"response_item","timestamp":"2026-06-01T12:00:00Z","payload":{"type":"custom_tool_call","call_id":"fixture-call-id","name":"exec","input":"false"}}
