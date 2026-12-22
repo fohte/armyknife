@@ -777,6 +777,25 @@ it('orders a pending review with cards by its waiting time', () => {
   ).toEqual(['Check the sample result', 'crit のレビュー'])
 })
 
+it('opens the oldest item whenever the desktop list opens', async () => {
+  render(props({ sessions: [childReview], cards: [] }))
+  render(props({ sessions: [childReview], cards: [proposal] }))
+  await click('.pending-cards-line')
+
+  function getExpandedTitle() {
+    return document.querySelector(
+      '.pending-card-row-trigger[aria-expanded="true"] strong',
+    )?.textContent
+  }
+
+  expect(getExpandedTitle()).toBe('Choose a sample option')
+  await clickRow(1)
+  await click('.pending-cards-line')
+  await click('.pending-cards-line')
+
+  expect(getExpandedTitle()).toBe('Choose a sample option')
+})
+
 it('opens the child crit review from its pending row', async () => {
   render(props({ sessions: [childReview], cards: [], defaultOpen: true }))
   await click('.pending-card-review-open')

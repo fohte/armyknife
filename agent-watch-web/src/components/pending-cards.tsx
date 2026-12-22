@@ -179,15 +179,20 @@ export function PendingCards({
   const currentItemKeys = new Set(itemKeys)
   const selectedIndex = items.findIndex(({ key }) => key === selectionKey)
   const previousSelectionIndex =
-    selectionKey === null ? -1 : previousItemKeys.current.indexOf(selectionKey)
+    !open || selectionKey === null
+      ? -1
+      : previousItemKeys.current.indexOf(selectionKey)
   const nextAfterSelection =
     previousSelectionIndex < 0
       ? undefined
       : previousItemKeys.current
           .slice(previousSelectionIndex + 1)
           .find((key) => currentItemKeys.has(key))
-  const expandedKey =
-    selectedIndex >= 0 ? selectionKey : (nextAfterSelection ?? itemKeys[0])
+  const expandedKey = open
+    ? selectedIndex >= 0
+      ? selectionKey
+      : (nextAfterSelection ?? itemKeys[0])
+    : null
   const openIndex = items.findIndex(({ key }) => key === expandedKey)
   const active = items.filter((item) => !isLater(item))
   const later = items.filter(isLater)
@@ -213,10 +218,16 @@ export function PendingCards({
   const lineLabel = isOnlyLater ? (single ? 'To-do · later' : head) : kind
 
   useEffect(() => {
+    if (!open) {
+      if (selectionKey !== null) setSelectionKey(null)
+      previousItemKeys.current =
+        itemKeysSignature === '' ? [] : itemKeysSignature.split('\u0000')
+      return
+    }
     if (selectionKey !== expandedKey) setSelectionKey(expandedKey ?? null)
     previousItemKeys.current =
       itemKeysSignature === '' ? [] : itemKeysSignature.split('\u0000')
-  }, [expandedKey, itemKeysSignature, selectionKey])
+  }, [expandedKey, itemKeysSignature, open, selectionKey])
 
   useEffect(() => {
     if (items.length === 0 && open) setOpen(false)
