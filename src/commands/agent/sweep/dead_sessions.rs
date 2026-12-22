@@ -31,6 +31,7 @@ pub(super) fn pause_dead_sessions(sessions_dir: &Path, dry_run: bool) -> Result<
         drafts: TmuxDraftProbe::default(),
         pane_snapshots: RefCell::default(),
         tasks_dir: bg_tasks::tasks_dir()?,
+        dry_run,
     };
     pause_dead_sessions_with(
         sessions_dir,
