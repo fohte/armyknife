@@ -242,10 +242,6 @@
   align-self: flex-start;
 }
 
-.review-document-issue-labels > .review-document-issue-chips {
-  width: 100%;
-}
-
 .review-document-issue-assignees > .review-document-issue-chips {
   width: 100%;
 }

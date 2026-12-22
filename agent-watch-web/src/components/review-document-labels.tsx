@@ -156,6 +156,9 @@ export function ReviewDocumentLabels({
           id={suggestionsId}
           ref={suggestionsRef}
           role="listbox"
+          onMouseDown={(event) => {
+            event.preventDefault()
+          }}
         >
           {matchingLabels.map((label, index) => (
             <li key={label} role="presentation">
@@ -164,12 +167,10 @@ export function ReviewDocumentLabels({
                 className="review-document-label-suggestion"
                 id={`${suggestionsId}-option-${String(index)}`}
                 role="option"
+                tabIndex={-1}
                 type="button"
                 onClick={() => {
                   addLabel(label)
-                }}
-                onMouseDown={(event) => {
-                  event.preventDefault()
                 }}
               >
                 {label}

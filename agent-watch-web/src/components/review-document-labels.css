@@ -20,7 +20,9 @@
   background: #0a0a0a;
 }
 
-.review-document-label-field .review-document-issue-add-field--label:focus {
+.review-document-label-field .review-document-issue-add-field--label:focus,
+.review-document-label-field
+  .review-document-issue-add-field--label[aria-expanded='true'] {
   border-color: #fafafa;
   outline: none;
 }
@@ -62,9 +64,11 @@
 }
 
 .session-status-panel[data-size='phone']
+  .review-document-issue-fields
   .review-document-label-field
   .review-document-issue-add-field--label {
   width: 96px;
+  min-width: 0;
   font-size: 16px;
 }
 

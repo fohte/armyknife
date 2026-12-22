@@ -1,3 +1,4 @@
+import '#components/review-document-preview.css'
 import '#index.css'
 
 import { act, useState } from 'react'
@@ -15,37 +16,66 @@ let parentKeyEvents: string[] = []
 function Harness({
   suggestions,
   initialInputValue = '',
+  size = 'desktop',
 }: {
   suggestions: readonly string[]
   initialInputValue?: string
+  size?: 'desktop' | 'phone'
 }) {
   const [labels, setLabels] = useState(['settings'])
   return (
     <div
+      className="session-status-panel"
+      data-size={size}
       onKeyDown={(event) => {
         parentKeyEvents.push(event.key)
       }}
     >
-      <ReviewDocumentLabels
-        disabled={false}
-        initialInputValue={initialInputValue}
-        labels={labels}
-        suggestions={suggestions}
-        onChange={(nextLabels) => {
-          changes.push(nextLabels)
-          setLabels(nextLabels)
-        }}
-      />
+      <div className="review-document-panel" data-view="edit">
+        <section className="review-document-frontmatter review-document-issue-frontmatter">
+          <h2>FRONTMATTER</h2>
+          <dl className="review-document-issue-fields">
+            <dt>Labels</dt>
+            <dd className="review-document-issue-labels">
+              <ReviewDocumentLabels
+                disabled={false}
+                initialInputValue={initialInputValue}
+                labels={labels}
+                suggestions={suggestions}
+                onChange={(nextLabels) => {
+                  changes.push(nextLabels)
+                  setLabels(nextLabels)
+                }}
+              />
+            </dd>
+            <dt>Assignees</dt>
+            <dd className="review-document-issue-assignees">
+              <button
+                className="review-document-issue-add-button"
+                type="button"
+                aria-label="Add assignee"
+              >
+                + Add assignee
+              </button>
+            </dd>
+          </dl>
+        </section>
+      </div>
     </div>
   )
 }
 
-function render(suggestions: readonly string[], initialInputValue = '') {
+function render(
+  suggestions: readonly string[],
+  initialInputValue = '',
+  size: 'desktop' | 'phone' = 'desktop',
+) {
   root = createRoot(container)
   act(() =>
     root?.render(
       <Harness
         initialInputValue={initialInputValue}
+        size={size}
         suggestions={suggestions}
       />,
     ),
@@ -55,6 +85,9 @@ function render(suggestions: readonly string[], initialInputValue = '') {
 function suggestionState() {
   const input = container.querySelector('[role="combobox"]')
   const firstOption = container.querySelector('[role="option"]')
+  const selectedOption = container.querySelector(
+    '[role="option"][aria-selected="true"]',
+  )
   return {
     options: Array.from(container.querySelectorAll('[role="option"]')).map(
       (option) => option.textContent,
@@ -62,7 +95,7 @@ function suggestionState() {
     expanded: input?.getAttribute('aria-expanded'),
     activeOptionMatchesFirstOption:
       input?.getAttribute('aria-activedescendant') === firstOption?.id,
-    selectedOption: firstOption?.textContent,
+    selectedOption: selectedOption?.textContent,
   }
 }
 
@@ -80,6 +113,43 @@ function addedLabelState() {
     changes,
     input: input?.value,
     hasFocus: document.activeElement === input,
+  }
+}
+
+function tabState() {
+  return {
+    changes,
+    activeLabel: document.activeElement?.getAttribute('aria-label'),
+    listIsOpen: container.querySelector('[role="listbox"]') !== null,
+  }
+}
+
+function computedLabelInputStyle() {
+  const input = container.querySelector<HTMLInputElement>('[role="combobox"]')
+  if (input === null) return null
+  const style = getComputedStyle(input)
+  return {
+    borderColor: style.borderColor,
+    backgroundColor: style.backgroundColor,
+    fontSize: style.fontSize,
+    width: style.width,
+    minWidth: style.minWidth,
+  }
+}
+
+function labelInputStylePair(idle: unknown, focused: unknown) {
+  return { idle, focused }
+}
+
+function paddingClickState() {
+  return {
+    changes,
+    input:
+      container.querySelector<HTMLInputElement>('[role="combobox"]')?.value,
+    hasFocus:
+      document.activeElement ===
+      container.querySelector<HTMLInputElement>('[role="combobox"]'),
+    listIsOpen: container.querySelector('[role="listbox"]') !== null,
   }
 }
 
@@ -138,6 +208,35 @@ it('adds a clicked suggestion without adding the draft query on blur', async () 
     changes: [['settings', 'security']],
     input: '',
     hasFocus: true,
+  })
+})
+
+it('keeps the next field as the Tab destination while suggestions are open', async () => {
+  render(['security', 'server'])
+  await act(async () => {
+    await page.getByRole('combobox', { name: 'Add label' }).fill('sec')
+    await userEvent.keyboard('{Tab}')
+  })
+
+  expect(tabState()).toEqual({
+    changes: [['settings', 'sec']],
+    activeLabel: 'Add assignee',
+    listIsOpen: false,
+  })
+})
+
+it('keeps the query when the pointer presses the suggestion list padding', async () => {
+  render(['security', 'server'])
+  await act(async () => {
+    await page.getByRole('combobox', { name: 'Add label' }).fill('sec')
+    await page.getByRole('listbox').click({ position: { x: 2, y: 2 } })
+  })
+
+  expect(paddingClickState()).toEqual({
+    changes: [],
+    input: 'sec',
+    hasFocus: true,
+    listIsOpen: true,
   })
 })
 
@@ -211,4 +310,53 @@ it('adds free text with Enter when there are no suggestions', async () => {
   })
 
   expect(changes).toEqual([['settings', 'unlisted-label']])
+})
+
+it('uses the desktop label colors when idle and focused', () => {
+  render(['security'])
+  const idleStyle = computedLabelInputStyle()
+  act(() => {
+    container.querySelector<HTMLInputElement>('[role="combobox"]')?.focus()
+  })
+
+  expect(labelInputStylePair(idleStyle, computedLabelInputStyle())).toEqual({
+    idle: {
+      borderColor: 'rgb(63, 63, 70)',
+      backgroundColor: 'rgb(10, 10, 10)',
+      fontSize: '12px',
+      width: '120px',
+      minWidth: '100px',
+    },
+    focused: {
+      borderColor: 'rgb(250, 250, 250)',
+      backgroundColor: 'rgb(10, 10, 10)',
+      fontSize: '12px',
+      width: '120px',
+      minWidth: '100px',
+    },
+  })
+})
+
+it('uses the desktop bright border for an expanded suggestion list without focus', () => {
+  render(['security'], 'se')
+
+  expect(computedLabelInputStyle()).toEqual({
+    borderColor: 'rgb(250, 250, 250)',
+    backgroundColor: 'rgb(10, 10, 10)',
+    fontSize: '12px',
+    width: '120px',
+    minWidth: '100px',
+  })
+})
+
+it('keeps the phone label input at 16px and 96px wide', () => {
+  render(['security'], 'se', 'phone')
+
+  expect(computedLabelInputStyle()).toEqual({
+    borderColor: 'rgb(250, 250, 250)',
+    backgroundColor: 'rgb(10, 10, 10)',
+    fontSize: '16px',
+    width: '96px',
+    minWidth: '0px',
+  })
 })
