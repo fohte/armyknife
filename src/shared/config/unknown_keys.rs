@@ -1,3 +1,4 @@
+use super::work_type::log_unknown_icon_names;
 use super::{Config, LayoutNode};
 
 pub(super) fn deserialize_config_value(
@@ -9,6 +10,7 @@ pub(super) fn deserialize_config_value(
     unknown_paths.dedup();
     result.map(|mut config: Config| {
         config.agent.apply_profile_overrides(chrono::Utc::now());
+        log_unknown_icon_names(&config);
         (config, unknown_paths)
     })
 }

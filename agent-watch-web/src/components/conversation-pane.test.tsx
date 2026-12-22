@@ -6502,34 +6502,45 @@ it('shows terminal guidance for an unanswered question without a request ID', ()
   })
 })
 
-it('does not show terminal guidance for a cancelled question', () => {
+it('offers no way to answer a cancelled question', () => {
   const onAction = vi.fn(() => Promise.resolve(true))
   const cancelledQuestion: ChatItem = {
     type: 'question',
+    requestId: 'ask-request-cancelled',
     cancelled: true,
     questions: [questionPrompt],
   }
   renderView(onAction, session, undefined, [cancelledQuestion])
+  const row = requireElement(
+    container.querySelector<HTMLButtonElement>('.chat-ended-question-toggle'),
+  )
+
+  act(() => {
+    row.click()
+  })
+  dispatchKeyInAct(row, '1')
+  dispatchKeyInAct(row, 'Escape')
 
   const snapshot = () => ({
-    unansweredQuestionCount: container.querySelectorAll(
-      '.chat-question-card[data-has-unanswered-question="true"]',
-    ).length,
+    pendingQuestionCards: container.querySelectorAll('.chat-question-card')
+      .length,
     terminalMessage: container.querySelector(
       '.conversation-terminal-fallback span',
     )?.textContent,
-    choiceButtons: Array.from(
-      container.querySelectorAll<HTMLButtonElement>(
-        '.chat-question-choices button',
+    endedCardControls: Array.from(
+      container.querySelectorAll(
+        '.chat-ended-question-card :is(button, input, textarea)',
       ),
-      (button) => button.disabled,
+      (control) => control.textContent,
     ),
     actionCalls: onAction.mock.calls,
   })
   expect(snapshot()).toEqual({
-    unansweredQuestionCount: 0,
+    pendingQuestionCards: 0,
     terminalMessage: undefined,
-    choiceButtons: [true, true],
+    endedCardControls: [
+      'Question ended · No answerWhich cache window should be used?',
+    ],
     actionCalls: [],
   })
 })
@@ -11533,11 +11544,10 @@ it('opens DraftFocus and exits Review after a draft load failure', async () => {
     () => container.querySelector('.review-document-panel') !== null,
   )
   expect(reviewRestored).toBe(true)
-  const queuedDraftTab = requireElement(
-    container.querySelectorAll<HTMLButtonElement>('.review-document-tab')[1] ??
-      null,
+  const nextDraft = requireElement(
+    container.querySelector<HTMLButtonElement>('[aria-label="Next draft"]'),
   )
-  await act(async () => userEvent.click(queuedDraftTab))
+  await act(async () => userEvent.click(nextDraft))
   const draftErrorShown = await waitForState(
     () => container.querySelector('[role="alert"]') !== null,
   )

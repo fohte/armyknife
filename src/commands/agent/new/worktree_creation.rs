@@ -10,10 +10,16 @@ use super::worktree::{
     BranchRollback, WorktreeAddMode, add_worktree_for_branch, git_worktree_add, repo_branch_exists,
     rollback_worktree,
 };
+use super::worktree_reuse_guard::ensure_worktree_is_free;
 use crate::commands::agent::error::CcError;
+use crate::commands::agent::store;
+use crate::commands::agent::worktree_usage::tmux_pane_liveness;
 use crate::infra::git::cmd::run_git;
 use crate::infra::git::fetch_with_prune;
-use crate::infra::git::{WorktreeCreationLock, get_main_branch_for_repo, open_repo_at};
+use crate::infra::git::{
+    WorktreeCreationLock, WorktreeLaunchMarker, get_main_branch_for_repo, open_repo_at,
+    worktree_git_dir,
+};
 use crate::shared::config::{Config, ResolvedLaunchOptions};
 use crate::shared::env_var::EnvVars;
 use crate::shared::hooks;
@@ -209,6 +215,12 @@ pub(super) fn run_worktree_creation(
             (branch, Some(base_branch), branch_rollback)
         }
         WorktreeAction::Reuse(linked_worktree) => {
+            ensure_worktree_is_free(
+                &linked_worktree.path,
+                &worktree_git_dir(&linked_worktree.path)?,
+                store::list_sessions,
+                tmux_pane_liveness(),
+            )?;
             selected_worktree_dir = linked_worktree.path;
             selected_worktree_name = linked_worktree.name;
             (
@@ -295,6 +307,14 @@ pub(super) fn run_worktree_creation(
 
     let launch_options = super::launch_options::resolve_launch_options(&args.common, config)?;
 
+    // The marker only prevents a duplicate launch, so this one proceeds without it.
+    let launch_marker = worktree_git_dir(&selected_worktree_dir)
+        .and_then(|git_dir| WorktreeLaunchMarker::place(&git_dir))
+        .inspect_err(|error| {
+            eprintln!("warning: failed to mark the worktree as launching: {error:#}");
+        })
+        .ok();
+
     drop(creation_lock);
 
     // Setup tmux window using config layout
@@ -312,6 +332,9 @@ pub(super) fn run_worktree_creation(
         }),
         config,
     )?;
+    if let Some(marker) = launch_marker {
+        marker.finish();
+    }
 
     let suffix = if background { " (background)" } else { "" };
     let action = if reused_worktree { "Reused" } else { "Created" };

@@ -10,7 +10,7 @@ The server listens on `127.0.0.1:4317` by default. Use `a agent watch-web --help
 
 ## Using the interface
 
-The Inbox groups sessions by whether they need action, are later, waiting, in progress, or done. The Board groups sessions by project and can hide quiet projects. Open a session to inspect its conversation and use the available actions for messages, permission requests, questions, proposals, and todos. A permission-denied card can approve a one-time retry only when Claude Code supplied a classifier verdict; without a verdict, the card is display-only and folds to one line once Claude's own retry succeeds.
+The Inbox groups sessions by whether they need action, are later, waiting, in progress, or done. The Board groups sessions by project and can hide quiet projects. Session rows show the configured [work type icon](work-types.md#display-settings). Open a session to inspect its conversation and use the available actions for messages, permission requests, questions, proposals, and todos. A permission-denied card can approve a one-time retry only when Claude Code supplied a classifier verdict; without a verdict, the card is display-only and folds to one line once Claude's own retry succeeds.
 
 For a session with a persistent work type, the session usage row below the input shows its role and whether skill injection is pending, in progress, or has failed. Open the role status to inspect the skill path, versions, injection time, or error. Choose **Work type** from the session actions menu to assign one of the work types configured for that session's repository, or clear its role. Changes take effect on the next hook; watch-web does not send a prompt or signal the session. The injection state refreshes when the conversation opens and when an existing session update arrives. If the session is idle, a changed `SKILL.md` is not reflected until the state next refreshes. See [persistent work types](work-types.md#persistent-work-types) for status meanings and delivery behavior.
 
@@ -64,7 +64,7 @@ For local browser access, watch-web uses the registered local URL. Remote browse
 
 ## Usage and quota panel
 
-The panel shows per-session usage and the latest Claude Code and Codex quota snapshots. Claude Code status-line integrations can record usage with `a agent hook usage record`; see that command's `--help` for its input contract. The previous `a agent usage record` form remains accepted during migration.
+The panel shows per-session usage and the latest Claude Code and Codex quota snapshots. Claude Code status-line integrations can record usage with `a agent hook usage record`; see that command's `--help` for its input contract.
 
 To include account quotas from CLIProxyAPI, set both `ARMYKNIFE_CLIPROXYAPI_URL` and `ARMYKNIFE_CLIPROXYAPI_API_KEY` before starting watch-web. The URL is the CLIProxyAPI server root. Account quotas show their last recorded observation, so values can be stale for accounts that have not handled a request recently. API errors appear separately from the direct engine quotas.
 

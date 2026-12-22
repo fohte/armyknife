@@ -28,11 +28,6 @@
   margin-top: 3px;
 }
 
-.session-row-content.density-compact-phone .session-role-icon svg {
-  width: 13.5px;
-  height: 13.5px;
-}
-
 .session-row-status {
   display: inline-grid;
   width: 14px;
@@ -199,14 +194,23 @@
 }
 
 .session-row-content .session-role-icon {
-  display: inline-flex;
+  display: inline-grid;
+  width: 1em;
+  height: 1em;
   flex: none;
+  place-items: center;
   color: var(--aw-text-secondary);
+  font-size: 12.5px;
 }
 
-.session-row-content.density-full .session-role-icon svg {
-  width: 12.5px;
-  height: 12.5px;
+.session-row-content.density-compact-phone .session-role-icon,
+.session-row-content.is-mobile .session-role-icon {
+  font-size: 13.5px;
+}
+
+/* codicon.css fixes the size at 16px. */
+.session-row-content .session-role-icon .codicon {
+  font-size: inherit;
 }
 
 .session-row-content .session-engine,
@@ -281,9 +285,4 @@
 .session-row-content.is-mobile .session-age,
 .session-row-content.is-mobile .session-meta-line {
   font-size: 12.5px;
-}
-
-.session-row-content.is-mobile.density-full .session-role-icon svg {
-  width: 13.5px;
-  height: 13.5px;
 }

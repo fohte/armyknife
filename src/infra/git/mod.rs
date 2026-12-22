@@ -14,6 +14,7 @@ mod repo;
 #[cfg(test)]
 pub mod test_utils;
 mod worktree_creation_lock;
+mod worktree_launch_marker;
 
 pub use branch::{
     MergeStatus, find_base_branch, get_merge_status, get_merge_status_for_repo,
@@ -27,3 +28,6 @@ pub use repo::{
     open_repo_at, parse_repo,
 };
 pub(crate) use worktree_creation_lock::WorktreeCreationLock;
+pub(crate) use worktree_launch_marker::{
+    WorktreeLaunchMarker, has_recent_launch, worktree_git_dir,
+};

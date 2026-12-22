@@ -51,18 +51,16 @@ pub fn run(args: &ParentNotificationArgs) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use clap::Parser;
-    use rstest::rstest;
 
-    use crate::commands::agent::AgentCommands;
+    use crate::commands::agent::{AgentCommands, InternalCommands};
 
-    #[rstest]
-    #[case::canonical("parent-notification")]
-    #[case::legacy_alias("unreported-stop-notification")]
-    fn parses_dash_prefixed_notification_message(#[case] command_name: &str) {
+    #[test]
+    fn parses_dash_prefixed_notification_message() {
         let cli = crate::cli::Cli::try_parse_from([
             "a",
             "agent",
-            command_name,
+            "internal",
+            "parent-notification",
             "--session-id",
             "example-session",
             "--recipient-session-id",
@@ -72,8 +70,8 @@ mod tests {
         ])
         .expect("notification arguments should parse");
 
-        let crate::cli::Commands::Agent(AgentCommands::Compatibility(
-            super::super::compat::CompatCommands::ParentNotification(args),
+        let crate::cli::Commands::Agent(AgentCommands::Internal(
+            InternalCommands::ParentNotification(args),
         )) = cli.command
         else {
             panic!("CLI should parse a parent notification");

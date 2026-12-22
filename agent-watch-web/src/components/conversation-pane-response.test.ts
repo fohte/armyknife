@@ -429,15 +429,31 @@ it.each([
 it.each([
   {
     name: 'a tree node with vibe mode',
-    vibeMode: { mode: 'enabled' },
+    fields: { vibeMode: { mode: 'enabled' } },
     expected: true,
   },
   {
     name: 'a tree node without vibe mode',
-    vibeMode: undefined,
+    fields: {},
     expected: false,
   },
-])('validates $name', ({ vibeMode, expected }) => {
+  {
+    name: 'a tree node with a work type display',
+    fields: {
+      vibeMode: { mode: 'enabled' },
+      workTypeDisplay: { icon: 'book', color: null },
+    },
+    expected: true,
+  },
+  {
+    name: 'a tree node with a work type display missing its icon',
+    fields: {
+      vibeMode: { mode: 'enabled' },
+      workTypeDisplay: { color: null },
+    },
+    expected: false,
+  },
+])('validates $name', ({ fields, expected }) => {
   expect(
     isSessionTreeResponse({
       revision: 7,
@@ -453,7 +469,7 @@ it.each([
           elapsedSeconds: 0,
           task: null,
           repo: 'sample/repo',
-          ...(vibeMode === undefined ? {} : { vibeMode }),
+          ...fields,
           pullRequest: null,
         },
       ],

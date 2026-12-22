@@ -572,15 +572,38 @@ it('shows the unsaved state before the review actions', () => {
   )
 })
 
-it('shows the issue heading without a draft tab row when one draft is open', () => {
-  const summary = {
-    id: 'fixture-issue-comment',
+it.each([
+  {
+    name: 'an issue comment',
     kind: 'issue_comment' as const,
     target: {
       repository: 'example/web-app',
       issueNumber: 412,
       title: 'Delivery checks fail on the fourth attempt',
     },
+    expected: {
+      kind: 'Issue comment',
+      target: 'example/web-app #412',
+      title: '#412 Delivery checks fail on the fourth attempt',
+      description: 'New comment on this issue',
+    },
+  },
+  {
+    name: 'a new issue draft',
+    kind: 'draft' as const,
+    target: { repository: 'example/web-app' },
+    expected: {
+      kind: 'New issue',
+      target: 'example/web-app',
+      title: 'Limit delivery retries',
+      description: undefined,
+    },
+  },
+])('shows the heading of $name', ({ kind, target, expected }) => {
+  const summary = {
+    id: 'fixture-heading',
+    kind,
+    target,
     startedAt: Date.now() - 180_000,
     isEditor: true,
     canSave: true,
@@ -591,15 +614,13 @@ it('shows the issue heading without a draft tab row when one draft is open', () 
     root?.render(
       <ReviewDocumentPanel
         summary={summary}
-        summaries={[summary]}
-        frontmatter={{}}
+        frontmatter={{ title: 'Limit delivery retries' }}
         body="Fixture body."
       />,
     ),
   )
 
   const snapshot = () => ({
-    tabs: container.querySelectorAll('.review-document-tabs').length,
     kind: container.querySelector('.review-document-kind')?.textContent,
     target: container.querySelector('.review-document-target')?.textContent,
     title: container.querySelector('.review-document-title')?.textContent,
@@ -610,11 +631,7 @@ it('shows the issue heading without a draft tab row when one draft is open', () 
   })
 
   expect(snapshot()).toEqual({
-    tabs: 0,
-    kind: 'Issue comment',
-    target: 'example/web-app #412',
-    title: '#412 Delivery checks fail on the fourth attempt',
-    description: 'New comment on this issue',
+    ...expected,
     status: 'In the editor · 3m',
   })
 })
@@ -682,7 +699,6 @@ it('shows issue fields as typed metadata before the Markdown body', () => {
     root?.render(
       <ReviewDocumentPanel
         summary={summary}
-        summaries={[summary]}
         relatedIssueTitles={{
           'example/web-app#390': 'Retry notifications after a delivery failure',
           'example/web-app#413': 'Retry pending notification deliveries',
@@ -810,7 +826,6 @@ it('keeps malformed issue references visible as plain text', () => {
     root?.render(
       <ReviewDocumentPanel
         summary={summary}
-        summaries={[summary]}
         frontmatter={{
           title: 'Notifications stop after several deliveries',
           labels: [],
@@ -888,7 +903,7 @@ it.each([
     },
   },
   {
-    name: 'Edit keeps issue metadata and submit editable',
+    name: 'Edit keeps issue metadata editable without a submit field',
     view: 'edit' as const,
     expected: {
       title: 'Sample issue title',
@@ -902,9 +917,8 @@ it.each([
         assignees: true,
         parentIssue: true,
         subIssues: true,
-        submit: true,
       },
-      submit: true,
+      submit: false,
     },
   },
 ])('renders a new issue draft where $name', ({ view, expected }) => {
@@ -985,15 +999,8 @@ it.each([
           subIssues:
             fields?.querySelector('button[aria-label="Add sub-issue"]') !==
             null,
-          submit:
-            container.querySelector<HTMLInputElement>(
-              '.review-document-fields input[aria-label="submit"]',
-            )?.disabled === false,
         },
-        submit:
-          container.querySelector<HTMLInputElement>(
-            '.review-document-fields input[aria-label="submit"]',
-          ) !== null,
+        submit: container.querySelector('input[aria-label="submit"]') !== null,
       }
     }
 
@@ -1041,7 +1048,6 @@ it('saves pending issue metadata when Save is clicked', async () => {
     return (
       <ReviewDocumentPanel
         summary={summary}
-        summaries={[summary]}
         frontmatter={frontmatter}
         body={body}
         onFrontmatterChange={setFrontmatter}
@@ -1108,7 +1114,6 @@ it('keeps the issue milestone available in Edit mode', () => {
   const renderPanel = (view: 'preview' | 'edit') => (
     <ReviewDocumentPanel
       summary={summary}
-      summaries={[summary]}
       frontmatter={frontmatter}
       body="Fixture issue body."
       view={view}
@@ -1352,7 +1357,6 @@ it('shows an issue comment body without its file metadata', () => {
     root?.render(
       <ReviewDocumentPanel
         summary={summary}
-        summaries={[summary]}
         frontmatter={null}
         body={
           '<!-- author: sample-reviewer -->\n<!-- createdAt: 2026-11-24T02:40:00Z -->\n<!-- updatedAt: 2026-11-24T02:40:00Z -->\n<!-- id: comment-node -->\n<!-- databaseId: 506 -->\n\nCould we retry the pending delivery after a short delay?'
@@ -1432,7 +1436,6 @@ Please keep this delay configurable.
     root?.render(
       <ReviewDocumentPanel
         summary={summary}
-        summaries={[summary]}
         frontmatter={{ submit: false }}
         body={body}
       />,
@@ -1541,7 +1544,6 @@ A second reviewer requests a follow-up.
     root?.render(
       <ReviewDocumentPanel
         summary={summary}
-        summaries={[summary]}
         frontmatter={{ submit: false }}
         body={body}
       />,
@@ -1788,113 +1790,6 @@ This reply remains readable when its lines wrap on a phone.`
   }
 })
 
-it('shows flat tabs with square editor and queued markers for multiple drafts', () => {
-  const summaries = [
-    {
-      id: 'fixture-issue-comment',
-      kind: 'issue_comment' as const,
-      target: { repository: 'example/web-app', issueNumber: 412 },
-      isEditor: true,
-      canSave: true,
-      canFinish: true,
-    },
-    {
-      id: 'fixture-pr-draft',
-      kind: 'pr_draft' as const,
-      target: { repository: 'example/web-app', branch: 'feature/retry-limit' },
-      isEditor: false,
-      canSave: false,
-      canFinish: false,
-    },
-    {
-      id: 'fixture-review-replies',
-      kind: 'review_replies' as const,
-      target: { pullRequestNumber: 2049, threadCount: 2 },
-      isEditor: false,
-      canSave: false,
-      canFinish: false,
-    },
-    {
-      id: 'fixture-draft',
-      kind: 'draft' as const,
-      target: { path: 'docs/retry-plan.md' },
-      isEditor: false,
-      canSave: false,
-      canFinish: false,
-    },
-  ]
-  const firstSummary = summaries[0]
-  if (firstSummary === undefined) {
-    throw new Error('The issue comment fixture was not created.')
-  }
-  root = createRoot(container)
-  act(() =>
-    root?.render(
-      <ReviewDocumentPanel
-        summary={firstSummary}
-        summaries={summaries}
-        frontmatter={{}}
-        body="Fixture body."
-      />,
-    ),
-  )
-
-  const snapshot = () => ({
-    order: Array.from(
-      container.querySelector('.review-document-panel')?.children ?? [],
-      (child) => child.className,
-    ),
-    role: container
-      .querySelector('.review-document-tabs')
-      ?.getAttribute('role'),
-    tabs: Array.from(
-      container.querySelectorAll<HTMLButtonElement>('.review-document-tab'),
-      (tab) => ({
-        selected: tab.getAttribute('aria-selected'),
-        kind: tab.querySelector('.review-document-tab-kind')?.textContent,
-        target: tab.querySelector('.review-document-tab-target')?.textContent,
-        marker: tab.querySelector('.review-document-dot')?.className,
-      }),
-    ),
-  })
-
-  expect(snapshot()).toEqual({
-    order: [
-      'review-document-tabs',
-      'review-document-header',
-      'review-document-content',
-      'review-document-actions review-document-direct-actions',
-    ],
-    role: 'tablist',
-    tabs: [
-      {
-        selected: 'true',
-        kind: 'Issue comment',
-        target: '#412',
-        marker: 'review-document-dot review-document-dot--editor',
-      },
-      {
-        selected: 'false',
-        kind: 'PR draft',
-        target: 'feature/retry-limit',
-        marker: 'review-document-dot',
-      },
-      {
-        selected: 'false',
-        kind: 'Review replies',
-        target: 'PR #2049',
-        marker: 'review-document-dot',
-      },
-      {
-        selected: 'false',
-        kind: 'Draft',
-        target: 'retry-plan.md',
-        marker: 'review-document-dot',
-      },
-    ],
-  })
-})
-
 it('places the Full width action before Preview and Edit without framing the preview', () => {
   root = createRoot(container)
   act(() =>
@@ -1908,7 +1803,6 @@ it('places the Full width action before Preview and Edit without framing the pre
           canSave: true,
           canFinish: true,
         }}
-        summaries={[]}
         frontmatter={{}}
         body="Fixture body."
       />,
@@ -1999,7 +1893,6 @@ it('starts the comparison below the draft status row without the title input', (
     root?.render(
       <ReviewDocumentPanel
         summary={summary}
-        summaries={[summary]}
         frontmatter={{ title: 'My draft' }}
         body="## Why\nMy reason."
         conflict="compare"
@@ -2401,7 +2294,6 @@ it('keeps a queued draft readable while disabling editing and review actions', a
     return (
       <ReviewDocumentPanel
         summary={summary}
-        summaries={[summary]}
         canSave={false}
         canFinish={false}
         frontmatter={{ title: 'Queued title', enabled: true }}
@@ -2771,26 +2663,26 @@ it('keeps new issue draft controls reachable in a short desktop panel', async ()
   const content = container.querySelector<HTMLElement>(
     '.review-document-content',
   )
-  const submit = container.querySelector<HTMLInputElement>(
-    '.review-document-fields input[aria-label="submit"]',
+  const lastField = container.querySelector<HTMLButtonElement>(
+    '.review-document-issue-sub-items > button',
   )
   const bodyToolbar = container.querySelector<HTMLElement>(
     '.review-document-body-toolbar',
   )
-  if (content === null || submit === null || bodyToolbar === null) {
+  if (content === null || lastField === null || bodyToolbar === null) {
     throw new Error('The short desktop issue draft layout was not rendered.')
   }
 
   content.scrollTop = content.scrollHeight
   const contentRect = content.getBoundingClientRect()
-  const submitRect = submit.getBoundingClientRect()
+  const lastFieldRect = lastField.getBoundingClientRect()
   const bodyToolbarRect = bodyToolbar.getBoundingClientRect()
   const snapshot = () => ({
     overflowY: getComputedStyle(content).overflowY,
     canScroll: content.scrollHeight > content.clientHeight,
-    submitReachable:
-      submitRect.top >= contentRect.top &&
-      submitRect.bottom <= contentRect.bottom,
+    lastFieldReachable:
+      lastFieldRect.top >= contentRect.top &&
+      lastFieldRect.bottom <= contentRect.bottom,
     bodyToolbarReachable:
       bodyToolbarRect.top >= contentRect.top &&
       bodyToolbarRect.bottom <= contentRect.bottom,
@@ -2798,19 +2690,15 @@ it('keeps new issue draft controls reachable in a short desktop panel', async ()
   expect(snapshot()).toEqual({
     overflowY: 'auto',
     canScroll: true,
-    submitReachable: true,
+    lastFieldReachable: true,
     bodyToolbarReachable: true,
   })
 })
 
-it('keeps the approval checkbox available for a new issue draft', async () => {
-  const finishSnapshots: JsonValue[] = []
-  function NewIssueDraftHarness() {
-    const [frontmatter, setFrontmatter] = useState<JsonValue>({
-      title: 'Fixture issue title',
-      submit: false,
-    })
-    return (
+it('creates a new issue draft or sends it back through its action buttons', async () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
       <ReviewDocumentPanel
         summary={{
           id: 'fixture-new-issue',
@@ -2820,26 +2708,82 @@ it('keeps the approval checkbox available for a new issue draft', async () => {
           canSave: true,
           canFinish: true,
         }}
-        frontmatter={frontmatter}
+        frontmatter={{ title: 'Fixture issue title', submit: false }}
         body="Fixture issue body"
-        view="edit"
-        onFrontmatterChange={setFrontmatter}
-        onFinish={() => finishSnapshots.push(frontmatter)}
-      />
-    )
-  }
-
-  root = createRoot(container)
-  act(() => root?.render(<NewIssueDraftHarness />))
+        isMobile
+        onSubmit={(action) => directActions.push(action)}
+        onFinish={() => directActions.push('send_back')}
+      />,
+    ),
+  )
 
   await act(async () => {
-    await page.getByRole('checkbox', { name: 'submit' }).click()
-    await page.getByRole('button', { name: 'Finish' }).click()
+    await page.getByRole('button', { name: 'Create issue' }).click()
+    await page.getByRole('button', { name: 'Send back' }).click()
   })
+  const snapshot = () => ({
+    buttons: Array.from(
+      container.querySelectorAll<HTMLButtonElement>(
+        '.review-document-direct-button-row button',
+      ),
+      (button) => ({
+        label: button.textContent,
+        primary: button.classList.contains('review-document-finish'),
+      }),
+    ),
+    help: container.querySelector('.review-document-direct-help')?.textContent,
+    actions: directActions,
+  })
+  expect(snapshot()).toEqual({
+    buttons: [
+      { label: 'Send back', primary: false },
+      { label: 'Create issue', primary: true },
+    ],
+    help: 'Create issue creates it on sample-owner/sample-repository right away. Send back returns your edits to the session.',
+    actions: ['create_issue', 'send_back'],
+  })
+})
 
-  expect(finishSnapshots).toEqual([
-    { title: 'Fixture issue title', submit: true },
-  ])
+it('dims the buttons and says it is creating while the issue is created', () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={{
+          id: 'fixture-new-issue',
+          kind: 'draft',
+          target: { repository: 'sample-owner/sample-repository' },
+          isEditor: true,
+          canSave: true,
+          canFinish: true,
+        }}
+        frontmatter={{ title: 'Fixture issue title', submit: false }}
+        body="Fixture issue body"
+        isMobile
+        status="submitting"
+        pendingAction="create_issue"
+      />,
+    ),
+  )
+
+  const row = container.querySelector<HTMLElement>(
+    '.review-document-direct-button-row',
+  )
+  const snapshot = () => ({
+    opacity: row === null ? null : getComputedStyle(row).opacity,
+    buttons: Array.from(row?.querySelectorAll('button') ?? [], (button) => ({
+      label: button.textContent,
+      disabled: button.disabled,
+      opacity: getComputedStyle(button).opacity,
+    })),
+  })
+  expect(snapshot()).toEqual({
+    opacity: '0.5',
+    buttons: [
+      { label: 'Send back', disabled: true, opacity: '1' },
+      { label: 'Creating issue…', disabled: true, opacity: '1' },
+    ],
+  })
 })
 
 it.each([

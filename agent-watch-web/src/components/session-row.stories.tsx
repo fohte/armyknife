@@ -8,6 +8,7 @@ const session: Session = {
   category: 'needs_action',
   engine: 'claude',
   workType: 'development',
+  workTypeDisplay: { icon: 'code', color: '#8ab4f8' },
   isPaused: false,
   kind: 'Question',
   title: 'Update retry handling',
@@ -207,10 +208,22 @@ export const VibeInheritedSession: Story = {
 }
 
 export const CompactSessionWithoutRole: Story = {
-  name: 'A compact row keeps its role icon slot when no role is assigned',
+  name: 'A compact row without a role shows the fallback icon in gray',
   args: {
     density: 'compact',
-    session: { ...session, workType: null },
+    session: {
+      ...session,
+      workType: null,
+      workTypeDisplay: { icon: 'ellipsis', color: null },
+    },
+  },
+}
+
+export const CompactSessionWithoutRoleIcon: Story = {
+  name: 'A compact row keeps an empty role icon slot when no icon is available',
+  args: {
+    density: 'compact',
+    session: { ...session, workType: null, workTypeDisplay: null },
   },
 }
 

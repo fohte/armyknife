@@ -8,6 +8,10 @@ import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react'
 import { numberShortcutChoice } from '#components/conversation-keyboard'
 import { MarkdownMessage } from '#components/markdown-message'
 import { OpenInTerminalAction } from '#components/open-in-terminal-action'
+import {
+  questionPromptHeader,
+  recordedChoiceLabels,
+} from '#components/question-prompt'
 import { QuestionSendError } from '#components/question-send-error'
 import { cardDraftStorageKey, useDraft } from '#components/use-composer-draft'
 import type { OpenInTerminalStatus, QuestionPrompt } from '#types'
@@ -17,7 +21,6 @@ type QuestionCardProps = {
   requestId?: string
   questions: QuestionPrompt[]
   defaultAnswers?: Record<string, string>
-  cancelled?: boolean
   canAnswer: boolean
   isMobile: boolean
   showTerminalFallback: boolean
@@ -49,7 +52,6 @@ export function QuestionCard({
   requestId,
   questions,
   defaultAnswers = {},
-  cancelled = false,
   canAnswer,
   isMobile,
   showTerminalFallback,
@@ -219,7 +221,11 @@ export function QuestionCard({
     const onQuestionKeyDown = (event: WindowEventMap['keydown']) => {
       const targetElement =
         event.target instanceof HTMLElement ? event.target : null
-      const targetCard = targetElement?.closest('.chat-question-card') ?? null
+      // A number typed on an ended question must not answer a pending one.
+      const targetCard =
+        targetElement?.closest(
+          '.chat-question-card, .chat-ended-question-card',
+        ) ?? null
       const targetProposalCard =
         targetElement?.closest('.chat-proposal-card') ?? null
       if (targetCard === null && targetProposalCard !== null) return
@@ -274,7 +280,7 @@ export function QuestionCard({
     <article
       className="chat-question-card"
       data-has-unanswered-question={
-        !cancelled && questions.some((question) => question.answer === null)
+        questions.some((question) => question.answer === null)
           ? 'true'
           : undefined
       }
@@ -305,14 +311,7 @@ export function QuestionCard({
       {questions.map((question, questionIndex) => {
         const selectedChoices = selected[question.question] ?? []
         const hasRecordedAnswer = question.answer !== null
-        const recordedChoices =
-          question.answer === null
-            ? []
-            : question.answer
-                .split(', ')
-                .filter((label) =>
-                  question.choices.some((choice) => choice.label === label),
-                )
+        const recordedChoices = recordedChoiceLabels(question)
         const selectedLabels =
           selectedChoices.length > 0 ? selectedChoices : recordedChoices
         const draftId = `${inputId}-${String(questionIndex)}`
@@ -322,11 +321,7 @@ export function QuestionCard({
             className="chat-question-prompt"
             key={`${String(questionIndex)}-${question.question}`}
           >
-            <h3>
-              {question.header === undefined || question.header.length === 0
-                ? `Question ${String(questionIndex + 1)}`
-                : question.header}
-            </h3>
+            <h3>{questionPromptHeader(question, questionIndex)}</h3>
             <MarkdownMessage className="chat-question-text">
               {question.question}
             </MarkdownMessage>

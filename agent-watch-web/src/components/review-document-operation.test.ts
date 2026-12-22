@@ -112,7 +112,6 @@ it.each([
       steps: { 'ready-for-translation': false, submit: true },
     },
     translate: true,
-    preserveSubmit: false,
     expected: {
       submit: false,
       steps: { 'ready-for-translation': true, submit: false },
@@ -125,23 +124,19 @@ it.each([
       steps: { 'ready-for-translation': true, submit: true },
     },
     translate: false,
-    preserveSubmit: false,
     expected: {
       submit: false,
       steps: { 'ready-for-translation': false, submit: false },
     },
   },
   {
-    name: 'preserves issue approval when finishing a new issue draft',
+    name: 'clears the approval of a new issue draft that is sent back',
     frontmatter: { title: 'Fixture issue title', submit: true },
     translate: false,
-    preserveSubmit: true,
-    expected: { title: 'Fixture issue title', submit: true },
+    expected: { title: 'Fixture issue title', submit: false },
   },
-])('$name', ({ frontmatter, translate, preserveSubmit, expected }) => {
-  expect(
-    frontmatterForReviewFinish(frontmatter, translate, preserveSubmit),
-  ).toEqual(expected)
+])('$name', ({ frontmatter, translate, expected }) => {
+  expect(frontmatterForReviewFinish(frontmatter, translate)).toEqual(expected)
 })
 
 it('keeps the approved frontmatter in sync with the loaded snapshot', async () => {
@@ -284,8 +279,8 @@ it.each([
     expectedNextStep: 'continue',
   },
   {
-    name: 'issue draft approval',
-    action: 'finish' as const,
+    name: 'issue creation',
+    action: 'create_issue' as const,
     summary: {
       id: 'fixture-review',
       kind: 'draft' as const,
@@ -294,9 +289,9 @@ it.each([
       canSave: true,
       canFinish: true,
     },
-    expectedLabel: 'Approve draft',
+    expectedLabel: 'Create issue',
     expectedStatus: 'draftConflict',
-    expectedTitle: 'Did not approve draft · draft was rewritten',
+    expectedTitle: 'Did not create issue · draft was rewritten',
     expectedNextStep: 'continue',
   },
   {

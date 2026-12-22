@@ -3,6 +3,7 @@ import type { ComponentType } from 'react'
 
 import { ReviewDocumentPanel } from '#components/review-document-panel'
 import type { ReviewDocumentSummary } from '#components/review-document-summary'
+import { ReviewDraftSwitcher } from '#components/review-draft-switcher'
 import { BackgroundTaskRowView } from '#components/running-task-row-view'
 import { RunningTasksPanelView } from '#components/running-tasks-panel-view'
 import { SessionStatusPanel } from '#components/session-status-panel'
@@ -105,7 +106,6 @@ const translationApprovalTabs = (size: 'desktop' | 'phone') =>
             content: (
               <ReviewDocumentPanel
                 summary={statusPrDraft}
-                summaries={[statusPrDraft]}
                 frontmatter={{
                   title: '再送の上限を設定で変えられるようにする',
                   steps: { 'ready-for-translation': false, submit: false },
@@ -157,7 +157,6 @@ export const ReviewDocumentIsActive: Story = {
         content: (
           <ReviewDocumentPanel
             summary={statusIssueComment}
-            summaries={[statusIssueComment]}
             frontmatter={{
               priority: 'normal',
               needsFollowUp: true,
@@ -173,7 +172,7 @@ export const ReviewDocumentIsActive: Story = {
 }
 
 export const ReviewShowsMultipleDrafts: Story = {
-  name: 'Several drafts include one waiting for the editor',
+  name: 'Several drafts put the switch row above the selected one',
   decorators: [reviewStatusViewport],
   args: {
     tabs: [
@@ -184,17 +183,22 @@ export const ReviewShowsMultipleDrafts: Story = {
         visible: true,
         showCount: true,
         content: (
-          <ReviewDocumentPanel
-            summary={statusIssueComment}
+          <ReviewDraftSwitcher
             summaries={[
               statusIssueComment,
               statusWaitingPrDraft,
               statusWaitingReplies,
               statusWaitingDraft,
             ]}
-            frontmatter={{ priority: 'normal', needsFollowUp: true }}
-            body={issueCommentBody}
-          />
+            selectedId={statusIssueComment.id}
+            onSelect={() => undefined}
+          >
+            <ReviewDocumentPanel
+              summary={statusIssueComment}
+              frontmatter={{ priority: 'normal', needsFollowUp: true }}
+              body={issueCommentBody}
+            />
+          </ReviewDraftSwitcher>
         ),
       },
     ],
@@ -216,7 +220,6 @@ export const ReviewShowsPullRequestDraft: Story = {
         content: (
           <ReviewDocumentPanel
             summary={statusPrDraft}
-            summaries={[statusPrDraft]}
             frontmatter={{
               title: '再送の上限を設定で変えられるようにする',
               labels: ['reliability'],
@@ -245,7 +248,6 @@ export const ReviewShowsEditMode: Story = {
         content: (
           <ReviewDocumentPanel
             summary={statusIssueComment}
-            summaries={[statusIssueComment]}
             frontmatter={{ priority: 'normal', needsFollowUp: true }}
             body={issueCommentBody}
             view="edit"

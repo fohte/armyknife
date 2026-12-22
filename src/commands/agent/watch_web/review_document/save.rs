@@ -1,4 +1,6 @@
+use axum::Json;
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 
 use crate::shared::human_in_the_loop::{
     LockGuard, ReviewDocumentOperationLock, finish_ack_fifo_path, finish_request_fifo_path,
@@ -15,11 +17,18 @@ pub(super) enum ReviewDocumentSaveError {
     RevisionConflict,
 }
 
-impl ReviewDocumentSaveError {
-    pub(super) fn status_code(self) -> StatusCode {
+impl IntoResponse for ReviewDocumentSaveError {
+    fn into_response(self) -> Response {
         match self {
-            Self::Status(status) => status,
-            Self::RevisionConflict => StatusCode::CONFLICT,
+            Self::Status(status) => status.into_response(),
+            Self::RevisionConflict => (
+                StatusCode::CONFLICT,
+                Json(serde_json::json!({
+                    "code": "review_document_changed",
+                    "error": "This draft changed after it was opened. Refresh the draft and try the action again."
+                })),
+            )
+                .into_response(),
         }
     }
 }

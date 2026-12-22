@@ -1,6 +1,6 @@
 # Session status and user requests
 
-Use session status to tell the user what is needed next, and use todos or proposals when a request should remain visible in the watch-web conversation.
+Use session status to tell the user what is needed next, and use todos or proposals when a request should remain visible in the watch-web conversation. In status notes and request text, write identifiers in the [reference notation](references.md).
 
 ## Session status
 

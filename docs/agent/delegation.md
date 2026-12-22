@@ -102,6 +102,4 @@ Codex does not provide Claude Code’s peer messaging path for native subagents.
 
 The hook starts a detached worker that waits for the specific child turn to finish, then queues its result for the parent thread. Codex starts that queued item after the parent becomes idle; it does not interrupt an active parent turn or wake armyknife’s `wait_agent`. The queued result identifies the child thread and turn and includes the final answer or failure reason. Long answers may be shortened, with a note to inspect the child turn for the complete result.
 
-The previous `a agent codex-subagent-stop` form remains accepted during migration.
-
 If the child turn is still unresolved when the worker stops checking, a later hook invocation can retry it. Repeated hook invocations for the same completed turn do not queue duplicate results. The parent status check and queue request are separate: if the parent reads the result from its native mailbox first, the queued item may still start an extra turn later. Codex cannot queue input to a parent that is itself a native multi-agent v2 subagent.
