@@ -189,11 +189,12 @@ export function useConversationScroll({
     const conversationLayoutChanged =
       movedChildren.size > 0 ||
       conversationResolutionChanged ||
-      hasConversationChildrenInsertedBeforeVisibleChild(
-        previousChildLayout,
-        currentChildLayout,
-        scrollBounds,
-      ) ||
+      (!followLatestRef.current &&
+        hasConversationChildrenInsertedBeforeVisibleChild(
+          previousChildLayout,
+          currentChildLayout,
+          scrollBounds,
+        )) ||
       hasConversationChildrenInsertedBeforePendingCards(
         previousChildLayout,
         currentChildLayout,
@@ -260,6 +261,9 @@ export function useConversationScroll({
           recentResolutionCards,
           preservePendingCards,
         )
+        if (preservationAnchor !== null) {
+          setAnchoredScrollTop(scrollContainer, preservationAnchor.scrollTop)
+        }
         preserveConversationChildren(
           previousChildLayout,
           readConversationChildLayout(scrollContainer),
