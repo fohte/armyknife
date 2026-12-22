@@ -5,6 +5,7 @@
 
 mod client;
 pub(crate) mod error;
+mod event_streams;
 #[cfg(test)]
 pub(crate) mod mock;
 mod pr;
@@ -15,6 +16,7 @@ mod repo;
 
 pub use client::GitHubClient;
 pub use error::GitHubError;
+pub use event_streams::{EventStream, StreamEvent};
 #[cfg(test)]
 pub use mock::{GitHubMockServer, RemoteComment, RemoteTimelineEvent};
 pub use pr::{

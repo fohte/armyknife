@@ -1,0 +1,307 @@
+//! GitHub Event Streams: subscribe to pull request changes and receive them over SSE.
+//!
+//! The API is in public preview:
+//! <https://docs.github.com/en/integrations/how-tos/using-github-event-streams>
+
+mod frame_reader;
+
+use std::time::Duration;
+
+use futures_util::{StreamExt, TryStreamExt};
+use reqwest::header::{ACCEPT, RETRY_AFTER};
+use reqwest::{RequestBuilder, Response, StatusCode};
+use serde::Deserialize;
+use serde_json::json;
+
+use self::frame_reader::{Frame, FrameReader, IDLE_TIMEOUT};
+use super::client::GitHubClient;
+use super::error::{Result, api_error_from_response};
+
+const MIN_RETRY_DELAY: Duration = Duration::from_secs(1);
+const MAX_RETRY_DELAY: Duration = Duration::from_secs(60);
+
+#[derive(Deserialize)]
+struct Subscription {
+    id: String,
+}
+
+impl GitHubClient {
+    /// Subscribe to state changes (merged, closed, reopened, ...) of the pull request at `pr_url`
+    /// and return the subscription ID. An existing subscription for it is returned as is.
+    ///
+    /// Transient failures are retried indefinitely, so an error means that retrying cannot help.
+    pub async fn create_event_subscription(&self, pr_url: &str) -> Result<String> {
+        let body = json!({
+            "resource_url": pr_url,
+            "event_types": ["com.github.pull_request.state.changed.v1"],
+        });
+        let response = send_with_backoff(&mut 0, || {
+            self.http.post(self.url("/event-subscriptions")).json(&body)
+        })
+        .await?;
+        Ok(response.json::<Subscription>().await?.id)
+    }
+
+    /// Delete a subscription. Its open streams stay open, so drop them first.
+    ///
+    /// Not retried: a subscription left behind expires within 24 hours.
+    pub async fn delete_event_subscription(&self, id: &str) -> Result<()> {
+        self.rest_delete(&format!("/event-subscriptions/{id}"))
+            .await
+    }
+
+    /// The events of a subscription. It connects on the first [`EventStream::next_event`].
+    pub fn event_stream(&self, subscription_id: &str) -> EventStream<'_> {
+        EventStream {
+            client: self,
+            route: format!("/event-subscriptions/{subscription_id}/events"),
+            reader: None,
+            failures: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamEvent {
+    /// The stream connected or reconnected. Changes made while it was down are not replayed.
+    Connected,
+    /// The pull request changed; the event does not say how.
+    Changed,
+    /// The subscription expired or access was lost, so this stream is over.
+    SubscriptionEnded,
+}
+
+/// A subscription's event stream, which reconnects whenever the connection is lost.
+pub struct EventStream<'a> {
+    client: &'a GitHubClient,
+    route: String,
+    reader: Option<FrameReader>,
+    /// Consecutive connections that failed or were lost before delivering anything.
+    failures: u32,
+}
+
+impl EventStream<'_> {
+    /// Wait for the next event. An error means that retrying cannot help.
+    pub async fn next_event(&mut self) -> Result<StreamEvent> {
+        loop {
+            let Some(reader) = &mut self.reader else {
+                let response = send_with_backoff(&mut self.failures, || {
+                    self.client
+                        .http
+                        .get(self.client.url(&self.route))
+                        .header(ACCEPT, "text/event-stream")
+                })
+                .await?;
+                let body = response.bytes_stream().map_ok(|chunk| chunk.to_vec());
+                self.reader = Some(FrameReader::new(body.boxed()));
+                return Ok(StreamEvent::Connected);
+            };
+            match reader.next_frame().await {
+                // Only traffic proves that the stream works: one that is closed right after being
+                // accepted must keep backing off.
+                Some(Frame::Heartbeat) => self.failures = 0,
+                Some(Frame::Changed) => {
+                    self.failures = 0;
+                    return Ok(StreamEvent::Changed);
+                }
+                Some(Frame::SubscriptionEnded) => return Ok(StreamEvent::SubscriptionEnded),
+                Some(Frame::Reconnect) | None => {
+                    self.reader = None;
+                    self.failures += 1;
+                }
+            }
+        }
+    }
+}
+
+/// Send a request until it succeeds or GitHub rejects it for good, backing off after failures.
+async fn send_with_backoff(
+    failures: &mut u32,
+    request: impl Fn() -> RequestBuilder,
+) -> Result<Response> {
+    let mut retry_after = Duration::ZERO;
+    loop {
+        if *failures > 0 {
+            // A failed or lost connection triggers this backoff; no state is checked during it.
+            // ast-grep-ignore: no-polling-timer
+            tokio::time::sleep(retry_delay(*failures).max(retry_after)).await;
+        }
+        retry_after = match tokio::time::timeout(IDLE_TIMEOUT, request().send()).await {
+            Ok(Ok(response)) if response.status().is_success() => return Ok(response),
+            Ok(Ok(response)) => {
+                let status = response.status();
+                // Other client errors, such as 403, 404 and 422, would fail the same way again.
+                if status.is_client_error() && status != StatusCode::TOO_MANY_REQUESTS {
+                    let body: serde_json::Value = response.json().await.unwrap_or_default();
+                    return Err(api_error_from_response(status.as_u16(), &body).into());
+                }
+                response
+                    .headers()
+                    .get(RETRY_AFTER)
+                    .and_then(|value| value.to_str().ok()?.parse::<u64>().ok())
+                    .map_or(Duration::ZERO, Duration::from_secs)
+            }
+            // The request failed or got no response in time.
+            _ => Duration::ZERO,
+        };
+        *failures += 1;
+    }
+}
+
+/// Exponential backoff with up to 50% jitter, so that streams lost together do not all reconnect
+/// at once.
+fn retry_delay(failures: u32) -> Duration {
+    let delay = MIN_RETRY_DELAY
+        .saturating_mul(2u32.saturating_pow(failures.saturating_sub(1)))
+        .min(MAX_RETRY_DELAY);
+    let jitter = uuid::Uuid::new_v4().as_u128() % (delay.as_millis() / 2);
+    delay + Duration::from_millis(jitter as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use indoc::indoc;
+    use rstest::rstest;
+    use wiremock::matchers::{body_json, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::*;
+
+    fn client_for(server: &MockServer) -> GitHubClient {
+        GitHubClient::with_base_url(&server.uri(), "test-token").unwrap()
+    }
+
+    fn sse(body: &str) -> ResponseTemplate {
+        ResponseTemplate::new(200).set_body_raw(body, "text/event-stream")
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn should_subscribe_to_state_changes_of_the_pull_request() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/event-subscriptions"))
+            .and(body_json(json!({
+                "resource_url": "https://github.com/owner/repo/pull/1",
+                "event_types": ["com.github.pull_request.state.changed.v1"],
+            })))
+            .respond_with(ResponseTemplate::new(201).set_body_json(json!({ "id": "sub_1" })))
+            .mount(&server)
+            .await;
+
+        let id = client_for(&server)
+            .create_event_subscription("https://github.com/owner/repo/pull/1")
+            .await
+            .unwrap();
+
+        assert_eq!(id, "sub_1");
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn should_delete_the_subscription() {
+        let server = MockServer::start().await;
+        Mock::given(method("DELETE"))
+            .and(path("/event-subscriptions/sub_1"))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let result = client_for(&server).delete_event_subscription("sub_1").await;
+
+        assert!(result.is_ok(), "{result:?}");
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn should_reconnect_after_the_connection_is_lost() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/event-subscriptions/sub_1/events"))
+            .respond_with(sse(indoc! {r#"
+                : heartbeat
+
+                event: com.github.pull_request.state.changed.v1
+                data: {}
+
+            "#}))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/event-subscriptions/sub_1/events"))
+            .respond_with(sse(indoc! {r#"
+                event: github.stream.end
+                data: {"outcome":"subscription_ended"}
+
+            "#}))
+            .mount(&server)
+            .await;
+        let client = client_for(&server);
+        let mut stream = client.event_stream("sub_1");
+
+        let mut events = Vec::new();
+        for _ in 0..4 {
+            events.push(stream.next_event().await.unwrap());
+        }
+
+        assert_eq!(
+            events,
+            vec![
+                StreamEvent::Connected,
+                StreamEvent::Changed,
+                StreamEvent::Connected,
+                StreamEvent::SubscriptionEnded,
+            ]
+        );
+    }
+
+    #[rstest]
+    #[case::forbidden(403)]
+    #[case::not_found(404)]
+    #[case::unprocessable(422)]
+    #[tokio::test]
+    async fn should_not_retry_a_rejected_request(#[case] status: u16) {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(status).set_body_json(json!({ "message": "Rejected" })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let client = client_for(&server);
+
+        let error = client.event_stream("sub_1").next_event().await.unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            format!("GitHub API error: Rejected (HTTP {status})")
+        );
+    }
+
+    #[rstest]
+    #[case::rate_limited(429)]
+    #[case::unavailable(503)]
+    #[tokio::test]
+    async fn should_retry_a_transient_error(#[case] status: u16) {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(status))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .respond_with(sse(""))
+            .mount(&server)
+            .await;
+        let client = client_for(&server);
+
+        let event = client.event_stream("sub_1").next_event().await.unwrap();
+
+        assert_eq!(event, StreamEvent::Connected);
+    }
+}
