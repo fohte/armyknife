@@ -7,6 +7,7 @@ pub mod config;
 pub mod diff;
 pub mod dirs;
 pub mod env_var;
+pub(crate) mod file_lock;
 pub(crate) mod file_watch;
 pub mod hex;
 pub mod hooks;

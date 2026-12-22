@@ -1,4 +1,4 @@
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use super::super::bg_storage;
 use crate::shared::cache;
+use crate::shared::file_lock::LockedFile;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct UndeliveredNotification {
@@ -88,11 +89,11 @@ fn save_in(root: &Path, session_id: &str, task_id: &str, message: &str) -> Resul
     })
 }
 
-pub(super) fn try_lock_session(session_id: &str) -> Result<Option<File>> {
+pub(super) fn try_lock_session(session_id: &str) -> Result<Option<LockedFile>> {
     try_lock_session_in(&root_dir()?, session_id)
 }
 
-fn try_lock_session_in(root: &Path, session_id: &str) -> Result<Option<File>> {
+fn try_lock_session_in(root: &Path, session_id: &str) -> Result<Option<LockedFile>> {
     let dir = session_dir(root, session_id);
     if !dir.is_dir() {
         return Ok(None);
@@ -106,7 +107,7 @@ fn try_lock_session_in(root: &Path, session_id: &str) -> Result<Option<File>> {
         .open(&lock_path)
         .with_context(|| format!("failed to open redelivery lock: {}", lock_path.display()))?;
     match file.try_lock() {
-        Ok(()) => Ok(Some(file)),
+        Ok(()) => Ok(Some(LockedFile::new(file))),
         Err(std::fs::TryLockError::WouldBlock) => Ok(None),
         Err(std::fs::TryLockError::Error(error)) => Err(error)
             .with_context(|| format!("failed to lock redelivery session: {}", lock_path.display())),
@@ -279,6 +280,8 @@ fn read_peer_out_message_id(root: &Path, session_id: &str, task_id: &str) -> Res
 
 #[cfg(test)]
 mod tests {
+    use std::fs::File;
+
     use super::*;
     use rstest::{fixture, rstest};
     use std::time::Duration;
@@ -436,6 +439,7 @@ mod tests {
         let first_lock = try_lock_session_in(&root, SESSION_ID)
             .expect("first lock should be acquired")
             .expect("first lock should be available");
+        let cloned_file = first_lock.try_clone().expect("lock file should clone");
         let second_lock = try_lock_session_in(&root, SESSION_ID)
             .expect("second lock attempt should succeed")
             .is_some();
@@ -445,6 +449,7 @@ mod tests {
             .is_some();
 
         assert_eq!((second_lock, lock_after_release), (false, true));
+        drop(cloned_file);
     }
 
     #[test]
