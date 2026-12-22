@@ -16,6 +16,16 @@ import type { Session } from '#types'
 let container: HTMLDivElement
 let root: Root | null = null
 const onSelectSession = vi.fn<(id: string) => void>()
+const viewedFrom = vi.hoisted(() => ({ hostname: null as string | null }))
+
+// The test browser cannot load the page from another host.
+vi.mock('#components/web-ui-target-url', async (importOriginal) => {
+  const original =
+    await importOriginal<typeof import('#components/web-ui-target-url')>()
+  const webUiTargetUrl: typeof original.webUiTargetUrl = (target, hostname) =>
+    original.webUiTargetUrl(target, viewedFrom.hostname ?? hostname)
+  return { ...original, webUiTargetUrl }
+})
 
 const first = sessionWaitingForCritReview('fixture-first', {
   title: 'First sample',
@@ -138,6 +148,7 @@ afterEach(() => {
   if (root !== null) act(() => root?.unmount())
   root = null
   container.remove()
+  viewedFrom.hostname = null
   vi.unstubAllGlobals()
 })
 
@@ -291,7 +302,7 @@ it.each(['Exit crit fullscreen', 'Close web UI'])(
   async (leave) => {
     render({
       defaultOpen: true,
-      // The parent waits for its own review too.
+      // The parent's own review must not be listed.
       sessions: [
         sessionWaitingForCritReview('fixture-parent', {
           ancestorSessionIds: [],
@@ -315,6 +326,19 @@ it.each(['Exit crit fullscreen', 'Close web UI'])(
     ])
   },
 )
+
+it('opens the exposed review page from another machine', async () => {
+  viewedFrom.hostname = 'watch.example.test'
+  render({ defaultOpen: true, sessions: [first] })
+
+  await click('.child-crit-review-open')
+
+  expect(screenState()).toEqual({
+    lineExpanded: 'true',
+    list: '1 waiting for you',
+    review: 'https://crit.example/fixture-first',
+  })
+})
 
 it('replaces the phone sheet with the review and brings it back', async () => {
   render({ isMobile: true, sessions: [first] })
@@ -352,19 +376,28 @@ it.each([
   {
     name: 'closes the list and keeps it from the composer',
     target: 'textarea',
+    isComposing: false,
     expected: { listOpen: false, received: [], focused: 'composer' },
   },
   {
     name: 'returns focus to the line from inside the list',
     target: '.child-crit-review > button',
+    isComposing: false,
     expected: { listOpen: false, received: [], focused: 'line' },
   },
   {
     name: 'leaves a dialog above the list to handle it',
     target: '[role="dialog"] button',
+    isComposing: false,
     expected: { listOpen: true, received: ['dialog'], focused: 'dialog' },
   },
-])('Escape $name', async ({ target, expected }) => {
+  {
+    name: 'leaves the list open while an IME composes',
+    target: 'textarea',
+    isComposing: true,
+    expected: { listOpen: true, received: ['composer'], focused: 'composer' },
+  },
+])('Escape $name', ({ target, isComposing, expected }) => {
   const received: string[] = []
   root = createRoot(container)
   act(() => {
@@ -389,10 +422,19 @@ it.each([
       </>,
     )
   })
-  requireElement(document.querySelector<HTMLElement>(target)).focus()
+  const element = requireElement(document.querySelector<HTMLElement>(target))
+  element.focus()
 
-  await act(async () => {
-    await userEvent.keyboard('{Escape}')
+  // userEvent cannot type while an IME composes.
+  act(() => {
+    element.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Escape',
+        isComposing,
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
   })
 
   expect(escapeOutcome(received)).toEqual(expected)
