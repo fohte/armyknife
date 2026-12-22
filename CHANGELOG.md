@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1181](https://github.com/fohte/armyknife/compare/v0.1.1180...v0.1.1181) (2026-12-22)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** align draft heading spacing and notices ([#2933](https://github.com/fohte/armyknife/issues/2933)) ([3579644](https://github.com/fohte/armyknife/commit/3579644a260b9e97e3d8ed4386edaba03a501690))
+
 ## [0.1.1180](https://github.com/fohte/armyknife/compare/v0.1.1179...v0.1.1180) (2026-12-22)
 
 
