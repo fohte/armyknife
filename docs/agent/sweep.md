@@ -51,7 +51,7 @@ Set `agent.auto_pause.enabled: false` to disable only the auto-pause pass. Dead-
 - **Review marker cleanup** runs when the processes holding a review exit.
 - **Temporary directory cleanup** runs a minute after a session ends. The directory of a deleted record is removed once it is old; other directories without a record are removed only at daemon start.
 
-Once started, the daemon logs a failure and tries again instead of exiting. A deadline that passes while the machine sleeps may be acted on late.
+Once started, the daemon logs a failure and tries again instead of exiting. It exits only when it cannot restart as a replaced binary, and the LaunchAgent then starts it again. A deadline that passes while the machine sleeps may be acted on late.
 
 Only one daemon can run at a time, and it takes turns with `a agent sweep run`. It reads the configuration once, at startup; run `a agent sweep install` again to restart an installed one after changing it. When `a update`, or anything else, replaces its binary, the daemon restarts as the new one between passes. It does not run the automatic update itself.
 

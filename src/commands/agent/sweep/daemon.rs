@@ -67,9 +67,10 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
     let sessions_dir = store::sessions_dir()?;
     let _daemon_lock = lock::lock_daemon(&sessions_dir)?;
     let (events, mut received) = mpsc::unbounded_channel();
+    let startup = tracing::info_span!("agent.sweep", run_id = %short_run_id());
     // Before the startup pass, so that a replacement during it is noticed.
     let executable = std::env::current_exe()?;
-    report_replacement(&executable, events.clone())?;
+    startup.in_scope(|| report_replacement(&executable, events.clone()))?;
     // Watching and reading the revision both precede the startup pass, so that
     // nothing written while it runs is missed.
     let store_events = events.clone();
@@ -97,7 +98,6 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
 
     let config = config::load_config_or_default();
     let (auto_pause_on, value) = super::pause_setting(args, &config);
-    let startup = tracing::info_span!("agent.sweep", run_id = %short_run_id());
     let pause_timeout = if auto_pause_on {
         startup.in_scope(|| {
             recover_sweep_pass(
@@ -145,7 +145,7 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
 
     let mut woken_by = Vec::new();
     loop {
-        // No failure here may end the daemon: a restart would lose its
+        // No failure of a pass may end the daemon: a restart would lose its
         // schedule and retry counts.
         let wake_at = match lock::lock_pass(&daemon.sessions_dir).await {
             Ok(_pass_lock) => {
@@ -182,8 +182,11 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
         woken_by.extend(std::iter::from_fn(|| received.try_recv().ok()));
         // Here, between passes, so that none is cut off.
         if woken_by.contains(&Event::ExecutableReplaced) {
+            let span = tracing::info_span!("agent.sweep", run_id = %short_run_id());
+            span.in_scope(|| tracing::info!(event = "agent.sweep.executable_replaced"));
             run_journal::record_exec_handoff();
             let error = exec_replace(&executable, std::env::args_os().skip(1));
+            span.in_scope(|| tracing::warn!(event = "agent.sweep.restart_failed", %error));
             return Err(error).context("restarting as the replaced executable");
         }
     }
@@ -193,10 +196,13 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
 /// unless it cannot be watched.
 fn report_replacement(executable: &Path, events: mpsc::UnboundedSender<Event>) -> Result<()> {
     let mut replacement = ReplacementWatch::start(executable)?;
-    tokio::spawn(async move {
-        replacement.replaced().await;
-        let _ = events.send(Event::ExecutableReplaced);
-    });
+    tokio::spawn(
+        async move {
+            replacement.replaced().await;
+            let _ = events.send(Event::ExecutableReplaced);
+        }
+        .in_current_span(),
+    );
     Ok(())
 }
 
