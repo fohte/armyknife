@@ -5,6 +5,7 @@ import { ConversationPane } from '#components/conversation-pane'
 import { InboxView } from '#components/inbox-view'
 import { ResizableColumns } from '#components/resizable-columns'
 import { useSessionConversationCache } from '#components/session-conversation-cache'
+import type { SessionTabReference } from '#components/session-view-tabs'
 import type { LinkedConversationMessage } from '#components/use-conversation-message-highlight'
 import type { SessionOperation } from '#session-operations'
 import {
@@ -86,7 +87,7 @@ type InboxConversationPanesProps = {
   statusPanelOpen?: boolean
   onToggleStatusPanel?: () => void
   onCloseStatusPanel?: () => void
-  sessionTabRequest?: { sessionId: string; tabId: string } | null
+  sessionTabRequest?: SessionTabReference | null
   onSessionViewChange?: (sessionId: string, tabId: string) => void
   onSessionTabRequestHandled?: () => void
   onOpenSessionTab?: (sessionId: string, tabId: string) => void

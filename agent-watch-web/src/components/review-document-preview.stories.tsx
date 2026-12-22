@@ -30,7 +30,7 @@ const repliesSummary: ReviewDocumentSummary = {
 
 const viewport = (Story: ComponentType) => (
   <div
-    className="session-status-panel"
+    className="session-review-panel"
     data-size="desktop"
     style={{ width: '640px', height: '620px', display: 'flex' }}
   >

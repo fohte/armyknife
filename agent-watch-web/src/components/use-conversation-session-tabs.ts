@@ -1,5 +1,7 @@
 import { useCallback, useEffect } from 'react'
 
+import type { SessionTabReference } from '#components/session-view-tabs'
+
 type UseConversationSessionTabsOptions<TWebUi> = {
   sessionId: string
   sessionTabs: readonly { id: string }[]
@@ -8,7 +10,7 @@ type UseConversationSessionTabsOptions<TWebUi> = {
   isMobile: boolean
   statusPanelOpen: boolean
   onCloseStatusPanel: () => void
-  sessionTabRequest: { sessionId: string; tabId: string } | null
+  sessionTabRequest: SessionTabReference | null
   onSessionTabRequestHandled?: () => void
   onSessionViewChange?: (sessionId: string, tabId: string) => void
   onOpenCrit: () => void

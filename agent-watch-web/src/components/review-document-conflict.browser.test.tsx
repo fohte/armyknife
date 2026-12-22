@@ -53,11 +53,22 @@ let container: HTMLDivElement
 let root: Root | null = null
 let restoreClipboard: (() => void) | null = null
 
-function ConflictHarness() {
+function ConflictHarness({
+  isMobile = false,
+  statusPanelOpen = false,
+  onCloseStatusPanel = () => undefined,
+}: {
+  isMobile?: boolean
+  statusPanelOpen?: boolean
+  onCloseStatusPanel?: () => void
+}) {
   const panel = useConversationStatusPanel({
     session,
     reviewDocumentSummaries: { status: 'ready', summaries: [summary] },
     backgroundTasks: [],
+    isMobile,
+    statusPanelOpen,
+    onCloseStatusPanel,
     onAction: () => Promise.resolve(true),
   })
   return (
@@ -78,17 +89,33 @@ function ConflictHarness() {
   )
 }
 
-function renderPanel(withFeedback = false) {
+async function renderPanel(
+  withFeedback = false,
+  isMobile = false,
+  statusPanelOpen = false,
+  onCloseStatusPanel = () => undefined,
+) {
   act(() => {
     root?.render(
       withFeedback ? (
         <AsyncActionFeedbackProvider>
-          <ConflictHarness />
+          <ConflictHarness
+            isMobile={isMobile}
+            statusPanelOpen={statusPanelOpen}
+            onCloseStatusPanel={onCloseStatusPanel}
+          />
         </AsyncActionFeedbackProvider>
       ) : (
-        <ConflictHarness />
+        <ConflictHarness
+          isMobile={isMobile}
+          statusPanelOpen={statusPanelOpen}
+          onCloseStatusPanel={onCloseStatusPanel}
+        />
       ),
     )
+  })
+  await act(async () => {
+    await page.getByRole('tab', { name: 'PR draft' }).click()
   })
 }
 
@@ -154,7 +181,7 @@ it('keeps unsaved edits and shows the rewrite band after an external refresh', a
       )
     }),
   )
-  renderPanel()
+  await renderPanel()
   await waitForState(() => documentRequests === 1)
   await waitForState(
     () =>
@@ -205,7 +232,6 @@ it('keeps edited fields on the latest revision and saves them when Keep my versi
         return Promise.resolve(
           Response.json({ success: true, revision: 'fixture-revision-c' }),
         )
-        await page.getByRole('tab').nth(1).click()
       }
       documentRequests += 1
       return Promise.resolve(
@@ -213,7 +239,7 @@ it('keeps edited fields on the latest revision and saves them when Keep my versi
       )
     }),
   )
-  renderPanel()
+  await renderPanel()
   await waitForState(() => documentRequests === 1)
   await waitForState(
     () =>
@@ -307,7 +333,7 @@ it('combines nested user and agent frontmatter edits when Keep my version is cho
       )
     }),
   )
-  renderPanel()
+  await renderPanel()
   await waitForState(() => documentRequests === 1)
   await waitForState(
     () =>
@@ -402,7 +428,7 @@ it('keeps only edited descendants when the latest draft removes their parent obj
       )
     }),
   )
-  renderPanel()
+  await renderPanel()
   await waitForState(() => documentRequests === 1)
   await waitForState(
     () =>
@@ -485,7 +511,7 @@ it('loads the latest draft and keeps the prior edits available after Use latest 
       )
     }),
   )
-  renderPanel()
+  await renderPanel()
   await waitForState(() => documentRequests === 1)
   await waitForState(
     () =>
@@ -576,7 +602,7 @@ it('keeps edits from each re-edit available after another rewrite', async () => 
       return Promise.resolve(Response.json(document))
     }),
   )
-  renderPanel()
+  await renderPanel()
   await waitForState(() => documentRequests === 1)
   await waitForState(
     () =>
@@ -631,9 +657,10 @@ it('keeps edits from each re-edit available after another rewrite', async () => 
   })
 })
 
-it('shows a PR conflict toast whose Compare button opens the draft comparison', async () => {
+it('opens the phone draft comparison from a PR conflict toast', async () => {
   let documentRequests = 0
   let actionRequested = false
+  const onCloseStatusPanel = vi.fn<() => void>()
   const conflictBaseDocument = {
     ...baseDocument,
     body: 'Opening line.\nOriginal middle line.\nClosing line.',
@@ -668,7 +695,7 @@ it('shows a PR conflict toast whose Compare button opens the draft comparison', 
       )
     }),
   )
-  renderPanel(true)
+  await renderPanel(true, true, true, onCloseStatusPanel)
   await waitForState(() => documentRequests === 1)
   await waitForState(
     () =>
@@ -690,6 +717,9 @@ it('shows a PR conflict toast whose Compare button opens the draft comparison', 
   await waitForState(
     () => container.querySelector('.review-document-conflict-band') !== null,
   )
+  await act(async () => {
+    await page.getByRole('tab', { name: 'Conversation' }).click()
+  })
   const compareButton = container.querySelector<HTMLButtonElement>(
     '.async-action-item--toast button',
   )
@@ -712,6 +742,7 @@ it('shows a PR conflict toast whose Compare button opens the draft comparison', 
     panelOpen: container.querySelector('.session-review-panel') !== null,
     activeTab: container.querySelector('[role="tab"][aria-selected="true"]')
       ?.textContent,
+    statusPanelCloseCalls: onCloseStatusPanel.mock.calls,
     comparison: {
       title: container.querySelector('.review-document-conflict h2')
         ?.textContent,
@@ -754,6 +785,7 @@ it('shows a PR conflict toast whose Compare button opens the draft comparison', 
     },
     panelOpen: true,
     activeTab: 'PR draft',
+    statusPanelCloseCalls: [[]],
     comparison: {
       title: 'Compare with the latest',
       subtitle:
@@ -818,7 +850,7 @@ it('shows the latest draft refresh failure after Create PR reports a conflict', 
       )
     }),
   )
-  renderPanel(true)
+  await renderPanel(true)
   await waitForState(() => documentRequests === 1)
   await waitForState(
     () =>
@@ -899,7 +931,7 @@ it('keeps a loaded comparison visible when a focus refresh fails', async () => {
       )
     }),
   )
-  renderPanel()
+  await renderPanel()
   await waitForState(() => documentRequests === 1)
   await waitForState(
     () =>

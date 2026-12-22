@@ -31,32 +31,39 @@ export function SessionViewPanelStack({
           onSelect={onSelect}
         />
       )}
-      <div
-        id="session-view-panel-conversation"
-        className="conversation-pane-body"
-        role={tabs.length < 2 ? undefined : 'tabpanel'}
-        aria-labelledby={
-          tabs.length < 2 ? undefined : 'session-view-tab-conversation'
-        }
-        hidden={activeTabId !== 'conversation'}
-      >
-        {children}
+      <div className="session-view-panel-stack-body">
+        <div
+          id="session-view-panel-conversation"
+          className="conversation-pane-body"
+          data-active={activeTabId === 'conversation'}
+          role={tabs.length < 2 ? undefined : 'tabpanel'}
+          aria-labelledby={
+            tabs.length < 2 ? undefined : 'session-view-tab-conversation'
+          }
+          aria-hidden={activeTabId !== 'conversation'}
+          inert={activeTabId !== 'conversation'}
+        >
+          {children}
+        </div>
+        {panels.map(({ id, content }) => {
+          const visited = visitedTabIds.has(id)
+          const active = visited && activeTabId === id
+          return (
+            <div
+              key={id}
+              id={`session-view-panel-${id}`}
+              className="session-view-panel-content"
+              data-active={active}
+              role="tabpanel"
+              aria-labelledby={`session-view-tab-${id}`}
+              aria-hidden={!active}
+              inert={!active}
+            >
+              {visited ? content : null}
+            </div>
+          )
+        })}
       </div>
-      {panels.map(({ id, content }) => {
-        const visited = visitedTabIds.has(id)
-        return (
-          <div
-            key={id}
-            id={`session-view-panel-${id}`}
-            className="session-view-panel-content"
-            role="tabpanel"
-            aria-labelledby={`session-view-tab-${id}`}
-            hidden={!visited || activeTabId !== id}
-          >
-            {visited ? content : null}
-          </div>
-        )
-      })}
     </div>
   )
 }

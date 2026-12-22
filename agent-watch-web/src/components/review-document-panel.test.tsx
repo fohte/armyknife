@@ -37,7 +37,7 @@ function ReviewDocumentHarness({
 
   return (
     <div
-      className="session-status-panel"
+      className="session-review-panel"
       data-size="phone"
       style={{ width: '390px', height: '844px', display: 'flex' }}
     >
@@ -111,7 +111,7 @@ async function captureIssueMetadataDimensions(
     act(() =>
       root?.render(
         <div
-          className="session-status-panel"
+          className="session-review-panel"
           data-size={size}
           style={{
             width: size === 'phone' ? '390px' : '640px',
@@ -332,7 +332,7 @@ function captureReviewDocumentHeadingLayout(size: 'desktop' | 'phone') {
     act(() =>
       root?.render(
         <div
-          className="session-status-panel"
+          className="session-review-panel"
           data-size={size}
           style={{
             width: size === 'phone' ? '390px' : '640px',
@@ -459,7 +459,7 @@ it.each([
 ])('matches draft heading layout on $name', ({ size }) => {
   const fontSize = size === 'phone' ? '12.5px' : '12px'
   const titleFontSize = size === 'phone' ? '16px' : '15px'
-  const horizontalPadding = size === 'phone' ? '16px 16px' : '18px 18px'
+  const horizontalPadding = size === 'phone' ? '16px 16px' : '24px 24px'
   expect(captureReviewDocumentHeadingLayout(size)).toEqual({
     heading: {
       paddingTop: '10px',
@@ -554,7 +554,7 @@ it('shows a save conflict error in the desktop direct action footer', () => {
   act(() =>
     root?.render(
       <div
-        className="session-status-panel"
+        className="session-review-panel"
         data-size="desktop"
         style={{ width: '640px', height: '900px', display: 'flex' }}
       >
@@ -2167,7 +2167,7 @@ Please close the handle.
     const [body, setBody] = useState(originalBody)
     return (
       <div
-        className="session-status-panel"
+        className="session-review-panel"
         data-size="desktop"
         style={{ width: '640px', height: '900px', display: 'flex' }}
       >
@@ -2281,7 +2281,7 @@ This reply remains readable when its lines wrap on a phone.`
     const [body, setBody] = useState(initialBody)
     return (
       <div
-        className="session-status-panel"
+        className="session-review-panel"
         data-size="phone"
         style={{ width: '390px', height: '844px', display: 'flex' }}
       >
@@ -3150,7 +3150,7 @@ it.each([
     act(() =>
       root?.render(
         <div
-          className="session-status-panel"
+          className="session-review-panel"
           data-size="phone"
           style={{ width: '390px', height: '844px', display: 'flex' }}
         >
@@ -3218,7 +3218,7 @@ it('keeps overflowing issue preview content horizontally reachable on mobile', (
     act(() => {
       localRoot.render(
         <div
-          className="session-status-panel"
+          className="session-review-panel"
           data-size="phone"
           style={{ width: '390px', height: '844px', display: 'flex' }}
         >
@@ -3284,7 +3284,7 @@ it('keeps new issue draft controls reachable in a short desktop panel', async ()
   act(() =>
     root?.render(
       <div
-        className="session-status-panel"
+        className="session-review-panel"
         data-size="desktop"
         style={{ width: '100%', height: '100%', display: 'flex' }}
       >
@@ -3449,7 +3449,7 @@ it.each([
     act(() =>
       root?.render(
         <div
-          className="session-status-panel"
+          className="session-review-panel"
           data-size={width === 390 ? 'phone' : 'desktop'}
           style={{ width: '100%', height: '100%', display: 'flex' }}
         >

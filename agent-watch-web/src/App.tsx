@@ -37,6 +37,7 @@ import { useNewSessionNavigation } from '#use-new-session-navigation'
 import { usePendingMergeRetryNavigation } from '#use-pending-merge-retry-navigation'
 import { useSessionLaunch } from '#use-session-launch'
 import { useSessionRefreshRevisions } from '#use-session-refresh-revisions'
+import { useSessionViewLayout } from '#use-session-view-layout'
 import { useWaitPalette } from '#use-wait-palette'
 
 export function App() {
@@ -109,18 +110,18 @@ function AppContent() {
   )
   const [inboxFilterQuery, setInboxFilterQuery] = useState('')
   const [statusPanelOpen, setStatusPanelOpen] = useState(false)
-  const [activeSessionView, setActiveSessionView] = useState<{
-    sessionId: string
-    tabId: string
-  } | null>(null)
-  const [sessionTabRequest, setSessionTabRequest] = useState<{
-    sessionId: string
-    tabId: string
-  } | null>(null)
+  const {
+    activeSessionView,
+    setActiveSessionView,
+    sessionTabRequest,
+    setSessionTabRequest,
+    inboxCollapsed,
+    toggleInbox,
+  } = useSessionViewLayout({
+    selectedSessionId: selectedId,
+    statusPanelOpen,
+  })
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
-  const [manualInboxCollapsed, setManualInboxCollapsed] = useState<
-    boolean | null
-  >(null)
   const [showAllInProgress, setShowAllInProgress] = useState(false)
   const [showAllWaiting, setShowAllWaiting] = useState(false)
   const [laterExpanded, setLaterExpanded] = useState(false)
@@ -132,16 +133,6 @@ function AppContent() {
   })
   const [loaded, setLoaded] = useState(false)
   const newSession = useNewSession(newSessionMode !== null)
-  const sessionTabCollapsesInbox =
-    activeSessionView?.sessionId === selectedId &&
-    activeSessionView.tabId !== 'conversation'
-  const inboxCollapsed =
-    manualInboxCollapsed ?? (statusPanelOpen || sessionTabCollapsesInbox)
-  const toggleInbox = useCallback(() => {
-    setManualInboxCollapsed(
-      (manual) => !(manual ?? (statusPanelOpen || sessionTabCollapsesInbox)),
-    )
-  }, [sessionTabCollapsesInbox, statusPanelOpen])
   const toggleStatusPanel = useCallback(() => {
     setStatusPanelOpen((open) => !open)
   }, [])

@@ -8,6 +8,11 @@ export type SessionViewTab = {
   count?: number
 }
 
+export type SessionTabReference = {
+  sessionId: string
+  tabId: string
+}
+
 type SessionViewTabsProps = {
   tabs: readonly SessionViewTab[]
   activeTabId: string

@@ -2,6 +2,7 @@ import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import type { SessionTabReference } from '#components/session-view-tabs'
 import { useConversationSessionTabs } from '#components/use-conversation-session-tabs'
 
 const sessionTabs = [{ id: 'conversation' }, { id: 'crit' }]
@@ -14,7 +15,7 @@ function ShortcutHarness({
 }: {
   showModal: boolean
   tabs?: readonly { id: string }[]
-  sessionTabRequest?: { sessionId: string; tabId: string } | null
+  sessionTabRequest?: SessionTabReference | null
   onSessionTabRequestHandled?: () => void
 }) {
   const [selectedTabId, setSelectedTabId] = useState('conversation')
@@ -138,3 +139,63 @@ it('selects a requested tab after its session mounts', () => {
     requestHandled: [[]],
   })
 })
+
+it.each(['session', 'crit', 'web UI'] as const)(
+  'closes the phone status panel when opening a %s tab',
+  (action) => {
+    const onCloseStatusPanel = vi.fn<() => void>()
+    function MobileHarness() {
+      const [selectedTabId, setSelectedTabId] = useState('conversation')
+      const selectCrit = () => {
+        setSelectedTabId('crit')
+      }
+      const { openSessionView, openCrit, openWebUi } =
+        useConversationSessionTabs({
+          sessionId: 'fixture-session',
+          sessionTabs,
+          selectedSessionTabId: selectedTabId,
+          selectSessionTab: setSelectedTabId,
+          isMobile: true,
+          statusPanelOpen: true,
+          onCloseStatusPanel,
+          sessionTabRequest: null,
+          onOpenCrit: selectCrit,
+          onOpenWebUi: selectCrit,
+        })
+
+      return (
+        <>
+          <button
+            type="button"
+            onClick={() => {
+              if (action === 'session') openSessionView('crit')
+              if (action === 'crit') openCrit()
+              if (action === 'web UI') {
+                openWebUi({ id: 'fixture-web-ui' }, '/')
+              }
+            }}
+          >
+            Open tab
+          </button>
+          <output>{selectedTabId}</output>
+        </>
+      )
+    }
+
+    act(() => {
+      root?.render(<MobileHarness />)
+    })
+    act(() => {
+      container.querySelector('button')?.click()
+    })
+
+    const result = () => ({
+      selectedTabId: container.querySelector('output')?.textContent,
+      statusPanelCloseCalls: onCloseStatusPanel.mock.calls,
+    })
+    expect(result()).toEqual({
+      selectedTabId: 'crit',
+      statusPanelCloseCalls: [[]],
+    })
+  },
+)

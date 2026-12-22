@@ -10344,9 +10344,9 @@ it('opens a registered deep link in the session web UI tab', async () => {
       ),
     )
   })
-  const conversationHiddenFrame = iframe
+  const webUiPanelAriaHidden = iframe
     .closest('.session-view-panel-content')
-    ?.getAttribute('hidden')
+    ?.getAttribute('aria-hidden')
   const composer = requireElement(
     container.querySelector<HTMLTextAreaElement>('textarea'),
   )
@@ -10367,7 +10367,7 @@ it('opens a registered deep link in the session web UI tab', async () => {
       ?.textContent,
     iframe: container.querySelector('iframe')?.getAttribute('src') ?? null,
     retainedFrame: container.querySelector('iframe') === iframe,
-    conversationHiddenFrame,
+    webUiPanelAriaHidden,
     keyboardPreventedDefault: optionDigitTwo.defaultPrevented,
   })
   expect(snapshot()).toEqual({
@@ -10375,7 +10375,7 @@ it('opens a registered deep link in the session web UI tab', async () => {
     selectedTab: 'Canvas editor',
     iframe: 'http://localhost:43123/studio/pages/sample#page-fakehash',
     retainedFrame: true,
-    conversationHiddenFrame: '',
+    webUiPanelAriaHidden: 'true',
     keyboardPreventedDefault: true,
   })
 })

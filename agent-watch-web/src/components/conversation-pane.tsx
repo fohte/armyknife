@@ -15,6 +15,7 @@ import { ReferencesAsWritten } from '#components/markdown-reference-links'
 import { ResizableColumns } from '#components/resizable-columns'
 import { ReviewDocumentFocus } from '#components/review-document-focus'
 import { SessionStatusPanel } from '#components/session-status-panel'
+import type { SessionTabReference } from '#components/session-view-tabs'
 import type { LinkedConversationMessage } from '#components/use-conversation-message-highlight'
 import { useConversationPaneActions } from '#components/use-conversation-pane-actions'
 import { useConversationPaneData } from '#components/use-conversation-pane-data'
@@ -60,7 +61,7 @@ type ConversationPaneProps = {
   onSelectSession: (id: string) => void
   onOpenSessionTab?: (sessionId: string, tabId: string) => void
   onSessionViewChange?: (sessionId: string, tabId: string) => void
-  sessionTabRequest?: { sessionId: string; tabId: string } | null
+  sessionTabRequest?: SessionTabReference | null
   onSessionTabRequestHandled?: () => void
   onSelectMessage?: (sessionId: string, messageId: string) => void
   isMobile?: boolean
@@ -359,6 +360,8 @@ export function ConversationPane({
       onSessionTreeViewStateChange?.(session.id, state),
     onSelectSession,
     isMobile,
+    statusPanelOpen,
+    onCloseStatusPanel,
     onAction,
   })
   const { openSessionView, openCrit, openWebUi } = useConversationSessionTabs({

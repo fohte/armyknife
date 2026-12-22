@@ -2210,6 +2210,56 @@ it('opens a linked web UI URL in its session tab', async () => {
   })
 })
 
+it('reopens a linked web UI URL when the same link is selected again', async () => {
+  const webUi: WebUiLinkTarget = {
+    name: 'Canvas editor',
+    url: 'http://localhost:43123/studio/',
+  }
+  const linkUrl = 'http://localhost:43123/studio/pages/sample#page-fakehash'
+  function LinkHarness() {
+    const panel = useConversationStatusPanel({
+      session: { ...session, webUis: [webUi] },
+      backgroundTasks: [],
+      onAction: () => Promise.resolve(true),
+    })
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => {
+            panel.onOpenWebUi(webUi, linkUrl)
+          }}
+        >
+          Open linked page
+        </button>
+        <SessionTabsHarness panel={panel} />
+      </>
+    )
+  }
+
+  act(() => root?.render(<LinkHarness />))
+  await act(async () => {
+    await page.getByRole('button', { name: 'Open linked page' }).click()
+  })
+  const firstIframe = container.querySelector<HTMLIFrameElement>('iframe')
+  firstIframe?.setAttribute('src', 'http://localhost:43123/studio/other')
+  await act(async () => {
+    await page.getByRole('button', { name: 'Open linked page' }).click()
+  })
+
+  const result = () => {
+    const iframe = container.querySelector<HTMLIFrameElement>('iframe')
+    return {
+      iframeReplaced: iframe !== firstIframe,
+      iframeUrl: iframe?.getAttribute('src') ?? null,
+    }
+  }
+  expect(result()).toEqual({
+    iframeReplaced: true,
+    iframeUrl: 'http://localhost:43123/studio/pages/sample#page-fakehash',
+  })
+})
+
 it('opens crit in its session tab', async () => {
   const crit: WebUiLinkTarget = {
     name: 'crit',

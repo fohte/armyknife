@@ -40,6 +40,8 @@ type UseConversationStatusPanelOptions = {
   onSessionTreeViewStateChange?: (state: SessionTreeViewState) => void
   onSelectSession?: (id: string) => void
   isMobile?: boolean
+  statusPanelOpen?: boolean
+  onCloseStatusPanel?: () => void
   hostname?: string
   onAction: (
     action: string,
@@ -57,6 +59,8 @@ export function useConversationStatusPanel({
   onSessionTreeViewStateChange,
   onSelectSession = () => undefined,
   isMobile = false,
+  statusPanelOpen = false,
+  onCloseStatusPanel = () => undefined,
   hostname,
   onAction,
   reviewDocumentSummaries = null,
@@ -70,7 +74,15 @@ export function useConversationStatusPanel({
     () => new Set(['conversation']),
   )
   const [webUiTargetOverrides, setWebUiTargetOverrides] = useState<
-    Record<string, string>
+    Record<
+      string,
+      {
+        url: string
+        exposedUrl: string | null
+        targetUrl: string | null
+        navigationRequestId: number
+      }
+    >
   >({})
   const [pullRequestListTarget, setPullRequestListTarget] =
     useState<HTMLDivElement | null>(null)
@@ -120,11 +132,11 @@ export function useConversationStatusPanel({
     ...(sessionTasks.length === 0 ? [] : ['tasks']),
     ...(treeAvailable ? ['tree'] : []),
   ]
-  const defaultPanelTabId =
-    ['running'].find((id) => availableTabIds.includes(id)) ??
-    availableTabIds.find((id) => id !== 'pull-requests') ??
-    availableTabIds[0] ??
-    null
+  const defaultPanelTabId = availableTabIds.includes('running')
+    ? 'running'
+    : (availableTabIds.find((id) => id !== 'pull-requests') ??
+      availableTabIds[0] ??
+      null)
   const activeTabId =
     activePanelTabId !== null && availableTabIds.includes(activePanelTabId)
       ? activePanelTabId
@@ -187,7 +199,7 @@ export function useConversationStatusPanel({
       setReviewFocusOpen(false)
     }
   }, [isMobile, selectedSessionTabId])
-  const tabs: readonly SessionStatusPanelTab[] = [
+  const statusPanelTabs: readonly SessionStatusPanelTab[] = [
     ...(availableTabIds.includes('running')
       ? [
           {
@@ -274,14 +286,13 @@ export function useConversationStatusPanel({
           },
         ]
       : []),
-    ...(reviewTabCount > 0
-      ? [
+  ]
+  const sessionTabPanels = [
+    ...(reviewTabCount === 0
+      ? []
+      : [
           {
             id: 'review-document',
-            label: 'Review',
-            count: reviewTabCount,
-            visible: true,
-            showCount: true,
             content: (
               <div
                 className="session-review-panel"
@@ -348,6 +359,7 @@ export function useConversationStatusPanel({
                         onSelectDocument={setSelectedReviewDocumentId}
                         onOpenConflict={() => {
                           selectSessionTab('review-document')
+                          if (isMobile && statusPanelOpen) onCloseStatusPanel()
                         }}
                         onOpenFocus={() => {
                           if (!isMobile) setReviewFocusOpen(true)
@@ -359,34 +371,32 @@ export function useConversationStatusPanel({
               </div>
             ),
           },
-        ]
-      : []),
-    ...webUis.map((webUi, index) => ({
-      id: webUiTabIds[index] ?? `web-ui-${String(index)}`,
-      label: webUi.name,
-      count: 1,
-      content: (
-        <WebUiPane
-          name={webUi.name}
-          url={webUi.url}
-          exposedUrl={webUi.exposedUrl ?? null}
-          {...(webUiTargetOverrides[webUiTabIds[index] ?? ''] === undefined
-            ? {}
-            : {
-                targetUrlOverride:
-                  webUiTargetOverrides[webUiTabIds[index] ?? ''] ?? null,
-              })}
-          size={isMobile ? 'phone' : 'desktop'}
-        />
-      ),
-    })),
+        ]),
+    ...webUis.map((webUi, index) => {
+      const id = webUiTabIds[index] ?? `web-ui-${String(index)}`
+      const targetOverride = webUiTargetOverrides[id]
+      const overrideMatchesRegistration =
+        targetOverride?.url === webUi.url &&
+        targetOverride.exposedUrl === (webUi.exposedUrl ?? null)
+      return {
+        id,
+        content: (
+          <WebUiPane
+            name={webUi.name}
+            url={webUi.url}
+            exposedUrl={webUi.exposedUrl ?? null}
+            {...(overrideMatchesRegistration
+              ? {
+                  targetUrlOverride: targetOverride.targetUrl,
+                  navigationRequestId: targetOverride.navigationRequestId,
+                }
+              : {})}
+            size={isMobile ? 'phone' : 'desktop'}
+          />
+        ),
+      }
+    }),
   ]
-  const statusPanelTabs = tabs.filter(
-    (tab) => tab.id !== 'review-document' && !webUiTabIds.includes(tab.id),
-  )
-  const sessionTabPanels = tabs.filter(
-    (tab) => tab.id === 'review-document' || webUiTabIds.includes(tab.id),
-  )
   useEffect(() => {
     if (activeSessionTabId !== selectedSessionTabId) {
       setActiveSessionTabId(selectedSessionTabId)
@@ -417,9 +427,15 @@ export function useConversationStatusPanel({
     onOpenWebUi: (webUi: (typeof webUis)[number], url: string) => {
       const id = webUiTabId(webUi)
       const targetUrl = webUiLinkTargetUrl(webUi, url, hostname)
-      if (targetUrl !== null) {
-        setWebUiTargetOverrides((current) => ({ ...current, [id]: targetUrl }))
-      }
+      setWebUiTargetOverrides((current) => ({
+        ...current,
+        [id]: {
+          url: webUi.url,
+          exposedUrl: webUi.exposedUrl ?? null,
+          targetUrl,
+          navigationRequestId: (current[id]?.navigationRequestId ?? 0) + 1,
+        },
+      }))
       selectSessionTab(id)
     },
     isReviewFocusOpen,

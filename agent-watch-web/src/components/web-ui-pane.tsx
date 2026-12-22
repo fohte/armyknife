@@ -8,6 +8,7 @@ type WebUiPaneProps = {
   exposedUrl?: string | null
   hostname?: string
   targetUrlOverride?: string | null
+  navigationRequestId?: number
   size?: 'desktop' | 'phone'
   previewMessage?: string
 }
@@ -18,6 +19,7 @@ export function WebUiPane({
   exposedUrl,
   hostname,
   targetUrlOverride,
+  navigationRequestId = 0,
   size = 'desktop',
   previewMessage,
 }: WebUiPaneProps) {
@@ -64,7 +66,11 @@ export function WebUiPane({
       {previewMessage !== undefined ? (
         <div className="web-ui-pane-preview">{previewMessage}</div>
       ) : targetUrl !== null ? (
-        <iframe title={`${name} web interface`} src={targetUrl} />
+        <iframe
+          key={navigationRequestId}
+          title={`${name} web interface`}
+          src={targetUrl}
+        />
       ) : (
         <p className="web-ui-pane-unavailable" role="status">
           This interface is unavailable outside this machine. Local URL: {url}
