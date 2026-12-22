@@ -124,6 +124,14 @@ function tabState() {
   }
 }
 
+function scrollableTabState(optionCount: number, listIsScrollable: boolean) {
+  return {
+    optionCount,
+    listIsScrollable,
+    ...tabState(),
+  }
+}
+
 function computedLabelInputStyle() {
   const input = container.querySelector<HTMLInputElement>('[role="combobox"]')
   if (input === null) return null
@@ -212,13 +220,23 @@ it('adds a clicked suggestion without adding the draft query on blur', async () 
 })
 
 it('keeps the next field as the Tab destination while suggestions are open', async () => {
-  render(['security', 'server'])
+  render(
+    Array.from({ length: 9 }, (_, index) => `security-${String(index + 1)}`),
+  )
   await act(async () => {
     await page.getByRole('combobox', { name: 'Add label' }).fill('sec')
+  })
+  const listbox = container.querySelector<HTMLElement>('[role="listbox"]')
+  const optionCount = container.querySelectorAll('[role="option"]').length
+  const listIsScrollable =
+    listbox !== null && listbox.scrollHeight > listbox.clientHeight
+  await act(async () => {
     await userEvent.keyboard('{Tab}')
   })
 
-  expect(tabState()).toEqual({
+  expect(scrollableTabState(optionCount, listIsScrollable)).toEqual({
+    optionCount: 9,
+    listIsScrollable: true,
     changes: [['settings', 'sec']],
     activeLabel: 'Add assignee',
     listIsOpen: false,

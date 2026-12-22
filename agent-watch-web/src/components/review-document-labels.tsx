@@ -156,6 +156,7 @@ export function ReviewDocumentLabels({
           id={suggestionsId}
           ref={suggestionsRef}
           role="listbox"
+          tabIndex={-1}
           onMouseDown={(event) => {
             event.preventDefault()
           }}
