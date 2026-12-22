@@ -82,7 +82,10 @@ pub(crate) async fn create_review_document_issue(
     // same issue again, so failures after creation are reported as a success.
     Ok(match created.local_dir {
         Ok(_) => created.url,
-        Err(error) => format!("{}\n{error:#}", created.url),
+        Err(error) => {
+            tracing::warn!(%error, "issue created but a later step failed");
+            format!("{}\n{error:#}", created.url)
+        }
     })
 }
 
