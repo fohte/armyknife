@@ -20,7 +20,6 @@ mod database;
 mod pane_liveness;
 mod peer_out_messages;
 mod queued_prompts;
-mod review_state;
 #[cfg(test)]
 mod test_support;
 mod todos;
@@ -30,7 +29,6 @@ pub(crate) use archive::{ArchiveLogContext, archive_codex_thread_before_delete_w
 pub(crate) use database::AgentFile;
 pub(crate) use database::IncompleteAgentTodo;
 pub(crate) use database::ProposalResolution;
-pub(crate) use database::ReviewState;
 pub(crate) use database::WatchWebReadStore;
 pub(crate) use database::WithdrawalReason;
 pub(crate) use database::check_unreported_stop;
@@ -58,6 +56,9 @@ pub(crate) use database::{
     WatchWebUntilDoneOutcome, WatchWebUntilDoneResult, WatchWebUntilDoneTarget,
     WatchWebUntilDoneWait,
 };
+pub(crate) use database::{
+    event_subscription_ids, forget_event_subscription, record_event_subscription,
+};
 pub(crate) use peer_out_messages::insert_watch_web_peer_out_message_from;
 pub(crate) use peer_out_messages::{
     insert_watch_web_peer_out_message, mark_watch_web_peer_out_message_delivered_from,
@@ -73,7 +74,6 @@ pub(crate) use queued_prompts::{
     watch_web_launch_session_id, watch_web_queued_prompt_message_id_exists_from,
     watch_web_queued_prompt_resend_message_id_from, watch_web_queued_prompts_from,
 };
-pub(crate) use review_state::{load_review_state, record_review_editor_state, record_review_state};
 pub(crate) use todos::{resolve_agent_todo_at, resolve_agent_todo_from_at};
 pub(crate) use usage::record_usage_from;
 

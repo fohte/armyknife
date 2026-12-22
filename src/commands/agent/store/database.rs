@@ -15,6 +15,7 @@ mod activity;
 mod agent_files;
 mod agent_session_pane_binding;
 mod deferred_stops;
+mod event_subscriptions;
 mod initial_prompt;
 mod initialization;
 mod migration;
@@ -27,7 +28,6 @@ mod proposals;
 mod queued_prompts;
 mod replacements;
 mod resolution_lock;
-mod review_state;
 mod session_closures;
 mod todos;
 mod unreported_stop_checks;
@@ -44,6 +44,9 @@ pub(crate) use agent_session_pane_binding::set_has_parent_agent_process;
 pub(crate) use deferred_stops::{
     DeferredStop, clear_deferred_stop, next_deferred_stop_due, record_deferred_stop,
     take_mature_deferred_stops,
+};
+pub(crate) use event_subscriptions::{
+    event_subscription_ids, forget_event_subscription, record_event_subscription,
 };
 pub(crate) use initial_prompt::{clear_pending_initial_prompt, mark_pending_initial_prompt};
 pub(crate) use one_time_permissions::{
@@ -88,9 +91,6 @@ pub(crate) use queued_prompts::{
 pub(crate) use replacements::{
     all_unreplaced_sessions, all_unreplaced_sessions_from_connection, resolve_current_session_id,
     save_rewind_sessions, sessions_with_web_ui_registrations_from_connection,
-};
-pub(crate) use review_state::{
-    ReviewState, load_review_state, record_review_editor_state, record_review_state,
 };
 pub(crate) use session_closures::{clear_session_closed, is_session_closed, mark_session_closed};
 #[cfg(test)]

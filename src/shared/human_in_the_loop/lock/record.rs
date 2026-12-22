@@ -102,7 +102,7 @@ impl LockRecord {
             .any(|pid| self.holder_is_alive(pid, &mut is_alive))
     }
 
-    fn holder_is_alive(&self, pid: u32, is_alive: &mut impl FnMut(u32) -> bool) -> bool {
+    pub(super) fn holder_is_alive(&self, pid: u32, is_alive: &mut impl FnMut(u32) -> bool) -> bool {
         self.process_start_times.get(&pid).map_or_else(
             || is_alive(pid),
             |start_time| process_start_time_matches(pid, start_time),

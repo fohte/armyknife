@@ -6,6 +6,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 
 import { MarkdownMessage } from '#components/markdown-message'
 import { ReviewDocumentIssueReference } from '#components/review-document-issue-reference'
+import { ReviewDocumentLabels } from '#components/review-document-labels'
 import {
   parseIssueComment,
   parseReviewMessages,
@@ -21,6 +22,7 @@ import type { JsonValue } from '#types'
 type ReviewDocumentPreviewProps = {
   summary?: ReviewDocumentSummary
   relatedIssueTitles?: Readonly<Record<string, string>> | undefined
+  labelSuggestions?: readonly string[] | undefined
   body: string
   frontmatter?: JsonValue
   mode?: 'body' | 'frontmatter'
@@ -108,11 +110,13 @@ function AddIssueValue({
 function IssueFrontmatter({
   frontmatter,
   relatedIssueTitles,
+  labelSuggestions,
   disabled,
   onChange,
 }: {
   frontmatter: JsonValue
   relatedIssueTitles: Readonly<Record<string, string>>
+  labelSuggestions: readonly string[]
   disabled: boolean
   onChange: (frontmatter: JsonValue) => void
 }) {
@@ -155,45 +159,14 @@ function IssueFrontmatter({
       <dl className="review-document-issue-fields">
         <dt>Labels</dt>
         <dd className="review-document-issue-labels">
-          <div className="review-document-issue-chips">
-            {labels.map((label, index) => (
-              <span
-                key={`${label}-${String(index)}`}
-                className="review-document-issue-chip"
-              >
-                {label}
-                <button
-                  aria-label={`Remove label ${label}`}
-                  disabled={disabled}
-                  type="button"
-                  onClick={() => {
-                    update(
-                      'labels',
-                      labels.filter((_, i) => i !== index),
-                    )
-                  }}
-                >
-                  ×
-                </button>
-              </span>
-            ))}
-            <input
-              aria-label="Add label"
-              className="review-document-issue-add-field review-document-issue-add-field--label"
-              disabled={disabled}
-              placeholder="Add label"
-              onBlur={(event) => {
-                addListValue('labels', event.currentTarget.value)
-                event.currentTarget.value = ''
-              }}
-              onKeyDown={(event) => {
-                if (event.key !== 'Enter') return
-                event.preventDefault()
-                addListValue('labels', event.currentTarget.value)
-                event.currentTarget.value = ''
-              }}
-            />
-          </div>
+          <ReviewDocumentLabels
+            disabled={disabled}
+            labels={labels}
+            suggestions={labelSuggestions}
+            onChange={(nextLabels) => {
+              update('labels', nextLabels)
+            }}
+          />
         </dd>
         <dt>Assignees</dt>
         <dd className="review-document-issue-assignees">
@@ -369,6 +342,7 @@ function ReviewThreadReplyTextarea({
 export function ReviewDocumentPreview({
   summary,
   relatedIssueTitles = {},
+  labelSuggestions = [],
   body,
   frontmatter = null,
   mode = 'body',
@@ -382,6 +356,7 @@ export function ReviewDocumentPreview({
       <IssueFrontmatter
         frontmatter={frontmatter}
         relatedIssueTitles={relatedIssueTitles}
+        labelSuggestions={labelSuggestions}
         disabled={disabled}
         onChange={onFrontmatterChange}
       />

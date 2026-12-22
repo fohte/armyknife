@@ -7,23 +7,25 @@ use std::time::Duration;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
+use tokio::sync::mpsc;
 
 use super::super::dead_sessions::{self, Liveness};
 use super::super::pause::{RETRY_AFTER, after};
 use super::super::{
-    crit_cleanup, merged_close, review_marker_cleanup, tmpdir_cleanup, undelivered_redelivery,
-    with_live_probe,
+    crit_cleanup, review_marker_cleanup, tmpdir_cleanup, undelivered_redelivery, with_live_probe,
 };
-use super::check_codex_turns;
 use super::jobs::{Jobs, Pass};
+use super::subscriptions::Subscriptions;
+use super::{Event, check_codex_turns};
 use crate::commands::agent::bg_tasks;
 use crate::commands::agent::crit::daemon_registry::live_crit_pids_for_ports;
-use crate::commands::agent::session_status::include_pending_status_in_with_cleanup;
 use crate::commands::agent::store;
 use crate::commands::agent::types::{Session, SessionStatus};
 use crate::infra::process::is_process_alive;
 use crate::shared::config::Config;
 use crate::shared::human_in_the_loop::review_marker_holders;
+
+mod pull_requests;
 
 /// Whatever ran a process can record how it ended only after it is gone.
 const EXIT_GRACE: Duration = Duration::from_secs(60);
@@ -56,25 +58,36 @@ pub(super) struct Followups {
     dry_run: bool,
     seen: HashMap<String, Seen>,
     jobs: Jobs,
+    subscriptions: Subscriptions,
+    /// How many merge checks in a row could not look at each session.
+    failed_checks: HashMap<String, u32>,
 }
 
 impl Followups {
-    pub(super) fn new(dirs: Dirs, dry_run: bool) -> Self {
+    pub(super) fn new(dirs: Dirs, dry_run: bool, events: mpsc::UnboundedSender<Event>) -> Self {
         Self {
+            subscriptions: Subscriptions::new(dirs.sessions.clone(), events),
             dirs,
             dry_run,
             seen: HashMap::new(),
             jobs: Jobs::default(),
+            failed_checks: HashMap::new(),
         }
     }
 
-    /// Takes in a session as it was before the startup pass, which has done
-    /// everything for it but learn which processes to wait on.
+    /// Takes in a session as it was before the startup pass, and schedules what
+    /// that pass leaves to do for it: learning which processes to wait on, the
+    /// merge check and redelivery.
     pub(super) fn restore(&mut self, session: &Session, listed: bool, now: DateTime<Utc>) {
         let seen = self.look(session, listed);
-        if seen.pane.is_some() {
-            self.jobs
-                .run_at(Pass::DeadSession, &session.session_id, Some(now));
+        for (pass, concerned) in [
+            (Pass::DeadSession, seen.pane.is_some()),
+            (Pass::MergedClose, seen.idle),
+            (Pass::Redelivery, seen.redeliverable),
+        ] {
+            if concerned {
+                self.jobs.run_at(pass, &session.session_id, Some(now));
+            }
         }
         self.seen.insert(session.session_id.clone(), seen);
     }
@@ -111,6 +124,9 @@ impl Followups {
         if seen.idle && !before.is_some_and(|before| before.idle && before.status == seen.status) {
             self.jobs.run_at(Pass::MergedClose, id, Some(now));
         }
+        if !seen.idle {
+            self.subscriptions.unwatch(id);
+        }
         let can_now_receive = seen.redeliverable
             && !before.is_some_and(|before| before.redeliverable && before.status == seen.status);
         let lost_tasks = seen.orphaned_tasks && !before.is_some_and(|before| before.orphaned_tasks);
@@ -135,10 +151,18 @@ impl Followups {
     /// Drops the sessions whose record is gone, leaving only their temporary
     /// directory to clean up.
     pub(super) fn retain(&mut self, existing: &HashSet<String>, now: DateTime<Utc>) {
-        let jobs = &mut self.jobs;
-        self.seen.retain(|id, _| {
+        let Self {
+            seen,
+            jobs,
+            subscriptions,
+            failed_checks,
+            ..
+        } = self;
+        seen.retain(|id, _| {
             let kept = existing.contains(id);
             if !kept {
+                failed_checks.remove(id);
+                subscriptions.unwatch(id);
                 jobs.forget_session(id);
                 jobs.run_at(Pass::Tmpdir, id, Some(now));
             }
@@ -258,33 +282,6 @@ impl Followups {
         for (id, again_at) in left.into_iter().flatten() {
             self.jobs.run_at(Pass::Tmpdir, &id, Some(again_at.into()));
         }
-    }
-
-    async fn close_merged_sessions(&mut self, now: DateTime<Utc>, config: &Config) {
-        let due = self.jobs.take_due(Pass::MergedClose, now);
-        if due.is_empty() {
-            return;
-        }
-        let closed = merged_close::close_merged_sessions_with_session_reader(
-            self.dry_run,
-            &config.agent,
-            |remove_empty_directory| {
-                let mut sessions = Vec::new();
-                for id in &due {
-                    if let Some(mut session) = store::load_session_from(&self.dirs.sessions, id)? {
-                        include_pending_status_in_with_cleanup(
-                            &mut session,
-                            &self.dirs.bg_tasks,
-                            remove_empty_directory,
-                        );
-                        sessions.push(session);
-                    }
-                }
-                Ok(sessions)
-            },
-        )
-        .await;
-        retry_if_failed(&mut self.jobs, closed, Pass::MergedClose, &due, now);
     }
 
     fn redeliver(&mut self, now: DateTime<Utc>) {
@@ -429,9 +426,8 @@ fn retry_if_failed<T>(
 
 #[cfg(test)]
 mod tests {
-    use std::fs::{self, File, FileTimes};
+    use std::fs;
     use std::path::Path;
-    use std::time::{Duration, SystemTime};
 
     use chrono::TimeZone;
     use rstest::rstest;
@@ -442,7 +438,7 @@ mod tests {
     use crate::commands::agent::test_support::deferred_stop_delegate;
     use crate::shared::human_in_the_loop::LockGuard;
 
-    const SESSION_ID: &str = "fixture-delegate";
+    pub(super) const SESSION_ID: &str = "fixture-delegate";
 
     /// Records a background task of `SESSION_ID` run by `worker_pid`.
     fn write_task_marker(root: &Path, worker_pid: u32) -> PathBuf {
@@ -455,11 +451,11 @@ mod tests {
         marker
     }
 
-    fn followups(root: &Path) -> Followups {
+    pub(super) fn followups(root: &Path) -> Followups {
         followups_with_dry_run(root, false)
     }
 
-    fn followups_with_dry_run(root: &Path, dry_run: bool) -> Followups {
+    pub(super) fn followups_with_dry_run(root: &Path, dry_run: bool) -> Followups {
         Followups::new(
             Dirs {
                 sessions: root.join("sessions"),
@@ -468,6 +464,7 @@ mod tests {
                 tmp: root.join("tmp"),
             },
             dry_run,
+            mpsc::unbounded_channel().0,
         )
     }
 
@@ -487,11 +484,11 @@ mod tests {
         }
     }
 
-    fn with_status(status: SessionStatus) -> Session {
+    pub(super) fn with_status(status: SessionStatus) -> Session {
         in_pane("%7", status)
     }
 
-    fn stopped() -> Session {
+    pub(super) fn stopped() -> Session {
         with_status(SessionStatus::Stopped)
     }
 
@@ -576,15 +573,23 @@ mod tests {
     }
 
     #[rstest]
-    fn restored_session_only_has_its_process_looked_up() {
+    #[case::idle(stopped(), vec![Pass::DeadSession, Pass::MergedClose, Pass::Redelivery])]
+    #[case::running(
+        with_status(SessionStatus::Running),
+        vec![Pass::DeadSession, Pass::Redelivery]
+    )]
+    fn restored_session_has_only_what_the_startup_pass_left_to_do(
+        #[case] session: Session,
+        #[case] expected: Vec<Pass>,
+    ) {
         let root = TempDir::new().expect("temp dir");
         let mut followups = followups(root.path());
         let now = Utc::now();
 
-        followups.restore(&stopped(), true, now);
-        followups.observe(&stopped(), true, now);
+        followups.restore(&session, true, now);
+        followups.observe(&session, true, now);
 
-        assert_eq!(scheduled(&mut followups), vec![Pass::DeadSession]);
+        assert_eq!(scheduled(&mut followups), expected);
     }
 
     #[rstest]
@@ -625,6 +630,8 @@ mod tests {
         let now = Utc::now();
         let paused = with_status(SessionStatus::Paused);
         followups.restore(&paused, true, now);
+        // Without what restoring the session schedules.
+        scheduled(&mut followups);
         write_task_marker(root.path(), worker_pid);
 
         followups.observe(&paused, true, now);
@@ -645,6 +652,7 @@ mod tests {
         let now = Utc::now();
         let paused = with_status(SessionStatus::Paused);
         followups.restore(&paused, true, now);
+        scheduled(&mut followups);
         let marker = write_task_marker(root.path(), std::process::id());
         followups.observe(&paused, true, now);
 
@@ -676,41 +684,6 @@ mod tests {
             followups.jobs.take_due(Pass::MergedClose, now),
             vec![SESSION_ID.to_string()]
         );
-    }
-
-    #[rstest]
-    #[case::normal_run_cleans_empty_directory(false, false)]
-    #[case::dry_run_preserves_empty_directory(true, true)]
-    #[tokio::test]
-    async fn merged_close_keeps_dry_run_from_removing_an_empty_task_directory(
-        #[case] dry_run: bool,
-        #[case] expected_directory_exists: bool,
-    ) {
-        let root = TempDir::new().expect("temp dir");
-        let mut followups = followups_with_dry_run(root.path(), dry_run);
-        let now = Utc::now();
-        let session = stopped();
-        store::save_session_to(&root.path().join("sessions"), &session).expect("save session");
-        let task_dir = root
-            .path()
-            .join("bg-tasks")
-            .join(crate::shared::hex::encode(SESSION_ID.as_bytes()));
-        fs::create_dir_all(&task_dir).expect("create task dir");
-        let marker = task_dir.join("00000000-0000-4000-8000-000000000001.pending");
-        fs::write(&marker, "invalid marker").expect("write stale marker");
-        File::open(&marker)
-            .expect("stale marker should be opened")
-            .set_times(
-                FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(10 * 60)),
-            )
-            .expect("stale marker time should be set");
-        followups
-            .jobs
-            .run_at(Pass::MergedClose, SESSION_ID, Some(now));
-
-        followups.run_due(now, &[], &Config::default()).await;
-
-        assert_eq!(task_dir.exists(), expected_directory_exists);
     }
 
     #[rstest]
