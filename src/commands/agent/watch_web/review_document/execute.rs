@@ -102,14 +102,7 @@ impl From<save::ReviewDocumentSaveError> for ReviewDocumentActionError {
 impl IntoResponse for ReviewDocumentActionError {
     fn into_response(self) -> Response {
         match self {
-            Self::DraftChanged => (
-                StatusCode::CONFLICT,
-                Json(serde_json::json!({
-                    "code": "review_document_changed",
-                    "error": "This draft changed after it was opened. Refresh the draft and try the action again."
-                })),
-            )
-                .into_response(),
+            Self::DraftChanged => save::ReviewDocumentSaveError::RevisionConflict.into_response(),
             Self::Status(StatusCode::CONFLICT) => (
                 StatusCode::CONFLICT,
                 Json(serde_json::json!({
