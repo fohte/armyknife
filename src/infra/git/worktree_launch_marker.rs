@@ -8,9 +8,11 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, bail};
 
+use crate::shared::file_lock::LockedFile;
+
 use super::cmd::run_git;
 use super::error::Result;
-use super::file_lock::{open_lock_file, try_lock_exclusive};
+use super::file_lock::{open_lock_file, try_lock_exclusive, unlock};
 
 const MARKER_FILE_NAME: &str = "armyknife-launching";
 /// How long a finished launch still counts, to cover the delay before its
@@ -26,7 +28,7 @@ pub(crate) fn worktree_git_dir(worktree_path: &Path) -> Result<PathBuf> {
 /// Locked while a launch runs. Dropping it without [`Self::finish`] removes the
 /// marker, so a failed launch can be retried at once.
 pub(crate) struct WorktreeLaunchMarker {
-    file: File,
+    file: LockedFile,
     path: PathBuf,
     finished: bool,
 }
@@ -40,6 +42,7 @@ impl WorktreeLaunchMarker {
         {
             bail!("Another launch holds {}", path.display());
         }
+        let file = LockedFile::new(file);
         // A leftover file keeps its old mtime; refresh it so that this launch
         // still gets the grace period if it is killed.
         file.set_modified(SystemTime::now())
@@ -80,14 +83,12 @@ pub(crate) fn has_recent_launch(git_dir: &Path) -> Result<bool> {
             return Err(error).with_context(|| format!("Failed to open {}", path.display()));
         }
     };
-    // Dropping `file` releases the lock taken here to probe it.
     if !try_lock_exclusive(&file).with_context(|| format!("Failed to lock {}", path.display()))? {
         return Ok(true);
     }
-    let modified = file
-        .metadata()
-        .and_then(|metadata| metadata.modified())
-        .with_context(|| format!("Failed to read {}", path.display()))?;
+    let modified = file.metadata().and_then(|metadata| metadata.modified());
+    unlock(&file);
+    let modified = modified.with_context(|| format!("Failed to read {}", path.display()))?;
     Ok(modified.elapsed().unwrap_or_default() <= GRACE_PERIOD)
 }
 
@@ -159,5 +160,32 @@ mod tests {
             (second.is_err(), has_recent_launch(git_dir.path()).unwrap()),
             (true, true),
         );
+    }
+
+    #[test]
+    fn finish_unlocks_marker_while_a_cloned_file_descriptor_remains_open() {
+        let git_dir = tempfile::tempdir().unwrap();
+        let marker = WorktreeLaunchMarker::place(git_dir.path()).unwrap();
+        let cloned_file = marker.file.try_clone().unwrap();
+
+        marker.finish();
+        cloned_file
+            .set_modified(SystemTime::now() - GRACE_PERIOD - Duration::from_secs(1))
+            .unwrap();
+
+        assert!(!has_recent_launch(git_dir.path()).unwrap());
+    }
+
+    #[test]
+    fn drop_unlocks_marker_while_a_cloned_file_descriptor_remains_open() {
+        let git_dir = tempfile::tempdir().unwrap();
+        let marker = WorktreeLaunchMarker::place(git_dir.path()).unwrap();
+        let cloned_file = marker.file.try_clone().unwrap();
+        let probe = File::open(&marker.path).unwrap();
+
+        drop(marker);
+
+        assert!(try_lock_exclusive(&probe).unwrap());
+        drop(cloned_file);
     }
 }

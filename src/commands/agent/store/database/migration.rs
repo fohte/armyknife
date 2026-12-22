@@ -1,4 +1,4 @@
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -8,6 +8,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 
 use crate::commands::agent::types::Session;
+use crate::shared::file_lock::LockedFile;
 
 const LEGACY_RETENTION: TimeDelta = TimeDelta::days(30);
 const LEGACY_LOCK_TIMEOUT: Duration = Duration::from_secs(5);
@@ -106,7 +107,10 @@ pub(super) fn remove_legacy_lock_files(sessions_dir: &Path) -> bool {
             }
         };
         match lock_file.try_lock() {
-            Ok(()) => completed &= remove_legacy_lock_file(&path),
+            Ok(()) => {
+                let _lock_file = LockedFile::new(lock_file);
+                completed &= remove_legacy_lock_file(&path);
+            }
             Err(std::fs::TryLockError::WouldBlock) => completed = false,
             Err(std::fs::TryLockError::Error(error)) => {
                 warn_legacy_lock_delete_failure(&path, &error);
@@ -229,7 +233,7 @@ fn decode_legacy_sessions(paths: &[PathBuf]) -> Result<Vec<(PathBuf, Session)>> 
     Ok(sessions)
 }
 
-fn lock_legacy_files(paths: &[PathBuf]) -> Result<Vec<File>> {
+fn lock_legacy_files(paths: &[PathBuf]) -> Result<Vec<LockedFile>> {
     let mut locks = Vec::with_capacity(paths.len());
     for path in paths {
         let started_at = Instant::now();
@@ -264,7 +268,7 @@ fn lock_legacy_files(paths: &[PathBuf]) -> Result<Vec<File>> {
                 }
             }
         }
-        locks.push(file);
+        locks.push(LockedFile::new(file));
     }
     Ok(locks)
 }

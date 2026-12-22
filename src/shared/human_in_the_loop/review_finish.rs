@@ -5,6 +5,8 @@ use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::shared::file_lock::LockedFile;
+
 use super::LockGuard;
 
 pub(crate) const FINISH_ACK_TIMEOUT: Duration = Duration::from_secs(5);
@@ -153,7 +155,7 @@ pub(super) fn try_read_fifo_byte(file: &mut File) -> super::Result<Option<u8>> {
 }
 
 pub(crate) struct ReviewDocumentOperationLock {
-    file: File,
+    file: LockedFile,
 }
 
 impl ReviewDocumentOperationLock {
@@ -176,6 +178,7 @@ impl ReviewDocumentOperationLock {
             return Err(io::Error::last_os_error());
         }
 
+        let file = LockedFile::new(file);
         if !LockGuard::is_locked_with_exclusive_file_lock(document_path, &file) {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
@@ -188,13 +191,6 @@ impl ReviewDocumentOperationLock {
 
     pub(crate) fn is_active(&self, document_path: &Path) -> bool {
         LockGuard::is_locked_with_exclusive_file_lock(document_path, &self.file)
-    }
-}
-
-impl Drop for ReviewDocumentOperationLock {
-    fn drop(&mut self) {
-        // SAFETY: `file` remains open for the lifetime of this guard.
-        let _ = unsafe { libc::flock(self.file.as_raw_fd(), libc::LOCK_UN) };
     }
 }
 

@@ -2334,7 +2334,6 @@ it('keeps session IDs as written in a draft under review', async () => {
               issueNumber: 412,
               title: 'Delivery checks fail on the fourth attempt',
             },
-            isEditor: true,
             canSave: true,
             canFinish: true,
           },

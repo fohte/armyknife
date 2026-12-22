@@ -102,6 +102,218 @@ beforeEach(() => {
   document.body.append(container)
 })
 
+async function captureIssueMetadataDimensions(
+  summary: ReviewDocumentSummary,
+  size: 'desktop' | 'phone',
+) {
+  const render = () => {
+    root = createRoot(container)
+    act(() =>
+      root?.render(
+        <div
+          className="session-status-panel"
+          data-size={size}
+          style={{
+            width: size === 'phone' ? '390px' : '640px',
+            height: size === 'phone' ? '844px' : '900px',
+            display: 'flex',
+          }}
+        >
+          <ReviewDocumentPanel
+            summary={summary}
+            frontmatter={{
+              title: 'Sample issue title',
+              labels: ['sample-label'],
+              assignees: ['sample-user'],
+              parentIssue: 'example/web-app#41',
+              subIssues: ['example/web-app#43'],
+              submit: false,
+            }}
+            relatedIssueTitles={{
+              'example/web-app#41': 'Sample parent issue',
+              'example/web-app#43': 'Sample sub-issue',
+            }}
+            body="Sample issue body."
+            view="edit"
+            isMobile={size === 'phone'}
+          />
+        </div>,
+      ),
+    )
+  }
+  render()
+
+  const height = (element: Element | null) =>
+    element?.getBoundingClientRect().height ?? null
+  const width = (element: Element | null) =>
+    element?.getBoundingClientRect().width ?? null
+  const toggleToInput = async (selector: string) => {
+    act(() => root?.unmount())
+    root = null
+    container.replaceChildren()
+    render()
+    const row = container.querySelector(selector)
+    const button = row?.querySelector('.review-document-issue-add-button')
+    const buttonHeight = height(button ?? null)
+    const beforeHeight = height(row)
+    if (button !== null && button !== undefined) {
+      await act(async () => {
+        await userEvent.click(button)
+      })
+    }
+    const input = row?.querySelector('input.review-document-issue-add-field')
+    const dimensions = {
+      buttonHeight,
+      inputHeight: height(input ?? null),
+      rowHeightUnchanged:
+        size === 'phone' ? beforeHeight === height(row) : null,
+    }
+    act(() => root?.unmount())
+    root = null
+    container.replaceChildren()
+    return dimensions
+  }
+
+  const labels = container.querySelector('.review-document-issue-labels')
+  const assignees = container.querySelector('.review-document-issue-assignees')
+  const parent = container.querySelector('.review-document-issue-parent')
+  const subIssues = container.querySelector('.review-document-issue-sub-items')
+  const dimensions = {
+    fieldLabelHeights: Array.from(
+      container.querySelectorAll('.review-document-issue-fields > dt'),
+    ).map(height),
+    label: {
+      chipHeight: height(
+        labels?.querySelector('.review-document-issue-chip') ?? null,
+      ),
+      removeButtonWidth: width(
+        labels?.querySelector('.review-document-issue-chip button') ?? null,
+      ),
+      addInputHeight: height(
+        labels?.querySelector('input.review-document-issue-add-field') ?? null,
+      ),
+    },
+    assignee: {
+      chipHeight: height(
+        assignees?.querySelector('.review-document-issue-chip') ?? null,
+      ),
+      removeButtonWidth: width(
+        assignees?.querySelector('.review-document-issue-chip button') ?? null,
+      ),
+    },
+    parent: {
+      referenceHeight: height(
+        parent?.querySelector('.review-document-issue-reference') ?? null,
+      ),
+      removeButtonWidth: width(
+        parent?.querySelector('.review-document-issue-reference button') ??
+          null,
+      ),
+    },
+    subIssue: {
+      referenceHeight: height(
+        subIssues?.querySelector('.review-document-issue-reference') ?? null,
+      ),
+      removeButtonWidth: width(
+        subIssues?.querySelector('.review-document-issue-reference button') ??
+          null,
+      ),
+    },
+    addAssignee: await toggleToInput('.review-document-issue-assignees'),
+    setParent: await toggleToInput('.review-document-issue-parent'),
+    addSubIssue: await toggleToInput('.review-document-issue-sub-items'),
+  }
+  return dimensions
+}
+
+const issueMetadataDimensionExpected = {
+  desktop: {
+    fieldLabelHeights: [28, 28, 28, 28],
+    label: { chipHeight: 28, removeButtonWidth: 24, addInputHeight: 28 },
+    assignee: { chipHeight: 28, removeButtonWidth: 24 },
+    parent: { referenceHeight: 28, removeButtonWidth: 24 },
+    subIssue: { referenceHeight: 28, removeButtonWidth: 24 },
+    addAssignee: {
+      buttonHeight: 28,
+      inputHeight: 28,
+      rowHeightUnchanged: null,
+    },
+    setParent: {
+      buttonHeight: 28,
+      inputHeight: 28,
+      rowHeightUnchanged: null,
+    },
+    addSubIssue: {
+      buttonHeight: 28,
+      inputHeight: 28,
+      rowHeightUnchanged: null,
+    },
+  },
+  phone: {
+    fieldLabelHeights: [44, 44, 44, 44],
+    label: { chipHeight: 44, removeButtonWidth: 44, addInputHeight: 44 },
+    assignee: { chipHeight: 44, removeButtonWidth: 44 },
+    parent: { referenceHeight: 44, removeButtonWidth: 44 },
+    subIssue: { referenceHeight: 44, removeButtonWidth: 44 },
+    addAssignee: {
+      buttonHeight: 44,
+      inputHeight: 44,
+      rowHeightUnchanged: true,
+    },
+    setParent: {
+      buttonHeight: 44,
+      inputHeight: 44,
+      rowHeightUnchanged: true,
+    },
+    addSubIssue: {
+      buttonHeight: 44,
+      inputHeight: 44,
+      rowHeightUnchanged: true,
+    },
+  },
+}
+
+const existingIssueDimensionSummary: ReviewDocumentSummary = {
+  id: 'fixture-existing-issue',
+  kind: 'issue_body',
+  target: { repository: 'example/web-app', issueNumber: 42 },
+  canSave: true,
+  canFinish: true,
+}
+
+const newIssueDimensionSummary: ReviewDocumentSummary = {
+  id: 'fixture-new-issue',
+  kind: 'draft',
+  target: { repository: 'example/web-app' },
+  canSave: true,
+  canFinish: true,
+}
+
+it.each([
+  {
+    name: 'an existing issue on desktop',
+    summary: existingIssueDimensionSummary,
+    size: 'desktop',
+  },
+  {
+    name: 'an existing issue on phone',
+    summary: existingIssueDimensionSummary,
+    size: 'phone',
+  },
+  {
+    name: 'a new issue on phone',
+    summary: newIssueDimensionSummary,
+    size: 'phone',
+  },
+] as const)(
+  'matches issue metadata dimensions for $name',
+  async ({ summary, size }) => {
+    expect(await captureIssueMetadataDimensions(summary, size)).toEqual(
+      issueMetadataDimensionExpected[size],
+    )
+  },
+)
+
 it('posts an issue comment through its action button and preserves Send back', async () => {
   const summary = {
     id: 'fixture-issue-comment',
@@ -581,6 +793,21 @@ it.each([
     },
   },
   {
+    name: 'an existing issue',
+    kind: 'issue_body' as const,
+    target: {
+      repository: 'example/web-app',
+      issueNumber: 412,
+      title: 'Delivery checks fail on the fourth attempt',
+    },
+    expected: {
+      kind: 'Issue',
+      target: 'example/web-app #412',
+      title: undefined,
+      description: 'Edit this issue',
+    },
+  },
+  {
     name: 'a new issue draft',
     kind: 'draft' as const,
     target: { repository: 'example/web-app' },
@@ -623,6 +850,58 @@ it.each([
   expect(snapshot()).toEqual({
     ...expected,
     opened: 'Opened 3m ago',
+  })
+})
+
+it('shows only the description in an existing issue heading in Compare', () => {
+  const summary = {
+    id: 'fixture-issue-body-compare',
+    kind: 'issue_body' as const,
+    target: {
+      repository: 'sample-owner/sample-repo',
+      issueNumber: 42,
+      title: 'Sample issue title',
+    },
+    canSave: true,
+    canFinish: true,
+  }
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={summary}
+        frontmatter={{ title: 'Sample issue title', labels: ['sample-label'] }}
+        body="Sample issue body."
+        conflict="compare"
+        baseDocument={{
+          id: 'fixture-base',
+          revision: 'fixture-base-revision',
+          body: 'Previous issue body.',
+          frontmatter: {},
+        }}
+        latestDocument={{
+          id: 'fixture-latest',
+          revision: 'fixture-latest-revision',
+          body: 'Latest issue body.',
+          frontmatter: {},
+        }}
+      />,
+    ),
+  )
+
+  const snapshot = () => ({
+    kind: container.querySelector('.review-document-kind')?.textContent,
+    target: container.querySelector('.review-document-target')?.textContent,
+    title: container.querySelector('.review-document-title')?.textContent,
+    description: container.querySelector('.review-document-description')
+      ?.textContent,
+  })
+
+  expect(snapshot()).toEqual({
+    kind: 'Issue',
+    target: 'sample-owner/sample-repo #42',
+    title: undefined,
+    description: 'Edit this issue',
   })
 })
 
@@ -1160,7 +1439,9 @@ it('saves pending issue metadata when Save is clicked', async () => {
   root = createRoot(container)
   act(() => root?.render(<Harness />))
   await act(async () => {
-    await page.getByRole('textbox', { name: 'Add label' }).fill('notifications')
+    await page
+      .getByRole('combobox', { name: 'Add label' })
+      .fill('notifications')
     await page.getByRole('button', { name: 'Add assignee' }).click()
     await page
       .getByRole('textbox', { name: 'Add assignee' })
@@ -1355,7 +1636,7 @@ it('adds issue metadata values and saves the full frontmatter', async () => {
   act(() => root?.render(<Harness />))
 
   await act(async () => {
-    const label = page.getByRole('textbox', { name: 'Add label' })
+    const label = page.getByRole('combobox', { name: 'Add label' })
     await label.fill('priority-label')
     await userEvent.keyboard('{Enter}')
     await page.getByRole('button', { name: 'Add assignee' }).click()
@@ -3128,3 +3409,68 @@ it('offers a retry when the latest draft cannot be loaded for comparison', async
     backButton: 'Back to editing',
   })
 })
+
+it.each([
+  {
+    button: 'Send back',
+    summary: {
+      id: 'fixture-pr-draft',
+      kind: 'pr_draft' as const,
+      target: { branch: 'feature/example' },
+      canSave: true,
+      canFinish: true,
+    },
+    title: 'Did not send back · the editor in tmux has unsaved input',
+    next: 'Save or discard it in tmux, then press Send back again. Your edits here are kept.',
+  },
+  {
+    button: 'Finish',
+    summary: {
+      id: 'fixture-plain-draft',
+      kind: 'draft' as const,
+      target: { path: 'docs/example.md' },
+      canSave: true,
+      canFinish: true,
+    },
+    title: 'Did not finish · the editor in tmux has unsaved input',
+    next: 'Save or discard it in tmux, then press Finish again. Your edits here are kept.',
+  },
+])(
+  'alerts that $button was refused for unsaved input in tmux',
+  async ({ button, summary, title, next }) => {
+    const finishedWith: string[] = []
+    root = createRoot(container)
+    act(() =>
+      root?.render(
+        <ReviewDocumentPanel
+          summary={summary}
+          frontmatter={{ title: 'Fixture title' }}
+          body="Fixture body"
+          refusedButtonLabel={button}
+          onFinish={(label) => {
+            finishedWith.push(label)
+          }}
+        />,
+      ),
+    )
+
+    await act(async () => {
+      await page.getByRole('button', { name: button, exact: true }).click()
+    })
+
+    const snapshot = () => ({
+      alerts: Array.from(
+        container.querySelectorAll('[role="alert"]'),
+        (alert) => ({
+          title: alert.querySelector('strong')?.textContent,
+          next: alert.querySelector(':scope > div > span')?.textContent,
+        }),
+      ),
+      finishedWith,
+    })
+    expect(snapshot()).toEqual({
+      alerts: [{ title, next }],
+      finishedWith: [button],
+    })
+  },
+)

@@ -1,4 +1,3 @@
-use std::fs::File;
 use std::path::Path;
 
 use anyhow::{Context, bail};
@@ -7,6 +6,7 @@ use super::AgentLaunchRoute;
 use crate::commands::agent::codex_steer;
 use crate::commands::agent::types::{Engine, ReasoningEffort, TMUX_SESSION_OPTION};
 use crate::infra::tmux;
+use crate::shared::file_lock::LockedFile;
 
 trait AppServerClient {
     fn wait_for_thread_started(&mut self, cwd: &Path) -> anyhow::Result<String>;
@@ -42,7 +42,7 @@ enum LaunchState {
     Connected {
         client: Box<dyn AppServerClient>,
         prompt: String,
-        _lock: Option<File>,
+        _lock: Option<LockedFile>,
     },
 }
 
@@ -72,7 +72,7 @@ impl Launch {
         engine: Engine,
         prompt: Option<&str>,
         pane_count: usize,
-        connect: impl FnOnce() -> anyhow::Result<(Box<dyn AppServerClient>, Option<File>)>,
+        connect: impl FnOnce() -> anyhow::Result<(Box<dyn AppServerClient>, Option<LockedFile>)>,
     ) -> anyhow::Result<Self> {
         let state = if engine != Engine::Codex || prompt.is_none() {
             LaunchState::Standard

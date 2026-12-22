@@ -16,6 +16,7 @@ import {
 } from '#components/review-document-operation'
 import { ReviewDocumentPanel } from '#components/review-document-panel'
 import type { ReviewDocumentSummary } from '#components/review-document-summary'
+import { useReviewDocumentLabels } from '#components/use-review-document-labels'
 import { type useSessionOperations } from '#session-operation-context'
 import type { ReviewDocumentAction } from '#session-operation-types'
 
@@ -55,6 +56,9 @@ export function ReviewDocumentPanelContainer({
   onOpenFocus,
 }: ReviewDocumentPanelContainerProps) {
   const document = state.document
+  const labelSuggestions = useReviewDocumentLabels(
+    document === null ? undefined : summary,
+  )
   if (document === null) return null
   const openDraftConflict = () => {
     onSelectDocument(document.id)
@@ -94,6 +98,7 @@ export function ReviewDocumentPanelContainer({
       canSave={summary.canSave}
       canFinish={summary.canFinish}
       relatedIssueTitles={document.relatedIssueTitles}
+      labelSuggestions={labelSuggestions}
       baseDocument={state.loadedDocument}
       frontmatter={document.frontmatter}
       body={document.body}
@@ -110,6 +115,7 @@ export function ReviewDocumentPanelContainer({
       reeditLoadedAt={state.reeditLoadedAt ?? null}
       reeditBannerDismissed={state.reeditBannerDismissed ?? false}
       error={state.saveError}
+      refusedButtonLabel={state.refusedButtonLabel}
       view={state.view}
       onCompare={() => {
         updateState((current) => ({ ...current, conflictView: 'compare' }))
@@ -192,7 +198,7 @@ export function ReviewDocumentPanelContainer({
       onSave={() => {
         onAction('save')
       }}
-      onFinish={() => {
+      onFinish={(buttonLabel) => {
         requestReviewDocumentAction(
           sessionId,
           document,
@@ -211,6 +217,7 @@ export function ReviewDocumentPanelContainer({
             refreshDocument,
             onOpenDraftConflict: openDraftConflict,
             conflictActionLabel: 'Send back',
+            buttonLabel,
           },
         )
       }}
@@ -230,6 +237,7 @@ export function ReviewDocumentPanelContainer({
             refreshDocument,
             onOpenDraftConflict: openDraftConflict,
             conflictActionLabel: 'Approve for translation',
+            buttonLabel: 'Approve for translation',
           },
         )
       }}

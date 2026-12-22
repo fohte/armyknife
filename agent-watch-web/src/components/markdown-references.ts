@@ -16,19 +16,42 @@ const referenceUrlPrefix = 'https://watch-reference.invalid/'
 const sessionIdPattern =
   /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi
 
+// An ID that runs on into more hex digits is part of a longer string.
+function sessionIdsIn(value: string) {
+  return Array.from(value.matchAll(sessionIdPattern)).filter((match) => {
+    const hasHexBefore = /[0-9a-f]/i.test(value[match.index - 1] ?? '')
+    const hasHexAfter = /[0-9a-f]/i.test(
+      value[match.index + match[0].length] ?? '',
+    )
+    return !hasHexBefore && !hasHexAfter
+  })
+}
+
+// Lowercased, which is how lookups and the list compare IDs.
+export function findSessionIds(value: string): string[] {
+  return Array.from(
+    new Set(sessionIdsIn(value).map(([text]) => text.toLowerCase())),
+  )
+}
+
+export function isSessionId(value: string): boolean {
+  return findSessionIds(value)[0] === value.toLowerCase()
+}
+
 function matchSessionIds(
   value: string,
   { sessionIds }: ReferenceScope,
 ): ReferenceMatch[] {
-  return Array.from(value.matchAll(sessionIdPattern)).flatMap((match) => {
+  return sessionIdsIn(value).flatMap((match) => {
     const text = match[0]
-    const start = match.index
-    const hasHexBefore = /[0-9a-f]/i.test(value[start - 1] ?? '')
-    const hasHexAfter = /[0-9a-f]/i.test(value[start + text.length] ?? '')
-    if (hasHexBefore || hasHexAfter || !sessionIds.has(text.toLowerCase())) {
-      return []
-    }
-    return [{ reference: { kind: 'session', sessionId: text }, start, text }]
+    if (!sessionIds.has(text.toLowerCase())) return []
+    return [
+      {
+        reference: { kind: 'session', sessionId: text },
+        start: match.index,
+        text,
+      },
+    ]
   })
 }
 

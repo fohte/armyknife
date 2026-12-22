@@ -1,15 +1,19 @@
 //! The resident form of sweep. After one full pass at startup, it wakes only
-//! when the session store changes, a deadline comes, or a process a session
-//! waits on exits, and looks only at the sessions concerned.
+//! when the session store changes, a deadline comes, a process a session waits
+//! on exits, or an open pull request it follows changes, and looks only at the
+//! sessions concerned.
 
-use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::thread;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use tokio::sync::mpsc;
+use tracing::Instrument;
 
+use super::super::bg_tasks;
+use super::super::crit::daemon_registry::crit_sessions_dir;
 use super::super::session_store_event::SessionStoreFileWatcher;
 use super::super::signal::LibcSignalSender;
 use super::super::store;
@@ -17,15 +21,26 @@ use super::super::tmux_sync::LiveTmuxStatusSyncer;
 use super::pause::{self, PauseContext, RETRY_AFTER, SweepReport, after};
 use super::schedule::Schedule;
 use super::{SweepArgs, codex_turn_status, deferred_stop, lock, recover_sweep_pass};
+use crate::infra::github::GitHubClient;
 use crate::infra::process::{process_start_time, wait_for_process_exit_event};
 use crate::shared::config::{self, Config};
 use crate::shared::log::short_run_id;
+use followups::{Dirs, Followups};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+mod followups;
+mod jobs;
+mod subscriptions;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Event {
     StoreChanged,
     Exited(u32),
     ExitWatchFailed(u32),
+    /// The pull request at this URL may have changed.
+    CheckPullRequest(String),
+    /// GitHub ended the subscription to the pull request at this URL, which the
+    /// watch of this generation followed.
+    SubscriptionEnded(String, u64),
 }
 
 struct Daemon {
@@ -39,6 +54,7 @@ struct Daemon {
     /// Set while the store may hold changes that `schedule` has not taken in.
     unread_changes: bool,
     schedule: Schedule,
+    followups: Followups,
     /// Processes that have a thread waiting for their exit.
     watched: HashSet<u32>,
     events: mpsc::UnboundedSender<Event>,
@@ -55,9 +71,23 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
         let _ = store_events.send(Event::StoreChanged);
     })?;
     let revision = store::session_store_revision_from(&sessions_dir)?;
+    // As they are before the startup pass, so that whatever changes during it is
+    // seen as a change.
+    let records = store::all_session_rows_from(&sessions_dir)?;
+    let listed_ids = store::list_all_sessions_from(&sessions_dir)?
+        .into_iter()
+        .map(|session| session.session_id)
+        .collect::<HashSet<_>>();
     // The first cycle below does the pause pass, so that the schedule learns
-    // what each session it evaluates is waiting for.
-    super::run_once(args, false).await?;
+    // what each session it evaluates is waiting for. It also does the merge
+    // check, which subscribes, and the redelivery that has to follow it.
+    super::run_once(args, true).await?;
+    let dirs = Dirs {
+        sessions: sessions_dir.clone(),
+        bg_tasks: bg_tasks::tasks_dir()?,
+        crit_sessions: crit_sessions_dir()?,
+        tmp: PathBuf::from("/tmp"),
+    };
 
     let config = config::load_config_or_default();
     let (auto_pause_on, value) = super::pause_setting(args, &config);
@@ -80,11 +110,18 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
         dry_run: args.dry_run,
         pause_timeout,
         revision,
-        unread_changes: false,
+        // The startup pass can change the status of a session, which calls for a
+        // merge check that has to come before any redelivery to it.
+        unread_changes: true,
         schedule: Schedule::default(),
+        followups: Followups::new(dirs, args.dry_run, events.clone()),
         watched: HashSet::new(),
         events,
     };
+    for session in records {
+        let listed = listed_ids.contains(&session.session_id);
+        daemon.followups.restore(&session, listed, Utc::now());
+    }
     for session in store::list_all_sessions_from(&daemon.sessions_dir)? {
         daemon
             .schedule
@@ -93,13 +130,19 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
     startup.in_scope(|| {
         tracing::info!(event = "agent.sweep.daemon_started", dry_run = args.dry_run);
     });
+    // Before the first wake, which subscribes anew.
+    if !args.dry_run {
+        subscriptions::delete_leftovers(&daemon.sessions_dir, GitHubClient::get)
+            .instrument(startup)
+            .await;
+    }
 
     let mut woken_by = Vec::new();
     loop {
         // No failure here may end the daemon: nothing would restart it.
         let wake_at = match lock::lock_pass(&daemon.sessions_dir).await {
             Ok(_pass_lock) => {
-                let wake_at = daemon.wake(&woken_by);
+                let wake_at = daemon.wake(&woken_by).await;
                 woken_by.clear();
                 wake_at
             }
@@ -133,47 +176,77 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
     }
 }
 
+/// Marks the Codex sessions among `ids` whose turn failed or was interrupted.
+fn check_codex_turns(sessions_dir: &Path, dry_run: bool, config: &Config, ids: &[String]) {
+    recover_sweep_pass(
+        codex_turn_status::mark_finished_codex_sessions(
+            sessions_dir,
+            &LiveTmuxStatusSyncer,
+            dry_run,
+            super::orphan_timeout(config),
+            &config.agent,
+            Some(ids),
+        ),
+        "agent.sweep.codex_status_failed",
+        "Codex status failed",
+        &mut |warning| eprintln!("{warning}"),
+    );
+}
+
 impl Daemon {
     /// Takes in what happened and acts on whatever is due, with the pass lock
     /// held. Returns when to wake again if nothing happens before then.
-    fn wake(&mut self, events: &[Event]) -> Option<DateTime<Utc>> {
-        let _span = tracing::info_span!("agent.sweep", run_id = %short_run_id()).entered();
-        let now = Utc::now();
-        let mut exited = Vec::new();
-        for &event in events {
-            match event {
-                Event::StoreChanged => self.unread_changes = true,
-                Event::Exited(pid) => {
-                    self.watched.remove(&pid);
-                    self.schedule.stop_awaiting(pid, Some(now));
-                    exited.push(pid);
-                }
-                Event::ExitWatchFailed(pid) => {
-                    self.watched.remove(&pid);
-                    self.schedule.stop_awaiting(pid, after(now, RETRY_AFTER));
+    async fn wake(&mut self, events: &[Event]) -> Option<DateTime<Utc>> {
+        let span = tracing::info_span!("agent.sweep", run_id = %short_run_id());
+        async {
+            let now = Utc::now();
+            let mut exited = Vec::new();
+            for event in events {
+                match event {
+                    Event::StoreChanged => self.unread_changes = true,
+                    &Event::Exited(pid) => {
+                        self.watched.remove(&pid);
+                        self.schedule.stop_awaiting(pid, Some(now));
+                        self.followups.exited(pid, now);
+                        exited.push(pid);
+                    }
+                    &Event::ExitWatchFailed(pid) => {
+                        self.watched.remove(&pid);
+                        self.schedule.stop_awaiting(pid, after(now, RETRY_AFTER));
+                        self.followups.stop_awaiting(pid, after(now, RETRY_AFTER));
+                    }
+                    Event::CheckPullRequest(url) => self.followups.check_pull_request(url, now),
+                    &Event::SubscriptionEnded(ref url, generation) => {
+                        self.followups.subscription_ended(url, generation, now);
+                    }
                 }
             }
+            let mut read_again_at = None;
+            if self.unread_changes
+                && let Err(error) = self.read_changes(now)
+            {
+                tracing::warn!(
+                    event = "agent.sweep.sessions_read_failed",
+                    error = %format!("{error:#}"),
+                );
+                read_again_at = after(now, RETRY_AFTER);
+            }
+            self.check_codex(now);
+            self.followups.pause_dead_sessions(now, &self.config);
+            let start_times = self.pause_due(now);
+            self.followups.run_due(now, &exited, &self.config).await;
+            self.watch_exits(now, &exited, &start_times);
+            let deferred_due = self.notify_deferred_stops(now);
+            self.schedule
+                .next_deadline()
+                .into_iter()
+                .chain(self.followups.next_deadline())
+                .chain(deferred_due)
+                .chain(read_again_at)
+                .min()
         }
-        let mut read_again_at = None;
-        if self.unread_changes
-            && let Err(error) = self.read_changes(now)
-        {
-            tracing::warn!(
-                event = "agent.sweep.sessions_read_failed",
-                error = %format!("{error:#}"),
-            );
-            read_again_at = after(now, RETRY_AFTER);
-        }
-        self.check_codex(now);
-        let start_times = self.pause_due(now);
-        self.watch_exits(now, &exited, &start_times);
-        let deferred_due = self.notify_deferred_stops(now);
-        self.schedule
-            .next_deadline()
-            .into_iter()
-            .chain(deferred_due)
-            .chain(read_again_at)
-            .min()
+        .instrument(span)
+        .await
     }
 
     fn read_changes(&mut self, now: DateTime<Utc>) -> Result<()> {
@@ -183,13 +256,17 @@ impl Daemon {
             // either.
             let current_id =
                 store::resolve_current_session_id_from(&self.sessions_dir, &session.session_id)?;
-            if current_id == session.session_id {
+            let current = current_id == session.session_id;
+            let listed = current && session.archived_at.is_none();
+            self.followups.observe(&session, listed, now);
+            if current {
                 self.schedule.observe(session, now, self.pause_timeout);
             } else {
                 self.schedule.remove(&session.session_id);
             }
         }
         self.schedule.retain(&changes.existing_session_ids);
+        self.followups.retain(&changes.existing_session_ids, now);
         self.revision = changes.revision;
         self.unread_changes = false;
         Ok(())
@@ -200,19 +277,7 @@ impl Daemon {
         if due.is_empty() {
             return;
         }
-        recover_sweep_pass(
-            codex_turn_status::mark_finished_codex_sessions(
-                &self.sessions_dir,
-                &LiveTmuxStatusSyncer,
-                self.dry_run,
-                super::orphan_timeout(&self.config),
-                &self.config.agent,
-                Some(&due),
-            ),
-            "agent.sweep.codex_status_failed",
-            "Codex status failed",
-            &mut |warning| eprintln!("{warning}"),
-        );
+        check_codex_turns(&self.sessions_dir, self.dry_run, &self.config, &due);
     }
 
     /// Returns the start times of the processes that the evaluated sessions now
@@ -288,18 +353,26 @@ impl Daemon {
         just_exited: &[u32],
         start_times: &HashMap<u32, String>,
     ) {
-        let awaited = self.schedule.awaited_exits().collect::<Vec<_>>();
+        let awaited = self
+            .schedule
+            .awaited_exits()
+            .chain(self.followups.awaited_exits())
+            .collect::<BTreeSet<_>>();
         for pid in awaited {
             // A process just reported gone that still resolves would be
             // reported again at once, so it is looked at again later instead.
             if just_exited.contains(&pid) {
                 self.schedule.stop_awaiting(pid, after(now, RETRY_AFTER));
+                self.followups.stop_awaiting(pid, after(now, RETRY_AFTER));
                 continue;
             }
             if !self.watched.insert(pid) {
                 continue;
             }
-            let start_time = start_times.get(&pid).cloned();
+            let start_time = start_times
+                .get(&pid)
+                .cloned()
+                .or_else(|| process_start_time(pid));
             let events = self.events.clone();
             let span = tracing::Span::current();
             thread::spawn(move || {
@@ -362,6 +435,7 @@ mod tests {
 
     use chrono::TimeZone;
     use rstest::rstest;
+    use serde_json::json;
     use tempfile::TempDir;
 
     use super::*;
@@ -381,6 +455,12 @@ mod tests {
 
     fn daemon(sessions_dir: &Path) -> (Daemon, mpsc::UnboundedReceiver<Event>) {
         let (events, received) = mpsc::unbounded_channel();
+        let dirs = Dirs {
+            sessions: sessions_dir.to_path_buf(),
+            bg_tasks: sessions_dir.join("bg-tasks"),
+            crit_sessions: sessions_dir.join("crit-sessions"),
+            tmp: sessions_dir.join("tmp"),
+        };
         let daemon = Daemon {
             sessions_dir: sessions_dir.to_path_buf(),
             config: Config::default(),
@@ -389,6 +469,7 @@ mod tests {
             revision: 0,
             unread_changes: false,
             schedule: Schedule::default(),
+            followups: Followups::new(dirs, false, events.clone()),
             watched: HashSet::new(),
             events,
         };
@@ -419,7 +500,41 @@ mod tests {
     }
 
     #[rstest]
-    fn looks_again_later_when_a_process_cannot_be_watched() {
+    fn exits_awaited_by_the_other_passes_are_watched_too() {
+        let directory = TempDir::new().expect("temp dir");
+        let (mut daemon, _received) = daemon(directory.path());
+        let pid = std::process::id();
+        // Signaled, so that restoring it schedules no redelivery of its own.
+        let paused = Session {
+            status: SessionStatus::Paused,
+            sweep_signaled: true,
+            ..stopped("fixture-waiting")
+        };
+        let now = Utc::now();
+        let task_dir = directory
+            .path()
+            .join("bg-tasks")
+            .join(crate::shared::hex::encode(b"fixture-waiting"));
+        fs::create_dir_all(&task_dir).expect("create task dir");
+        fs::write(
+            task_dir.join("fixture-task.pending"),
+            json!({ "worker_pid": pid }).to_string(),
+        )
+        .expect("write marker");
+        daemon.followups.restore(&paused, true, now);
+
+        // As just reported gone, the pid is put off instead of waited on.
+        daemon.watch_exits(now, &[pid], &HashMap::new());
+
+        assert_eq!(
+            (daemon.followups.next_deadline(), daemon.watched),
+            (after(now, RETRY_AFTER), HashSet::new()),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn looks_again_later_when_a_process_cannot_be_watched() {
         let directory = TempDir::new().expect("temp dir");
         let (mut daemon, mut received) = daemon(directory.path());
         // No process can have this pid, so waiting for it fails.
@@ -427,8 +542,8 @@ mod tests {
         let start = Utc::now();
 
         daemon.watch_exits(start, &[], &HashMap::new());
-        let failed = received.blocking_recv();
-        let wake_at = daemon.wake(failed.as_slice());
+        let failed = received.recv().await;
+        let wake_at = daemon.wake(failed.as_slice()).await;
 
         assert_eq!(
             (failed, minutes_from(start, wake_at), daemon.watched),
@@ -491,14 +606,15 @@ mod tests {
     }
 
     #[rstest]
-    fn reads_the_changes_again_later_when_the_store_cannot_be_read() {
+    #[tokio::test]
+    async fn reads_the_changes_again_later_when_the_store_cannot_be_read() {
         let directory = TempDir::new().expect("temp dir");
         let sessions_dir = directory.path().join("not-a-directory");
         fs::write(&sessions_dir, "").expect("write file");
         let (mut daemon, _) = daemon(&sessions_dir);
         let start = Utc::now();
 
-        let wake_at = daemon.wake(&[Event::StoreChanged]);
+        let wake_at = daemon.wake(&[Event::StoreChanged]).await;
 
         assert_eq!(
             (minutes_from(start, wake_at), daemon.unread_changes),

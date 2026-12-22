@@ -31,6 +31,7 @@ import type { JsonValue } from '#types'
 type ReviewDocumentPanelProps = {
   summary?: ReviewDocumentSummary
   relatedIssueTitles?: Readonly<Record<string, string>> | undefined
+  labelSuggestions?: readonly string[] | undefined
   isMobile?: boolean
   canSave?: boolean
   canFinish?: boolean
@@ -51,12 +52,13 @@ type ReviewDocumentPanelProps = {
   reeditBannerDismissed?: boolean
   refreshError?: string | null
   error?: string | null
+  refusedButtonLabel?: string | undefined
   view?: 'edit' | 'preview'
   onFrontmatterChange?: (value: JsonValue) => void
   onBodyChange?: (value: string) => void
   onViewChange?: (view: 'edit' | 'preview') => void
   onSave?: () => void
-  onFinish?: () => void
+  onFinish?: (buttonLabel: string) => void
   onApproveForTranslation?: () => void
   onSubmit?: (action: ReviewDocumentAction) => void
   onCompare?: () => void
@@ -220,6 +222,7 @@ function FieldEditor({
 export function ReviewDocumentPanel({
   summary,
   relatedIssueTitles,
+  labelSuggestions,
   isMobile = false,
   canSave = true,
   canFinish = true,
@@ -240,13 +243,16 @@ export function ReviewDocumentPanel({
   reeditBannerDismissed = false,
   refreshError = null,
   error = null,
+  refusedButtonLabel,
   view = 'preview',
   onFrontmatterChange = () => undefined,
   onBodyChange = () => undefined,
   onViewChange = () => undefined,
   onSave = () => undefined,
   onFinish = () => undefined,
-  onApproveForTranslation = onFinish,
+  onApproveForTranslation = () => {
+    onFinish('Approve for translation')
+  },
   onSubmit = () => undefined,
   onCompare = () => undefined,
   onBackToEditing = () => undefined,
@@ -297,7 +303,7 @@ export function ReviewDocumentPanel({
             : ''
         }
         hideTitle={
-          isIssueDraft ||
+          isIssueDocument ||
           (conflict === 'compare' && summary?.kind === 'pr_draft')
         }
         canSave={canSave}
@@ -359,6 +365,7 @@ export function ReviewDocumentPanel({
                 mode="frontmatter"
                 {...(summary === undefined ? {} : { summary })}
                 relatedIssueTitles={relatedIssueTitles}
+                labelSuggestions={labelSuggestions}
                 body={body}
                 frontmatter={frontmatter}
                 disabled={!canSave || busy}
@@ -484,6 +491,7 @@ export function ReviewDocumentPanel({
           unsavedChanges={unsavedChanges}
           newerVersionAvailable={conflict === 'none' && newerVersionAvailable}
           error={error}
+          refusedButtonLabel={refusedButtonLabel}
           onSave={onSave}
           onFinish={onFinish}
           onApproveForTranslation={onApproveForTranslation}
