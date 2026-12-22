@@ -8,6 +8,8 @@ use indoc::formatdoc;
 
 use crate::shared::config::Terminal;
 
+use super::editor_unsaved::record_editor_address_command;
+
 /// Options for launching a terminal window.
 pub struct LaunchOptions {
     pub window_title: String,
@@ -83,7 +85,7 @@ pub(super) fn run_editor_for_review(
     finish_fifo_path: &Path,
 ) -> super::Result<ReviewEditorOutcome> {
     let mut finish_fifo_reader = super::open_fifo_reader(finish_fifo_path)?;
-    let mut child = crate::infra::process::spawn(editor_command_with_args(
+    let mut child = crate::infra::process::spawn(review_editor_command(
         editor_command,
         file_path,
         window_title,
@@ -117,7 +119,7 @@ fn editor_command_with_args(
     let mut cmd = crate::infra::process::new_command(editor_command);
 
     // Apply nvim-specific titlestring option
-    if (editor_command == "nvim" || editor_command.ends_with("/nvim"))
+    if is_nvim(editor_command)
         && let Some(title) = window_title
     {
         let escaped_title = title.replace('\'', "''");
@@ -126,6 +128,23 @@ fn editor_command_with_args(
 
     cmd.arg(file_path);
     cmd
+}
+
+fn review_editor_command(
+    editor_command: &str,
+    file_path: &Path,
+    window_title: Option<&str>,
+) -> Command {
+    let mut cmd = editor_command_with_args(editor_command, file_path, window_title);
+    // Lets whoever ends the review ask the editor for unsaved input first.
+    if is_nvim(editor_command) {
+        cmd.args(["-c", &record_editor_address_command(file_path)]);
+    }
+    cmd
+}
+
+fn is_nvim(editor_command: &str) -> bool {
+    editor_command == "nvim" || editor_command.ends_with("/nvim")
 }
 
 /// Launch a terminal emulator to run the specified command.
@@ -438,4 +457,30 @@ fn create_ghostty_wrapper_script(
     }
 
     Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::*;
+
+    #[rstest]
+    #[case::nvim(
+        "/opt/nvim/bin/nvim",
+        &[
+            "/tmp/draft.md",
+            "-c",
+            "call writefile([v:servername, v:progpath], '/tmp/draft.md.nvim-server')",
+        ]
+    )]
+    #[case::other_editor("/usr/bin/vi", &["/tmp/draft.md"])]
+    fn review_editor_records_its_address_only_for_nvim(
+        #[case] editor_command: &str,
+        #[case] expected_args: &[&str],
+    ) {
+        let command = review_editor_command(editor_command, Path::new("/tmp/draft.md"), None);
+
+        assert_eq!(command.get_args().collect::<Vec<_>>(), expected_args);
+    }
 }

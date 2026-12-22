@@ -4,10 +4,10 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Json;
 use axum::extract::{Path as RoutePath, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -16,7 +16,7 @@ use super::related_issue_titles::IssueTitleLookup;
 use super::{
     ReviewDocumentActionRegistry as ActionRegistry, ReviewDocumentEditLock,
     ReviewDocumentEditRequest, ReviewDocumentRoots, ReviewDocumentSummary, ReviewQueueLoader,
-    SessionLoader, find_review_document, save,
+    SessionLoader, UnsavedInputCheck, find_review_document, save,
 };
 use crate::commands::agent::types::Session;
 use crate::commands::ai::pr_draft::{ExpectedPullRequestTarget, ExpectedPullRequestTargetMismatch};
@@ -82,6 +82,7 @@ pub(super) struct ReviewDocumentActionResponse {
 pub(super) enum ReviewDocumentActionError {
     Status(StatusCode),
     DraftChanged,
+    EditorUnsaved,
 }
 
 impl From<StatusCode> for ReviewDocumentActionError {
@@ -95,6 +96,7 @@ impl From<save::ReviewDocumentSaveError> for ReviewDocumentActionError {
         match error {
             save::ReviewDocumentSaveError::Status(status) => Self::Status(status),
             save::ReviewDocumentSaveError::RevisionConflict => Self::DraftChanged,
+            save::ReviewDocumentSaveError::UnsavedEditorInput => Self::EditorUnsaved,
         }
     }
 }
@@ -103,6 +105,9 @@ impl IntoResponse for ReviewDocumentActionError {
     fn into_response(self) -> Response {
         match self {
             Self::DraftChanged => save::ReviewDocumentSaveError::RevisionConflict.into_response(),
+            Self::EditorUnsaved => {
+                save::ReviewDocumentSaveError::UnsavedEditorInput.into_response()
+            }
             Self::Status(StatusCode::CONFLICT) => (
                 StatusCode::CONFLICT,
                 Json(serde_json::json!({
@@ -126,9 +131,14 @@ pub(super) async fn execute_review_document(
         IssueTitleLookup,
         super::pull_request_number::PullRequestNumberLookup,
     )>,
+    Extension(has_unsaved_input): Extension<UnsavedInputCheck>,
     RoutePath(session_id): RoutePath<String>,
     Json(request): Json<ReviewDocumentActionRequest>,
 ) -> Result<Json<ReviewDocumentActionResponse>, ReviewDocumentActionError> {
+    let finish = save::FinishReview {
+        signal: b'1',
+        has_unsaved_input,
+    };
     let edit_guard = edit_lock.lock().await;
     let key = (session_id.clone(), request.id.clone());
     let existing = actions.lock().await.records.get(&key).cloned();
@@ -183,7 +193,7 @@ pub(super) async fn execute_review_document(
                         frontmatter: frontmatter.clone(),
                         body: request.body.clone(),
                     },
-                    Some(b'1'),
+                    Some(finish),
                 )
                 .await?;
                 let document_hash = document_hash(&marker.path).map_err(|error| {
@@ -229,7 +239,7 @@ pub(super) async fn execute_review_document(
                             frontmatter: frontmatter.clone(),
                             body: request.body.clone(),
                         },
-                        Some(b'1'),
+                        Some(finish),
                     )
                     .await?;
                     let updated = ActionRecord {
@@ -266,7 +276,7 @@ pub(super) async fn execute_review_document(
                     frontmatter: frontmatter.clone(),
                     body: request.body.clone(),
                 },
-                Some(b'1'),
+                Some(finish),
             )
             .await?;
             let document_hash = document_hash(&marker.path).map_err(|error| {

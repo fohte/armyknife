@@ -6,20 +6,57 @@ import type { TokensResult } from 'shiki/types'
 import { CodeBlockCopyButton } from '#components/code-block-copy-button'
 import { useCopyToClipboard } from '#components/use-copy-to-clipboard'
 
-type SyntaxCodeBlockProps = {
+type SyntaxCodeBlockSharedProps = {
   code: string
   displayCode?: string
   language: string
   className?: string
-  children?: ReactNode
-  links?: SyntaxCodeBlockLink[]
+  highlightingEnabled?: boolean
   copyable?: boolean
+  preserveTrailingEmptyLine?: boolean
 }
+
+type SyntaxCodeBlockProps = SyntaxCodeBlockSharedProps &
+  (
+    | { lineClassName: string; children?: never; links?: never }
+    | {
+        lineClassName?: undefined
+        children?: ReactNode
+        links?: SyntaxCodeBlockLink[]
+      }
+  )
 
 export type SyntaxCodeBlockLink = {
   start: number
   end: number
   render: (children: ReactNode) => ReactNode
+}
+
+function renderLines(
+  code: string,
+  lineClassName: string,
+  renderLine: (line: string, start: number) => ReactNode,
+  preserveTrailingEmptyLine = false,
+): ReactNode[] {
+  const lines = code.split('\n')
+  const hasTrailingNewline = code.endsWith('\n')
+  const hasTrailingEmptyLine = hasTrailingNewline && preserveTrailingEmptyLine
+  if (hasTrailingNewline && !hasTrailingEmptyLine) lines.pop()
+
+  let offset = 0
+  return lines.flatMap((line, index) => {
+    const start = offset
+    offset += line.length + 1
+    return [
+      <span className={lineClassName} key={String(index)}>
+        {renderLine(line, start)}
+      </span>,
+      ...(index < lines.length - 1 ||
+      (hasTrailingNewline && !hasTrailingEmptyLine)
+        ? ['\n']
+        : []),
+    ]
+  })
 }
 
 type HighlightedCode = {
@@ -120,11 +157,36 @@ function renderHighlightedCode(
   return rendered
 }
 
+function renderHighlightedLines(
+  code: string,
+  result: TokensResult,
+  lineClassName: string,
+  preserveTrailingEmptyLine: boolean,
+): ReactNode[] | null {
+  const tokens = flattenTokens(result)
+  const tokenText = tokens.map((token) => token.content).join('')
+  if (
+    !code.startsWith(tokenText) ||
+    /[^\n]/.test(code.slice(tokenText.length))
+  ) {
+    return null
+  }
+  return renderLines(
+    code,
+    lineClassName,
+    (line, start) => renderTokenRange(tokens, start, start + line.length),
+    preserveTrailingEmptyLine,
+  )
+}
+
 export function SyntaxCodeBlock({
   code,
   displayCode,
   language,
   className,
+  lineClassName,
+  highlightingEnabled = true,
+  preserveTrailingEmptyLine = false,
   children,
   links = [],
   copyable = false,
@@ -141,9 +203,18 @@ export function SyntaxCodeBlock({
   const highlightedContent =
     highlighted === null
       ? null
-      : renderHighlightedCode(visibleCode, highlighted, links)
+      : lineClassName === undefined
+        ? renderHighlightedCode(visibleCode, highlighted, links)
+        : renderHighlightedLines(
+            visibleCode,
+            highlighted,
+            lineClassName,
+            preserveTrailingEmptyLine,
+          )
 
   useEffect(() => {
+    if (!highlightingEnabled) return
+
     let active = true
     void import('./syntax-highlighter')
       .then(({ highlightCode }) => highlightCode(visibleCode, language))
@@ -164,7 +235,17 @@ export function SyntaxCodeBlock({
     return () => {
       active = false
     }
-  }, [visibleCode, language])
+  }, [visibleCode, language, highlightingEnabled])
+
+  const plainContent =
+    lineClassName === undefined
+      ? (children ?? visibleCode)
+      : renderLines(
+          visibleCode,
+          lineClassName,
+          (line) => line,
+          preserveTrailingEmptyLine,
+        )
 
   const pre = (
     <pre
@@ -172,7 +253,7 @@ export function SyntaxCodeBlock({
       data-language={language}
     >
       <code className={`language-${language}`}>
-        {highlightedContent ?? children ?? visibleCode}
+        {highlightedContent ?? plainContent}
       </code>
     </pre>
   )

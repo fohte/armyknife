@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { useOptionalAsyncActionFeedback } from '#async-action-feedback'
 import { getPendingCritReviewUrl } from '#components/conversation-crit-url'
+import { ReferencesAsWritten } from '#components/markdown-reference-links'
 import { reviewDocumentBodyForSession } from '#components/review-document-operation'
 import { ReviewDocumentPanelContainer } from '#components/review-document-panel-container'
 import type { ReviewDocumentSummariesState } from '#components/review-document-summary'
@@ -298,27 +299,29 @@ export function useConversationStatusPanel({
                     </button>
                   </div>
                 ) : reviewDocumentState.document === null ? null : (
-                  <ReviewDocumentPanelContainer
-                    sessionId={session.id}
-                    sessionTitle={session.title}
-                    summary={selectedSummary}
-                    state={reviewDocumentState}
-                    setStates={setReviewDocumentStates}
-                    updateState={updateSelectedReviewDocument}
-                    invalidateReads={invalidateReviewDocumentReads}
-                    refreshDocument={refreshSelectedReviewDocument}
-                    run={run}
-                    feedback={actionFeedback}
-                    isMobile={isMobile}
-                    onSelectDocument={setSelectedReviewDocumentId}
-                    onOpenConflict={() => {
-                      setActivePanelTabId('review-document')
-                      if (!statusPanelOpenRef.current) onOpenStatusPanel?.()
-                    }}
-                    onOpenFocus={() => {
-                      if (!isMobile) setReviewFocusOpen(true)
-                    }}
-                  />
+                  <ReferencesAsWritten value>
+                    <ReviewDocumentPanelContainer
+                      sessionId={session.id}
+                      sessionTitle={session.title}
+                      summary={selectedSummary}
+                      state={reviewDocumentState}
+                      setStates={setReviewDocumentStates}
+                      updateState={updateSelectedReviewDocument}
+                      invalidateReads={invalidateReviewDocumentReads}
+                      refreshDocument={refreshSelectedReviewDocument}
+                      run={run}
+                      feedback={actionFeedback}
+                      isMobile={isMobile}
+                      onSelectDocument={setSelectedReviewDocumentId}
+                      onOpenConflict={() => {
+                        setActivePanelTabId('review-document')
+                        if (!statusPanelOpenRef.current) onOpenStatusPanel?.()
+                      }}
+                      onOpenFocus={() => {
+                        if (!isMobile) setReviewFocusOpen(true)
+                      }}
+                    />
+                  </ReferencesAsWritten>
                 )}
               </ReviewDraftSwitcher>
             ),

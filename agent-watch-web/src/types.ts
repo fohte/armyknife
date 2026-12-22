@@ -146,14 +146,11 @@ export type SessionTreeNode = {
 
 export type SessionLinkTarget = Pick<Session, 'id' | 'repo'> & {
   task:
-    | (Pick<SessionTask, 'id' | 'number' | 'title'> &
-        Partial<Pick<SessionTask, 'priority'>>)
+    | (Pick<SessionTask, 'number'> & Partial<Pick<SessionTask, 'priority'>>)
     | null
-  linkedTaskCount?: number | undefined
 } & {
   title?: Session['title'] | undefined
-  engine?: Session['engine'] | undefined
-  workType?: Session['workType'] | undefined
+  category?: Session['category'] | undefined
   kind?: Session['kind'] | undefined
   preview?: Session['preview'] | undefined
   elapsedSeconds?: Session['elapsedSeconds'] | undefined

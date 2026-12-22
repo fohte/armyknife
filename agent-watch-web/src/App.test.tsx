@@ -11344,7 +11344,7 @@ it('opens a known session ID from a conversation message', async () => {
     replyEnabled: true,
     actionsSettled: 'true',
     linkTitle: '',
-    linkClass: 'session-link-trigger',
+    linkClass: 'reference-link',
     underlineStyle: 'dotted',
   })
 })

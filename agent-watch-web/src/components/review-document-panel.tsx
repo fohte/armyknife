@@ -51,12 +51,13 @@ type ReviewDocumentPanelProps = {
   reeditBannerDismissed?: boolean
   refreshError?: string | null
   error?: string | null
+  refusedButtonLabel?: string | undefined
   view?: 'edit' | 'preview'
   onFrontmatterChange?: (value: JsonValue) => void
   onBodyChange?: (value: string) => void
   onViewChange?: (view: 'edit' | 'preview') => void
   onSave?: () => void
-  onFinish?: () => void
+  onFinish?: (buttonLabel: string) => void
   onApproveForTranslation?: () => void
   onSubmit?: (action: ReviewDocumentAction) => void
   onCompare?: () => void
@@ -240,13 +241,16 @@ export function ReviewDocumentPanel({
   reeditBannerDismissed = false,
   refreshError = null,
   error = null,
+  refusedButtonLabel,
   view = 'preview',
   onFrontmatterChange = () => undefined,
   onBodyChange = () => undefined,
   onViewChange = () => undefined,
   onSave = () => undefined,
   onFinish = () => undefined,
-  onApproveForTranslation = onFinish,
+  onApproveForTranslation = () => {
+    onFinish('Approve for translation')
+  },
   onSubmit = () => undefined,
   onCompare = () => undefined,
   onBackToEditing = () => undefined,
@@ -272,7 +276,6 @@ export function ReviewDocumentPanel({
   const isIssueBody = summary?.kind === 'issue_body'
   const isApprovalDocument = isIssueBody || summary?.kind === 'review_replies'
   const isIssueDocument = isIssueBody || isIssueDraft
-  const showIssueDraftEditor = isIssueDraft && view === 'edit'
   const showFrontmatterEntries =
     visibleFrontmatterEntries === null || visibleFrontmatterEntries.length > 0
   const showFrontmatter =
@@ -297,7 +300,10 @@ export function ReviewDocumentPanel({
             ? frontmatter['title']
             : ''
         }
-        hideTitle={conflict === 'compare' && summary?.kind === 'pr_draft'}
+        hideTitle={
+          isIssueDocument ||
+          (conflict === 'compare' && summary?.kind === 'pr_draft')
+        }
         canSave={canSave}
         busy={busy}
         notices={
@@ -352,7 +358,7 @@ export function ReviewDocumentPanel({
           />
         ) : (
           <>
-            {isIssueDocument && (!isIssueDraft || showIssueDraftEditor) ? (
+            {isIssueDocument ? (
               <ReviewDocumentPreview
                 mode="frontmatter"
                 {...(summary === undefined ? {} : { summary })}
@@ -482,6 +488,7 @@ export function ReviewDocumentPanel({
           unsavedChanges={unsavedChanges}
           newerVersionAvailable={conflict === 'none' && newerVersionAvailable}
           error={error}
+          refusedButtonLabel={refusedButtonLabel}
           onSave={onSave}
           onFinish={onFinish}
           onApproveForTranslation={onApproveForTranslation}

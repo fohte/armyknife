@@ -17,6 +17,18 @@ use crate::infra::tmux;
 /// `a agent new` can record a session as `Running` before its process starts.
 const STARTUP_GRACE: TimeDelta = TimeDelta::seconds(60);
 
+/// What a look at one session found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Liveness {
+    Running(u32),
+    /// Too young to be judged until this time.
+    Starting(DateTime<Utc>),
+    /// Paused, or would be in a dry run.
+    Paused,
+    /// Its record claims no process.
+    Unclaimed,
+}
+
 /// Returns how many sessions were paused, or would be in a dry run.
 pub(super) fn pause_dead_sessions(sessions_dir: &Path, dry_run: bool) -> Result<usize> {
     // Read before the processes are listed, so that a session started during
@@ -27,47 +39,66 @@ pub(super) fn pause_dead_sessions(sessions_dir: &Path, dry_run: bool) -> Result<
             sessions_dir,
             listed_at,
             probe,
-            claude_registry::has_running_process,
-            // Reads the server `LiveTmuxStatusSyncer` writes to, which is not
-            // necessarily the one the session recorded.
-            |pane_id| resolve_session_option(|option| tmux::get_pane_option(pane_id, option)),
+            claude_registry::running_pid,
+            live_pane_owner,
             &LiveTmuxStatusSyncer,
             dry_run,
         )
     })
 }
 
+/// `pause_dead_sessions` for one session, also telling what to wait for.
+pub(super) fn check_session<P: SessionProbe>(
+    sessions_dir: &Path,
+    session_id: &str,
+    listed_at: DateTime<Utc>,
+    probe: &P,
+    dry_run: bool,
+) -> Result<Liveness> {
+    match store::load_session_from(sessions_dir, session_id)? {
+        Some(session) if session.archived_at.is_none() => check(
+            sessions_dir,
+            &session,
+            listed_at,
+            probe,
+            claude_registry::running_pid,
+            live_pane_owner,
+            &LiveTmuxStatusSyncer,
+            dry_run,
+        ),
+        _ => Ok(Liveness::Unclaimed),
+    }
+}
+
+/// Reads the server `LiveTmuxStatusSyncer` writes to, which is not necessarily
+/// the one the session recorded.
+fn live_pane_owner(pane_id: &str) -> Option<String> {
+    resolve_session_option(|option| tmux::get_pane_option(pane_id, option))
+}
+
 fn pause_dead_sessions_with<P: SessionProbe, T: TmuxStatusSyncer>(
     sessions_dir: &Path,
     listed_at: DateTime<Utc>,
     probe: &P,
-    is_registered: impl Fn(&str) -> Result<bool>,
+    registered_pid: impl Fn(&str) -> Result<Option<u32>>,
     pane_owner: impl Fn(&str) -> Option<String>,
     syncer: &T,
     dry_run: bool,
 ) -> Result<usize> {
     let mut paused = 0;
     for session in store::list_all_sessions_from(sessions_dir)? {
-        let outcome = is_dead(&session, listed_at, probe, &is_registered).and_then(|dead| {
-            if !dead {
-                return Ok(false);
-            }
-            if dry_run {
-                tracing::info!(
-                    event = "agent.sweep.dry_run_pause_dead_session",
-                    session = %session.session_id,
-                );
-                eprintln!(
-                    "[armyknife] agent sweep (dry-run): would pause {} (process is gone)",
-                    session.session_id,
-                );
-                return Ok(true);
-            }
-            pause(sessions_dir, &session, &pane_owner, syncer)
-        });
-        match outcome {
-            Ok(true) => paused += 1,
-            Ok(false) => {}
+        match check(
+            sessions_dir,
+            &session,
+            listed_at,
+            probe,
+            &registered_pid,
+            &pane_owner,
+            syncer,
+            dry_run,
+        ) {
+            Ok(Liveness::Paused) => paused += 1,
+            Ok(_) => {}
             // One session's failure must not keep the others from resuming.
             Err(error) => tracing::warn!(
                 event = "agent.sweep.dead_session_check_failed",
@@ -79,30 +110,64 @@ fn pause_dead_sessions_with<P: SessionProbe, T: TmuxStatusSyncer>(
     Ok(paused)
 }
 
-/// Whether `session` is recorded as active although no process runs it.
-/// Fails when that cannot be told.
-fn is_dead<P: SessionProbe>(
-    session: &Session,
-    listed_at: DateTime<Utc>,
-    probe: &P,
-    is_registered: impl Fn(&str) -> Result<bool>,
-) -> Result<bool> {
-    let active = matches!(
+/// Whether the record says a process runs the session.
+pub(super) fn claims_process(session: &Session) -> bool {
+    matches!(
         session.status,
         SessionStatus::Running
             | SessionStatus::WaitingInput
             | SessionStatus::Stopped
             | SessionStatus::Failed
-    );
-    if !active
-        || session.tmux_info.is_none()
-        || listed_at.signed_duration_since(session.updated_at) < STARTUP_GRACE
-        || probe.resolve_pid(session)?.is_some()
-    {
-        return Ok(false);
+    ) && session.tmux_info.is_some()
+}
+
+/// Records `session` as `Paused` if the process it claims does not exist. Fails
+/// when that cannot be told.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the process, pane and tmux lookups are passed in"
+)]
+fn check<P: SessionProbe, T: TmuxStatusSyncer>(
+    sessions_dir: &Path,
+    session: &Session,
+    listed_at: DateTime<Utc>,
+    probe: &P,
+    registered_pid: impl Fn(&str) -> Result<Option<u32>>,
+    pane_owner: impl Fn(&str) -> Option<String>,
+    syncer: &T,
+    dry_run: bool,
+) -> Result<Liveness> {
+    if !claims_process(session) {
+        return Ok(Liveness::Unclaimed);
+    }
+    if let Some(pid) = probe.resolve_pid(session)? {
+        return Ok(Liveness::Running(pid));
     }
     // A Claude process outside the recorded pane may be known only to the registry.
-    Ok(session.engine != Engine::Claude || !is_registered(&session.session_id)?)
+    if session.engine == Engine::Claude
+        && let Some(pid) = registered_pid(&session.session_id)?
+    {
+        return Ok(Liveness::Running(pid));
+    }
+    if listed_at.signed_duration_since(session.updated_at) < STARTUP_GRACE {
+        return Ok(Liveness::Starting(session.updated_at + STARTUP_GRACE));
+    }
+    if dry_run {
+        tracing::info!(
+            event = "agent.sweep.dry_run_pause_dead_session",
+            session = %session.session_id,
+        );
+        eprintln!(
+            "[armyknife] agent sweep (dry-run): would pause {} (process is gone)",
+            session.session_id,
+        );
+        return Ok(Liveness::Paused);
+    }
+    Ok(if pause(sessions_dir, session, pane_owner, syncer)? {
+        Liveness::Paused
+    } else {
+        Liveness::Unclaimed
+    })
 }
 
 /// Records `session` as `Paused` unless it changed since it was judged dead.
@@ -278,7 +343,7 @@ mod tests {
             at(LISTED_AT),
             &FakeProbe(|_: &Session| Ok(None)),
             // The Claude registry has no say over a Codex session.
-            |_| Ok(engine == Engine::Codex),
+            |_| Ok((engine == Engine::Codex).then_some(42)),
             |_| Some(SESSION_ID.to_string()),
             &syncer,
             false,
@@ -325,7 +390,7 @@ mod tests {
             dir.path(),
             at(LISTED_AT),
             &FakeProbe(|_: &Session| Ok(None)),
-            |_| Ok(false),
+            |_| Ok(None),
             |_| owner.map(str::to_string),
             &syncer,
             false,
@@ -343,30 +408,30 @@ mod tests {
     }
 
     #[rstest]
-    #[case::process_is_running(|_: &mut Session| {}, Ok(Some(42)), Ok(false))]
-    #[case::process_lookup_failed(|_: &mut Session| {}, Err("tmux query failed"), Ok(false))]
-    #[case::registered_by_a_running_process(|_: &mut Session| {}, Ok(None), Ok(true))]
+    #[case::process_is_running(|_: &mut Session| {}, Ok(Some(42)), Ok(None))]
+    #[case::process_lookup_failed(|_: &mut Session| {}, Err("tmux query failed"), Ok(None))]
+    #[case::registered_by_a_running_process(|_: &mut Session| {}, Ok(None), Ok(Some(42)))]
     #[case::registry_unreadable(|_: &mut Session| {}, Ok(None), Err("permission denied"))]
     #[case::updated_less_than_a_minute_before_the_listing(
         |session: &mut Session| session.updated_at = at("2026-01-01T00:59:01Z"),
         Ok(None),
-        Ok(false)
+        Ok(None)
     )]
     #[case::paused(
         |session: &mut Session| session.status = SessionStatus::Paused,
         Ok(None),
-        Ok(false)
+        Ok(None)
     )]
     #[case::ended(
         |session: &mut Session| session.status = SessionStatus::Ended,
         Ok(None),
-        Ok(false)
+        Ok(None)
     )]
-    #[case::no_tmux_pane(|session: &mut Session| session.tmux_info = None, Ok(None), Ok(false))]
+    #[case::no_tmux_pane(|session: &mut Session| session.tmux_info = None, Ok(None), Ok(None))]
     fn session_not_confirmed_dead_is_left_alone(
         #[case] prepare: fn(&mut Session),
         #[case] pid: std::result::Result<Option<u32>, &'static str>,
-        #[case] registered: std::result::Result<bool, &'static str>,
+        #[case] registered: std::result::Result<Option<u32>, &'static str>,
     ) {
         let dir = TempDir::new().expect("temp dir");
         let mut recorded = session(SESSION_ID, Engine::Claude, SessionStatus::Running);
@@ -397,6 +462,39 @@ mod tests {
     }
 
     #[rstest]
+    #[case::process_found(Some(42), RECORDED_AT, Liveness::Running(42))]
+    #[case::too_young_to_judge(
+        None,
+        "2026-01-01T00:59:30Z",
+        Liveness::Starting(at("2026-01-01T01:00:30Z"))
+    )]
+    #[case::process_gone(None, RECORDED_AT, Liveness::Paused)]
+    fn check_tells_what_to_wait_for(
+        #[case] pid: Option<u32>,
+        #[case] updated_at: &str,
+        #[case] expected: Liveness,
+    ) {
+        let dir = TempDir::new().expect("temp dir");
+        let mut recorded = session(SESSION_ID, Engine::Codex, SessionStatus::Running);
+        recorded.updated_at = at(updated_at);
+        save(dir.path(), &recorded);
+
+        let found = check(
+            dir.path(),
+            &recorded,
+            at(LISTED_AT),
+            &FakeProbe(|_: &Session| Ok(pid)),
+            |_| Ok(None),
+            |_| None,
+            &RecordingTmuxStatusSyncer::default(),
+            false,
+        )
+        .expect("check session");
+
+        assert_eq!(found, expected);
+    }
+
+    #[rstest]
     #[case::updated(|session: &mut Session| session.updated_at = at("2026-01-01T00:30:00Z"))]
     #[case::status_changed(|session: &mut Session| session.status = SessionStatus::Stopped)]
     fn record_changed_since_it_was_judged_is_left_alone(#[case] change: fn(&mut Session)) {
@@ -419,7 +517,7 @@ mod tests {
                 *changed.borrow_mut() = stored(dir.path(), &session.session_id);
                 Ok(None)
             }),
-            |_| Ok(false),
+            |_| Ok(None),
             |_| Some(SESSION_ID.to_string()),
             &syncer,
             false,
@@ -450,7 +548,7 @@ mod tests {
             dir.path(),
             at(LISTED_AT),
             &FakeProbe(|_: &Session| Ok(None)),
-            |_| Ok(false),
+            |_| Ok(None),
             |_| Some(SESSION_ID.to_string()),
             &syncer,
             true,
@@ -488,7 +586,7 @@ mod tests {
                 }
                 Ok(None)
             }),
-            |_| Ok(false),
+            |_| Ok(None),
             |_| None,
             &RecordingTmuxStatusSyncer::default(),
             false,

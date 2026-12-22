@@ -165,13 +165,13 @@ async fn run_sweep(args: &SweepArgs, with_pause: bool) -> Result<()> {
         pause_enabled,
     );
     let crit_links_cleared = recover_sweep_pass(
-        crit_cleanup::clear_stale_links(&sessions_dir, args.dry_run),
+        crit_cleanup::clear_stale_links(&sessions_dir, args.dry_run, None, &[]),
         "agent.sweep.crit_cleanup_failed",
         "stale crit-link cleanup failed",
         &mut |warning| eprintln!("{warning}"),
     );
     let review_markers_cleared = recover_sweep_pass(
-        review_marker_cleanup::clear_dead_markers(&sessions_dir, args.dry_run),
+        review_marker_cleanup::clear_dead_markers(&sessions_dir, args.dry_run, None),
         "agent.sweep.review_marker_cleanup_failed",
         "dead review-marker cleanup failed",
         &mut |warning| eprintln!("{warning}"),

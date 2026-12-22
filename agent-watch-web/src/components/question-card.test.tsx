@@ -73,6 +73,7 @@ function renderQuestion(cardProps: Props) {
     root?.render(
       <MarkdownSessionLinksProvider
         sessions={[linkedSession]}
+        isMobile={cardProps.isMobile}
         onSelectSession={onSelectSession}
       >
         <QuestionCard {...cardProps} />
@@ -214,15 +215,15 @@ it('links session IDs in question prompts, choice labels, and descriptions', () 
   expect(getActual()).toEqual({
     links: [
       {
-        text: linkedSessionId,
+        text: linkedSession.title,
         href: `?session=${linkedSessionId}`,
       },
       {
-        text: linkedSessionId,
+        text: linkedSession.title,
         href: `?session=${linkedSessionId}`,
       },
       {
-        text: linkedSessionId,
+        text: linkedSession.title,
         href: `?session=${linkedSessionId}`,
       },
     ],
@@ -1275,6 +1276,80 @@ it('closes a question image lightbox with Escape without skipping the question',
     lightboxOpen: false,
     questionPresent: true,
   })
+})
+
+it('closes a reference sheet with Escape without skipping the question', async () => {
+  const onSkip = vi.fn(() => Promise.resolve(true))
+  renderQuestion(
+    props({
+      onSkip,
+      isMobile: true,
+      questions: [
+        {
+          header: 'Session',
+          question: `Should this follow ${linkedSessionId}?`,
+          choices: [{ label: 'Continue' }, { label: 'Stop' }],
+          multi_select: false,
+          answer: null,
+        },
+      ],
+    }),
+  )
+  const link = requireElement(
+    container.querySelector<HTMLAnchorElement>(
+      '.chat-question-text a.reference-link',
+    ),
+  )
+  await act(async () => userEvent.click(link))
+  const sheetOpened = document.querySelector('.reference-sheet') !== null
+
+  await act(async () => userEvent.keyboard('{Escape}'))
+
+  const getReferenceEscapeState = () => ({
+    sheetOpened,
+    sheetOpen: document.querySelector('.reference-sheet') !== null,
+    skipCalls: onSkip.mock.calls,
+  })
+  expect(getReferenceEscapeState()).toEqual({
+    sheetOpened: true,
+    sheetOpen: false,
+    skipCalls: [],
+  })
+})
+
+it('does not answer when a hover card from a choice description is clicked', async () => {
+  const onAnswer = vi.fn(() => Promise.resolve(true))
+  renderQuestion(
+    props({
+      onAnswer,
+      questions: [
+        {
+          header: 'Session',
+          question: 'Which direction should be used?',
+          choices: [
+            { label: 'Continue', description: `Follow ${linkedSessionId}.` },
+            { label: 'Stop' },
+          ],
+          multi_select: false,
+          answer: null,
+        },
+      ],
+    }),
+  )
+  const link = requireElement(
+    container.querySelector<HTMLAnchorElement>(
+      '.chat-question-choice-description a.reference-link',
+    ),
+  )
+  await act(async () => {
+    await userEvent.hover(link)
+    await new Promise((resolve) => setTimeout(resolve, 250))
+  })
+  const card = requireElement(document.querySelector('.reference-card'))
+
+  await act(async () => userEvent.click(card))
+
+  expect(onAnswer.mock.calls).toEqual([])
 })
 
 it('opens a choice image lightbox without selecting or answering the choice', async () => {
