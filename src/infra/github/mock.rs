@@ -1172,6 +1172,22 @@ impl<'a> MockIssueBuilder<'a> {
             .mount(self.server)
             .await;
     }
+
+    /// Mock a comment creation response that fails after the request may have reached GitHub.
+    pub async fn create_comment_error(self, status: u16) {
+        let owner = self.owner;
+        let repo = self.repo;
+        let number = self.number;
+        Mock::given(method("POST"))
+            .and(path(format!(
+                "/repos/{owner}/{repo}/issues/{number}/comments"
+            )))
+            .respond_with(ResponseTemplate::new(status).set_body_json(json!({
+                "message": "comment response was lost"
+            })))
+            .mount(self.server)
+            .await;
+    }
 }
 
 /// Builder for mocking comment update/delete endpoints.
@@ -1362,6 +1378,22 @@ fn mock_stack(number: u64, pull_requests: &[u64]) -> serde_json::Value {
 }
 
 impl<'a> MockPullRequestBuilder<'a> {
+    /// Mount a reply endpoint response with the requested status.
+    pub async fn reply_comment_error(self, status: u16) {
+        let owner = self.owner;
+        let repo = self.repo;
+        Mock::given(method("POST"))
+            .and(path(format!(
+                "/repos/{owner}/{repo}/pulls/{}/comments",
+                self.number
+            )))
+            .respond_with(ResponseTemplate::new(status).set_body_json(json!({
+                "message": "reply response was lost"
+            })))
+            .mount(self.server)
+            .await;
+    }
+
     /// Mount mock for POST /repos/{owner}/{repo}/pulls.
     pub async fn create(self) {
         let owner = self.owner;

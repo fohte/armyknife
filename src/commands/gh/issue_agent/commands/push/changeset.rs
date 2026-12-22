@@ -1,12 +1,11 @@
 //! ChangeSet: Represents all detected changes between local and remote state.
 
-use chrono::{DateTime, Utc};
-
 use crate::commands::gh::issue_agent::models::{Comment, Issue, IssueMetadata};
 use crate::commands::gh::issue_agent::storage::{
     CommentSnapshot, IssueContent, IssueStorage, LocalComment,
 };
 use crate::infra::github::GitHubClient;
+use crate::infra::github::post_attempt::PostAttempt;
 
 use crossterm::style::Color;
 
@@ -39,7 +38,7 @@ pub(crate) struct DetectOptions<'a> {
     pub(crate) current_user: &'a str,
     pub(crate) edit_others: bool,
     pub(crate) allow_delete: bool,
-    pub(crate) retry_started_at: Option<DateTime<Utc>>,
+    pub(crate) post_attempts: &'a std::collections::HashMap<String, PostAttempt>,
 }
 
 /// Represents all changes detected between local and remote state.
@@ -218,7 +217,7 @@ impl<'a> ChangeSet<'a> {
             options.current_user,
             options.edit_others,
             options.allow_delete,
-            options.retry_started_at,
+            options.post_attempts,
         )?;
 
         Ok(Self {
@@ -362,6 +361,46 @@ impl<'a> ChangeSet<'a> {
         remote_issue: &Issue,
         remove_new_comment_files: bool,
     ) -> anyhow::Result<()> {
+        self.apply_inner(
+            client,
+            address,
+            storage,
+            remote_issue,
+            remove_new_comment_files,
+            None,
+        )
+        .await
+    }
+
+    pub(super) async fn apply_with_post_attempts(
+        &self,
+        client: &GitHubClient,
+        address: IssueAddress<'_>,
+        storage: &IssueStorage,
+        remote_issue: &Issue,
+        remove_new_comment_files: bool,
+        post_attempts: &mut std::collections::HashMap<String, PostAttempt>,
+    ) -> anyhow::Result<()> {
+        self.apply_inner(
+            client,
+            address,
+            storage,
+            remote_issue,
+            remove_new_comment_files,
+            Some(post_attempts),
+        )
+        .await
+    }
+
+    async fn apply_inner(
+        &self,
+        client: &GitHubClient,
+        address: IssueAddress<'_>,
+        storage: &IssueStorage,
+        remote_issue: &Issue,
+        remove_new_comment_files: bool,
+        mut post_attempts: Option<&mut std::collections::HashMap<String, PostAttempt>>,
+    ) -> anyhow::Result<()> {
         let IssueAddress {
             owner,
             repo,
@@ -424,6 +463,22 @@ impl<'a> ChangeSet<'a> {
         for change in &self.comments {
             match change {
                 CommentChange::New { filename, body } => {
+                    if let Some(attempts) = post_attempts.as_deref_mut() {
+                        let attempt = attempts
+                            .get(*filename)
+                            .filter(|attempt| attempt.body == *body)
+                            .cloned()
+                            .unwrap_or_else(|| PostAttempt {
+                                started_at: chrono::Utc::now(),
+                                body: (*body).to_owned(),
+                            });
+                        attempts.insert((*filename).to_owned(), attempt);
+                        let attempt_path = storage
+                            .dir()
+                            .join("comments")
+                            .join(format!("{filename}.post-attempt"));
+                        crate::infra::github::post_attempt::write(&attempt_path, &attempt)?;
+                    }
                     println!();
                     println!("Creating comment...");
                     client
@@ -432,6 +487,12 @@ impl<'a> ChangeSet<'a> {
                     if remove_new_comment_files {
                         let comment_path = storage.dir().join("comments").join(filename);
                         std::fs::remove_file(&comment_path)?;
+                        crate::infra::github::post_attempt::remove(
+                            &storage
+                                .dir()
+                                .join("comments")
+                                .join(format!("{filename}.post-attempt")),
+                        )?;
                     }
                 }
                 CommentChange::Updated {
@@ -542,7 +603,7 @@ mod tests {
                 current_user: "testuser",
                 edit_others: false,
                 allow_delete: false,
-                retry_started_at: None,
+                post_attempts: &std::collections::HashMap::new(),
             };
 
             let changeset =
@@ -579,7 +640,7 @@ mod tests {
                 current_user: "testuser",
                 edit_others: false,
                 allow_delete: false,
-                retry_started_at: None,
+                post_attempts: &std::collections::HashMap::new(),
             };
 
             let changeset =
@@ -634,7 +695,7 @@ mod tests {
                 current_user: "testuser",
                 edit_others: false,
                 allow_delete: false,
-                retry_started_at: None,
+                post_attempts: &std::collections::HashMap::new(),
             };
 
             let changeset =

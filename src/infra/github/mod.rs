@@ -8,6 +8,7 @@ pub(crate) mod error;
 mod event_streams;
 #[cfg(test)]
 pub(crate) mod mock;
+pub(crate) mod post_attempt;
 mod pr;
 mod pr_merge;
 mod pr_number;

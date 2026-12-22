@@ -1,6 +1,7 @@
 //! Push command for gh-issue-agent.
 
 pub(crate) mod changeset;
+mod comment_attempt;
 mod create;
 pub(crate) mod detect;
 mod field_comparison;
@@ -9,8 +10,6 @@ mod integration_tests;
 mod links;
 
 use std::path::{Path, PathBuf};
-
-use chrono::{DateTime, Utc};
 
 use clap::Args;
 
@@ -65,13 +64,8 @@ pub struct PushArgs {
 
 #[derive(Debug, Clone)]
 pub(crate) enum ReviewDocumentPushScope {
-    Comment {
-        path: PathBuf,
-        retry_started_at: DateTime<Utc>,
-    },
-    IssueBody {
-        path: PathBuf,
-    },
+    Comment { path: PathBuf },
+    IssueBody { path: PathBuf },
 }
 
 pub(crate) async fn push_review_document(
@@ -191,7 +185,7 @@ async fn run_with_context(
 ) -> anyhow::Result<()> {
     let remote = ctx.fetch_remote(client).await?;
     let mut local = ctx.load_local()?;
-    if let Some(ReviewDocumentPushScope::Comment { path, .. }) = &scope {
+    if let Some(ReviewDocumentPushScope::Comment { path }) = &scope {
         let selected = local.comments.iter().any(|comment| {
             paths_match(
                 &ctx.storage.dir().join("comments").join(&comment.filename),
@@ -216,6 +210,8 @@ async fn run_with_context(
     if matches!(scope, Some(ReviewDocumentPushScope::IssueBody { .. })) {
         local.comments.clear();
     }
+    let mut post_attempts =
+        comment_attempt::load_attempts(ctx, &local.comments, &remote.comments, args.dry_run)?;
     let field_comparisons = local.base_issue.as_ref().map(|base_issue| {
         compare_issue_fields(&local.metadata, &local.body, &remote.issue, base_issue)
     });
@@ -278,12 +274,7 @@ async fn run_with_context(
             || args.dry_run
             || matches!(scope, Some(ReviewDocumentPushScope::Comment { .. }))
             || matches!(scope, Some(ReviewDocumentPushScope::IssueBody { .. })),
-        retry_started_at: match &scope {
-            Some(ReviewDocumentPushScope::Comment {
-                retry_started_at, ..
-            }) => Some(*retry_started_at),
-            _ => None,
-        },
+        post_attempts: &post_attempts,
     };
     let mut changeset = ChangeSet::detect_with_comparisons(
         &local_state,
@@ -299,7 +290,20 @@ async fn run_with_context(
 
     // Display and apply changes
     let has_changes = changeset.has_changes();
+    let recovered_comments = comment_attempt::recovered_filenames(
+        &local.comments,
+        &remote.comments,
+        &ctx.current_user,
+        &post_attempts,
+    );
     changeset.display()?;
+    if !recovered_comments.is_empty() && !has_changes {
+        if args.dry_run {
+            println!("Comment already posted; local draft would be synchronized.");
+        } else {
+            println!("Comment already posted; local draft synchronized.");
+        }
+    }
 
     if !args.dry_run {
         report_completed_watch_web_actions(
@@ -315,7 +319,7 @@ async fn run_with_context(
 
     if !args.dry_run && has_changes {
         changeset
-            .apply(
+            .apply_with_post_attempts(
                 client,
                 IssueAddress {
                     owner: &ctx.owner,
@@ -325,6 +329,7 @@ async fn run_with_context(
                 &ctx.storage,
                 &remote.issue,
                 scope.is_none(),
+                &mut post_attempts,
             )
             .await?;
 
@@ -361,14 +366,28 @@ async fn run_with_context(
         ctx.storage.save_base_issue(&frontmatter, body)?;
     }
 
+    let has_comment_post_attempts = !post_attempts.is_empty()
+        || changeset
+            .comments
+            .iter()
+            .any(|change| matches!(change, CommentChange::New { .. }));
     if !args.dry_run
-        && let Some(ReviewDocumentPushScope::Comment {
-            path,
-            retry_started_at,
-        }) = &scope
+        && (matches!(scope, Some(ReviewDocumentPushScope::Comment { .. }))
+            || (scope.is_none() && has_comment_post_attempts))
     {
-        reconcile_review_comment_push(ctx, client, &local, &changeset, path, *retry_started_at)
-            .await?;
+        let selected_path = match &scope {
+            Some(ReviewDocumentPushScope::Comment { path }) => Some(path.as_path()),
+            _ => None,
+        };
+        comment_attempt::reconcile(
+            ctx,
+            client,
+            &local,
+            &changeset,
+            &post_attempts,
+            selected_path,
+        )
+        .await?;
     }
 
     if scope.is_none()
@@ -393,76 +412,6 @@ async fn run_with_context(
     Ok(())
 }
 
-async fn reconcile_review_comment_push(
-    ctx: &IssueContext,
-    client: &GitHubClient,
-    local: &common::LocalData,
-    changeset: &ChangeSet<'_>,
-    selected_path: &std::path::Path,
-    retry_started_at: DateTime<Utc>,
-) -> anyhow::Result<()> {
-    let new_remote_comments = client
-        .get_comments(&ctx.owner, &ctx.repo_name, ctx.issue_number)
-        .await?;
-    let mut advanced = advance_comment_snapshot(
-        local.base_comments.as_deref().unwrap_or_default(),
-        &local.comments,
-        &new_remote_comments,
-        &changeset.comments,
-    );
-    let mut posted_new_comment_paths = Vec::new();
-    for local_comment in local.comments.iter().filter(|comment| comment.is_new()) {
-        if let Some(remote_comment) = new_remote_comments.iter().find(|remote_comment| {
-            comment_bodies_equal(&local_comment.body, &remote_comment.body)
-                && remote_comment
-                    .author
-                    .as_ref()
-                    .is_some_and(|author| author.login == ctx.current_user)
-                && crate::infra::github::created_at_is_at_or_after_attempt(
-                    &remote_comment.created_at,
-                    &retry_started_at,
-                )
-        }) {
-            set_comment_snapshot(&mut advanced, remote_comment);
-            posted_new_comment_paths.push(
-                ctx.storage
-                    .dir()
-                    .join("comments")
-                    .join(&local_comment.filename),
-            );
-        }
-    }
-    ctx.storage.save_base_comments(&advanced)?;
-    for path in posted_new_comment_paths {
-        std::fs::remove_file(path)?;
-    }
-
-    if let Some(local_comment) = local.comments.iter().find(|comment| {
-        !comment.is_new()
-            && paths_match(
-                &ctx.storage.dir().join("comments").join(&comment.filename),
-                selected_path,
-            )
-    }) && let Some(comment_id) = local_comment.metadata.id.as_deref()
-        && let Some(remote_comment) = new_remote_comments
-            .iter()
-            .find(|comment| comment.id == comment_id)
-    {
-        let content = crate::commands::gh::issue_agent::storage::LocalComment::format_from_comment(
-            remote_comment,
-        );
-        std::fs::write(
-            ctx.storage
-                .dir()
-                .join("comments")
-                .join(&local_comment.filename),
-            content,
-        )?;
-    }
-
-    Ok(())
-}
-
 fn paths_match(left: &std::path::Path, right: &std::path::Path) -> bool {
     left.canonicalize().unwrap_or_else(|_| left.to_path_buf())
         == right.canonicalize().unwrap_or_else(|_| right.to_path_buf())
@@ -474,7 +423,7 @@ fn restrict_changeset_to_review_document(
     comments_dir: &std::path::Path,
 ) {
     match scope {
-        Some(ReviewDocumentPushScope::Comment { path, .. }) => {
+        Some(ReviewDocumentPushScope::Comment { path }) => {
             changeset.body = None;
             changeset.title = None;
             changeset.labels = None;
@@ -808,7 +757,6 @@ mod tests {
                 &mut actual,
                 &Some(ReviewDocumentPushScope::Comment {
                     path: selected_path,
-                    retry_started_at: chrono::Utc::now(),
                 }),
                 &comments_dir,
             );

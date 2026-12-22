@@ -4,6 +4,39 @@ use wiremock::matchers::{body_string_contains, method, path};
 use wiremock::{Mock, ResponseTemplate};
 
 impl GitHubMockServer {
+    /// Mock the paginated GraphQL query used to fetch review threads.
+    pub async fn graphql_pr_review_data(&self, thread_nodes: Vec<serde_json::Value>) {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains(
+                "reviews(first: 100, after: $reviewCursor)",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {
+                    "repository": {
+                        "pullRequest": {
+                            "reviews": {
+                                "pageInfo": {
+                                    "hasNextPage": false,
+                                    "endCursor": null
+                                },
+                                "nodes": []
+                            },
+                            "reviewThreads": {
+                                "pageInfo": {
+                                    "hasNextPage": false,
+                                    "endCursor": null
+                                },
+                                "nodes": thread_nodes
+                            }
+                        }
+                    }
+                }
+            })))
+            .mount(&self.server)
+            .await;
+    }
+
     pub async fn graphql_reply_review_status(
         &self,
         state: &str,

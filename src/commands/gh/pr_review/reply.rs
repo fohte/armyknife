@@ -3,7 +3,7 @@ use std::future::Future;
 
 use clap::Args;
 
-use super::api::fetch_pr_data;
+use super::api::{fetch_pr_data, fetch_pr_data_with_client};
 use super::changeset::ReplyChangeSet;
 use super::error::PrReviewError;
 use super::markdown::serializer::{PreservedThreadActions, SerializeOptions, ThreadsFrontmatter};
@@ -13,6 +13,7 @@ use super::storage::ThreadStorage;
 use crate::commands::agent::{ensure_no_review_access, is_vibe_enabled};
 use crate::infra::git;
 use crate::infra::github::GitHubClient;
+use crate::infra::github::post_attempt::{self, PostAttempt};
 use crate::shared::config::load_config;
 use crate::shared::human_in_the_loop::{
     Document, ReviewDocumentAction, ReviewFinishReason, request_review_finish,
@@ -305,13 +306,10 @@ fn prepare_existing_thread_actions(
 }
 
 pub async fn run_push(args: &ReplyPushArgs) -> anyhow::Result<()> {
-    run_push_with_retry(args, None).await
+    run_push_with_retry(args).await
 }
 
-pub(super) async fn run_push_with_retry(
-    args: &ReplyPushArgs,
-    retry_started_at: Option<chrono::DateTime<chrono::Utc>>,
-) -> anyhow::Result<()> {
+pub(super) async fn run_push_with_retry(args: &ReplyPushArgs) -> anyhow::Result<()> {
     let (owner, repo) = git::get_repo_owner_and_name(args.repo.as_deref())?;
 
     run_push_with_access(
@@ -319,7 +317,7 @@ pub(super) async fn run_push_with_retry(
         &owner,
         &repo,
         |owner, repo| ensure_no_review_access(is_vibe_enabled, load_config, owner, repo),
-        || run_push_after_access_with_remote_state(args, &owner, &repo, retry_started_at),
+        || run_push_after_access_with_remote_state(args, &owner, &repo),
     )
     .await
 }
@@ -328,18 +326,17 @@ async fn run_push_after_access_with_remote_state(
     args: &ReplyPushArgs,
     owner: &str,
     repo: &str,
-    retry_started_at: Option<chrono::DateTime<chrono::Utc>>,
 ) -> anyhow::Result<()> {
     let storage = ThreadStorage::new(owner, repo, args.pr_number);
-    run_push_after_access_with_storage(args, owner, repo, retry_started_at, storage).await
+    run_push_after_access_with_storage(args, owner, repo, storage, None).await
 }
 
 async fn run_push_after_access_with_storage(
     args: &ReplyPushArgs,
     owner: &str,
     repo: &str,
-    retry_started_at: Option<chrono::DateTime<chrono::Utc>>,
     storage: ThreadStorage,
+    client: Option<&GitHubClient>,
 ) -> anyhow::Result<()> {
     // Read and parse local data
     if !storage.exists() {
@@ -355,16 +352,25 @@ async fn run_push_after_access_with_storage(
 
     let content = storage.read_threads()?;
     let local = MarkdownParser::parse(&content)?;
+    let owned_client = client.is_none().then(GitHubClient::get).transpose()?;
+    let client = client
+        .or(owned_client.as_ref())
+        .ok_or_else(|| anyhow::anyhow!("GitHub client is unavailable"))?;
+    let post_attempt_path = storage
+        .threads_path()
+        .with_file_name("threads.md.post-attempt");
+    let mut post_attempts =
+        post_attempt::read::<HashMap<String, PostAttempt>>(&post_attempt_path)?.unwrap_or_default();
 
     // Fetch latest remote state
-    let remote = fetch_pr_data(owner, repo, args.pr_number, true).await?;
+    let remote = fetch_pr_data_with_client(client, owner, repo, args.pr_number, true).await?;
 
     let current_user = if local
         .threads
         .iter()
         .any(|thread| thread.draft_reply.is_some())
     {
-        Some(GitHubClient::get()?.get_current_user().await?)
+        Some(client.get_current_user().await?)
     } else {
         None
     };
@@ -375,8 +381,13 @@ async fn run_push_after_access_with_storage(
         &remote,
         &local.frontmatter.pulled_at,
         current_user.as_deref().unwrap_or_default(),
-        retry_started_at,
+        &post_attempts,
     );
+    let recovered_threads = current_user
+        .as_deref()
+        .map_or_else(Vec::new, |current_user| {
+            ReplyChangeSet::recovered_reply_threads(&local, &remote, current_user, &post_attempts)
+        });
 
     // Check for conflicts
     if changeset.has_conflicts() && !args.force {
@@ -392,7 +403,29 @@ async fn run_push_after_access_with_storage(
         println!("No changes to push.");
     } else if plan == PushPlan::DryRun {
         changeset.display();
+        for thread_id in &recovered_threads {
+            println!("Reply already posted in thread {thread_id}.");
+        }
         println!("\n(dry-run mode: no changes applied)");
+    }
+
+    if !args.dry_run && !recovered_threads.is_empty() {
+        for thread_id in &recovered_threads {
+            println!("Reply already posted in thread {thread_id}.");
+        }
+    }
+
+    if plan == PushPlan::NoChanges && !recovered_threads.is_empty() && !args.dry_run {
+        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let frontmatter = ThreadsFrontmatter {
+            pr: args.pr_number,
+            repo: format!("{owner}/{repo}"),
+            pulled_at: now,
+            submit: false,
+        };
+        let updated_content = MarkdownSerializer::serialize(&remote, &frontmatter);
+        storage.write_threads(&updated_content)?;
+        post_attempt::remove(&post_attempt_path)?;
     }
 
     let threads_path = storage.threads_path();
@@ -401,13 +434,22 @@ async fn run_push_after_access_with_storage(
         &threads_path,
         || async {
             changeset.display();
-            let client = GitHubClient::get()?;
             verify_push_approval_if_required(&threads_path, &content, args.no_review)?;
-            changeset.apply(client, owner, repo, args.pr_number).await?;
+            changeset
+                .apply(
+                    client,
+                    owner,
+                    repo,
+                    args.pr_number,
+                    &post_attempt_path,
+                    &mut post_attempts,
+                )
+                .await?;
 
             let include_resolved = local.threads.iter().any(|thread| thread.resolve);
             let updated_remote =
-                fetch_pr_data(owner, repo, args.pr_number, include_resolved).await?;
+                fetch_pr_data_with_client(client, owner, repo, args.pr_number, include_resolved)
+                    .await?;
 
             let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
             let frontmatter = ThreadsFrontmatter {
@@ -419,6 +461,7 @@ async fn run_push_after_access_with_storage(
 
             let updated_content = MarkdownSerializer::serialize(&updated_remote, &frontmatter);
             storage.write_threads(&updated_content)?;
+            post_attempt::remove(&post_attempt_path)?;
             Ok(())
         },
         request_reply_review_finish_after_push,
@@ -700,6 +743,7 @@ mod tests {
     use crate::commands::gh::GhCommands;
     use crate::commands::gh::pr_review::changeset::ReplyAction;
     use crate::commands::gh::pr_review::{PrReviewCommands, ReplyCommands};
+    use crate::infra::github::GitHubMockServer;
     use crate::shared::config::Config;
     use crate::shared::human_in_the_loop::{
         HumanInTheLoopError, ReviewDocumentAction, ReviewDocumentActionResult, document_hash,
@@ -726,6 +770,7 @@ mod tests {
             None,
         );
         save_action_result(&document_path, &result).expect("action result should be saved");
+        let mock = GitHubMockServer::start().await;
 
         let pushed = run_push_after_access_with_storage(
             &ReplyPushArgs {
@@ -737,8 +782,8 @@ mod tests {
             },
             "owner",
             "repository",
-            None,
             storage,
+            Some(&mock.client()),
         )
         .await;
 
@@ -749,6 +794,131 @@ mod tests {
                     .expect("successful action result should remain available"),
             ),
             (Ok(()), Some(result)),
+        );
+    }
+
+    #[tokio::test]
+    async fn push_after_reload_refreshes_threads_when_a_saved_reply_is_already_remote() {
+        use indoc::indoc;
+
+        let directory = TempDir::new().expect("fixture directory should be created");
+        let storage = ThreadStorage::with_dir(directory.path().join("owner/repository/42"));
+        storage
+            .write_threads(indoc! {"
+                ---
+                pr: 42
+                repo: owner/repository
+                pulled_at: 2024-01-15T10:00:00Z
+                submit: true
+                ---
+
+                <!-- thread: RT_example path: src/example.rs:9 -->
+                - [ ] resolve
+                <!-- comment: @reviewer 2024-01-15T09:00:00Z -->
+                Review comment
+                <!-- /comment -->
+                Draft reply
+
+            "})
+            .expect("fixture threads should be written");
+        let post_attempt_path = storage
+            .threads_path()
+            .with_file_name("threads.md.post-attempt");
+        post_attempt::write(
+            &post_attempt_path,
+            &HashMap::from([(
+                "RT_example".to_string(),
+                PostAttempt {
+                    started_at: chrono::DateTime::parse_from_rfc3339("2024-01-15T10:00:00Z")
+                        .expect("fixture timestamp should parse")
+                        .with_timezone(&chrono::Utc),
+                    body: "Draft reply".to_string(),
+                },
+            )]),
+        )
+        .expect("post attempt should be saved");
+        let mock = GitHubMockServer::start().await;
+        mock.current_user("testuser").await;
+        mock.graphql_pr_review_data(vec![serde_json::json!({
+            "id": "RT_example",
+            "isResolved": false,
+            "diffSide": "RIGHT",
+            "startDiffSide": null,
+            "comments": {
+                "nodes": [
+                    {
+                        "databaseId": 1,
+                        "author": { "login": "reviewer" },
+                        "body": "Review comment",
+                        "createdAt": "2024-01-15T09:00:00Z",
+                        "path": "src/example.rs",
+                        "line": 9,
+                        "startLine": null,
+                        "originalLine": 9,
+                        "originalStartLine": null,
+                        "diffHunk": "@@ example @@",
+                        "replyTo": null,
+                        "pullRequestReview": { "databaseId": 1 }
+                    },
+                    {
+                        "databaseId": 2,
+                        "author": { "login": "testuser" },
+                        "body": "Draft reply",
+                        "createdAt": "2024-01-15T10:01:00Z",
+                        "path": "src/example.rs",
+                        "line": 9,
+                        "startLine": null,
+                        "originalLine": 9,
+                        "originalStartLine": null,
+                        "diffHunk": "@@ example @@",
+                        "replyTo": { "databaseId": 1 },
+                        "pullRequestReview": { "databaseId": 1 }
+                    }
+                ]
+            }
+        })])
+        .await;
+        let client = mock.client();
+
+        let result = run_push_after_access_with_storage(
+            &ReplyPushArgs {
+                pr_number: 42,
+                repo: None,
+                dry_run: false,
+                force: false,
+                no_review: false,
+            },
+            "owner",
+            "repository",
+            storage.clone(),
+            Some(&client),
+        )
+        .await
+        .map_err(|error| error.to_string());
+        let draft_replies = MarkdownParser::parse(&storage.read_threads().unwrap())
+            .unwrap()
+            .threads
+            .into_iter()
+            .map(|thread| thread.draft_reply)
+            .collect::<Vec<_>>();
+        let post_count = mock
+            .received_requests()
+            .await
+            .into_iter()
+            .filter(|request| {
+                request.method.as_str() == "POST"
+                    && request.url.path() == "/repos/owner/repository/pulls/42/comments"
+            })
+            .count();
+
+        assert_eq!(
+            (
+                result,
+                draft_replies,
+                post_attempt_path.exists(),
+                post_count,
+            ),
+            (Ok(()), vec![None], false, 0),
         );
     }
 
