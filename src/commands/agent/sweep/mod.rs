@@ -57,6 +57,7 @@ mod crit_cleanup;
 mod deferred_stop;
 mod merged_close;
 mod pending_tasks;
+mod review_marker_cleanup;
 mod service;
 mod tmpdir_cleanup;
 mod undelivered_redelivery;
@@ -140,6 +141,12 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
         "stale crit-link cleanup failed",
         &mut |warning| eprintln!("{warning}"),
     );
+    let review_markers_cleared = recover_sweep_pass(
+        review_marker_cleanup::clear_dead_markers(&sessions_dir, args.dry_run),
+        "agent.sweep.review_marker_cleanup_failed",
+        "dead review-marker cleanup failed",
+        &mut |warning| eprintln!("{warning}"),
+    );
     let pause_pass = || -> Result<SweepReport> {
         let timeout = auto_pause::parse_duration(&timeout_str)
             .with_context(|| format!("invalid agent.auto_pause.timeout `{timeout_str}`"))?;
@@ -210,6 +217,7 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
         agent_tmpdirs_removed = agent_tmpdir_cleanup.removed,
         agent_tmpdirs_would_remove = agent_tmpdir_cleanup.would_remove,
         crit_links_cleared,
+        review_markers_cleared,
         redelivery_started,
         deferred_stop_notifications,
         timeout = %timeout_str,
@@ -228,11 +236,12 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
         || merged_closed > 0
         || agent_tmpdir_cleanup.removed > 0
         || crit_links_cleared > 0
+        || review_markers_cleared > 0
         || deferred_stop_notifications > 0
         || args.dry_run
     {
         eprintln!(
-            "[armyknife] agent sweep: scanned={} paused={} codex_failed={} codex_interrupted={} codex_orphaned={} merged_closed={} agent_tmpdirs_removed={} agent_tmpdirs_would_remove={} crit_links_cleared={} redelivery_started={} deferred_stop_notifications={} signaled={} waiting={} active={} (timeout={})",
+            "[armyknife] agent sweep: scanned={} paused={} codex_failed={} codex_interrupted={} codex_orphaned={} merged_closed={} agent_tmpdirs_removed={} agent_tmpdirs_would_remove={} crit_links_cleared={} review_markers_cleared={} redelivery_started={} deferred_stop_notifications={} signaled={} waiting={} active={} (timeout={})",
             report.scanned,
             report.paused,
             codex_updates.failed,
@@ -242,6 +251,7 @@ async fn run_sweep(args: &SweepArgs) -> Result<()> {
             agent_tmpdir_cleanup.removed,
             agent_tmpdir_cleanup.would_remove,
             crit_links_cleared,
+            review_markers_cleared,
             redelivery_started,
             deferred_stop_notifications,
             report.signaled,

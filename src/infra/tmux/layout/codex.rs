@@ -121,92 +121,72 @@ impl Launch {
         spec: RecoverySpec<'_>,
         bind_pane: impl FnOnce(&str, &str) -> anyhow::Result<()>,
     ) -> anyhow::Result<AgentLaunchRoute> {
-        let route =
-            self.finish_with_marker(spec.cwd, spec.effort, spec.initial_prompt_marker)
-                .with_context(|| {
-                    spec.pane_id.map_or_else(
+        let LaunchState::Connected {
+            mut client,
+            prompt,
+            _lock,
+        } = self.state
+        else {
+            return Ok(AgentLaunchRoute::Standard);
+        };
+        let delivery_failed = || {
+            spec.pane_id.map_or_else(
                 || "Codex initial prompt delivery failed after creating a pane".to_string(),
                 |pane_id| {
                     format!("Codex pane {pane_id} was created, but initial prompt delivery failed")
                 },
             )
-                })?;
-        let Some(thread_id) = route.codex_thread_id() else {
-            return Ok(route);
         };
+        let thread_id = client
+            .wait_for_thread_started(spec.cwd)
+            .context("Failed to wait for Codex app-server thread/start")
+            .with_context(delivery_failed)?;
+        // Hooks of the first turn run in the app-server daemon and find the pane only through this binding.
         let pane_id = spec
             .pane_id
             .context("Codex daemon launch has no pane target")?;
-        bind_pane(pane_id, thread_id).with_context(|| {
+        bind_pane(pane_id, &thread_id).with_context(|| {
             format!("Failed to bind Codex session {thread_id} to pane {pane_id}")
         })?;
+        if let Some(marker) = spec.initial_prompt_marker
+            && marker.should_mark_pending
+            && let Err(error) = (marker.mark_pending)(&thread_id)
+        {
+            tracing::warn!(
+                event = "agent.new.initial_prompt_marker_write_failed",
+                session_id = %thread_id,
+                error = %error,
+            );
+        }
+        let route = match client.start_turn(&thread_id, &prompt, spec.effort) {
+            Ok(()) => AgentLaunchRoute::CodexDaemon { thread_id },
+            Err(codex_steer::DeliveryError::Unconfirmed(error)) => {
+                AgentLaunchRoute::CodexDaemonTurnUnconfirmed {
+                    thread_id,
+                    reason: format!("{error:#}"),
+                }
+            }
+            Err(codex_steer::DeliveryError::NotDelivered(error)) => {
+                if let Some(marker) = spec.initial_prompt_marker
+                    && marker.should_mark_pending
+                    && let Err(clear_error) = (marker.clear_pending)(&thread_id)
+                {
+                    tracing::warn!(
+                        event = "agent.new.initial_prompt_marker_cleanup_failed",
+                        session_id = %thread_id,
+                        error = %clear_error,
+                    );
+                }
+                return Err(error)
+                    .context("Codex app-server rejected the initial turn/start request")
+                    .with_context(delivery_failed);
+            }
+        };
         if let Some(path) = spec.prompt_file {
             std::fs::remove_file(path)
                 .with_context(|| format!("Failed to remove prompt file {}", path.display()))?;
         }
         Ok(route)
-    }
-
-    #[cfg(test)]
-    fn finish(
-        self,
-        cwd: &Path,
-        effort: Option<ReasoningEffort>,
-    ) -> anyhow::Result<AgentLaunchRoute> {
-        self.finish_with_marker(cwd, effort, None)
-    }
-
-    fn finish_with_marker(
-        self,
-        cwd: &Path,
-        effort: Option<ReasoningEffort>,
-        initial_prompt_marker: Option<super::InitialPromptMarker<'_>>,
-    ) -> anyhow::Result<AgentLaunchRoute> {
-        match self.state {
-            LaunchState::Standard => Ok(AgentLaunchRoute::Standard),
-            LaunchState::Connected {
-                mut client,
-                prompt,
-                _lock,
-            } => {
-                let thread_id = client
-                    .wait_for_thread_started(cwd)
-                    .context("Failed to wait for Codex app-server thread/start")?;
-                if let Some(marker) = initial_prompt_marker
-                    && marker.should_mark_pending
-                    && let Err(error) = (marker.mark_pending)(&thread_id)
-                {
-                    tracing::warn!(
-                        event = "agent.new.initial_prompt_marker_write_failed",
-                        session_id = %thread_id,
-                        error = %error,
-                    );
-                }
-                match client.start_turn(&thread_id, &prompt, effort) {
-                    Ok(()) => Ok(AgentLaunchRoute::CodexDaemon { thread_id }),
-                    Err(codex_steer::DeliveryError::Unconfirmed(error)) => {
-                        Ok(AgentLaunchRoute::CodexDaemonTurnUnconfirmed {
-                            thread_id,
-                            reason: format!("{error:#}"),
-                        })
-                    }
-                    Err(codex_steer::DeliveryError::NotDelivered(error)) => {
-                        if let Some(marker) = initial_prompt_marker
-                            && marker.should_mark_pending
-                            && let Err(clear_error) = (marker.clear_pending)(&thread_id)
-                        {
-                            tracing::warn!(
-                                event = "agent.new.initial_prompt_marker_cleanup_failed",
-                                session_id = %thread_id,
-                                error = %clear_error,
-                            );
-                        }
-                        Err(error)
-                            .context("Codex app-server rejected the initial turn/start request")
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -249,6 +229,7 @@ mod tests {
     #[derive(Debug, Clone, PartialEq, Eq)]
     enum Call {
         Wait,
+        Bind(String, String),
         Mark(String),
         StartTurn(String, String),
     }
@@ -278,7 +259,7 @@ mod tests {
     }
 
     #[test]
-    fn marks_initial_prompt_before_starting_the_turn() {
+    fn binds_the_pane_and_marks_the_initial_prompt_before_starting_the_turn() {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let mark_calls = calls.clone();
         let mark_pending = move |session_id: &str| {
@@ -312,7 +293,13 @@ mod tests {
                     prefix_watch_web_message: None,
                 }),
             },
-            |_, _| Ok(()),
+            |pane_id, thread_id| {
+                calls
+                    .lock()
+                    .unwrap()
+                    .push(Call::Bind(pane_id.to_string(), thread_id.to_string()));
+                Ok(())
+            },
         );
 
         assert_eq!(
@@ -326,6 +313,7 @@ mod tests {
                 }),
                 vec![
                     Call::Wait,
+                    Call::Bind("%42".to_string(), "thread-example".to_string()),
                     Call::Mark("thread-example".to_string()),
                     Call::StartTurn("thread-example".to_string(), "prompt".to_string()),
                 ],
@@ -462,6 +450,7 @@ mod tests {
             ))
         })
         .expect("app-server client should be created");
+        let mut binding = None;
 
         let route = launch.finish_and_recover_with(
             RecoverySpec {
@@ -476,17 +465,22 @@ mod tests {
                     prefix_watch_web_message: None,
                 }),
             },
-            |_, _| panic!("a rejected turn must not bind the pane"),
+            |pane_id, thread_id| {
+                binding = Some((pane_id.to_string(), thread_id.to_string()));
+                Ok(())
+            },
         );
 
         assert_eq!(
             (
                 route.map_err(|error| format!("{error:#}")),
                 cleared_ids.lock().unwrap().clone(),
+                binding,
             ),
             (
                 Err("Codex pane %42 was created, but initial prompt delivery failed: Codex app-server rejected the initial turn/start request: rejected".to_string()),
                 vec!["thread-example".to_string()],
+                Some(("%42".to_string(), "thread-example".to_string())),
             ),
         );
     }
@@ -522,6 +516,7 @@ mod tests {
             ))
         })
         .expect("app-server client should be created");
+        let mut binding = None;
 
         let route = launch.finish_and_recover_with(
             RecoverySpec {
@@ -536,19 +531,39 @@ mod tests {
                     prefix_watch_web_message: None,
                 }),
             },
-            |_, _| panic!("a rejected turn must not bind the pane"),
+            |pane_id, thread_id| {
+                binding = Some((pane_id.to_string(), thread_id.to_string()));
+                Ok(())
+            },
         );
 
         assert_eq!(
             (
                 route.map_err(|error| format!("{error:#}")),
                 marker_calls.lock().unwrap().clone(),
+                binding,
             ),
             (
                 Err("Codex pane %42 was created, but initial prompt delivery failed: Codex app-server rejected the initial turn/start request: rejected".to_string()),
                 Vec::<String>::new(),
+                Some(("%42".to_string(), "thread-example".to_string())),
             ),
         );
+    }
+
+    fn finish(launch: Launch) -> Result<AgentLaunchRoute, String> {
+        launch
+            .finish_and_recover_with(
+                RecoverySpec {
+                    cwd: Path::new("/workspace/project-a"),
+                    effort: None,
+                    prompt_file: None,
+                    pane_id: Some("%42"),
+                    initial_prompt_marker: None,
+                },
+                |_, _| Ok(()),
+            )
+            .map_err(|error| format!("{error:#}"))
     }
 
     #[rstest]
@@ -565,12 +580,7 @@ mod tests {
         })
         .expect("preflight should succeed");
 
-        assert_eq!(
-            launch
-                .finish(Path::new("/workspace/project-a"), None)
-                .map_err(|error| format!("{error:#}")),
-            Ok(expected)
-        );
+        assert_eq!(finish(launch), Ok(expected));
     }
 
     #[test]
@@ -606,14 +616,14 @@ mod tests {
     )]
     #[case::thread_start_failure(
         StubClient { thread: Err(anyhow::anyhow!("thread wait failed")), turn: None },
-        Err("Failed to wait for Codex app-server thread/start: thread wait failed".to_string())
+        Err("Codex pane %42 was created, but initial prompt delivery failed: Failed to wait for Codex app-server thread/start: thread wait failed".to_string())
     )]
     #[case::turn_rejected(
         StubClient {
             thread: Ok("thread-example".to_string()),
             turn: Some(Err(codex_steer::DeliveryError::NotDelivered(anyhow::anyhow!("rejected")))),
         },
-        Err("Codex app-server rejected the initial turn/start request: rejected".to_string())
+        Err("Codex pane %42 was created, but initial prompt delivery failed: Codex app-server rejected the initial turn/start request: rejected".to_string())
     )]
     #[case::turn_unconfirmed(
         StubClient {
@@ -636,15 +646,7 @@ mod tests {
         })
         .expect("connection should succeed");
 
-        assert_eq!(
-            launch
-                .finish(
-                    Path::new("/workspace/project-a"),
-                    Some(ReasoningEffort::Low)
-                )
-                .map_err(|error| format!("{error:#}")),
-            expected,
-        );
+        assert_eq!(finish(launch), expected);
     }
 
     #[test]
@@ -736,74 +738,63 @@ mod tests {
         );
     }
 
-    #[test]
-    fn daemon_route_requires_a_pane_target() {
+    #[rstest]
+    #[case::no_pane_target(None, Ok(()), "Codex daemon launch has no pane target")]
+    #[case::binding_fails(
+        Some("%42"),
+        Err(anyhow::anyhow!("tmux unavailable")),
+        "Failed to bind Codex session thread-example to pane %42: tmux unavailable"
+    )]
+    fn unbound_pane_sends_no_turn(
+        prompt_file: (tempfile::TempDir, PathBuf),
+        #[case] pane_id: Option<&str>,
+        #[case] bound: anyhow::Result<()>,
+        #[case] expected: &str,
+    ) {
+        let (_dir, prompt_path) = prompt_file;
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let mark_calls = calls.clone();
+        let mark_pending = move |session_id: &str| {
+            mark_calls
+                .lock()
+                .unwrap()
+                .push(Call::Mark(session_id.to_string()));
+            Ok(())
+        };
+        let clear_pending = |_session_id: &str| Ok(());
         let launch = Launch::prepare_with(Engine::Codex, Some("prompt"), 1, || {
             Ok((
-                Box::new(StubClient {
-                    thread: Ok("thread-example".to_string()),
-                    turn: Some(Ok(())),
+                Box::new(OrderedClient {
+                    calls: calls.clone(),
                 }),
                 None,
             ))
         })
-        .expect("connection should succeed");
-        let mut binding = None;
+        .expect("app-server client should be created");
 
         let route = launch.finish_and_recover_with(
             RecoverySpec {
                 cwd: Path::new("/workspace/project-a"),
                 effort: None,
-                prompt_file: None,
-                pane_id: None,
-                initial_prompt_marker: None,
+                prompt_file: Some(&prompt_path),
+                pane_id,
+                initial_prompt_marker: Some(super::super::InitialPromptMarker {
+                    should_mark_pending: true,
+                    mark_pending: &mark_pending,
+                    clear_pending: &clear_pending,
+                    prefix_watch_web_message: None,
+                }),
             },
-            |pane_id, thread_id| {
-                binding = Some((pane_id.to_string(), thread_id.to_string()));
-                Ok(())
-            },
+            |_, _| bound,
         );
 
         assert_eq!(
-            (route.map_err(|error| format!("{error:#}")), binding),
             (
-                Err("Codex daemon launch has no pane target".to_string()),
-                None
+                route.map_err(|error| format!("{error:#}")),
+                calls.lock().unwrap().clone(),
+                prompt_path.exists(),
             ),
-        );
-    }
-
-    #[test]
-    fn delivery_failure_identifies_the_created_pane() {
-        let launch = Launch::prepare_with(Engine::Codex, Some("prompt"), 1, || {
-            Ok((
-                Box::new(StubClient {
-                    thread: Ok("thread-example".to_string()),
-                    turn: Some(Err(codex_steer::DeliveryError::NotDelivered(
-                        anyhow::anyhow!("rejected"),
-                    ))),
-                }),
-                None,
-            ))
-        })
-        .expect("connection should succeed");
-
-        let route = launch.finish_and_recover_with(
-            RecoverySpec {
-                cwd: Path::new("/workspace/project-a"),
-                effort: None,
-                prompt_file: None,
-                pane_id: Some("%42"),
-                initial_prompt_marker: None,
-            },
-            |_, _| panic!("a rejected turn must not bind the pane"),
-        );
-
-        assert_eq!(
-            route.map_err(|error| format!("{error:#}")),
-            Err(
-                "Codex pane %42 was created, but initial prompt delivery failed: Codex app-server rejected the initial turn/start request: rejected".to_string()
-            ),
+            (Err(expected.to_string()), vec![Call::Wait], true),
         );
     }
 }

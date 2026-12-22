@@ -33,6 +33,6 @@ a gh pr-review reply push 42 -R example-org/example-repo
 
 The `--no-review` option for `a gh pr-review reply push` skips editor approval only when vibe mode is enabled and the target repository is allowed; see [vibe mode](../agent/vibe-mode.md) for the requirements on no-review operations. Push checks for conflicting remote changes on threads with a draft reply or resolution action. A successful push also asks an open review session for that file to finish. A successful watch-web `Post replies` action also ends the reply review. Dry runs and pushes with no changes do not need editor approval.
 
-While a reply review is open, it also finishes when the PR is merged or closed, or when every thread with a local reply draft is resolved. These automatic completions are reported separately from an explicit approval.
+While a reply review is open, it also finishes when the PR is merged or closed. It finishes too when at least one thread has a local reply draft and every thread with a draft or a ticked `resolve` box is resolved on GitHub. These automatic completions, like completion by a push, are reported separately from an explicit approval: `reply review` returns 5.
 
 Use `a gh pr-review reply --help` for command options. Bot reviewer selection is configured in armyknife configuration; its schema is in [`docs/config-schema.json`](../config-schema.json).

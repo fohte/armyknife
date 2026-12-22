@@ -199,9 +199,9 @@ fn finish_codex_resume(
     status: ExitStatus,
     session_id: &str,
     pane_id: Option<&str>,
-    record_exit: impl FnOnce(Option<&str>, Option<&str>),
+    record_exit: impl FnOnce(ExitStatus, Option<&str>, Option<&str>),
 ) -> Result<()> {
-    record_exit(pane_id, Some(session_id));
+    record_exit(status, pane_id, Some(session_id));
     if status.success() {
         Ok(())
     } else {
@@ -415,7 +415,7 @@ pub(crate) enum RespawnError {
 /// The session actually resumed is whichever one is recorded on the pane's
 /// `TMUX_SESSION_OPTION`, not necessarily `session.session_id` -- callers
 /// that can't guarantee the two are in sync must verify this themselves
-/// (see `peer::wake::check_pane_matches_target`).
+/// (see `peer::wake::pane_is_bound_to`).
 ///
 /// Returns the pane ID that was respawned on success.
 pub(crate) fn respawn_paused_session(session: &Session) -> Result<String, RespawnError> {
@@ -1029,6 +1029,7 @@ mod tests {
         #[rstest]
         #[case::successful_exit(0, Ok(()))]
         #[case::unsuccessful_exit(0x100, Err("codex resume exited with status exit status: 1".to_string()))]
+        #[case::killed_by_signal(9, Err("codex resume exited with status signal: 9 (SIGKILL)".to_string()))]
         fn child_exit_records_the_current_pane_binding(
             #[case] raw_status: i32,
             #[case] expected_result: std::result::Result<(), String>,
@@ -1038,8 +1039,9 @@ mod tests {
                 ExitStatus::from_raw(raw_status),
                 "thread-original",
                 Some("%pane-a"),
-                |pane_id, fallback_session_id| {
+                |status, pane_id, fallback_session_id| {
                     recorded.push((
+                        status,
                         pane_id.map(str::to_owned),
                         fallback_session_id.map(str::to_owned),
                     ));
@@ -1051,6 +1053,7 @@ mod tests {
                 (
                     expected_result,
                     vec![(
+                        ExitStatus::from_raw(raw_status),
                         Some("%pane-a".to_string()),
                         Some("thread-original".to_string())
                     )],

@@ -5,6 +5,7 @@ use chrono::{TimeZone, Utc};
 use rstest::fixture;
 
 use super::types::{Engine, Session, SessionStatus};
+use crate::infra::tmux::{CommandFailedError, TmuxError};
 
 pub(super) type AgentCardState = (
     Vec<(
@@ -98,6 +99,30 @@ pub(super) fn agent_card_state(
     ))
 }
 
+/// Card state of a session seeded by [`SessionEndCardFixture`].
+pub(super) fn expected_session_end_card_state(withdrawn: bool) -> AgentCardState {
+    let todo_resolution = withdrawn.then_some(super::store::TodoResolution::Withdrawn);
+    let proposal_resolution = withdrawn.then_some(super::store::ProposalResolution::Withdrawn);
+    let withdrawal_reason = withdrawn.then_some(super::store::WithdrawalReason::SessionEnded);
+    let comment = withdrawn.then(|| "Withdrawn because the session ended.".to_string());
+    (
+        vec![
+            (1, Some(super::store::TodoResolution::Completed), None, None),
+            (2, todo_resolution, withdrawal_reason, comment.clone()),
+        ],
+        vec![
+            (1, None, true, None, None),
+            (
+                2,
+                proposal_resolution,
+                withdrawn,
+                withdrawal_reason,
+                comment,
+            ),
+        ],
+    )
+}
+
 pub(super) struct SessionEndCardFixture;
 
 #[fixture]
@@ -147,6 +172,16 @@ impl SessionEndCardFixture {
         )
         .expect("pending proposal should be recorded");
     }
+}
+
+/// The error of a tmux command that found no server on its socket.
+pub(super) fn stopped_server_error() -> TmuxError {
+    TmuxError::CommandFailed(CommandFailedError {
+        command: "tmux".to_string(),
+        args: vec!["list-panes".to_string()],
+        message: "command exited with non-zero status".to_string(),
+        stderr: Some("no server running on /fixture/tmux.sock".to_string()),
+    })
 }
 
 #[fixture]
