@@ -114,15 +114,23 @@ impl MessageEpochCursor {
             }
             let anchor_index = message_digests[start].0;
             let resolved_start = if self.version == EPOCH_CURSOR_VERSION {
-                let ignored_prefix = messages[..anchor_index]
-                    .iter()
-                    .rev()
-                    .take_while(|message| {
-                        is_stored_attachment(message)
-                            || card_epoch_identity(message)
-                                .is_some_and(|identity| self.anchor_card_ids.contains(&identity))
-                    })
-                    .collect::<Vec<_>>();
+                let mut ignored_prefix = Vec::new();
+                let mut stored_attachment_count = 0;
+                for message in messages[..anchor_index].iter().rev() {
+                    if is_stored_attachment(message) {
+                        if stored_attachment_count >= self.anchor_offset {
+                            break;
+                        }
+                        stored_attachment_count += 1;
+                        ignored_prefix.push(message);
+                    } else if card_epoch_identity(message)
+                        .is_some_and(|identity| self.anchor_card_ids.contains(&identity))
+                    {
+                        ignored_prefix.push(message);
+                    } else {
+                        break;
+                    }
+                }
                 let card_offset = ignored_prefix
                     .iter()
                     .filter_map(|message| card_epoch_identity(message))
@@ -464,6 +472,35 @@ mod tests {
         let cursor = MessageEpochCursor::from_messages(&previous_messages).unwrap();
 
         assert_eq!(cursor.find_start(&current_messages), Some(20));
+    }
+
+    #[test]
+    fn epoch_anchor_ignores_cards_before_an_out_of_range_stored_attachment() {
+        let known_card = ChatItem::Proposal {
+            seq: 64,
+            title: "Choose a fixture option".to_owned(),
+            summary: None,
+            options: Vec::new(),
+            answer: None,
+            resolved: false,
+            resolution: None,
+            session_ended_at: None,
+            comment: None,
+        };
+        let assistants = (0..40)
+            .map(|index| ChatItem::Assistant {
+                id: Some(format!("fixture-anchor-message-{index}")),
+                text: format!("Fixture anchor message {index}."),
+                timestamp: None,
+            })
+            .collect::<Vec<_>>();
+        let mut cursor_messages = vec![known_card.clone()];
+        cursor_messages.extend(assistants.iter().cloned());
+        let cursor = MessageEpochCursor::from_messages(&cursor_messages).unwrap();
+        let mut current_messages = vec![known_card, stored_attachment()];
+        current_messages.extend(assistants);
+
+        assert_eq!(cursor.find_start(&current_messages), Some(2));
     }
 
     #[test]
