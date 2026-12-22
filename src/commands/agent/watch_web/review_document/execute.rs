@@ -16,13 +16,14 @@ use super::related_issue_titles::IssueTitleLookup;
 use super::{
     ReviewDocumentActionRegistry as ActionRegistry, ReviewDocumentEditLock,
     ReviewDocumentEditRequest, ReviewDocumentRoots, ReviewDocumentSummary, ReviewQueueLoader,
-    SessionLoader, find_live_review_document, save,
+    SessionLoader, find_review_document, save,
 };
+use crate::commands::agent::types::Session;
 use crate::commands::ai::pr_draft::{ExpectedPullRequestTarget, ExpectedPullRequestTargetMismatch};
 pub(super) use crate::shared::human_in_the_loop::ReviewDocumentAction;
 use crate::shared::human_in_the_loop::{
-    LockGuard, ReviewDocumentActionResult, clear_action_result, document_hash,
-    save_action_document_snapshot, save_action_result,
+    LockGuard, ReviewDocumentActionResult, ReviewDocumentMarker, clear_action_result,
+    document_hash, save_action_document_snapshot, save_action_result,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -171,14 +172,8 @@ pub(super) async fn execute_review_document(
                 }));
             }
             if starts_new_review {
-                let session = load_session(&session_id)
-                    .map_err(|error| {
-                        tracing::warn!(%error, "failed to load session for a new review");
-                        StatusCode::INTERNAL_SERVER_ERROR
-                    })?
-                    .ok_or(StatusCode::NOT_FOUND)?;
-                let marker = find_live_review_document(&session, &request.id)
-                    .ok_or(StatusCode::NOT_FOUND)?;
+                let (session, marker) =
+                    load_live_review_document(&load_session, &session_id, &request.id)?;
                 // Actions read only the kind and target, so the editor ID is not needed.
                 let summary = super::summary_for_editor(&marker, None, &roots, &session.cwd);
                 validate_action(summary.kind, request.action)?;
@@ -229,6 +224,8 @@ pub(super) async fn execute_review_document(
                 ) {
                     (record.clone(), record.revision.clone(), retrying)
                 } else {
+                    // The first attempt normally closes the editor, leaving nothing to save into.
+                    load_live_review_document(&load_session, &session_id, &request.id)?;
                     let saved_revision = save::save_document_for_session(
                         load_session.clone(),
                         session_id.clone(),
@@ -258,14 +255,8 @@ pub(super) async fn execute_review_document(
             }
         }
         None => {
-            let session = load_session(&session_id)
-                .map_err(|error| {
-                    tracing::warn!(%error, "failed to load session for review document action");
-                    StatusCode::INTERNAL_SERVER_ERROR
-                })?
-                .ok_or(StatusCode::NOT_FOUND)?;
-            let marker =
-                find_live_review_document(&session, &request.id).ok_or(StatusCode::NOT_FOUND)?;
+            let (session, marker) =
+                load_live_review_document(&load_session, &session_id, &request.id)?;
             let summary = super::summary_for_editor(&marker, None, &roots, &session.cwd);
             validate_action(summary.kind, request.action)?;
             validate_expected_pr_target(request.action, request.expected_pull_request_target)?;
@@ -409,6 +400,24 @@ pub(super) async fn execute_review_document(
             }))
         }
     }
+}
+
+/// Loads the draft an action writes to, which counts as missing once its editor has exited.
+fn load_live_review_document(
+    load_session: &SessionLoader,
+    session_id: &str,
+    document_id: &str,
+) -> Result<(Session, ReviewDocumentMarker), StatusCode> {
+    let session = load_session(session_id)
+        .map_err(|error| {
+            tracing::warn!(%error, "failed to load session for review document action");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })?
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let marker = find_review_document(&session, document_id)
+        .filter(|marker| LockGuard::is_locked(&marker.path))
+        .ok_or(StatusCode::NOT_FOUND)?;
+    Ok((session, marker))
 }
 
 fn clear_previous_action_result(document_path: &Path) -> Result<(), StatusCode> {

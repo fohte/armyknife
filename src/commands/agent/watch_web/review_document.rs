@@ -551,10 +551,6 @@ fn find_review_document(session: &Session, id: &str) -> Option<ReviewDocumentMar
         .find(|marker| marker.id == id)
 }
 
-fn find_live_review_document(session: &Session, id: &str) -> Option<ReviewDocumentMarker> {
-    find_review_document(session, id).filter(|marker| LockGuard::is_locked(&marker.path))
-}
-
 fn active_review_document(
     session: &Session,
     queue: ReviewDocumentQueue,
@@ -921,6 +917,28 @@ mod tests {
             session,
             _review_lock: review_lock,
         }
+    }
+
+    /// A running review of a PR draft, the kind of document that accepts `create_pr`.
+    #[cfg(unix)]
+    #[fixture]
+    fn running_pr_draft() -> (TempDir, ReviewDocumentRoots, PathBuf, Session, LockGuard) {
+        crate::shared::testing::init_approval_dir();
+        let temp_dir = TempDir::new().expect("fixture directory should be created");
+        let roots = ReviewDocumentRoots {
+            pr_draft: temp_dir.path().join("pr-body-draft"),
+            issue_agent: temp_dir.path().join("gh-issue-agent"),
+            pr_review: temp_dir.path().join("gh-pr-review"),
+        };
+        let document_path = roots.pr_draft.join("owner/repository/topic.md");
+        std::fs::create_dir_all(document_path.parent().expect("document has a parent"))
+            .expect("document directory should be created");
+        create_review_files(&document_path, "Fixture draft.");
+        let review_lock =
+            LockGuard::acquire(&document_path).expect("review lock should be acquired");
+        let mut session = session_with_review(&document_path);
+        session.cwd = temp_dir.path().to_path_buf();
+        (temp_dir, roots, document_path, session, review_lock)
     }
 
     #[tokio::test]
@@ -2498,6 +2516,21 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    fn create_pr_request(document_path: &Path, body: &str) -> Request<Body> {
+        let request_body = serde_json::json!({
+            "id": "fixture-review",
+            "revision": current_revision(document_path),
+            "frontmatter": { "title": "Example title", "steps": { "submit": false } },
+            "body": body,
+            "action": "create_pr",
+        });
+        Request::post("/sessions/fixture-session/review-document/action")
+            .header("content-type", "application/json")
+            .body(Body::from(request_body.to_string()))
+            .expect("action request should be valid")
+    }
+
     /// Sends `create_pr` and plays the review process that takes the finish request and exits.
     #[cfg(unix)]
     async fn create_pr_on_running_review(
@@ -2513,17 +2546,7 @@ mod tests {
             .custom_flags(libc::O_NONBLOCK)
             .open(&finish_fifo)
             .expect("finish request reader should be opened");
-        let request_body = serde_json::json!({
-            "id": "fixture-review",
-            "revision": current_revision(document_path),
-            "frontmatter": { "title": "Example title", "steps": { "submit": false } },
-            "body": "Approved fixture document.",
-            "action": "create_pr",
-        });
-        let request = Request::post("/sessions/fixture-session/review-document/action")
-            .header("content-type", "application/json")
-            .body(Body::from(request_body.to_string()))
-            .expect("action request should be valid");
+        let request = create_pr_request(document_path, "Approved fixture document.");
         let action_task = tokio::spawn(async move { app.oneshot(request).await });
         let started_at = std::time::Instant::now();
         let mut signal = [0_u8; 1];
@@ -2561,23 +2584,12 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[rstest]
     #[tokio::test]
-    async fn reruns_an_action_that_needed_review_on_a_hidden_draft() {
-        crate::shared::testing::init_approval_dir();
-        let temp_dir = TempDir::new().expect("fixture directory should be created");
-        let roots = ReviewDocumentRoots {
-            pr_draft: temp_dir.path().join("pr-body-draft"),
-            issue_agent: temp_dir.path().join("gh-issue-agent"),
-            pr_review: temp_dir.path().join("gh-pr-review"),
-        };
-        let document_path = roots.pr_draft.join("owner/repository/topic.md");
-        std::fs::create_dir_all(document_path.parent().expect("document has a parent"))
-            .expect("document directory should be created");
-        create_review_files(&document_path, "Fixture draft.");
-        let first_lock =
-            LockGuard::acquire(&document_path).expect("review lock should be acquired");
-        let mut session = session_with_review(&document_path);
-        session.cwd = temp_dir.path().to_path_buf();
+    async fn reruns_an_action_that_needed_review_on_a_hidden_draft(
+        running_pr_draft: (TempDir, ReviewDocumentRoots, PathBuf, Session, LockGuard),
+    ) {
+        let (_temp_dir, roots, document_path, session, first_lock) = running_pr_draft;
         let executions = Arc::new(AtomicUsize::new(0));
         let executor_executions = Arc::clone(&executions);
         let app = router_with_injected_action_executor(
@@ -2628,6 +2640,52 @@ mod tests {
                     }),
                 ),
                 2,
+            ),
+        );
+    }
+
+    #[cfg(unix)]
+    #[rstest]
+    #[tokio::test]
+    async fn returns_not_found_for_an_edited_retry_once_the_editor_has_exited(
+        running_pr_draft: (TempDir, ReviewDocumentRoots, PathBuf, Session, LockGuard),
+    ) {
+        let (_temp_dir, roots, document_path, session, review_lock) = running_pr_draft;
+        let app = router_with_injected_action_executor(
+            move |_| Ok(Some(session.clone())),
+            |_| ReviewDocumentQueue::Managed(None),
+            roots,
+            Arc::new(|_| Box::pin(async { Err(anyhow::anyhow!("Fixture failure.")) })),
+        );
+
+        let failed = create_pr_on_running_review(app.clone(), &document_path, review_lock).await;
+        let approved = std::fs::read_to_string(&document_path).expect("draft should be readable");
+        // The released lock hides the marker, the same as the review process removing it.
+        let retried = app
+            .oneshot(create_pr_request(
+                &document_path,
+                "Edited after the failure.",
+            ))
+            .await
+            .expect("action request should complete");
+
+        assert_eq!(
+            (
+                failed,
+                retried.status(),
+                std::fs::read_to_string(&document_path).expect("draft should be readable"),
+            ),
+            (
+                (
+                    StatusCode::OK,
+                    serde_json::json!({
+                        "success": false,
+                        "revision": review_document_revision(approved.as_bytes()),
+                        "error": "Fixture failure.",
+                    }),
+                ),
+                StatusCode::NOT_FOUND,
+                approved,
             ),
         );
     }
