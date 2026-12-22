@@ -37,6 +37,7 @@ impl PendingReviewGuard {
             marker,
             review_path,
             queue_key,
+            std::env::current_dir,
         ) {
             Ok(guard) => Some(guard),
             Err(error) => {
@@ -64,12 +65,19 @@ impl PendingReviewGuard {
         marker: Option<&str>,
         review_path: &Path,
         queue_key: Option<&str>,
+        current_dir: impl FnOnce() -> std::io::Result<PathBuf>,
     ) -> anyhow::Result<Self> {
+        // Readers of the marker do not share the editor's working directory.
+        let review_path = if review_path.is_absolute() {
+            review_path.to_path_buf()
+        } else {
+            current_dir()?.join(review_path)
+        };
         Self::for_session_inner(
             sessions_dir,
             session_id,
             marker,
-            Some((review_path, queue_key)),
+            Some((review_path.as_path(), queue_key)),
         )
     }
 
@@ -90,8 +98,6 @@ impl PendingReviewGuard {
                     .duration_since(UNIX_EPOCH)
                     .unwrap_or_default()
                     .as_nanos();
-                // Readers of the marker do not share the editor's working directory.
-                let path = std::path::absolute(path)?;
                 let path = path.to_string_lossy();
                 let queue_key = queue_key.unwrap_or_default();
                 match crate::infra::process::process_start_time(std::process::id()) {
@@ -382,6 +388,7 @@ mod tests {
             None,
             Path::new("fixture-draft.md"),
             None,
+            || Ok(PathBuf::from("/editor-directory")),
         )
         .expect("review document marker should be added");
         let recorded = store::load_session_from(&sessions_dir, "session-a")
@@ -390,14 +397,13 @@ mod tests {
             .pending_human_review_ids
             .iter()
             .filter_map(|review_id| review_document_marker(review_id))
-            // Another test changes the working directory, so only the name is fixed.
-            .map(|marker| {
-                let name = marker.path.file_name().and_then(|name| name.to_str());
-                (marker.path.is_absolute(), name.map(str::to_string))
-            })
+            .map(|marker| marker.path)
             .collect::<Vec<_>>();
 
-        assert_eq!(recorded, vec![(true, Some("fixture-draft.md".to_string()))]);
+        assert_eq!(
+            recorded,
+            vec![PathBuf::from("/editor-directory/fixture-draft.md")]
+        );
     }
 
     #[test]
@@ -414,6 +420,7 @@ mod tests {
             None,
             &draft_path,
             Some("fixture-review-session"),
+            std::env::current_dir,
         )
         .expect("review document marker should be added");
         let stored_markers = store::load_session_from(&sessions_dir, "session-a")
