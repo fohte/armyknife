@@ -8,7 +8,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 
-use crate::commands::agent::watch_web::is_repository_component;
+use super::repository_component::is_repository_component;
 use crate::infra::github::GitHubClient;
 
 type RepositoryLabelsFuture = Pin<Box<dyn Future<Output = anyhow::Result<Vec<String>>> + Send>>;
@@ -45,11 +45,11 @@ async fn repository_labels(
         return Err(StatusCode::BAD_REQUEST);
     }
 
-    (state.lookup)(owner, repo)
+    (state.lookup)(owner.clone(), repo.clone())
         .await
         .map(Json)
         .map_err(|error| {
-            tracing::warn!(%error, "failed to load repository labels");
+            tracing::warn!(%owner, %repo, %error, "failed to load repository labels");
             StatusCode::BAD_GATEWAY
         })
 }

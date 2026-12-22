@@ -3,7 +3,7 @@ use axum::extract::{Path as RoutePath, State};
 use serde::Deserialize;
 
 use super::{ActionState, ApiError, close::run_on_blocking_worker, load_session};
-use crate::commands::agent::watch_web::is_repository_component;
+use crate::commands::agent::watch_web::repository_component::is_repository_component;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
