@@ -130,6 +130,10 @@ export function ReviewDocumentPanel({
   const isIssueBody = summary?.kind === 'issue_body'
   const isApprovalDocument = isIssueBody || summary?.kind === 'review_replies'
   const isIssueDocument = isIssueBody || isIssueDraft
+  const frontmatterTitle =
+    isJsonObject(frontmatter) && typeof frontmatter['title'] === 'string'
+      ? frontmatter['title']
+      : ''
   const showFrontmatterEntries =
     visibleFrontmatterEntries === null || visibleFrontmatterEntries.length > 0
   const showFrontmatter =
@@ -149,11 +153,7 @@ export function ReviewDocumentPanel({
     >
       <ReviewDocumentNavigation
         {...(summary === undefined ? {} : { summary })}
-        title={
-          isJsonObject(frontmatter) && typeof frontmatter['title'] === 'string'
-            ? frontmatter['title']
-            : ''
-        }
+        title={frontmatterTitle}
         hideTitle={isIssueDocument}
         notices={
           showConflictBand || previousEdits.length > 0 ? (
@@ -225,12 +225,7 @@ export function ReviewDocumentPanel({
                     label="PR title"
                     ariaLabel="Draft title"
                     disabled={!canSave || busy}
-                    value={
-                      isJsonObject(frontmatter) &&
-                      typeof frontmatter['title'] === 'string'
-                        ? frontmatter['title']
-                        : ''
-                    }
+                    value={frontmatterTitle}
                     onChange={(title) => {
                       if (isJsonObject(frontmatter)) {
                         onFrontmatterChange({ ...frontmatter, title })

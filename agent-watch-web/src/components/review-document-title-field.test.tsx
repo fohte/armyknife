@@ -47,3 +47,41 @@ it('replaces line breaks with spaces in the title change', () => {
 
   expect(onChange.mock.calls).toEqual([['First line Second line Third line']])
 })
+
+it.each([
+  { name: 'outside composition', isComposing: false, defaultPrevented: true },
+  { name: 'during composition', isComposing: true, defaultPrevented: false },
+])(
+  'handles Enter according to the composition state $name',
+  ({ isComposing, defaultPrevented }) => {
+    root = createRoot(container)
+    act(() =>
+      root?.render(
+        <ReviewDocumentTitleField
+          label="PR title"
+          ariaLabel="Draft title"
+          value="Fixture title"
+          disabled={false}
+          onChange={() => undefined}
+        />,
+      ),
+    )
+    const field = container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Draft title"]',
+    )
+    if (field === null) throw new Error('The title field was not rendered.')
+    const event = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      isComposing,
+      bubbles: true,
+      cancelable: true,
+    })
+
+    act(() => {
+      field.dispatchEvent(event)
+    })
+
+    const snapshot = () => ({ defaultPrevented: event.defaultPrevented })
+    expect(snapshot()).toEqual({ defaultPrevented })
+  },
+)
