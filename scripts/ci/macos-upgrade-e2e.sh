@@ -58,9 +58,6 @@ version_after_latest_update() {
   fi
 }
 
-# The updater downloads the latest release only when it is newer than the build, so only then
-# does a missing asset block an update lookup. Waiting for the asset would hold the macOS runner
-# that the release build needs to upload it.
 # Do not call this in a condition: bash would then ignore a failed API call.
 prepare_update_lookup() {
   local lookup_name=$1
@@ -74,6 +71,7 @@ prepare_update_lookup() {
   expected_update_version=$(version_after_latest_update "$build_version" "${tag#v}")
 
   can_run_lookup=true
+  # Skip rather than wait for a pending asset: waiting holds the macOS runner the release build needs.
   if [[ "$expected_update_version" != "$build_version" && "$has_asset" != true ]]; then
     can_run_lookup=false
     echo "::warning::Skipping the $lookup_name update lookup: the latest release $tag has not published $asset_name"
