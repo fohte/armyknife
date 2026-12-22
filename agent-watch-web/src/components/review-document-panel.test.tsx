@@ -141,6 +141,15 @@ function queryRequiredElement(selector: string): HTMLElement {
   return element
 }
 
+function issueLabelValues(): string[] {
+  return Array.from(
+    container.querySelectorAll(
+      '.review-document-issue-labels .review-document-issue-chip',
+    ),
+    (chip) => chip.textContent.replace('×', '').trim(),
+  )
+}
+
 beforeEach(() => {
   actionSnapshots.length = 0
   directActions.length = 0
@@ -2050,12 +2059,7 @@ it('commits a label suggestion while opening the assignee field', async () => {
     )
   })
 
-  const labelValues = Array.from(
-    container.querySelectorAll(
-      '.review-document-issue-labels .review-document-issue-chip',
-    ),
-    (chip) => chip.textContent.replace('×', '').trim(),
-  )
+  const labelValues = issueLabelValues()
   const assigneeInputOpen =
     container.querySelector('input[aria-label="Add assignee"]') !== null
   const snapshot = () => ({ labelValues, assigneeInputOpen })
@@ -2091,12 +2095,7 @@ it('adds only the selected label suggestion', async () => {
     )
   })
 
-  const labelValues = Array.from(
-    container.querySelectorAll(
-      '.review-document-issue-labels .review-document-issue-chip',
-    ),
-    (chip) => chip.textContent.replace('×', '').trim(),
-  )
+  const labelValues = issueLabelValues()
   const labelInputValue = container.querySelector<HTMLInputElement>(
     'input[aria-label="Add label"]',
   )?.value
@@ -2141,12 +2140,7 @@ it('commits a label when switching the body to Edit', async () => {
   const editSelected = container
     .querySelector('.review-document-view-toggle button:nth-child(2)')
     ?.getAttribute('aria-pressed')
-  const labelValues = Array.from(
-    container.querySelectorAll(
-      '.review-document-issue-labels .review-document-issue-chip',
-    ),
-    (chip) => chip.textContent.replace('×', '').trim(),
-  )
+  const labelValues = issueLabelValues()
   const labelInputValue = container.querySelector<HTMLInputElement>(
     'input[aria-label="Add label"]',
   )?.value
@@ -2198,12 +2192,7 @@ it('commits a label while removing a sub-issue', async () => {
   const subIssueCount = container.querySelectorAll(
     '.review-document-issue-sub-items .review-document-issue-reference',
   ).length
-  const labelValues = Array.from(
-    container.querySelectorAll(
-      '.review-document-issue-labels .review-document-issue-chip',
-    ),
-    (chip) => chip.textContent.replace('×', '').trim(),
-  )
+  const labelValues = issueLabelValues()
   const suggestionOpen = container
     .querySelector<HTMLInputElement>('input[aria-label="Add label"]')
     ?.getAttribute('aria-expanded')
@@ -2257,12 +2246,7 @@ Sample body.
     container.querySelector(
       '.review-document-preview-column .markdown-details-body',
     ) !== null
-  const labelValues = Array.from(
-    container.querySelectorAll(
-      '.review-document-issue-labels .review-document-issue-chip',
-    ),
-    (chip) => chip.textContent.replace('×', '').trim(),
-  )
+  const labelValues = issueLabelValues()
   const labelSuggestionsOpen = container
     .querySelector<HTMLInputElement>('input[aria-label="Add label"]')
     ?.getAttribute('aria-expanded')
@@ -2319,12 +2303,7 @@ it('opens a body web UI link and commits a label', async () => {
     await userEvent.click(queryRequiredElement('.markdown-web-ui-link a'))
   })
 
-  const labelValues = Array.from(
-    container.querySelectorAll(
-      '.review-document-issue-labels .review-document-issue-chip',
-    ),
-    (chip) => chip.textContent.replace('×', '').trim(),
-  )
+  const labelValues = issueLabelValues()
   const suggestionOpen = container
     .querySelector<HTMLInputElement>('input[aria-label="Add label"]')
     ?.getAttribute('aria-expanded')
