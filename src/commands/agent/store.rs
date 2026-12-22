@@ -500,10 +500,9 @@ pub(crate) fn update_session_label_if_unchanged_in(
 /// Rebinds a session to a restored tmux pane and clears its archive marker.
 /// The archive marker is cleared even when `tmux_info` is unchanged.
 ///
-/// tmux-resurrect restarts the tmux server, renumbering every pane_id, so a
-/// stale on-disk pane_id can coincidentally match an unrelated session's new
-/// pane. `resurrect::run_restore` calls this to keep
-/// `evict_paused_sessions_on_pane_takeover` (hook.rs) from mismatching on it.
+/// tmux-resurrect restarts the tmux server, renumbering every pane_id.
+/// `resurrect::run_restore` calls this so the record names the restored pane:
+/// both a pane takeover and `peer wake` act on the pane the record names.
 pub(crate) fn update_session_tmux_info_in(
     sessions_dir: &Path,
     session_id: &str,

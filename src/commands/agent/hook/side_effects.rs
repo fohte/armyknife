@@ -6,6 +6,7 @@ use super::super::tmux_sync::{LiveTmuxStatusSyncer, TmuxStatusSyncer};
 use super::super::types::HookEvent;
 use super::super::types::{
     HookInput, Session, SessionPrContext, SessionStatus, TMUX_SESSION_OPTION,
+    resolve_session_option,
 };
 #[cfg(not(test))]
 use super::super::{archive_tq_session_detached, bg};
@@ -32,6 +33,7 @@ pub(super) trait PaneBindingOperations: Send + Sync {
         is_session_start: bool,
         cached_has_parent_agent: Option<bool>,
     ) -> super::pane_binding::Resolution;
+    fn session_id(&self, pane_id: &str) -> Option<String>;
     fn set_session_id(&self, pane_id: &str, session_id: &str);
     fn current_socket_path(&self) -> anyhow::Result<Option<String>>;
 }
@@ -48,9 +50,20 @@ impl PaneBindingOperations for LivePaneBindingOperations {
         super::pane_binding::resolve(input, is_session_start, cached_has_parent_agent)
     }
 
+    fn session_id(&self, pane_id: &str) -> Option<String> {
+        resolve_session_option(|option| tmux::get_pane_option(pane_id, option))
+    }
+
     fn set_session_id(&self, pane_id: &str, session_id: &str) {
         // Session metadata remains useful if tmux cannot persist the pane option.
-        let _ = tmux::set_pane_option(pane_id, TMUX_SESSION_OPTION, session_id);
+        if let Err(error) = tmux::set_pane_option(pane_id, TMUX_SESSION_OPTION, session_id) {
+            tracing::warn!(
+                event = "agent.hook.pane_binding.write_failed",
+                pane_id,
+                session = session_id,
+                error = %error,
+            );
+        }
     }
 
     fn current_socket_path(&self) -> anyhow::Result<Option<String>> {
@@ -203,6 +216,12 @@ impl SideEffects {
                 pane_info: None,
                 has_parent_agent: cached_has_parent_agent,
             })
+    }
+
+    pub(super) fn pane_session_id(&self, pane_id: &str) -> Option<String> {
+        self.pane_binding
+            .as_ref()
+            .and_then(|binding| binding.session_id(pane_id))
     }
 
     pub(super) fn set_pane_session_id(&self, pane_id: &str, session_id: &str) {
