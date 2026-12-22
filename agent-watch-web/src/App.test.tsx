@@ -11655,7 +11655,7 @@ it('stays on a session chosen while a clicked closed session is looked up', asyn
     title: 'Other session',
     ended: null,
     listedTitles: ['Current session', 'Other session'],
-    url: '?session=session-b',
+    url: '?session=session-b&screen=conversation',
   })
 })
 
