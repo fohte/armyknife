@@ -1,0 +1,129 @@
+.reference-card {
+  width: 340px;
+  max-width: calc(100vw - 24px);
+  border: 1px solid var(--aw-border-control);
+  border-radius: var(--aw-radius);
+  background: var(--aw-bg-popover);
+  color: var(--aw-text-primary);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 45%);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.reference-card[data-sheet='true'] {
+  width: 100%;
+  max-width: none;
+  border: 0;
+  box-shadow: none;
+  font-size: 14px;
+}
+
+.reference-card-heading {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 10px 12px 0;
+  color: var(--aw-text-muted);
+  font-size: 12px;
+}
+
+.reference-card-heading > svg {
+  flex: none;
+}
+
+.reference-card-reference {
+  min-width: 0;
+  overflow: hidden;
+  flex: 1;
+  font-family: var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Capped so that a long side label cannot squeeze out the reference. */
+.reference-card-side {
+  display: flex;
+  min-width: 0;
+  max-width: 65%;
+  flex: none;
+}
+
+.reference-card-title {
+  padding: 4px 12px 0;
+  font-size: 14px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.reference-card-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 2px 12px 0;
+  color: var(--aw-text-body);
+}
+
+/* The detail can be an agent's whole last message. */
+.reference-card-meta {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.reference-card-loading {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 12px 12px;
+}
+
+.reference-card-loading > span {
+  width: 78%;
+  height: 13px;
+  background: var(--aw-bg-active);
+}
+
+.reference-card-loading > span + span {
+  width: 46%;
+  height: 10px;
+  background: var(--aw-bg-selected);
+}
+
+.reference-card-message {
+  padding: 5px 12px 11px;
+}
+
+.reference-card-message > strong {
+  font-size: 14px;
+}
+
+.reference-card-message > div {
+  color: var(--aw-text-muted);
+}
+
+.reference-card-hint {
+  margin-top: 9px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--aw-border-control);
+  color: var(--aw-text-muted);
+}
+
+.reference-card-action {
+  padding: 14px 12px 12px;
+}
+
+.reference-card-action > a {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--aw-text-primary);
+  background: var(--aw-text-primary);
+  color: var(--aw-bg-app);
+  font-size: 14px;
+  font-weight: 700;
+}

@@ -1,6 +1,7 @@
 import { type MouseEvent, useContext } from 'react'
 import type { Components } from 'react-markdown'
 
+import { isModifiedClick } from '#components/is-modified-click'
 import { MarkdownComponentContext } from '#components/markdown-component-context'
 import { useReferenceLinks } from '#components/markdown-reference-links'
 import { findWebUiLink } from '#components/web-ui-link-target'
@@ -38,16 +39,6 @@ function selectMessageLink(
   event.preventDefault()
   onSelectMessage(target.sessionId, target.messageId)
   return true
-}
-
-function isModifiedClick(event: MouseEvent<HTMLAnchorElement>) {
-  return (
-    event.button !== 0 ||
-    event.metaKey ||
-    event.ctrlKey ||
-    event.shiftKey ||
-    event.altKey
-  )
 }
 
 function containsMarkdownImage(node: MarkdownImageNode): boolean {

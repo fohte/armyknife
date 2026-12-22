@@ -1,0 +1,139 @@
+import '#components/reference-link.css'
+
+import { Tooltip } from '@base-ui/react/tooltip'
+import { type MouseEvent, type ReactNode, useState } from 'react'
+
+import { isModifiedClick } from '#components/is-modified-click'
+import { MobileSheet } from '#components/mobile-sheet'
+import {
+  ReferenceCard,
+  type ReferenceCardContent,
+} from '#components/reference-card'
+import { ReferenceIcon, type ReferenceState } from '#components/reference-icon'
+
+type ReferenceLinkText =
+  // The reference as the author wrote it, with no state icon or title.
+  | {
+      children: ReactNode
+      state?: undefined
+      identifier?: undefined
+      title?: undefined
+    }
+  | {
+      children?: undefined
+      state: ReferenceState
+      identifier?: string | undefined
+      title?: string | undefined
+    }
+
+export type ReferenceLinkProps = ReferenceLinkText & {
+  href: string
+  newTab?: boolean | undefined
+  // Replaces navigation on a plain click.
+  onOpen?: (() => void) | undefined
+  card: ReferenceCardContent
+  // Phones have no hover, so a tap shows the card in a bottom sheet.
+  sheet?: boolean | undefined
+  open?: boolean | undefined
+  anchorTitle?: string | undefined
+}
+
+export function ReferenceLink(props: ReferenceLinkProps) {
+  const { href, newTab = false, onOpen, card, sheet = false, open } = props
+  const [internalOpen, setOpen] = useState(false)
+  const isOpen = open ?? internalOpen
+  const target = newTab
+    ? { rel: 'noopener noreferrer', target: '_blank' }
+    : undefined
+
+  const openOnPlainClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (onOpen === undefined || isModifiedClick(event)) return
+    event.preventDefault()
+    onOpen()
+  }
+
+  const link = (
+    <a
+      className="reference-link"
+      href={href}
+      title={props.anchorTitle}
+      {...target}
+      onClick={(event) => {
+        if (event.button !== 0) return
+        event.stopPropagation()
+        if (sheet && !isModifiedClick(event)) {
+          event.preventDefault()
+          setOpen(true)
+          return
+        }
+        openOnPlainClick(event)
+      }}
+    >
+      {props.state === undefined ? (
+        props.children
+      ) : (
+        <>
+          <ReferenceIcon
+            className="reference-link-icon"
+            path={props.state.icon}
+            color={props.state.color}
+            label={props.state.label}
+          />
+          {props.identifier === undefined ? null : (
+            <span className="reference-link-identifier">
+              {props.identifier}
+            </span>
+          )}
+          {props.title === undefined ? null : (
+            <span className="reference-link-title">{props.title}</span>
+          )}
+        </>
+      )}
+    </a>
+  )
+
+  if (sheet) {
+    return (
+      <>
+        {link}
+        {isOpen ? (
+          <MobileSheet
+            label="Reference"
+            className="reference-sheet"
+            onClose={() => {
+              setOpen(false)
+            }}
+            focusContainer
+            portal
+            stopPropagation
+          >
+            <ReferenceCard
+              content={card}
+              action={{
+                href,
+                ...target,
+                onClick: (event) => {
+                  setOpen(false)
+                  openOnPlainClick(event)
+                },
+              }}
+            />
+          </MobileSheet>
+        ) : null}
+      </>
+    )
+  }
+
+  return (
+    <Tooltip.Root open={isOpen} onOpenChange={setOpen}>
+      <Tooltip.Trigger delay={200} render={link} />
+      <Tooltip.Portal>
+        <Tooltip.Positioner className="reference-popover" sideOffset={8}>
+          <Tooltip.Popup>
+            {isOpen ? <ReferenceCard content={card} /> : null}
+          </Tooltip.Popup>
+        </Tooltip.Positioner>
+      </Tooltip.Portal>
+    </Tooltip.Root>
+  )
+}

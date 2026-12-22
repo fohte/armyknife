@@ -2135,6 +2135,164 @@ it('provides session links to cards through the conversation pane context', asyn
   })
 })
 
+it('opens a sheet when a phone reader taps a session in the conversation', async () => {
+  const linkedSession: Session = {
+    ...session,
+    id: '11111111-1111-4111-8111-111111111111',
+    title: 'Linked session',
+  }
+  const reply: ChatItem = {
+    type: 'assistant',
+    text: `See ${linkedSession.id} for context.`,
+  }
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.endsWith('/messages?limit=100')) {
+      return Promise.resolve(jsonResponse(messagesResponse([reply])))
+    }
+    if (url.endsWith('/actions')) {
+      return Promise.resolve(jsonResponse(actions))
+    }
+    return Promise.resolve(jsonResponse({}))
+  })
+  const onSelectSession = vi.fn<(id: string) => void>()
+  vi.stubGlobal('fetch', fetcher)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPane
+        isMobile
+        session={session}
+        sessions={[linkedSession]}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        onSelectSession={onSelectSession}
+      />,
+    )
+  })
+
+  await waitForState(() => container.querySelector('a.reference-link') !== null)
+  const link = requireElement(
+    container.querySelector<HTMLAnchorElement>('a.reference-link'),
+  )
+  act(() => {
+    link.click()
+  })
+
+  const getActual = () => ({
+    sheet:
+      document.querySelector('.reference-sheet')?.getAttribute('aria-label') ??
+      null,
+    selectedSessions: onSelectSession.mock.calls.map(([id]) => id),
+  })
+  expect(getActual()).toEqual({ sheet: 'Reference', selectedSessions: [] })
+})
+
+it('keeps session IDs as written in a draft under review', async () => {
+  const linkedSession: Session = {
+    ...session,
+    id: '11111111-1111-4111-8111-111111111111',
+    title: 'Linked session',
+  }
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.endsWith('/messages?limit=100')) {
+      return Promise.resolve(jsonResponse(messagesResponse([])))
+    }
+    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
+    if (url.endsWith('/review-documents')) {
+      return Promise.resolve(
+        jsonResponse([
+          {
+            id: 'fixture-linked-draft',
+            kind: 'issue_comment',
+            target: {
+              repository: 'example/web-app',
+              issueNumber: 412,
+              title: 'Delivery checks fail on the fourth attempt',
+            },
+            isEditor: true,
+            canSave: true,
+            canFinish: true,
+          },
+        ]),
+      )
+    }
+    if (url.endsWith('/review-documents/fixture-linked-draft')) {
+      return Promise.resolve(
+        jsonResponse({
+          id: 'fixture-linked-draft',
+          revision: 'fixture-linked-revision',
+          frontmatter: { priority: 'normal' },
+          body: `Follow up in ${linkedSession.id}.`,
+        }),
+      )
+    }
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+
+  function ReviewHarness() {
+    const [statusPanelOpen, setStatusPanelOpen] = useState(false)
+    return (
+      <ConversationPane
+        session={{
+          ...session,
+          kind: 'Review',
+          reviewDocumentId: 'fixture-linked-draft',
+          reviewDocumentCount: 1,
+          webUis: [],
+        }}
+        sessions={[linkedSession]}
+        shouldSkipSessionTreeFetch
+        initialSessionTree={[]}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        onSelectSession={() => undefined}
+        statusPanelOpen={statusPanelOpen}
+        onToggleStatusPanel={() => {
+          setStatusPanelOpen((open) => !open)
+        }}
+        onCloseStatusPanel={() => {
+          setStatusPanelOpen(false)
+        }}
+      />
+    )
+  }
+
+  const linkText = (selector: string) =>
+    container.querySelector(`${selector} a.reference-link`)?.textContent ?? null
+  const clickButton = async (selector: string) => {
+    await waitForState(() => container.querySelector(selector) !== null)
+    await act(async () => {
+      await userEvent.click(
+        requireElement(container.querySelector<HTMLButtonElement>(selector)),
+      )
+    })
+  }
+
+  root = createRoot(container)
+  act(() => root?.render(<ReviewHarness />))
+  await clickButton('.conversation-status-band-review')
+  await waitForState(
+    () => linkText('.review-document-issue-comment-body') !== null,
+  )
+  const panel = linkText('.review-document-issue-comment-body')
+  await clickButton(
+    '.review-document-full-width[aria-label="Open draft full width"]',
+  )
+  await waitForState(() => linkText('.review-document-focus') !== null)
+
+  const getActual = () => ({
+    panel,
+    fullWidth: linkText('.review-document-focus'),
+  })
+  expect(getActual()).toEqual({
+    panel: linkedSession.id,
+    fullWidth: linkedSession.id,
+  })
+})
+
 it('posts a message when randomUUID is unavailable', async () => {
   const messagesRequestPaths: string[] = []
   vi.stubGlobal('crypto', {
@@ -7975,7 +8133,7 @@ it('shows peer images and supports keyboard navigation', () => {
 
   const peerLink = requireElement(
     container.querySelector<HTMLAnchorElement>(
-      '.chat-peer-message-from .session-link-trigger',
+      '.chat-peer-message-from .reference-link',
     ),
   )
   const fromContent = requireElement(
@@ -8039,7 +8197,7 @@ it('shows peer images and supports keyboard navigation', () => {
   expect(snapshot()).toEqual(expected)
 })
 
-it('shows the linked task count in a peer session card', async () => {
+it('shows the primary task of a session in its peer heading card', async () => {
   const linkedSession: Session = {
     ...session,
     id: 'fictional-peer-session',
@@ -8097,7 +8255,7 @@ it('shows the linked task count in a peer session card', async () => {
 
   const peerLink = requireElement(
     container.querySelector<HTMLAnchorElement>(
-      '.chat-peer-message-from .session-link-trigger',
+      '.chat-peer-message-from .reference-link',
     ),
   )
   await act(async () => {
@@ -8110,14 +8268,11 @@ it('shows the linked task count in a peer session card', async () => {
       ? '⌘'
       : 'Ctrl'
   const card = requireElement(
-    document.querySelector<HTMLElement>('.session-link-card'),
+    document.querySelector<HTMLElement>('.reference-card'),
   )
-  const repository = requireElement(
-    card.querySelector('.session-link-card-repo'),
-  )
+  const repository = requireElement(card.querySelector('.reference-card-side'))
   expect(card.textContent.replace(repository.textContent, '[repository]')).toBe(
-    `Review task linksPM · claudeReview · Check the linked task summary. · 2m` +
-      `P1 #71Review the linked task +2[repository]` +
+    `P1 tq-71[repository]Review task linksWorkingCheck the linked task summary. · 2m` +
       `Click to open · ${openBesideModifier}-click to open beside`,
   )
 })
@@ -19497,14 +19652,13 @@ it('keeps message rows memoized when linked session metadata changes', async () 
   const getSessionLinkSnapshot = () => ({
     messageRowRenderCount: renderMessage.mock.calls.length,
     taskReference:
-      document.querySelector('.session-link-card-task-reference')
-        ?.textContent ?? null,
+      document.querySelector('.reference-card-reference')?.textContent ?? null,
   })
 
   renderPaneWithTargets(initialSession, initialSessions)
   const peerLink = requireElement(
     container.querySelector<HTMLAnchorElement>(
-      '.chat-peer-message-from .session-link-trigger',
+      '.chat-peer-message-from .reference-link',
     ),
   )
   await act(async () => {
@@ -19525,14 +19679,14 @@ it('keeps message rows memoized when linked session metadata changes', async () 
     afterLinkedTaskMetadataChange,
   })
   expect(getActual()).toEqual({
-    initial: { messageRowRenderCount: 1, taskReference: 'P1 #17' },
+    initial: { messageRowRenderCount: 1, taskReference: 'P1 tq-17' },
     afterUnrelatedRefresh: {
       messageRowRenderCount: 1,
-      taskReference: 'P1 #17',
+      taskReference: 'P1 tq-17',
     },
     afterLinkedTaskMetadataChange: {
       messageRowRenderCount: 1,
-      taskReference: 'P2 #17',
+      taskReference: 'P2 tq-17',
     },
   })
 })
