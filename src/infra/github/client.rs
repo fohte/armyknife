@@ -96,7 +96,8 @@ impl GitHubClient {
     }
 
     /// Get the singleton instance of GitHubClient.
-    /// Initializes the client on first call (runs `gh auth token`).
+    /// Initializes the client, which runs `gh auth token`, on the first call
+    /// that succeeds; a failure is not kept, so the next call tries again.
     pub fn get() -> Result<&'static Self> {
         get_or_try_init(&GITHUB_CLIENT, Self::new)
     }
