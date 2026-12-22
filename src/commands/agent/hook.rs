@@ -36,6 +36,7 @@ use crate::shared::config::Config;
 use crate::shared::env_var::{EnvVars, parse_ancestor_session_ids};
 use crate::shared::log::short_run_id;
 
+mod agent_status;
 mod background_tasks;
 mod config_cache;
 mod delegated_question;
@@ -1026,22 +1027,7 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
         session.stop_blocked_by_armyknife = false;
     }
 
-    // Status belongs to the main thread. Peer messages, task notifications,
-    // Notification hooks, subagent hooks, and SessionStart(resume) can update
-    // state without resuming its work.
-    if matches!(event, HookEvent::Stop | HookEvent::StopFailure) {
-        session.agent_status_clear_pending = session.agent_status.is_some();
-    } else if input.agent_id.is_none()
-        && ((event == HookEvent::UserPromptSubmit && !is_notification_turn)
-            || (session.agent_status_clear_pending
-                && event != HookEvent::Notification
-                && !is_notification_turn
-                && !(event == HookEvent::SessionStart
-                    && input.source.as_deref() == Some("resume"))))
-    {
-        session.agent_status = None;
-        session.agent_status_clear_pending = false;
-    }
+    agent_status::update(&mut session, event, &input, is_notification_turn);
 
     // Track per-agent permission-request waits. Each concurrently running
     // agent (main thread or subagent) gets its own key in
@@ -8090,7 +8076,10 @@ mod tests {
         #[rstest]
         #[case::claude(Engine::Claude)]
         #[case::codex(Engine::Codex)]
-        fn user_prompt_submit_clears_agent_status(#[case] engine: Engine) {
+        fn user_prompt_submit_clears_agent_status(
+            #[case] engine: Engine,
+            #[values(false, true)] clear_pending: bool,
+        ) {
             let temp_dir = create_temp_sessions_dir();
             let mut existing = create_test_session(None);
             existing.agent_status = Some(AgentStatus {
@@ -8098,7 +8087,7 @@ mod tests {
                 note: "waiting for CI".to_string(),
                 set_at: None,
             });
-            existing.agent_status_clear_pending = true;
+            existing.agent_status_clear_pending = clear_pending;
             store::save_session_to(temp_dir.path(), &existing).expect("session should save");
             let mut input = create_test_input(None);
             input.engine = engine;
@@ -8321,6 +8310,14 @@ mod tests {
             Some("resume"),
             SessionStatus::Stopped
         )]
+        #[case::pre_compact(HookEvent::PreCompact, None, None, SessionStatus::Stopped)]
+        #[case::session_start_compact(
+            HookEvent::SessionStart,
+            None,
+            Some("compact"),
+            SessionStatus::Stopped
+        )]
+        #[case::post_model_switch(HookEvent::PostModelSwitch, None, None, SessionStatus::Stopped)]
         fn activity_clears_agent_status_after_non_activity_event(
             #[case] event: HookEvent,
             #[case] notification_type: Option<&str>,
@@ -8370,6 +8367,48 @@ mod tests {
                     (Some(expected_status.clone()), true, SessionStatus::Stopped),
                     (Some(expected_status), true, event_status),
                     (None, false, SessionStatus::Running),
+                ]
+            );
+        }
+
+        #[rstest]
+        #[case::pre_tool_use(HookEvent::PreToolUse, None)]
+        #[case::post_tool_use(HookEvent::PostToolUse, None)]
+        #[case::permission_request(HookEvent::PermissionRequest, None)]
+        #[case::permission_denied(HookEvent::PermissionDenied, None)]
+        #[case::session_start_clear(HookEvent::SessionStart, Some("clear"))]
+        fn activity_clears_agent_status_only_after_stop(
+            #[case] event: HookEvent,
+            #[case] source: Option<&str>,
+        ) {
+            let temp_dir = create_temp_sessions_dir();
+            let expected_status = AgentStatus {
+                kind: "external_wait".to_string(),
+                note: "waiting for CI".to_string(),
+                set_at: None,
+            };
+            let mut existing = create_test_session(None);
+            existing.agent_status = Some(expected_status.clone());
+            store::save_session_to(temp_dir.path(), &existing).expect("session should save");
+
+            let states = [event, HookEvent::Stop, event].map(|event| {
+                process_hook_event_impl(
+                    event,
+                    create_test_input_with_source(None, source),
+                    temp_dir.path(),
+                    &SideEffects::none(),
+                )
+                .expect("hook should succeed");
+                let (agent_status, clear_pending, _) = load_agent_status_state(temp_dir.path());
+                (agent_status, clear_pending)
+            });
+
+            assert_eq!(
+                states,
+                [
+                    (Some(expected_status.clone()), false),
+                    (Some(expected_status), true),
+                    (None, false),
                 ]
             );
         }
