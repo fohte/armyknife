@@ -10,7 +10,6 @@ use chrono::{DateTime, Utc};
 use tokio::sync::mpsc;
 
 use super::super::dead_sessions::{self, Liveness};
-use super::super::merged_close::{self, MergedCheck};
 use super::super::pause::{RETRY_AFTER, after};
 use super::super::{
     crit_cleanup, review_marker_cleanup, tmpdir_cleanup, undelivered_redelivery, with_live_probe,
@@ -20,19 +19,16 @@ use super::subscriptions::Subscriptions;
 use super::{Event, check_codex_turns};
 use crate::commands::agent::bg_tasks;
 use crate::commands::agent::crit::daemon_registry::live_crit_pids_for_ports;
-use crate::commands::agent::session_status::include_pending_status_in;
 use crate::commands::agent::store;
 use crate::commands::agent::types::{Session, SessionStatus};
-use crate::infra::github::GitHubClient;
 use crate::infra::process::is_process_alive;
 use crate::shared::config::Config;
 use crate::shared::human_in_the_loop::review_marker_holders;
 
+mod pull_requests;
+
 /// Whatever ran a process can record how it ended only after it is gone.
 const EXIT_GRACE: Duration = Duration::from_secs(60);
-/// A failure that never lifts, such as a repository that can no longer be read,
-/// would otherwise turn the retries of a merge check into polling.
-const MERGED_CHECK_RETRIES: u32 = 12;
 
 /// Where the passes read and remove.
 pub(super) struct Dirs {
@@ -174,21 +170,6 @@ impl Followups {
         });
     }
 
-    /// Looks again at the sessions waiting on the pull request at `url`.
-    pub(super) fn check_pull_request(&mut self, url: &str, now: DateTime<Utc>) {
-        for id in self.subscriptions.sessions_of(url) {
-            self.jobs.run_at(Pass::MergedClose, &id, Some(now));
-        }
-    }
-
-    /// Looks again at the sessions whose subscription GitHub ended, which
-    /// subscribes anew if the pull request is still open.
-    pub(super) fn subscription_ended(&mut self, url: &str, generation: u64, now: DateTime<Utc>) {
-        for id in self.subscriptions.end(url, generation) {
-            self.jobs.run_at(Pass::MergedClose, &id, Some(now));
-        }
-    }
-
     pub(super) fn exited(&mut self, pid: u32, now: DateTime<Utc>) {
         // Redelivery is the pass that awaits background task processes.
         let task_sessions = self.jobs.awaiting(Pass::Redelivery, pid);
@@ -300,74 +281,6 @@ impl Followups {
         let left = retry_if_failed(&mut self.jobs, left, Pass::Tmpdir, &due, now);
         for (id, again_at) in left.into_iter().flatten() {
             self.jobs.run_at(Pass::Tmpdir, &id, Some(again_at.into()));
-        }
-    }
-
-    async fn close_merged_sessions(&mut self, now: DateTime<Utc>, config: &Config) {
-        let due = self.jobs.take_due(Pass::MergedClose, now);
-        if due.is_empty() {
-            return;
-        }
-        let checked = merged_close::close_merged_sessions_with_session_reader(
-            self.dry_run,
-            &config.agent,
-            || {
-                let mut sessions = Vec::new();
-                for id in &due {
-                    if let Some(mut session) = store::load_session_from(&self.dirs.sessions, id)? {
-                        include_pending_status_in(&mut session, &self.dirs.bg_tasks);
-                        sessions.push(session);
-                    }
-                }
-                Ok(sessions)
-            },
-        )
-        .await;
-        self.take_in_check(checked, &due, now);
-    }
-
-    /// Follows the pull requests a check of `due` found, or has them checked
-    /// again, a limited number of times, if it could not look.
-    fn take_in_check(&mut self, checked: Result<MergedCheck>, due: &[String], now: DateTime<Utc>) {
-        // Unlike `sweep run`, nothing else would come back to these sessions.
-        let checked = checked.and_then(|checked| {
-            anyhow::ensure!(!checked.unreached, "pull requests could not be fetched");
-            Ok(checked)
-        });
-        let mut again = Vec::new();
-        for id in due {
-            let failures = self.failed_checks.remove(id).unwrap_or_default();
-            // One that is given up on starts over at its next event.
-            if checked.is_err() && failures < MERGED_CHECK_RETRIES {
-                self.failed_checks.insert(id.clone(), failures + 1);
-                again.push(id.clone());
-            }
-        }
-        let checked = retry_if_failed(&mut self.jobs, checked, Pass::MergedClose, &again, now);
-        if let Some(checked) = checked {
-            self.follow_open_prs(checked.open_prs, GitHubClient::get);
-        }
-    }
-
-    /// Subscribes to the open pull requests a check found, and takes the
-    /// sessions whose pull request is not open off theirs.
-    fn follow_open_prs(
-        &mut self,
-        open_prs: HashMap<String, Option<String>>,
-        client: impl Fn() -> Result<&'static GitHubClient>,
-    ) {
-        for (id, url) in open_prs {
-            let Some(url) = url else {
-                self.subscriptions.unwatch(&id);
-                continue;
-            };
-            // The check that found it used this client, so there is nothing to
-            // report if it is missing.
-            if !self.dry_run
-                && let Ok(client) = client()
-            {
-                self.subscriptions.watch(client, &id, &url);
-            }
         }
     }
 
@@ -525,8 +438,7 @@ mod tests {
     use crate::commands::agent::test_support::deferred_stop_delegate;
     use crate::shared::human_in_the_loop::LockGuard;
 
-    const SESSION_ID: &str = "fixture-delegate";
-    const PR_URL: &str = "https://github.com/owner/repo/pull/1";
+    pub(super) const SESSION_ID: &str = "fixture-delegate";
 
     /// Records a background task of `SESSION_ID` run by `worker_pid`.
     fn write_task_marker(root: &Path, worker_pid: u32) -> PathBuf {
@@ -539,7 +451,7 @@ mod tests {
         marker
     }
 
-    fn followups(root: &Path) -> Followups {
+    pub(super) fn followups(root: &Path) -> Followups {
         Followups::new(
             Dirs {
                 sessions: root.join("sessions"),
@@ -550,19 +462,6 @@ mod tests {
             false,
             mpsc::unbounded_channel().0,
         )
-    }
-
-    /// As after a check that found the pull request of `SESSION_ID` open at
-    /// `url`, or not open. The task that subscribes to it never runs in a test
-    /// that does not await.
-    fn found_open_pr(followups: &mut Followups, url: Option<&str>) {
-        let client: &'static GitHubClient = Box::leak(Box::new(
-            GitHubClient::with_base_url("http://github.invalid", "test-token").expect("client"),
-        ));
-        followups.follow_open_prs(
-            HashMap::from([(SESSION_ID.to_string(), url.map(str::to_string))]),
-            || Ok(client),
-        );
     }
 
     fn in_pane(pane_id: &str, status: SessionStatus) -> Session {
@@ -581,11 +480,11 @@ mod tests {
         }
     }
 
-    fn with_status(status: SessionStatus) -> Session {
+    pub(super) fn with_status(status: SessionStatus) -> Session {
         in_pane("%7", status)
     }
 
-    fn stopped() -> Session {
+    pub(super) fn stopped() -> Session {
         with_status(SessionStatus::Stopped)
     }
 
@@ -687,90 +586,6 @@ mod tests {
         followups.observe(&session, true, now);
 
         assert_eq!(scheduled(&mut followups), expected);
-    }
-
-    #[rstest]
-    #[case::still_idle(with_status(SessionStatus::Paused), true, vec![SESSION_ID.to_string()])]
-    #[case::resumed(with_status(SessionStatus::Running), true, vec![])]
-    #[case::closed(with_status(SessionStatus::Ended), true, vec![])]
-    #[case::archived(stopped(), false, vec![])]
-    #[tokio::test]
-    async fn session_waits_on_its_pull_request_only_while_idle(
-        #[case] session: Session,
-        #[case] listed: bool,
-        #[case] expected: Vec<String>,
-    ) {
-        let root = TempDir::new().expect("temp dir");
-        let mut followups = followups(root.path());
-        found_open_pr(&mut followups, Some(PR_URL));
-
-        followups.observe(&session, listed, Utc::now());
-
-        assert_eq!(followups.subscriptions.sessions_of(PR_URL), expected);
-    }
-
-    #[rstest]
-    #[tokio::test]
-    async fn deleted_session_no_longer_waits_on_its_pull_request() {
-        let root = TempDir::new().expect("temp dir");
-        let mut followups = followups(root.path());
-        followups.observe(&stopped(), true, Utc::now());
-        found_open_pr(&mut followups, Some(PR_URL));
-
-        followups.retain(&HashSet::new(), Utc::now());
-
-        assert_eq!(
-            followups.subscriptions.sessions_of(PR_URL),
-            Vec::<String>::new()
-        );
-    }
-
-    #[rstest]
-    #[case::open(false, &[Some(PR_URL)], vec![SESSION_ID.to_string()])]
-    #[case::no_longer_open(false, &[Some(PR_URL), None], vec![])]
-    #[case::open_in_a_dry_run(true, &[Some(PR_URL)], vec![])]
-    #[tokio::test]
-    async fn check_decides_whether_a_session_waits_on_a_pull_request(
-        #[case] dry_run: bool,
-        #[case] found: &[Option<&str>],
-        #[case] expected: Vec<String>,
-    ) {
-        let root = TempDir::new().expect("temp dir");
-        let mut followups = followups(root.path());
-        followups.dry_run = dry_run;
-
-        for url in found {
-            found_open_pr(&mut followups, *url);
-        }
-
-        assert_eq!(followups.subscriptions.sessions_of(PR_URL), expected);
-    }
-
-    #[rstest]
-    #[case::changed(Followups::check_pull_request, vec![SESSION_ID.to_string()])]
-    #[case::subscription_ended(
-        |followups: &mut Followups, url: &str, now| followups.subscription_ended(url, 1, now),
-        vec![]
-    )]
-    #[tokio::test]
-    async fn pull_request_event_checks_the_sessions_waiting_on_it(
-        #[case] report: fn(&mut Followups, &str, DateTime<Utc>),
-        #[case] still_waiting: Vec<String>,
-    ) {
-        let root = TempDir::new().expect("temp dir");
-        let mut followups = followups(root.path());
-        let now = Utc::now();
-        found_open_pr(&mut followups, Some(PR_URL));
-
-        report(&mut followups, PR_URL, now);
-
-        assert_eq!(
-            (
-                followups.jobs.take_due(Pass::MergedClose, now),
-                followups.subscriptions.sessions_of(PR_URL),
-            ),
-            (vec![SESSION_ID.to_string()], still_waiting),
-        );
     }
 
     #[rstest]
@@ -963,48 +778,6 @@ mod tests {
         followups.run_due(now, &[], &Config::default()).await;
 
         assert_eq!(followups.next_deadline(), after(now, RETRY_AFTER));
-    }
-
-    /// What a check that GitHub did not answer finds.
-    fn unreached() -> MergedCheck {
-        MergedCheck {
-            unreached: true,
-            ..MergedCheck::default()
-        }
-    }
-
-    #[rstest]
-    fn merge_check_that_could_not_reach_github_is_retried() {
-        let root = TempDir::new().expect("temp dir");
-        let mut followups = followups(root.path());
-        let now = Utc::now();
-
-        followups.take_in_check(Ok(unreached()), &[SESSION_ID.to_string()], now);
-
-        assert_eq!(followups.next_deadline(), after(now, RETRY_AFTER));
-    }
-
-    #[rstest]
-    fn merge_check_that_keeps_failing_is_given_up_on_until_asked_again() {
-        let root = TempDir::new().expect("temp dir");
-        let mut followups = followups(root.path());
-        let now = Utc::now();
-        let far_future = Utc.with_ymd_and_hms(2100, 1, 1, 0, 0, 0).unwrap();
-
-        // The failures that are retried, the one given up on, and a later one.
-        let retried: Vec<bool> = (0..MERGED_CHECK_RETRIES + 2)
-            .map(|_| {
-                followups.take_in_check(Ok(unreached()), &[SESSION_ID.to_string()], now);
-                !followups
-                    .jobs
-                    .take_due(Pass::MergedClose, far_future)
-                    .is_empty()
-            })
-            .collect();
-
-        let mut expected = vec![true; MERGED_CHECK_RETRIES as usize];
-        expected.extend([false, true]);
-        assert_eq!(retried, expected);
     }
 
     #[rstest]
