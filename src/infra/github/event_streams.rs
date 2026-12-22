@@ -51,8 +51,8 @@ impl GitHubClient {
     ///
     /// Not retried: a subscription left behind expires within 24 hours.
     pub async fn delete_event_subscription(&self, id: &str) -> Result<()> {
-        self.rest_delete(&format!("/event-subscriptions/{id}"))
-            .await
+        let route = format!("/event-subscriptions/{id}");
+        tokio::time::timeout(RESPONSE_TIMEOUT, self.rest_delete(&route)).await?
     }
 
     /// The events of a subscription. It connects on the first [`EventStream::next_event`].
@@ -232,6 +232,23 @@ mod tests {
         let result = client_for(&server).delete_event_subscription("sub_1").await;
 
         assert!(result.is_ok(), "{result:?}");
+    }
+
+    #[rstest]
+    #[tokio::test(start_paused = true)]
+    async fn should_give_up_on_a_deletion_that_gets_no_response() {
+        let server = MockServer::start().await;
+        Mock::given(method("DELETE"))
+            .respond_with(ResponseTemplate::new(204).set_delay(Duration::from_secs(60)))
+            .mount(&server)
+            .await;
+
+        let error = client_for(&server)
+            .delete_event_subscription("sub_1")
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.to_string(), "deadline has elapsed");
     }
 
     #[rstest]
