@@ -65,12 +65,15 @@ struct Daemon {
 
 pub(super) async fn run(args: &SweepArgs) -> Result<()> {
     let sessions_dir = store::sessions_dir()?;
-    let daemon_lock = lock::lock_daemon(&sessions_dir)?;
     let (events, mut received) = mpsc::unbounded_channel();
     let startup = tracing::info_span!("agent.sweep", run_id = %short_run_id());
-    // Before the startup pass, so that a replacement during it is noticed.
+    // Before the wait for the lock and the startup pass, so that a replacement
+    // during either is noticed.
     let executable = std::env::current_exe()?;
     startup.in_scope(|| report_replacement(&executable, events.clone()))?;
+    let daemon_lock = lock::lock_daemon(&sessions_dir)
+        .instrument(startup.clone())
+        .await?;
     // Watching and reading the revision both precede the startup pass, so that
     // nothing written while it runs is missed.
     let store_events = events.clone();
