@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1166](https://github.com/fohte/armyknife/compare/v0.1.1165...v0.1.1166) (2026-12-22)
+
+
+### Bug Fixes
+
+* **agent:** check the owner of a reused tmux pane ([#2855](https://github.com/fohte/armyknife/issues/2855)) ([f4ba7ca](https://github.com/fohte/armyknife/commit/f4ba7ca141564114afb7cb951600b0847857bae0))
+
 ## [0.1.1165](https://github.com/fohte/armyknife/compare/v0.1.1164...v0.1.1165) (2026-12-22)
 
 
