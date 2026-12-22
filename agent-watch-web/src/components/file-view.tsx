@@ -1,6 +1,6 @@
 import '#components/file-view.css'
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ThemedToken } from 'shiki/types'
 
 import { FileMissingNotice } from '#components/file-missing-notice'
@@ -8,6 +8,7 @@ import { WithoutMarkdownCommands } from '#components/markdown-command-context'
 import { MarkdownMessage } from '#components/markdown-message'
 import { ReferencesAsWritten } from '#components/markdown-reference-links'
 import { ReferenceIcon } from '#components/reference-icon'
+import { useHighlightedCode } from '#components/use-highlighted-code'
 import {
   type FileReference,
   type LineRange,
@@ -60,51 +61,11 @@ function targetDirection(body: HTMLElement) {
   return target.offsetTop >= body.scrollTop + body.clientHeight ? 'down' : null
 }
 
-// The whole file is tokenized, so that a string or a comment that spans lines
-// keeps its color in an excerpt.
-function useFileTokens(code: string | undefined, path: string) {
-  const [highlighted, setHighlighted] = useState<{
-    code: string
-    tokens: ThemedToken[][]
-  } | null>(null)
-
-  useEffect(() => {
-    if (code === undefined || new Blob([code]).size > MAX_HIGHLIGHTED_BYTES) {
-      return
-    }
-    let active = true
-    void import('./syntax-highlighter')
-      .then(({ highlightCode }) =>
-        highlightCode(code, path.split('.').at(-1) ?? ''),
-      )
-      .then((result) => {
-        if (active && result !== null) {
-          setHighlighted({ code, tokens: result.tokens })
-        }
-      })
-      .catch((error: unknown) => {
-        if (active) {
-          console.error(
-            'Syntax highlighting failed; showing plain text.',
-            error,
-          )
-        }
-      })
-    return () => {
-      active = false
-    }
-  }, [code, path])
-
-  return highlighted !== null && highlighted.code === code
-    ? highlighted.tokens
-    : null
-}
-
 function codeRows(
   content: string,
   lines: LineRange | null,
   form: FileViewProps['form'],
-  tokens: ThemedToken[][] | null,
+  tokens: ThemedToken[][] | undefined,
 ) {
   const fileLines = splitFileLines(content)
   const shown =
@@ -164,7 +125,17 @@ export function FileView({
   const preview = markdown && view === 'preview'
   const text = content?.status === 'found' ? content.value : undefined
   const hasText = text !== undefined
-  const tokens = useFileTokens(preview ? undefined : text, reference.path)
+  const highlightable = useMemo(
+    () => text !== undefined && new Blob([text]).size <= MAX_HIGHLIGHTED_BYTES,
+    [text],
+  )
+  // The whole file is tokenized, so that a string or a comment that spans lines
+  // keeps its color in an excerpt.
+  const tokens = useHighlightedCode(
+    text ?? '',
+    reference.path.split('.').at(-1) ?? '',
+    highlightable && !preview,
+  )?.tokens
 
   useLayoutEffect(() => {
     const body = bodyRef.current
