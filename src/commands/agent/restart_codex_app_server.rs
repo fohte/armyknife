@@ -492,10 +492,16 @@ mod tests {
     }
 
     #[rstest]
-    #[case::in_progress("inProgress")]
-    #[case::interrupted("interrupted")]
-    fn interrupted_turn_is_continued_once_when_latest_turn_is_unchanged(#[case] status: &str) {
+    #[case::after_sigkill("inProgress", false, vec!["signal:15", "wait:60", "record:10", "signal:15", "wait:10", "signal:9", "socket:60", "latest:session-a", "continue:session-a:The server restarted and interrupted the previous turn. Continue the unfinished work from the saved conversation. Check the current state before repeating actions that may already have completed."])]
+    #[case::second_sigterm_ends_unresponsive_request("inProgress", true, vec!["signal:15", "wait:60", "record:10", "signal:15", "wait:10", "socket:60", "latest:session-a", "continue:session-a:The server restarted and interrupted the previous turn. Continue the unfinished work from the saved conversation. Check the current state before repeating actions that may already have completed."])]
+    #[case::after_sigkill_with_interrupted_status("interrupted", false, vec!["signal:15", "wait:60", "record:10", "signal:15", "wait:10", "signal:9", "socket:60", "latest:session-a", "continue:session-a:The server restarted and interrupted the previous turn. Continue the unfinished work from the saved conversation. Check the current state before repeating actions that may already have completed."])]
+    fn unresponsive_request_continues_its_recorded_turn_once(
+        #[case] status: &str,
+        #[case] second_wait_exits: bool,
+        #[case] expected_events: Vec<&str>,
+    ) {
         let mut backend = FakeBackend {
+            second_wait_exits,
             recording: active_turn(),
             control_socket_ready: true,
             latest: Some(("turn-a".to_owned(), status.to_owned())),
@@ -506,20 +512,7 @@ mod tests {
                 restart(&mut backend).map_err(|error| format!("{error:#}")),
                 backend.events,
             ),
-            (
-                Ok(()),
-                vec![
-                    "signal:15",
-                    "wait:60",
-                    "record:10",
-                    "signal:15",
-                    "wait:10",
-                    "signal:9",
-                    "socket:60",
-                    "latest:session-a",
-                    "continue:session-a:The server restarted and interrupted the previous turn. Continue the unfinished work from the saved conversation. Check the current state before repeating actions that may already have completed.",
-                ],
-            )
+            (Ok(()), expected_events)
         );
     }
 
@@ -602,48 +595,38 @@ mod tests {
         );
     }
 
-    #[test]
-    fn unresponsive_request_exits_after_second_sigterm_and_continues_its_turn_once() {
-        let mut backend = FakeBackend {
-            second_wait_exits: true,
-            recording: active_turn(),
-            control_socket_ready: true,
-            latest: Some(("turn-a".to_owned(), "inProgress".to_owned())),
-            ..FakeBackend::default()
-        };
-        assert_eq!(
-            (
-                restart(&mut backend).map_err(|error| format!("{error:#}")),
-                backend.events,
-            ),
-            (
-                Ok(()),
-                vec![
-                    "signal:15",
-                    "wait:60",
-                    "record:10",
-                    "signal:15",
-                    "wait:10",
-                    "socket:60",
-                    "latest:session-a",
-                    "continue:session-a:The server restarted and interrupted the previous turn. Continue the unfinished work from the saved conversation. Check the current state before repeating actions that may already have completed.",
-                ],
-            )
-        );
-    }
-
-    #[test]
-    fn process_exit_event_errors_fall_back_to_process_waiting() {
+    #[rstest]
+    #[case::still_running_after_fallback(true, true, false, false, (false, true))]
+    #[case::already_gone(false, true, false, false, (true, false))]
+    #[case::exits_during_fallback(true, true, false, true, (true, true))]
+    #[case::event_timeout(true, false, false, false, (false, false))]
+    fn process_exit_event_falls_back_only_when_it_errors(
+        #[case] initially_matches: bool,
+        #[case] event_errors: bool,
+        #[case] fallback_exits: bool,
+        #[case] exits_during_fallback: bool,
+        #[case] expected: (bool, bool),
+    ) {
+        let process_matches = std::cell::Cell::new(initially_matches);
         let fallback_called = std::cell::Cell::new(false);
         let exited = wait_for_process_exit_with_fallback(
-            || true,
-            || Err(std::io::Error::other("event wait unavailable")),
+            || process_matches.get(),
+            || {
+                if event_errors {
+                    Err(std::io::Error::other("event wait failed"))
+                } else {
+                    Ok(false)
+                }
+            },
             || {
                 fallback_called.set(true);
-                true
+                if exits_during_fallback {
+                    process_matches.set(false);
+                }
+                fallback_exits
             },
         );
-        assert_eq!((exited, fallback_called.get()), (true, true));
+        assert_eq!((exited, fallback_called.get()), expected);
     }
 
     #[test]
