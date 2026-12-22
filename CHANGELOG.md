@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1185](https://github.com/fohte/armyknife/compare/v0.1.1184...v0.1.1185) (2026-12-22)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** prevent lost draft clicks ([#2941](https://github.com/fohte/armyknife/issues/2941)) ([5d02025](https://github.com/fohte/armyknife/commit/5d02025fd30552a224f8a926f90f7e7c5b730134))
+
 ## [0.1.1184](https://github.com/fohte/armyknife/compare/v0.1.1183...v0.1.1184) (2026-12-22)
 
 
