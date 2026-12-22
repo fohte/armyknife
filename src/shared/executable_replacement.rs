@@ -16,13 +16,50 @@ pub(crate) struct ExecutableIdentity {
     mode: u32,
 }
 
-pub(crate) struct ExecutableWatcher {
+/// A watch of an executable for its replacement on disk.
+pub(crate) struct ReplacementWatch {
+    executable: PathBuf,
+    /// The file that `replaced` compares against.
+    pub(crate) identity: ExecutableIdentity,
+    watcher: Option<ExecutableWatcher>,
+    startup_replacement_pending: bool,
+}
+
+impl ReplacementWatch {
+    pub(crate) fn start(executable: &Path) -> io::Result<Self> {
+        let identity = ExecutableIdentity::read(executable)?;
+        let watcher = create_watcher_or_warn(|| ExecutableWatcher::new(executable));
+        // A replacement before the watch was in place raised no event.
+        let startup_replacement_pending =
+            watcher.is_some() && ExecutableIdentity::read(executable)? != identity;
+        Ok(Self {
+            executable: executable.to_path_buf(),
+            identity,
+            watcher,
+            startup_replacement_pending,
+        })
+    }
+
+    /// Completes once the executable is no longer the file `identity` was read
+    /// from. Never completes if it cannot be watched.
+    pub(crate) async fn replaced(&mut self) {
+        wait_for_replacement(
+            &self.executable,
+            self.identity,
+            &mut self.startup_replacement_pending,
+            self.watcher.as_mut().map(|watcher| &mut watcher.events),
+        )
+        .await;
+    }
+}
+
+struct ExecutableWatcher {
     _watcher: RecommendedWatcher,
-    pub(crate) events: UnboundedReceiver<notify::Result<notify::Event>>,
+    events: UnboundedReceiver<notify::Result<notify::Event>>,
 }
 
 impl ExecutableWatcher {
-    pub(crate) fn new(executable: &Path) -> anyhow::Result<Self> {
+    fn new(executable: &Path) -> anyhow::Result<Self> {
         let (sender, events) = mpsc::unbounded_channel::<notify::Result<notify::Event>>();
         let mut watcher = notify::recommended_watcher(move |event| {
             let _ = sender.send(event);
@@ -65,7 +102,7 @@ fn register_executable_watches(
     Ok(())
 }
 
-pub(crate) fn create_watcher_or_warn<T, E>(create: impl FnOnce() -> Result<T, E>) -> Option<T>
+fn create_watcher_or_warn<T, E>(create: impl FnOnce() -> Result<T, E>) -> Option<T>
 where
     E: std::fmt::Display,
 {
@@ -96,9 +133,10 @@ impl ExecutableIdentity {
     }
 }
 
-/// Completes once `executable` is no longer the file `identity` was read from.
-/// Never completes without `events`.
-pub(crate) async fn wait_for_replacement(
+/// Completes once `executable` is no longer the file `identity` was read from,
+/// or at once if `startup_replacement_pending`. Never completes without
+/// `events`.
+async fn wait_for_replacement(
     executable: &Path,
     identity: ExecutableIdentity,
     startup_replacement_pending: &mut bool,
@@ -180,12 +218,45 @@ fn executable_was_replaced(executable: &Path, identity: ExecutableIdentity) -> b
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::io;
     use std::time::Duration;
 
     use rstest::rstest;
     use tokio::sync::mpsc;
 
     use crate::shared::testing::{ExecutableReplacement, executable_replacement};
+
+    #[rstest]
+    #[tokio::test]
+    async fn never_completes_when_the_watcher_cannot_be_created(
+        executable_replacement: ExecutableReplacement,
+    ) {
+        let ExecutableReplacement {
+            directory: _directory,
+            executable,
+            replacement,
+            identity,
+        } = executable_replacement;
+        let mut events = super::create_watcher_or_warn(|| {
+            Err::<mpsc::UnboundedReceiver<notify::Result<notify::Event>>, _>(io::Error::other(
+                "synthetic watcher error",
+            ))
+        });
+        let mut startup_replacement_pending = false;
+        let waiting = super::wait_for_replacement(
+            &executable,
+            identity,
+            &mut startup_replacement_pending,
+            events.as_mut(),
+        );
+        fs::rename(&replacement, &executable).expect("replacement should be atomic");
+
+        assert!(
+            tokio::time::timeout(Duration::from_millis(1), waiting)
+                .await
+                .is_err()
+        );
+    }
 
     #[rstest]
     #[tokio::test]

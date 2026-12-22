@@ -24,9 +24,7 @@ use super::{SweepArgs, codex_turn_status, deferred_stop, lock, recover_sweep_pas
 use crate::infra::github::GitHubClient;
 use crate::infra::process::{exec_replace, process_start_time, wait_for_process_exit_event};
 use crate::shared::config::{self, Config};
-use crate::shared::executable_replacement::{
-    ExecutableIdentity, ExecutableWatcher, create_watcher_or_warn, wait_for_replacement,
-};
+use crate::shared::executable_replacement::ReplacementWatch;
 use crate::shared::log::short_run_id;
 use crate::shared::run_journal;
 use followups::{Dirs, Followups};
@@ -71,7 +69,7 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
     let (events, mut received) = mpsc::unbounded_channel();
     // Before the startup pass, so that a replacement during it is noticed.
     let executable = std::env::current_exe()?;
-    report_replacement(executable.clone(), events.clone())?;
+    report_replacement(&executable, events.clone())?;
     // Watching and reading the revision both precede the startup pass, so that
     // nothing written while it runs is missed.
     let store_events = events.clone();
@@ -193,20 +191,10 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
 
 /// Sends `Event::ExecutableReplaced` once the file at `executable` is replaced,
 /// unless it cannot be watched.
-fn report_replacement(executable: PathBuf, events: mpsc::UnboundedSender<Event>) -> Result<()> {
-    let identity = ExecutableIdentity::read(&executable)?;
-    let mut watcher = create_watcher_or_warn(|| ExecutableWatcher::new(&executable));
-    // A replacement before the watch was in place raised no event.
-    let mut startup_replacement_pending =
-        watcher.is_some() && ExecutableIdentity::read(&executable)? != identity;
+fn report_replacement(executable: &Path, events: mpsc::UnboundedSender<Event>) -> Result<()> {
+    let mut replacement = ReplacementWatch::start(executable)?;
     tokio::spawn(async move {
-        wait_for_replacement(
-            &executable,
-            identity,
-            &mut startup_replacement_pending,
-            watcher.as_mut().map(|watcher| &mut watcher.events),
-        )
-        .await;
+        replacement.replaced().await;
         let _ = events.send(Event::ExecutableReplaced);
     });
     Ok(())
@@ -551,7 +539,7 @@ mod tests {
         } = executable_replacement;
         let (events, mut received) = mpsc::unbounded_channel();
 
-        report_replacement(executable.clone(), events).expect("watch the executable");
+        report_replacement(&executable, events).expect("watch the executable");
         fs::rename(&replacement, &executable).expect("replace the executable");
         let event = tokio::time::timeout(Duration::from_secs(10), received.recv()).await;
 

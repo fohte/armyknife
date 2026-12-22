@@ -95,11 +95,9 @@ mod tests {
     use std::time::Duration;
 
     use rstest::rstest;
-    use tokio::sync::mpsc;
     use tokio::sync::{oneshot, watch};
 
     use super::ServerOutcome;
-    use crate::shared::executable_replacement::{create_watcher_or_warn, wait_for_replacement};
     use crate::shared::testing::{ExecutableReplacement, executable_replacement};
 
     #[rstest]
@@ -138,53 +136,25 @@ mod tests {
         );
     }
 
-    #[rstest]
     #[tokio::test]
-    async fn keeps_serving_without_automatic_restart_when_watcher_creation_fails(
-        executable_replacement: ExecutableReplacement,
-    ) {
-        let ExecutableReplacement {
-            directory: _directory,
-            executable,
-            replacement,
-            identity,
-        } = executable_replacement;
-        let mut events = create_watcher_or_warn(|| {
-            Err::<mpsc::UnboundedReceiver<notify::Result<notify::Event>>, _>(io::Error::other(
-                "synthetic watcher error",
-            ))
-        });
-        let watcher_unavailable = events.is_none();
+    async fn keeps_serving_while_no_replacement_is_reported() {
         let (server_exit_sender, server_exit_receiver) = oneshot::channel();
         let server = async move {
             server_exit_receiver.await.map_err(io::Error::other)?;
             Ok::<_, io::Error>(())
         };
         let (restart_sender, restart_receiver) = watch::channel(false);
-        let mut startup_replacement_pending = false;
-        let replacement_wait = wait_for_replacement(
-            &executable,
-            identity,
-            &mut startup_replacement_pending,
-            events.as_mut(),
-        );
         let waiting = super::wait_for_server_or_restart(
             server,
-            replacement_wait,
+            std::future::pending(),
             restart_sender,
             Duration::from_secs(1),
         );
         tokio::pin!(waiting);
 
-        let server_keeps_running_before_replacement =
-            tokio::time::timeout(Duration::from_millis(1), &mut waiting)
-                .await
-                .is_err();
-        fs::rename(&replacement, &executable).expect("replacement should be atomic");
-        let server_keeps_running_after_replacement =
-            tokio::time::timeout(Duration::from_millis(1), &mut waiting)
-                .await
-                .is_err();
+        let server_keeps_running = tokio::time::timeout(Duration::from_millis(1), &mut waiting)
+            .await
+            .is_err();
         server_exit_sender
             .send(())
             .expect("server should stay active until its shutdown signal");
@@ -194,14 +164,8 @@ mod tests {
             .expect("server shutdown should succeed");
 
         assert_eq!(
-            (
-                watcher_unavailable,
-                server_keeps_running_before_replacement,
-                server_keeps_running_after_replacement,
-                outcome,
-                *restart_receiver.borrow()
-            ),
-            (true, true, true, ServerOutcome::Exited, false),
+            (server_keeps_running, outcome, *restart_receiver.borrow()),
+            (true, ServerOutcome::Exited, false),
         );
     }
 
