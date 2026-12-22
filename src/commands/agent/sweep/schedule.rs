@@ -8,6 +8,10 @@ use chrono::{DateTime, Utc};
 use super::super::types::{Engine, Session, SessionStatus};
 use super::pause::{Evaluation, RETRY_AFTER, Wait, after};
 
+/// How long a running Codex session stays quiet before its turn status is
+/// checked, and how often the check repeats.
+const CODEX_QUIET_PERIOD: Duration = Duration::from_secs(5 * 60);
+
 struct Tracked {
     /// Last seen state, which tells the daemon's own writes from new changes.
     record: Session,
@@ -15,6 +19,18 @@ struct Tracked {
     /// No hook reports a failed or interrupted Codex turn, so a running Codex
     /// session is checked once it goes quiet.
     codex_at: Option<DateTime<Utc>>,
+}
+
+impl Tracked {
+    /// Whether `session` still waits on the pending tasks this wait is for.
+    fn waits_on_the_tasks_of(&self, session: &Session) -> bool {
+        self.pause != Wait::default()
+            && self.record.status == SessionStatus::Stopped
+            && session.status == SessionStatus::Stopped
+            && session.has_pending_bg_tasks()
+            && self.record.pending_bg_task_ids == session.pending_bg_task_ids
+            && self.record.pending_agent_task_ids == session.pending_agent_task_ids
+    }
 }
 
 #[derive(Default)]
@@ -43,25 +59,32 @@ impl Schedule {
             if session.engine == Engine::Codex && session.status == SessionStatus::Running {
                 previous
                     .and_then(|tracked| tracked.codex_at)
-                    .max(after(session.updated_at, RETRY_AFTER))
+                    .max(after(session.updated_at, CODEX_QUIET_PERIOD))
             } else {
                 None
             };
-        let pause_at = pause_timeout.and_then(|timeout| match session.status {
-            // Stale task ids are cleared once the agent is gone, without
-            // waiting for the idle timeout.
-            SessionStatus::Stopped if session.has_pending_bg_tasks() => Some(now),
-            SessionStatus::Stopped | SessionStatus::Paused => after(session.updated_at, timeout),
-            _ => None,
+        // A subagent's hooks rewrite a Stopped record on every tool call, so
+        // the wait is kept instead of looking the process up again each time.
+        let kept = previous
+            .filter(|tracked| tracked.waits_on_the_tasks_of(&session))
+            .map(|tracked| tracked.pause);
+        let pause = kept.unwrap_or_else(|| Wait {
+            at: pause_timeout.and_then(|timeout| match session.status {
+                // Stale task ids are cleared once the agent is gone, without
+                // waiting for the idle timeout.
+                SessionStatus::Stopped if session.has_pending_bg_tasks() => Some(now),
+                SessionStatus::Stopped | SessionStatus::Paused => {
+                    after(session.updated_at, timeout)
+                }
+                _ => None,
+            }),
+            exit: None,
         });
         self.sessions.insert(
             session.session_id.clone(),
             Tracked {
                 record: session,
-                pause: Wait {
-                    at: pause_at,
-                    exit: None,
-                },
+                pause,
                 codex_at,
             },
         );
@@ -114,7 +137,7 @@ impl Schedule {
             .iter_mut()
             .filter(|(_, tracked)| tracked.codex_at.is_some_and(|at| at <= now))
             .map(|(session_id, tracked)| {
-                tracked.codex_at = after(now, RETRY_AFTER);
+                tracked.codex_at = after(now, CODEX_QUIET_PERIOD);
                 session_id.clone()
             })
             .collect()
@@ -149,6 +172,8 @@ impl Schedule {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use chrono::{TimeDelta, TimeZone};
     use rstest::rstest;
 
@@ -281,6 +306,53 @@ mod tests {
         schedule.observe(observed, minutes(updated_at), TIMEOUT);
 
         assert_eq!(schedule.next_deadline(), Some(minutes(expected)));
+    }
+
+    #[rstest]
+    #[case::only_activity_changed(
+        Wait { at: None, exit: Some(4242) },
+        "fixture-task",
+        false,
+        vec![4242]
+    )]
+    #[case::pending_tasks_changed(
+        Wait { at: None, exit: Some(4242) },
+        "fixture-other-task",
+        true,
+        vec![]
+    )]
+    #[case::nothing_awaited(Wait::default(), "fixture-task", true, vec![])]
+    fn looks_a_process_up_again_only_when_there_is_something_to_learn(
+        #[case] wait: Wait,
+        #[case] task_id: &str,
+        #[case] due: bool,
+        #[case] awaited: Vec<u32>,
+    ) {
+        let waiting = with_pending_task(session(SessionStatus::Stopped, Engine::Claude));
+        let mut schedule = Schedule::default();
+        schedule.observe(waiting.clone(), minutes(0), TIMEOUT);
+        schedule.evaluated(
+            ID,
+            Some(Evaluation {
+                session: waiting.clone(),
+                wait,
+            }),
+        );
+
+        let rewritten = Session {
+            updated_at: minutes(1),
+            pending_bg_task_ids: BTreeSet::from([task_id.to_string()]),
+            ..waiting
+        };
+        schedule.observe(rewritten, minutes(1), TIMEOUT);
+
+        assert_eq!(
+            (
+                schedule.take_due_pause(minutes(1)),
+                schedule.awaited_exits().collect::<Vec<_>>(),
+            ),
+            (ids(due), awaited),
+        );
     }
 
     #[rstest]
