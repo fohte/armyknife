@@ -2623,6 +2623,28 @@ mod tests {
         );
     }
 
+    #[test]
+    fn times_parallel_tool_calls_at_the_earliest_call() {
+        let transcript = indoc! {r#"
+            {"uuid":"fixture-first-call-row","parentUuid":null,"type":"assistant","timestamp":"2030-01-01T12:00:00Z","message":{"content":[{"type":"tool_use","id":"fixture-first-call","name":"Read","input":{"file_path":"fixture/first.md"}}]}}
+            {"uuid":"fixture-second-call-row","parentUuid":"fixture-first-call-row","type":"assistant","timestamp":"2030-01-01T12:00:05Z","message":{"content":[{"type":"tool_use","id":"fixture-second-call","name":"Read","input":{"file_path":"fixture/second.md"}}]}}
+            {"uuid":"fixture-second-result-row","parentUuid":"fixture-second-call-row","type":"user","timestamp":"2030-01-01T12:00:10Z","message":{"content":[{"type":"tool_result","tool_use_id":"fixture-second-call","content":"Fictional second text."}]}}
+            {"uuid":"fixture-first-result-row","parentUuid":"fixture-second-result-row","type":"user","timestamp":"2030-01-01T12:00:30Z","message":{"content":[{"type":"tool_result","tool_use_id":"fixture-first-call","content":"Fictional first text."}]}}
+        "#};
+
+        assert_eq!(
+            parse(Cursor::new(transcript), None, None, None).unwrap(),
+            vec![ChatItem::ToolSummary {
+                summary: "Read ×2".to_string(),
+                operations: vec![
+                    operation("Read", Some("fixture/second.md")),
+                    operation("Read", Some("fixture/first.md")),
+                ],
+                timestamp: Some("2030-01-01T12:00:00+00:00".to_string()),
+            }]
+        );
+    }
+
     #[rstest]
     #[case::rewound_tool_use_results_do_not_escape_the_discarded_branch(
         indoc! {r#"

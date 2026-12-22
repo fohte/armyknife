@@ -10,8 +10,8 @@ pub(in crate::commands::agent::watch_web::messages) struct ToolSummary {
     edited_files: Vec<String>,
     operations: Vec<ToolOperation>,
     group_items: Vec<ToolGroupItem>,
-    /// Start time of the first group item; later items must not move it. A
-    /// completion time would move the summary past what happened while a tool ran.
+    /// Earliest call or thought time among the group items. A completion time
+    /// would move the summary past what happened while a tool ran.
     timestamp: Option<DateTime<Utc>>,
 }
 
@@ -82,9 +82,8 @@ impl ToolSummary {
     }
 
     fn push_group_item(&mut self, item: ToolGroupItem, timestamp: Option<DateTime<Utc>>) {
-        if self.group_items.is_empty() {
-            self.timestamp = timestamp;
-        }
+        // Items arrive in result order, so a later one can carry an earlier call time.
+        self.timestamp = self.timestamp.into_iter().chain(timestamp).min();
         self.group_items.push(item);
     }
 
@@ -94,6 +93,10 @@ impl ToolSummary {
             .iter()
             .rposition(|item| matches!(item, ToolGroupItem::ToolUse { .. }))
             .map_or(0, |index| index + 1);
+        // A thought taken out of an otherwise empty group must not time later items.
+        if start == 0 {
+            self.timestamp = None;
+        }
         self.group_items.split_off(start)
     }
 
@@ -372,15 +375,30 @@ mod tests {
     }
 
     #[rstest]
-    #[case::timed_first_tool(Some("2026-06-01T12:00:00Z"), Some("2026-06-01T12:00:00+00:00"))]
-    #[case::untimed_first_tool(None, None)]
-    fn summary_takes_the_time_of_its_first_tool(
+    #[case::earliest_recorded_first(
+        Some("2026-06-01T12:00:00Z"),
+        Some("2026-06-01T12:05:00Z"),
+        Some("2026-06-01T12:00:00+00:00")
+    )]
+    #[case::earliest_recorded_last(
+        Some("2026-06-01T12:05:00Z"),
+        Some("2026-06-01T12:00:00Z"),
+        Some("2026-06-01T12:00:00+00:00")
+    )]
+    #[case::untimed_tool_is_skipped(
+        None,
+        Some("2026-06-01T12:05:00Z"),
+        Some("2026-06-01T12:05:00+00:00")
+    )]
+    #[case::no_timed_tool(None, None, None)]
+    fn summary_takes_the_earliest_time_of_its_tools(
         #[case] first: Option<&str>,
+        #[case] second: Option<&str>,
         #[case] expected: Option<&str>,
     ) {
         let mut summary = ToolSummary::default();
         summary.record("Read", None, false, first.map(time));
-        summary.record("Grep", None, false, Some(time("2026-06-01T12:05:00Z")));
+        summary.record("Grep", None, false, second.map(time));
         let mut items = Vec::new();
 
         summary.flush_into(&mut items);
@@ -402,6 +420,34 @@ mod tests {
                     },
                 ],
                 timestamp: expected.map(str::to_string),
+            }]
+        );
+    }
+
+    #[test]
+    fn taken_thoughts_do_not_time_later_tools() {
+        let mut summary = ToolSummary::default();
+        summary.record_thinking(
+            "Review the fixture.".to_string(),
+            None,
+            Some(time("2026-06-01T12:00:00Z")),
+        );
+        summary.take_pending_thinking();
+        summary.record("Read", None, false, Some(time("2026-06-01T12:05:00Z")));
+        let mut items = Vec::new();
+
+        summary.flush_into(&mut items);
+
+        assert_eq!(
+            items,
+            vec![ChatItem::ToolSummary {
+                summary: "Read ×1".to_string(),
+                operations: vec![ToolOperation {
+                    tool: "Read".to_string(),
+                    target: None,
+                    failed: false,
+                }],
+                timestamp: Some("2026-06-01T12:05:00+00:00".to_string()),
             }]
         );
     }

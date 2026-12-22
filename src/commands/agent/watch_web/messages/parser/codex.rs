@@ -1564,6 +1564,28 @@ mod tests {
     }
 
     #[test]
+    fn times_parallel_tool_calls_at_the_earliest_call() {
+        let transcript = indoc! {r#"
+            {"type":"response_item","timestamp":"2026-06-01T12:00:00Z","payload":{"type":"custom_tool_call","call_id":"fixture-first-call","name":"exec","input":"echo first"}}
+            {"type":"response_item","timestamp":"2026-06-01T12:00:05Z","payload":{"type":"custom_tool_call","call_id":"fixture-second-call","name":"exec","input":"echo second"}}
+            {"type":"response_item","timestamp":"2026-06-01T12:00:10Z","payload":{"type":"custom_tool_call_output","call_id":"fixture-second-call","output":"second"}}
+            {"type":"response_item","timestamp":"2026-06-01T12:00:30Z","payload":{"type":"custom_tool_call_output","call_id":"fixture-first-call","output":"first"}}
+        "#};
+
+        assert_eq!(
+            parse(Cursor::new(transcript), None).unwrap(),
+            vec![ChatItem::ToolSummary {
+                summary: "exec ×2".to_string(),
+                operations: vec![
+                    operation("exec", Some("echo second")),
+                    operation("exec", Some("echo first")),
+                ],
+                timestamp: Some("2026-06-01T12:00:00+00:00".to_string()),
+            }]
+        );
+    }
+
+    #[test]
     fn counts_file_changes_once_and_uses_object_keys_for_edited_files() {
         let transcript = indoc! {r#"
             {"type":"response_item","payload":{"type":"custom_tool_call","call_id":"fixture-call-id","name":"exec","input":"printf 'fictional command output'"}}
