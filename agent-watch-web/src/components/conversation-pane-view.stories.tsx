@@ -473,6 +473,7 @@ export const ParentShowsCardsFromTwoChildren: Story = {
           detail: 'Verify the recovery steps.',
           completed: false,
           resolution: null,
+          createdAt: '2026-01-01T00:03:00Z',
           comment: null,
         },
       },

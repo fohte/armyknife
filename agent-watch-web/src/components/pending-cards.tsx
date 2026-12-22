@@ -246,7 +246,7 @@ export function PendingCards({
     const expanded = index === openIndex
     const title = titleOf(item)
     const sub = isLater(item)
-      ? `later${item.kind === 'card' && item.card.item.addedFolded === true ? ' · set by the session' : ''}`
+      ? `later${item.kind === 'card' && item.card.item.type === 'todo' && item.card.item.addedFolded === true ? ' · set by the session' : ''}`
       : !expanded && item.kind === 'card' && item.card.own !== true
         ? `From ${item.card.sessionTitle}`
         : !expanded && item.kind === 'review'
@@ -283,7 +283,9 @@ export function PendingCards({
           cardPresentation="pending"
           isMobile={isMobile}
           message={cardMessage(item.card)}
-          imageSources={item.card.imageSources}
+          {...(item.card.imageSources === undefined
+            ? {}
+            : { imageSources: item.card.imageSources })}
           pendingAction={null}
           openInTerminalStatus={null}
           onAction={cardRowAction}

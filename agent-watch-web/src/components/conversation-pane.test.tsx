@@ -8895,13 +8895,14 @@ it.each([
       answer: null,
       resolved: false,
       resolution: null,
+      createdAt: '2026-01-01T00:00:00Z',
       comment: null,
     }
     const pendingCard: PendingCard = {
       sessionId: targetSessionId,
       sessionTitle: isOwn ? session.title : 'Check the sample retry mode',
       ...(isOwn ? { own: true } : {}),
-      item: { ...proposalItem, createdAt: '2026-01-01T00:00:00Z' },
+      item: proposalItem,
     }
     container.style.height = '100dvh'
     let resolvePostResponse: ((response: Response) => void) | undefined

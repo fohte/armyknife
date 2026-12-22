@@ -194,7 +194,7 @@ export function ConversationPane({
   })
   const [optimisticConversation, dispatchConversationOperation] = useOptimistic(
     conversation,
-    (current, operation) =>
+    (current, operation: SessionOperation) =>
       applyConversationOperation(current, operation, session.id),
   )
   const pendingConversationOperations = useMemo(
