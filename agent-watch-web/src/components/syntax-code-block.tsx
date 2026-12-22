@@ -13,6 +13,7 @@ type SyntaxCodeBlockSharedProps = {
   className?: string
   highlightingEnabled?: boolean
   copyable?: boolean
+  preserveTrailingEmptyLine?: boolean
 }
 
 type SyntaxCodeBlockProps = SyntaxCodeBlockSharedProps &
@@ -35,10 +36,12 @@ function renderLines(
   code: string,
   lineClassName: string,
   renderLine: (line: string, start: number) => ReactNode,
+  preserveTrailingEmptyLine = false,
 ): ReactNode[] {
   const lines = code.split('\n')
   const hasTrailingNewline = code.endsWith('\n')
-  if (hasTrailingNewline) lines.pop()
+  const hasTrailingEmptyLine = hasTrailingNewline && preserveTrailingEmptyLine
+  if (hasTrailingNewline && !hasTrailingEmptyLine) lines.pop()
 
   let offset = 0
   return lines.flatMap((line, index) => {
@@ -48,7 +51,10 @@ function renderLines(
       <span className={lineClassName} key={String(index)}>
         {renderLine(line, start)}
       </span>,
-      ...(index < lines.length - 1 || hasTrailingNewline ? ['\n'] : []),
+      ...(index < lines.length - 1 ||
+      (hasTrailingNewline && !hasTrailingEmptyLine)
+        ? ['\n']
+        : []),
     ]
   })
 }
@@ -155,6 +161,7 @@ function renderHighlightedLines(
   code: string,
   result: TokensResult,
   lineClassName: string,
+  preserveTrailingEmptyLine: boolean,
 ): ReactNode[] | null {
   const tokens = flattenTokens(result)
   const tokenText = tokens.map((token) => token.content).join('')
@@ -164,8 +171,11 @@ function renderHighlightedLines(
   ) {
     return null
   }
-  return renderLines(code, lineClassName, (line, start) =>
-    renderTokenRange(tokens, start, start + line.length),
+  return renderLines(
+    code,
+    lineClassName,
+    (line, start) => renderTokenRange(tokens, start, start + line.length),
+    preserveTrailingEmptyLine,
   )
 }
 
@@ -176,6 +186,7 @@ export function SyntaxCodeBlock({
   className,
   lineClassName,
   highlightingEnabled = true,
+  preserveTrailingEmptyLine = false,
   children,
   links = [],
   copyable = false,
@@ -194,7 +205,12 @@ export function SyntaxCodeBlock({
       ? null
       : lineClassName === undefined
         ? renderHighlightedCode(visibleCode, highlighted, links)
-        : renderHighlightedLines(visibleCode, highlighted, lineClassName)
+        : renderHighlightedLines(
+            visibleCode,
+            highlighted,
+            lineClassName,
+            preserveTrailingEmptyLine,
+          )
 
   useEffect(() => {
     if (!highlightingEnabled) return
@@ -224,7 +240,12 @@ export function SyntaxCodeBlock({
   const plainContent =
     lineClassName === undefined
       ? (children ?? visibleCode)
-      : renderLines(visibleCode, lineClassName, (line) => line)
+      : renderLines(
+          visibleCode,
+          lineClassName,
+          (line) => line,
+          preserveTrailingEmptyLine,
+        )
 
   const pre = (
     <pre

@@ -285,7 +285,7 @@ it('renders a long shell target as wrapped plain text before highlighting', () =
       />,
     ),
   ).toBe(
-    `<details class="chat-tool-summary" data-has-operations="true" open=""><summary><span class="chat-tool-summary-text">1 tool call</span><span class="chat-tool-summary-collapse">‹ Collapse</span></summary><ul class="chat-tool-operations"><li data-has-target="true" data-failed="false" data-shell-command="true"><span class="chat-tool-name">Bash</span><div class="chat-tool-shell-target"><pre class="syntax-code-block chat-tool-shell-code" data-language="bash"><code class="language-bash"><span class="chat-tool-shell-line">${target}</span></code></pre></div><span class="chat-tool-operation-status" role="img" aria-label="Succeeded">✓</span></li></ul></details>`,
+    `<details class="chat-tool-summary" data-has-operations="true" open=""><summary><span class="chat-tool-summary-text">1 tool call</span><span class="chat-tool-summary-collapse">‹ Collapse</span></summary><ul class="chat-tool-operations"><li data-has-target="true" data-failed="false" data-code-command="true"><span class="chat-tool-name">Bash</span><div class="chat-tool-shell-target"><pre class="syntax-code-block chat-tool-shell-code" data-language="bash"><code class="language-bash"><span class="chat-tool-shell-line">${target}</span></code></pre></div><span class="chat-tool-operation-status" role="img" aria-label="Succeeded">✓</span></li></ul></details>`,
   )
 })
 

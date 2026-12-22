@@ -21,14 +21,14 @@ const fileEditToolNames = new Set([
   'fileChange',
 ])
 
-const shellCommandToolNames = new Set([
-  'Bash',
-  'bash',
-  'exec',
-  'shell',
-  'Shell',
-  'CommandExecution',
-  'commandExecution',
+const codeToolLanguages = new Map<string, string>([
+  ['Bash', 'bash'],
+  ['bash', 'bash'],
+  ['exec', 'javascript'],
+  ['shell', 'bash'],
+  ['Shell', 'bash'],
+  ['CommandExecution', 'bash'],
+  ['commandExecution', 'bash'],
 ])
 
 type ToolSummaryProps = {
@@ -50,7 +50,7 @@ type ToolOperationRowProps = {
   showAllCommandLines: boolean
 }
 
-function ShellCommandTarget({
+function CodeTarget({
   command,
   language,
   highlightingEnabled,
@@ -78,6 +78,7 @@ function ShellCommandTarget({
         language={language}
         lineClassName="chat-tool-shell-line"
         highlightingEnabled={highlightingEnabled}
+        preserveTrailingEmptyLine={displayCode !== command}
       />
       {hasMore && !allLinesVisible ? (
         <button
@@ -106,12 +107,14 @@ function ToolOperationRow({
       ? operation.target
       : undefined
   const hasTarget = target !== undefined
-  const isShellCommand = shellCommandToolNames.has(operation.tool)
+  const codeLanguage = codeToolLanguages.get(operation.tool)
   return (
     <li
       data-has-target={hasTarget ? 'true' : 'false'}
       data-failed={operation.failed === true ? 'true' : 'false'}
-      data-shell-command={isShellCommand && hasTarget ? 'true' : undefined}
+      data-code-command={
+        codeLanguage !== undefined && hasTarget ? 'true' : undefined
+      }
       data-has-status={
         !showOperationStatus ||
         (operation.failed === undefined && failedSuffix !== undefined)
@@ -121,15 +124,15 @@ function ToolOperationRow({
     >
       <span className="chat-tool-name">{operation.tool}</span>
       {hasTarget ? (
-        isShellCommand ? (
-          <ShellCommandTarget
+        codeLanguage === undefined ? (
+          <code className="chat-tool-target">{target}</code>
+        ) : (
+          <CodeTarget
             command={target}
-            language={operation.tool === 'exec' ? 'javascript' : 'bash'}
+            language={codeLanguage}
             highlightingEnabled={isOpen}
             showAllCommandLines={showAllCommandLines}
           />
-        ) : (
-          <code className="chat-tool-target">{target}</code>
         )
       ) : null}
       {showOperationStatus &&

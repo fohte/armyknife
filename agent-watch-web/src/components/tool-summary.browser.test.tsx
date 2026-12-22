@@ -48,7 +48,7 @@ function getToolRowStates(container: HTMLDivElement) {
   return [...container.querySelectorAll('.chat-tool-operations > li')].map(
     (row) => ({
       tool: row.querySelector('.chat-tool-name')?.textContent ?? null,
-      shellCommand: row.getAttribute('data-shell-command') ?? null,
+      codeCommand: row.getAttribute('data-code-command') ?? null,
     }),
   )
 }
@@ -219,14 +219,14 @@ it('recognizes the supported shell command tool names', () => {
   })
 
   expect(getToolRowStates(container)).toEqual([
-    { tool: 'Bash', shellCommand: 'true' },
-    { tool: 'bash', shellCommand: 'true' },
-    { tool: 'exec', shellCommand: 'true' },
-    { tool: 'shell', shellCommand: 'true' },
-    { tool: 'Shell', shellCommand: 'true' },
-    { tool: 'CommandExecution', shellCommand: 'true' },
-    { tool: 'commandExecution', shellCommand: 'true' },
-    { tool: 'Read', shellCommand: null },
+    { tool: 'Bash', codeCommand: 'true' },
+    { tool: 'bash', codeCommand: 'true' },
+    { tool: 'exec', codeCommand: 'true' },
+    { tool: 'shell', codeCommand: 'true' },
+    { tool: 'Shell', codeCommand: 'true' },
+    { tool: 'CommandExecution', codeCommand: 'true' },
+    { tool: 'commandExecution', codeCommand: 'true' },
+    { tool: 'Read', codeCommand: null },
   ])
 })
 
@@ -333,6 +333,40 @@ it('shows eight lines and expands a nine line shell command', async () => {
       lineTexts: nineLines.split('\n'),
       commandText: nineLines,
       expandButton: null,
+    },
+  ])
+})
+
+it('keeps an empty eighth line in the collapsed command preview', () => {
+  const commandLines = [
+    'line 1',
+    'line 2',
+    'line 3',
+    'line 4',
+    'line 5',
+    'line 6',
+    'line 7',
+    '',
+    'line 9',
+  ]
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ToolSummary
+        summary="Bash ×1"
+        operations={[
+          { tool: 'Bash', target: commandLines.join('\n'), failed: false },
+        ]}
+        open
+      />,
+    )
+  })
+
+  expect(getShellCommandStates(container)).toEqual([
+    {
+      lineTexts: commandLines.slice(0, 8),
+      commandText: commandLines.slice(0, 8).join('\n'),
+      expandButton: 'Show all 9 lines',
     },
   ])
 })
