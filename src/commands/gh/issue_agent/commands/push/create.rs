@@ -429,74 +429,81 @@ mod tests {
         #[tokio::test]
         async fn test_create_issue_from_named_cache_draft() {
             let temp = TempDir::new().unwrap();
-            let owner = temp.path().file_name().unwrap().to_string_lossy();
-            let repo = "example-repo";
-            let cache_owner = crate::shared::cache::issue_agent_dir().join(owner.as_ref());
-            let _cleanup = CachePathCleanup(cache_owner.clone());
-            let draft_dir = cache_owner.join(repo).join("draft-slug");
-            std::fs::create_dir_all(&draft_dir).unwrap();
-            write_issue_md(
-                &draft_dir,
-                indoc! {"
-                    ---
-                    title: Named Cache Draft
-                    submit: true
-                    ---
+            let cache_home = temp.path().to_string_lossy().into_owned();
+            temp_env::async_with_vars([("XDG_CACHE_HOME", Some(cache_home.as_str()))], async {
+                let owner = "example-org";
+                let repo = "example-repo";
+                let cache_owner = crate::shared::cache::issue_agent_dir().join(owner);
+                let _cleanup = CachePathCleanup(cache_owner.clone());
+                let draft_dir = cache_owner.join(repo).join("draft-slug");
+                std::fs::create_dir_all(&draft_dir).unwrap();
+                write_issue_md(
+                    &draft_dir,
+                    indoc! {"
+                            ---
+                            title: Named Cache Draft
+                            submit: true
+                            ---
 
-                    Body.
-                "},
-            );
-            crate::commands::gh::issue_agent::commands::test_helpers::approve_file(
-                &draft_dir.join("issue.md"),
-            );
+                            Body.
+                        "},
+                );
+                crate::commands::gh::issue_agent::commands::test_helpers::approve_file(
+                    &draft_dir.join("issue.md"),
+                );
 
-            let mock = GitHubMockServer::start().await;
-            mock.repo(&owner, repo)
-                .issue(42)
-                .title("Named Cache Draft")
-                .body("Body.\n")
-                .create_matching_body(serde_json::json!({
-                    "title": "Named Cache Draft",
-                    "body": "Body.",
-                }))
-                .await;
+                let mock = GitHubMockServer::start().await;
+                mock.repo(owner, repo)
+                    .issue(42)
+                    .title("Named Cache Draft")
+                    .body("Body.\n")
+                    .create_matching_body(serde_json::json!({
+                        "title": "Named Cache Draft",
+                        "body": "Body.",
+                    }))
+                    .await;
 
-            let client = mock.client();
-            let args = make_args(None, false);
-            let result = run_create_with_client(&args, draft_dir.clone(), &client).await;
+                let client = mock.client();
+                let args = make_args(None, false);
+                let result = run_create_with_client(&args, draft_dir.clone(), &client).await;
 
-            assert!(result.is_ok());
-            assert!(cache_owner.join(repo).join("42").exists());
-            assert!(!draft_dir.exists());
+                assert!(result.is_ok());
+                assert!(cache_owner.join(repo).join("42").exists());
+                assert!(!draft_dir.exists());
+            })
+            .await;
         }
 
         #[rstest]
         #[tokio::test]
         async fn test_create_issue_dry_run_from_named_cache_draft() {
             let temp = TempDir::new().unwrap();
-            let owner = temp.path().file_name().unwrap().to_string_lossy();
-            let cache_owner = crate::shared::cache::issue_agent_dir().join(owner.as_ref());
-            let _cleanup = CachePathCleanup(cache_owner.clone());
-            let draft_dir = cache_owner.join("example-repo").join("draft-slug");
-            std::fs::create_dir_all(&draft_dir).unwrap();
-            write_issue_md(
-                &draft_dir,
-                indoc! {"
-                    ---
-                    title: Dry Run Draft
-                    ---
+            let cache_home = temp.path().to_string_lossy().into_owned();
+            temp_env::async_with_vars([("XDG_CACHE_HOME", Some(cache_home.as_str()))], async {
+                let cache_owner = crate::shared::cache::issue_agent_dir().join("example-org");
+                let _cleanup = CachePathCleanup(cache_owner.clone());
+                let draft_dir = cache_owner.join("example-repo").join("draft-slug");
+                std::fs::create_dir_all(&draft_dir).unwrap();
+                write_issue_md(
+                    &draft_dir,
+                    indoc! {"
+                            ---
+                            title: Dry Run Draft
+                            ---
 
-                    Body.
-                "},
-            );
+                            Body.
+                        "},
+                );
 
-            let mock = GitHubMockServer::start().await;
-            let client = mock.client();
-            let args = make_args(None, true);
-            let result = run_create_with_client(&args, draft_dir.clone(), &client).await;
+                let mock = GitHubMockServer::start().await;
+                let client = mock.client();
+                let args = make_args(None, true);
+                let result = run_create_with_client(&args, draft_dir.clone(), &client).await;
 
-            assert!(result.is_ok());
-            assert!(draft_dir.exists());
+                assert!(result.is_ok());
+                assert!(draft_dir.exists());
+            })
+            .await;
         }
 
         /// Names of the entries in `dir`, sorted.
@@ -1278,6 +1285,7 @@ mod tests {
         ) {
             let temp = TempDir::new().unwrap();
             let cache_root = temp.path().join("cache");
+            std::fs::create_dir_all(&cache_root).unwrap();
             let path = if directory.is_empty() {
                 PathBuf::from("new")
             } else {
