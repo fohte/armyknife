@@ -98,6 +98,30 @@ pub(super) fn agent_card_state(
     ))
 }
 
+/// Card state of a session seeded by [`SessionEndCardFixture`].
+pub(super) fn expected_session_end_card_state(withdrawn: bool) -> AgentCardState {
+    let todo_resolution = withdrawn.then_some(super::store::TodoResolution::Withdrawn);
+    let proposal_resolution = withdrawn.then_some(super::store::ProposalResolution::Withdrawn);
+    let withdrawal_reason = withdrawn.then_some(super::store::WithdrawalReason::SessionEnded);
+    let comment = withdrawn.then(|| "Withdrawn because the session ended.".to_string());
+    (
+        vec![
+            (1, Some(super::store::TodoResolution::Completed), None, None),
+            (2, todo_resolution, withdrawal_reason, comment.clone()),
+        ],
+        vec![
+            (1, None, true, None, None),
+            (
+                2,
+                proposal_resolution,
+                withdrawn,
+                withdrawal_reason,
+                comment,
+            ),
+        ],
+    )
+}
+
 pub(super) struct SessionEndCardFixture;
 
 #[fixture]

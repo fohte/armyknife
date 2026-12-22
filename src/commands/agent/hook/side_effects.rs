@@ -13,6 +13,7 @@ use crate::commands::agent::work_types::WorkTypes;
 use crate::infra::tmux;
 
 pub(super) type PrContextCapture = Arc<dyn Fn(&Path) -> Option<SessionPrContext> + Send + Sync>;
+pub(super) type PanePidQuery = fn(Option<&str>, &str) -> tmux::Result<Option<u32>>;
 
 #[cfg(test)]
 type TitleGenerationCall = (String, String, Option<String>, bool);
@@ -82,6 +83,8 @@ pub(super) struct SideEffects {
     /// Keep SessionStart(resume) from waiting for message delivery readiness.
     pub(super) redeliver_bg_notifications: bool,
     pub(super) pane_binding: Option<Arc<dyn PaneBindingOperations>>,
+    /// Looks up a pane's process ID on the tmux server it was recorded on.
+    pub(super) pane_pid: Option<PanePidQuery>,
     /// Test-only sink that records the group ids passed to
     /// `remove_notification_group`. Lets tests assert the call happened
     /// without invoking hammerspoon.
@@ -135,6 +138,7 @@ impl SideEffects {
             track_bg_run_tasks: true,
             redeliver_bg_notifications: true,
             pane_binding: Some(Arc::new(LivePaneBindingOperations)),
+            pane_pid: Some(tmux::get_pane_pid_for_socket),
             #[cfg(test)]
             removed_notification_groups: None,
             #[cfg(test)]
@@ -166,6 +170,7 @@ impl SideEffects {
             track_bg_run_tasks: false,
             redeliver_bg_notifications: false,
             pane_binding: None,
+            pane_pid: None,
             #[cfg(test)]
             removed_notification_groups: None,
             #[cfg(test)]

@@ -3,6 +3,7 @@ use std::env;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::process::ExitStatus;
 use std::thread;
 use std::time::Duration;
 
@@ -346,9 +347,9 @@ enum ProcessResult {
     StopBlocked(String),
 }
 
-/// Marks a Codex session ended after its CLI process exits.
-pub fn codex_process_exited(session_id: &str) -> Result<()> {
-    session_lifecycle::codex_process_exited(session_id)
+/// Records the exit of a Codex session's CLI process.
+pub fn codex_process_exited(session_id: &str, status: ExitStatus) -> Result<()> {
+    session_lifecycle::codex_process_exited(session_id, status)
 }
 
 /// Marks a Codex session ended after an explicit close or thread takeover.
@@ -676,21 +677,15 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
     } = context;
     session_env::refresh(input.engine, &input.session_id);
 
-    // Claude's SessionEnd confirms termination; Codex's hook does not because
-    // the app-server also fires it during daemon shutdown.
-    //
-    // Paused sessions are preserved: sweep and watch-web rewind SIGTERM a
-    // stopped agent, whose shutdown fires SessionEnd and would otherwise
-    // overwrite the pause state. Sessions still `Stopped` with
-    // `sweep_signaled` set get the same treatment; the hook confirms that the
-    // requested shutdown completed before the next sweep pass.
+    // Claude's SessionEnd can confirm termination; Codex's hook does not
+    // because the app-server also fires it during daemon shutdown.
     if event == HookEvent::SessionEnd {
         // When the session record is gone the pane_id is unrecoverable
         // (hook input only carries session_id), so we silently drop the
         // SessionEnd. The pane option is keyed off the pane's bound
         // session_id and will be reconciled the next time that pane fires
         // a hook for the new session.
-        if let Some(mut session) = store::load_session_from(sessions_dir, &input.session_id)? {
+        if let Some(session) = store::load_session_from(sessions_dir, &input.session_id)? {
             if session.engine == Engine::Codex {
                 session_lifecycle::codex_session_end_hook_in(
                     &input.session_id,
@@ -698,45 +693,12 @@ fn process_hook_event_impl_with_env_and_parent_notification_with_config_cache(
                     side_effects,
                 )?;
             } else {
-                let pane_id = session.tmux_info.as_ref().map(|info| info.pane_id.clone());
-                match session_lifecycle::preserve_sweep_pause(&mut session) {
-                    session_lifecycle::SweepPauseOutcome::AlreadyPaused => {}
-                    session_lifecycle::SweepPauseOutcome::Confirmed => {
-                        session.restore_from_archive();
-                        store::save_session_to(sessions_dir, &session)?;
-                    }
-                    session_lifecycle::SweepPauseOutcome::NotRequested => {
-                        session.status = SessionStatus::Ended;
-                        session.updated_at = Utc::now();
-                        session.restore_from_archive();
-                        store::save_session_to(sessions_dir, &session)?;
-                        crate::shared::cleanup::withdraw_ended_session_cards(
-                            sessions_dir,
-                            &input.session_id,
-                        );
-                        side_effects.remove_notification_group(&input.session_id);
-                        side_effects.archive_tq_session(&input.session_id);
-                    }
-                }
-                if session.engine == Engine::Claude {
-                    store::set_watch_web_compacting(sessions_dir, &input.session_id, false)?;
-                }
-                // Push the preserved status into the pane option so sweep's
-                // Paused isn't clobbered back to "" by this SessionEnd.
-                let work_type_config = session
-                    .work_type
-                    .as_ref()
-                    .map(|_| cached_hook_config(&config_cache));
-                let effective_work_types = work_type_config
-                    .as_ref()
-                    .map(|config| super::work_types::resolve_for_session(config, &session.cwd));
-                side_effects.sync_tmux(
-                    pane_id.as_deref(),
-                    Some(session.status),
-                    Some(&session),
-                    effective_work_types.as_ref(),
+                session_lifecycle::claude_session_end_hook_in(
+                    &session,
+                    input.reason.as_deref(),
                     sessions_dir,
-                );
+                    side_effects,
+                )?;
             }
         }
         return Ok(ProcessResult::SessionEnded);
@@ -2000,6 +1962,7 @@ mod tests {
     use super::*;
     use crate::commands::agent::compact_transcript_slim::TRANSCRIPT_SLIM_MIN_BYTES;
     use crate::commands::agent::session_pr_context::fixed_context_capture;
+    use crate::commands::agent::test_support::expected_session_end_card_state;
     use crate::commands::agent::types::{
         AgentStatus, PersistentSkillState, TMUX_SESSION_OPTION, WebUiRegistration,
     };
@@ -2853,31 +2816,7 @@ mod tests {
         }
     }
 
-    type ExpectedSessionEndCardState = crate::commands::agent::test_support::AgentCardState;
     type ExpectedHookSessionEnd = (SessionStatus, bool, Vec<String>);
-
-    fn expected_session_end_card_state(withdrawn: bool) -> ExpectedSessionEndCardState {
-        let todo_resolution = withdrawn.then_some(store::TodoResolution::Withdrawn);
-        let proposal_resolution = withdrawn.then_some(store::ProposalResolution::Withdrawn);
-        let withdrawal_reason = withdrawn.then_some(store::WithdrawalReason::SessionEnded);
-        let comment = withdrawn.then(|| "Withdrawn because the session ended.".to_string());
-        (
-            vec![
-                (1, Some(store::TodoResolution::Completed), None, None),
-                (2, todo_resolution, withdrawal_reason, comment.clone()),
-            ],
-            vec![
-                (1, None, true, None, None),
-                (
-                    2,
-                    proposal_resolution,
-                    withdrawn,
-                    withdrawal_reason,
-                    comment,
-                ),
-            ],
-        )
-    }
 
     fn create_test_input(notification_type: Option<&str>) -> HookInput {
         create_test_input_with_source(notification_type, None)
@@ -5432,6 +5371,7 @@ mod tests {
             track_bg_run_tasks: false,
             redeliver_bg_notifications: false,
             pane_binding: None,
+            pane_pid: None,
             removed_notification_groups: None,
             tmux_sync_calls: Some(calls.clone()),
             tq_archive_calls: None,
@@ -6123,6 +6063,7 @@ mod tests {
             track_bg_run_tasks: false,
             redeliver_bg_notifications: false,
             pane_binding: None,
+            pane_pid: None,
             removed_notification_groups: Some(removed.clone()),
             tmux_sync_calls: None,
             tq_archive_calls: None,
@@ -6873,6 +6814,7 @@ mod tests {
             track_bg_run_tasks: false,
             redeliver_bg_notifications: false,
             pane_binding: None,
+            pane_pid: None,
             removed_notification_groups: Some(removed_notification_groups.clone()),
             tmux_sync_calls: Some(tmux_sync_calls.clone()),
             tq_archive_calls: None,

@@ -18,7 +18,7 @@ With `--prompt`, armyknife delivers the prompt after starting the engine. A Clau
 
 Use [`worktrees.md`](worktrees.md) for launches that need an isolated Git worktree. The engine, model, and effort passed to the new process follow the selected launch profile; see [`profiles.md`](profiles.md). A work type selected at launch is covered in [`work-types.md`](work-types.md).
 
-`a agent codex` wraps a direct Codex CLI invocation. In tmux it records the new Codex thread in the current pane so later commands can find it. If the shared Codex app-server is unavailable, or the command runs outside tmux, Codex starts without that pane binding. Concurrent launches from the same directory are serialized when armyknife can bind their threads to tmux panes; a launch fails if another startup holds that binding lock too long. The wrapper marks the session ended after exit when it can resolve the pane's session ID. See [`codex.rs`](../../src/commands/agent/codex.rs).
+`a agent codex` wraps a direct Codex CLI invocation. In tmux it records the new Codex thread in the current pane so later commands can find it. If the shared Codex app-server is unavailable, or the command runs outside tmux, Codex starts without that pane binding. Concurrent launches from the same directory are serialized when armyknife can bind their threads to tmux panes; a launch fails if another startup holds that binding lock too long. After exit, the wrapper marks the session `Paused` if a signal killed Codex and `Ended` otherwise, when it can resolve the pane's session ID. See [`codex.rs`](../../src/commands/agent/codex.rs).
 
 ## Resume a session
 

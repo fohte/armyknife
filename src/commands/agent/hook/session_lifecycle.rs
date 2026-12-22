@@ -1,4 +1,6 @@
+use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
+use std::process::ExitStatus;
 
 use anyhow::Result;
 use chrono::Utc;
@@ -10,9 +12,9 @@ use super::super::{
 use super::side_effects::SideEffects;
 use crate::shared::config;
 
-pub(super) fn codex_process_exited(session_id: &str) -> Result<()> {
+pub(super) fn codex_process_exited(session_id: &str, status: ExitStatus) -> Result<()> {
     let sessions_dir = store::sessions_dir()?;
-    codex_process_exited_in(session_id, &sessions_dir, &SideEffects::all())
+    codex_process_exited_in(session_id, status, &sessions_dir, &SideEffects::all())
 }
 
 pub(super) fn end_codex_session(session_id: &str) -> Result<()> {
@@ -162,6 +164,10 @@ fn finish_ended_session(
     crate::shared::cleanup::withdraw_ended_session_cards(sessions_dir, session_id);
     side_effects.remove_notification_group(session_id);
     side_effects.archive_tq_session(session_id);
+    sync_session_tmux(session, sessions_dir, side_effects);
+}
+
+fn sync_session_tmux(session: &Session, sessions_dir: &Path, side_effects: &SideEffects) {
     let work_type_config = session
         .work_type
         .as_ref()
@@ -171,7 +177,7 @@ fn finish_ended_session(
     });
     side_effects.sync_tmux(
         session.tmux_info.as_ref().map(|info| info.pane_id.as_str()),
-        Some(SessionStatus::Ended),
+        Some(session.status),
         Some(session),
         effective_work_types.as_ref(),
         sessions_dir,
@@ -180,10 +186,103 @@ fn finish_ended_session(
 
 pub(super) fn codex_process_exited_in(
     session_id: &str,
+    status: ExitStatus,
     sessions_dir: &Path,
     side_effects: &SideEffects,
 ) -> Result<()> {
-    end_codex_session_with_policy(session_id, sessions_dir, side_effects, true)
+    if status.signal().is_none() {
+        return end_codex_session_with_policy(session_id, sessions_dir, side_effects, true);
+    }
+
+    // A signal, such as the OOM killer's, is not the user ending the session.
+    let mut paused_session = None;
+    store::update_session_in(sessions_dir, session_id, |session| {
+        if session.engine != Engine::Codex
+            || matches!(session.status, SessionStatus::Ended | SessionStatus::Paused)
+            || session.sweep_signaled
+        {
+            return false;
+        }
+
+        session.status = SessionStatus::Paused;
+        session.updated_at = Utc::now();
+        session.restore_from_archive();
+        paused_session = Some(session.clone());
+        true
+    })?;
+
+    if let Some(session) = paused_session {
+        sync_session_tmux(&session, sessions_dir, side_effects);
+    }
+
+    Ok(())
+}
+
+/// Records a Claude `SessionEnd`. A session stopped by armyknife or by the
+/// system stays resumable as `Paused`; any other exit ends it.
+pub(super) fn claude_session_end_hook_in(
+    session: &Session,
+    reason: Option<&str>,
+    sessions_dir: &Path,
+    side_effects: &SideEffects,
+) -> Result<()> {
+    // Queried before the write lock is taken, so that it is not held across tmux.
+    let interrupted = was_interrupted(session, reason, side_effects);
+
+    let mut recorded = None;
+    let mut ended = false;
+    store::update_session_in(sessions_dir, &session.session_id, |session| {
+        match preserve_sweep_pause(session) {
+            SweepPauseOutcome::AlreadyPaused => {
+                recorded = Some(session.clone());
+                return false;
+            }
+            SweepPauseOutcome::Confirmed => {}
+            // `a agent close` may have ended the session already.
+            SweepPauseOutcome::NotRequested
+                if interrupted && session.status != SessionStatus::Ended =>
+            {
+                session.status = SessionStatus::Paused;
+                session.updated_at = Utc::now();
+            }
+            SweepPauseOutcome::NotRequested => {
+                session.status = SessionStatus::Ended;
+                session.updated_at = Utc::now();
+                ended = true;
+            }
+        }
+        session.restore_from_archive();
+        recorded = Some(session.clone());
+        true
+    })?;
+
+    let Some(session) = recorded else {
+        return Ok(());
+    };
+    store::set_watch_web_compacting(sessions_dir, &session.session_id, false)?;
+    if ended {
+        finish_ended_session(&session.session_id, &session, sessions_dir, side_effects);
+    } else {
+        // Pushing the status keeps the pane option from dropping `Paused`.
+        sync_session_tmux(&session, sessions_dir, side_effects);
+    }
+
+    Ok(())
+}
+
+/// Claude reports `other` both when the user closes its pane and when a signal
+/// or a tmux server shutdown stops it. Only a running server that no longer
+/// lists the pane shows the former.
+fn was_interrupted(session: &Session, reason: Option<&str>, side_effects: &SideEffects) -> bool {
+    reason == Some("other")
+        && session.tmux_info.as_ref().is_some_and(|info| {
+            side_effects.pane_pid.is_some_and(|pane_pid| {
+                !matches!(
+                    pane_pid(info.socket_path.as_deref(), &info.pane_id),
+                    Ok(None)
+                )
+            })
+        })
 }
 
 pub(super) fn codex_session_end_hook_in(
@@ -223,20 +322,7 @@ pub(super) fn codex_session_end_hook_in(
     })?;
 
     if let Some(session) = session_for_sync {
-        let work_type_config = session
-            .work_type
-            .as_ref()
-            .map(|_| config::load_config_or_default());
-        let effective_work_types = work_type_config.as_ref().map(|config| {
-            crate::commands::agent::work_types::resolve_for_session(config, &session.cwd)
-        });
-        side_effects.sync_tmux(
-            session.tmux_info.as_ref().map(|info| info.pane_id.as_str()),
-            Some(session.status),
-            Some(&session),
-            effective_work_types.as_ref(),
-            sessions_dir,
-        );
+        sync_session_tmux(&session, sessions_dir, side_effects);
     }
 
     Ok(())
@@ -311,8 +397,13 @@ mod tests {
     use rusqlite::OptionalExtension;
     use tempfile::TempDir;
 
+    use super::super::side_effects::PanePidQuery;
     use super::*;
-    use crate::commands::agent::types::{Engine, Session, SessionStatus, TmuxInfo};
+    use crate::commands::agent::test_support::expected_session_end_card_state;
+    use crate::commands::agent::types::{
+        Engine, HookEvent, HookInput, Session, SessionStatus, TmuxInfo,
+    };
+    use crate::infra::tmux;
 
     type RecordedIds = Arc<Mutex<Vec<String>>>;
     type RecordedSyncs = Arc<
@@ -465,58 +556,103 @@ mod tests {
                 .expect("cards should load");
         assert_eq!(
             (updated.status, actual_cards),
-            (
-                SessionStatus::Ended,
-                (
-                    vec![
-                        (1, Some(store::TodoResolution::Completed), None, None,),
-                        (
-                            2,
-                            Some(store::TodoResolution::Withdrawn),
-                            Some(store::WithdrawalReason::SessionEnded),
-                            Some("Withdrawn because the session ended.".to_string()),
-                        ),
-                    ],
-                    vec![
-                        (1, None, true, None, None),
-                        (
-                            2,
-                            Some(store::ProposalResolution::Withdrawn),
-                            true,
-                            Some(store::WithdrawalReason::SessionEnded),
-                            Some("Withdrawn because the session ended.".to_string()),
-                        ),
-                    ],
-                ),
-            ),
+            (SessionStatus::Ended, expected_session_end_card_state(true)),
         );
     }
 
     #[rstest]
-    #[case::codex_stopped(Engine::Codex, SessionStatus::Stopped, false, SessionStatus::Ended, vec!["thread-one"], vec!["thread-one"])]
-    #[case::codex_paused(Engine::Codex, SessionStatus::Paused, false, SessionStatus::Paused, Vec::<&str>::new(), Vec::<&str>::new())]
-    #[case::codex_sweep_signaled(Engine::Codex, SessionStatus::Stopped, true, SessionStatus::Stopped, Vec::<&str>::new(), Vec::<&str>::new())]
-    #[case::claude(Engine::Claude, SessionStatus::Stopped, false, SessionStatus::Stopped, Vec::<&str>::new(), Vec::<&str>::new())]
-    fn process_exit_ends_only_confirmed_codex_sessions(
+    #[case::codex_stopped(
+        Engine::Codex,
+        SessionStatus::Stopped,
+        false,
+        0,
+        SessionStatus::Ended,
+        true
+    )]
+    #[case::codex_failed(
+        Engine::Codex,
+        SessionStatus::Stopped,
+        false,
+        0x100,
+        SessionStatus::Ended,
+        true
+    )]
+    #[case::codex_killed(
+        Engine::Codex,
+        SessionStatus::Running,
+        false,
+        9,
+        SessionStatus::Paused,
+        false
+    )]
+    #[case::codex_paused(
+        Engine::Codex,
+        SessionStatus::Paused,
+        false,
+        0,
+        SessionStatus::Paused,
+        false
+    )]
+    #[case::codex_sweep_signaled(
+        Engine::Codex,
+        SessionStatus::Stopped,
+        true,
+        0,
+        SessionStatus::Stopped,
+        false
+    )]
+    #[case::codex_sweep_signaled_killed(
+        Engine::Codex,
+        SessionStatus::Stopped,
+        true,
+        15,
+        SessionStatus::Stopped,
+        false
+    )]
+    #[case::codex_ended_then_killed(
+        Engine::Codex,
+        SessionStatus::Ended,
+        false,
+        9,
+        SessionStatus::Ended,
+        false
+    )]
+    #[case::claude(
+        Engine::Claude,
+        SessionStatus::Stopped,
+        false,
+        0,
+        SessionStatus::Stopped,
+        false
+    )]
+    fn process_exit_ends_or_pauses_codex_sessions(
         lifecycle_test_context: LifecycleTestContext,
         #[case] engine: Engine,
         #[case] initial_status: SessionStatus,
         #[case] sweep_signaled: bool,
+        #[case] raw_status: i32,
         #[case] expected_status: SessionStatus,
-        #[case] expected_removed: Vec<&str>,
-        #[case] expected_archived: Vec<&str>,
+        #[case] finalized: bool,
     ) {
         let LifecycleTestContext {
-            temp_dir, sinks, ..
+            temp_dir,
+            sinks,
+            session_end_cards,
         } = lifecycle_test_context;
         store::save_session_to(
             temp_dir.path(),
             &session(engine, initial_status, sweep_signaled),
         )
         .expect("save session");
+        session_end_cards.add_to(temp_dir.path(), "thread-one");
 
-        codex_process_exited_in("thread-one", temp_dir.path(), &sinks.side_effects)
-            .expect("process exit should be recorded");
+        codex_process_exited_in(
+            "thread-one",
+            ExitStatus::from_raw(raw_status),
+            temp_dir.path(),
+            &sinks.side_effects,
+        )
+        .expect("process exit should be recorded");
 
         let updated = store::load_session_from(temp_dir.path(), "thread-one")
             .expect("load session")
@@ -527,14 +663,144 @@ mod tests {
             sinks.archived.lock().expect("archive lock").clone(),
             sinks.synced.lock().expect("sync lock").clone(),
             updated.archived_at,
+            crate::commands::agent::test_support::agent_card_state(temp_dir.path(), "thread-one")
+                .expect("cards should load"),
         );
-        let expected_sync = if expected_status == SessionStatus::Ended {
+        let finalized_ids = if finalized {
+            vec!["thread-one".to_string()]
+        } else {
+            Vec::new()
+        };
+        let expected_sync = if expected_status == initial_status {
+            Vec::new()
+        } else {
             vec![(
                 Some("%42".to_string()),
-                Some(SessionStatus::Ended),
+                Some(expected_status),
                 Some("thread-one".to_string()),
                 temp_dir.path().to_path_buf(),
             )]
+        };
+        assert_eq!(
+            actual,
+            (
+                expected_status,
+                finalized_ids.clone(),
+                finalized_ids,
+                expected_sync,
+                None,
+                expected_session_end_card_state(finalized),
+            ),
+        );
+    }
+
+    /// Answers like a running server on which only the recorded pane is gone.
+    fn recorded_pane_closed(socket_path: Option<&str>, pane_id: &str) -> tmux::Result<Option<u32>> {
+        Ok((socket_path != Some("/tmp/recorded.sock") || pane_id != "%42").then_some(4242))
+    }
+
+    fn pane_open(_: Option<&str>, _: &str) -> tmux::Result<Option<u32>> {
+        Ok(Some(4242))
+    }
+
+    fn server_stopped(_: Option<&str>, _: &str) -> tmux::Result<Option<u32>> {
+        Err(tmux::TmuxError::Internal("no server running".to_string()))
+    }
+
+    #[rstest]
+    #[case::user_closed_the_pane(
+        Some("other"),
+        recorded_pane_closed,
+        true,
+        SessionStatus::Stopped,
+        SessionStatus::Ended
+    )]
+    #[case::signaled_with_the_pane_open(
+        Some("other"),
+        pane_open,
+        true,
+        SessionStatus::Running,
+        SessionStatus::Paused
+    )]
+    #[case::tmux_server_stopped(
+        Some("other"),
+        server_stopped,
+        true,
+        SessionStatus::Running,
+        SessionStatus::Paused
+    )]
+    #[case::outside_tmux(
+        Some("other"),
+        pane_open,
+        false,
+        SessionStatus::Stopped,
+        SessionStatus::Ended
+    )]
+    #[case::user_exited(
+        Some("prompt_input_exit"),
+        pane_open,
+        true,
+        SessionStatus::Stopped,
+        SessionStatus::Ended
+    )]
+    #[case::without_reason(None, pane_open, true, SessionStatus::Stopped, SessionStatus::Ended)]
+    #[case::already_ended(
+        Some("other"),
+        server_stopped,
+        true,
+        SessionStatus::Ended,
+        SessionStatus::Ended
+    )]
+    fn claude_session_end_pauses_only_interrupted_sessions(
+        lifecycle_test_context: LifecycleTestContext,
+        #[case] reason: Option<&str>,
+        #[case] pane_pid: PanePidQuery,
+        #[case] in_tmux: bool,
+        #[case] initial_status: SessionStatus,
+        #[case] expected_status: SessionStatus,
+    ) {
+        let LifecycleTestContext {
+            temp_dir,
+            mut sinks,
+            session_end_cards,
+        } = lifecycle_test_context;
+        sinks.side_effects.pane_pid = Some(pane_pid);
+        let mut existing = session(Engine::Claude, initial_status, false);
+        existing.tmux_info = existing.tmux_info.filter(|_| in_tmux).map(|info| TmuxInfo {
+            socket_path: Some("/tmp/recorded.sock".to_string()),
+            ..info
+        });
+        store::save_session_to(temp_dir.path(), &existing).expect("save session");
+        session_end_cards.add_to(temp_dir.path(), "thread-one");
+        let input: HookInput = serde_json::from_value(serde_json::json!({
+            "session_id": "thread-one",
+            "cwd": "/tmp/test",
+            "reason": reason,
+        }))
+        .expect("input should deserialize");
+
+        super::super::process_hook_event_impl(
+            HookEvent::SessionEnd,
+            input,
+            temp_dir.path(),
+            &sinks.side_effects,
+        )
+        .expect("SessionEnd should succeed");
+
+        let updated = store::load_session_from(temp_dir.path(), "thread-one")
+            .expect("load session")
+            .expect("session exists");
+        let actual = (
+            updated.status,
+            sinks.removed.lock().expect("removed lock").clone(),
+            sinks.archived.lock().expect("archive lock").clone(),
+            sinks.synced.lock().expect("sync lock").clone(),
+            crate::commands::agent::test_support::agent_card_state(temp_dir.path(), "thread-one")
+                .expect("cards should load"),
+        );
+        let ended = expected_status == SessionStatus::Ended;
+        let finalized_ids = if ended {
+            vec!["thread-one".to_string()]
         } else {
             Vec::new()
         };
@@ -542,10 +808,15 @@ mod tests {
             actual,
             (
                 expected_status,
-                expected_removed.into_iter().map(str::to_string).collect(),
-                expected_archived.into_iter().map(str::to_string).collect(),
-                expected_sync,
-                None,
+                finalized_ids.clone(),
+                finalized_ids,
+                vec![(
+                    existing.tmux_info.map(|info| info.pane_id),
+                    Some(expected_status),
+                    Some("thread-one".to_string()),
+                    temp_dir.path().to_path_buf(),
+                )],
+                expected_session_end_card_state(ended),
             ),
         );
     }
@@ -559,8 +830,13 @@ mod tests {
         archived.archived_at = Some(Utc::now());
         store::save_session_to(temp_dir.path(), &archived).expect("save session");
 
-        codex_process_exited_in("thread-one", temp_dir.path(), &sinks.side_effects)
-            .expect("process exit should be recorded");
+        codex_process_exited_in(
+            "thread-one",
+            ExitStatus::from_raw(0),
+            temp_dir.path(),
+            &sinks.side_effects,
+        )
+        .expect("process exit should be recorded");
 
         let updated = store::load_session_from(temp_dir.path(), "thread-one")
             .expect("load session")
