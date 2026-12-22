@@ -147,6 +147,38 @@ async function editDraft(title: string, body: string) {
   })
 }
 
+it('keeps draft edits after switching to Conversation and back', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(() => Promise.resolve(Response.json(baseDocument))),
+  )
+  await renderPanel()
+  await waitForState(
+    () =>
+      container.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="Draft title"]',
+      )?.value === 'Original title',
+  )
+  await editDraft('My title', 'My draft body.')
+  await act(async () => {
+    await page.getByRole('tab', { name: 'Conversation' }).click()
+  })
+  await act(async () => {
+    await page.getByRole('tab', { name: 'PR draft' }).click()
+  })
+
+  const snapshot = () => ({
+    title: container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Draft title"]',
+    )?.value,
+    body: container.querySelector('.review-document-body')?.textContent,
+  })
+  expect(snapshot()).toEqual({
+    title: 'My title',
+    body: 'My draft body.',
+  })
+})
+
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   container = document.createElement('div')
