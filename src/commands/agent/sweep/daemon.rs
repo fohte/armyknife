@@ -1,6 +1,7 @@
 //! The resident form of sweep. After one full pass at startup, it wakes only
-//! when the session store changes, a deadline comes, or a process a session
-//! waits on exits, and looks only at the sessions concerned.
+//! when the session store changes, a deadline comes, a process a session waits
+//! on exits, or an open pull request it follows changes, and looks only at the
+//! sessions concerned.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -20,6 +21,7 @@ use super::super::tmux_sync::LiveTmuxStatusSyncer;
 use super::pause::{self, PauseContext, RETRY_AFTER, SweepReport, after};
 use super::schedule::Schedule;
 use super::{SweepArgs, codex_turn_status, deferred_stop, lock, recover_sweep_pass};
+use crate::infra::github::GitHubClient;
 use crate::infra::process::{process_start_time, wait_for_process_exit_event};
 use crate::shared::config::{self, Config};
 use crate::shared::log::short_run_id;
@@ -27,12 +29,18 @@ use followups::{Dirs, Followups};
 
 mod followups;
 mod jobs;
+mod subscriptions;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Event {
     StoreChanged,
     Exited(u32),
     ExitWatchFailed(u32),
+    /// The pull request at this URL may have changed.
+    CheckPullRequest(String),
+    /// GitHub ended the subscription to the pull request at this URL, which the
+    /// watch of this generation followed.
+    SubscriptionEnded(String, u64),
 }
 
 struct Daemon {
@@ -71,8 +79,9 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
         .map(|session| session.session_id)
         .collect::<HashSet<_>>();
     // The first cycle below does the pause pass, so that the schedule learns
-    // what each session it evaluates is waiting for.
-    super::run_once(args, false).await?;
+    // what each session it evaluates is waiting for. It also does the merge
+    // check, which subscribes, and the redelivery that has to follow it.
+    super::run_once(args, true).await?;
     let dirs = Dirs {
         sessions: sessions_dir.clone(),
         bg_tasks: bg_tasks::tasks_dir()?,
@@ -101,9 +110,11 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
         dry_run: args.dry_run,
         pause_timeout,
         revision,
-        unread_changes: false,
+        // The startup pass can change the status of a session, which calls for a
+        // merge check that has to come before any redelivery to it.
+        unread_changes: true,
         schedule: Schedule::default(),
-        followups: Followups::new(dirs, args.dry_run),
+        followups: Followups::new(dirs, args.dry_run, events.clone()),
         watched: HashSet::new(),
         events,
     };
@@ -119,6 +130,12 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
     startup.in_scope(|| {
         tracing::info!(event = "agent.sweep.daemon_started", dry_run = args.dry_run);
     });
+    // Before the first wake, which subscribes anew.
+    if !args.dry_run {
+        subscriptions::delete_leftovers(&daemon.sessions_dir, GitHubClient::get)
+            .instrument(startup)
+            .await;
+    }
 
     let mut woken_by = Vec::new();
     loop {
@@ -184,19 +201,23 @@ impl Daemon {
         async {
             let now = Utc::now();
             let mut exited = Vec::new();
-            for &event in events {
+            for event in events {
                 match event {
                     Event::StoreChanged => self.unread_changes = true,
-                    Event::Exited(pid) => {
+                    &Event::Exited(pid) => {
                         self.watched.remove(&pid);
                         self.schedule.stop_awaiting(pid, Some(now));
                         self.followups.exited(pid, now);
                         exited.push(pid);
                     }
-                    Event::ExitWatchFailed(pid) => {
+                    &Event::ExitWatchFailed(pid) => {
                         self.watched.remove(&pid);
                         self.schedule.stop_awaiting(pid, after(now, RETRY_AFTER));
                         self.followups.stop_awaiting(pid, after(now, RETRY_AFTER));
+                    }
+                    Event::CheckPullRequest(url) => self.followups.check_pull_request(url, now),
+                    &Event::SubscriptionEnded(ref url, generation) => {
+                        self.followups.subscription_ended(url, generation, now);
                     }
                 }
             }
@@ -448,7 +469,7 @@ mod tests {
             revision: 0,
             unread_changes: false,
             schedule: Schedule::default(),
-            followups: Followups::new(dirs, false),
+            followups: Followups::new(dirs, false, events.clone()),
             watched: HashSet::new(),
             events,
         };
@@ -483,12 +504,13 @@ mod tests {
         let directory = TempDir::new().expect("temp dir");
         let (mut daemon, _received) = daemon(directory.path());
         let pid = std::process::id();
+        // Signaled, so that restoring it schedules no redelivery of its own.
         let paused = Session {
             status: SessionStatus::Paused,
+            sweep_signaled: true,
             ..stopped("fixture-waiting")
         };
         let now = Utc::now();
-        daemon.followups.restore(&paused, true, now);
         let task_dir = directory
             .path()
             .join("bg-tasks")
@@ -499,7 +521,7 @@ mod tests {
             json!({ "worker_pid": pid }).to_string(),
         )
         .expect("write marker");
-        daemon.followups.observe(&paused, true, now);
+        daemon.followups.restore(&paused, true, now);
 
         // As just reported gone, the pid is put off instead of waited on.
         daemon.watch_exits(now, &[pid], &HashMap::new());
