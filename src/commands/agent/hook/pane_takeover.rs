@@ -95,10 +95,9 @@ mod tests {
 
     use super::super::pane_binding::Resolution;
     use super::super::side_effects::PaneBindingOperations;
-    use super::super::tests::{
-        TqArchiveContext, expected_session_end_card_state, tq_archive_context,
-    };
+    use super::super::tests::{TqArchiveContext, tq_archive_context};
     use super::*;
+    use crate::commands::agent::test_support::expected_session_end_card_state;
     use crate::commands::agent::types::{HookInput, Session, TmuxInfo};
 
     /// The session option of a single pane.
