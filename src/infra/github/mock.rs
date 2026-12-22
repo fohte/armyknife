@@ -248,6 +248,16 @@ pub struct RemoteSubIssue<'a> {
     pub repo: &'a str,
 }
 
+/// A repository issue returned by the create retry reconciliation query.
+#[derive(Clone)]
+pub struct RemoteCreatedIssue<'a> {
+    pub number: i64,
+    pub title: &'a str,
+    pub body: &'a str,
+    pub created_at: &'a str,
+    pub viewer_did_author: bool,
+}
+
 /// Remote comment definition for test setup.
 #[derive(Clone)]
 pub struct RemoteComment<'a> {
@@ -439,6 +449,43 @@ impl GitHubMockServer {
     /// Mock a batched pull request query that also requests the latest CI state.
     pub async fn graphql_batch_pull_request_with_ci(&self, pull_request: serde_json::Value) {
         self.mount_graphql_batch_pull_request(pull_request, true)
+            .await;
+    }
+
+    /// Mock the recent repository issues query used after an ambiguous create response.
+    pub async fn graphql_recent_created_issues(&self, issues: &[RemoteCreatedIssue<'_>]) {
+        let nodes: Vec<serde_json::Value> = issues
+            .iter()
+            .map(|issue| {
+                json!({
+                    "number": issue.number,
+                    "title": issue.title,
+                    "body": issue.body,
+                    "createdAt": issue.created_at,
+                    "viewerDidAuthor": issue.viewer_did_author,
+                })
+            })
+            .collect();
+
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("viewerDidAuthor"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": { "repository": { "issues": { "nodes": nodes } } }
+            })))
+            .mount(&self.server)
+            .await;
+    }
+
+    /// Mock a GraphQL failure for recent issue reconciliation.
+    pub async fn graphql_recent_created_issues_error(&self) {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("viewerDidAuthor"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "errors": [{ "message": "query failed" }]
+            })))
+            .mount(&self.server)
             .await;
     }
 
@@ -1039,6 +1086,19 @@ impl<'a> MockIssueBuilder<'a> {
     /// Mount mock for POST /repos/{owner}/{repo}/issues (create new issue).
     pub async fn create(self) {
         self.mount_create(None).await;
+    }
+
+    /// Mock a failed create response after the request may have reached GitHub.
+    pub async fn create_error(self, status: u16) {
+        let owner = self.owner;
+        let repo = self.repo;
+        Mock::given(method("POST"))
+            .and(path(format!("/repos/{owner}/{repo}/issues")))
+            .respond_with(ResponseTemplate::new(status).set_body_json(json!({
+                "message": "response was lost"
+            })))
+            .mount(self.server)
+            .await;
     }
 
     /// Require an exact request body so create-payload regressions fail the caller's test.

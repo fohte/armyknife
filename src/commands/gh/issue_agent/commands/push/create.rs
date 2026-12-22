@@ -3,6 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
+use chrono::{DateTime, Duration, Utc};
+use serde::{Deserialize, Serialize};
 
 use super::PushArgs;
 use super::changeset::{ChangeSet, DetectOptions, IssueAddress, LocalState, RemoteState};
@@ -10,7 +12,7 @@ use crate::commands::gh::issue_agent::commands::common;
 use crate::commands::gh::issue_agent::models::{
     EditableIssueFields, Issue, IssueFrontmatter, IssueMetadata, NewIssue,
 };
-use crate::commands::gh::issue_agent::storage::IssueStorage;
+use crate::commands::gh::issue_agent::storage::{IssueContent, IssueStorage};
 use crate::infra::git::parse_repo;
 use crate::infra::github::GitHubClient;
 use crate::shared::human_in_the_loop::{
@@ -109,6 +111,13 @@ struct CreatedIssue {
     local_dir: anyhow::Result<PathBuf>,
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize)]
+struct CreateAttempt {
+    started_at: DateTime<Utc>,
+    fields: EditableIssueFields,
+    body: String,
+}
+
 /// An `Err` means no issue was received. A lost response may still have created one.
 async fn create_from_draft(
     client: &GitHubClient,
@@ -121,22 +130,66 @@ async fn create_from_draft(
     let approval = ApprovalManager::new(&issue_md_path);
     super::verify_approval_paths(std::slice::from_ref(&issue_md_path))?;
 
-    // Create issue on GitHub
-    println!();
-    println!("Creating issue on GitHub...");
+    let attempt_path = create_attempt_path(&issue_md_path);
+    let attempt = read_create_attempt(&attempt_path)?;
+    let (created, base_issue) = if let Some(attempt) = attempt {
+        let cutoff = attempt.started_at - Duration::minutes(1);
+        let recent_issues = client
+            .recent_issues_created_by_viewer(owner, repo_name, cutoff)
+            .await?;
+        let matched = recent_issues.into_iter().find(|issue| {
+            issue.viewer_did_author
+                && issue.created_at >= cutoff
+                && issue.title == attempt.fields.title
+                && crate::commands::gh::issue_agent::body_compare::bodies_equal(
+                    issue.body.as_deref().unwrap_or_default(),
+                    &attempt.body,
+                )
+        });
 
-    let created = client
-        .create_issue(
-            owner,
-            repo_name,
-            new_issue.title(),
-            &new_issue.body,
-            new_issue.labels(),
-            new_issue.assignees(),
-        )
-        .await?;
-    // Creating an issue is not idempotent, so consume approval before local steps can fail.
+        if let Some(matched) = matched {
+            if new_issue.title() != attempt.fields.title
+                || !crate::commands::gh::issue_agent::body_compare::bodies_equal(
+                    &new_issue.body,
+                    &attempt.body,
+                )
+            {
+                remove_create_attempt(&attempt_path)?;
+                let number = matched.number;
+                anyhow::bail!(
+                    "Found matching issue #{number} (https://github.com/{owner}/{repo_name}/issues/{number}), but the draft title or body has changed. Use 'a gh issue-agent pull {number} -R {owner}/{repo_name}' to continue editing it, or run this command again to create a separate issue."
+                );
+            }
+
+            let issue = client
+                .get_issue(
+                    owner,
+                    repo_name,
+                    u64::try_from(matched.number).context("invalid issue number returned")?,
+                )
+                .await?;
+            let base_issue = build_attempt_base_issue(&attempt, &issue);
+            (issue, Some(base_issue))
+        } else {
+            let attempt = CreateAttempt::from_new_issue(new_issue);
+            write_create_attempt(&attempt_path, &attempt)?;
+            println!();
+            println!("Creating issue on GitHub...");
+            let created = post_new_issue(client, owner, repo_name, new_issue).await?;
+            (created, None)
+        }
+    } else {
+        let attempt = CreateAttempt::from_new_issue(new_issue);
+        write_create_attempt(&attempt_path, &attempt)?;
+        println!();
+        println!("Creating issue on GitHub...");
+        let created = post_new_issue(client, owner, repo_name, new_issue).await?;
+        (created, None)
+    };
+
+    // Clear the local gate and retry marker as soon as the issue is known to exist.
     let _ = approval.remove();
+    remove_create_attempt(&attempt_path)?;
 
     let number = created.number;
     let mut move_started = false;
@@ -147,6 +200,7 @@ async fn create_from_draft(
         repo_name,
         new_issue,
         created,
+        base_issue.as_ref(),
         &mut move_started,
     )
     .await
@@ -165,6 +219,87 @@ async fn create_from_draft(
     })
 }
 
+impl CreateAttempt {
+    fn from_new_issue(issue: &NewIssue) -> Self {
+        Self {
+            started_at: Utc::now(),
+            fields: issue.frontmatter.fields.clone(),
+            body: issue.body.clone(),
+        }
+    }
+}
+
+fn create_attempt_path(issue_md_path: &Path) -> PathBuf {
+    issue_md_path.with_file_name("issue.md.create-attempt")
+}
+
+fn read_create_attempt(path: &Path) -> anyhow::Result<Option<CreateAttempt>> {
+    match std::fs::read_to_string(path) {
+        Ok(content) => serde_json::from_str(&content).map(Some).with_context(|| {
+            format!(
+                "Failed to parse create attempt record at {}",
+                path.display()
+            )
+        }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn write_create_attempt(path: &Path, attempt: &CreateAttempt) -> anyhow::Result<()> {
+    let serialized = serde_json::to_vec(attempt)?;
+    let temp_path = path.with_extension("create-attempt.tmp");
+    std::fs::write(&temp_path, serialized).with_context(|| {
+        format!(
+            "Failed to write create attempt record at {}",
+            path.display()
+        )
+    })?;
+    std::fs::rename(&temp_path, path)
+        .with_context(|| format!("Failed to save create attempt record at {}", path.display()))
+}
+
+fn remove_create_attempt(path: &Path) -> anyhow::Result<()> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error).with_context(|| {
+            format!(
+                "Failed to remove create attempt record at {}",
+                path.display()
+            )
+        }),
+    }
+}
+
+async fn post_new_issue(
+    client: &GitHubClient,
+    owner: &str,
+    repo_name: &str,
+    new_issue: &NewIssue,
+) -> anyhow::Result<Issue> {
+    client
+        .create_issue(
+            owner,
+            repo_name,
+            new_issue.title(),
+            &new_issue.body,
+            new_issue.labels(),
+            new_issue.assignees(),
+        )
+        .await
+        .map_err(Into::into)
+}
+
+fn build_attempt_base_issue(attempt: &CreateAttempt, issue: &Issue) -> IssueContent {
+    let mut frontmatter = IssueFrontmatter::from_issue(issue);
+    frontmatter.fields = attempt.fields.clone();
+    IssueContent {
+        frontmatter,
+        body: attempt.body.clone(),
+    }
+}
+
 /// Apply what the create API could not and move the draft to its issue directory.
 async fn sync_draft(
     client: &GitHubClient,
@@ -173,6 +308,7 @@ async fn sync_draft(
     repo_name: &str,
     new_issue: &NewIssue,
     created: Issue,
+    base_issue: Option<&IssueContent>,
     move_started: &mut bool,
 ) -> anyhow::Result<PathBuf> {
     let issue_number = u64::try_from(created.number).context("invalid issue number returned")?;
@@ -197,7 +333,8 @@ async fn sync_draft(
         allow_delete: false,
         retry_started_at: None,
     };
-    let changeset = ChangeSet::detect(&local_state, &remote_state, &detect_options)?;
+    let changeset =
+        ChangeSet::detect_with_base(&local_state, &remote_state, &detect_options, base_issue)?;
 
     // A relative path such as `.` has no parent to move into.
     let draft_dir = std::path::absolute(draft_dir)?;
@@ -377,6 +514,7 @@ mod tests {
         use super::*;
         use crate::commands::gh::issue_agent::commands::test_helpers::approve_file;
         use crate::infra::github::GitHubMockServer;
+        use crate::infra::github::mock::RemoteCreatedIssue;
         use crate::shared::human_in_the_loop::{
             ReviewDocumentActionResult, document_hash_for_content, save_action_result,
         };
@@ -402,6 +540,34 @@ mod tests {
                 .create()
                 .await;
             mock
+        }
+
+        async fn mock_lost_create_response() -> GitHubMockServer {
+            let mock = GitHubMockServer::start().await;
+            mock.repo("owner", "repo")
+                .issue(42)
+                .title("Review Screen Issue")
+                .body("Body.")
+                .create_error(502)
+                .await;
+            mock.repo("owner", "repo")
+                .issue(42)
+                .title("Review Screen Issue")
+                .body("Body.\n")
+                .labels(vec!["server-label"])
+                .get()
+                .await;
+            mock
+        }
+
+        fn matching_recent_issue(created_at: &str) -> [RemoteCreatedIssue<'_>; 1] {
+            [RemoteCreatedIssue {
+                number: 42,
+                title: "Review Screen Issue",
+                body: "Body.\n",
+                created_at,
+                viewer_did_author: true,
+            }]
         }
 
         /// Names of the entries in `dir`, sorted.
@@ -507,6 +673,191 @@ mod tests {
 
                     This is the body.
                 "}
+            );
+        }
+
+        #[rstest]
+        #[tokio::test]
+        async fn test_create_issue_retry_adopts_issue_after_lost_response() {
+            let temp = TempDir::new().unwrap();
+            let new_dir = setup_new_issue_dir(temp.path());
+            write_issue_md(&new_dir, REVIEWED_DRAFT);
+            let issue_md_path = new_dir.join("issue.md");
+            approve_file(&issue_md_path);
+
+            let mock = mock_lost_create_response().await;
+            let client = mock.client();
+            let args = make_args(None, false);
+            let first_result = run_create_with_client(&args, new_dir.clone(), &client).await;
+            let attempt_path = create_attempt_path(&issue_md_path);
+            let recent_issue = matching_recent_issue(&chrono::Utc::now().to_rfc3339());
+            mock.graphql_recent_created_issues(&recent_issue).await;
+            let retry_result = run_create_with_client(&args, new_dir.clone(), &client).await;
+
+            let saved_issue = IssueStorage::from_dir(temp.path().join("owner/repo/42"))
+                .read_issue()
+                .unwrap();
+            let requests = mock.received_requests().await;
+            assert_eq!(
+                (
+                    first_result.is_err(),
+                    retry_result.is_ok(),
+                    attempt_path.exists(),
+                    saved_issue,
+                    requests
+                        .iter()
+                        .filter(|request| request.url.path() == "/repos/owner/repo/issues")
+                        .count(),
+                    requests
+                        .iter()
+                        .filter(|request| request.url.path() == "/graphql")
+                        .count(),
+                ),
+                (
+                    true,
+                    true,
+                    false,
+                    IssueContent {
+                        frontmatter: IssueFrontmatter {
+                            fields: EditableIssueFields {
+                                title: "Review Screen Issue".to_string(),
+                                labels: vec!["server-label".to_string()],
+                                assignees: vec![],
+                                milestone: None,
+                                parent_issue: None,
+                                sub_issues: vec![],
+                            },
+                            submit: false,
+                            readonly: crate::commands::gh::issue_agent::models::ReadonlyMetadata {
+                                number: 42,
+                                state: "OPEN".to_string(),
+                                author: "testuser".to_string(),
+                                created_at: "2024-01-01T00:00:00+00:00".to_string(),
+                                updated_at: "2024-01-01T00:00:00+00:00".to_string(),
+                                last_edited_at: None,
+                            },
+                        },
+                        body: "Body.".to_string(),
+                    },
+                    1,
+                    2,
+                )
+            );
+        }
+
+        #[rstest]
+        #[tokio::test]
+        async fn test_create_review_document_issue_retry_adopts_issue_after_lost_response() {
+            let temp = TempDir::new().unwrap();
+            let new_dir = setup_new_issue_dir(temp.path());
+            write_issue_md(&new_dir, REVIEWED_DRAFT);
+            let issue_md_path = new_dir.join("issue.md");
+            approve_file(&issue_md_path);
+
+            let mock = mock_lost_create_response().await;
+            let client = mock.client();
+            let first_result =
+                create_review_document_issue(&client, &issue_md_path, "owner/repo").await;
+            let recent_issue = matching_recent_issue(&chrono::Utc::now().to_rfc3339());
+            mock.graphql_recent_created_issues(&recent_issue).await;
+            let retry_result =
+                create_review_document_issue(&client, &issue_md_path, "owner/repo").await;
+
+            let requests = mock.received_requests().await;
+            assert_eq!(
+                (
+                    first_result.is_err(),
+                    retry_result,
+                    create_attempt_path(&issue_md_path).exists(),
+                    requests
+                        .iter()
+                        .filter(|request| request.url.path() == "/repos/owner/repo/issues")
+                        .count(),
+                ),
+                (
+                    true,
+                    Ok("https://github.com/owner/repo/issues/42".to_string()),
+                    false,
+                    1,
+                )
+            );
+        }
+
+        #[rstest]
+        #[tokio::test]
+        async fn test_create_issue_retry_keeps_attempt_when_lookup_fails() {
+            let temp = TempDir::new().unwrap();
+            let new_dir = setup_new_issue_dir(temp.path());
+            write_issue_md(&new_dir, REVIEWED_DRAFT);
+            let issue_md_path = new_dir.join("issue.md");
+            approve_file(&issue_md_path);
+
+            let mock = mock_lost_create_response().await;
+            let client = mock.client();
+            let args = make_args(None, false);
+            let _ = run_create_with_client(&args, new_dir.clone(), &client).await;
+            mock.graphql_recent_created_issues_error().await;
+            let retry_result = run_create_with_client(&args, new_dir.clone(), &client).await;
+            let requests = mock.received_requests().await;
+
+            assert_eq!(
+                (
+                    retry_result.unwrap_err().to_string(),
+                    create_attempt_path(&issue_md_path).exists(),
+                    requests
+                        .iter()
+                        .filter(|request| request.url.path() == "/repos/owner/repo/issues")
+                        .count(),
+                ),
+                ("GraphQL error: query failed".to_string(), true, 1)
+            );
+        }
+
+        #[rstest]
+        #[tokio::test]
+        async fn test_create_issue_retry_with_changed_draft_clears_attempt() {
+            let temp = TempDir::new().unwrap();
+            let new_dir = setup_new_issue_dir(temp.path());
+            write_issue_md(&new_dir, REVIEWED_DRAFT);
+            let issue_md_path = new_dir.join("issue.md");
+            approve_file(&issue_md_path);
+
+            let mock = mock_lost_create_response().await;
+            let client = mock.client();
+            let args = make_args(None, false);
+            let _ = run_create_with_client(&args, new_dir.clone(), &client).await;
+            write_issue_md(
+                &new_dir,
+                indoc! {"
+                    ---
+                    title: Edited Draft
+                    submit: true
+                    ---
+
+                    Edited body.
+                "},
+            );
+            approve_file(&issue_md_path);
+            let recent_issue = matching_recent_issue(&chrono::Utc::now().to_rfc3339());
+            mock.graphql_recent_created_issues(&recent_issue).await;
+            let retry_result = run_create_with_client(&args, new_dir.clone(), &client).await;
+            let attempt_exists_after_conflict = create_attempt_path(&issue_md_path).exists();
+            let next_result = run_create_with_client(&args, new_dir, &client).await;
+            let requests = mock.received_requests().await;
+
+            assert_eq!(
+                (
+                    retry_result.unwrap_err().to_string(),
+                    attempt_exists_after_conflict,
+                    next_result.is_err(),
+                    requests.iter().filter(|request| request.url.path() == "/repos/owner/repo/issues").count(),
+                ),
+                (
+                    "Found matching issue #42 (https://github.com/owner/repo/issues/42), but the draft title or body has changed. Use 'a gh issue-agent pull 42 -R owner/repo' to continue editing it, or run this command again to create a separate issue.".to_string(),
+                    false,
+                    true,
+                    2,
+                )
             );
         }
 
