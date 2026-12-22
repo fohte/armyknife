@@ -6,6 +6,7 @@ import type {
   CommandOutputRefresh,
   CommandOutputStart,
 } from '#components/command-result-message'
+import { EndedQuestionCard } from '#components/ended-question-card'
 import { FileAttachmentCard } from '#components/file-attachment-card'
 import { MarkdownMessage } from '#components/markdown-message'
 import { MessageActions } from '#components/message-actions'
@@ -279,6 +280,9 @@ export function renderConversationMessage({
     )
   }
   if (message.type === 'question') {
+    if (message.cancelled === true) {
+      return <EndedQuestionCard questions={message.questions} />
+    }
     const unanswered = message.questions.every(
       (question) => question.answer === null,
     )
@@ -294,12 +298,9 @@ export function renderConversationMessage({
           ? {}
           : { requestId: message.requestId })}
         questions={message.questions}
-        cancelled={message.cancelled === true}
         canAnswer={canAnswer}
         isMobile={isMobile}
-        showTerminalFallback={
-          message.cancelled !== true && unanswered && actionsReady && !canAnswer
-        }
+        showTerminalFallback={unanswered && actionsReady && !canAnswer}
         canOpenInTerminal={actions?.openInTerminal === true}
         openInTerminalStatus={openInTerminalStatus}
         onAnswer={(answers) =>
