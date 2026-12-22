@@ -366,6 +366,7 @@ mod tests {
 
     struct ExitedReviewEditorRunner {
         saved_document: String,
+        raw_status: i32,
     }
 
     impl ReviewEditorRunner for ExitedReviewEditorRunner {
@@ -378,7 +379,7 @@ mod tests {
             std::fs::write(document_path, &self.saved_document)?;
             use std::os::unix::process::ExitStatusExt;
             Ok(ReviewEditorOutcome::Exited(
-                std::process::ExitStatus::from_raw(0),
+                std::process::ExitStatus::from_raw(self.raw_status),
             ))
         }
     }
@@ -572,7 +573,13 @@ mod tests {
     }
 
     #[rstest]
-    fn editor_exit_runs_the_regular_review_handler(review_document: ReviewDocumentFixture) {
+    #[case::successful_exit(0, true)]
+    #[case::signal_exit(libc::SIGTERM, false)]
+    fn editor_exit_status_controls_handler_and_signals_done_fifo(
+        #[case] raw_status: i32,
+        #[case] should_call_handler: bool,
+        review_document: ReviewDocumentFixture,
+    ) {
         let document_path = review_document.path;
         let saved_document = indoc! {"
             ---
@@ -585,14 +592,21 @@ mod tests {
             .expect("review process should be registered");
         let runner = ExitedReviewEditorRunner {
             saved_document: saved_document.to_string(),
+            raw_status,
         };
+        let finish_fifo_path = super::super::finish_request_fifo_path(&document_path);
+        create_fifo_at_path(&finish_fifo_path).expect("finish FIFO should be created");
+        let done_fifo_path = document_path.with_extension("done");
+        create_fifo_at_path(&done_fifo_path).expect("done FIFO should be created");
+        let mut done_reader = open_fifo_reader(&done_fifo_path).expect("done reader should open");
+        let mut done_signal = FifoSignalGuard::new(&done_fifo_path);
         let completed_documents = Arc::new(std::sync::Mutex::new(Vec::new()));
         let watch_web_documents = Arc::new(std::sync::Mutex::new(Vec::new()));
         let finished_documents = Arc::new(std::sync::Mutex::new(Vec::new()));
         let handler = FinishTestHandler {
             completed_documents: completed_documents.clone(),
             watch_web_documents: watch_web_documents.clone(),
-            finished_documents,
+            finished_documents: finished_documents.clone(),
             fail_watch_web: false,
         };
 
@@ -601,11 +615,16 @@ mod tests {
             None,
             &handler,
             &runner,
-            None,
+            Some(&finish_fifo_path),
             &cleanup_guard,
-            None,
+            Some(&mut done_signal),
         )
         .map_err(|error| error.to_string());
+        drop(done_signal);
+        let mut done_signal_byte = [0_u8; 1];
+        let done_bytes_read = done_reader
+            .read(&mut done_signal_byte)
+            .expect("review process should signal completion");
         let completed_documents = completed_documents
             .lock()
             .expect("editor completion observations should be readable")
@@ -614,13 +633,34 @@ mod tests {
             .lock()
             .expect("watch-web completion observations should be readable")
             .clone();
+        let finished_documents = finished_documents
+            .lock()
+            .expect("finished document observations should be readable")
+            .clone();
+        let expected_completed_documents = if should_call_handler {
+            vec![(document_path, true, saved_document.to_string())]
+        } else {
+            Vec::new()
+        };
 
         assert_eq!(
-            (result, completed_documents, watch_web_documents),
+            (
+                result,
+                completed_documents,
+                watch_web_documents,
+                finished_documents,
+                done_bytes_read,
+                done_signal_byte,
+                finish_fifo_path.exists(),
+            ),
             (
                 Ok(()),
-                vec![(document_path, true, saved_document.to_string())],
+                expected_completed_documents,
                 Vec::new(),
+                Vec::new(),
+                1,
+                *b"0",
+                false,
             ),
         );
     }
