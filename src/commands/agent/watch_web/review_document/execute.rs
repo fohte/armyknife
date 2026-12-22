@@ -16,7 +16,7 @@ use super::related_issue_titles::IssueTitleLookup;
 use super::{
     ReviewDocumentActionRegistry as ActionRegistry, ReviewDocumentEditLock,
     ReviewDocumentEditRequest, ReviewDocumentRoots, ReviewDocumentSummary, ReviewQueueLoader,
-    SessionLoader, active_review_document, save,
+    SessionLoader, find_review_document, save,
 };
 use crate::commands::ai::pr_draft::{ExpectedPullRequestTarget, ExpectedPullRequestTargetMismatch};
 pub(super) use crate::shared::human_in_the_loop::ReviewDocumentAction;
@@ -123,7 +123,7 @@ impl IntoResponse for ReviewDocumentActionError {
 }
 
 pub(super) async fn execute_review_document(
-    State((load_session, load_review_queue, edit_lock, roots, actions, _, _)): State<(
+    State((load_session, _, edit_lock, roots, actions, _, _)): State<(
         SessionLoader,
         ReviewQueueLoader,
         ReviewDocumentEditLock,
@@ -177,11 +177,11 @@ pub(super) async fn execute_review_document(
                         StatusCode::INTERNAL_SERVER_ERROR
                     })?
                     .ok_or(StatusCode::NOT_FOUND)?;
-                let queue = load_review_queue(&session);
-                let marker = active_review_document(&session, queue.clone())
-                    .filter(|marker| marker.id == request.id)
+                let marker = find_review_document(&session, &request.id)
+                    .filter(|marker| LockGuard::is_locked(&marker.path))
                     .ok_or(StatusCode::NOT_FOUND)?;
-                let summary = super::summary_for_marker(&session, &marker, queue, &roots);
+                // Actions read only the kind and target, so the editor ID is not needed.
+                let summary = super::summary_for_editor(&marker, None, &roots, &session.cwd);
                 validate_action(summary.kind, request.action)?;
                 validate_expected_pr_target(request.action, request.expected_pull_request_target)?;
                 let frontmatter =
@@ -189,7 +189,6 @@ pub(super) async fn execute_review_document(
                 clear_previous_action_result(&marker.path)?;
                 let saved_revision = save::save_document_for_session(
                     load_session.clone(),
-                    load_review_queue.clone(),
                     session_id.clone(),
                     ReviewDocumentEditRequest {
                         id: request.id.clone(),
@@ -233,7 +232,6 @@ pub(super) async fn execute_review_document(
                 } else {
                     let saved_revision = save::save_document_for_session(
                         load_session.clone(),
-                        load_review_queue.clone(),
                         session_id.clone(),
                         ReviewDocumentEditRequest {
                             id: request.id.clone(),
@@ -267,11 +265,10 @@ pub(super) async fn execute_review_document(
                     StatusCode::INTERNAL_SERVER_ERROR
                 })?
                 .ok_or(StatusCode::NOT_FOUND)?;
-            let queue = load_review_queue(&session);
-            let marker = active_review_document(&session, queue.clone())
-                .filter(|marker| marker.id == request.id)
+            let marker = find_review_document(&session, &request.id)
+                .filter(|marker| LockGuard::is_locked(&marker.path))
                 .ok_or(StatusCode::NOT_FOUND)?;
-            let summary = super::summary_for_marker(&session, &marker, queue, &roots);
+            let summary = super::summary_for_editor(&marker, None, &roots, &session.cwd);
             validate_action(summary.kind, request.action)?;
             validate_expected_pr_target(request.action, request.expected_pull_request_target)?;
             let frontmatter =
@@ -279,7 +276,6 @@ pub(super) async fn execute_review_document(
             clear_previous_action_result(&marker.path)?;
             let saved_revision = save::save_document_for_session(
                 load_session.clone(),
-                load_review_queue.clone(),
                 session_id.clone(),
                 ReviewDocumentEditRequest {
                     id: request.id.clone(),

@@ -318,10 +318,7 @@ async fn get_review_document_by_id(
             })?
             .ok_or(StatusCode::NOT_FOUND)?;
         let queue = load_review_queue(&session);
-        let Some(marker) = review_document_markers(&session)
-            .into_iter()
-            .find(|marker| marker.id == document_id)
-        else {
+        let Some(marker) = find_review_document(&session, &document_id) else {
             return Err(StatusCode::NOT_FOUND);
         };
         let summary = summary_for_marker(&session, &marker, queue.clone(), &roots);
@@ -343,7 +340,7 @@ async fn get_review_document_by_id(
 }
 
 async fn save_review_document(
-    State((load_session, load_review_queue, edit_lock, _, _, _, _)): State<(
+    State((load_session, _, edit_lock, _, _, _, _)): State<(
         SessionLoader,
         ReviewQueueLoader,
         ReviewDocumentEditLock,
@@ -356,10 +353,9 @@ async fn save_review_document(
     axum::Json(request): axum::Json<ReviewDocumentEditRequest>,
 ) -> Result<axum::Json<ReviewDocumentSaved>, StatusCode> {
     let _edit_guard = edit_lock.lock().await;
-    let revision =
-        save::save_document_for_session(load_session, load_review_queue, session_id, request, None)
-            .await
-            .map_err(save::ReviewDocumentSaveError::status_code)?;
+    let revision = save::save_document_for_session(load_session, session_id, request, None)
+        .await
+        .map_err(save::ReviewDocumentSaveError::status_code)?;
     Ok(axum::Json(ReviewDocumentSaved {
         success: true,
         revision,
@@ -367,7 +363,7 @@ async fn save_review_document(
 }
 
 async fn finish_review_document(
-    State((load_session, load_review_queue, edit_lock, _, _, _, _)): State<(
+    State((load_session, _, edit_lock, _, _, _, _)): State<(
         SessionLoader,
         ReviewQueueLoader,
         ReviewDocumentEditLock,
@@ -380,15 +376,9 @@ async fn finish_review_document(
     axum::Json(request): axum::Json<ReviewDocumentEditRequest>,
 ) -> Result<axum::Json<ReviewDocumentSaved>, StatusCode> {
     let _edit_guard = edit_lock.lock().await;
-    let revision = save::save_document_for_session(
-        load_session,
-        load_review_queue,
-        session_id,
-        request,
-        Some(b'0'),
-    )
-    .await
-    .map_err(save::ReviewDocumentSaveError::status_code)?;
+    let revision = save::save_document_for_session(load_session, session_id, request, Some(b'0'))
+        .await
+        .map_err(save::ReviewDocumentSaveError::status_code)?;
     Ok(axum::Json(ReviewDocumentSaved {
         success: true,
         revision,
@@ -396,7 +386,7 @@ async fn finish_review_document(
 }
 
 async fn save_review_document_by_id(
-    State((load_session, load_review_queue, edit_lock, _, _, _, _)): State<(
+    State((load_session, _, edit_lock, _, _, _, _)): State<(
         SessionLoader,
         ReviewQueueLoader,
         ReviewDocumentEditLock,
@@ -410,7 +400,6 @@ async fn save_review_document_by_id(
 ) -> Result<axum::Json<ReviewDocumentSaved>, StatusCode> {
     save_review_document_for_id(
         load_session,
-        load_review_queue,
         edit_lock,
         session_id,
         document_id,
@@ -421,7 +410,7 @@ async fn save_review_document_by_id(
 }
 
 async fn finish_review_document_by_id(
-    State((load_session, load_review_queue, edit_lock, _, _, _, _)): State<(
+    State((load_session, _, edit_lock, _, _, _, _)): State<(
         SessionLoader,
         ReviewQueueLoader,
         ReviewDocumentEditLock,
@@ -435,7 +424,6 @@ async fn finish_review_document_by_id(
 ) -> Result<axum::Json<ReviewDocumentSaved>, StatusCode> {
     save_review_document_for_id(
         load_session,
-        load_review_queue,
         edit_lock,
         session_id,
         document_id,
@@ -447,7 +435,6 @@ async fn finish_review_document_by_id(
 
 async fn save_review_document_for_id(
     load_session: SessionLoader,
-    load_review_queue: ReviewQueueLoader,
     edit_lock: ReviewDocumentEditLock,
     session_id: String,
     document_id: String,
@@ -458,15 +445,10 @@ async fn save_review_document_for_id(
         return Err(StatusCode::CONFLICT);
     }
     let _edit_guard = edit_lock.lock().await;
-    let revision = save::save_document_for_session(
-        load_session,
-        load_review_queue,
-        session_id,
-        request,
-        finish_signal,
-    )
-    .await
-    .map_err(save::ReviewDocumentSaveError::status_code)?;
+    let revision =
+        save::save_document_for_session(load_session, session_id, request, finish_signal)
+            .await
+            .map_err(save::ReviewDocumentSaveError::status_code)?;
     Ok(axum::Json(ReviewDocumentSaved {
         success: true,
         revision,
@@ -556,10 +538,17 @@ fn summary_for_editor(
     session_cwd: &std::path::Path,
 ) -> ReviewDocumentSummary {
     let is_editor = editor_id == Some(marker.id.as_str());
-    let request_fifo = finish_request_fifo_path(&marker.path);
-    let can_save = is_editor && save::is_fifo(&request_fifo);
+    // Not limited to the editor in the floating pane: hidden editors keep running.
+    let can_save = LockGuard::is_locked(&marker.path)
+        && save::is_fifo(&finish_request_fifo_path(&marker.path));
     let can_finish = can_save && save::is_fifo(&finish_ack_fifo_path(&marker.path));
     summarize(roots, marker, session_cwd, is_editor, can_save, can_finish)
+}
+
+fn find_review_document(session: &Session, id: &str) -> Option<ReviewDocumentMarker> {
+    review_document_markers(session)
+        .into_iter()
+        .find(|marker| marker.id == id)
 }
 
 fn active_review_document(
@@ -864,17 +853,45 @@ mod tests {
         assert_eq!(result, 0, "fixture FIFO should be created");
     }
 
+    /// Creates a draft with the FIFOs that a running review keeps next to it.
+    fn create_review_files(path: &Path, body: &str) {
+        std::fs::write(path, body).expect("fixture document should be written");
+        #[cfg(unix)]
+        {
+            create_fixture_fifo(&finish_request_fifo_path(path));
+            create_fixture_fifo(&finish_ack_fifo_path(path));
+        }
+    }
+
+    fn add_live_review(
+        session: &mut Session,
+        path: &Path,
+        id: &str,
+        queue_key: Option<&str>,
+        body: &str,
+    ) -> LockGuard {
+        create_review_files(path, body);
+        session
+            .pending_human_review_ids
+            .insert(review_marker(id, path, 2, queue_key));
+        LockGuard::acquire(path).expect("fixture review lock should be acquired")
+    }
+
+    /// A draft whose editor was killed: the FIFOs stay behind without a lock.
+    #[fixture]
+    fn exited_review_document() -> (TempDir, PathBuf, Session) {
+        let temp_dir = TempDir::new().expect("fixture directory should be created");
+        let document_path = temp_dir.path().join("fixture-document.md");
+        create_review_files(&document_path, "Original body.");
+        let session = session_with_review(&document_path);
+        (temp_dir, document_path, session)
+    }
+
     #[fixture]
     fn active_review_document() -> ActiveReviewDocument {
         let temp_dir = TempDir::new().expect("fixture directory should be created");
         let document_path = temp_dir.path().join("fixture-document.md");
-        std::fs::write(&document_path, "Original body.")
-            .expect("fixture document should be written");
-        #[cfg(unix)]
-        {
-            create_fixture_fifo(&finish_request_fifo_path(&document_path));
-            create_fixture_fifo(&finish_ack_fifo_path(&document_path));
-        }
+        create_review_files(&document_path, "Original body.");
         let session = session_with_review(&document_path);
         let review_lock =
             LockGuard::acquire(&document_path).expect("fixture review lock should be acquired");
@@ -1161,16 +1178,14 @@ mod tests {
             .temp_dir
             .path()
             .join("queued-document.md");
-        std::fs::write(&queued_path, "Queued body.").expect("queued document should be written");
-        let _queued_lock =
-            LockGuard::acquire(&queued_path).expect("queued review lock should be acquired");
         let mut session = active_review_document.session;
-        session.pending_human_review_ids.insert(review_marker(
-            "queued-review",
+        let _queued_lock = add_live_review(
+            &mut session,
             &queued_path,
-            2,
+            "queued-review",
             None,
-        ));
+            "Queued body.",
+        );
         let app = router_with_session_loader(move |_| Ok(Some(session.clone())));
         let response = app
             .oneshot(
@@ -1207,8 +1222,8 @@ mod tests {
                         "kind": "draft",
                         "target": { "path": "queued-document.md" },
                         "isEditor": false,
-                        "canSave": false,
-                        "canFinish": false,
+                        "canSave": true,
+                        "canFinish": true,
                     },
                 ]),
             ),
@@ -1533,16 +1548,14 @@ mod tests {
             .temp_dir
             .path()
             .join("queued-document.md");
-        std::fs::write(&queued_path, "Queued body.").expect("queued document should be written");
-        let _queued_lock =
-            LockGuard::acquire(&queued_path).expect("queued review lock should be acquired");
         let mut session = active_review_document.session;
-        session.pending_human_review_ids.insert(review_marker(
-            "queued-review",
+        let _queued_lock = add_live_review(
+            &mut session,
             &queued_path,
-            2,
+            "queued-review",
             None,
-        ));
+            "Queued body.",
+        );
         let app = router_with_session_loader(move |_| Ok(Some(session.clone())));
         let response = app
             .oneshot(
@@ -1573,41 +1586,189 @@ mod tests {
                     "kind": "draft",
                     "target": { "path": "queued-document.md" },
                     "isEditor": false,
-                    "canSave": false,
-                    "canFinish": false,
+                    "canSave": true,
+                    "canFinish": true,
                 }),
             ),
         );
     }
 
+    async fn save_by_id(app: &axum::Router, id: &str, path: &Path, body: &str) -> StatusCode {
+        app.clone()
+            .oneshot(
+                Request::post(format!(
+                    "/sessions/fixture-session/review-documents/{id}/save"
+                ))
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "id": id,
+                        "revision": current_revision(path),
+                        "frontmatter": null,
+                        "body": body,
+                    })
+                    .to_string(),
+                ))
+                .expect("request should be valid"),
+            )
+            .await
+            .expect("request should complete")
+            .status()
+    }
+
+    fn read_documents(first: &Path, second: &Path) -> (String, String) {
+        (
+            std::fs::read_to_string(first).expect("first document should be readable"),
+            std::fs::read_to_string(second).expect("second document should be readable"),
+        )
+    }
+
+    #[cfg(unix)]
     #[rstest]
+    #[case::floating_pane_closed(ReviewDocumentQueue::Managed(None), false)]
+    #[case::first_draft_shown(
+        ReviewDocumentQueue::Managed(Some("first-session".to_string())),
+        true
+    )]
+    #[case::queue_unreadable(ReviewDocumentQueue::Unavailable, false)]
     #[tokio::test]
-    async fn rejects_saving_a_queued_document_by_id(active_review_document: ActiveReviewDocument) {
-        let queued_path = active_review_document
+    async fn saves_every_live_draft_whatever_tmux_shows(
+        #[case] queue: ReviewDocumentQueue,
+        #[case] first_is_editor: bool,
+        active_review_document: ActiveReviewDocument,
+    ) {
+        let first_path = active_review_document.document_path;
+        let second_path = active_review_document
             .temp_dir
             .path()
-            .join("queued-document.md");
-        std::fs::write(&queued_path, "Queued body.").expect("queued document should be written");
-        let _queued_lock =
-            LockGuard::acquire(&queued_path).expect("queued review lock should be acquired");
+            .join("second-document.md");
         let mut session = active_review_document.session;
-        session.pending_human_review_ids.insert(review_marker(
-            "queued-review",
-            &queued_path,
-            2,
-            None,
-        ));
+        session.pending_human_review_ids = BTreeSet::from([review_marker(
+            "first-review",
+            &first_path,
+            1,
+            Some("first-session"),
+        )]);
+        let _second_lock = add_live_review(
+            &mut session,
+            &second_path,
+            "second-review",
+            Some("second-session"),
+            "Second body.",
+        );
+        let app = router_with_loaders(move |_| Ok(Some(session.clone())), move |_| queue.clone());
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get("/sessions/fixture-session/review-documents")
+                    .body(Body::empty())
+                    .expect("request should be valid"),
+            )
+            .await
+            .expect("request should complete");
+        let list = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("response body should be read");
+        let second_status = save_by_id(&app, "second-review", &second_path, "Second edited.").await;
+        let after_second_save = read_documents(&first_path, &second_path);
+        let first_status = save_by_id(&app, "first-review", &first_path, "First edited.").await;
+        let after_first_save = read_documents(&first_path, &second_path);
+
+        assert_eq!(
+            (
+                serde_json::from_slice::<serde_json::Value>(&list)
+                    .expect("response should be JSON"),
+                second_status,
+                after_second_save,
+                first_status,
+                after_first_save,
+            ),
+            (
+                serde_json::json!([
+                    {
+                        "id": "first-review",
+                        "kind": "draft",
+                        "target": { "path": "fixture-document.md" },
+                        "isEditor": first_is_editor,
+                        "canSave": true,
+                        "canFinish": true,
+                    },
+                    {
+                        "id": "second-review",
+                        "kind": "draft",
+                        "target": { "path": "second-document.md" },
+                        "isEditor": false,
+                        "canSave": true,
+                        "canFinish": true,
+                    },
+                ]),
+                StatusCode::OK,
+                ("Original body.".to_string(), "Second edited.".to_string()),
+                StatusCode::OK,
+                ("First edited.".to_string(), "Second edited.".to_string()),
+            ),
+        );
+    }
+
+    #[cfg(unix)]
+    #[rstest]
+    #[tokio::test]
+    async fn lists_a_draft_whose_editor_has_exited_as_read_only(
+        exited_review_document: (TempDir, PathBuf, Session),
+    ) {
+        let (_temp_dir, _, session) = exited_review_document;
         let app = router_with_session_loader(move |_| Ok(Some(session.clone())));
         let response = app
             .oneshot(
-                Request::post("/sessions/fixture-session/review-documents/queued-review/save")
+                Request::get("/sessions/fixture-session/review-documents")
+                    .body(Body::empty())
+                    .expect("request should be valid"),
+            )
+            .await
+            .expect("request should complete");
+        let body = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("response body should be read");
+
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).expect("response should be JSON"),
+            serde_json::json!([{
+                "id": "fixture-review",
+                "kind": "draft",
+                "target": { "path": "fixture-document.md" },
+                "isEditor": false,
+                "canSave": false,
+                "canFinish": false,
+            }]),
+        );
+    }
+
+    #[cfg(unix)]
+    #[rstest]
+    #[case::save_to_an_exited_editor("save", "fixture-review")]
+    #[case::finish_an_exited_editor("finish", "fixture-review")]
+    #[case::action_on_an_exited_editor("action", "fixture-review")]
+    #[case::action_on_an_unknown_draft("action", "unknown-review")]
+    #[tokio::test]
+    async fn returns_not_found_without_an_editor_to_take_the_request(
+        #[case] route: &str,
+        #[case] document_id: &str,
+        exited_review_document: (TempDir, PathBuf, Session),
+    ) {
+        let (_temp_dir, document_path, session) = exited_review_document;
+        let app = router_with_session_loader(move |_| Ok(Some(session.clone())));
+        let response = app
+            .oneshot(
+                Request::post(format!("/sessions/fixture-session/review-document/{route}"))
                     .header("content-type", "application/json")
                     .body(Body::from(
                         serde_json::json!({
-                            "id": "queued-review",
-                            "revision": current_revision(&queued_path),
-                            "frontmatter": null,
-                            "body": "Changed body.",
+                            "id": document_id,
+                            "revision": current_revision(&document_path),
+                            "frontmatter": { "submit": false },
+                            "body": "Must not be saved.",
+                            "action": "post_comment",
                         })
                         .to_string(),
                     ))
@@ -1619,9 +1780,10 @@ mod tests {
         assert_eq!(
             (
                 response.status(),
-                std::fs::read_to_string(&queued_path).expect("queued document should be readable"),
+                std::fs::read_to_string(&document_path)
+                    .expect("fixture document should be readable"),
             ),
-            (StatusCode::CONFLICT, "Queued body.".to_string()),
+            (StatusCode::NOT_FOUND, "Original body.".to_string()),
         );
     }
 
@@ -1878,13 +2040,15 @@ mod tests {
     async fn rejects_a_stale_revision_without_overwriting_the_document(
         active_review_document: ActiveReviewDocument,
         #[case] action: &str,
+        #[values(ReviewDocumentQueue::Unmanaged, ReviewDocumentQueue::Managed(None))]
+        queue: ReviewDocumentQueue,
     ) {
         let document_path = active_review_document.document_path;
         let revision = current_revision(&document_path);
         std::fs::write(&document_path, "Latest body from another editor.")
             .expect("latest document should be written");
         let session = active_review_document.session;
-        let app = router_with_session_loader(move |_| Ok(Some(session.clone())));
+        let app = router_with_loaders(move |_| Ok(Some(session.clone())), move |_| queue.clone());
         let response = app
             .oneshot(
                 Request::post(format!(
@@ -2181,7 +2345,7 @@ mod tests {
         "Issue body updated."
     )]
     #[tokio::test]
-    async fn web_action_result_is_saved_for_each_review_document(
+    async fn web_action_on_a_hidden_draft_saves_its_result(
         #[case] kind: &str,
         #[case] action: &str,
         #[case] relative_path: &str,
@@ -2222,7 +2386,7 @@ mod tests {
         let executor_result_message = result_message.to_owned();
         let app = router_with_injected_action_executor(
             move |_| Ok(Some(session.clone())),
-            |_| ReviewDocumentQueue::Unmanaged,
+            |_| ReviewDocumentQueue::Managed(None),
             roots,
             Arc::new(move |_| {
                 let result_message = executor_result_message.clone();
@@ -2584,8 +2748,16 @@ mod tests {
 
     #[cfg(unix)]
     #[rstest]
+    #[case::shown_in_tmux(
+        ReviewDocumentQueue::Managed(Some("fixture-editor-session".to_string()))
+    )]
+    #[case::another_draft_shown(
+        ReviewDocumentQueue::Managed(Some("other-editor-session".to_string()))
+    )]
+    #[case::floating_pane_closed(ReviewDocumentQueue::Managed(None))]
     #[tokio::test]
     async fn finish_saves_then_signals_review_process_without_signaling_done_fifo(
+        #[case] queue: ReviewDocumentQueue,
         active_review_document: ActiveReviewDocument,
     ) {
         use std::io::Read;
@@ -2608,6 +2780,10 @@ mod tests {
             .custom_flags(libc::O_NONBLOCK)
             .open(&done_fifo_path)
             .expect("done FIFO reader should be opened");
+        let other_path = active_review_document
+            .temp_dir
+            .path()
+            .join("other-document.md");
         let mut session = active_review_document.session;
         session.pending_human_review_ids = BTreeSet::from([review_marker(
             "fixture-review",
@@ -2615,10 +2791,14 @@ mod tests {
             1,
             Some("fixture-editor-session"),
         )]);
-        let app = router_with_loaders(
-            move |_| Ok(Some(session.clone())),
-            |_| ReviewDocumentQueue::Managed(Some("fixture-editor-session".to_string())),
+        let _other_lock = add_live_review(
+            &mut session,
+            &other_path,
+            "other-review",
+            Some("other-editor-session"),
+            "Other body.",
         );
+        let app = router_with_loaders(move |_| Ok(Some(session.clone())), move |_| queue.clone());
         let request =
             Request::post("/sessions/fixture-session/review-documents/fixture-review/finish")
                 .header("content-type", "application/json")
@@ -2672,6 +2852,7 @@ mod tests {
                 serde_json::from_slice::<serde_json::Value>(&body)
                     .expect("response should be JSON"),
                 std::fs::read_to_string(&document_path).expect("saved document should be readable"),
+                std::fs::read_to_string(&other_path).expect("other document should be readable"),
                 document_when_signaled,
                 finish_bytes_read,
                 finish_signal,
@@ -2685,6 +2866,7 @@ mod tests {
                     "revision": current_revision(&document_path),
                 }),
                 "Saved before review closes.".to_string(),
+                "Other body.".to_string(),
                 "Saved before review closes.".to_string(),
                 1,
                 *b"0",
