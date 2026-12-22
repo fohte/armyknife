@@ -11,15 +11,15 @@ use chrono::{DateTime, Utc};
 use super::super::dead_sessions::{self, Liveness};
 use super::super::pause::{RETRY_AFTER, after};
 use super::super::{
-    codex_turn_status, crit_cleanup, merged_close, orphan_timeout, review_marker_cleanup,
-    tmpdir_cleanup, undelivered_redelivery, with_live_probe,
+    crit_cleanup, merged_close, review_marker_cleanup, tmpdir_cleanup, undelivered_redelivery,
+    with_live_probe,
 };
+use super::check_codex_turns;
 use super::jobs::{Jobs, Pass};
 use crate::commands::agent::bg_tasks;
 use crate::commands::agent::crit::daemon_registry::live_crit_pids_for_ports;
-use crate::commands::agent::session_status::load_session_with_bg_run_status;
+use crate::commands::agent::session_status::include_pending_status_in;
 use crate::commands::agent::store;
-use crate::commands::agent::tmux_sync::LiveTmuxStatusSyncer;
 use crate::commands::agent::types::{Session, SessionStatus};
 use crate::infra::process::is_process_alive;
 use crate::shared::config::Config;
@@ -36,8 +36,8 @@ pub(super) struct Dirs {
     pub tmp: PathBuf,
 }
 
-/// What of a session decides which passes a change to it calls for. The sets are
-/// empty and the flags unset for what does not apply to an unlisted session.
+/// What of a session decides which passes a change to it calls for. An unlisted
+/// session still has `unheld_reviews`, as review markers are cleared even for it.
 struct Seen {
     status: SessionStatus,
     /// The pane of the process the session claims to have.
@@ -174,19 +174,7 @@ impl Followups {
             return;
         }
         // Before the pause, so that a failed turn still reaches its parent.
-        if let Err(error) = codex_turn_status::mark_finished_codex_sessions(
-            &self.dirs.sessions,
-            &LiveTmuxStatusSyncer,
-            self.dry_run,
-            orphan_timeout(config),
-            &config.agent,
-            Some(&due),
-        ) {
-            tracing::warn!(
-                event = "agent.sweep.codex_status_failed",
-                error = %format!("{error:#}"),
-            );
-        }
+        check_codex_turns(&self.dirs.sessions, self.dry_run, config, &due);
         let checked = with_live_probe(|probe| {
             for id in &due {
                 let found =
@@ -229,6 +217,10 @@ impl Followups {
             Some(&due),
         );
         retry_if_failed(&mut self.jobs, cleared, Pass::ReviewMarkers, &due, now);
+        // A kept marker can have gained a holder, with no record changing.
+        for session in self.load(Pass::ReviewMarkers, &due, now) {
+            self.watch_review_owners(&session);
+        }
     }
 
     fn clear_crit_links(&mut self, now: DateTime<Utc>, exited: &[u32]) {
@@ -250,16 +242,15 @@ impl Followups {
         if due.is_empty() {
             return;
         }
-        let kept = tmpdir_cleanup::remove_agent_tmpdirs_of(
+        let left = tmpdir_cleanup::remove_agent_tmpdirs_of(
             &self.dirs.tmp,
             &self.dirs.sessions,
             &due,
             self.dry_run,
         );
-        let kept = retry_if_failed(&mut self.jobs, kept, Pass::Tmpdir, &due, now);
-        for (id, removable_at) in kept.into_iter().flatten() {
-            self.jobs
-                .run_at(Pass::Tmpdir, &id, Some(removable_at.into()));
+        let left = retry_if_failed(&mut self.jobs, left, Pass::Tmpdir, &due, now);
+        for (id, again_at) in left.into_iter().flatten() {
+            self.jobs.run_at(Pass::Tmpdir, &id, Some(again_at.into()));
         }
     }
 
@@ -272,9 +263,14 @@ impl Followups {
             self.dry_run,
             &config.agent,
             || {
-                due.iter()
-                    .filter_map(|id| load_session_with_bg_run_status(id).transpose())
-                    .collect()
+                let mut sessions = Vec::new();
+                for id in &due {
+                    if let Some(mut session) = store::load_session_from(&self.dirs.sessions, id)? {
+                        include_pending_status_in(&mut session, &self.dirs.bg_tasks);
+                        sessions.push(session);
+                    }
+                }
+                Ok(sessions)
             },
         )
         .await;
@@ -433,8 +429,20 @@ mod tests {
 
     use super::*;
     use crate::commands::agent::test_support::deferred_stop_delegate;
+    use crate::shared::human_in_the_loop::LockGuard;
 
     const SESSION_ID: &str = "fixture-delegate";
+
+    /// Records a background task of `SESSION_ID` run by `worker_pid`.
+    fn write_task_marker(root: &Path, worker_pid: u32) -> PathBuf {
+        let task_dir = root
+            .join("bg-tasks")
+            .join(crate::shared::hex::encode(SESSION_ID.as_bytes()));
+        fs::create_dir_all(&task_dir).expect("create task dir");
+        let marker = task_dir.join("fixture-task.pending");
+        fs::write(&marker, json!({ "worker_pid": worker_pid }).to_string()).expect("write marker");
+        marker
+    }
 
     fn followups(root: &Path) -> Followups {
         Followups::new(
@@ -602,16 +610,7 @@ mod tests {
         let now = Utc::now();
         let paused = with_status(SessionStatus::Paused);
         followups.restore(&paused, true, now);
-        let task_dir = root
-            .path()
-            .join("bg-tasks")
-            .join(crate::shared::hex::encode(SESSION_ID.as_bytes()));
-        fs::create_dir_all(&task_dir).expect("create task dir");
-        fs::write(
-            task_dir.join("fixture-task.pending"),
-            json!({ "worker_pid": worker_pid }).to_string(),
-        )
-        .expect("write marker");
+        write_task_marker(root.path(), worker_pid);
 
         followups.observe(&paused, true, now);
 
@@ -622,6 +621,125 @@ mod tests {
             ),
             (awaited, expected),
         );
+    }
+
+    #[rstest]
+    fn worker_that_removed_its_marker_is_still_waited_on() {
+        let root = TempDir::new().expect("temp dir");
+        let mut followups = followups(root.path());
+        let now = Utc::now();
+        let paused = with_status(SessionStatus::Paused);
+        followups.restore(&paused, true, now);
+        let marker = write_task_marker(root.path(), std::process::id());
+        followups.observe(&paused, true, now);
+
+        // A worker removes its marker before it delivers, which can still fail.
+        fs::remove_file(marker).expect("remove marker");
+        followups.observe(&paused, true, now);
+        followups.exited(std::process::id(), now);
+
+        assert_eq!(
+            followups.jobs.take_due(Pass::Redelivery, now),
+            vec![SESSION_ID.to_string()]
+        );
+    }
+
+    #[rstest]
+    #[case::ended(with_status(SessionStatus::Ended), EXIT_GRACE)]
+    #[case::link_added(
+        Session { crit_urls: vec!["http://127.0.0.1:41001/review".to_string()], ..stopped() },
+        RETRY_AFTER
+    )]
+    fn pass_that_has_to_wait_is_scheduled_after_its_delay(
+        #[case] changed: Session,
+        #[case] delay: Duration,
+    ) {
+        let root = TempDir::new().expect("temp dir");
+        let mut followups = followups(root.path());
+        let now = Utc::now();
+        followups.observe(&stopped(), true, now);
+        scheduled(&mut followups);
+        followups.jobs.watch(Pass::DeadSession, SESSION_ID, [4242]);
+
+        followups.observe(&changed, true, now);
+
+        assert_eq!(followups.next_deadline(), after(now, delay));
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn holder_that_a_review_gains_later_is_waited_on() {
+        let root = TempDir::new().expect("temp dir");
+        let mut followups = followups(root.path());
+        let now = Utc::now();
+        let draft = root.path().join("draft.md");
+        let _lock = LockGuard::acquire(&draft).expect("review lock");
+        let review = [
+            "fixture-review",
+            "v2",
+            "123",
+            &draft.display().to_string(),
+            "",
+        ]
+        .join("\0");
+        let session = Session {
+            pending_human_review_ids: BTreeSet::from([review]),
+            ..stopped()
+        };
+        store::save_session_to(&root.path().join("sessions"), &session).expect("save session");
+        followups
+            .jobs
+            .run_at(Pass::ReviewMarkers, SESSION_ID, Some(now));
+
+        followups.run_due(now, &[], &Config::default()).await;
+
+        assert_eq!(
+            followups.awaited_exits().collect::<Vec<_>>(),
+            vec![std::process::id()]
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn young_temporary_directory_is_looked_at_again_once_old() {
+        let root = TempDir::new().expect("temp dir");
+        let mut followups = followups(root.path());
+        let now = Utc::now();
+        // An empty store preserves every directory.
+        let other = Session {
+            session_id: "fixture-other".to_string(),
+            ..stopped()
+        };
+        store::save_session_to(&root.path().join("sessions"), &other).expect("save session");
+        let tmpdir = root.path().join("tmp").join(format!("agent-{SESSION_ID}"));
+        fs::create_dir_all(&tmpdir).expect("create agent tmpdir");
+        let modified = fs::metadata(&tmpdir)
+            .and_then(|metadata| metadata.modified())
+            .expect("directory mtime");
+        followups.jobs.run_at(Pass::Tmpdir, SESSION_ID, Some(now));
+
+        followups.run_due(now, &[], &Config::default()).await;
+
+        assert_eq!(
+            followups.next_deadline(),
+            Some(DateTime::<Utc>::from(
+                modified + Duration::from_secs(24 * 60 * 60)
+            ))
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn pass_that_cannot_read_the_store_is_retried() {
+        let root = TempDir::new().expect("temp dir");
+        let mut followups = followups(root.path());
+        let now = Utc::now();
+        fs::write(root.path().join("sessions"), "").expect("file in place of the store");
+        followups.jobs.run_at(Pass::Tmpdir, SESSION_ID, Some(now));
+
+        followups.run_due(now, &[], &Config::default()).await;
+
+        assert_eq!(followups.next_deadline(), after(now, RETRY_AFTER));
     }
 
     #[rstest]

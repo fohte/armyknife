@@ -37,7 +37,7 @@ Set `agent.auto_pause.enabled: false` to disable only the auto-pause pass. Dead-
 
 ## Resident process
 
-`a agent sweep daemon` runs every pass once at startup, then stays running and wakes only when the session store changes, a deadline comes, or a process a session depends on exits. It runs each pass for the sessions concerned, so it needs no scheduled `a agent sweep run`:
+`a agent sweep daemon` runs every pass once at startup, then stays running and wakes only when the session store changes, a deadline comes, or a process a session depends on exits. It runs each pass for the sessions such an event concerns, in place of a scheduled `a agent sweep run`. What no such event reports waits for a later one or a daemon restart, as noted below:
 
 - **Auto-pause, Codex turn reconciliation, and unreported-stop notifications** run when their deadlines come. A process that ignores a shutdown request is asked again after five minutes.
 - **Dead-session recovery** runs a minute after the session's process exits, which leaves time for its end to be recorded.

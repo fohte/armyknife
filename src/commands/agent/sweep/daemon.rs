@@ -3,7 +3,7 @@
 //! waits on exits, and looks only at the sessions concerned.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::thread;
 
 use anyhow::Result;
@@ -159,6 +159,23 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
     }
 }
 
+/// Marks the Codex sessions among `ids` whose turn failed or was interrupted.
+fn check_codex_turns(sessions_dir: &Path, dry_run: bool, config: &Config, ids: &[String]) {
+    recover_sweep_pass(
+        codex_turn_status::mark_finished_codex_sessions(
+            sessions_dir,
+            &LiveTmuxStatusSyncer,
+            dry_run,
+            super::orphan_timeout(config),
+            &config.agent,
+            Some(ids),
+        ),
+        "agent.sweep.codex_status_failed",
+        "Codex status failed",
+        &mut |warning| eprintln!("{warning}"),
+    );
+}
+
 impl Daemon {
     /// Takes in what happened and acts on whatever is due, with the pass lock
     /// held. Returns when to wake again if nothing happens before then.
@@ -239,19 +256,7 @@ impl Daemon {
         if due.is_empty() {
             return;
         }
-        recover_sweep_pass(
-            codex_turn_status::mark_finished_codex_sessions(
-                &self.sessions_dir,
-                &LiveTmuxStatusSyncer,
-                self.dry_run,
-                super::orphan_timeout(&self.config),
-                &self.config.agent,
-                Some(&due),
-            ),
-            "agent.sweep.codex_status_failed",
-            "Codex status failed",
-            &mut |warning| eprintln!("{warning}"),
-        );
+        check_codex_turns(&self.sessions_dir, self.dry_run, &self.config, &due);
     }
 
     /// Returns the start times of the processes that the evaluated sessions now
@@ -409,6 +414,7 @@ mod tests {
 
     use chrono::TimeZone;
     use rstest::rstest;
+    use serde_json::json;
     use tempfile::TempDir;
 
     use super::*;
@@ -470,6 +476,38 @@ mod tests {
     /// Whole minutes from `start`, to compare times taken from the clock.
     fn minutes_from(start: DateTime<Utc>, at: Option<DateTime<Utc>>) -> Option<i64> {
         at.map(|at| (at - start).num_minutes())
+    }
+
+    #[rstest]
+    fn exits_awaited_by_the_other_passes_are_watched_too() {
+        let directory = TempDir::new().expect("temp dir");
+        let (mut daemon, _received) = daemon(directory.path());
+        let pid = std::process::id();
+        let paused = Session {
+            status: SessionStatus::Paused,
+            ..stopped("fixture-waiting")
+        };
+        let now = Utc::now();
+        daemon.followups.restore(&paused, true, now);
+        let task_dir = directory
+            .path()
+            .join("bg-tasks")
+            .join(crate::shared::hex::encode(b"fixture-waiting"));
+        fs::create_dir_all(&task_dir).expect("create task dir");
+        fs::write(
+            task_dir.join("fixture-task.pending"),
+            json!({ "worker_pid": pid }).to_string(),
+        )
+        .expect("write marker");
+        daemon.followups.observe(&paused, true, now);
+
+        // As just reported gone, the pid is put off instead of waited on.
+        daemon.watch_exits(now, &[pid], &HashMap::new());
+
+        assert_eq!(
+            (daemon.followups.next_deadline(), daemon.watched),
+            (after(now, RETRY_AFTER), HashSet::new()),
+        );
     }
 
     #[rstest]

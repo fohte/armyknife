@@ -53,18 +53,23 @@ impl Jobs {
         }
     }
 
-    /// Runs `pass` when one of `pids` exits, in place of the ones it awaited.
+    /// Also runs `pass` when one of `pids` exits. Those already awaited stay so
+    /// until their exit is reported, which can come after whatever named them
+    /// has stopped doing so.
     pub(super) fn watch(
         &mut self,
         pass: Pass,
         session_id: &str,
         pids: impl IntoIterator<Item = u32>,
     ) {
-        let key = (pass, session_id.to_string());
-        let mut job = self.0.remove(&key).unwrap_or_default();
-        job.exits = pids.into_iter().collect();
-        if job.is_pending() {
-            self.0.insert(key, job);
+        let mut pids = pids.into_iter().peekable();
+        // A job with neither a time nor a process would never run.
+        if pids.peek().is_some() {
+            self.0
+                .entry((pass, session_id.to_string()))
+                .or_default()
+                .exits
+                .extend(pids);
         }
     }
 
@@ -123,6 +128,23 @@ mod tests {
 
     fn at(hour: u32) -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2100, 1, 1, hour, 0, 0).unwrap()
+    }
+
+    #[rstest]
+    fn watched_process_stays_awaited_until_its_exit_is_reported() {
+        let mut jobs = Jobs::default();
+        jobs.watch(Pass::Redelivery, "fixture-session", [4242]);
+        jobs.watch(Pass::Redelivery, "fixture-session", []);
+        jobs.watch(Pass::Redelivery, "fixture-session", [4343]);
+        jobs.stop_awaiting(4242, |_| Some(at(1)));
+
+        assert_eq!(
+            (
+                jobs.awaited_exits().collect::<Vec<_>>(),
+                jobs.take_due(Pass::Redelivery, at(1)),
+            ),
+            (vec![4343], vec!["fixture-session".to_string()]),
+        );
     }
 
     #[rstest]
