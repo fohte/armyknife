@@ -16,7 +16,7 @@ use crate::shared::config::load_config;
 use crate::shared::human_in_the_loop::{
     CleanupGuard, Document, DocumentSchema, FifoSignalGuard, HumanInTheLoopError,
     Result as HilResult, ReviewDocumentAction, ReviewDocumentActionResult, ReviewFinishReason,
-    ReviewHandler, complete_review, request_review_finish, start_review_with_completion,
+    ReviewHandler, complete_review, exit_code, request_review_finish, start_review_with_completion,
 };
 use crate::shared::yaml_frontmatter;
 
@@ -84,17 +84,30 @@ enum ReplyReviewOutcome {
     PostedByWatchWeb,
 }
 
+impl ReplyReviewOutcome {
+    fn exit_code(self) -> i32 {
+        match self {
+            Self::Approved => 0,
+            Self::NotApproved => exit_code::NOT_APPROVED,
+            Self::FinishedByPush
+            | Self::FinishedByResolvedThreads
+            | Self::FinishedByClosedPr
+            | Self::FinishedByMergedPr
+            | Self::PostedByWatchWeb => exit_code::NOTHING_TO_SUBMIT,
+        }
+    }
+}
+
 fn reply_review_outcome(
     document: &Document<ThreadsFrontmatter>,
     finish_reason: Option<ReviewFinishReason>,
     action_result: Option<&ReviewDocumentActionResult>,
 ) -> ReplyReviewOutcome {
-    if action_result.is_some_and(|result| {
-        result.succeeded && result.action == ReviewDocumentAction::PostReplies
-    }) {
-        ReplyReviewOutcome::PostedByWatchWeb
-    } else {
-        match finish_reason {
+    match action_result.filter(|result| result.action == ReviewDocumentAction::PostReplies) {
+        Some(result) if result.succeeded => ReplyReviewOutcome::PostedByWatchWeb,
+        // The document keeps `submit: true` when the post fails.
+        Some(_) => ReplyReviewOutcome::NotApproved,
+        None => match finish_reason {
             Some(ReviewFinishReason::RepliesPushed) => ReplyReviewOutcome::FinishedByPush,
             Some(ReviewFinishReason::ReplyThreadsResolved) => {
                 ReplyReviewOutcome::FinishedByResolvedThreads
@@ -107,7 +120,7 @@ fn reply_review_outcome(
                 ReplyReviewOutcome::Approved
             }
             Some(ReviewFinishReason::ExternalRequest) | None => ReplyReviewOutcome::NotApproved,
-        }
+        },
     }
 }
 
@@ -326,8 +339,6 @@ pub async fn run_review(args: &ReviewArgs) -> anyhow::Result<()> {
         threads_path.clone(),
     ));
 
-    use crate::shared::human_in_the_loop::exit_code;
-
     let review_path = threads_path.clone();
     let review = tokio::task::spawn_blocking(move || {
         exit_code::exit_on_review_failure(start_review_with_completion::<ThreadsFrontmatter, _>(
@@ -346,38 +357,38 @@ pub async fn run_review(args: &ReviewArgs) -> anyhow::Result<()> {
         std::process::exit(exit_code::ALREADY_OPEN);
     };
 
-    match reply_review_outcome(
+    let outcome = reply_review_outcome(
         &review.document,
         review.finish_reason,
         review.action_result.as_ref(),
-    ) {
+    );
+    match outcome {
         ReplyReviewOutcome::FinishedByPush => {
             println!("Reply review finished because push succeeded.");
-            Ok(())
         }
         ReplyReviewOutcome::FinishedByResolvedThreads => {
             println!("Reply review finished because all drafted threads were resolved.");
-            Ok(())
         }
         ReplyReviewOutcome::FinishedByClosedPr => {
             println!("Reply review finished because the pull request was closed.");
-            Ok(())
         }
         ReplyReviewOutcome::FinishedByMergedPr => {
             println!("Reply review finished because the pull request was merged.");
-            Ok(())
         }
         ReplyReviewOutcome::PostedByWatchWeb => {
             println!("Reply review finished because watch-web posted the replies.");
-            Ok(())
         }
-        ReplyReviewOutcome::Approved => Ok(()),
-        ReplyReviewOutcome::NotApproved => {
-            eprintln!("Review not approved.");
-            crate::shared::run_journal::finish_exit_code(exit_code::NOT_APPROVED);
-            std::process::exit(exit_code::NOT_APPROVED);
-        }
+        ReplyReviewOutcome::Approved => {}
+        ReplyReviewOutcome::NotApproved => eprintln!("Review not approved."),
     }
+
+    let code = outcome.exit_code();
+    if code != 0 {
+        crate::shared::run_journal::finish_exit_code(code);
+        std::process::exit(code);
+    }
+
+    Ok(())
 }
 
 pub fn run_review_complete(args: &ReviewCompleteArgs) -> anyhow::Result<()> {
@@ -489,102 +500,105 @@ mod tests {
         );
     }
 
+    fn reply_document(submit: bool) -> Document<ThreadsFrontmatter> {
+        Document::<ThreadsFrontmatter>::from_content(
+            std::path::PathBuf::from("threads.md"),
+            &formatdoc! {"
+                ---
+                pr: 123
+                repo: example/repo
+                pulled_at: '2024-01-15T10:00:00Z'
+                submit: {submit}
+                ---
+                Draft reply
+            "},
+        )
+        .expect("threads document should parse")
+    }
+
     #[rstest::rstest]
-    #[case::approved(true, None, ReplyReviewOutcome::Approved)]
-    #[case::not_approved(false, None, ReplyReviewOutcome::NotApproved)]
+    #[case::approved(true, None, ReplyReviewOutcome::Approved, 0)]
+    #[case::not_approved(false, None, ReplyReviewOutcome::NotApproved, 1)]
     #[case::external_finish_not_approved(
         false,
         Some(ReviewFinishReason::ExternalRequest),
-        ReplyReviewOutcome::NotApproved
+        ReplyReviewOutcome::NotApproved,
+        1
     )]
     #[case::finished_by_push(
         false,
         Some(ReviewFinishReason::RepliesPushed),
-        ReplyReviewOutcome::FinishedByPush
+        ReplyReviewOutcome::FinishedByPush,
+        5
     )]
     #[case::finished_by_resolved_threads(
         false,
         Some(ReviewFinishReason::ReplyThreadsResolved),
-        ReplyReviewOutcome::FinishedByResolvedThreads
+        ReplyReviewOutcome::FinishedByResolvedThreads,
+        5
     )]
     #[case::finished_by_closed_pr(
         false,
         Some(ReviewFinishReason::PullRequestClosed),
-        ReplyReviewOutcome::FinishedByClosedPr
+        ReplyReviewOutcome::FinishedByClosedPr,
+        5
     )]
     #[case::finished_by_merged_pr(
         false,
         Some(ReviewFinishReason::PullRequestMerged),
-        ReplyReviewOutcome::FinishedByMergedPr
+        ReplyReviewOutcome::FinishedByMergedPr,
+        5
     )]
     fn reply_review_outcome_reports_push_completion(
         #[case] approved: bool,
         #[case] finish_reason: Option<ReviewFinishReason>,
         #[case] expected: ReplyReviewOutcome,
+        #[case] expected_exit_code: i32,
     ) {
-        let content = if approved {
-            indoc! {"
-                ---
-                pr: 123
-                repo: example/repo
-                pulled_at: '2024-01-15T10:00:00Z'
-                submit: true
-                ---
-                Draft reply
-            "}
-        } else {
-            indoc! {"
-                ---
-                pr: 123
-                repo: example/repo
-                pulled_at: '2024-01-15T10:00:00Z'
-                submit: false
-                ---
-                Draft reply
-            "}
-        };
-        let document = Document::<ThreadsFrontmatter>::from_content(
-            std::path::PathBuf::from("threads.md"),
-            content,
-        )
-        .expect("threads document should parse");
+        let outcome = reply_review_outcome(&reply_document(approved), finish_reason, None);
 
         assert_eq!(
-            reply_review_outcome(&document, finish_reason, None),
-            expected
+            (outcome, outcome.exit_code()),
+            (expected, expected_exit_code),
         );
     }
 
     #[rstest::rstest]
     #[case::successful_reply_post(
+        true,
         ReviewDocumentAction::PostReplies,
         true,
-        ReplyReviewOutcome::PostedByWatchWeb
+        ReplyReviewOutcome::PostedByWatchWeb,
+        5
     )]
     #[case::failed_reply_post(
+        false,
         ReviewDocumentAction::PostReplies,
         false,
-        ReplyReviewOutcome::NotApproved
+        ReplyReviewOutcome::NotApproved,
+        1
     )]
-    #[case::unrelated_action(ReviewDocumentAction::CreatePr, true, ReplyReviewOutcome::NotApproved)]
-    fn reply_review_outcome_uses_only_successful_watch_web_reply_posts(
+    #[case::failed_reply_post_with_submit_remaining(
+        true,
+        ReviewDocumentAction::PostReplies,
+        false,
+        ReplyReviewOutcome::NotApproved,
+        1
+    )]
+    #[case::unrelated_action(
+        false,
+        ReviewDocumentAction::CreatePr,
+        true,
+        ReplyReviewOutcome::NotApproved,
+        1
+    )]
+    fn reply_review_outcome_follows_the_watch_web_reply_post(
+        #[case] submit: bool,
         #[case] action: ReviewDocumentAction,
         #[case] succeeded: bool,
         #[case] expected: ReplyReviewOutcome,
+        #[case] expected_exit_code: i32,
     ) {
-        let document = Document::<ThreadsFrontmatter>::from_content(
-            std::path::PathBuf::from("threads.md"),
-            indoc! {"
-                ---
-                pr: 123
-                repo: example/repo
-                pulled_at: '2024-01-15T10:00:00Z'
-                submit: false
-                ---
-                Draft reply
-            "},
-        )
-        .expect("threads document should parse");
         let action_result = ReviewDocumentActionResult::new(
             action,
             succeeded,
@@ -593,9 +607,11 @@ mod tests {
             None,
         );
 
+        let outcome = reply_review_outcome(&reply_document(submit), None, Some(&action_result));
+
         assert_eq!(
-            reply_review_outcome(&document, None, Some(&action_result)),
-            expected,
+            (outcome, outcome.exit_code()),
+            (expected, expected_exit_code),
         );
     }
 
