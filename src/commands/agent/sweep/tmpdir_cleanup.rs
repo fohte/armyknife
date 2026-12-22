@@ -7,6 +7,7 @@ use anyhow::{Context, Result};
 
 use super::super::store;
 use super::super::types::SessionStatus;
+use super::pause::RETRY_AFTER;
 
 const AGENT_TMPDIR_PREFIX: &str = "agent-";
 const ORPHAN_AGE: Duration = Duration::from_secs(24 * 60 * 60);
@@ -64,8 +65,8 @@ pub(super) fn remove_stale_agent_tmpdirs(
 }
 
 /// Applies the same rules to the directories of `session_ids` only. Returns the
-/// sessions whose directory is still too young to remove, with when it stops
-/// being so.
+/// sessions whose directory is to be looked at again, with when: it is still too
+/// young to remove, or removing it failed.
 pub(super) fn remove_agent_tmpdirs_of(
     root: &Path,
     sessions_dir: &Path,
@@ -75,22 +76,22 @@ pub(super) fn remove_agent_tmpdirs_of(
     let Some(session_statuses) = statuses_unless_empty(sessions_dir)? else {
         return Ok(Vec::new());
     };
-    let mut too_young = Vec::new();
+    let mut left = Vec::new();
     for session_id in session_ids {
         // A separator would make the path name something outside `root`.
         if session_id.contains(std::path::MAIN_SEPARATOR) {
             continue;
         }
-        let removable_at = remove_if_stale(
+        let again_at = remove_if_stale(
             &root.join(format!("{AGENT_TMPDIR_PREFIX}{session_id}")),
             session_id,
             session_statuses.get(session_id),
             dry_run,
             &mut Report::default(),
         );
-        too_young.extend(removable_at.map(|at| (session_id.clone(), at)));
+        left.extend(again_at.map(|at| (session_id.clone(), at)));
     }
-    Ok(too_young)
+    Ok(left)
 }
 
 /// `None` when the store is empty, which says nothing about which directories
@@ -110,8 +111,9 @@ fn statuses_unless_empty(
     Ok(Some(session_statuses))
 }
 
-/// Removes `path` if its session's state calls for it. Returns when it will, for
-/// a directory that only age still protects.
+/// Removes `path` if its session's state calls for it. Returns when to look
+/// again, for a directory that only age still protects or that could not be
+/// removed.
 fn remove_if_stale(
     path: &Path,
     session_id: &str,
@@ -128,7 +130,7 @@ fn remove_if_stale(
                 path = %path.display(),
                 error = %error,
             );
-            return None;
+            return SystemTime::now().checked_add(RETRY_AFTER);
         }
     };
     if !metadata.is_dir() || metadata.file_type().is_symlink() {
@@ -180,14 +182,19 @@ fn remove_if_stale(
     }
 
     match fs::remove_dir_all(path) {
-        Ok(()) => report.removed += 1,
-        Err(error) => tracing::warn!(
-            event = "agent.sweep.agent_tmpdir_remove_failed",
-            path = %path.display(),
-            error = %error,
-        ),
+        Ok(()) => {
+            report.removed += 1;
+            None
+        }
+        Err(error) => {
+            tracing::warn!(
+                event = "agent.sweep.agent_tmpdir_remove_failed",
+                path = %path.display(),
+                error = %error,
+            );
+            SystemTime::now().checked_add(RETRY_AFTER)
+        }
     }
-    None
 }
 
 fn removal_reason(
@@ -477,11 +484,11 @@ mod tests {
         let named =
             ["session-ended", "session-deleted", "session-without-tmpdir"].map(str::to_string);
 
-        let too_young = remove_agent_tmpdirs_of(root.path(), sessions_dir.path(), &named, false)
+        let left = remove_agent_tmpdirs_of(root.path(), sessions_dir.path(), &named, false)
             .expect("cleanup");
 
         assert_eq!(
-            (too_young, ended.exists(), unnamed.exists(), recent.exists()),
+            (left, ended.exists(), unnamed.exists(), recent.exists()),
             (
                 vec![(
                     "session-deleted".to_string(),
@@ -491,6 +498,44 @@ mod tests {
                 true,
                 true,
             ),
+        );
+    }
+
+    #[cfg(unix)]
+    #[rstest]
+    fn looks_again_at_a_tmpdir_that_could_not_be_removed(dirs: (TempDir, TempDir)) {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (root, sessions_dir) = dirs;
+        let tmpdir = create_agent_tmpdir(&root, "session-ended");
+        save_session_to(
+            sessions_dir.path(),
+            &make_session("session-ended", SessionStatus::Ended),
+        )
+        .expect("save session");
+        let set_mode = |mode| {
+            fs::set_permissions(root.path(), fs::Permissions::from_mode(mode)).expect("set mode");
+        };
+        // Entries of a read-only directory cannot be removed.
+        set_mode(0o500);
+        let started = SystemTime::now();
+
+        let left = remove_agent_tmpdirs_of(
+            root.path(),
+            sessions_dir.path(),
+            &["session-ended".to_string()],
+            false,
+        );
+
+        set_mode(0o700);
+        let later: Vec<_> = left
+            .expect("cleanup")
+            .into_iter()
+            .map(|(session_id, again_at)| (session_id, again_at > started))
+            .collect();
+        assert_eq!(
+            (later, tmpdir.exists()),
+            (vec![("session-ended".to_string(), true)], true),
         );
     }
 
