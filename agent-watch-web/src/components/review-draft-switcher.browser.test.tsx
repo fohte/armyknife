@@ -272,6 +272,53 @@ it.each([
   })
 })
 
+it('keeps focus in the list after pressing its padding and closes with Escape', async () => {
+  renderSwitcher(mixedDrafts, 'fixture-pr-draft')
+
+  await act(async () => userEvent.click(row()))
+  await act(async () =>
+    userEvent.click(element('[role="listbox"]'), {
+      position: { x: 8, y: 1 },
+    }),
+  )
+
+  expect(listSnapshot()).toEqual({
+    expanded: 'true',
+    options: [
+      {
+        name: issueCommentName,
+        text: ['Issue comment', '#412'],
+        selected: 'false',
+      },
+      {
+        name: prDraftName,
+        text: ['PR draft', 'feature/retry-limit'],
+        selected: 'true',
+      },
+      {
+        name: reviewRepliesName,
+        text: ['Review replies', 'PR #2049'],
+        selected: 'false',
+      },
+      {
+        name: draftName,
+        text: ['Draft', 'retry-plan.md'],
+        selected: 'false',
+      },
+    ],
+    focused: prDraftName,
+  })
+
+  await act(async () => userEvent.keyboard('{Escape}'))
+
+  expect(closedSnapshot()).toEqual({
+    expanded: 'false',
+    listOpen: false,
+    focused: `2 / 4 · ${prDraftName}`,
+    selections: [],
+  })
+})
+
 // The list renders when `act` exits, so the keys that use it need their own call.
 async function openWithKey(key: string) {
   row().focus()

@@ -364,14 +364,21 @@ export const ReadOnlyDraftCanBeRead: Story = {
 }
 
 export const NewIssueDraftCanBeApproved: Story = {
-  name: 'A new issue draft preview shows its title without frontmatter',
+  name: 'A new issue preview shows editable metadata above the body',
   args: {
     summary: newIssueDraft,
     view: 'preview',
     frontmatter: {
       title: 'Retry jobs after a temporary outage',
       labels: ['bug'],
+      assignees: ['sample-maintainer'],
+      parentIssue: 'example/web-app#410',
+      subIssues: ['example/web-app#411'],
       submit: false,
+    },
+    relatedIssueTitles: {
+      'example/web-app#410': 'Handle temporary outages',
+      'example/web-app#411': 'Retry failed jobs',
     },
     body: 'Describe the issue and expected behavior.',
   },
@@ -379,12 +386,29 @@ export const NewIssueDraftCanBeApproved: Story = {
 }
 
 export const MobileNewIssueDraftCanBePreviewed: Story = {
-  name: 'The iPhone new issue draft preview shows its title without frontmatter.',
+  name: 'The phone preview shows editable metadata above the body.',
   args: {
     ...NewIssueDraftCanBeApproved.args,
     isMobile: true,
   },
   decorators: [phoneViewport],
+}
+
+export const NewIssueDraftWithEmptyTitleCanBePreviewed: Story = {
+  name: 'A new issue preview shows an empty title field',
+  args: {
+    summary: newIssueDraft,
+    view: 'preview',
+    frontmatter: {
+      labels: [],
+      assignees: [],
+      parentIssue: '',
+      subIssues: [],
+      submit: false,
+    },
+    body: 'Describe the issue and expected behavior.',
+  },
+  decorators: [desktopViewport],
 }
 
 export const NewIssueDraftCanBeEdited: Story = {
