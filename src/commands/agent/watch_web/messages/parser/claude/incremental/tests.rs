@@ -2431,7 +2431,7 @@ fn tail_window_discards_completed_pre_window_tools_and_keeps_an_active_tool() {
     .into_iter()
     .map(|record| record.to_string())
     .collect::<Vec<_>>();
-    let initial_transcript = records.join("\n");
+    let initial_transcript = format!("{}\n", records.join("\n"));
     let appended_record = serde_json::json!({
         "type": "user",
         "uuid": "fixture-current-tool-result",
