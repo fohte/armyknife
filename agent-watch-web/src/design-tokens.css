@@ -49,6 +49,7 @@
   --aw-color-brand: #ef4444;
   --aw-color-working: #60a5fa;
   --aw-color-neutral: #a1a1aa;
+  --aw-color-merged: #a371f7;
 
   --background: var(--aw-bg-app);
   --foreground: var(--aw-text-primary);
