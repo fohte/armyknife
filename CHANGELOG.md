@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1184](https://github.com/fohte/armyknife/compare/v0.1.1183...v0.1.1184) (2026-12-22)
+
+
+### Bug Fixes
+
+* **gh:** prevent duplicate comment and reply posts ([#2939](https://github.com/fohte/armyknife/issues/2939)) ([8b46c01](https://github.com/fohte/armyknife/commit/8b46c015f9e0479fc13b57b23c2c42a5c1b675c5))
+
 ## [0.1.1183](https://github.com/fohte/armyknife/compare/v0.1.1182...v0.1.1183) (2026-12-22)
 
 
