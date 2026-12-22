@@ -141,7 +141,7 @@ export function ReviewDocumentPanel({
       ? view === 'edit' &&
         visibleFrontmatterEntries !== null &&
         visibleFrontmatterEntries.length > 0
-      : isPrDraft || (frontmatter !== null && showFrontmatterEntries)
+      : frontmatter !== null && (isPrDraft || showFrontmatterEntries)
   const showConflictBand =
     conflict === 'band' || (conflict === 'reedit' && newerVersionAvailable)
 

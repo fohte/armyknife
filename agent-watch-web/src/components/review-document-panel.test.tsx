@@ -2049,6 +2049,31 @@ it.each(['preview', 'edit'] as const)(
   },
 )
 
+it('omits frontmatter and the PR title when frontmatter is null', () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={{
+          id: 'fixture-pr-draft-without-frontmatter',
+          kind: 'pr_draft',
+          target: { repository: 'example/service', branch: 'retry-policy' },
+          canSave: true,
+          canFinish: true,
+        }}
+        frontmatter={null}
+        body="Fixture body."
+      />,
+    ),
+  )
+
+  const snapshot = () => ({
+    frontmatter: container.querySelector('.review-document-frontmatter'),
+    title: container.querySelector('textarea[aria-label="Draft title"]'),
+  })
+  expect(snapshot()).toEqual({ frontmatter: null, title: null })
+})
+
 it('places additional PR frontmatter fields after the title', () => {
   root = createRoot(container)
   act(() =>
