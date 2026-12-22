@@ -105,6 +105,7 @@ impl ClaudeParserState {
                                     name: tool_use.name.clone(),
                                     input: tool_use.input.clone(),
                                     failed,
+                                    started_at: tool_use.started_at,
                                 });
                                 self.background_tasks
                                     .complete_tool_use(&tool_use, record, block, now);

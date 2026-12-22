@@ -300,6 +300,50 @@ mod tests {
             }]
         );
     }
+
+    #[test]
+    fn times_a_failed_send_user_file_at_its_call() {
+        let transcript = [
+            json!({
+                "type": "assistant",
+                "uuid": "fixture-call-row",
+                "timestamp": "2030-01-01T12:00:00Z",
+                "message": {"content": [{
+                    "type": "tool_use",
+                    "id": "fixture-tool-use",
+                    "name": "SendUserFile",
+                    "input": {"files": ["/fixture/sample.png"]},
+                }]},
+            }),
+            json!({
+                "type": "user",
+                "uuid": "fixture-result-row",
+                "parentUuid": "fixture-call-row",
+                "timestamp": "2030-01-01T12:00:30Z",
+                "message": {"content": [{
+                    "type": "tool_result",
+                    "tool_use_id": "fixture-tool-use",
+                    "content": "File was not sent.",
+                    "is_error": true,
+                }]},
+            }),
+        ]
+        .map(|record| record.to_string())
+        .join("\n");
+
+        assert_eq!(
+            parse(Cursor::new(transcript), None).unwrap(),
+            vec![ChatItem::ToolSummary {
+                summary: "SendUserFile ×1 · 1 failed".to_string(),
+                operations: vec![ToolOperation {
+                    tool: "SendUserFile".to_string(),
+                    target: None,
+                    failed: true,
+                }],
+                timestamp: Some("2030-01-01T12:00:00+00:00".to_string()),
+            }]
+        );
+    }
     use crate::commands::agent::proposal::ProposalOption;
     use crate::commands::agent::store::{
         AgentTodo, PermissionRequestData, TodoResolution, WatchWebActionEventKind,
@@ -786,7 +830,7 @@ mod tests {
                         "target": "fixture/source.rs",
                         "failed": false,
                     }],
-                    "timestamp": "2026-06-01T12:02:00+00:00",
+                    "timestamp": "2026-06-01T12:01:00+00:00",
                 },
             ]),
         );
@@ -1082,7 +1126,7 @@ mod tests {
                             target: Some("a agent proposal add".to_string()),
                             failed: false,
                         }],
-                        timestamp: Some("2026-06-01T12:02:00+00:00".to_string()),
+                        timestamp: Some("2026-06-01T12:00:00+00:00".to_string()),
                     },
                     proposal,
                     ChatItem::Assistant {
@@ -1236,7 +1280,7 @@ mod tests {
                             target: Some("a agent proposal add".to_string()),
                             failed: false,
                         }],
-                        timestamp: Some("2026-06-01T12:04:00+00:00".to_string()),
+                        timestamp: Some("2026-06-01T12:03:00+00:00".to_string()),
                     },
                     ChatItem::Assistant {
                         id: Some("fixture-assistant-after".to_owned()),
@@ -1323,7 +1367,7 @@ mod tests {
                             target: Some("a agent proposal add".to_string()),
                             failed: false,
                         }],
-                        timestamp: Some("2026-06-01T12:04:00+00:00".to_string()),
+                        timestamp: Some("2026-06-01T12:03:00+00:00".to_string()),
                     },
                     ChatItem::Assistant {
                         id: Some("fixture-after".to_owned()),

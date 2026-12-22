@@ -3747,7 +3747,7 @@ mod tests {
                                 "target": "cargo check --example sample && a agent peer notify -m 'Synthetic request.' fixture-target-id",
                                 "failed": false,
                             }],
-                            "timestamp": "2026-06-01T12:00:02+00:00",
+                            "timestamp": "2026-06-01T12:00:00+00:00",
                         },
                     ],
                     "backgroundTasks": [],
@@ -5180,6 +5180,7 @@ mod tests {
                         "type": "tool_summary",
                         "summary": "Bash ×1",
                         "operations": [{"tool": "Bash", "target": "watch fixture build", "failed": false}],
+                        "timestamp": task_started_at.to_rfc3339(),
                     },
                 ],
                 "backgroundTasks": [{

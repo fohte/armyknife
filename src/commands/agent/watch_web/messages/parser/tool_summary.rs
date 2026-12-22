@@ -10,7 +10,8 @@ pub(in crate::commands::agent::watch_web::messages) struct ToolSummary {
     edited_files: Vec<String>,
     operations: Vec<ToolOperation>,
     group_items: Vec<ToolGroupItem>,
-    /// Record time of the first group item. Later items must not move it.
+    /// Start time of the first group item; later items must not move it. A
+    /// completion time would move the summary past what happened while a tool ran.
     timestamp: Option<DateTime<Utc>>,
 }
 
@@ -20,7 +21,7 @@ impl ToolSummary {
         name: &str,
         input: Option<&serde_json::Value>,
         failed: bool,
-        timestamp: Option<DateTime<Utc>>,
+        started_at: Option<DateTime<Utc>>,
     ) {
         self.actions += 1;
         let operation = ToolOperation {
@@ -34,7 +35,7 @@ impl ToolSummary {
                 target: operation.target.clone(),
                 failed: operation.failed,
             },
-            timestamp,
+            started_at,
         );
         self.operations.push(operation);
         if matches!(name, "Edit" | "Write" | "MultiEdit" | "NotebookEdit")
@@ -50,7 +51,7 @@ impl ToolSummary {
     pub(super) fn record_codex_action(
         &mut self,
         action: CodexToolSummaryRecord,
-        timestamp: Option<DateTime<Utc>>,
+        record_timestamp: Option<DateTime<Utc>>,
     ) {
         self.actions += 1;
         self.push_group_item(
@@ -59,7 +60,7 @@ impl ToolSummary {
                 target: action.operation.target.clone(),
                 failed: action.operation.failed,
             },
-            timestamp,
+            action.started_at.or(record_timestamp),
         );
         self.operations.push(action.operation);
         self.record_codex_edited_files(action.edited_files);
@@ -203,6 +204,15 @@ impl ToolSummary {
 pub(super) struct CodexToolSummaryRecord {
     operation: ToolOperation,
     edited_files: Vec<String>,
+    /// Set when the action is reported by a record later than its call.
+    started_at: Option<DateTime<Utc>>,
+}
+
+impl CodexToolSummaryRecord {
+    pub(super) fn with_started_at(mut self, started_at: Option<DateTime<Utc>>) -> Self {
+        self.started_at = started_at;
+        self
+    }
 }
 
 pub(super) fn codex_tool_summary_record(
@@ -225,6 +235,7 @@ pub(super) fn codex_tool_summary_record(
             failed,
         },
         edited_files: codex_edited_file_paths(name, detail),
+        started_at: None,
     }
 }
 

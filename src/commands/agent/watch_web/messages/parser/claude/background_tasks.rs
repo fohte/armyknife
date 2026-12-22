@@ -687,7 +687,7 @@ mod tests {
                                 failed: false,
                             },
                         ],
-                        timestamp: None,
+                        timestamp: Some("2026-01-01T00:00:00+00:00".to_string()),
                     },
                 ],
                 Vec::new(),
@@ -730,7 +730,7 @@ mod tests {
                             target: Some("FixtureExplorer · Review the synthetic task".to_string()),
                             failed: false,
                         }],
-                        timestamp: None,
+                        timestamp: Some("2026-01-01T00:00:00+00:00".to_string()),
                     },
                 ],
                 vec![BackgroundTask {
@@ -815,7 +815,7 @@ mod tests {
                             ),
                             failed: false,
                         }],
-                        timestamp: None,
+                        timestamp: Some("2026-01-01T00:00:00+00:00".to_string()),
                     },
                 ],
                 expected_tasks,
@@ -901,7 +901,7 @@ mod tests {
                             ),
                             failed: false,
                         }],
-                        timestamp: None,
+                        timestamp: Some("2026-01-01T00:00:00+00:00".to_string()),
                     },
                     ChatItem::Event {
                         kind: super::super::super::super::EventKind::System,
@@ -952,7 +952,7 @@ mod tests {
                             ),
                             failed: false,
                         }],
-                        timestamp: None,
+                        timestamp: Some("2026-01-01T00:00:00+00:00".to_string()),
                     },
                     ChatItem::Event {
                         kind: super::super::super::super::EventKind::System,
@@ -1020,7 +1020,7 @@ mod tests {
                     target: Some("watch fixture build".to_string()),
                     failed: false,
                 }],
-                timestamp: None,
+                timestamp: Some("2026-01-01T00:00:00+00:00".to_string()),
             },
         ]
     }

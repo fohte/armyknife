@@ -243,9 +243,14 @@ fn render_timed_event(
                 name,
                 input,
                 failed,
-            } if is_on_active_branch(*tool_assistant_uuid_id, context.active_record_ids) => {
-                tools.record(name, input.as_ref(), *failed, event.timestamp)
-            }
+                started_at,
+            } if is_on_active_branch(*tool_assistant_uuid_id, context.active_record_ids) => tools
+                .record(
+                    name,
+                    input.as_ref(),
+                    *failed,
+                    started_at.or(event.timestamp),
+                ),
             ClaudeEffect::ToolAction { .. } => {}
             ClaudeEffect::SendUserFile { tool_use, failed } => {
                 if !is_on_active_branch(tool_use.assistant_uuid_id, context.active_record_ids) {
@@ -265,7 +270,7 @@ fn render_timed_event(
                         "SendUserFile",
                         tool_use.input.as_ref(),
                         *failed,
-                        event.timestamp,
+                        tool_use.started_at.or(event.timestamp),
                     );
                 }
             }

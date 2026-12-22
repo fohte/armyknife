@@ -292,11 +292,14 @@ impl CodexParserState {
                                 .position(|pending| pending.call_id == call_id)
                         {
                             let completed = self.pending_tool_calls.remove(index);
-                            effects.push(CodexEffect::ToolAction(codex_tool_summary_record(
-                                &completed.name,
-                                completed.input.as_ref(),
-                                codex_tool_failed(payload),
-                            )));
+                            effects.push(CodexEffect::ToolAction(
+                                codex_tool_summary_record(
+                                    &completed.name,
+                                    completed.input.as_ref(),
+                                    codex_tool_failed(payload),
+                                )
+                                .with_started_at(completed.started_at),
+                            ));
                         }
                     }
                     Some("fileChange") => {
@@ -343,11 +346,10 @@ impl CodexParserState {
                 let failed = payload.get("type").and_then(Value::as_str) == Some("turn_aborted")
                     || failed_task_complete;
                 for pending in self.pending_tool_calls.drain(..) {
-                    effects.push(CodexEffect::ToolAction(codex_tool_summary_record(
-                        &pending.name,
-                        pending.input.as_ref(),
-                        failed,
-                    )));
+                    effects.push(CodexEffect::ToolAction(
+                        codex_tool_summary_record(&pending.name, pending.input.as_ref(), failed)
+                            .with_started_at(pending.started_at),
+                    ));
                 }
                 if failed_task_complete {
                     effects.push(CodexEffect::TurnFailed {
@@ -1540,7 +1542,7 @@ mod tests {
             vec![ChatItem::ToolSummary {
                 summary: "exec ×1 · 1 failed".to_string(),
                 operations: vec![operation_with_failure("exec", Some("false"), true)],
-                timestamp: Some("2026-06-01T12:00:30+00:00".to_string()),
+                timestamp: Some("2026-06-01T12:00:00+00:00".to_string()),
             }]
         );
     }
@@ -1657,6 +1659,7 @@ mod tests {
         let transcript = [
             json!({
                 "type": "response_item",
+                "timestamp": "2026-06-01T12:00:00Z",
                 "payload": {
                     "type": "custom_tool_call",
                     "call_id": "fixture-unanswered-call",
@@ -1664,7 +1667,11 @@ mod tests {
                     "input": "printf 'fictional command output'",
                 },
             }),
-            json!({"type": "event_msg", "payload": {"type": event_type}}),
+            json!({
+                "type": "event_msg",
+                "timestamp": "2026-06-01T12:00:30Z",
+                "payload": {"type": event_type},
+            }),
             json!({
                 "type": "event_msg",
                 "payload": {
@@ -1719,7 +1726,7 @@ mod tests {
                     operation("CommandExecution", Some("printf fixture")),
                     operation("FileChange", Some("src/fixture.rs")),
                 ],
-                timestamp: None,
+                timestamp: Some("2026-06-01T12:00:00+00:00".to_string()),
             }]
         );
     }
