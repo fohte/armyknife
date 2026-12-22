@@ -61,6 +61,10 @@ export const NoContent: Story = {
 
 export const Phone: Story = {
   args: { mobile: true },
-  parameters: { viewport: { defaultViewport: 'mobile1' } },
+  parameters: {
+    viewport: { defaultViewport: 'mobile1' },
+    // Long lines scroll sideways.
+    overflowCheck: { ignoreSelectors: ['.file-view-body'] },
+  },
   name: 'On a phone the header is taller and the line label shorter',
 }

@@ -8,6 +8,12 @@ import { ReferenceCard } from '#components/reference-card'
 const meta = {
   component: FileCardBody,
   args: { content: retrySource, lines: { start: 12, end: 14 } },
+  parameters: {
+    // The card cuts a long line off at its edge.
+    overflowCheck: {
+      ignoreSelectors: ['.file-card-code', '.file-card-code > div'],
+    },
+  },
   render: (args) => (
     <ReferenceCard
       content={{

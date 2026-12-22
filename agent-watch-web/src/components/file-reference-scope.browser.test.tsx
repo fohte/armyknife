@@ -160,8 +160,9 @@ function messageRow(
   )
 }
 
+// The name of the link starts with the label of its icon.
 const fileLink = () =>
-  page.getByRole('link', { name: 'src/notify/retry.ts:12' })
+  page.getByRole('link', { name: 'src/notify/retry.ts:12', exact: false })
 const openWholeFile = () =>
   page.getByRole('button', { name: 'Open the whole file' })
 
@@ -242,6 +243,8 @@ it("looks up the paths of a received message in the sender's repository", async 
 })
 
 it("opens a file of another session's waiting card and keeps the list on Esc", async () => {
+  // The list opens upward from the line.
+  container.style.paddingTop = 'calc(100dvh - 80px)'
   root.render(
     <ReferencedFilesProvider>
       <PendingCards
