@@ -1,6 +1,7 @@
 import type { Decorator, Meta, StoryObj } from '@storybook/react-vite'
 import type { ReactNode } from 'react'
 
+import { sessionWaitingForCritReview } from '#components/child-crit-reviews-fixtures.test'
 import { ConversationPaneView } from '#components/conversation-pane-view'
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { SessionStatusPanel } from '#components/session-status-panel'
@@ -312,6 +313,32 @@ export const ParentShowsChildProposalOnPhone: Story = {
   name: 'The parent shows its child proposal on an iPhone screen',
   decorators: [iPhoneViewportDecorator],
   args: { ...ParentShowsChildProposal.args, isMobile: true },
+}
+
+export const ParentShowsChildCritReview: Story = {
+  name: 'A child waiting for review puts a line above the working status',
+  args: {
+    session: { ...session, category: 'in_progress', kind: null },
+    sessions: [
+      sessionWaitingForCritReview('child-session', {
+        title: 'Update retry strategy',
+        ancestorSessionIds: [session.id],
+      }),
+    ],
+    messages: [
+      {
+        type: 'tool_in_progress',
+        tool: 'Shell',
+        target: 'cargo test --package example-client',
+      },
+    ],
+  },
+}
+
+export const ParentShowsChildCritReviewOnPhone: Story = {
+  name: 'The parent shows the child review line on an iPhone screen',
+  decorators: [iPhoneViewportDecorator],
+  args: { ...ParentShowsChildCritReview.args, isMobile: true },
 }
 
 export const ParentShowsChildTodo: Story = {

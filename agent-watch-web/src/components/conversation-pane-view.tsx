@@ -9,6 +9,7 @@ import {
   useOptionalAsyncActionFeedback,
 } from '#async-action-feedback'
 import { useAgentUsageContext } from '#components/agent-usage-context'
+import { ChildCritReviews } from '#components/child-crit-reviews'
 import { ConversationLinkMissingNotice } from '#components/conversation-link-missing-notice'
 import { ConversationPaneHeader } from '#components/conversation-pane-header'
 import type { ConversationPaneViewProps } from '#components/conversation-pane-view-props'
@@ -27,6 +28,7 @@ import { useConversationPaneInput } from '#components/use-conversation-pane-inpu
 import { useConversationPaneScrolling } from '#components/use-conversation-pane-scrolling'
 import { useConversationPaneTimeline } from '#components/use-conversation-pane-timeline'
 import { useConversationSelectionReply } from '#components/use-conversation-selection-reply'
+import { useMobileMessageActions } from '#components/use-mobile-message-actions'
 import type { RewindMode } from '#types'
 
 export function ConversationPaneView(props: ConversationPaneViewProps) {
@@ -101,9 +103,10 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
   const [mergeBandTarget, setMergeBandTarget] = useState<HTMLDivElement | null>(
     null,
   )
-  const [mobileMessageActionsIndex, setMobileMessageActionsIndex] = useState<
-    number | null
-  >(null)
+  const {
+    activeIndex: mobileMessageActionsIndex,
+    toggle: toggleMobileMessageActions,
+  } = useMobileMessageActions(isMobile)
   const sessionUsage =
     usage?.sessions.find((entry) => entry.sessionId === session.id) ?? null
   const isEnded = actions?.message === false
@@ -191,31 +194,6 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
   const selectLinkedSession = useCallback((id: string) => {
     onSelectSessionRef.current(id)
   }, [])
-  const toggleMobileMessageActions = useCallback((index: number | null) => {
-    setMobileMessageActionsIndex((activeIndex) =>
-      index === null || activeIndex === index ? null : index,
-    )
-  }, [])
-  useEffect(() => {
-    if (!isMobile || mobileMessageActionsIndex === null) return
-    const closeOnOutsidePointerDown = (event: PointerEvent) => {
-      const target = event.target
-      if (
-        !(target instanceof Element) ||
-        target.closest('.message-actions-toolbar') === null
-      ) {
-        setMobileMessageActionsIndex(null)
-      }
-    }
-    document.addEventListener('pointerdown', closeOnOutsidePointerDown, true)
-    return () => {
-      document.removeEventListener(
-        'pointerdown',
-        closeOnOutsidePointerDown,
-        true,
-      )
-    }
-  }, [isMobile, mobileMessageActionsIndex])
   const rewindMessage = useCallback(
     (
       messageId: string,
@@ -406,7 +384,17 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
       </div>
 
       <div className="conversation-merge-band-slot" ref={setMergeBandTarget} />
-      {lifecycleBand ?? (
+      {lifecycleBand}
+      <ChildCritReviews
+        // The header already uses the bare session ID as its sibling key.
+        key={`child-crit-reviews-${session.id}`}
+        sessionId={session.id}
+        sessions={sessions}
+        isMobile={isMobile}
+        hidden={isEnded || actions?.startup === 'stuck'}
+        onSelectSession={selectLinkedSession}
+      />
+      {lifecycleBand === null ? (
         <>
           <ConversationStatusBand
             state={statusBandState}
@@ -463,7 +451,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
             }}
           />
         </>
-      )}
+      ) : null}
       {displayedError != null && displayedError !== '' ? (
         <p className="conversation-error" role="alert">
           {displayedError}

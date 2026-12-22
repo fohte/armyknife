@@ -32,6 +32,6 @@ pub async fn run(args: &SetArgs) -> Result<()> {
     validate_checklist_leaf_ids(&plan, &checklists)?;
     storage::save_plan_for_task(&task.id, task.number, &plan)?;
 
-    println!("Saved PR series plan for tq task {}.", task.number);
+    println!("Saved PR series plan for tq-{}.", task.number);
     Ok(())
 }
