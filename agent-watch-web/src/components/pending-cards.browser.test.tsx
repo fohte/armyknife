@@ -276,7 +276,7 @@ it('counts mixed cards in one line and opens the oldest item first', async () =>
   }
 
   expect(await getRenderedPendingState()).toEqual({
-    lineParts: ['', '2 waiting for you', '1 proposal · 1 to-do', '▾'],
+    lineParts: ['', '2 waiting for you', '1 proposal · 1 to-do', '▴'],
     expandedTitle: 'Choose a sample option',
   })
 })

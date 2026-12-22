@@ -2194,7 +2194,6 @@ beforeEach(() => {
   )
   window.localStorage.clear()
   container = document.createElement('div')
-  container.style.height = '100dvh'
   document.body.append(container)
 })
 
@@ -2394,6 +2393,7 @@ it('keeps session IDs as written in a draft under review', async () => {
     })
   }
 
+  container.style.height = '100dvh'
   root = createRoot(container)
   act(() => root?.render(<ReviewHarness />))
   await clickButton('.conversation-status-band-review')
@@ -8685,6 +8685,7 @@ it('answers a descendant proposal through its owning session and removes it afte
   }
   let proposalAnswered = false
   let selectedSessionId: string | null = null
+  container.style.height = '100dvh'
   const requests: Array<{ url: string; method: string }> = []
   const fetcher = vi.fn<typeof fetch>((input, init) => {
     const url = requestUrl(input)
@@ -8902,6 +8903,7 @@ it.each([
       ...(isOwn ? { own: true } : {}),
       item: { ...proposalItem, createdAt: '2026-01-01T00:00:00Z' },
     }
+    container.style.height = '100dvh'
     let resolvePostResponse: ((response: Response) => void) | undefined
     const pendingPost = new Promise<Response>((resolve) => {
       resolvePostResponse = resolve
@@ -9044,6 +9046,7 @@ it('runs a descendant to-do command in its owning session', async () => {
       comment: null,
     },
   }
+  container.style.height = '100dvh'
   const requests: Array<{ url: string; method: string; body?: unknown }> = []
   const fetcher = vi.fn<typeof fetch>((input, init) => {
     const url = requestUrl(input)
