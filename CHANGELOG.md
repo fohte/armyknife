@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1174](https://github.com/fohte/armyknife/compare/v0.1.1173...v0.1.1174) (2026-12-22)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** show new issue metadata ([#2895](https://github.com/fohte/armyknife/issues/2895)) ([b2263c1](https://github.com/fohte/armyknife/commit/b2263c1dee8754f6fa8d740ad81274af409a767e))
+
 ## [0.1.1173](https://github.com/fohte/armyknife/compare/v0.1.1172...v0.1.1173) (2026-12-22)
 
 
