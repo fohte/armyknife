@@ -61,13 +61,16 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
 
     let config = config::load_config_or_default();
     let (auto_pause_on, value) = super::pause_setting(args, &config);
+    let startup = tracing::info_span!("agent.sweep", run_id = %short_run_id());
     let pause_timeout = if auto_pause_on {
-        recover_sweep_pass(
-            super::parse_pause_timeout(value).map(Some),
-            "agent.sweep.auto_pause_failed",
-            "auto-pause failed",
-            &mut |warning| eprintln!("{warning}"),
-        )
+        startup.in_scope(|| {
+            recover_sweep_pass(
+                super::parse_pause_timeout(value).map(Some),
+                "agent.sweep.auto_pause_failed",
+                "auto-pause failed",
+                &mut |warning| eprintln!("{warning}"),
+            )
+        })
     } else {
         None
     };
@@ -87,7 +90,7 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
             .schedule
             .observe(session, Utc::now(), daemon.pause_timeout);
     }
-    tracing::info_span!("agent.sweep", run_id = %short_run_id()).in_scope(|| {
+    startup.in_scope(|| {
         tracing::info!(event = "agent.sweep.daemon_started", dry_run = args.dry_run);
     });
 
@@ -256,17 +259,27 @@ impl Daemon {
             }
             Ok(())
         });
+        self.retry_if_not_evaluated(evaluated, &due, now);
+        start_times
+    }
+
+    /// Taking `due` cleared their deadlines, so they are set again when none of
+    /// them could be evaluated.
+    fn retry_if_not_evaluated(
+        &mut self,
+        evaluated: Result<()>,
+        due: &[String],
+        now: DateTime<Utc>,
+    ) {
         if let Err(error) = evaluated {
-            // Nothing was evaluated, and these deadlines are already taken.
             tracing::warn!(
                 event = "agent.sweep.auto_pause_failed",
                 error = %format!("{error:#}"),
             );
-            for session_id in &due {
+            for session_id in due {
                 self.schedule.retry_pause(session_id, now);
             }
         }
-        start_times
     }
 
     fn watch_exits(
@@ -288,7 +301,9 @@ impl Daemon {
             }
             let start_time = start_times.get(&pid).cloned();
             let events = self.events.clone();
+            let span = tracing::Span::current();
             thread::spawn(move || {
+                let _span = span.entered();
                 let event = match wait_for_process_exit_event(pid, start_time.as_deref(), None) {
                     Ok(_) => Event::Exited(pid),
                     Err(error) => {
@@ -437,6 +452,41 @@ mod tests {
         assert_eq!(
             (daemon.schedule.next_deadline(), daemon.watched),
             (after(now, RETRY_AFTER), HashSet::new()),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn treats_a_reused_pid_as_exited() {
+        let directory = TempDir::new().expect("temp dir");
+        let (mut daemon, mut received) = daemon(directory.path());
+        // This process stands in for one that took the pid over.
+        let pid = std::process::id();
+        wait_for_exit_of(&mut daemon, pid);
+        let start_times = HashMap::from([(pid, "earlier-process".to_string())]);
+
+        daemon.watch_exits(Utc::now(), &[], &start_times);
+        // Waiting for this process to exit would never end.
+        let event = tokio::time::timeout(Duration::from_secs(10), received.recv()).await;
+
+        assert_eq!(event.ok().flatten(), Some(Event::Exited(pid)));
+    }
+
+    #[rstest]
+    fn keeps_the_deadlines_of_sessions_that_could_not_be_evaluated() {
+        let directory = TempDir::new().expect("temp dir");
+        let (mut daemon, _) = daemon(directory.path());
+        let now = Utc.with_ymd_and_hms(2100, 1, 1, 0, 0, 0).unwrap();
+        daemon
+            .schedule
+            .observe(stopped("fixture-waiting"), now, daemon.pause_timeout);
+        let due = daemon.schedule.take_due_pause(now);
+
+        daemon.retry_if_not_evaluated(Err(anyhow::anyhow!("no probe")), &due, now);
+
+        assert_eq!(
+            (due, daemon.schedule.next_deadline()),
+            (vec!["fixture-waiting".to_string()], after(now, RETRY_AFTER)),
         );
     }
 
