@@ -13,7 +13,8 @@ use super::error::Result;
 use super::file_lock::{open_lock_file, try_lock_exclusive};
 
 const MARKER_FILE_NAME: &str = "armyknife-launching";
-/// A finished launch keeps counting this long, until its session is recorded.
+/// How long a finished launch still counts, to cover the delay before its
+/// session is recorded.
 const GRACE_PERIOD: Duration = Duration::from_secs(60);
 
 /// Administrative directory (`<common-dir>/worktrees/<name>`) of the linked
@@ -39,7 +40,8 @@ impl WorktreeLaunchMarker {
         {
             bail!("Another launch holds {}", path.display());
         }
-        // A killed launch leaves its marker behind, so date it from now.
+        // A leftover file keeps its old mtime; refresh it so that this launch
+        // still gets the grace period if it is killed.
         file.set_modified(SystemTime::now())
             .with_context(|| format!("Failed to update {}", path.display()))?;
         Ok(Self {
