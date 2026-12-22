@@ -319,10 +319,8 @@ where
                 continue;
             }
         };
-        let next_status = match latest_status.as_str() {
-            "failed" => SessionStatus::Failed,
-            "interrupted" => session.status_after_interrupted_codex_turn(),
-            _ => continue,
+        let Some(next_status) = session.status_after_codex_turn(&latest_status) else {
+            continue;
         };
         let is_failed = next_status == SessionStatus::Failed;
 
