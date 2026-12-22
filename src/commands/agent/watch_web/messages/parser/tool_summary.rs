@@ -452,6 +452,34 @@ mod tests {
         );
     }
 
+    #[test]
+    fn taking_trailing_thoughts_keeps_the_time_of_completed_tools() {
+        let mut summary = ToolSummary::default();
+        summary.record("Read", None, false, Some(time("2026-06-01T12:00:00Z")));
+        summary.record_thinking(
+            "Review the fixture.".to_string(),
+            None,
+            Some(time("2026-06-01T12:05:00Z")),
+        );
+        summary.take_pending_thinking();
+        let mut items = Vec::new();
+
+        summary.flush_into(&mut items);
+
+        assert_eq!(
+            items,
+            vec![ChatItem::ToolSummary {
+                summary: "Read ×1".to_string(),
+                operations: vec![ToolOperation {
+                    tool: "Read".to_string(),
+                    target: None,
+                    failed: false,
+                }],
+                timestamp: Some("2026-06-01T12:00:00+00:00".to_string()),
+            }]
+        );
+    }
+
     #[rstest]
     #[case::singular(1, "Read ×1")]
     #[case::plural(2, "Read ×2")]
