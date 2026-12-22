@@ -220,6 +220,30 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
+    async fn should_not_retry_a_rejected_subscription() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(422)
+                    .set_body_json(json!({ "message": "Subscription limit exceeded" })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let error = client_for(&server)
+            .create_event_subscription("https://github.com/owner/repo/pull/1")
+            .await
+            .unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            "GitHub API error: Subscription limit exceeded (HTTP 422)"
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
     async fn should_delete_the_subscription() {
         let server = MockServer::start().await;
         Mock::given(method("DELETE"))
