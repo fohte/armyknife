@@ -71,59 +71,59 @@ mod tests {
     use super::has_codex_exec_ancestor_with;
     use crate::infra::process::ProcessInfo;
 
-    /// Builds `(pid, parent_pid, argv)` rows into a process lookup.
-    fn process_table(rows: &[(u32, u32, &[&str])]) -> HashMap<u32, ProcessInfo> {
-        rows.iter()
-            .map(|&(pid, parent_pid, argv)| {
-                let argv = argv.iter().map(ToString::to_string).collect();
+    /// Chains armyknife (PID 10) to `init` through `ancestors`, listed
+    /// outermost first.
+    fn process_chain(ancestors: Vec<Vec<&str>>) -> HashMap<u32, ProcessInfo> {
+        std::iter::once(vec!["armyknife"])
+            .chain(ancestors.into_iter().rev())
+            .chain([vec!["init"]])
+            .zip(10..)
+            .map(|(argv, pid)| {
+                let argv = argv.into_iter().map(str::to_string).collect();
+                let parent_pid = pid + 1;
                 (pid, ProcessInfo { parent_pid, argv })
             })
             .collect()
     }
 
     #[rstest]
-    #[case::exec(&["codex", "exec", "prompt"], true)]
-    #[case::exec_alias(&["codex", "e", "prompt"], true)]
-    #[case::config_before_exec(&["codex", "-c", "feature.flag=true", "exec", "prompt"], true)]
+    #[case::exec(vec![vec!["codex", "exec", "prompt"]], true)]
+    #[case::exec_alias(vec![vec!["codex", "e", "prompt"]], true)]
+    #[case::config_before_exec(
+        vec![vec!["codex", "-c", "feature.flag=true", "exec", "prompt"]],
+        true
+    )]
     #[case::config_value_with_spaces(
-        &["codex", "-c", "feature.flag=true extra", "exec", "prompt"],
+        vec![vec!["codex", "-c", "feature.flag=true extra", "exec", "prompt"]],
         true
     )]
     #[case::config_alias_before_exec(
-        &["codex", "--config", "feature.flag=true", "e", "prompt"],
+        vec![vec!["codex", "--config", "feature.flag=true", "e", "prompt"]],
         true
     )]
-    #[case::attached_option_value(&["codex", "--model=sample-model", "exec"], true)]
-    #[case::executable_path_with_spaces(&["/opt/Sample Tool/codex", "exec"], true)]
-    #[case::tui(&["codex"], false)]
-    #[case::tui_with_options(&["codex", "--model", "sample-model", "--no-alt-screen"], false)]
-    #[case::tui_prompt_mentions_exec(&["codex", "please explain exec"], false)]
-    #[case::option_value_named_exec(&["codex", "--model", "exec", "resume", "session-id"], false)]
-    #[case::resume(&["codex", "resume", "session-id"], false)]
-    #[case::app_server(&["codex", "app-server"], false)]
-    #[case::prompt_after_terminator(&["codex", "--", "exec", "prompt"], false)]
-    #[case::not_codex(&["sample-tool", "exec"], false)]
-    fn identifies_codex_exec_ancestor(#[case] argv: &[&str], #[case] expected: bool) {
-        let processes =
-            process_table(&[(10, 1, &["init"]), (20, 10, argv), (30, 20, &["armyknife"])]);
+    #[case::attached_option_value(vec![vec!["codex", "--model=sample-model", "exec"]], true)]
+    #[case::executable_path_with_spaces(vec![vec!["/opt/Sample Tool/codex", "exec"]], true)]
+    #[case::tui(vec![vec!["codex"]], false)]
+    #[case::tui_with_options(
+        vec![vec!["codex", "--model", "sample-model", "--no-alt-screen"]],
+        false
+    )]
+    #[case::tui_prompt_mentions_exec(vec![vec!["codex", "please explain exec"]], false)]
+    #[case::option_value_named_exec(
+        vec![vec!["codex", "--model", "exec", "resume", "session-id"]],
+        false
+    )]
+    #[case::resume(vec![vec!["codex", "resume", "session-id"]], false)]
+    #[case::app_server(vec![vec!["codex", "app-server"]], false)]
+    #[case::prompt_after_terminator(vec![vec!["codex", "--", "exec", "prompt"]], false)]
+    #[case::not_codex(vec![vec!["sample-tool", "exec"]], false)]
+    #[case::nearest_codex_decides(vec![vec!["codex", "exec", "prompt"], vec!["codex"]], false)]
+    fn identifies_codex_exec_ancestor(#[case] ancestors: Vec<Vec<&str>>, #[case] expected: bool) {
+        let processes = process_chain(ancestors);
 
         assert_eq!(
-            has_codex_exec_ancestor_with(30, |pid| processes.get(&pid).cloned()),
+            has_codex_exec_ancestor_with(10, |pid| processes.get(&pid).cloned()),
             expected,
         );
-    }
-
-    #[test]
-    fn uses_the_nearest_codex_ancestor() {
-        let processes = process_table(&[
-            (10, 1, &["init"]),
-            (20, 10, &["codex", "exec", "prompt"]),
-            (25, 20, &["codex"]),
-            (30, 25, &["armyknife"]),
-        ]);
-
-        assert!(!has_codex_exec_ancestor_with(30, |pid| {
-            processes.get(&pid).cloned()
-        }));
     }
 }
