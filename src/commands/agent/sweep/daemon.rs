@@ -88,7 +88,7 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
 
     let mut woken_by = Vec::new();
     loop {
-        let deferred_due = daemon.wake(woken_by)?;
+        let deferred_due = daemon.wake(woken_by).await?;
         let deadline = daemon
             .schedule
             .next_deadline()
@@ -119,9 +119,9 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
 impl Daemon {
     /// Takes in what happened and acts on whatever is due. Returns when the
     /// next deferred stop matures.
-    fn wake(&mut self, events: Vec<Event>) -> Result<Option<DateTime<Utc>>> {
+    async fn wake(&mut self, events: Vec<Event>) -> Result<Option<DateTime<Utc>>> {
+        let _pass_lock = lock::lock_pass(&self.sessions_dir).await?;
         let _span = tracing::info_span!("agent.sweep", run_id = %short_run_id()).entered();
-        let _pass_lock = lock::lock_pass(&self.sessions_dir)?;
         let now = Utc::now();
         let mut store_changed = false;
         let mut exited = Vec::new();

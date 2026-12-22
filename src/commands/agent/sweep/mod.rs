@@ -111,7 +111,7 @@ pub async fn run(args: &SweepArgs) -> Result<()> {
 
 /// Runs every pass once, without overlapping the daemon or another run.
 async fn run_once(args: &SweepArgs, with_pause: bool) -> Result<()> {
-    let _pass_lock = lock::lock_pass(&store::sessions_dir()?)?;
+    let _pass_lock = lock::lock_pass(&store::sessions_dir()?).await?;
     run_sweep(args, with_pause).await
 }
 

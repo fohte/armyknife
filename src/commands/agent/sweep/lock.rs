@@ -8,10 +8,12 @@ use anyhow::{Context, Result, bail};
 
 /// Held while sessions are acted on: by a one-shot run for its whole length,
 /// and by the daemon for each wake-up.
-pub(super) fn lock_pass(sessions_dir: &Path) -> Result<File> {
+pub(super) async fn lock_pass(sessions_dir: &Path) -> Result<File> {
     let file = open(sessions_dir, "sweep.lock")?;
-    file.lock().context("locking the sweep pass")?;
-    Ok(file)
+    // The holder may be a whole sweep run, too long to block a runtime thread.
+    tokio::task::spawn_blocking(move || file.lock().map(|()| file))
+        .await?
+        .context("locking the sweep pass")
 }
 
 /// Held for the daemon's whole life so that only one runs.
@@ -42,6 +44,19 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+
+    #[rstest]
+    #[tokio::test]
+    async fn waits_for_a_pass_without_blocking_the_runtime() {
+        let dir = TempDir::new().unwrap();
+        let first = lock_pass(dir.path()).await.unwrap();
+
+        // The release runs on the runtime's only thread, so this hangs if the
+        // wait blocks it.
+        let (second, ()) = tokio::join!(lock_pass(dir.path()), async { drop(first) });
+
+        assert_eq!(second.map(drop).map_err(|error| error.to_string()), Ok(()));
+    }
 
     #[rstest]
     fn allows_one_daemon_at_a_time() {
