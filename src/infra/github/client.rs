@@ -601,6 +601,8 @@ impl GitHubClient {
         })
     }
 
+    // ============ Comment Operations ============
+
     /// Update a comment using REST API.
     pub async fn update_comment(
         &self,
