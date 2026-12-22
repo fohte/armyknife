@@ -400,7 +400,8 @@ trait SessionSource: Clone + Send + Sync + 'static {
         async move { Ok(snapshot.repo_by_id.clone()) }
     }
 
-    /// tq and GitHub data for referenced sessions, heard from both services before answering.
+    /// tq and GitHub data for referenced sessions, fetched before returning. Cached values
+    /// stand in when a fetch fails or times out.
     fn fetch_referenced_enrichment<'a>(
         &'a self,
         sessions: &'a [Session],

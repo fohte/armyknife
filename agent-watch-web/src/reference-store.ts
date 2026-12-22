@@ -133,7 +133,8 @@ export function createReferenceStore<T>({
     // The keys to show as links: every one looked up, except those with no
     // record.
     linkableKeys: () => linkableKeys,
-    // Resolves with null when there is nothing to show.
+    // Resolves with the first answer, without waiting for `complete`, or with
+    // null when there is nothing to show.
     load: (reference: string) => {
       request([reference])
       retry(reference)
