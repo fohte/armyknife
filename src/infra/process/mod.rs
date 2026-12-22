@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use crate::shared::command;
 
 mod ancestry;
+mod codex_exec;
 mod exit_wait;
 mod identity;
 mod output_tail;
@@ -24,7 +25,8 @@ mod snapshot;
 use snapshot::list_process_cwds;
 
 pub use ancestry::get_parent_pid;
-pub(crate) use ancestry::{ProcessInfo, get_process_info};
+pub(crate) use ancestry::{ProcessInfo, child_pid_lookup, get_process_info};
+pub(crate) use codex_exec::has_codex_exec_ancestor;
 pub(crate) use exit_wait::process_exit_event_unavailable;
 pub(crate) use exit_wait::wait_for_process_exit_event;
 pub(crate) use exit_wait::{

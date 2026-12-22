@@ -30,14 +30,13 @@ use clap::Args;
 
 use crate::commands::agent::claude_registry;
 use crate::commands::agent::error::CcError;
-use crate::commands::agent::pane::process::pane_has_live_agent_process;
+use crate::commands::agent::pane::process::pane_tree_has_agent_process;
 use crate::commands::agent::resume::{RespawnError, respawn_paused_session};
 use crate::commands::agent::resurrect::resume_command_for_session;
 use crate::commands::agent::store;
 use crate::commands::agent::types::{
     Engine, Session, SessionStatus, TMUX_SESSION_OPTION, resolve_session_option,
 };
-use crate::infra::process::ProcessSnapshot;
 use crate::infra::tmux::{self, layout::ResumeLayoutSpec};
 use crate::shared::config::load_config_or_default;
 
@@ -477,14 +476,7 @@ impl Host for System {
         else {
             return Ok(false);
         };
-        let Some(snapshot) = ProcessSnapshot::capture() else {
-            return Ok(false);
-        };
-        Ok(pane_has_live_agent_process(
-            pane_pid,
-            session.engine,
-            Some(&snapshot),
-        ))
+        Ok(pane_tree_has_agent_process(pane_pid, session.engine))
     }
 
     fn registered_name(&self, session_id: &str) -> Option<String> {
