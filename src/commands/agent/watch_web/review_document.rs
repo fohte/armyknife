@@ -25,7 +25,7 @@ mod metadata;
 mod pull_request_number;
 mod related_issue_titles;
 mod save;
-use displayable::{displayable_editor_document, displayable_markers, load_error_status};
+use displayable::{displayable_markers, load_error_status};
 use metadata::{ReviewDocumentRoots, ReviewDocumentSummary, summarize};
 use pull_request_number::{
     PullRequestNumberLookup, github_open_pull_request_number_lookup,
@@ -233,7 +233,7 @@ async fn get_review_document(
             return Ok(None);
         }
         let queue = load_review_queue(&session);
-        let Some(marker) = displayable_editor_document(&session, queue.clone()) else {
+        let Some(marker) = active_review_document(&session, queue.clone()) else {
             return Ok(None);
         };
         let summary = summary_for_marker(&session, &marker, queue.clone(), &roots);
@@ -280,8 +280,7 @@ async fn get_review_documents(
         };
         let queue = load_review_queue(&session);
         let markers = displayable_markers(&session);
-        let editor_id =
-            displayable_editor_document(&session, queue.clone()).map(|marker| marker.id);
+        let editor_id = active_review_document(&session, queue.clone()).map(|marker| marker.id);
         let mut summaries = markers
             .iter()
             .map(|marker| summary_for_editor(marker, editor_id.as_deref(), &roots, &session.cwd))
@@ -465,7 +464,7 @@ pub(super) fn active_review_document_id(
     if !has_review_document_marker(session) {
         return None;
     }
-    displayable_editor_document(session, queue).map(|marker| marker.id)
+    active_review_document(session, queue).map(|marker| marker.id)
 }
 
 pub(super) fn has_review_document_marker(session: &Session) -> bool {
@@ -525,7 +524,7 @@ fn summary_for_marker(
     roots: &ReviewDocumentRoots,
 ) -> ReviewDocumentSummary {
     let is_editor =
-        displayable_editor_document(session, queue).is_some_and(|active| active.id == marker.id);
+        active_review_document(session, queue).is_some_and(|active| active.id == marker.id);
     summary_for_editor(
         marker,
         is_editor.then_some(marker.id.as_str()),
@@ -566,13 +565,8 @@ fn select_review_document(
     session: &Session,
     queue: ReviewDocumentQueue,
 ) -> Option<ReviewDocumentMarker> {
-    select_from_markers(review_document_markers(session), queue)
-}
+    let markers = displayable_markers(session);
 
-fn select_from_markers(
-    markers: Vec<ReviewDocumentMarker>,
-    queue: ReviewDocumentQueue,
-) -> Option<ReviewDocumentMarker> {
     match queue {
         ReviewDocumentQueue::Managed(Some(shown_key)) => markers
             .into_iter()
@@ -3234,8 +3228,8 @@ mod tests {
             "kind": "draft",
             "target": { "path": "queued-document.md" },
             "isEditor": true,
-            "canSave": false,
-            "canFinish": false,
+            "canSave": true,
+            "canFinish": true,
         })
     )]
     #[case::queued_document_deleted(
@@ -3263,16 +3257,14 @@ mod tests {
             .temp_dir
             .path()
             .join("queued-document.md");
-        std::fs::write(&queued_path, "Queued body.").expect("queued document should be written");
-        let _queued_lock =
-            LockGuard::acquire(&queued_path).expect("queued review lock should be acquired");
         let mut session = active_review_document.session;
-        session.pending_human_review_ids.insert(review_marker(
-            "queued-review",
+        let _queued_lock = add_live_review(
+            &mut session,
             &queued_path,
-            2,
+            "queued-review",
             None,
-        ));
+            "Queued body.",
+        );
         let document_paths = HashMap::from([
             ("fixture-review", active_review_document.document_path),
             ("queued-review", queued_path),
