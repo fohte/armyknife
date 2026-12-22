@@ -136,7 +136,8 @@ pub(super) async fn delete_leftovers(
 }
 
 /// Subscribes to the pull request at `url` and reports its changes until
-/// `cancel` is dropped, then deletes the subscription.
+/// `cancel` is dropped. Deletes the subscription afterwards unless GitHub has
+/// dropped it.
 async fn follow(
     client: &'static GitHubClient,
     sessions_dir: PathBuf,
@@ -191,8 +192,9 @@ async fn follow(
     }
 }
 
-/// Reports what the subscription's stream delivers until `cancel` is dropped.
-/// Returns whether GitHub dropped the subscription instead.
+/// Reports what the subscription's stream delivers until `cancel` is dropped or
+/// GitHub refuses the stream. Returns whether GitHub dropped the subscription,
+/// which leaves nothing to delete.
 async fn report_changes(
     client: &GitHubClient,
     subscription_id: &str,
