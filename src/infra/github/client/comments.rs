@@ -143,7 +143,12 @@ mod tests {
             })
             .collect();
         mock.repo("owner", "repo")
-            .graphql_comments(&remote_comments)
+            .graphql_comments_with_created_at_options(
+                &remote_comments,
+                "2024-01-01T12:00:00Z",
+                "2024-01-02T12:00:00Z",
+                None,
+            )
             .await;
 
         let comments = mock
@@ -151,31 +156,27 @@ mod tests {
             .get_comments("owner", "repo", 123)
             .await
             .unwrap();
-        let actual: Vec<_> = comments
-            .into_iter()
-            .map(|comment| {
-                (
-                    comment.id,
-                    comment.database_id,
-                    comment.author.map(|author| author.login),
-                    comment.body,
-                )
-            })
-            .collect();
         let expected: Vec<_> = ids
             .into_iter()
             .enumerate()
             .map(|(index, id)| {
-                (
-                    id,
-                    index as i64,
-                    Some("testuser".to_string()),
-                    "Comment body".to_string(),
-                )
+                serde_json::json!({
+                    "id": id,
+                    "databaseId": index,
+                    "author": {"login": "testuser"},
+                    "createdAt": "2024-01-01T12:00:00Z",
+                    "updatedAt": "2024-01-02T12:00:00Z",
+                    "body": "Comment body",
+                })
             })
             .collect();
 
-        assert_eq!(actual, expected);
-        assert_eq!(mock.received_requests().await.len(), 2);
+        assert_eq!(
+            (
+                serde_json::to_value(comments).unwrap(),
+                mock.received_requests().await.len(),
+            ),
+            (serde_json::json!(expected), 2),
+        );
     }
 }
