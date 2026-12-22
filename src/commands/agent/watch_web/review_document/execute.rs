@@ -15,8 +15,8 @@ use super::metadata::{ReviewDocumentKind, ReviewDocumentTarget};
 use super::related_issue_titles::IssueTitleLookup;
 use super::{
     ReviewDocumentActionRegistry as ActionRegistry, ReviewDocumentEditLock,
-    ReviewDocumentEditRequest, ReviewDocumentRoots, ReviewDocumentSummary, ReviewQueueLoader,
-    SessionLoader, UnsavedInputCheck, find_review_document, save,
+    ReviewDocumentEditRequest, ReviewDocumentRoots, ReviewDocumentSummary, SessionLoader,
+    UnsavedInputCheck, find_review_document, save,
 };
 use crate::commands::agent::types::Session;
 use crate::commands::ai::pr_draft::{ExpectedPullRequestTarget, ExpectedPullRequestTargetMismatch};
@@ -122,9 +122,8 @@ impl IntoResponse for ReviewDocumentActionError {
 }
 
 pub(super) async fn execute_review_document(
-    State((load_session, _, edit_lock, roots, actions, _, _)): State<(
+    State((load_session, edit_lock, roots, actions, _, _)): State<(
         SessionLoader,
-        ReviewQueueLoader,
         ReviewDocumentEditLock,
         ReviewDocumentRoots,
         ActionRegistry,
@@ -177,8 +176,7 @@ pub(super) async fn execute_review_document(
             if starts_new_review {
                 let (session, marker) =
                     load_live_review_document(&load_session, &session_id, &request.id)?;
-                // Actions read only the kind and target, so the editor ID is not needed.
-                let summary = super::summary_for_editor(&marker, None, &roots, &session.cwd);
+                let summary = super::summary_for_marker(&marker, &roots, &session.cwd);
                 validate_action(summary.kind, &summary.target, request.action)?;
                 validate_expected_pr_target(request.action, request.expected_pull_request_target)?;
                 let frontmatter =
@@ -261,7 +259,7 @@ pub(super) async fn execute_review_document(
         None => {
             let (session, marker) =
                 load_live_review_document(&load_session, &session_id, &request.id)?;
-            let summary = super::summary_for_editor(&marker, None, &roots, &session.cwd);
+            let summary = super::summary_for_marker(&marker, &roots, &session.cwd);
             validate_action(summary.kind, &summary.target, request.action)?;
             validate_expected_pr_target(request.action, request.expected_pull_request_target)?;
             let frontmatter =

@@ -107,7 +107,6 @@ mod tests {
                 ..ReviewDocumentTarget::default()
             },
             started_at: None,
-            is_editor: true,
             can_save: true,
             can_finish: true,
         }
