@@ -1262,7 +1262,7 @@ async fn test_review_new_comment_push_records_the_published_comment(test_dir: Te
         &mock.client(),
         Some(ReviewDocumentPushScope::Comment {
             path: comment_path,
-            retry_started_at: chrono::DateTime::parse_from_rfc3339("2024-01-01T00:00:00Z")
+            retry_started_at: chrono::DateTime::parse_from_rfc3339("2024-01-01T12:00:00.400Z")
                 .unwrap()
                 .with_timezone(&chrono::Utc),
         }),
