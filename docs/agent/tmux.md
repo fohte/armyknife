@@ -1,6 +1,6 @@
 # Agent sessions in tmux
 
-Armyknife associates tracked sessions with tmux panes so that session actions, window indicators, and restore hooks can find the same conversation after pane changes. Configure the agent hooks described in [session tracking setup](session-tracking.md#setup) before relying on these integrations. Previous root-level tmux command forms remain accepted during migration.
+Armyknife associates tracked sessions with tmux panes so that session actions, window indicators, and restore hooks can find the same conversation after pane changes. Configure the agent hooks described in [session tracking setup](session-tracking.md#setup) before relying on these integrations.
 
 ## Window status and title
 
