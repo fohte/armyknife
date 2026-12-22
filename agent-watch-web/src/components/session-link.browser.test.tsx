@@ -22,31 +22,22 @@ const openBesideModifier =
   getCommandPaletteShortcut(navigator.platform).modifier === 'metaKey'
     ? '⌘'
     : 'Ctrl'
-const expectedCard = {
-  reference: 'P2 tq-24',
-  repository: 'sample-org/example-service',
-  title: 'Inspect an example workflow',
-  state: 'Plan',
-  detail: 'Review the sample configuration. · 2m',
-  hint: `Click to open · ${openBesideModifier}-click to open beside`,
-}
+const clickHint = `Click to open · ${openBesideModifier}-click to open beside`
+const expectedCardText = [
+  'P2 tq-24',
+  'sample-org/example-service',
+  'Inspect an example workflow',
+  'Plan',
+  'Review the sample configuration. · 2m',
+  clickHint,
+].join('')
 
 function repositoryLabelText(container: ParentNode | null) {
   return container?.querySelector('.session-repo-label')?.textContent ?? null
 }
 
-function cardContent() {
-  const card = document.querySelector('.reference-card')
-  const text = (selector: string) =>
-    card?.querySelector(selector)?.textContent ?? null
-  return {
-    reference: text('.reference-card-reference'),
-    repository: repositoryLabelText(card),
-    title: text('.reference-card-title'),
-    state: text('.reference-card-state > strong'),
-    detail: text('.reference-card-meta'),
-    hint: text('.reference-card-hint'),
-  }
+function cardText() {
+  return document.querySelector('.reference-card')?.textContent ?? null
 }
 
 let container: HTMLDivElement
@@ -96,16 +87,16 @@ it('updates the linked session elapsed label from the shared clock', async () =>
       </SessionLink>
     </SessionElapsedStartedAtProvider>,
   )
-  const before = cardContent().detail
+  const before = cardText()
 
   await act(async () => {
     await vi.advanceTimersByTimeAsync(1_000)
   })
 
-  const getActual = () => ({ before, after: cardContent().detail })
+  const getActual = () => ({ before, after: cardText() })
   expect(getActual()).toEqual({
-    before: 'Review the sample configuration. · 2m',
-    after: 'Review the sample configuration. · 2m 1s',
+    before: expectedCardText,
+    after: expectedCardText.replace('· 2m', '· 2m 1s'),
   })
 })
 
@@ -122,14 +113,14 @@ it('shows session details on hover', async () => {
     stateColor: document.querySelector<HTMLElement>(
       '.reference-card-state > strong',
     )?.style.color,
-    card: cardContent(),
+    card: cardText(),
   })
   expect(getActual()).toEqual({
     linkClass: 'reference-link',
     linkHref: '?session=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
     linkText: 'sample-session',
     stateColor: 'var(--aw-color-warning)',
-    card: expectedCard,
+    card: expectedCardText,
   })
 })
 
@@ -141,7 +132,7 @@ it('keeps the card open while the pointer is over it', async () => {
   if (card === null) throw new Error('Expected the session detail card')
   await hover(card, 50)
 
-  expect(cardContent()).toEqual(expectedCard)
+  expect(cardText()).toBe(expectedCardText)
 })
 
 it.each([
@@ -179,14 +170,9 @@ it('hides unavailable session details', () => {
     </SessionLink>,
   )
 
-  expect(cardContent()).toEqual({
-    reference: 'aaaaaaaa',
-    repository: null,
-    title: 'Inspect an example workflow',
-    state: 'Stopped',
-    detail: '',
-    hint: `Click to open · ${openBesideModifier}-click to open beside`,
-  })
+  expect(cardText()).toBe(
+    ['aaaaaaaa', 'Inspect an example workflow', 'Stopped', clickHint].join(''),
+  )
 })
 
 it('shortens a long repository owner while keeping its name visible', async () => {
@@ -221,7 +207,7 @@ it('shortens a long repository owner while keeping its name visible', async () =
   const name = repository?.querySelector<HTMLElement>('.session-repo-name')
 
   const getActual = () => ({
-    reference: cardContent().reference,
+    reference: document.querySelector('.reference-card-reference')?.textContent,
     label: repositoryLabelText(repository ?? null),
     title: repository?.title,
     owner: owner?.textContent,
@@ -267,10 +253,7 @@ it('updates elapsed time without changing the session target', () => {
 
   renderWithElapsed(180)
 
-  expect(cardContent()).toEqual({
-    ...expectedCard,
-    detail: 'Review the sample configuration. · 3m',
-  })
+  expect(cardText()).toBe(expectedCardText.replace('· 2m', '· 3m'))
 })
 
 it('opens the session when clicked while the card is visible', async () => {
@@ -286,12 +269,12 @@ it('opens the session when clicked while the card is visible', async () => {
 
   const getActual = () => ({
     linkHref: link.getAttribute('href'),
-    card: cardContent(),
+    card: cardText(),
     selectedIds: onSelectSession.mock.calls.map(([id]) => id),
   })
   expect(getActual()).toEqual({
     linkHref: '?session=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
-    card: expectedCard,
+    card: expectedCardText,
     selectedIds: [linkedSession.id],
   })
 })
@@ -316,7 +299,7 @@ it('shows the card in a sheet on a tap and opens the session from its button', a
   const tapped = {
     sheet: sheet()?.getAttribute('aria-label'),
     button: button?.textContent,
-    card: cardContent(),
+    card: cardText(),
     selectedIds: selectedIds(),
   }
   if (button === null || button === undefined) {
@@ -332,7 +315,7 @@ it('shows the card in a sheet on a tap and opens the session from its button', a
     tapped: {
       sheet: 'Reference',
       button: 'Open session',
-      card: { ...expectedCard, hint: null },
+      card: expectedCardText.replace(clickHint, 'Open session'),
       selectedIds: [],
     },
     opened: { sheet: null, selectedIds: [linkedSession.id] },
@@ -379,5 +362,5 @@ it('shows the card when a keyboard user focuses the link', async () => {
 
   await act(async () => userEvent.tab())
 
-  expect(cardContent()).toEqual(expectedCard)
+  expect(cardText()).toBe(expectedCardText)
 })
