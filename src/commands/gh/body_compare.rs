@@ -1,4 +1,5 @@
-/// Compares comment and reply bodies after converting CRLF to LF and trimming surrounding whitespace.
+/// Compares comment and reply bodies after normalizing line endings and surrounding whitespace.
+/// GitHub may add a trailing newline or return CRLF, which otherwise makes the same body appear different.
 pub(crate) fn comment_bodies_equal(a: &str, b: &str) -> bool {
     a.replace("\r\n", "\n").trim() == b.replace("\r\n", "\n").trim()
 }

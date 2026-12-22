@@ -4,6 +4,8 @@ use anyhow::Context as _;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
+use crate::commands::gh::body_compare::comment_bodies_equal;
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub(crate) struct PostAttempt {
     pub(crate) started_at: DateTime<Utc>,
@@ -13,7 +15,7 @@ pub(crate) struct PostAttempt {
 impl PostAttempt {
     pub(crate) fn reuse_or_start(existing: Option<&Self>, body: &str) -> Self {
         existing
-            .filter(|attempt| attempt.body == body)
+            .filter(|attempt| comment_bodies_equal(&attempt.body, body))
             .cloned()
             .unwrap_or_else(|| Self {
                 started_at: Utc::now(),
@@ -58,15 +60,25 @@ pub(crate) fn remove(path: &Path) -> anyhow::Result<()> {
 mod tests {
     use super::PostAttempt;
     use chrono::{DateTime, Utc};
+    use indoc::indoc;
     use rstest::rstest;
 
     #[rstest]
-    #[case::same_body_reuses_the_attempt("reply", "reply", true)]
-    #[case::changed_body_starts_a_new_attempt("old reply", "edited reply", false)]
-    fn reuse_or_start_preserves_the_original_start_only_for_the_same_body(
+    #[case::same_body_reuses_the_attempt("reply", "reply", true, "reply")]
+    #[case::same_body_with_trailing_newline_reuses_the_attempt(
+        "reply",
+        indoc! {"
+            reply
+        "},
+        true,
+        "reply",
+    )]
+    #[case::changed_body_starts_a_new_attempt("old reply", "edited reply", false, "edited reply")]
+    fn reuse_or_start_preserves_the_original_start_for_equivalent_bodies(
         #[case] existing_body: &str,
         #[case] body: &str,
         #[case] reuses_existing: bool,
+        #[case] expected_attempt_body: &str,
     ) {
         let existing = PostAttempt {
             started_at: DateTime::parse_from_rfc3339("2024-01-15T10:00:00Z")
@@ -84,7 +96,11 @@ mod tests {
                 attempt.started_at >= before && attempt.started_at <= after,
                 attempt.body,
             ),
-            (reuses_existing, !reuses_existing, body.to_owned()),
+            (
+                reuses_existing,
+                !reuses_existing,
+                expected_attempt_body.to_owned(),
+            ),
         );
     }
 }

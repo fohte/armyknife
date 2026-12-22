@@ -1,3 +1,13 @@
+//! Shared body comparison helper for issue-agent change detection.
+//!
+//! Both the push-side change detection (`commands/push/detect.rs`) and the
+//! diff-side change detection (`storage/issue_storage_diff.rs`) need to decide
+//! whether a local body differs from the remote body. The GitHub API may
+//! return bodies with trailing `\n`, `\n\n`, or CRLF line endings that are
+//! stripped on read, so a raw comparison would surface every no-op pull as a
+//! body change. Centralizing the normalization here keeps the two call sites
+//! in sync.
+
 /// Normalize body text for comparison.
 ///
 /// Collapses CRLF to LF and strips trailing newlines, spaces, and tabs.
