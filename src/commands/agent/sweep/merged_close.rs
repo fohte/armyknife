@@ -24,6 +24,8 @@ pub(super) struct MergedCheck {
     /// For each session GitHub was asked about that is still idle, the URL of
     /// its pull request if that is open.
     pub(super) open_prs: HashMap<String, Option<String>>,
+    /// GitHub could not be asked, so the sessions are still to be checked.
+    pub(super) unreached: bool,
 }
 
 pub(super) async fn close_merged_sessions(
@@ -72,14 +74,20 @@ pub(super) async fn close_merged_sessions_with_session_reader(
         Ok(client) => client,
         Err(error) => {
             tracing::warn!(event = "agent.sweep.github_client_unavailable", error = %error);
-            return Ok(MergedCheck::default());
+            return Ok(MergedCheck {
+                unreached: true,
+                ..MergedCheck::default()
+            });
         }
     };
     let prs = match client.get_prs_for_branches_batch(&queries).await {
         Ok(prs) => prs,
         Err(error) => {
             tracing::warn!(event = "agent.sweep.pull_requests_fetch_failed", error = %error);
-            return Ok(MergedCheck::default());
+            return Ok(MergedCheck {
+                unreached: true,
+                ..MergedCheck::default()
+            });
         }
     };
     let latest_sessions = read_sessions()?;
@@ -112,6 +120,7 @@ pub(super) async fn close_merged_sessions_with_session_reader(
     Ok(MergedCheck {
         closed: closed.len(),
         open_prs: open_prs_of(&latest_sessions, &queries_by_session, &prs, agent_config),
+        unreached: false,
     })
 }
 
