@@ -102,251 +102,208 @@ beforeEach(() => {
   document.body.append(container)
 })
 
-it('matches issue metadata control dimensions in phone and desktop layouts', async () => {
-  const summaries = {
-    existingIssue: {
-      id: 'fixture-existing-issue',
-      kind: 'issue_body',
-      target: { repository: 'example/web-app', issueNumber: 42 },
-      canSave: true,
-      canFinish: true,
-    },
-    newIssue: {
-      id: 'fixture-new-issue',
-      kind: 'draft',
-      target: { repository: 'example/web-app' },
-      canSave: true,
-      canFinish: true,
-    },
-  } satisfies Record<string, ReviewDocumentSummary>
-
-  const captureDimensions = async (
-    summary: ReviewDocumentSummary,
-    size: 'desktop' | 'phone',
-  ) => {
-    root = createRoot(container)
-    act(() =>
-      root?.render(
-        <div
-          className="session-status-panel"
-          data-size={size}
-          style={{
-            width: size === 'phone' ? '390px' : '640px',
-            height: size === 'phone' ? '844px' : '900px',
-            display: 'flex',
+async function captureIssueMetadataDimensions(
+  summary: ReviewDocumentSummary,
+  size: 'desktop' | 'phone',
+) {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <div
+        className="session-status-panel"
+        data-size={size}
+        style={{
+          width: size === 'phone' ? '390px' : '640px',
+          height: size === 'phone' ? '844px' : '900px',
+          display: 'flex',
+        }}
+      >
+        <ReviewDocumentPanel
+          summary={summary}
+          frontmatter={{
+            title: 'Sample issue title',
+            labels: ['sample-label'],
+            assignees: ['sample-user'],
+            parentIssue: 'example/web-app#41',
+            subIssues: ['example/web-app#43'],
+            submit: false,
           }}
-        >
-          <ReviewDocumentPanel
-            summary={summary}
-            frontmatter={{
-              title: 'Sample issue title',
-              labels: ['sample-label'],
-              assignees: ['sample-user'],
-              parentIssue: 'example/web-app#41',
-              subIssues: ['example/web-app#43'],
-              submit: false,
-            }}
-            relatedIssueTitles={{
-              'example/web-app#41': 'Sample parent issue',
-              'example/web-app#43': 'Sample sub-issue',
-            }}
-            body="Sample issue body."
-            view="edit"
-            isMobile={size === 'phone'}
-          />
-        </div>,
-      ),
-    )
+          relatedIssueTitles={{
+            'example/web-app#41': 'Sample parent issue',
+            'example/web-app#43': 'Sample sub-issue',
+          }}
+          body="Sample issue body."
+          view="edit"
+          isMobile={size === 'phone'}
+        />
+      </div>,
+    ),
+  )
 
-    const height = (element: Element | null) =>
-      element?.getBoundingClientRect().height ?? null
-    const width = (element: Element | null) =>
-      element?.getBoundingClientRect().width ?? null
-    const toggleToInput = async (row: Element | null) => {
-      const button = row?.querySelector('.review-document-issue-add-button')
-      const buttonHeight = height(button ?? null)
-      const beforeHeight = height(row)
-      if (button !== null && button !== undefined) {
-        await act(async () => {
-          await userEvent.click(button)
-        })
-      }
-      const input = row?.querySelector('input.review-document-issue-add-field')
-      return {
-        buttonHeight,
-        inputHeight: height(input ?? null),
-        rowHeightUnchanged: beforeHeight === height(row),
-      }
+  const height = (element: Element | null) =>
+    element?.getBoundingClientRect().height ?? null
+  const width = (element: Element | null) =>
+    element?.getBoundingClientRect().width ?? null
+  const toggleToInput = async (row: Element | null) => {
+    const button = row?.querySelector('.review-document-issue-add-button')
+    const buttonHeight = height(button ?? null)
+    const beforeHeight = height(row)
+    if (button !== null && button !== undefined) {
+      await act(async () => {
+        await userEvent.click(button)
+      })
     }
-
-    const labels = container.querySelector('.review-document-issue-labels')
-    const assignees = container.querySelector(
-      '.review-document-issue-assignees',
-    )
-    const parent = container.querySelector('.review-document-issue-parent')
-    const subIssues = container.querySelector(
-      '.review-document-issue-sub-items',
-    )
-    const dimensions = {
-      fieldLabelHeights: Array.from(
-        container.querySelectorAll('.review-document-issue-fields > dt'),
-      ).map(height),
-      label: {
-        chipHeight: height(
-          labels?.querySelector('.review-document-issue-chip') ?? null,
-        ),
-        removeButtonWidth: width(
-          labels?.querySelector('.review-document-issue-chip button') ?? null,
-        ),
-        addInputHeight: height(
-          labels?.querySelector('input.review-document-issue-add-field') ??
-            null,
-        ),
-      },
-      assignee: {
-        chipHeight: height(
-          assignees?.querySelector('.review-document-issue-chip') ?? null,
-        ),
-        removeButtonWidth: width(
-          assignees?.querySelector('.review-document-issue-chip button') ??
-            null,
-        ),
-      },
-      parent: {
-        referenceHeight: height(
-          parent?.querySelector('.review-document-issue-reference') ?? null,
-        ),
-        removeButtonWidth: width(
-          parent?.querySelector('.review-document-issue-reference button') ??
-            null,
-        ),
-      },
-      subIssue: {
-        referenceHeight: height(
-          subIssues?.querySelector('.review-document-issue-reference') ?? null,
-        ),
-        removeButtonWidth: width(
-          subIssues?.querySelector('.review-document-issue-reference button') ??
-            null,
-        ),
-      },
-      addAssignee: await toggleToInput(assignees),
-      setParent: await toggleToInput(parent),
-      addSubIssue: await toggleToInput(subIssues),
+    const input = row?.querySelector('input.review-document-issue-add-field')
+    return {
+      buttonHeight,
+      inputHeight: height(input ?? null),
+      rowHeightUnchanged: beforeHeight === height(row),
     }
-
-    act(() => root?.unmount())
-    root = null
-    container.replaceChildren()
-    return dimensions
   }
 
-  const captureAllDimensions = async () => ({
-    existingIssue: {
-      desktop: await captureDimensions(summaries.existingIssue, 'desktop'),
-      phone: await captureDimensions(summaries.existingIssue, 'phone'),
+  const labels = container.querySelector('.review-document-issue-labels')
+  const assignees = container.querySelector('.review-document-issue-assignees')
+  const parent = container.querySelector('.review-document-issue-parent')
+  const subIssues = container.querySelector('.review-document-issue-sub-items')
+  const dimensions = {
+    fieldLabelHeights: Array.from(
+      container.querySelectorAll('.review-document-issue-fields > dt'),
+    ).map(height),
+    label: {
+      chipHeight: height(
+        labels?.querySelector('.review-document-issue-chip') ?? null,
+      ),
+      removeButtonWidth: width(
+        labels?.querySelector('.review-document-issue-chip button') ?? null,
+      ),
+      addInputHeight: height(
+        labels?.querySelector('input.review-document-issue-add-field') ?? null,
+      ),
     },
-    newIssue: {
-      desktop: await captureDimensions(summaries.newIssue, 'desktop'),
-      phone: await captureDimensions(summaries.newIssue, 'phone'),
+    assignee: {
+      chipHeight: height(
+        assignees?.querySelector('.review-document-issue-chip') ?? null,
+      ),
+      removeButtonWidth: width(
+        assignees?.querySelector('.review-document-issue-chip button') ?? null,
+      ),
     },
-  })
+    parent: {
+      referenceHeight: height(
+        parent?.querySelector('.review-document-issue-reference') ?? null,
+      ),
+      removeButtonWidth: width(
+        parent?.querySelector('.review-document-issue-reference button') ??
+          null,
+      ),
+    },
+    subIssue: {
+      referenceHeight: height(
+        subIssues?.querySelector('.review-document-issue-reference') ?? null,
+      ),
+      removeButtonWidth: width(
+        subIssues?.querySelector('.review-document-issue-reference button') ??
+          null,
+      ),
+    },
+    addAssignee: await toggleToInput(assignees),
+    setParent: await toggleToInput(parent),
+    addSubIssue: await toggleToInput(subIssues),
+  }
 
-  expect(await captureAllDimensions()).toEqual({
-    existingIssue: {
-      desktop: {
-        fieldLabelHeights: [28, 28, 28, 28],
-        label: { chipHeight: 28, removeButtonWidth: 24, addInputHeight: 28 },
-        assignee: { chipHeight: 28, removeButtonWidth: 24 },
-        parent: { referenceHeight: 28, removeButtonWidth: 24 },
-        subIssue: { referenceHeight: 28, removeButtonWidth: 24 },
-        addAssignee: {
-          buttonHeight: 28,
-          inputHeight: 28,
-          rowHeightUnchanged: true,
-        },
-        setParent: {
-          buttonHeight: 28,
-          inputHeight: 28,
-          rowHeightUnchanged: true,
-        },
-        addSubIssue: {
-          buttonHeight: 28,
-          inputHeight: 28,
-          rowHeightUnchanged: true,
-        },
-      },
-      phone: {
-        fieldLabelHeights: [44, 44, 44, 44],
-        label: { chipHeight: 44, removeButtonWidth: 44, addInputHeight: 44 },
-        assignee: { chipHeight: 44, removeButtonWidth: 44 },
-        parent: { referenceHeight: 44, removeButtonWidth: 44 },
-        subIssue: { referenceHeight: 44, removeButtonWidth: 44 },
-        addAssignee: {
-          buttonHeight: 44,
-          inputHeight: 44,
-          rowHeightUnchanged: true,
-        },
-        setParent: {
-          buttonHeight: 44,
-          inputHeight: 44,
-          rowHeightUnchanged: true,
-        },
-        addSubIssue: {
-          buttonHeight: 44,
-          inputHeight: 44,
-          rowHeightUnchanged: true,
-        },
-      },
+  act(() => root?.unmount())
+  root = null
+  container.replaceChildren()
+  return dimensions
+}
+
+const issueMetadataDimensionExpected = {
+  desktop: {
+    fieldLabelHeights: [28, 28, 28, 28],
+    label: { chipHeight: 28, removeButtonWidth: 24, addInputHeight: 28 },
+    assignee: { chipHeight: 28, removeButtonWidth: 24 },
+    parent: { referenceHeight: 28, removeButtonWidth: 24 },
+    subIssue: { referenceHeight: 28, removeButtonWidth: 24 },
+    addAssignee: {
+      buttonHeight: 28,
+      inputHeight: 28,
+      rowHeightUnchanged: true,
     },
-    newIssue: {
-      desktop: {
-        fieldLabelHeights: [28, 28, 28, 28],
-        label: { chipHeight: 28, removeButtonWidth: 24, addInputHeight: 28 },
-        assignee: { chipHeight: 28, removeButtonWidth: 24 },
-        parent: { referenceHeight: 28, removeButtonWidth: 24 },
-        subIssue: { referenceHeight: 28, removeButtonWidth: 24 },
-        addAssignee: {
-          buttonHeight: 28,
-          inputHeight: 28,
-          rowHeightUnchanged: true,
-        },
-        setParent: {
-          buttonHeight: 28,
-          inputHeight: 28,
-          rowHeightUnchanged: true,
-        },
-        addSubIssue: {
-          buttonHeight: 28,
-          inputHeight: 28,
-          rowHeightUnchanged: true,
-        },
-      },
-      phone: {
-        fieldLabelHeights: [44, 44, 44, 44],
-        label: { chipHeight: 44, removeButtonWidth: 44, addInputHeight: 44 },
-        assignee: { chipHeight: 44, removeButtonWidth: 44 },
-        parent: { referenceHeight: 44, removeButtonWidth: 44 },
-        subIssue: { referenceHeight: 44, removeButtonWidth: 44 },
-        addAssignee: {
-          buttonHeight: 44,
-          inputHeight: 44,
-          rowHeightUnchanged: true,
-        },
-        setParent: {
-          buttonHeight: 44,
-          inputHeight: 44,
-          rowHeightUnchanged: true,
-        },
-        addSubIssue: {
-          buttonHeight: 44,
-          inputHeight: 44,
-          rowHeightUnchanged: true,
-        },
-      },
+    setParent: {
+      buttonHeight: 28,
+      inputHeight: 28,
+      rowHeightUnchanged: true,
     },
-  })
-})
+    addSubIssue: {
+      buttonHeight: 28,
+      inputHeight: 28,
+      rowHeightUnchanged: true,
+    },
+  },
+  phone: {
+    fieldLabelHeights: [44, 44, 44, 44],
+    label: { chipHeight: 44, removeButtonWidth: 44, addInputHeight: 44 },
+    assignee: { chipHeight: 44, removeButtonWidth: 44 },
+    parent: { referenceHeight: 44, removeButtonWidth: 44 },
+    subIssue: { referenceHeight: 44, removeButtonWidth: 44 },
+    addAssignee: {
+      buttonHeight: 44,
+      inputHeight: 44,
+      rowHeightUnchanged: true,
+    },
+    setParent: {
+      buttonHeight: 44,
+      inputHeight: 44,
+      rowHeightUnchanged: true,
+    },
+    addSubIssue: {
+      buttonHeight: 44,
+      inputHeight: 44,
+      rowHeightUnchanged: true,
+    },
+  },
+}
+
+const existingIssueDimensionSummary: ReviewDocumentSummary = {
+  id: 'fixture-existing-issue',
+  kind: 'issue_body',
+  target: { repository: 'example/web-app', issueNumber: 42 },
+  canSave: true,
+  canFinish: true,
+}
+
+const newIssueDimensionSummary: ReviewDocumentSummary = {
+  id: 'fixture-new-issue',
+  kind: 'draft',
+  target: { repository: 'example/web-app' },
+  canSave: true,
+  canFinish: true,
+}
+
+it.each([
+  {
+    name: 'an existing issue on desktop',
+    summary: existingIssueDimensionSummary,
+    size: 'desktop',
+  },
+  {
+    name: 'an existing issue on phone',
+    summary: existingIssueDimensionSummary,
+    size: 'phone',
+  },
+  {
+    name: 'a new issue on phone',
+    summary: newIssueDimensionSummary,
+    size: 'phone',
+  },
+] as const)(
+  'matches issue metadata dimensions for $name',
+  async ({ summary, size }) => {
+    expect(await captureIssueMetadataDimensions(summary, size)).toEqual(
+      issueMetadataDimensionExpected[size],
+    )
+  },
+)
 
 it('posts an issue comment through its action button and preserves Send back', async () => {
   const summary = {
