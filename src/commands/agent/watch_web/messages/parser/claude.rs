@@ -332,7 +332,7 @@ mod tests {
         .join("\n");
 
         assert_eq!(
-            parse(Cursor::new(transcript), None).unwrap(),
+            parse(Cursor::new(transcript), None, None, None).unwrap(),
             vec![ChatItem::ToolSummary {
                 summary: "SendUserFile ×1 · 1 failed".to_string(),
                 operations: vec![ToolOperation {
