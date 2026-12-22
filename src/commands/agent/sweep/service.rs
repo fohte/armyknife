@@ -29,6 +29,7 @@ const INHERITED_ENV_VARS: &[&str] = &[
     "XDG_CACHE_HOME",
     "CLAUDE_CONFIG_DIR",
     "CODEX_HOME",
+    "GH_CONFIG_DIR",
 ];
 
 /// Install the LaunchAgent plist and bootstrap it.
@@ -48,8 +49,6 @@ pub fn install() -> Result<()> {
     });
     fs::write(&plist_path, plist).with_context(|| format!("writing {}", plist_path.display()))?;
 
-    // Bootstrapped into the current GUI domain, so it starts running now and at
-    // next login.
     let uid = unsafe { libc::getuid() };
     let domain = format!("gui/{uid}");
     let target = format!("{domain}/{SERVICE_LABEL}");
@@ -226,6 +225,7 @@ mod tests {
         let environment = HashMap::from([
             ("PATH", "/opt/example/bin:/usr/bin"),
             ("CODEX_HOME", "/home/a&b/.codex"),
+            ("GH_CONFIG_DIR", "/home/example/gh"),
             ("GH_TOKEN", "example-token"),
         ]);
 
@@ -253,6 +253,8 @@ mod tests {
                     <string>/opt/example/bin:/usr/bin</string>
                     <key>CODEX_HOME</key>
                     <string>/home/a&amp;b/.codex</string>
+                    <key>GH_CONFIG_DIR</key>
+                    <string>/home/example/gh</string>
                 </dict>
                 <key>SoftResourceLimits</key>
                 <dict>
