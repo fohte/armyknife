@@ -335,10 +335,8 @@ where
             return Ok(blocked);
         }
         Ok(Some(pid)) => {
-            // Still resolves to a live agent pid -- a shutdown request
-            // does not guarantee prompt exit (see the `sweep` module docs),
-            // so we cannot confirm Paused yet. Request shutdown and leave
-            // status as Stopped unless graceful exit is observed.
+            // A shutdown request does not guarantee prompt exit (see the `sweep`
+            // module docs), so a live pid cannot be confirmed as Paused yet.
             if dry_run {
                 tracing::info!(
                     event = "agent.sweep.dry_run_signal",
