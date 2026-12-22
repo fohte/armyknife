@@ -219,20 +219,35 @@ mod tests {
         assert_eq!(result, expected);
     }
 
+    fn wait_counting_lookups(
+        fifo_reader: FifoReader,
+        shell_pid: u32,
+    ) -> (std::result::Result<u8, String>, usize) {
+        let lookups = Cell::new(0);
+        let result = wait_with_timing(
+            fifo_reader.reader,
+            &fifo_reader.path,
+            "review-session",
+            // Short, so that a lookup repeated during the wait shows in the count.
+            Duration::from_millis(10),
+            SESSION_STARTUP_TIMEOUT,
+            |_| {
+                lookups.set(lookups.get() + 1);
+                Ok(Some(shell_pid))
+            },
+        )
+        .map_err(|error| error.to_string());
+        (result, lookups.get())
+    }
+
     #[rstest]
     fn reports_a_closed_session_when_the_shell_exits_during_the_wait(fifo_reader: FifoReader) {
         let (pid, reaper) = spawn_exiting_child(250);
 
-        let result = wait_for_fifo_signal_or_session_exit(
-            fifo_reader.reader,
-            &fifo_reader.path,
-            "review-session",
-            |_| Ok(Some(pid)),
-        )
-        .map_err(|error| error.to_string());
+        let outcome = wait_counting_lookups(fifo_reader, pid);
         reaper.join().expect("reaper should finish");
 
-        assert_eq!(result, Err(SESSION_CLOSED.to_string()));
+        assert_eq!(outcome, (Err(SESSION_CLOSED.to_string()), 1));
     }
 
     #[rstest]
@@ -243,16 +258,10 @@ mod tests {
             signal_fifo(&path);
         });
 
-        let result = wait_for_fifo_signal_or_session_exit(
-            fifo_reader.reader,
-            &fifo_reader.path,
-            "review-session",
-            |_| Ok(Some(std::process::id())),
-        )
-        .map_err(|error| error.to_string());
+        let outcome = wait_counting_lookups(fifo_reader, std::process::id());
         writer.join().expect("writer should finish");
 
-        assert_eq!(result, Ok(b'0'));
+        assert_eq!(outcome, (Ok(b'0'), 1));
     }
 
     #[rstest]
