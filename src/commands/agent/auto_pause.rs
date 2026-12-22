@@ -36,9 +36,8 @@ pub enum PauseDecision {
 
 /// Determines whether a stopped session should be paused right now.
 ///
-/// Called by `sweep` once per session on each periodic run. Only `Stopped`
-/// sessions whose timeout has elapsed are candidates for pausing; any other
-/// state is treated as "user is still using it".
+/// Only `Stopped` sessions whose timeout has elapsed are candidates for
+/// pausing; any other state is treated as "user is still using it".
 #[cfg(test)]
 pub fn decide_pause(session: &Session, now: DateTime<Utc>, timeout: Duration) -> PauseDecision {
     decide_pause_with_effective(session, now, timeout, session.updated_at)

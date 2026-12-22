@@ -107,20 +107,12 @@ fn wait_for_process_exit_with_fallback(
 pub fn run(args: &RestartCodexAppServerArgs) -> anyhow::Result<()> {
     let target = format!("gui/{}/{}", unsafe { libc::getuid() }, args.label);
     let output = launchd::print(&target)?;
-    let pid = parse_job_pid(&output)
+    let pid = launchd::parse_job_pid(&output)
         .with_context(|| format!("launchd job {:?} is not running or has no PID", args.label))?;
     let start_time = process::process_start_time(pid)
         .with_context(|| format!("could not read start time for launchd job PID {pid}"))?;
     let mut backend = SystemRestartBackend { pid, start_time };
     restart(&mut backend)
-}
-
-fn parse_job_pid(output: &str) -> Option<u32> {
-    output.lines().find_map(|line| {
-        let (key, value) = line.trim().split_once('=')?;
-        let pid = value.trim().parse::<u32>().ok()?;
-        (key.trim() == "pid" && pid > 0).then_some(pid)
-    })
 }
 
 fn restart(backend: &mut impl RestartBackend) -> anyhow::Result<()> {
@@ -382,7 +374,6 @@ mod tests {
 
     use super::*;
     use anyhow::anyhow;
-    use indoc::indoc;
     use rstest::rstest;
 
     #[derive(Default)]
@@ -749,16 +740,5 @@ mod tests {
             engine,
             status,
         }
-    }
-
-    #[rstest]
-    #[case::valid(indoc! {"
-        state = running
-        pid = 42
-    "}, Some(42))]
-    #[case::missing("state = waiting", None)]
-    #[case::invalid("pid = not-a-pid", None)]
-    fn parses_launchd_job_pid(#[case] output: &str, #[case] expected: Option<u32>) {
-        assert_eq!(parse_job_pid(output), expected);
     }
 }

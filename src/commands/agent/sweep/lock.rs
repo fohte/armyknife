@@ -4,28 +4,39 @@
 use std::fs::{self, File, TryLockError};
 use std::path::Path;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 
 use crate::shared::file_lock::LockedFile;
 
 /// Held while sessions are acted on: by a one-shot run for its whole length,
 /// and by the daemon for each wake-up.
 pub(super) async fn lock_pass(sessions_dir: &Path) -> Result<LockedFile> {
-    let file = open(sessions_dir, "sweep.lock")?;
-    // The holder may be a whole sweep run, too long to block a runtime thread.
-    tokio::task::spawn_blocking(move || file.lock().map(|()| LockedFile::new(file)))
-        .await?
+    wait_for_lock(open(sessions_dir, "sweep.lock")?)
+        .await
         .context("locking the sweep pass")
 }
 
-/// Held for the daemon's whole life so that only one runs.
-pub(super) fn lock_daemon(sessions_dir: &Path) -> Result<LockedFile> {
+/// Held for the daemon's whole life so that only one runs. A second daemon waits
+/// instead of failing, as launchd would otherwise start its own over and over
+/// for as long as one run by hand lives.
+pub(super) async fn lock_daemon(sessions_dir: &Path) -> Result<LockedFile> {
     let file = open(sessions_dir, "sweep-daemon.lock")?;
     match file.try_lock() {
         Ok(()) => Ok(LockedFile::new(file)),
-        Err(TryLockError::WouldBlock) => bail!("another sweep daemon is already running"),
+        Err(TryLockError::WouldBlock) => {
+            tracing::info!(event = "agent.sweep.daemon_lock_waiting");
+            eprintln!("[armyknife] waiting for the running sweep daemon to end");
+            wait_for_lock(file)
+                .await
+                .context("locking the sweep daemon")
+        }
         Err(TryLockError::Error(error)) => Err(error).context("locking the sweep daemon"),
     }
+}
+
+async fn wait_for_lock(file: File) -> Result<LockedFile> {
+    // The holder may keep the lock too long to block a runtime thread for it.
+    Ok(tokio::task::spawn_blocking(move || file.lock().map(|()| LockedFile::new(file))).await??)
 }
 
 fn open(sessions_dir: &Path, name: &str) -> Result<File> {
@@ -42,8 +53,12 @@ fn open(sessions_dir: &Path, name: &str) -> Result<File> {
 
 #[cfg(test)]
 mod tests {
+    use std::pin::pin;
+    use std::time::Duration;
+
     use rstest::rstest;
     use tempfile::TempDir;
+    use tokio::time::timeout;
 
     use super::*;
 
@@ -81,26 +96,24 @@ mod tests {
     }
 
     #[rstest]
-    fn allows_one_daemon_at_a_time() {
+    #[tokio::test]
+    async fn makes_a_second_daemon_wait_for_the_running_one() {
         let dir = TempDir::new().unwrap();
-        let try_lock = || {
-            lock_daemon(dir.path())
-                .map(drop)
-                .map_err(|error| error.to_string())
-        };
-        let first = lock_daemon(dir.path()).unwrap();
+        let first = lock_daemon(dir.path()).await.unwrap();
+        // Releasing has to work while a child still shares the file.
         let cloned_file = first.try_clone().unwrap();
+        let mut second = pin!(lock_daemon(dir.path()));
 
-        let while_held = try_lock();
+        let while_held = timeout(Duration::from_millis(50), &mut second).await;
         drop(first);
-        let after_release = try_lock();
+        let after_release = second.await;
 
         assert_eq!(
-            (while_held, after_release),
             (
-                Err("another sweep daemon is already running".to_string()),
-                Ok(())
+                while_held.is_err(),
+                after_release.map(drop).map_err(|error| error.to_string()),
             ),
+            (true, Ok(())),
         );
         drop(cloned_file);
     }
