@@ -11,7 +11,6 @@ pub(crate) fn current_caller_pane_pid() -> Option<u32> {
 }
 
 mod caller;
-mod codex_exec;
 mod command_line;
 mod worktree;
 
@@ -39,7 +38,6 @@ struct ProcessRow {
     pid: u32,
     ppid: u32,
     comm: String,
-    command_line: String,
     pgid: Option<libc::pid_t>,
 }
 
@@ -62,17 +60,6 @@ impl ProcessSnapshot {
         let mut snapshot = Self::from_ps_output(&processes);
         snapshot.set_command_lines(&args_text);
         Some(snapshot)
-    }
-
-    /// Captures the ancestor chain and arguments needed to identify Codex exec hooks.
-    pub(crate) fn capture_for_codex_exec_hook() -> Option<Self> {
-        let output = process_table_with_args_command().output().ok()?;
-        if !output.status.success() {
-            return None;
-        }
-        Some(Self::from_ancestor_args_output(&String::from_utf8_lossy(
-            &output.stdout,
-        )))
     }
 
     /// Captures command arguments for checks that distinguish subcommands sharing one executable.
@@ -117,8 +104,7 @@ impl ProcessSnapshot {
             Some(ProcessRow {
                 pid,
                 ppid,
-                comm: comm.clone(),
-                command_line: comm,
+                comm,
                 pgid,
             })
         });
@@ -137,8 +123,8 @@ impl ProcessSnapshot {
                 .or_default()
                 .push((row.pid, row.comm.clone()));
             parents.insert(row.pid, row.ppid);
+            command_lines.insert(row.pid, row.comm.clone());
             comms.insert(row.pid, row.comm);
-            command_lines.insert(row.pid, row.command_line);
             if let Some(pgid) = row.pgid {
                 pgids.insert(row.pid, pgid);
             }
@@ -461,12 +447,6 @@ fn process_args_command() -> Command {
     command
 }
 
-fn process_table_with_args_command() -> Command {
-    let mut command = command::new("ps");
-    command.args(["-A", "-ww", "-o", "pid=,ppid=,args="]);
-    command
-}
-
 fn capture_process_table() -> Option<String> {
     let output = command::new("ps")
         .args(["-A", "-o", "pid=,ppid=,comm="])
@@ -540,16 +520,6 @@ mod tests {
             .collect::<Vec<_>>();
 
         assert_eq!(args, ["-A", "-ww", "-o", "pid=,args="]);
-    }
-
-    #[test]
-    fn process_table_with_args_command_requests_parent_ids_and_unlimited_width() {
-        let args = process_table_with_args_command()
-            .get_args()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect::<Vec<_>>();
-
-        assert_eq!(args, ["-A", "-ww", "-o", "pid=,ppid=,args="]);
     }
 
     #[rstest]
@@ -690,42 +660,6 @@ mod tests {
     ) {
         let snapshot = ProcessSnapshot::from_ps_output(processes);
         assert_eq!(snapshot.agent_ancestor_engine(pid), expected);
-    }
-
-    #[rstest]
-    #[case::exec("codex exec prompt", true)]
-    #[case::exec_alias("codex e prompt", true)]
-    #[case::config_before_exec("codex -c feature.flag=true exec prompt", true)]
-    #[case::config_value_with_spaces("codex -c feature.flag=true extra exec prompt", true)]
-    #[case::config_alias_before_exec("codex --config feature.flag=true e prompt", true)]
-    #[case::tui("codex", false)]
-    #[case::tui_with_options("codex --model sample-model --no-alt-screen", false)]
-    #[case::tui_prompt_mentions_exec("codex please explain exec", false)]
-    #[case::option_value_named_exec("codex --model exec resume session-id", false)]
-    #[case::resume("codex resume session-id", false)]
-    #[case::app_server("codex app-server", false)]
-    #[case::prompt_after_terminator("codex -- exec prompt", false)]
-    fn identifies_codex_exec_ancestor(#[case] command_line: &str, #[case] expected: bool) {
-        let processes = indoc::formatdoc! {"
-            10 1 init
-            20 10 {command_line}
-            30 20 armyknife
-        "};
-        let snapshot = ProcessSnapshot::from_ancestor_args_output(&processes);
-
-        assert_eq!(snapshot.has_codex_exec_ancestor(30), expected);
-    }
-
-    #[test]
-    fn uses_the_nearest_codex_ancestor() {
-        let snapshot = ProcessSnapshot::from_ancestor_args_output(indoc! {"
-            10 1 init
-            20 10 codex exec prompt
-            25 20 codex
-            30 25 armyknife
-        "});
-
-        assert!(!snapshot.has_codex_exec_ancestor(30));
     }
 
     #[rstest]

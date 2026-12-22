@@ -14,6 +14,7 @@ const session: Session = {
   id: 'sample-session',
   engine: 'codex',
   workType: 'development',
+  workTypeDisplay: { icon: 'code', color: '#0c2238' },
   category: 'needs_action',
   isPaused: false,
   kind: 'Question',
@@ -473,7 +474,62 @@ it('keeps the pending request preview alongside a folded-to-do marker', () => {
   )
 })
 
-it('shows compact rows without a preview and reserves the missing role slot', () => {
+function roleIconSnapshot() {
+  const slot = container.querySelector<HTMLElement>('.session-role-icon')
+  const icon = slot?.querySelector<HTMLElement>('.codicon') ?? null
+  return {
+    label: slot?.getAttribute('aria-label') ?? null,
+    color: slot?.style.color,
+    width: slot === null ? null : getComputedStyle(slot).width,
+    icon: icon?.className ?? null,
+    iconSize: icon === null ? null : getComputedStyle(icon).fontSize,
+  }
+}
+
+it.each([
+  {
+    name: 'draws the configured icon in its color',
+    workTypeDisplay: { icon: 'code', color: '#0c2238' },
+    isMobile: false,
+    expected: {
+      label: 'development',
+      color: 'rgb(12, 34, 56)',
+      width: '12.5px',
+      icon: 'codicon codicon-code',
+      iconSize: '12.5px',
+    },
+  },
+  {
+    name: 'draws a larger default-colored icon on phones',
+    workTypeDisplay: { icon: 'ellipsis', color: null },
+    isMobile: true,
+    expected: {
+      label: 'development',
+      color: '',
+      width: '13.5px',
+      icon: 'codicon codicon-ellipsis',
+      iconSize: '13.5px',
+    },
+  },
+  {
+    name: 'keeps an empty slot without an icon',
+    workTypeDisplay: null,
+    isMobile: false,
+    expected: {
+      label: null,
+      color: '',
+      width: '12.5px',
+      icon: null,
+      iconSize: null,
+    },
+  },
+])('$name', ({ workTypeDisplay, isMobile, expected }) => {
+  renderRow('compact', { ...session, workTypeDisplay }, isMobile)
+
+  expect(roleIconSnapshot()).toEqual(expected)
+})
+
+it('shows compact rows without a preview and labels the missing role', () => {
   renderRow('compact', { ...session, workType: null })
 
   expect(snapshot()).toEqual({

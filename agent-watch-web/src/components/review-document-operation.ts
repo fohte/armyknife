@@ -415,7 +415,6 @@ function expectedPullRequestTarget(
 export function frontmatterForReviewFinish(
   frontmatter: JsonValue,
   translate: boolean,
-  preserveSubmit = false,
 ) {
   if (
     typeof frontmatter !== 'object' ||
@@ -425,8 +424,7 @@ export function frontmatterForReviewFinish(
     return frontmatter
   }
   const next = { ...frontmatter }
-  if (!preserveSubmit && typeof next['submit'] === 'boolean')
-    next['submit'] = false
+  if (typeof next['submit'] === 'boolean') next['submit'] = false
   const steps = next['steps']
   if (typeof steps === 'object' && steps !== null && !Array.isArray(steps)) {
     next['steps'] = {

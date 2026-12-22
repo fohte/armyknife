@@ -46,6 +46,16 @@ const prDraftWithUnavailableLookup: ReviewDocumentSummary = {
   },
 }
 
+const newIssueDraft: ReviewDocumentSummary = {
+  id: 'fixture-new-issue',
+  kind: 'draft',
+  target: { repository: 'example/service' },
+  startedAt: Date.now() - 60_000,
+  isEditor: true,
+  canSave: true,
+  canFinish: true,
+}
+
 const viewport = (Story: ComponentType) => (
   <div
     className="session-status-panel"
@@ -137,6 +147,22 @@ export const CommentIsPosting: Story = {
   args: {
     status: 'submitting',
     pendingAction: 'post_comment',
+  },
+}
+
+export const NewIssueCanBeCreated: Story = {
+  name: 'A new issue draft can be sent back or created immediately',
+  args: {
+    summary: newIssueDraft,
+  },
+}
+
+export const NewIssueIsBeingCreated: Story = {
+  name: 'The dimmed action row says the new issue is being created',
+  args: {
+    summary: newIssueDraft,
+    status: 'submitting',
+    pendingAction: 'create_issue',
   },
 }
 

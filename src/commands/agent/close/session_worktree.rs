@@ -3,8 +3,8 @@ use std::path::Path;
 
 use anyhow::Result;
 
+use super::super::worktree_usage::{tmux_pane_liveness, worktree_user_ids};
 use super::{Session, TmuxInfo};
-use crate::infra::tmux;
 
 pub(super) struct SessionWorktreeContext<'a> {
     pub(super) session: &'a Session,
@@ -17,18 +17,11 @@ pub(super) fn find_shared_worktree_session_ids(
     context: &SessionWorktreeContext<'_>,
 ) -> Result<Vec<String>> {
     let sessions = super::super::store::list_sessions()?;
-    let mut pane_liveness = tmux::PaneLiveness::default();
     collect_shared_worktree_session_ids(
         context,
         &sessions,
         super::super::store::load_session,
-        |info| {
-            pane_liveness.cache_socket(
-                info.socket_path.as_deref(),
-                tmux::list_all_pane_ids_for_socket,
-            );
-            pane_liveness.is_alive(info.socket_path.as_deref(), &info.pane_id)
-        },
+        tmux_pane_liveness(),
     )
 }
 
@@ -36,20 +29,15 @@ pub(super) fn collect_shared_worktree_session_ids(
     context: &SessionWorktreeContext<'_>,
     sessions: &[Session],
     load_session: impl FnOnce(&str) -> Result<Option<Session>>,
-    mut is_pane_alive: impl FnMut(&TmuxInfo) -> Option<bool>,
+    is_pane_alive: impl FnMut(&TmuxInfo) -> Option<bool>,
 ) -> Result<Vec<String>> {
-    let mut session_ids = sessions
-        .iter()
-        .filter(|session| {
-            session.session_id != context.session.session_id
-                && super::worktree::path_is_within_worktree(&session.cwd, context.worktree_root)
-                && !session
-                    .tmux_info
-                    .as_ref()
-                    .is_some_and(|info| is_pane_alive(info) == Some(false))
-        })
-        .map(|session| session.session_id.clone())
-        .collect::<Vec<_>>();
+    let mut session_ids = worktree_user_ids(
+        sessions
+            .iter()
+            .filter(|session| session.session_id != context.session.session_id),
+        context.worktree_root,
+        is_pane_alive,
+    );
 
     // A missing caller record cannot establish that its cwd is outside this worktree.
     if let Some(parent_session_id) = context.parent_session_id

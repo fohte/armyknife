@@ -12,6 +12,8 @@ type WebUiPaneProps = {
   hostname?: string
   onClose: () => void
   defaultFullscreen?: boolean
+  /** For a pane that has nowhere to show itself outside fullscreen. */
+  closeOnExitFullscreen?: boolean
   fullscreenRequest?: number
   targetUrlOverride?: string | null
   size?: 'desktop' | 'phone'
@@ -25,6 +27,7 @@ export function WebUiPane({
   hostname,
   onClose,
   defaultFullscreen = false,
+  closeOnExitFullscreen = false,
   fullscreenRequest = 0,
   targetUrlOverride,
   size = 'desktop',
@@ -52,7 +55,8 @@ export function WebUiPane({
       }
       aria-pressed={isFullscreen}
       onClick={() => {
-        setIsFullscreen((current) => !current)
+        if (isFullscreen && closeOnExitFullscreen) onClose()
+        else setIsFullscreen(!isFullscreen)
       }}
     >
       {isFullscreen ? (

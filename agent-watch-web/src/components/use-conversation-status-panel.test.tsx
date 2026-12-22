@@ -597,23 +597,25 @@ it('loads each selected draft and restores the previous draft when switching bac
       container.querySelector('.review-document-body')?.textContent ===
       'First draft body',
   )
-  await act(async () => {
-    await page
-      .getByRole('tab', {
-        name: 'Issue comment example/web-app #412 · Delivery checks fail on the fourth attempt',
-      })
-      .click()
-  })
+  const chooseDraft = async (name: string) => {
+    await act(async () => {
+      await page.getByRole('button', { name: / \/ 2 · / }).click()
+    })
+    await act(async () => {
+      await page.getByRole('option', { name }).click()
+    })
+  }
+  await chooseDraft(
+    'Issue comment example/web-app #412 · Delivery checks fail on the fourth attempt',
+  )
   await waitForState(
     () =>
       container.querySelector('.review-document-issue-comment-body')
         ?.textContent === 'Second draft body',
   )
-  await act(async () => {
-    await page
-      .getByRole('tab', { name: 'PR draft example/service · first' })
-      .click()
-  })
+  // The second draft was not loaded yet, so the panel was rebuilt under the row.
+  const focusedAfterLoad = document.activeElement?.getAttribute('aria-label')
+  await chooseDraft('PR draft example/service · first')
   await waitForState(
     () =>
       container.querySelector('.review-document-body')?.textContent ===
@@ -622,7 +624,8 @@ it('loads each selected draft and restores the previous draft when switching bac
 
   const selectedDraftSnapshot = () => ({
     requests,
-    selectedDraft: container.querySelector('.review-document-tab--selected')
+    focusedAfterLoad,
+    selectedDraft: container.querySelector('.review-draft-switcher-current')
       ?.textContent,
     body: container.querySelector('.review-document-body')?.textContent,
     reviewTab: container.querySelector('[role="tab"][aria-selected="true"]')
@@ -634,7 +637,9 @@ it('loads each selected draft and restores the previous draft when switching bac
       '/api/sessions/fixture-session/review-documents/fixture-review-a',
       '/api/sessions/fixture-session/review-documents/fixture-review-b',
     ],
-    selectedDraft: 'PR draftfirst',
+    focusedAfterLoad:
+      '2 / 2 · Issue comment example/web-app #412 · Delivery checks fail on the fourth attempt',
+    selectedDraft: '1 / 2PR draftfirst',
     body: 'First draft body',
     reviewTab: 'Review2',
   })
@@ -915,7 +920,35 @@ it('saves the edited document and sends the same edits before finishing review',
   ])
 })
 
-it('sends new issue approval through the existing review finish API', async () => {
+it.each([
+  {
+    button: 'Create issue',
+    request: {
+      url: '/api/sessions/fixture-session/review-document/action',
+      method: 'POST',
+      body: {
+        id: 'fixture-new-issue',
+        revision: 'fixture-revision-a',
+        frontmatter: { title: 'Fixture issue title', submit: true },
+        body: 'Fixture issue body.',
+        action: 'create_issue',
+      },
+    },
+  },
+  {
+    button: 'Send back',
+    request: {
+      url: '/api/sessions/fixture-session/review-document/finish',
+      method: 'POST',
+      body: {
+        id: 'fixture-new-issue',
+        revision: 'fixture-revision-a',
+        frontmatter: { title: 'Fixture issue title', submit: false },
+        body: 'Fixture issue body.',
+      },
+    },
+  },
+])('sends the $button request of a new issue draft', async (testCase) => {
   const requests: { url: string; method: string; body: unknown }[] = []
   const fetcher = vi.fn<typeof fetch>((input, init) => {
     const url = requestUrl(input)
@@ -929,7 +962,7 @@ it('sends new issue approval through the existing review finish API', async () =
           ? {
               id: 'fixture-new-issue',
               revision: 'fixture-revision-a',
-              frontmatter: { title: 'Fixture issue title', submit: false },
+              frontmatter: { title: 'Fixture issue title', submit: true },
               body: 'Fixture issue body.',
             }
           : { success: true, revision: 'fixture-revision-b' },
@@ -961,9 +994,7 @@ it('sends new issue approval through the existing review finish API', async () =
   )
 
   await act(async () => {
-    await page.getByRole('button', { name: 'Edit', exact: true }).click()
-    await page.getByRole('checkbox', { name: 'submit' }).click()
-    await page.getByRole('button', { name: 'Finish' }).click()
+    await page.getByRole('button', { name: testCase.button }).click()
   })
   await waitForState(() => requests.length === 2)
 
@@ -973,16 +1004,7 @@ it('sends new issue approval through the existing review finish API', async () =
       method: 'GET',
       body: null,
     },
-    {
-      url: '/api/sessions/fixture-session/review-document/finish',
-      method: 'POST',
-      body: {
-        id: 'fixture-new-issue',
-        revision: 'fixture-revision-a',
-        frontmatter: { title: 'Fixture issue title', submit: true },
-        body: 'Fixture issue body.',
-      },
-    },
+    testCase.request,
   ])
 })
 

@@ -38,7 +38,7 @@ else
 fi
 ```
 
-Use `a config get repo.vibe` to inspect the effective permission for the current repository. The optional `agent.vibe_marker` setting controls how vibe-enabled and inherited sessions appear in the `a agent watch` TASKS tree; inherited markers are dimmed. See the [configuration schema](../config-schema.json).
+Use `a config get repo.vibe` to inspect the effective permission for the current repository. The optional `agent.vibe_marker` setting controls how vibe-enabled and inherited sessions appear in the `a agent watch` TASKS tree; inherited markers are dimmed. Its `icon` is a Codicon name, as for [work types](work-types.md#display-settings). See the [configuration schema](../config-schema.json).
 
 The session can also enable its marker when its main-thread prompt starts with `/enable-vibe-coding` in Claude Code or `$enable-vibe-coding` in Codex. This does not bypass repository permission checks.
 

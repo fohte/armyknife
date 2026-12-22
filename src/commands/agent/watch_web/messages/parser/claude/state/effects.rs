@@ -5,9 +5,7 @@ use crate::commands::agent::peer_message::task_notification_envelope;
 
 use super::super::super::record_timestamp;
 use super::super::events::ClaudeEffect;
-use super::super::questions::{
-    append_questions, is_question_cancelled, parse_question_answers, tool_use_result_answers,
-};
+use super::super::questions::{append_questions, parse_question_answers, tool_use_result_answers};
 use super::super::thinking;
 use super::super::user_input::{content_blocks, user_content, user_text};
 use super::tool_results::tool_result_blocks;
@@ -78,19 +76,10 @@ impl ClaudeParserState {
                                     .and_then(tool_result_text)
                                     .and_then(|text| parse_question_answers(&text)),
                             };
-                            if let Some(answers) = answers {
-                                effects.push(ClaudeEffect::QuestionAnswers {
-                                    id: id.to_owned(),
-                                    answers,
-                                });
-                            } else if tool_result_failed(record, block)
-                                || block
-                                    .get("content")
-                                    .and_then(tool_result_text)
-                                    .is_some_and(|text| is_question_cancelled(&text))
-                            {
-                                effects.push(ClaudeEffect::QuestionCancelled { id: id.to_owned() });
-                            }
+                            effects.push(ClaudeEffect::QuestionAnswers {
+                                id: id.to_owned(),
+                                answers: answers.unwrap_or_default(),
+                            });
                         }
                         if let Some(index) =
                             self.tool_uses.iter().position(|tool_use| tool_use.id == id)
@@ -105,6 +94,7 @@ impl ClaudeParserState {
                                     name: tool_use.name.clone(),
                                     input: tool_use.input.clone(),
                                     failed,
+                                    started_at: tool_use.started_at,
                                 });
                                 self.background_tasks
                                     .complete_tool_use(&tool_use, record, block, now);

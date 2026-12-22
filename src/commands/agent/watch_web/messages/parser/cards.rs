@@ -640,6 +640,7 @@ mod tests {
             ChatItem::Assistant {
                 id: Some("fixture-before".to_string()),
                 text: "before".to_string(),
+                timestamp: Some("2026-06-01T12:00:00+00:00".to_string()),
             },
             proposals[0].item.clone(),
             ChatItem::Todo {
@@ -667,6 +668,7 @@ mod tests {
             ChatItem::Assistant {
                 id: Some("fixture-after".to_string()),
                 text: "after".to_string(),
+                timestamp: Some("2026-06-01T12:05:00+00:00".to_string()),
             },
             proposals[1].item.clone(),
             ChatItem::Todo {
@@ -693,7 +695,13 @@ mod tests {
             .iter()
             .cloned()
             .map(|item| match item {
-                ChatItem::Assistant { text, .. } => ChatItem::Assistant { id: None, text },
+                ChatItem::Assistant {
+                    text, timestamp, ..
+                } => ChatItem::Assistant {
+                    id: None,
+                    text,
+                    timestamp,
+                },
                 item => item,
             })
             .collect::<Vec<_>>();

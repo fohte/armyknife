@@ -16,6 +16,17 @@
   gap: 8px;
 }
 
+.review-document-direct-button-row[data-creating='true'] {
+  opacity: 0.5;
+}
+
+/* The row already dims, so its disabled buttons must not dim a second time. */
+.review-document-direct-actions
+  .review-document-direct-button-row[data-creating='true']
+  button:disabled {
+  opacity: 1;
+}
+
 .review-document-direct-actions button {
   flex: 0 0 auto;
   height: 30px;

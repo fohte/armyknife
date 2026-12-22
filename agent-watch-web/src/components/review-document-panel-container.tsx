@@ -23,7 +23,6 @@ type ReviewDocumentPanelContainerProps = {
   sessionId: string
   sessionTitle: string
   summary: ReviewDocumentSummary
-  summaries: readonly ReviewDocumentSummary[]
   state: ReviewDocumentState
   setStates: Dispatch<SetStateAction<ReviewDocumentStates>>
   updateState: (
@@ -44,7 +43,6 @@ export function ReviewDocumentPanelContainer({
   sessionId,
   sessionTitle,
   summary,
-  summaries,
   state,
   setStates,
   updateState,
@@ -95,7 +93,6 @@ export function ReviewDocumentPanelContainer({
   return (
     <ReviewDocumentPanel
       summary={summary}
-      summaries={summaries}
       isMobile={isMobile}
       canSave={summary.canSave}
       canFinish={summary.canFinish}
@@ -117,7 +114,6 @@ export function ReviewDocumentPanelContainer({
       reeditBannerDismissed={state.reeditBannerDismissed ?? false}
       error={state.saveError}
       view={state.view}
-      onSelectDocument={onSelectDocument}
       onCompare={() => {
         updateState((current) => ({ ...current, conflictView: 'compare' }))
       }}
@@ -213,8 +209,6 @@ export function ReviewDocumentPanelContainer({
             frontmatter: frontmatterForReviewFinish(
               document.frontmatter,
               false,
-              summary.kind === 'draft' &&
-                summary.target.repository !== undefined,
             ),
             timelineIndex: actionTimelineIndex,
             invalidateReads,

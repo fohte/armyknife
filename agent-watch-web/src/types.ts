@@ -65,12 +65,20 @@ type ParentSession = {
   title: string | null
 }
 
+/** The work type icon the server resolved from the armyknife config. */
+export type WorkTypeDisplay = {
+  icon: string
+  /** `#rrggbb`, or null for a terminal color that has no fixed value here. */
+  color: string | null
+}
+
 export type Session = {
   id: string
   launchId?: string | null
   engine?: 'claude' | 'codex'
   workType?: string | null
   workTypeNavLabel?: string | null
+  workTypeDisplay?: WorkTypeDisplay | null
   category: SessionCategory
   isEnded?: boolean
   isArchived?: boolean
@@ -123,6 +131,7 @@ export type SessionTreeNode = {
   parentId: string | null
   engine?: 'claude' | 'codex'
   workType?: string | null
+  workTypeDisplay?: WorkTypeDisplay | null
   category: SessionCategory
   isActive: boolean
   kind: SessionKind | null
@@ -225,14 +234,20 @@ export type ChatItem =
       caption: string | null
       timestamp?: string
     }
-  | { type: 'assistant'; id?: string; text: string }
-  | { type: 'narration'; text: string; thinkingDurationMs?: number }
+  | { type: 'assistant'; id?: string; text: string; timestamp?: string }
+  | {
+      type: 'narration'
+      text: string
+      thinkingDurationMs?: number
+      timestamp?: string
+    }
   | { type: 'thinking'; text: string; thinkingDurationMs?: number }
   | {
       type: 'tool_summary'
       summary: string
       operations?: ToolOperation[]
       items?: ToolGroupItem[]
+      timestamp?: string
     }
   | {
       type: 'tool_in_progress'

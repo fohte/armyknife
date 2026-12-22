@@ -54,7 +54,7 @@ fn render_lookup_result(pr_url: &str, result: Result<TqGithubResolve, String>) -
 
 fn render_task(task: &TqGithubResolvedTask) -> String {
     let mut output = format!(
-        "tq task #{} [{}]: {}",
+        "tq-{} [{}]: {}",
         task.number,
         task.status,
         escape_terminal_controls(&task.title),
@@ -149,7 +149,7 @@ mod tests {
             }),
         }),
         LinkedTaskOutput::Task(indoc::indoc! {"
-            tq task #42 [todo]: Update sample settings
+            tq-42 [todo]: Update sample settings
             - [ ] Add the new setting
               - [ ] Document the setting
             - [ ] Verify the fallback
@@ -165,7 +165,7 @@ mod tests {
                 description: Some("- [x] Preserve the default".to_string()),
             }),
         }),
-        LinkedTaskOutput::Task("tq task #42 [completed]: Update sample settings".to_string()),
+        LinkedTaskOutput::Task("tq-42 [completed]: Update sample settings".to_string()),
     )]
     #[case::unlinked(
         Ok(TqGithubResolve {
@@ -184,7 +184,7 @@ mod tests {
                 description: None,
             }),
         }),
-        LinkedTaskOutput::Task("tq task #42 [todo]: Update sample settings".to_string()),
+        LinkedTaskOutput::Task("tq-42 [todo]: Update sample settings".to_string()),
     )]
     #[case::terminal_controls_are_escaped(
         Ok(TqGithubResolve {
@@ -198,7 +198,7 @@ mod tests {
         }),
         LinkedTaskOutput::Task(
             indoc::indoc! {"
-                tq task #42 [todo]: \\u{1b}[31mUpdate sample settings\\u{1b}[0m
+                tq-42 [todo]: \\u{1b}[31mUpdate sample settings\\u{1b}[0m
                 - [ ] \\u{1b}]8;;https://example.invalid\\u{7}Details
             "}
             .trim()

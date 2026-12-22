@@ -384,25 +384,23 @@ fn prepare_close_session<'a, R: CloseRuntime>(
     ensure_pane_session(runtime, tmux_info, &session.session_id)?;
 
     if !force && !stop_and_close {
-        let effective_status = if session.engine == Engine::Codex
-            && session.status == SessionStatus::Running
-            && match runtime.latest_codex_turn_status(&session.session_id) {
-                Ok(Some(status)) => status == "interrupted",
-                Ok(None) => false,
-                Err(error) => {
-                    tracing::warn!(
-                        event = "agent.close.codex_turn_read_failed",
-                        session = %session.session_id,
-                        error = %error,
-                    );
-                    false
+        let turn_outcome =
+            if session.engine == Engine::Codex && session.status == SessionStatus::Running {
+                match runtime.latest_codex_turn_status(&session.session_id) {
+                    Ok(turn) => turn.and_then(|turn| session.status_after_codex_turn(&turn)),
+                    Err(error) => {
+                        tracing::warn!(
+                            event = "agent.close.codex_turn_read_failed",
+                            session = %session.session_id,
+                            error = %error,
+                        );
+                        None
+                    }
                 }
-            } {
-            session.status_after_interrupted_codex_turn()
-        } else {
-            session.status
-        };
-        ensure_session_is_idle(session, effective_status)?;
+            } else {
+                None
+            };
+        ensure_session_is_idle(session, turn_outcome.unwrap_or(session.status))?;
     }
 
     let (agent_pid, should_end_codex_session, draft_inspection) = match runtime
@@ -1121,7 +1119,7 @@ mod tests {
     #[case::no_latest_turn(Ok(None))]
     #[case::turn_in_progress(Ok(Some("inProgress".to_string())))]
     #[case::app_server_unavailable(Err("fixture app-server unavailable".to_string()))]
-    fn close_keeps_running_codex_sessions_active_without_interrupted_status(
+    fn close_keeps_running_codex_sessions_active_without_a_failed_or_interrupted_turn(
         mut session: Session,
         #[case] turn_status: std::result::Result<Option<String>, String>,
     ) {
@@ -1148,14 +1146,52 @@ mod tests {
         );
     }
 
-    #[test]
-    fn close_keeps_rejecting_pending_tasks_after_an_interrupted_codex_turn() {
-        let mut session = session();
+    #[rstest]
+    #[case::interrupted_with_pending_task(
+        "interrupted",
+        BTreeSet::from(["task-1".to_string()]),
+        BTreeSet::new(),
+        indoc! {"
+            Agent session `session-1` has pending background or agent tasks:
+              Background task ID: `task-1`
+            Finish the pending work, then retry this command.
+        "}.trim_end(),
+    )]
+    #[case::failed_with_pending_task(
+        "failed",
+        BTreeSet::from(["task-1".to_string()]),
+        BTreeSet::new(),
+        indoc! {"
+            Agent session `session-1` has pending background or agent tasks:
+              Background task ID: `task-1`
+            Finish the pending work, then retry this command.
+        "}.trim_end(),
+    )]
+    #[case::interrupted_with_pending_permission(
+        "interrupted",
+        BTreeSet::new(),
+        BTreeSet::from(["fixture-agent-id".to_string()]),
+        "Agent session `session-1` is running or waiting for input; complete any requested input and wait for the current turn to finish, then retry this command",
+    )]
+    #[case::failed_with_pending_permission(
+        "failed",
+        BTreeSet::new(),
+        BTreeSet::from(["fixture-agent-id".to_string()]),
+        "Agent session `session-1` has pending permission requests; resolve them and retry this command",
+    )]
+    fn close_keeps_rejecting_pending_work_after_a_failed_or_interrupted_codex_turn(
+        mut session: Session,
+        #[case] turn_status: &str,
+        #[case] pending_bg_task_ids: BTreeSet<String>,
+        #[case] pending_permission_agent_ids: BTreeSet<String>,
+        #[case] expected_error: &str,
+    ) {
         session.engine = Engine::Codex;
         session.status = SessionStatus::Running;
-        session.pending_bg_task_ids.insert("task-1".to_string());
+        session.pending_bg_task_ids = pending_bg_task_ids;
+        session.pending_permission_agent_ids = pending_permission_agent_ids;
         let runtime = FakeRuntime {
-            turn_status: Ok(Some("interrupted".to_string())),
+            turn_status: Ok(Some(turn_status.to_string())),
             ..FakeRuntime::default()
         };
 
@@ -1164,42 +1200,7 @@ mod tests {
         assert_eq!(
             (result.unwrap_err().to_string(), runtime.calls.into_inner()),
             (
-                indoc! {"
-                    Agent session `session-1` has pending background or agent tasks:
-                      Background task ID: `task-1`
-                    Finish the pending work, then retry this command.
-                "}
-                .trim_end()
-                .to_string(),
-                vec![
-                    pane_exists_call(),
-                    pane_session_call(),
-                    Call::LatestTurnStatus("session-1".to_string()),
-                ],
-            ),
-        );
-    }
-
-    #[test]
-    fn close_keeps_rejecting_pending_permissions_after_an_interrupted_codex_turn() {
-        let mut session = session();
-        session.engine = Engine::Codex;
-        session.status = SessionStatus::Running;
-        session
-            .pending_permission_agent_ids
-            .insert("fixture-agent-id".to_string());
-        let runtime = FakeRuntime {
-            turn_status: Ok(Some("interrupted".to_string())),
-            ..FakeRuntime::default()
-        };
-
-        let result = close_session(&session, false, &runtime);
-
-        assert_eq!(
-            (result.unwrap_err().to_string(), runtime.calls.into_inner()),
-            (
-                "Agent session `session-1` is running or waiting for input; complete any requested input and wait for the current turn to finish, then retry this command"
-                    .to_string(),
+                expected_error.to_string(),
                 vec![
                     pane_exists_call(),
                     pane_session_call(),

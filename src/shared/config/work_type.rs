@@ -1,11 +1,15 @@
 use serde::{Deserialize, Serialize};
 
+use super::Config;
+use super::codicons::CODICONS;
+
 /// Display settings for a configured work type.
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema-gen", schemars(extend("additionalProperties" = false)))]
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct AgentWorkTypeConfig {
-    /// Icon shown in the agent watch marker.
+    /// Codicon name of the icon shown in the agent watch marker.
+    #[cfg_attr(feature = "schema-gen", schemars(with = "CodiconName"))]
     pub icon: String,
 
     /// Terminal color used in the agent watch marker.
@@ -24,16 +28,80 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
-/// Display settings for an agent watch marker without a named work type.
+/// Display settings for a marker that does not belong to a work type.
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema-gen", schemars(extend("additionalProperties" = false)))]
-#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub struct AgentWorkTypeMarkerConfig {
-    /// Icon shown in the agent watch marker.
+    /// Codicon name of the icon shown in the agent watch marker.
+    #[cfg_attr(feature = "schema-gen", schemars(with = "CodiconName"))]
     pub icon: String,
 
     /// Terminal color used in the agent watch marker.
     pub color: AgentWorkTypeColor,
+}
+
+/// Nerd Fonts glyph of the Codicon `name`, or `None` when no icon of that name can be drawn.
+pub fn codicon_glyph(name: &str) -> Option<char> {
+    let index = CODICONS
+        .binary_search_by_key(&name, |&(candidate, _)| candidate)
+        .ok()?;
+    CODICONS.get(index).map(|&(_, glyph)| glyph)
+}
+
+#[cfg(feature = "schema-gen")]
+struct CodiconName;
+
+#[cfg(feature = "schema-gen")]
+impl schemars::JsonSchema for CodiconName {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "CodiconName".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let names: Vec<&str> = CODICONS.iter().map(|&(name, _)| name).collect();
+        schemars::json_schema!({
+            "description": "A Codicon name that Nerd Fonts also has a glyph for.",
+            "type": "string",
+            "enum": names,
+        })
+    }
+}
+
+/// Warns about icon names that cannot be drawn. Such markers are treated as having no icon.
+pub(super) fn log_unknown_icon_names(config: &Config) {
+    let agent = &config.agent;
+    let global = agent
+        .work_types
+        .iter()
+        .map(|(name, work_type)| (format!("agent.work_types.{name}.icon"), &work_type.icon));
+    let per_repo = config.repos.iter().flat_map(|(repo_id, repo)| {
+        repo.agent.work_types.iter().map(move |(name, work_type)| {
+            let path = format!("repos.{repo_id}.agent.work_types.{name}.icon");
+            (path, &work_type.icon)
+        })
+    });
+    let markers = [
+        ("agent.work_type_fallback.icon", &agent.work_type_fallback),
+        ("agent.vibe_marker.icon", &agent.vibe_marker),
+    ]
+    .into_iter()
+    .filter_map(|(path, marker)| Some((path.to_string(), &marker.as_ref()?.icon)));
+
+    let mut unknown_icons = global
+        .chain(per_repo)
+        .chain(markers)
+        .filter(|(_, icon)| codicon_glyph(icon).is_none())
+        .map(|(path, icon)| format!("{path}: {icon:?}"))
+        .collect::<Vec<_>>();
+    if !unknown_icons.is_empty() {
+        unknown_icons.sort_unstable();
+        tracing::warn!(
+            event = "config.codicon.unknown",
+            unknown_icons = %unknown_icons.join(", "),
+            "Ignoring unknown Codicon names"
+        );
+    }
 }
 
 /// A terminal color accepted for an agent watch marker.
@@ -109,6 +177,21 @@ mod tests {
     use super::*;
     use indoc::indoc;
     use rstest::rstest;
+
+    /// Fails when the generated table is not sorted for binary search.
+    #[test]
+    fn every_codicon_is_found_by_its_name() {
+        assert_eq!(
+            CODICONS
+                .iter()
+                .map(|&(name, _)| codicon_glyph(name))
+                .collect::<Vec<_>>(),
+            CODICONS
+                .iter()
+                .map(|&(_, glyph)| Some(glyph))
+                .collect::<Vec<_>>(),
+        );
+    }
 
     #[rstest]
     #[case::omitted(
