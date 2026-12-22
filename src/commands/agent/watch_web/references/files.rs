@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::fs;
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
 use axum::Json;
@@ -107,7 +107,7 @@ fn repository_root(cwd: &Path) -> Option<PathBuf> {
 /// The content of `path` under `root`, if it is a UTF-8 text file of at most [`MAX_BYTES`] that
 /// resolves to somewhere inside `root`.
 fn read_text_file(root: &Path, path: &str) -> Option<String> {
-    let resolved = fs::canonicalize(root.join(path)).ok()?;
+    let resolved = log_unreadable(fs::canonicalize(root.join(path)), path)?;
     if !resolved.starts_with(root) {
         return None;
     }
@@ -119,16 +119,28 @@ fn read_text_file(root: &Path, path: &str) -> Option<String> {
         // Without O_NONBLOCK, opening a FIFO blocks until someone writes to it.
         options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    let file = options.open(resolved).ok()?;
-    if !file.metadata().ok()?.is_file() {
+    let file = log_unreadable(options.open(resolved), path)?;
+    if !log_unreadable(file.metadata(), path)?.is_file() {
         return None;
     }
     let mut bytes = Vec::new();
-    file.take(MAX_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    log_unreadable(file.take(MAX_BYTES + 1).read_to_end(&mut bytes), path)?;
     if bytes.len() as u64 > MAX_BYTES || bytes.contains(&0) {
         return None;
     }
     String::from_utf8(bytes).ok()
+}
+
+/// Logs why a file could not be read, unless it is only not there. The client reports every
+/// failure as a file that is gone, so the log is the one place that tells them apart.
+fn log_unreadable<T>(result: std::io::Result<T>, path: &str) -> Option<T> {
+    result
+        .inspect_err(|error| {
+            if !matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) {
+                tracing::warn!(%error, path, "failed to read a referenced file");
+            }
+        })
+        .ok()
 }
 
 #[cfg(test)]
