@@ -7,6 +7,7 @@ import {
   type ConversationChildLayout,
   findConversationChild,
   hasConversationChildrenInsertedBeforePendingCards,
+  hasConversationChildrenInsertedBeforeVisibleChild,
   hasConversationResolutionChanged,
   indexConversationChildrenByCardId,
   isConversationAtBottom,
@@ -188,6 +189,11 @@ export function useConversationScroll({
     const conversationLayoutChanged =
       movedChildren.size > 0 ||
       conversationResolutionChanged ||
+      hasConversationChildrenInsertedBeforeVisibleChild(
+        previousChildLayout,
+        currentChildLayout,
+        scrollBounds,
+      ) ||
       hasConversationChildrenInsertedBeforePendingCards(
         previousChildLayout,
         currentChildLayout,

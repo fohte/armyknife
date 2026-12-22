@@ -14368,6 +14368,77 @@ it.each([
   },
 )
 
+it.each([
+  { position: 'mid-conversation', atBottom: false, nativeAnchoring: false },
+  { position: 'mid-conversation', atBottom: false, nativeAnchoring: true },
+  { position: 'latest', atBottom: true, nativeAnchoring: false },
+  { position: 'latest', atBottom: true, nativeAnchoring: true },
+])(
+  'keeps a visible row in place when a resolved card is inserted above $position with nativeAnchoring=$nativeAnchoring',
+  ({ atBottom, nativeAnchoring }) => {
+    stubResizeObserver()
+    const visibleIndex = atBottom ? 7 : 3
+    const messages: ChatItem[] = Array.from({ length: 8 }, (_, index) => ({
+      type: 'assistant',
+      id: `fixture-visible-row-${String(index)}`,
+      text: `Fixture visible row ${String(index)}`,
+    }))
+    const resolvedCard: ChatItem = {
+      ...proposal,
+      answer: { choice: 0, comment: null },
+      resolved: true,
+    }
+    renderConversationMessages(messages, 0)
+    const scroll = requireElement(
+      container.querySelector<HTMLDivElement>('.conversation-scroll'),
+    )
+    const setHeight = mockScrollDimensions(scroll, 640, 100)
+    const originalGetBoundingClientRect: (this: HTMLElement) => DOMRect =
+      Reflect.get(HTMLElement.prototype, 'getBoundingClientRect')
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+      function (this: HTMLElement) {
+        if (this === scroll) return new DOMRect(0, 0, 900, 100)
+        const index = Array.from(scroll.children).indexOf(this)
+        return index >= 0
+          ? new DOMRect(0, 24 + index * 74 - scroll.scrollTop, 900, 60)
+          : Reflect.apply(originalGetBoundingClientRect, this, [])
+      },
+    )
+    renderConversationMessages(messages.slice(), 0)
+    const visibleRow = Array.from(scroll.children).find(
+      (child) =>
+        child.getAttribute('data-message-id') ===
+        `fixture-visible-row-${String(visibleIndex)}`,
+    )
+    if (!(visibleRow instanceof HTMLElement)) {
+      throw new Error('Expected the visible conversation row')
+    }
+    const initialScrollTop = atBottom ? 540 : 180
+    scrollToPosition(scroll, initialScrollTop)
+    const visibleRowTop = visibleRow.getBoundingClientRect().top
+
+    setHeight(714)
+    if (nativeAnchoring) scroll.scrollTop += 74
+    renderConversationMessages(
+      [...messages.slice(0, 1), resolvedCard, ...messages.slice(1)],
+      0,
+    )
+
+    const actual = () => ({
+      scrollTop: scroll.scrollTop,
+      visibleRowTop: visibleRow.getBoundingClientRect().top,
+      atBottom:
+        scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= 24,
+    })
+    const expected = {
+      scrollTop: initialScrollTop + 74,
+      visibleRowTop,
+      atBottom,
+    }
+    expect(actual()).toEqual(expected)
+  },
+)
+
 it('keeps following the bottom when a message grows after it is added', async () => {
   const notifyResize = stubResizeObserver()
   const onAction = vi.fn(() => Promise.resolve(true))
