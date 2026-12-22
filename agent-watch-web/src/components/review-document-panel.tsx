@@ -155,17 +155,23 @@ export function ReviewDocumentPanel({
         {...(summary === undefined ? {} : { summary })}
         title={frontmatterTitle}
         hideTitle={isIssueDocument}
+        headingStatus={
+          conflict === 'synced' && syncedAt !== null ? (
+            <ReviewDocumentPanelConflictStatus
+              status={{ type: 'synced', syncedAt }}
+            />
+          ) : null
+        }
         notices={
           showConflictBand || previousEdits.length > 0 ? (
             <>
               {showConflictBand ? (
                 <ReviewDocumentPanelConflictStatus
-                  conflict={conflict}
-                  syncedAt={null}
-                  conflictUpdatedAt={conflictUpdatedAt}
-                  newerVersionAvailable={newerVersionAvailable}
-                  refreshError={null}
-                  onCompare={onCompare}
+                  status={{
+                    type: 'band',
+                    conflictUpdatedAt,
+                    onCompare,
+                  }}
                 />
               ) : null}
               {previousEdits.length > 0 ? (
@@ -181,14 +187,11 @@ export function ReviewDocumentPanel({
         }
       />
       <div className="review-document-content">
-        <ReviewDocumentPanelConflictStatus
-          conflict={showConflictBand ? 'none' : conflict}
-          syncedAt={syncedAt}
-          conflictUpdatedAt={conflictUpdatedAt}
-          newerVersionAvailable={newerVersionAvailable}
-          refreshError={refreshError}
-          onCompare={onCompare}
-        />
+        {refreshError === null || conflict === 'compare' ? null : (
+          <ReviewDocumentPanelConflictStatus
+            status={{ type: 'refresh-error', message: refreshError }}
+          />
+        )}
         {conflict === 'compare' ? (
           <ConflictDiff
             baseDocument={baseDocument}

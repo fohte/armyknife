@@ -14,6 +14,7 @@ type ReviewDocumentNavigationProps = {
   summary?: ReviewDocumentSummary
   title?: string
   hideTitle?: boolean
+  headingStatus?: ReactNode
   notices?: ReactNode
 }
 
@@ -67,6 +68,7 @@ export function ReviewDocumentNavigation({
   summary,
   title = '',
   hideTitle = false,
+  headingStatus,
   notices,
 }: ReviewDocumentNavigationProps) {
   const description =
@@ -87,9 +89,6 @@ export function ReviewDocumentNavigation({
               <OpenedAt startedAt={summary.startedAt} />
             )}
           </div>
-          {notices == null ? null : (
-            <div className="review-document-navigation-notices">{notices}</div>
-          )}
           {headingTitle === null && description === null ? null : (
             <div className="review-document-heading">
               {headingTitle === null ? null : (
@@ -100,7 +99,11 @@ export function ReviewDocumentNavigation({
               )}
             </div>
           )}
+          {headingStatus}
         </header>
+      )}
+      {summary === undefined || notices == null ? null : (
+        <div className="review-document-navigation-notices">{notices}</div>
       )}
     </>
   )
