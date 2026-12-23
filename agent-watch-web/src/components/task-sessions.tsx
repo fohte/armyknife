@@ -15,7 +15,7 @@ import {
   sessionReferenceState,
   shortSessionId,
 } from '#components/session-reference-state'
-import { useSessionOpener } from '#components/use-session-opener'
+import { sessionHref, useSessionOpener } from '#components/use-session-opener'
 import { useReference } from '#reference-store'
 import { ReferencedItemsContext } from '#referenced-items'
 import { toSessionLinkTarget } from '#session-link-targets'
@@ -70,7 +70,7 @@ function SessionRow({
   return (
     <li data-closed={closed ? 'true' : undefined}>
       <a
-        href={`?session=${encodeURIComponent(target.id)}`}
+        href={sessionHref(target.id)}
         {...(open === undefined
           ? {}
           : { rel: 'noopener noreferrer', target: '_blank' })}

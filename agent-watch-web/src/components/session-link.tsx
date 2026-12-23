@@ -21,7 +21,7 @@ import {
   shortSessionId,
   unknownSessionState,
 } from '#components/session-reference-state'
-import { useSessionOpener } from '#components/use-session-opener'
+import { sessionHref, useSessionOpener } from '#components/use-session-opener'
 import { useReference } from '#reference-store'
 import { ReferencedSessionsContext } from '#referenced-sessions'
 import { toSessionLinkTarget } from '#session-link-targets'
@@ -170,7 +170,7 @@ export function SessionLink(props: SessionLinkProps) {
 
   return (
     <ReferenceLink
-      href={`?session=${encodeURIComponent(targetId)}`}
+      href={sessionHref(targetId)}
       newTab={openSession !== undefined}
       onOpen={
         openSession === undefined
