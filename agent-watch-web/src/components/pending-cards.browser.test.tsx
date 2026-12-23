@@ -166,19 +166,9 @@ function cardWithImage(card: PendingCard): PendingCard {
   }
 }
 
-function getPhoneImageLightboxState() {
+function getImageLightboxState() {
   return {
     sheetOpen: document.querySelector('.pending-cards-sheet') !== null,
-    cardOpen:
-      document.querySelector(
-        '.pending-card-row-trigger[aria-expanded="true"]',
-      ) !== null,
-    lightboxOpen: document.querySelector('dialog') !== null,
-  }
-}
-
-function getDesktopImageLightboxState() {
-  return {
     listOpen: document.querySelector('.pending-cards-list') !== null,
     cardOpen:
       document.querySelector(
@@ -926,8 +916,9 @@ it.each([
       }),
     )
 
-    expect(getPhoneImageLightboxState()).toEqual({
+    expect(getImageLightboxState()).toEqual({
       sheetOpen: true,
+      listOpen: false,
       cardOpen: true,
       lightboxOpen: false,
     })
@@ -940,8 +931,9 @@ it('keeps the phone list open when Escape closes an image lightbox', async () =>
   await click('.image-lightbox-trigger')
   await act(async () => userEvent.keyboard('{Escape}'))
 
-  expect(getPhoneImageLightboxState()).toEqual({
+  expect(getImageLightboxState()).toEqual({
     sheetOpen: true,
+    listOpen: false,
     cardOpen: true,
     lightboxOpen: false,
   })
@@ -952,7 +944,8 @@ it('keeps the desktop list open when Escape closes an image lightbox', async () 
   await click('.image-lightbox-trigger')
   await act(async () => userEvent.keyboard('{Escape}'))
 
-  expect(getDesktopImageLightboxState()).toEqual({
+  expect(getImageLightboxState()).toEqual({
+    sheetOpen: false,
     listOpen: true,
     cardOpen: true,
     lightboxOpen: false,
