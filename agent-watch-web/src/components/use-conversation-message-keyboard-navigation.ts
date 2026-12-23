@@ -1,13 +1,13 @@
 import { useEffect } from 'react'
 
 type UseConversationMessageKeyboardNavigationOptions = {
-  isConversationTabActive?: boolean
+  isConversationTabActive: boolean
   isMobile: boolean
   scrollRef: { current: HTMLDivElement | null }
 }
 
 export function useConversationMessageKeyboardNavigation({
-  isConversationTabActive = true,
+  isConversationTabActive,
   isMobile,
   scrollRef,
 }: UseConversationMessageKeyboardNavigationOptions) {

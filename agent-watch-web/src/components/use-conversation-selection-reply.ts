@@ -9,14 +9,14 @@ type SelectionReply = {
 
 type UseConversationSelectionReplyOptions = {
   draft: string
-  isConversationTabActive?: boolean
+  isConversationTabActive: boolean
   isMobile: boolean
   updateDraft: (draft: string) => void
 }
 
 export function useConversationSelectionReply({
   draft,
-  isConversationTabActive = true,
+  isConversationTabActive,
   isMobile,
   updateDraft,
 }: UseConversationSelectionReplyOptions) {

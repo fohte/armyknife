@@ -10289,12 +10289,17 @@ it('opens a registered deep link in the session web UI tab', async () => {
     type: 'assistant',
     text: '[canvas page](http://localhost:43123/studio/pages/sample#page-fakehash)',
   }
+  const messages: ChatItem[] = [
+    { type: 'user', text: 'First message.' },
+    { type: 'user', text: 'Second message.' },
+    message,
+  ]
   vi.stubGlobal(
     'fetch',
     vi.fn<typeof fetch>((input) => {
       const url = requestUrl(input)
       if (url.endsWith('/messages?limit=100')) {
-        return Promise.resolve(jsonResponse(messagesResponse([message])))
+        return Promise.resolve(jsonResponse(messagesResponse(messages)))
       }
       if (url.endsWith('/actions')) {
         return Promise.resolve(jsonResponse(actions))
@@ -10343,6 +10348,23 @@ it('opens a registered deep link in the session web UI tab', async () => {
   const iframe = requireElement(
     container.querySelector<HTMLIFrameElement>('iframe'),
   )
+  const scrollContainer = requireElement(
+    container.querySelector<HTMLElement>('.conversation-scroll'),
+  )
+  const ownMessages = Array.from(
+    container.querySelectorAll<HTMLElement>('[data-own-message="true"]'),
+  )
+  const scrollIntoView = vi
+    .spyOn(HTMLElement.prototype, 'scrollIntoView')
+    .mockImplementation(() => undefined)
+  mockConversationMessageBounds(scrollContainer, ownMessages, [
+    { top: 120, height: 30 },
+    { top: 180, height: 30 },
+  ])
+  const hiddenConversationArrow = dispatchKeyInAct(window, 'ArrowDown', {
+    altKey: true,
+  })
+  const hiddenConversationScrollTargets = [...scrollIntoView.mock.contexts]
   await act(async () => {
     await userEvent.click(
       requireElement(
@@ -10351,6 +10373,38 @@ it('opens a registered deep link in the session web UI tab', async () => {
         ) ?? null,
       ),
     )
+  })
+  const selectedText = requireElement(
+    container.querySelector('.chat-assistant-message .markdown-web-ui-link a')
+      ?.firstChild ?? null,
+  )
+  const selectionRange = document.createRange()
+  selectionRange.selectNodeContents(selectedText)
+  act(() => {
+    const selection = window.getSelection()
+    selection?.removeAllRanges()
+    selection?.addRange(selectionRange)
+    document.dispatchEvent(new Event('selectionchange'))
+  })
+  const selectionReplyWhileConversation =
+    container.querySelector('.conversation-selection-reply') !== null
+  const webUiTab = requireElement(
+    [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+      (tab) => tab.textContent === 'Canvas editor',
+    ) ?? null,
+  )
+  act(() => {
+    webUiTab.click()
+  })
+  const selectionReplyAfterLeavingConversation =
+    container.querySelector('.conversation-selection-reply') !== null
+  const conversationTab = requireElement(
+    [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+      (tab) => tab.textContent === 'Conversation',
+    ) ?? null,
+  )
+  act(() => {
+    conversationTab.click()
   })
   const webUiPanelAriaHidden = iframe
     .closest('.session-view-panel-content')
@@ -10378,6 +10432,11 @@ it('opens a registered deep link in the session web UI tab', async () => {
     iframe: container.querySelector('iframe')?.getAttribute('src') ?? null,
     retainedFrame: container.querySelector('iframe') === iframe,
     composerDraft: retainedComposer.value,
+    hiddenConversationArrowPreventedDefault:
+      hiddenConversationArrow.defaultPrevented,
+    hiddenConversationScrollTargets,
+    selectionReplyWhileConversation,
+    selectionReplyAfterLeavingConversation,
     webUiPanelAriaHidden,
     keyboardPreventedDefault: optionDigitTwo.defaultPrevented,
   })
@@ -10387,6 +10446,10 @@ it('opens a registered deep link in the session web UI tab', async () => {
     iframe: 'http://localhost:43123/studio/pages/sample#page-fakehash',
     retainedFrame: true,
     composerDraft: 'Keep this reply',
+    hiddenConversationArrowPreventedDefault: false,
+    hiddenConversationScrollTargets: [],
+    selectionReplyWhileConversation: true,
+    selectionReplyAfterLeavingConversation: false,
     webUiPanelAriaHidden: 'true',
     keyboardPreventedDefault: true,
   })

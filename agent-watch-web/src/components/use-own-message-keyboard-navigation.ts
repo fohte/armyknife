@@ -3,13 +3,13 @@ import { useEffect } from 'react'
 import { conversationMessageHighlightDurationMs } from '#components/use-conversation-message-highlight'
 
 type UseOwnMessageKeyboardNavigationOptions = {
-  isConversationTabActive?: boolean
+  isConversationTabActive: boolean
   isMobile: boolean
   scrollRef: { current: HTMLDivElement | null }
 }
 
 export function useOwnMessageKeyboardNavigation({
-  isConversationTabActive = true,
+  isConversationTabActive,
   isMobile,
   scrollRef,
 }: UseOwnMessageKeyboardNavigationOptions) {

@@ -1,11 +1,14 @@
-import { act, type ComponentProps, type ReactNode, useState } from 'react'
+import { act, type ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { ProposalCard } from '#components/proposal-card'
-import { SessionViewPanelStack } from '#components/session-view-panel-stack'
+import {
+  selectWebUiTab,
+  SessionTabHarness,
+} from '#components/session-view-tab-test-fixtures'
 import type { SessionLinkTarget } from '#types'
 
 const { optimizeImageAttachmentMock } = vi.hoisted(() => ({
@@ -61,24 +64,6 @@ function props(overrides: Partial<Props> = {}): Props {
   }
 }
 
-function SessionTabHarness({ children }: { children: ReactNode }) {
-  const [activeTabId, setActiveTabId] = useState('conversation')
-  return (
-    <SessionViewPanelStack
-      tabs={[
-        { id: 'conversation', label: 'Conversation' },
-        { id: 'web-ui-1', label: 'web UI' },
-      ]}
-      activeTabId={activeTabId}
-      visitedTabIds={new Set(['conversation', 'web-ui-1'])}
-      panels={[{ id: 'web-ui-1', content: <div>Web UI</div> }]}
-      onSelect={setActiveTabId}
-    >
-      {children}
-    </SessionViewPanelStack>
-  )
-}
-
 function renderCard(cardProps: Props, withSessionTabs = false) {
   root ??= createRoot(container)
   const card = (
@@ -92,18 +77,6 @@ function renderCard(cardProps: Props, withSessionTabs = false) {
   act(() => {
     root?.render(
       withSessionTabs ? <SessionTabHarness>{card}</SessionTabHarness> : card,
-    )
-  })
-}
-
-async function selectWebUiTab() {
-  await act(async () => {
-    await userEvent.click(
-      requireElement(
-        container.querySelector<HTMLButtonElement>(
-          '#session-view-tab-web-ui-1',
-        ),
-      ),
     )
   })
 }
@@ -777,7 +750,7 @@ it('selects a numbered option and sends it with the comment on Command-Enter', a
 
 it('does not select a proposal option while a web UI session tab is selected', async () => {
   renderCard(props(), true)
-  await selectWebUiTab()
+  await selectWebUiTab(container)
 
   const event = dispatchKey(window, '2')
   const selected = Array.from(

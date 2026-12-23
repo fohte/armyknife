@@ -130,17 +130,33 @@ it('scrolls the selected tab only when its selection or tab order changes', () =
     }
 
     render(tabs, 'conversation')
+    const afterInitialRender = scrollIntoView.mock.calls.length
     render(
       tabs.map((tab) => ({ ...tab, label: `${tab.label} updated` })),
       'conversation',
     )
-    expect(scrollIntoView).toHaveBeenCalledTimes(1)
+    const afterRelabel = scrollIntoView.mock.calls.length
 
     render(tabs, 'crit')
-    expect(scrollIntoView).toHaveBeenCalledTimes(2)
+    const afterSelection = scrollIntoView.mock.calls.length
 
     render([...tabs].reverse(), 'crit')
-    expect(scrollIntoView).toHaveBeenCalledTimes(3)
+    const afterReorder = scrollIntoView.mock.calls.length
+
+    function actual() {
+      return {
+        afterInitialRender,
+        afterRelabel,
+        afterSelection,
+        afterReorder,
+      }
+    }
+    expect(actual()).toEqual({
+      afterInitialRender: 1,
+      afterRelabel: 1,
+      afterSelection: 2,
+      afterReorder: 3,
+    })
   } finally {
     if (originalScrollIntoView === undefined) {
       Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')

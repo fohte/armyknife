@@ -1,10 +1,12 @@
-import { act, useRef, useState } from 'react'
+import { act, useRef } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { userEvent } from 'vitest/browser'
 
 import { useSessionConversationKeyboardActive } from '#components/session-conversation-keyboard-context'
-import { SessionViewPanelStack } from '#components/session-view-panel-stack'
+import {
+  selectWebUiTab,
+  SessionTabHarness,
+} from '#components/session-view-tab-test-fixtures'
 import { useConversationMessageKeyboardNavigation } from '#components/use-conversation-message-keyboard-navigation'
 import { useConversationSelectionReply } from '#components/use-conversation-selection-reply'
 import { useOwnMessageKeyboardNavigation } from '#components/use-own-message-keyboard-navigation'
@@ -50,39 +52,13 @@ function ConversationKeyboardSurface() {
   )
 }
 
-function SessionTabsHarness() {
-  const [activeTabId, setActiveTabId] = useState('conversation')
-  return (
-    <SessionViewPanelStack
-      tabs={[
-        { id: 'conversation', label: 'Conversation' },
-        { id: 'web-ui-1', label: 'web UI' },
-      ]}
-      activeTabId={activeTabId}
-      visitedTabIds={new Set(['conversation', 'web-ui-1'])}
-      panels={[{ id: 'web-ui-1', content: <div>Web UI</div> }]}
-      onSelect={setActiveTabId}
-    >
-      <ConversationKeyboardSurface />
-    </SessionViewPanelStack>
-  )
-}
-
 function render() {
   root = createRoot(container)
   act(() => {
-    root?.render(<SessionTabsHarness />)
-  })
-}
-
-async function selectWebUiTab() {
-  await act(async () => {
-    await userEvent.click(
-      requireElement(
-        container.querySelector<HTMLButtonElement>(
-          '#session-view-tab-web-ui-1',
-        ),
-      ),
+    root?.render(
+      <SessionTabHarness>
+        <ConversationKeyboardSurface />
+      </SessionTabHarness>,
     )
   })
 }
@@ -146,7 +122,7 @@ it('stops message keyboard navigation and own-message scrolling after leaving Co
   const messageNavigationWhileActive = dispatchKey(scrollContainer, 'ArrowDown')
   const ownNavigationWhileActive = dispatchKey(window, 'ArrowDown', true)
   const activeScrollTargets = [...scrollIntoView.mock.contexts]
-  await selectWebUiTab()
+  await selectWebUiTab(container)
   scrollIntoView.mockClear()
   const messageNavigationWhileInactive = dispatchKey(
     scrollContainer,
@@ -184,9 +160,8 @@ it('stops message keyboard navigation and own-message scrolling after leaving Co
   expect(actual()).toEqual(expected())
 })
 
-it('does not offer a selection reply for text in the hidden conversation', async () => {
+it('clears a selection reply after leaving Conversation', () => {
   render()
-  await selectWebUiTab()
   const selectedText = requireElement(
     container.querySelector('.chat-assistant-message span')?.firstChild ?? null,
   )
@@ -198,11 +173,33 @@ it('does not offer a selection reply for text in the hidden conversation', async
     selection?.addRange(range)
     document.dispatchEvent(new Event('selectionchange'))
   })
+  const visibleWhileConversationIsActive =
+    container
+      .querySelector('[data-selection-reply-visible]')
+      ?.getAttribute('data-selection-reply-visible') === 'true'
+
+  const webUiTab = requireElement(
+    container.querySelector<HTMLButtonElement>('#session-view-tab-web-ui-1'),
+  )
+  act(() => {
+    webUiTab.click()
+  })
+  const visibleAfterLeavingConversation =
+    container
+      .querySelector('[data-selection-reply-visible]')
+      ?.getAttribute('data-selection-reply-visible') === 'true'
 
   function actual() {
-    return container
-      .querySelector('[data-selection-reply-visible]')
-      ?.getAttribute('data-selection-reply-visible')
+    return {
+      visibleWhileConversationIsActive,
+      visibleAfterLeavingConversation,
+    }
   }
-  expect(actual()).toBe('false')
+  function expected() {
+    return {
+      visibleWhileConversationIsActive: true,
+      visibleAfterLeavingConversation: false,
+    }
+  }
+  expect(actual()).toEqual(expected())
 })

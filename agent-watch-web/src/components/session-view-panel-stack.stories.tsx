@@ -105,6 +105,12 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
+export const DesktopConversationIsSelected: Story = {
+  name: 'the desktop shows the conversation tab by default',
+  args: stackArgs('conversation', 'desktop'),
+  decorators: [desktopViewport],
+}
+
 export const DesktopWebUiIsSelected: Story = {
   name: 'the desktop shows a web UI tab and its preview',
   args: stackArgs('crit', 'desktop'),
@@ -115,6 +121,12 @@ export const DesktopDraftIsSelected: Story = {
   name: 'the desktop shows the draft tab with its review panel',
   args: stackArgs('review-document', 'desktop'),
   decorators: [desktopViewport],
+}
+
+export const PhoneConversationIsSelected: Story = {
+  name: 'the phone shows the conversation tab by default',
+  args: stackArgs('conversation', 'phone'),
+  decorators: [phoneViewport],
 }
 
 export const PhoneWebUiIsSelected: Story = {

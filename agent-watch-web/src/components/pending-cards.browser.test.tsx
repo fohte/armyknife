@@ -1,6 +1,6 @@
 import '#index.css'
 
-import { act, type ComponentProps, type ReactNode, useState } from 'react'
+import { act, type ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
@@ -8,7 +8,10 @@ import { userEvent } from 'vitest/browser'
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { PendingCards } from '#components/pending-cards'
 import { sessionWaitingForCritReview } from '#components/pending-cards-fixtures.test'
-import { SessionViewPanelStack } from '#components/session-view-panel-stack'
+import {
+  selectWebUiTab,
+  SessionTabHarness,
+} from '#components/session-view-tab-test-fixtures'
 import { clearSessionAttachments } from '#components/use-attachments'
 import {
   createReferencedItemStores,
@@ -199,24 +202,6 @@ function props(
     onCardEditingChange: vi.fn(),
     ...overrides,
   }
-}
-
-function SessionTabHarness({ children }: { children: ReactNode }) {
-  const [activeTabId, setActiveTabId] = useState('conversation')
-  return (
-    <SessionViewPanelStack
-      tabs={[
-        { id: 'conversation', label: 'Conversation' },
-        { id: 'web-ui-1', label: 'web UI' },
-      ]}
-      activeTabId={activeTabId}
-      visitedTabIds={new Set(['conversation', 'web-ui-1'])}
-      panels={[{ id: 'web-ui-1', content: <div>Web UI</div> }]}
-      onSelect={setActiveTabId}
-    >
-      {children}
-    </SessionViewPanelStack>
-  )
 }
 
 function render(
@@ -896,7 +881,7 @@ it('closes the desktop list with Escape and returns focus to the line', async ()
 
 it('keeps the desktop list open when Escape is pressed on a web UI tab', async () => {
   render(props({ defaultOpen: true }), true)
-  await click('#session-view-tab-web-ui-1')
+  await selectWebUiTab(container)
 
   const event = new KeyboardEvent('keydown', {
     key: 'Escape',
