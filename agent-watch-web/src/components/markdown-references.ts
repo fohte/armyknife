@@ -47,7 +47,7 @@ const taskPattern = /(?<![\w/-])tq-(?<!:\/\/[!-~]*)(\d{1,9})(?![\w-])/gi
 // `proposal-<number>` or `todo-<number>` in lowercase, optionally after
 // `<session-id>/`, within the boundaries of a task.
 const cardPattern =
-  /(?<![\w/-])(?:([\da-fA-F]{8}-[\da-fA-F]{4}-[\da-fA-F]{4}-[\da-fA-F]{4}-[\da-fA-F]{12})\/)?(proposal|todo)-(?<!:\/\/[!-~]*)(\d{1,9})(?![\w-])/g
+  /(?<![\w/-])(?:([\da-fA-F]{8}-[\da-fA-F]{4}-[\da-fA-F]{4}-[\da-fA-F]{4}-[\da-fA-F]{12})\/)?(proposal|todo)-(?<!:\/\/[!-~]*)([1-9]\d{0,8})(?![\w-])/g
 
 // `<owner>/<repo>#<number>`, not within a longer path or a URL.
 const githubPattern =

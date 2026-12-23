@@ -211,9 +211,9 @@ const card = (
 it.each([
   {
     name: 'cards of the writer and of a written session',
-    value: `proposal-04, ${secondId.toUpperCase()}/todo-2 and は proposal-4.`,
+    value: `proposal-4, ${secondId.toUpperCase()}/todo-2 and は proposal-4.`,
     expected: [
-      card('proposal-04', firstId, 'proposal', 4),
+      card('proposal-4', firstId, 'proposal', 4),
       { reference: null, text: ', ' },
       card(`${secondId.toUpperCase()}/todo-2`, secondId, 'todo', 2),
       { reference: null, text: ' and は ' },
@@ -224,11 +224,11 @@ it.each([
   {
     name: 'no card within a word, a path or a URL, nor another spelling',
     value:
-      'xproposal-4 path/proposal-4 proposal-4-a proposal-4a proposal 4 Proposal-4 https://example.com/?q=proposal-4',
+      'xproposal-4 path/proposal-4 proposal-4-a proposal-4a proposal-04 proposal 4 Proposal-4 https://example.com/?q=proposal-4',
     expected: [
       {
         reference: null,
-        text: 'xproposal-4 path/proposal-4 proposal-4-a proposal-4a proposal 4 Proposal-4 https://example.com/?q=proposal-4',
+        text: 'xproposal-4 path/proposal-4 proposal-4-a proposal-4a proposal-04 proposal 4 Proposal-4 https://example.com/?q=proposal-4',
       },
     ],
   },
@@ -268,7 +268,7 @@ it.each([
     expected: [`${secondId}/todo-2`],
   },
 ])('finds the card keys $name', ({ writerId, expected }) => {
-  expect(findCardKeys(`proposal-4 and ${secondId}/todo-02`, writerId)).toEqual(
+  expect(findCardKeys(`proposal-4 and ${secondId}/todo-2`, writerId)).toEqual(
     expected,
   )
 })
