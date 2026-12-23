@@ -158,7 +158,7 @@ export function AppWorkspace({
           isMobile={state.isMobile}
           showMobileConversation={state.showMobileConversation}
           inboxCollapsed={state.inboxCollapsed}
-          statusPanelOpen={state.statusPanelOpen}
+          sessionInfoOpen={state.sessionInfoOpen}
           sessionTabRequest={state.sessionTabRequest}
           onSessionViewChange={(sessionId, tabId) => {
             actions.setActiveSessionView((current) =>
@@ -174,9 +174,9 @@ export function AppWorkspace({
           onOpenNavigation={() => {
             actions.setMobileNavOpen(true)
           }}
-          onToggleStatusPanel={actions.toggleStatusPanel}
-          onCloseStatusPanel={() => {
-            actions.setStatusPanelOpen(false)
+          onToggleSessionInfo={actions.toggleSessionInfo}
+          onCloseSessionInfo={() => {
+            actions.setSessionInfoOpen(false)
           }}
           onBack={actions.onBack}
           newSessionPane={
@@ -393,6 +393,9 @@ export function AppWorkspace({
             onEngineChange={(engine) => {
               void actions.changeRestartAllEngine(engine)
             }}
+            onUpdateToLatestModelChange={
+              actions.changeRestartAllUpdateToLatestModel
+            }
             onConfirm={() => {
               actions.confirmRestartAll()
             }}

@@ -101,7 +101,7 @@ function shown() {
       document.querySelector('.pending-cards-line')?.children ?? [],
       (part) => part.textContent,
     ).join('|'),
-    rows: visibleInList('.pending-card-row-trigger strong').map(
+    rows: visibleInList('.pending-card-row-heading > strong').map(
       (title) => title.textContent,
     ),
     opened: visibleInList('.pending-card-body').length,

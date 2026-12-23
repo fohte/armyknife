@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.1.1203](https://github.com/fohte/armyknife/compare/v0.1.1202...v0.1.1203) (2026-12-23)
+
+
+### Features
+
+* **agent-watch-web:** show session info in a single column ([#2997](https://github.com/fohte/armyknife/issues/2997)) ([ad4c091](https://github.com/fohte/armyknife/commit/ad4c0918d320872e20ee145ec97dcf5da8e9af20))
+* **watch-web:** run commands for up to 10 minutes ([#2993](https://github.com/fohte/armyknife/issues/2993)) ([1bfa5c7](https://github.com/fohte/armyknife/commit/1bfa5c72a418019e55f0c698c808d86d2c94902b))
+
+
+### Bug Fixes
+
+* **agent-watch-web:** render code and references in proposal/to-do links ([#2994](https://github.com/fohte/armyknife/issues/2994)) ([620dc98](https://github.com/fohte/armyknife/commit/620dc98a8dd14a78698d5977c215155d44e30f57))
+
+## [0.1.1202](https://github.com/fohte/armyknife/compare/v0.1.1201...v0.1.1202) (2026-12-23)
+
+
+### Features
+
+* **agent-watch-web:** fold delegates into one row in the navigation ([#2987](https://github.com/fohte/armyknife/issues/2987)) ([3b67177](https://github.com/fohte/armyknife/commit/3b671774664662f31a37a69d9a3df1da3e0f5063))
+* **agent-watch-web:** show a preview beside the draft editor ([#2990](https://github.com/fohte/armyknife/issues/2990)) ([d369d75](https://github.com/fohte/armyknife/commit/d369d75ba474f003745b9b07f67799ff748afe14))
+* **agent:** support latest-model updates in the restart-all API ([#2992](https://github.com/fohte/armyknife/issues/2992)) ([9588685](https://github.com/fohte/armyknife/commit/958868502c198c83efab87382a06ef2640714eb3))
+
+
+### Bug Fixes
+
+* **agent-watch-web:** match draft rewrite UI to the design ([#2988](https://github.com/fohte/armyknife/issues/2988)) ([ccb2e89](https://github.com/fohte/armyknife/commit/ccb2e8973b7183cd12658e8a241825765fa98842))
+* **agent-watch-web:** render markdown and references in card titles ([#2984](https://github.com/fohte/armyknife/issues/2984)) ([3208bd9](https://github.com/fohte/armyknife/commit/3208bd993872d6ee2d162ec2385d932283e0cba5))
+* **agent-watch-web:** show one issue frontmatter ([#2989](https://github.com/fohte/armyknife/issues/2989)) ([c1ff3a2](https://github.com/fohte/armyknife/commit/c1ff3a243394c537290b7f5044c045d5a9554083))
+
 ## [0.1.1201](https://github.com/fohte/armyknife/compare/v0.1.1200...v0.1.1201) (2026-12-23)
 
 

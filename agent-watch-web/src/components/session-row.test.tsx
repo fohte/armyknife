@@ -1,5 +1,3 @@
-import '#components/session-tree-panel.css'
-
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -50,33 +48,21 @@ const session: Session = {
 }
 
 function renderRow(
-  density: 'full' | 'compact' | 'compact-phone',
+  density: 'full' | 'compact',
   viewSession: Session = session,
   isMobile = false,
-  inTree = false,
   showWaitingReason = false,
 ) {
   if (root !== null) act(() => root?.unmount())
   root = createRoot(container)
   act(() => {
     root?.render(
-      inTree ? (
-        <div className="session-tree-row">
-          <SessionRow
-            session={viewSession}
-            density={density}
-            isMobile={isMobile}
-            showWaitingReason={showWaitingReason}
-          />
-        </div>
-      ) : (
-        <SessionRow
-          session={viewSession}
-          density={density}
-          isMobile={isMobile}
-          showWaitingReason={showWaitingReason}
-        />
-      ),
+      <SessionRow
+        session={viewSession}
+        density={density}
+        isMobile={isMobile}
+        showWaitingReason={showWaitingReason}
+      />,
     )
   })
 }
@@ -98,11 +84,7 @@ function snapshot() {
 
   return {
     density:
-      row?.classList.contains('density-full') === true
-        ? 'full'
-        : row?.classList.contains('density-compact-phone') === true
-          ? 'compact-phone'
-          : 'compact',
+      row?.classList.contains('density-full') === true ? 'full' : 'compact',
     mobile: row?.classList.contains('is-mobile') ?? false,
     title: container.querySelector('.session-title')?.textContent,
     age: container.querySelector('.session-age')?.textContent,
@@ -189,7 +171,6 @@ it('shows the waiting reason on compact Board rows', () => {
       kind: null,
       waitingReason: 'Waiting for the checks to finish',
     },
-    false,
     false,
     true,
   )
@@ -361,33 +342,13 @@ it('shows a resumed wait result with a future timestamp inside the window', () =
   })
 })
 
-it.each([
-  {
-    name: 'compact list rows retain horizontal padding',
-    density: 'compact' as const,
-    inTree: false,
-    expected: [{ paddingLeft: '12px', paddingRight: '12px' }],
-  },
-  {
-    name: 'desktop tree rows remain flush with their caret',
-    density: 'compact' as const,
-    inTree: true,
-    expected: [{ paddingLeft: '0px', paddingRight: '0px' }],
-  },
-  {
-    name: 'phone tree rows keep their existing horizontal spacing',
-    density: 'compact-phone' as const,
-    inTree: true,
-    expected: [{ paddingLeft: '0px', paddingRight: '0px' }],
-  },
-])(
-  'keeps the intended horizontal padding: $name',
-  ({ density, inTree, expected }) => {
-    renderRow(density, session, false, inTree)
+it('keeps horizontal padding in compact list rows', () => {
+  renderRow('compact')
 
-    expect(horizontalPaddingSnapshot()).toEqual(expected)
-  },
-)
+  expect(horizontalPaddingSnapshot()).toEqual([
+    { paddingLeft: '12px', paddingRight: '12px' },
+  ])
+})
 
 it.each([
   {
@@ -534,22 +495,6 @@ it('shows compact rows without a preview and labels the missing role', () => {
 
   expect(snapshot()).toEqual({
     density: 'compact',
-    mobile: false,
-    title: 'Review the retry policy',
-    age: '2m',
-    preview: null,
-    role: 'No role',
-    engine: 'codex',
-    task: 'P2 #17 Improve request reliability +1',
-    repositoryLines: ['sample/service'],
-  })
-})
-
-it('shows compact phone rows with the same three detail lines', () => {
-  renderRow('compact-phone', { ...session, workType: null })
-
-  expect(snapshot()).toEqual({
-    density: 'compact-phone',
     mobile: false,
     title: 'Review the retry policy',
     age: '2m',

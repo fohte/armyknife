@@ -150,10 +150,10 @@ export const DesktopShowsTheInboxAndConversation: Story = {
   name: 'The desktop shows the inbox beside the selected conversation',
 }
 
-export const NarrowDesktopOverlaysTheStatusPanel: Story = {
-  name: 'The narrow desktop shows the editor in the status panel',
+export const NarrowDesktopOverlaysTheSessionInfo: Story = {
+  name: 'The narrow desktop overlays the session info on the conversation',
   args: {
-    statusPanelOpen: true,
+    sessionInfoOpen: true,
     selectedSession: {
       ...session,
       webUis: [

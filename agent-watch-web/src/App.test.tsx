@@ -3503,7 +3503,7 @@ it('keeps the crit tab available on mobile without changing the desktop layout',
   })
   act(() => {
     container
-      .querySelector<HTMLButtonElement>('.conversation-status-panel-toggle')
+      .querySelector<HTMLButtonElement>('.conversation-session-info-toggle')
       ?.click()
   })
   clickButton('#session-view-tab-crit')
@@ -3520,9 +3520,8 @@ it('keeps the crit tab available on mobile without changing the desktop layout',
   const snapshot = () => ({
     guidance: container.querySelector('.mobile-review-note')?.textContent,
     iframeCount: container.querySelectorAll('iframe').length,
-    critButtonCount: container.querySelectorAll(
-      '.mobile-conversation-status-toggle',
-    ).length,
+    infoButtonCount: container.querySelectorAll('.session-heading-info-button')
+      .length,
     resizerCount: container.querySelectorAll('[role="separator"]').length,
     desktopIframeCount,
     desktopResizers,
@@ -3530,13 +3529,12 @@ it('keeps the crit tab available on mobile without changing the desktop layout',
   expect(snapshot()).toEqual({
     guidance: undefined,
     iframeCount: 1,
-    critButtonCount: 1,
+    infoButtonCount: 1,
     resizerCount: 0,
     desktopIframeCount: 1,
     desktopResizers: [
       'Resize navigation and content',
       'Resize session list and conversation',
-      'Resize conversation and status panel',
     ],
   })
 })
@@ -3565,7 +3563,7 @@ it('updates the crit frame when keyboard navigation selects another review', () 
   })
   act(() => {
     container
-      .querySelector<HTMLButtonElement>('.conversation-status-panel-toggle')
+      .querySelector<HTMLButtonElement>('.conversation-session-info-toggle')
       ?.click()
   })
   clickButton('#session-view-tab-crit')
@@ -3584,7 +3582,7 @@ it('updates the crit frame when keyboard navigation selects another review', () 
       ?.getAttribute('src'),
     selectedTitle: readSelectedTitle(),
     panelOpen: container
-      .querySelector('.conversation-status-panel-toggle')
+      .querySelector('.conversation-session-info-toggle')
       ?.getAttribute('aria-expanded'),
   })
   expect(snapshot()).toEqual({
@@ -3595,7 +3593,7 @@ it('updates the crit frame when keyboard navigation selects another review', () 
   })
 })
 
-it('auto-collapses the Inbox for the status panel unless manually overridden', () => {
+it('auto-collapses the Inbox for the session info unless manually overridden', () => {
   container.style.width = '1000px'
   container.style.height = '900px'
   renderApp()
@@ -3615,7 +3613,7 @@ it('auto-collapses the Inbox for the status panel unless manually overridden', (
   })
 
   const panelToggle = container.querySelector<HTMLButtonElement>(
-    '.conversation-status-panel-toggle',
+    '.conversation-session-info-toggle',
   )
   act(() => panelToggle?.click())
   const autoCollapsed = container.querySelector(
@@ -3629,28 +3627,9 @@ it('auto-collapses the Inbox for the status panel unless manually overridden', (
   const manuallyExpanded = container.querySelector(
     '.resizable-columns[data-first-collapsed="true"]',
   )
-  const statusPanelSeparator = container.querySelector<HTMLDivElement>(
-    '[aria-label="Resize conversation and status panel"]',
-  )
-  const statusPanelLayout = statusPanelSeparator?.closest('.resizable-columns')
-  const statusPanelPane =
-    statusPanelLayout?.querySelector<HTMLDivElement>(
-      '.resizable-columns-second-pane',
-    ) ?? null
-  const statusPanelSeparatorDisplay =
-    statusPanelSeparator === null
-      ? null
-      : window.getComputedStyle(statusPanelSeparator).display
-  const statusPanelPanePosition =
-    statusPanelPane === null
-      ? null
-      : window.getComputedStyle(statusPanelPane).position
-  const statusPanelPaneWidth = statusPanelPane?.getBoundingClientRect().width
   act(() => {
     container
-      .querySelector<HTMLButtonElement>(
-        '[aria-label="Close session status panel"]',
-      )
+      .querySelector<HTMLButtonElement>('[aria-label="Close session info"]')
       ?.click()
   })
 
@@ -3661,23 +3640,17 @@ it('auto-collapses the Inbox for the status panel unless manually overridden', (
       container.querySelector(
         '.resizable-columns[data-first-collapsed="true"]',
       ) === null,
-    statusPanelSeparatorDisplay,
-    statusPanelPanePosition,
-    statusPanelPaneWidth,
     panelOpen: panelToggle?.getAttribute('aria-expanded'),
   })
   expect(snapshot()).toEqual({
     autoCollapsed: true,
     manuallyExpanded: true,
     staysExpandedAfterClose: true,
-    statusPanelSeparatorDisplay: 'none',
-    statusPanelPanePosition: 'absolute',
-    statusPanelPaneWidth: 300,
     panelOpen: 'false',
   })
 })
 
-it('toggles the Inbox and status panel by keyboard while keeping j and k navigation', () => {
+it('toggles the Inbox and session info by keyboard while keeping j and k navigation', () => {
   renderApp()
   publishSessions({
     revision: 1,
@@ -3715,7 +3688,7 @@ it('toggles the Inbox and status panel by keyboard while keeping j and k navigat
         '.resizable-columns[data-first-collapsed="true"]',
       ) !== null,
     panelOpen: container
-      .querySelector('.conversation-status-panel-toggle')
+      .querySelector('.conversation-session-info-toggle')
       ?.getAttribute('aria-expanded'),
     prevented: [
       collapseEvent?.defaultPrevented,
@@ -3731,7 +3704,7 @@ it('toggles the Inbox and status panel by keyboard while keeping j and k navigat
   })
 })
 
-it('keeps the mobile status panel available when a Review session has no crit URL', () => {
+it('keeps the phone session info available when a Review session has no crit URL', () => {
   renderApp()
   publishSessions({
     revision: 1,
@@ -3752,14 +3725,13 @@ it('keeps the mobile status panel available when a Review session has no crit UR
   const snapshot = () => ({
     guidance: container.querySelector('.mobile-review-note')?.textContent,
     iframeCount: container.querySelectorAll('iframe').length,
-    statusToggleCount: container.querySelectorAll(
-      '.mobile-conversation-status-toggle',
-    ).length,
+    infoButtonCount: container.querySelectorAll('.session-heading-info-button')
+      .length,
   })
   expect(snapshot()).toEqual({
     guidance: undefined,
     iframeCount: 0,
-    statusToggleCount: 1,
+    infoButtonCount: 1,
   })
 })
 

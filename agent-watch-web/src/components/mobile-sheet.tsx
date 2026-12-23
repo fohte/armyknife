@@ -45,12 +45,14 @@ export function MobileSheet({
   useEffect(() => {
     if (!canDismiss) return
 
-    // A sheet opened from this one, or a dialog such as the full view of a file,
-    // is in a portal, outside this one's DOM.
+    // A sheet opened from this one, a dialog such as the full view of a file,
+    // and the toasts are outside this one's DOM.
     const isInAnotherLayer = (target: EventTarget | null) => {
       const layer =
         target instanceof Element
-          ? target.closest('dialog, .mobile-sheet-overlay')
+          ? target.closest(
+              'dialog, .mobile-sheet-overlay, .async-action-toast-stack, .async-action-activity-backdrop',
+            )
           : null
       return layer !== null && !layer.contains(overlayRef.current)
     }

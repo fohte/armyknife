@@ -57,6 +57,7 @@ export function useOpenedRowInView(
     if (openedKey == null) return
     listRef.current
       ?.querySelector(OPENED_TRIGGER)
-      ?.parentElement?.scrollIntoView({ block: 'nearest' })
+      ?.closest('.pending-card-row')
+      ?.scrollIntoView({ block: 'nearest' })
   }, [listRef, openedKey])
 }

@@ -1,10 +1,12 @@
 import '#components/session-tree-panel.css'
+import '#components/session-row.css'
 
 import type { KeyboardEvent } from 'react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { SessionElapsedStartedAtProvider } from '#components/session-elapsed-context'
-import { SessionRow } from '#components/session-row'
+import { SessionAge } from '#components/session-row'
+import { SessionStatus } from '#components/session-status'
 import {
   defaultExpandedSessionIds,
   type SessionTreeViewState,
@@ -52,16 +54,13 @@ export function SessionTreePanel({
     () => visibleSessionTreeRows(sessions, expandedIds),
     [expandedIds, sessions],
   )
-  const sessionById = useMemo(
-    () => new Map(sessions.map((session) => [session.id, session])),
-    [sessions],
-  )
   useEffect(() => {
     setTreeReceivedAt(Date.now())
   }, [sessions])
 
   useEffect(() => {
-    if (viewState.treeHasFocus) treeRef.current?.focus()
+    // The tree is part of a scrolling column, which focusing must not move.
+    if (viewState.treeHasFocus) treeRef.current?.focus({ preventScroll: true })
   }, [viewState.treeHasFocus])
 
   const updateViewState = (
@@ -80,7 +79,10 @@ export function SessionTreePanel({
       focusedSessionId: id,
       treeHasFocus: true,
     }))
-    treeRef.current?.focus()
+    treeRef.current?.focus({ preventScroll: true })
+    treeRef.current?.children[
+      rows.findIndex((row) => row.session.id === id)
+    ]?.scrollIntoView({ block: 'nearest' })
   }
   const updateTreeFocus = (treeHasFocus: boolean) => {
     updateViewState((current) =>
@@ -144,80 +146,82 @@ export function SessionTreePanel({
     }
   }
 
+  const inset = size === 'phone' ? 16 : 0
+
   return (
     <SessionElapsedStartedAtProvider value={treeReceivedAt}>
-      <div className="session-tree-panel" data-size={size}>
-        <div
-          ref={treeRef}
-          className="session-tree-list"
-          role="tree"
-          tabIndex={0}
-          aria-label={`Session tree for ${sessionById.get(selectedSessionId)?.title ?? 'current session'}`}
-          aria-activedescendant={`session-tree-row-${focusedId}`}
-          onFocus={() => {
-            updateTreeFocus(true)
-          }}
-          onBlur={(event) => {
-            const nextTarget = event.relatedTarget
-            if (
-              nextTarget !== null &&
-              !event.currentTarget.contains(nextTarget)
-            ) {
-              updateTreeFocus(false)
-            }
-          }}
-          onKeyDown={handleKeyDown}
-        >
-          {rows.map((row) => {
-            const { session } = row
-            return (
-              <div
-                key={session.id}
-                id={`session-tree-row-${session.id}`}
-                className={`session-tree-row${session.id === selectedSessionId ? ' is-current' : ''}${session.id === focusedId ? ' is-focused' : ''}${session.isActive ? '' : ' is-ended'}`}
-                role="treeitem"
-                aria-level={row.depth + 1}
-                aria-expanded={row.hasChildren ? row.isExpanded : undefined}
-                aria-selected={session.id === selectedSessionId}
-                style={{
-                  paddingLeft: `${String(row.depth * 18 + 12)}px`,
-                }}
-                onClick={() => {
-                  updateFocus(session.id)
-                  if (session.isActive) onSelectSession(session.id)
-                }}
-              >
-                <div className="session-tree-main-line">
-                  {row.hasChildren ? (
-                    <button
-                      type="button"
-                      className="session-tree-caret"
-                      aria-label={`${row.isExpanded ? 'Collapse' : 'Expand'} ${session.title}`}
-                      data-tree-caret=""
-                      onClick={(event) => {
-                        event.stopPropagation()
-                        updateFocus(session.id)
-                        toggleExpanded(session.id)
-                      }}
-                    >
-                      {row.isExpanded ? '▾' : '▸'}
-                    </button>
-                  ) : (
-                    <span
-                      className="session-tree-caret-space"
-                      aria-hidden="true"
-                    />
-                  )}
-                  <SessionRow
-                    session={session}
-                    density={size === 'phone' ? 'compact-phone' : 'compact'}
-                  />
-                </div>
-              </div>
-            )
-          })}
-        </div>
-        <footer className="session-tree-footer">← / → fold.</footer>
+      <div
+        ref={treeRef}
+        className="session-tree-list"
+        data-size={size}
+        role="tree"
+        tabIndex={0}
+        aria-label="Session tree"
+        aria-activedescendant={`session-tree-row-${focusedId}`}
+        onFocus={() => {
+          updateTreeFocus(true)
+        }}
+        onBlur={(event) => {
+          const nextTarget = event.relatedTarget
+          if (
+            nextTarget !== null &&
+            !event.currentTarget.contains(nextTarget)
+          ) {
+            updateTreeFocus(false)
+          }
+        }}
+        onKeyDown={handleKeyDown}
+      >
+        {rows.map((row) => {
+          const { session } = row
+          return (
+            <div
+              key={session.id}
+              id={`session-tree-row-${session.id}`}
+              className={`session-tree-row${session.id === selectedSessionId ? ' is-current' : ''}${session.id === focusedId ? ' is-focused' : ''}${session.isActive ? '' : ' is-ended'}${session.category === 'done' ? ' is-done' : ''}`}
+              role="treeitem"
+              aria-level={row.depth + 1}
+              aria-expanded={row.hasChildren ? row.isExpanded : undefined}
+              aria-selected={session.id === selectedSessionId}
+              style={{
+                paddingLeft: `${String(row.depth * 16 + inset)}px`,
+              }}
+              onClick={() => {
+                updateFocus(session.id)
+                if (session.isActive) onSelectSession(session.id)
+              }}
+            >
+              {row.hasChildren ? (
+                <button
+                  type="button"
+                  className="session-tree-caret"
+                  aria-label={`${row.isExpanded ? 'Collapse' : 'Expand'} ${session.title}`}
+                  data-tree-caret=""
+                  tabIndex={-1}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    updateFocus(session.id)
+                    toggleExpanded(session.id)
+                  }}
+                >
+                  {row.isExpanded ? '▾' : '▸'}
+                </button>
+              ) : (
+                <span className="session-tree-caret-space" aria-hidden="true" />
+              )}
+              <span className="session-tree-link">
+                <SessionStatus session={session} />
+                <span className="session-tree-title" title={session.title}>
+                  {session.title}
+                </span>
+                <SessionAge
+                  elapsedSeconds={session.elapsedSeconds}
+                  sessionId={session.id}
+                />
+              </span>
+            </div>
+          )
+        })}
       </div>
     </SessionElapsedStartedAtProvider>
   )

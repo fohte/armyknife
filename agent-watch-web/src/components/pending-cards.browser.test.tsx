@@ -352,7 +352,7 @@ it('renders pending proposal details without conversation headings', () => {
         ?.textContent,
       repeatedTitle: document.querySelector('.chat-proposal-card h3')
         ?.textContent,
-      rowTitle: document.querySelector('.pending-card-row-trigger strong')
+      rowTitle: document.querySelector('.pending-card-row-heading > strong')
         ?.textContent,
       commentPlaceholder: document.querySelector<HTMLTextAreaElement>(
         '.chat-proposal-comment',
@@ -883,7 +883,7 @@ it('removes an answered proposal and opens the next waiting card', async () => {
       proposal: document.querySelector('.chat-proposal-card') !== null,
       todo: document.querySelector('.chat-todo-card') !== null,
       openedTitle: document.querySelector(
-        '.pending-card-row-trigger[aria-expanded="true"] strong',
+        '.pending-card-row-trigger[aria-expanded="true"] + * strong',
       )?.textContent,
     }
   }
@@ -1015,7 +1015,7 @@ it('keeps the selected row through new older items and opens its next row when r
 
   function expandedTitle() {
     return document.querySelector(
-      '.pending-card-row-trigger[aria-expanded="true"] strong',
+      '.pending-card-row-trigger[aria-expanded="true"] + * strong',
     )?.textContent
   }
 
@@ -1242,12 +1242,12 @@ it('keeps the selected to-do open while Later moves it and toggles back', async 
     return {
       order: Array.from(
         document.querySelectorAll(
-          '.pending-cards-list .pending-card-row-trigger strong',
+          '.pending-cards-list .pending-card-row-heading > strong',
         ),
         (item) => item.textContent,
       ),
       expanded: document.querySelector(
-        '.pending-card-row-trigger[aria-expanded="true"] strong',
+        '.pending-card-row-trigger[aria-expanded="true"] + * strong',
       )?.textContent,
       laterCount: document.querySelector('.pending-cards-later-count')
         ?.textContent,
@@ -1265,7 +1265,7 @@ it('keeps the selected to-do open while Later moves it and toggles back', async 
   function getWaitingSelection() {
     return {
       expanded: document.querySelector(
-        '.pending-card-row-trigger[aria-expanded="true"] strong',
+        '.pending-card-row-trigger[aria-expanded="true"] + * strong',
       )?.textContent,
       laterCount: document.querySelector('.pending-cards-later-count')
         ?.textContent,
@@ -1293,7 +1293,7 @@ it('orders a pending review with cards by its waiting time', () => {
   expect(
     Array.from(
       document.querySelectorAll(
-        '.pending-cards-list .pending-card-row-trigger strong',
+        '.pending-cards-list .pending-card-row-heading > strong',
       ),
       (item) => item.textContent,
     ),
@@ -1305,7 +1305,7 @@ it('opens the list on the requested row, also after it has been closed', async (
   const onRequestedKeyHandled = vi.fn()
   const expandedTitle = () =>
     document.querySelector(
-      '.pending-card-row-trigger[aria-expanded="true"] strong',
+      '.pending-card-row-trigger[aria-expanded="true"] + * strong',
     )?.textContent
   render(props())
   render(props({ requestedKey, onRequestedKeyHandled }))
@@ -1556,7 +1556,7 @@ async function renderLongTitleRows(
     }),
   )
   return Array.from(
-    document.querySelectorAll('.pending-cards-list .pending-card-row-trigger'),
+    document.querySelectorAll('.pending-cards-list .pending-card-row'),
   )
 }
 
@@ -1648,7 +1648,7 @@ it.each([
     heading.querySelector('strong'),
   ).getBoundingClientRect()
   const noteBox = requireElement(
-    heading.querySelector('span'),
+    heading.querySelector(':scope > span'),
   ).getBoundingClientRect()
 
   expect(noteBox.top >= titleBox.bottom ? 'below' : 'beside').toBe(placement)

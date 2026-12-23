@@ -38,9 +38,9 @@ const taskStates = {
 
 const desktopViewport = (Story: ComponentType) => (
   <div
-    className="session-status-panel"
+    className="session-info"
     data-size="desktop"
-    style={{ width: '640px', height: '900px', display: 'flex' }}
+    style={{ width: '640px', height: '900px' }}
   >
     <Story />
   </div>
@@ -48,9 +48,9 @@ const desktopViewport = (Story: ComponentType) => (
 
 const phoneViewport = (Story: ComponentType) => (
   <div
-    className="session-status-panel"
+    className="session-info"
     data-size="phone"
-    style={{ width: '390px', height: '844px', display: 'flex' }}
+    style={{ width: '390px', height: '844px' }}
   >
     <Story />
   </div>
@@ -66,10 +66,10 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const DesktopOutputIsExpanded: Story = {
-  name: 'The desktop status panel shows the expanded task output.',
+  name: 'The desktop column shows the expanded task output.',
 }
 
 export const PhoneOutputIsExpanded: Story = {
-  name: 'The phone status page shows the expanded task output.',
+  name: 'The iPhone sheet shows the expanded task output.',
   decorators: [phoneViewport],
 }
