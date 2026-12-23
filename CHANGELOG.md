@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1218](https://github.com/fohte/armyknife/compare/v0.1.1217...v0.1.1218) (2026-12-23)
+
+
+### Features
+
+* **agent:** return waiting items from the session list API ([#3043](https://github.com/fohte/armyknife/issues/3043)) ([ba6d637](https://github.com/fohte/armyknife/commit/ba6d63785ef2b6372b533ba8ba15e7928e9c8224))
+
 ## [0.1.1217](https://github.com/fohte/armyknife/compare/v0.1.1216...v0.1.1217) (2026-12-23)
 
 
