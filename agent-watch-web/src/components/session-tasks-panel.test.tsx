@@ -24,9 +24,9 @@ function completedTasks(count: number): SessionTask[] {
   }))
 }
 
-const openTitle = '#2048 Improve request reliability'
+const openTitle = 'tq-2048 Improve request reliability'
 const completedTitle = (index: number) =>
-  `#${String(2048 - index)} Document request behavior ${String(index)}`
+  `tq-${String(2048 - index)} Document request behavior ${String(index)}`
 
 let container: HTMLDivElement
 let root: Root | null = null
@@ -150,14 +150,14 @@ it('offers to make every other task primary', async () => {
   )
   await act(async () => {
     container
-      .querySelector<HTMLButtonElement>('[aria-label="Make #2047 primary"]')
+      .querySelector<HTMLButtonElement>('[aria-label="Make tq-2047 primary"]')
       ?.click()
     await Promise.resolve()
   })
 
   const snapshot = () => ({ controls, calls: onMakePrimary.mock.calls })
   expect(snapshot()).toEqual({
-    controls: ['Primary', 'Make #2047 primary'],
+    controls: ['Primary', 'Make tq-2047 primary'],
     calls: [['example-completed-task-1']],
   })
 })

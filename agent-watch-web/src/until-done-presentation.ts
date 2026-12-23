@@ -6,7 +6,7 @@ export function untilDoneTargetReference(target: UntilDoneTarget) {
   if (target.kind === 'tq_task') {
     const taskReference = target.reference.replace(/^#/, '')
     return /^\d+$/.test(taskReference)
-      ? `tq #${taskReference}`
+      ? `tq-${taskReference}`
       : `tq ${target.reference}`
   }
 

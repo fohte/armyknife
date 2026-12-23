@@ -47,6 +47,7 @@ use pause::{SweepReport, sweep_impl};
 pub(crate) use probe::SessionProbe;
 use probe::with_live_probe;
 
+mod bg_task_dir_cleanup;
 mod codex_turn_status;
 mod crit_cleanup;
 mod daemon;
@@ -205,7 +206,7 @@ async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
     );
     let pause_pass = || -> Result<SweepReport> {
         let timeout = parse_pause_timeout(timeout_str)?;
-        with_live_probe(|probe| {
+        with_live_probe(args.dry_run, |probe| {
             sweep_impl(
                 &sessions_dir,
                 timeout,
@@ -249,6 +250,12 @@ async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
         "agent temporary directory cleanup failed",
         &mut |warning| eprintln!("{warning}"),
     );
+    let bg_task_dir_cleanup = recover_sweep_pass(
+        bg_task_dir_cleanup::remove_empty_bg_task_dirs(args.dry_run),
+        "agent.sweep.bg_task_dir_cleanup_failed",
+        "background task directory cleanup failed",
+        &mut |warning| eprintln!("{warning}"),
+    );
     let deferred_stop_notifications = recover_sweep_pass(
         deferred_stop::notify_ready(
             &sessions_dir,
@@ -273,6 +280,8 @@ async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
         waits_resumed,
         agent_tmpdirs_removed = agent_tmpdir_cleanup.removed,
         agent_tmpdirs_would_remove = agent_tmpdir_cleanup.would_remove,
+        bg_task_dirs_removed = bg_task_dir_cleanup.removed,
+        bg_task_dirs_would_remove = bg_task_dir_cleanup.would_remove,
         crit_links_cleared,
         review_markers_cleared,
         dead_sessions_paused,
@@ -294,6 +303,7 @@ async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
         || merged_closed > 0
         || waits_resumed > 0
         || agent_tmpdir_cleanup.removed > 0
+        || bg_task_dir_cleanup.removed > 0
         || crit_links_cleared > 0
         || review_markers_cleared > 0
         || dead_sessions_paused > 0
@@ -301,7 +311,7 @@ async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
         || args.dry_run
     {
         eprintln!(
-            "[armyknife] agent sweep: scanned={} paused={} dead_sessions_paused={} codex_failed={} codex_interrupted={} codex_orphaned={} merged_closed={} waits_resumed={} agent_tmpdirs_removed={} agent_tmpdirs_would_remove={} crit_links_cleared={} review_markers_cleared={} redelivery_started={} deferred_stop_notifications={} signaled={} waiting={} active={} (timeout={})",
+            "[armyknife] agent sweep: scanned={} paused={} dead_sessions_paused={} codex_failed={} codex_interrupted={} codex_orphaned={} merged_closed={} waits_resumed={} agent_tmpdirs_removed={} agent_tmpdirs_would_remove={} bg_task_dirs_removed={} bg_task_dirs_would_remove={} crit_links_cleared={} review_markers_cleared={} redelivery_started={} deferred_stop_notifications={} signaled={} waiting={} active={} (timeout={})",
             report.scanned,
             report.paused,
             dead_sessions_paused,
@@ -312,6 +322,8 @@ async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
             waits_resumed,
             agent_tmpdir_cleanup.removed,
             agent_tmpdir_cleanup.would_remove,
+            bg_task_dir_cleanup.removed,
+            bg_task_dir_cleanup.would_remove,
             crit_links_cleared,
             review_markers_cleared,
             redelivery_started,
@@ -602,7 +614,7 @@ mod tests {
                         merged_close::close_merged_sessions_with_session_reader(
                             false,
                             &agent_config,
-                            || {
+                            |_| {
                                 Err(anyhow::anyhow!("database is locked")
                                     .context("opening session database"))
                             },
