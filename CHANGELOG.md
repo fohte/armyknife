@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.1205](https://github.com/fohte/armyknife/compare/v0.1.1204...v0.1.1205) (2026-12-23)
+
+
+### Features
+
+* **agent-watch-web:** run code block commands ([#3000](https://github.com/fohte/armyknife/issues/3000)) ([63e31ea](https://github.com/fohte/armyknife/commit/63e31ead21f12a3ede54f84c9c49b66085da3f8c))
+* **agent:** resume sessions once what they wait for settles ([#3004](https://github.com/fohte/armyknife/issues/3004)) ([ebf0700](https://github.com/fohte/armyknife/commit/ebf0700d4c8604c78c33300645f00a730bc32c7b))
+
+
+### Bug Fixes
+
+* **process:** stop spawning ps to read process information on macOS ([#3002](https://github.com/fohte/armyknife/issues/3002)) ([ce6a742](https://github.com/fohte/armyknife/commit/ce6a74232f0e06894beb8b11f7be0f04a35bed8b))
+
 ## [0.1.1204](https://github.com/fohte/armyknife/compare/v0.1.1203...v0.1.1204) (2026-12-23)
 
 
