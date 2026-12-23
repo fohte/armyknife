@@ -322,31 +322,11 @@ afterEach(() => {
   root = null
   container.remove()
   viewedFrom.hostname = null
+  window.localStorage.clear()
   vi.unstubAllGlobals()
   clearSessionAttachments(session.id)
   clearSessionAttachments('draft-session')
   clearSessionAttachments('attachment-session')
-})
-
-it('counts mixed cards in one line and opens the oldest item first', async () => {
-  render(props())
-
-  const line = requireElement(document.querySelector('.pending-cards-line'))
-  async function getRenderedPendingState() {
-    const lineParts = Array.from(line.children, (part) => part.textContent)
-    await click('.pending-cards-line')
-    return {
-      lineParts,
-      expandedTitle: document.querySelector(
-        '.pending-card-row-trigger[aria-expanded="true"] strong',
-      )?.textContent,
-    }
-  }
-
-  expect(await getRenderedPendingState()).toEqual({
-    lineParts: ['', '2 waiting for you', '1 proposal · 1 to-do', '▴'],
-    expandedTitle: 'Choose a sample option',
-  })
 })
 
 it('renders pending proposal details without conversation headings', () => {
@@ -830,7 +810,7 @@ it('provides the own session context for a command in a pending proposal', () =>
 
 it('routes number shortcuts to the proposal that is open in the list', async () => {
   render(props())
-  await click('.pending-cards-line')
+  await clickRow(0)
   await act(async () => {
     await userEvent.keyboard('2')
   })
@@ -850,7 +830,7 @@ it('sends the selected proposal with Command+Enter in the open list', async () =
     Promise.resolve(true),
   )
   render(props({ cards: [proposal], onAction }))
-  await click('.pending-cards-line')
+  await clickRow(0)
   await click('.chat-proposal-option input')
   await act(async () => {
     await userEvent.keyboard('{Meta>}{Enter}{/Meta}')
@@ -880,7 +860,7 @@ it('removes an answered proposal and opens the next waiting card', async () => {
     Promise.resolve(true),
   )
   render(props({ onAction }))
-  await click('.pending-cards-line')
+  await clickRow(0)
   await click('.chat-proposal-option input')
   await click('.chat-proposal-actions .aw-button--primary')
   render(props({ cards: [todo], onAction }))
@@ -914,7 +894,7 @@ it('keeps proposal drafts when another row opens and the list closes', async () 
     item: { ...todo.item, seq: 42, createdAt: '2026-01-01T00:02:00Z' },
   }
   render(props({ cards: [draftProposal, draftTodo] }))
-  await click('.pending-cards-line')
+  await clickRow(0)
   await act(async () => {
     const secondOption = document.querySelectorAll<HTMLInputElement>(
       '.chat-proposal-option input',
@@ -956,7 +936,7 @@ it('keeps proposal drafts when another row opens and the list closes', async () 
     comment: 'Keep this note for later.',
   })
   await click('.pending-cards-line')
-  await click('.pending-cards-line')
+  await clickRow(0)
   expect(getProposalDraft()).toEqual({
     selected: [false, true],
     comment: 'Keep this note for later.',
@@ -975,7 +955,6 @@ it('keeps a pasted attachment when another row opens and the list closes', async
     item: { ...todoItem, seq: 52 },
   }
   render(props({ cards: [draftProposal, draftTodo] }))
-  await click('.pending-cards-line')
   await clickRow(0)
   await pasteFile(
     requireElement(
@@ -986,7 +965,6 @@ it('keeps a pasted attachment when another row opens and the list closes', async
     }),
   )
   await clickRow(1)
-  await click('.pending-cards-line')
   await click('.pending-cards-line')
   await clickRow(0)
 
@@ -1039,7 +1017,7 @@ it('closes the phone sheet after a failed answer and restores its draft', async 
       onAction: () => Promise.resolve(false),
     }),
   )
-  await click('.pending-cards-line')
+  await clickRow(0)
   await click('.chat-proposal-option input')
   await act(async () => {
     await userEvent.type(
@@ -1051,7 +1029,7 @@ it('closes the phone sheet after a failed answer and restores its draft', async 
   })
   await click('.chat-proposal-actions .aw-button--primary')
   const sheetClosed = document.querySelector('.pending-cards-sheet') === null
-  await click('.pending-cards-line')
+  await clickRow(0)
 
   function getFailedAnswerState() {
     return {
@@ -1349,25 +1327,6 @@ it('orders a pending review with cards by its waiting time', () => {
   ).toEqual(['Check the sample result', 'crit のレビュー'])
 })
 
-it('opens the oldest item whenever the desktop list opens', async () => {
-  render(props({ sessions: [childReview], cards: [] }))
-  render(props({ sessions: [childReview], cards: [proposal] }))
-  await click('.pending-cards-line')
-
-  function getExpandedTitle() {
-    return document.querySelector(
-      '.pending-card-row-trigger[aria-expanded="true"] strong',
-    )?.textContent
-  }
-
-  expect(getExpandedTitle()).toBe('Choose a sample option')
-  await clickRow(1)
-  await click('.pending-cards-line')
-  await click('.pending-cards-line')
-
-  expect(getExpandedTitle()).toBe('Choose a sample option')
-})
-
 it('opens the list on the requested row, also after it has been closed', async () => {
   const requestedKey = `${session.id}:todo:2`
   const onRequestedKeyHandled = vi.fn()
@@ -1430,17 +1389,17 @@ it('closes the desktop list with Escape and returns focus to the line', async ()
 
   function getEscapeState() {
     return {
-      listOpen: document.querySelector('.pending-cards-list') !== null,
-      lineExpanded: document
-        .querySelector('.pending-cards-line')
-        ?.getAttribute('aria-expanded'),
+      openedCard: document.querySelector('.pending-card-body') !== null,
+      rowsOnly:
+        document.querySelector('.pending-cards-list[data-inline="true"]') !==
+        null,
       focusReturned: document.activeElement?.matches('.pending-cards-line'),
     }
   }
 
   expect(getEscapeState()).toEqual({
-    listOpen: false,
-    lineExpanded: 'false',
+    openedCard: false,
+    rowsOnly: true,
     focusReturned: true,
   })
 })
@@ -1452,7 +1411,7 @@ it.each([
   'keeps the phone $name sheet open after closing its image lightbox',
   async ({ card }) => {
     render(props({ cards: [card], isMobile: true }))
-    await click('.pending-cards-line')
+    await clickRow(0)
     await click('.image-lightbox-trigger')
     await act(async () =>
       userEvent.click(requireElement(document.querySelector('dialog')), {
@@ -1471,7 +1430,7 @@ it.each([
 
 it('keeps the phone list open when Escape closes an image lightbox', async () => {
   render(props({ cards: [cardWithImage(proposal)], isMobile: true }))
-  await click('.pending-cards-line')
+  await clickRow(0)
   await click('.image-lightbox-trigger')
   await act(async () => userEvent.keyboard('{Escape}'))
 

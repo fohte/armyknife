@@ -38,6 +38,17 @@ function reviewWaitingSince(
   )
 }
 
+function reviewKey(sessionId: string) {
+  return `review:${sessionId}`
+}
+
+// The keys that reviews of these sessions would have, while none is pending.
+export function finishedReviewKeys(sessions: readonly Session[]) {
+  return sessions
+    .filter((session) => getPendingCritReviewUrl(session) === null)
+    .map((session) => reviewKey(session.id))
+}
+
 export function pendingReviews(
   sessions: readonly Session[],
   ancestorId: string,
@@ -115,7 +126,7 @@ export function pendingItems(
     })),
     ...reviews.map((review) => ({
       kind: 'review' as const,
-      key: `review:${review.id}`,
+      key: reviewKey(review.id),
       review,
       waitingSince: review.waitingSince,
     })),

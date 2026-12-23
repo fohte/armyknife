@@ -1,6 +1,6 @@
 import '#index.css'
 
-import { act } from 'react'
+import { act, type ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
@@ -49,6 +49,7 @@ afterEach(() => {
   if (root !== null) act(() => root?.unmount())
   root = null
   container.remove()
+  window.localStorage.clear()
   vi.unstubAllGlobals()
 })
 
@@ -152,7 +153,7 @@ it('hides the phone composer while editing a pending card and restores it when t
 
   await act(async () => {
     await userEvent.click(
-      requireElement(container.querySelector('.pending-cards-line')),
+      requireElement(container.querySelector('.pending-card-row-trigger')),
     )
   })
   await act(async () => {
@@ -232,7 +233,7 @@ it('leaves Question shortcuts inactive only while the pending list is open', asy
 
   await act(async () => {
     await userEvent.click(
-      requireElement(container.querySelector('.pending-cards-line')),
+      requireElement(container.querySelector('.pending-card-row-trigger')),
     )
   })
   await act(async () => {
@@ -308,8 +309,139 @@ it.each([
       }
     }
     expect(getRenderedPendingState()).toEqual({
-      line: 'To-doReview the sample output▴',
-      reviewCount: 0,
+      line: '1 waiting for you1 to-do▾',
+      reviewCount: 1,
     })
   },
 )
+
+const readingMessages: ChatItem[] = Array.from({ length: 30 }, (_, index) => ({
+  type: 'assistant',
+  text: `Sample message ${String(index)}`,
+}))
+
+function waitingTodo(seq: number): PendingCard {
+  return {
+    sessionId: parent.id,
+    sessionTitle: parent.title,
+    own: true,
+    item: {
+      type: 'todo',
+      seq,
+      title: `Sample to-do ${String(seq)}`,
+      detail: null,
+      folded: false,
+      addedFolded: false,
+      completed: false,
+      resolution: null,
+      createdAt: '2026-01-01T00:00:00Z',
+      comment: null,
+    },
+  }
+}
+
+function renderConversation(
+  overrides: Partial<ComponentProps<typeof ConversationPaneView>>,
+) {
+  root ??= createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPaneView
+        session={parent}
+        sessions={[parent]}
+        messages={readingMessages}
+        actions={actions}
+        loading={false}
+        error={null}
+        onAction={() => Promise.resolve(true)}
+        onSelectSession={() => undefined}
+        {...overrides}
+      />,
+    )
+  })
+}
+
+async function nextFrames() {
+  await act(async () => {
+    await new Promise((resolve) => {
+      window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))
+    })
+  })
+}
+
+async function renderScrollable() {
+  container.style.cssText = 'display:flex;flex-direction:column;height:600px'
+  renderConversation({})
+  await nextFrames()
+  return requireElement(
+    container.querySelector<HTMLDivElement>('.conversation-scroll'),
+  )
+}
+
+it('keeps the latest message in view while the rows come, grow, and go', async () => {
+  const scroll = await renderScrollable()
+  const states = []
+  for (const cards of [[], [waitingTodo(1)], [1, 2, 3].map(waitingTodo), []]) {
+    renderConversation({ pendingDescendantCards: cards })
+    await nextFrames()
+    states.push({
+      rows: container.querySelectorAll('.pending-card-row').length,
+      belowView: Math.round(
+        scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight,
+      ),
+    })
+  }
+
+  expect(states).toEqual([
+    { rows: 0, belowView: 0 },
+    { rows: 1, belowView: 0 },
+    { rows: 3, belowView: 0 },
+    { rows: 0, belowView: 0 },
+  ])
+})
+
+it('keeps the reading position when rows arrive during a load of older messages', async () => {
+  const scroll = await renderScrollable()
+  act(() => {
+    scroll.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -1 }))
+    scroll.scrollTop -= 200
+  })
+  await nextFrames()
+  const readingAt = scroll.scrollTop
+  renderConversation({
+    loadingOlder: true,
+    pendingDescendantCards: [waitingTodo(1)],
+  })
+  await nextFrames()
+
+  expect(container.querySelectorAll('.pending-card-row').length).toBe(1)
+  expect(readingAt).toBeLessThan(scroll.scrollHeight - scroll.clientHeight - 24)
+  expect(scroll.scrollTop).toBe(readingAt)
+})
+
+it('keeps Question shortcuts active while only the rows are listed', async () => {
+  const onAction = vi.fn(() => Promise.resolve(true))
+  renderConversation({
+    onAction,
+    messages: [
+      {
+        type: 'question',
+        requestId: 'sample-question',
+        questions: [
+          {
+            question: 'Which sample result should be kept?',
+            choices: [{ label: 'First result' }, { label: 'Second result' }],
+            multi_select: false,
+            answer: null,
+          },
+        ],
+      },
+    ],
+    pendingDescendantCards: [waitingTodo(1)],
+  })
+  await act(async () => {
+    await userEvent.keyboard('1')
+  })
+
+  expect(onAction.mock.calls.length).toBe(1)
+})

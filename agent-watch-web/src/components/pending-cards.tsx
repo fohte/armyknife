@@ -1,4 +1,5 @@
 import '#components/pending-cards.css'
+import '#components/pending-cards-phone.css'
 
 import { Button } from '@fohte/ui/button'
 import { X } from 'lucide-react'
@@ -13,6 +14,7 @@ import { MobileSheet } from '#components/mobile-sheet'
 import { PendingCardGroups } from '#components/pending-card-groups'
 import {
   countFor,
+  finishedReviewKeys,
   isLater,
   kindOf,
   listedCards,
@@ -24,11 +26,13 @@ import {
 } from '#components/pending-cards-model'
 import type { PermissionRequestIdentity } from '#components/permission-card'
 import { useSessionElapsedStore } from '#components/session-elapsed-context'
+import { useFoldedPendingCards } from '#components/use-folded-pending-cards'
 import {
   usePendingCardSelection,
   useRequestedPendingCard,
 } from '#components/use-pending-card-selection'
 import { WebUiPane } from '#components/web-ui-pane'
+import { useTextFieldFocused } from '#mobile-layout'
 import type { PendingCard, Session, SessionActions } from '#types'
 
 const ESCAPE_OWNERS =
@@ -42,6 +46,7 @@ type PendingCardsProps = {
   isMobile: boolean
   hiddenReviews?: boolean
   defaultOpen?: boolean
+  defaultFolded?: boolean
   // The row to open the list on and select, until it has been shown.
   requestedKey?: string | null
   onRequestedKeyHandled?: () => void
@@ -68,6 +73,7 @@ export function PendingCards({
   isMobile,
   hiddenReviews = false,
   defaultOpen = false,
+  defaultFolded = false,
   requestedKey = null,
   onRequestedKeyHandled,
   onOpenChange,
@@ -97,6 +103,14 @@ export function PendingCards({
   const items = groups.flatMap((group) => group.items)
   const active = items.filter((item) => !isLater(item))
   const later = items.filter(isLater)
+  const { folded, fold, unfold } = useFoldedPendingCards({
+    sessionId: session.id,
+    itemKeys: items.map(({ key }) => key),
+    waitingKeys: active.map(({ key }) => key),
+    finishedKeys: finishedReviewKeys(sessions),
+    defaultFolded,
+  })
+  const typing = useTextFieldFocused(isMobile)
   const { expandedKey, setSelectionKey } = usePendingCardSelection(
     items.map(({ key }) => key),
     active.map(({ key }) => key),
@@ -114,7 +128,10 @@ export function PendingCards({
   const head = isOnlyLater
     ? `${String(later.length)} for later`
     : `${String(active.length)} waiting for you`
-  const single = (isOnlyLater ? later : active).length === 1
+  // Rows under the line, with none of them opened.
+  const inline = !open && !isOnlyLater && !folded && !typing
+  // The rows under the line already carry the title of a single item.
+  const single = !inline && (isOnlyLater ? later : active).length === 1
   const mainItem = (isOnlyLater ? later : active)[0]
   const counts = [
     countFor(items, 'proposal', 'proposal', 'proposals'),
@@ -201,7 +218,10 @@ export function PendingCards({
       expandedKey={expandedKey}
       requestedKey={requestedKey}
       requestedRowRef={requestedRowRef}
-      onSelectRow={setSelectionKey}
+      onSelectRow={(key) => {
+        setSelectionKey(key)
+        setOpen(true)
+      }}
       onOpenCrit={setCrit}
       onEditingChange={changeEditing}
       session={session}
@@ -231,10 +251,23 @@ export function PendingCards({
               type="button"
               variant="plain"
               className="pending-cards-line"
-              aria-expanded={open}
+              aria-expanded={open || inline}
+              onMouseDown={(event) => {
+                // Keeps the field focused, so that the click still sees the
+                // keyboard up.
+                if (typing) event.preventDefault()
+              }}
               onClick={() => {
-                setOpen(!open)
                 changeEditing(null)
+                if (open || isOnlyLater) {
+                  setOpen(!open)
+                  return
+                }
+                if (typing && document.activeElement instanceof HTMLElement) {
+                  document.activeElement.blur()
+                }
+                if (typing || folded) unfold()
+                else fold()
               }}
             >
               <span className="pending-cards-dot" aria-hidden="true" />
@@ -249,18 +282,23 @@ export function PendingCards({
                 </span>
               ) : null}
               <span className="pending-cards-chevron" aria-hidden="true">
-                {open ? '▾' : '▴'}
+                {open || inline ? '▾' : '▴'}
               </span>
             </Button>
-            {open && !isMobile ? (
+            {/* One element for both states, so that a focused row keeps its
+                focus when it opens. */}
+            {inline || (open && !isMobile) ? (
               <div
                 className="pending-cards-list"
+                data-inline={inline ? 'true' : undefined}
                 role="region"
                 aria-label={head}
               >
-                <div className="pending-cards-header">
-                  <h2>{head}</h2>
-                </div>
+                {inline ? null : (
+                  <div className="pending-cards-header">
+                    <h2>{head}</h2>
+                  </div>
+                )}
                 {renderedGroups}
               </div>
             ) : null}
