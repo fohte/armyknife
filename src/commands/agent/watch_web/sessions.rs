@@ -226,8 +226,6 @@ pub(super) struct SessionView {
     waiting_for_background_tasks: bool,
     category_when_not_later: SessionCategory,
     updated_at: DateTime<Utc>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    last_prompted_at: Option<DateTime<Utc>>,
     unread: bool,
     tasks: Vec<TqTaskView>,
     branch: Option<String>,
@@ -1914,7 +1912,7 @@ mod tests {
                 Utc.timestamp_opt(responded_at, 0).unwrap(),
             );
         }
-        let mut expected = expected_response(
+        let expected = expected_response(
             "in_progress",
             None,
             false,
@@ -1934,10 +1932,6 @@ mod tests {
                 can_open_in_terminal: true,
             },
         );
-        if let Some(prompted_at) = prompted_at {
-            expected["sessions"][0]["lastPromptedAt"] =
-                serde_json::to_value(Utc.timestamp_opt(prompted_at, 0).unwrap()).unwrap();
-        }
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -3405,7 +3399,6 @@ mod tests {
         ]);
         expected["sessions"][0]["reviewDocumentIds"] =
             serde_json::json!(["fixture-review", "queued-review"]);
-        expected["sessions"][0]["lastPromptedAt"] = serde_json::json!("1970-01-01T00:15:00Z");
         expected["sessions"][0]["isWaitingForCritReview"] = serde_json::json!(true);
         expected["sessions"][0]["preview"] = serde_json::json!("Check the sample page");
 
@@ -4377,7 +4370,6 @@ mod tests {
                 can_open_in_terminal: true,
             },
         );
-        expected["sessions"][0]["lastPromptedAt"] = serde_json::json!("1970-01-01T00:17:30Z");
         expected["sessions"][0]["isEnded"] = serde_json::json!(true);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));

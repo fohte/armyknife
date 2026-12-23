@@ -32,7 +32,7 @@ html[data-mobile-layout='true'] {
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  padding: max(8px, env(safe-area-inset-top)) 8px 16px;
+  padding: env(safe-area-inset-top) 0 16px;
 }
 
 .agent-watch-shell[data-layout='mobile'] .agent-watch-main {

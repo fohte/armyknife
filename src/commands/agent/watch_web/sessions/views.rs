@@ -291,7 +291,6 @@ pub(super) async fn session_views<S: SessionSource>(
                     && category_when_not_later == SessionCategory::InProgress,
                 category_when_not_later,
                 updated_at: session.updated_at,
-                last_prompted_at: session.last_prompted_at,
                 unread: display_status == DisplayStatus::UnreadStopped,
                 tasks,
                 branch: session

@@ -98,7 +98,6 @@ export type Session = {
   preview: string | null
   updatedAt?: string
   elapsedSeconds: number
-  lastPromptedAt?: string | null
   unread: boolean
   task: SessionTask | null
   tasks?: SessionTask[]

@@ -506,7 +506,7 @@
           "$ref": "#/$defs/CodiconName"
         },
         "nav_label": {
-          "description": "Heading used for this work type's session list in the agent watch navigation.",
+          "description": "Name the agent watch command palette also matches when searching sessions of this work type.",
           "type": [
             "string",
             "null"

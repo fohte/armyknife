@@ -2,10 +2,11 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import type { ComponentType } from 'react'
 
 import { AgentWatchNav } from '#components/agent-watch-nav'
+import { noNavFolds } from '#components/nav-folds-fixtures.test'
 import type { Session } from '#types'
 
-const todaySession: Session = {
-  id: 'today-session',
+const starredSession: Session = {
+  id: 'starred-session',
   engine: 'claude',
   workType: 'PM',
   category: 'needs_action',
@@ -29,26 +30,15 @@ const todaySession: Session = {
   isToday: true,
 }
 
-const todaySessionInProgress: Session = {
-  ...todaySession,
-  id: 'today-session-in-progress',
+const childSession: Session = {
+  ...starredSession,
+  id: 'child-session',
   category: 'in_progress',
   kind: null,
   title: 'Review the release notes',
-  task: {
-    id: 'sample-task',
-    number: 17,
-    title: 'Review the release notes',
-    priority: null,
-  },
-}
-
-const todaySessionStopped: Session = {
-  ...todaySessionInProgress,
-  id: 'today-session-paused',
-  isPaused: true,
-  kind: 'Stopped',
-  title: 'Prepare the next deployment window',
+  unread: false,
+  isToday: false,
+  ancestorSessionIds: ['starred-session'],
 }
 
 const meta = {
@@ -61,32 +51,23 @@ const meta = {
       ariaLabel: 'Command K',
     },
     needsActionCount: 3,
-    workTypeNavGroups: [
-      {
-        label: 'PM',
-        sessions: [
-          todaySession,
-          {
-            ...todaySessionInProgress,
-            id: 'pm-working-session',
-            workType: 'PM',
-          },
-        ],
-      },
-      {
-        label: 'Reviews',
-        sessions: [],
-      },
-    ],
+    sessions: [starredSession, childSession],
+    openSession: starredSession,
+    folds: noNavFolds,
     onViewChange: () => undefined,
-    todaySessions: [todaySession],
-    onSelectToday: () => undefined,
     onSelectSession: () => undefined,
     onOpenPalette: () => undefined,
     onNewSession: () => undefined,
     inboxCollapsed: false,
     onToggleInbox: () => undefined,
   },
+  decorators: [
+    (StoryComponent) => (
+      <div style={{ display: 'flex', width: 280, height: 844 }}>
+        <StoryComponent />
+      </div>
+    ),
+  ],
 } satisfies Meta<typeof AgentWatchNav>
 
 export default meta
@@ -107,100 +88,12 @@ const withFullHeightPhoneDrawer = (StoryComponent: ComponentType) => (
 )
 
 export const InboxIsSelected: Story = {
-  name: 'Inbox is selected in the main navigation',
+  name: 'Inbox is selected above the sessions, with the open one shaded',
 }
 
 export const BoardIsSelected: Story = {
-  name: 'Board is selected in the main navigation',
-  args: { activeView: 'board' },
-}
-
-export const InProgressTodaySession: Story = {
-  name: 'An in-progress starred session shows the Working status',
-  args: { todaySessions: [todaySessionInProgress] },
-}
-
-export const WaitingTodaySession: Story = {
-  name: 'A waiting starred session shows the Waiting status',
-  args: {
-    todaySessions: [
-      {
-        ...todaySessionInProgress,
-        id: 'today-session-waiting',
-        category: 'waiting',
-        waitingReason: 'Waiting for the checks to finish',
-      },
-    ],
-  },
-}
-
-export const TodaySessionStatusesUseTheirCategoryColors: Story = {
-  name: 'Starred sessions show kind icons in category colors',
-  args: {
-    todaySessions: [
-      todaySession,
-      todaySessionInProgress,
-      { ...todaySession, id: 'today-session-error', kind: 'Error' },
-      todaySessionStopped,
-    ],
-  },
-}
-
-export const RecentSessionsAppearNewestFirst: Story = {
-  name: 'Recent sessions appear in order of the latest human prompt',
-  args: {
-    sessions: [
-      {
-        ...todaySession,
-        id: 'recent-session-one',
-        title: 'Review the retry policy',
-        repo: 'example/service',
-        lastPromptedAt: '2026-01-01T10:00:00.000Z',
-      },
-      {
-        ...todaySession,
-        id: 'recent-session-two',
-        title: 'Update the delivery monitor',
-        repo: 'example/observability',
-        lastPromptedAt: '2026-01-01T11:00:00.000Z',
-      },
-    ],
-  },
-}
-
-export const RecentSessionKeepsTitleReadableWithLongRepository: Story = {
-  name: 'Recent keeps the session title readable next to a long repository name',
-  args: {
-    sessions: [
-      {
-        ...todaySession,
-        id: 'recent-session-long-repository',
-        title: 'Review the deployment checklist',
-        repo: 'sample-organization/very-long-repository-name',
-        lastPromptedAt: '2026-01-01T11:00:00.000Z',
-      },
-    ],
-  },
-  decorators: [
-    (StoryComponent) => (
-      <div style={{ width: '340px' }}>
-        <StoryComponent />
-      </div>
-    ),
-  ],
-}
-
-export const RecentSessionsAppearOnMobile: Story = {
-  name: 'Mobile navigation shows the Recent section',
-  args: {
-    isMobile: true,
-    sessions: [
-      {
-        ...todaySession,
-        lastPromptedAt: '2026-01-01T11:00:00.000Z',
-      },
-    ],
-  },
+  name: 'Board is selected and no session row is shaded',
+  args: { activeView: 'board', openSession: undefined },
 }
 
 export const PhoneDrawerShowsActivityBeforeAnyAction: Story = {
@@ -225,7 +118,7 @@ export const PhoneDrawerShowsRunningActivity: Story = {
 }
 
 export const PhoneDrawerShowsFailedActivity: Story = {
-  name: 'The phone drawer marks Inbox and Activity after a failure.',
+  name: 'The phone drawer marks only Activity after a failure.',
   args: {
     isMobile: true,
     activityCount: 2,
@@ -238,30 +131,4 @@ export const PhoneDrawerShowsFailedActivity: Story = {
 export const InboxIsCollapsed: Story = {
   name: 'The Inbox toggle is highlighted while the Inbox is collapsed',
   args: { inboxCollapsed: true },
-}
-
-export const NoWorkTypeIsConfigured: Story = {
-  name: 'No work type list appears when no display labels are configured',
-  args: { workTypeNavGroups: [] },
-}
-
-export const NavigationMatchesTheScreenDesign: Story = {
-  name: 'The navigation places recent sessions and PM below the brand row',
-  args: {
-    sessions: [
-      {
-        ...todaySessionInProgress,
-        id: 'recent-session',
-        title: 'Review a sample change',
-        lastPromptedAt: '2026-01-01T11:00:00.000Z',
-      },
-    ],
-  },
-  decorators: [
-    (StoryComponent) => (
-      <div style={{ width: '240px', height: '900px' }}>
-        <StoryComponent />
-      </div>
-    ),
-  ],
 }

@@ -1,6 +1,6 @@
 import type { Dispatch, SetStateAction } from 'react'
 
-import type { BoardProject, WorkTypeNavGroup } from '#board-model'
+import type { BoardProject } from '#board-model'
 import type { PaletteItem } from '#command-palette-model'
 import type { CommandPaletteShortcut } from '#command-palette-shortcut'
 import type { SessionTabReference } from '#components/session-view-tabs'
@@ -57,7 +57,6 @@ type AppWorkspaceState = {
   projects: readonly BoardProject[]
   focusedProjectName: string | null
   hideQuietProjects: boolean
-  workTypeNavGroups: readonly WorkTypeNavGroup[]
   needsActionCount: number
   composerFocusRequest: { sessionId: string; requestId: number } | null
   laterSession: Session | undefined

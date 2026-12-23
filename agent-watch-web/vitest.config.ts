@@ -147,6 +147,7 @@ const unitTestExcludedFiles = [
   'src/components/peer-message-fixtures.test.ts',
   'src/components/use-session-work-type-fixtures.test.ts',
   'src/components/session-view-tab-fixtures.test.tsx',
+  'src/components/nav-folds-fixtures.test.ts',
   'src/components/task-sessions-fixtures.test.ts',
   'src/image-lightbox-state.test.ts',
   'src/components/permission-command-helpers.test.ts',
