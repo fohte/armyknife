@@ -860,8 +860,6 @@ mod tests {
             WaitTransition::Resolved => (None, Some(session.updated_at)),
             WaitTransition::Clear | WaitTransition::BackNow => (None, None),
         };
-        // The registration time goes away with the targets in every transition.
-
         assert_eq!(
             watch_web_session_states(dir).expect("state should load"),
             vec![WatchWebSessionState {

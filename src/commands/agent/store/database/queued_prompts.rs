@@ -53,7 +53,7 @@ pub(crate) struct WatchWebWaitTarget {
 pub(crate) enum WatchWebTargetCondition {
     Approved,
     Merged,
-    /// Only in results: the wait ended because changes were requested.
+    /// Never requested: reports that requested changes end the wait.
     ChangesRequested,
 }
 
