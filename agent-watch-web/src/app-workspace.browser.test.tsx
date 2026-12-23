@@ -110,8 +110,10 @@ function WorkspaceProbe({
   selectedSession,
   onMessageNavigation = noop,
   isMobile = true,
+  laterSession,
 }: {
   isMobile?: boolean
+  laterSession?: Session | undefined
   sessions: readonly Session[]
   closeDoneSessions: Parameters<
     typeof useAppSessionClose
@@ -182,7 +184,7 @@ function WorkspaceProbe({
     hideQuietProjects: false,
     needsActionCount: sessions.length,
     composerFocusRequest: null,
-    laterSession: undefined,
+    laterSession,
     waitPaletteOpen: false,
     waitPalette: emptyWaitPalette,
     waitPaletteSubmissionError: null,
@@ -383,6 +385,32 @@ function screenAroundWebUi() {
     selectedTab: container.querySelector('[role="tab"][aria-selected="true"]')
       ?.textContent,
   }
+}
+
+function openFullScreenWebUi() {
+  const session = makeSession('fixture-session', 'Fixture session')
+  session.webUis = [{ name: 'Preview', url: 'about:blank' }]
+  stubConversationServer([])
+  container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+  const render = (current: Session = session, laterSession?: Session) => {
+    act(() => {
+      root?.render(
+        <WorkspaceProbe
+          isMobile={false}
+          sessions={[current]}
+          selectedSession={current}
+          laterSession={laterSession}
+          closeDoneSessions={() => Promise.resolve()}
+        />,
+      )
+    })
+  }
+  render()
+  clickElement('[role="tab"]', 'Preview')
+  clickElement('button[aria-label="Full screen"]')
+  return { session, render }
 }
 
 afterEach(() => {
@@ -613,30 +641,7 @@ it.each([
 
 it('does not restore the full screen when the web UI is registered again', async () => {
   await page.viewport(1280, 800)
-  const session = makeSession('fixture-session', 'Fixture session')
-  const registered = {
-    ...session,
-    webUis: [{ name: 'Preview', url: 'about:blank' }],
-  }
-  stubConversationServer([])
-  container = document.createElement('div')
-  document.body.append(container)
-  root = createRoot(container)
-  const render = (current: Session) => {
-    act(() => {
-      root?.render(
-        <WorkspaceProbe
-          isMobile={false}
-          sessions={[current]}
-          selectedSession={current}
-          closeDoneSessions={() => Promise.resolve()}
-        />,
-      )
-    })
-  }
-  render(registered)
-  clickElement('[role="tab"]', 'Preview')
-  clickElement('button[aria-label="Full screen"]')
+  const { session, render } = openFullScreenWebUi()
 
   const registerAgain = () => {
     render({ ...session, webUis: [] })
@@ -646,7 +651,7 @@ it('does not restore the full screen when the web UI is registered again', async
         '.conversation-pane-body',
       )?.dataset['active'],
     }
-    render(registered)
+    render()
     clickElement('[role="tab"]', 'Preview')
     return { removed, registeredAgain: screenAroundWebUi() }
   }
@@ -664,24 +669,7 @@ it('does not restore the full screen when the web UI is registered again', async
 it('lets the desktop app move the window by the full screen top row', async () => {
   await page.viewport(1280, 800)
   document.documentElement.dataset['agentWatchDesktop'] = 'true'
-  const session = makeSession('fixture-session', 'Fixture session')
-  session.webUis = [{ name: 'Preview', url: 'about:blank' }]
-  stubConversationServer([])
-  container = document.createElement('div')
-  document.body.append(container)
-  root = createRoot(container)
-  act(() => {
-    root?.render(
-      <WorkspaceProbe
-        isMobile={false}
-        sessions={[session]}
-        selectedSession={session}
-        closeDoneSessions={() => Promise.resolve()}
-      />,
-    )
-  })
-  clickElement('[role="tab"]', 'Preview')
-  clickElement('button[aria-label="Full screen"]')
+  openFullScreenWebUi()
 
   const topRow = () => {
     const { pane } = requireWebUi()
@@ -708,4 +696,41 @@ it('lets the desktop app move the window by the full screen top row', async () =
     button: 'no-drag',
     headerPaddingLeft: '72px',
   })
+})
+
+it('shows the Later menu above the full screen web UI', async () => {
+  await page.viewport(1280, 800)
+  const { session, render } = openFullScreenWebUi()
+  render(session, session)
+
+  const topLayerAt = (x: number, y: number) =>
+    document
+      .elementFromPoint(x, y)
+      ?.closest('.later-menu, .later-menu-overlay, .web-ui-pane')?.className
+  const laterMenuLayers = () => ({
+    center: topLayerAt(640, 400),
+    outsideMenu: topLayerAt(1, 1),
+  })
+  expect(laterMenuLayers()).toEqual({
+    center: 'later-menu',
+    outsideMenu: 'later-menu-overlay',
+  })
+})
+
+it('opens the Inbox filter by key only outside the full screen', async () => {
+  await page.viewport(1280, 800)
+  openFullScreenWebUi()
+  const pressSlash = () => {
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '/' }))
+    })
+    return container.querySelector('.inbox-filter-dialog') !== null
+  }
+
+  const openedByKey = () => {
+    const inFullScreen = pressSlash()
+    clickElement('button[aria-label="Exit full screen"]')
+    return { inFullScreen, inTab: pressSlash() }
+  }
+  expect(openedByKey()).toEqual({ inFullScreen: false, inTab: true })
 })

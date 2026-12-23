@@ -125,7 +125,8 @@
 
 .later-menu-overlay {
   position: fixed;
-  z-index: 20;
+  /* Above a full screen web UI, below the command palette and dialogs. */
+  z-index: 95;
   display: grid;
   place-items: center;
   background: var(--aw-bg-scrim-subtle);
