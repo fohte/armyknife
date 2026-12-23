@@ -13,7 +13,11 @@ import {
   type CardType,
   parseCardMessageId,
 } from '#card-references'
-import { itemKey, listedCards } from '#components/pending-cards-model'
+import {
+  itemKey,
+  listedCards,
+  pendingCardKey,
+} from '#components/pending-cards-model'
 import type { LinkedConversationMessage } from '#components/use-conversation-message-highlight'
 import { ReferencedItemsContext } from '#referenced-items'
 import type { SessionOperation } from '#session-operations'
@@ -48,10 +52,12 @@ export function useConversationCards({
     () =>
       operations.flatMap(({ operation }) => {
         if (operation.type === 'proposal_answer') {
-          return [`${operation.sessionId}:proposal:${String(operation.seq)}`]
+          return [
+            pendingCardKey(operation.sessionId, 'proposal', operation.seq),
+          ]
         }
         if (operation.type === 'todo_resolve') {
-          return [`${operation.sessionId}:todo:${String(operation.seq)}`]
+          return [pendingCardKey(operation.sessionId, 'todo', operation.seq)]
         }
         return []
       }),

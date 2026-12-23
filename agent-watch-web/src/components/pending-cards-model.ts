@@ -1,3 +1,4 @@
+import type { CardType } from '#card-references'
 import { getPendingCritReviewUrl } from '#components/conversation-crit-url'
 import type { SessionElapsedStore } from '#components/session-elapsed-context'
 import { UNTITLED_SESSION_TITLE } from '#components/session-heading'
@@ -63,8 +64,12 @@ export function pendingReviews(
   })
 }
 
+export function pendingCardKey(sessionId: string, type: CardType, seq: number) {
+  return `${sessionId}:${type}:${String(seq)}`
+}
+
 export function itemKey(card: PendingCard) {
-  return `${card.sessionId}:${card.item.type}:${String(card.item.seq)}`
+  return pendingCardKey(card.sessionId, card.item.type, card.item.seq)
 }
 
 // The card as a conversation item, naming the session it came from.
