@@ -454,7 +454,6 @@ mod tests {
 
     use super::test_support::{daemon, stopped};
     use super::*;
-    use crate::commands::agent::signal::test_support::RecordingSender;
     use crate::commands::agent::store::{
         delete_session_from_with_storage, save_rewind_sessions, save_session_to,
     };
