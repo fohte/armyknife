@@ -22,6 +22,7 @@ import { ImageLightbox } from '#components/image-lightbox'
 import {
   InlineMarkdownAnchor,
   MarkdownAnchor,
+  StillMarkdownAnchor,
 } from '#components/markdown-anchor'
 import { useMarkdownCommandContext } from '#components/markdown-command-context'
 import {
@@ -47,6 +48,7 @@ import {
 } from '#components/markdown-reference-links'
 import { findSessionIds } from '#components/markdown-references'
 import { useMarkdownSessionLinks } from '#components/markdown-session-links'
+import { StillReferences } from '#components/reference-link'
 import { rehypeHighlightLines } from '#components/rehype-highlight-lines'
 import { remarkMarkdownDetails } from '#components/remark-markdown-details'
 import { SyntaxCodeBlock } from '#components/syntax-code-block'
@@ -126,12 +128,42 @@ function remarkTrimNonAsciiAutolinks() {
   }
 }
 
+// Leaves only inline syntax, so that a title such as `1. foo` or `# foo` stays
+// one line of text.
+function remarkInlineOnly(this: { data: () => object }) {
+  const data: { micromarkExtensions?: object[] } = this.data()
+  data.micromarkExtensions = [
+    ...(data.micromarkExtensions ?? []),
+    {
+      disable: {
+        null: [
+          'blockQuote',
+          'codeFenced',
+          'codeIndented',
+          'definition',
+          'gfmFootnoteDefinition',
+          'headingAtx',
+          'htmlFlow',
+          'labelStartImage',
+          'list',
+          'setextUnderline',
+          'table',
+          'thematicBreak',
+        ],
+      },
+    },
+  ]
+}
+
 type MarkdownMessageProps = {
   children: string
   className?: string
   imageSources?: Readonly<Record<string, string | null>>
   unmappedImagePathsAreLocal?: boolean
   inline?: boolean
+  // Shows the text as the title of a card, with inline syntax only. The links
+  // of a `still` title cannot be pressed, so that it can go inside a button.
+  asTitle?: 'link' | 'still'
   mobile?: boolean
   sessionId?: string
   onCommandExecuted?: CommandOutputRefresh
@@ -302,12 +334,23 @@ const inlineMarkdownComponents: Components = {
   a: InlineMarkdownAnchor,
 }
 
+const titleMarkdownComponents: Components = {
+  ...markdownComponents,
+  p: MarkdownParagraph,
+}
+
+const stillTitleMarkdownComponents: Components = {
+  ...titleMarkdownComponents,
+  a: StillMarkdownAnchor,
+}
+
 export const MarkdownMessage = memo(function MarkdownMessage({
   children,
   className,
   imageSources,
   unmappedImagePathsAreLocal,
   inline = false,
+  asTitle,
   mobile = false,
   sessionId,
   onCommandExecuted,
@@ -318,19 +361,25 @@ export const MarkdownMessage = memo(function MarkdownMessage({
   const { remarkReferenceLinks } = useReferenceLinks()
   const inheritedMarkdownContext = useContext(MarkdownComponentContext)
   const inheritedCommandContext = useMarkdownCommandContext()
-  const commandSessionId = sessionId ?? inheritedCommandContext?.sessionId
+  // A title offers no `! command` to run.
+  const commandSessionId =
+    asTitle === undefined
+      ? (sessionId ?? inheritedCommandContext?.sessionId)
+      : undefined
+  const isInline = inline || asTitle !== undefined
   const commandSessionTitle = inheritedCommandContext?.sessionTitle ?? 'Session'
   const commandExecutedCallback =
     onCommandExecuted ?? inheritedCommandContext?.onCommandExecuted
   const commandStartedCallback =
     onCommandStarted ?? inheritedCommandContext?.onCommandStarted
-  const rootClassName =
-    className === undefined
-      ? 'markdown-message'
-      : `markdown-message ${className}`
+  const rootClassName = [
+    'markdown-message',
+    ...(asTitle === undefined ? [] : ['markdown-title']),
+    ...(className === undefined ? [] : [className]),
+  ].join(' ')
 
   const markdownSource =
-    inline || highlightedLines !== undefined
+    isInline || highlightedLines !== undefined
       ? children
       : unwrapTaggedMessage(children)
   const shownSource = useWithoutLinkedTitle(markdownSource)
@@ -372,13 +421,22 @@ export const MarkdownMessage = memo(function MarkdownMessage({
           },
         }),
   }
+  const components =
+    asTitle === 'still'
+      ? stillTitleMarkdownComponents
+      : asTitle === 'link'
+        ? titleMarkdownComponents
+        : inline
+          ? inlineMarkdownComponents
+          : markdownComponents
   const message = (
     <MarkdownComponentContext.Provider value={componentContext}>
       <ReactMarkdown
-        components={inline ? inlineMarkdownComponents : markdownComponents}
+        components={components}
         remarkPlugins={[
           remarkGfm,
-          remarkMarkdownDetails,
+          // A title has no blocks, so it has no `<details>` either.
+          asTitle === undefined ? remarkMarkdownDetails : remarkInlineOnly,
           remarkHtmlBreaks,
           // Before the references, which read the URL of a link.
           remarkTrimNonAsciiAutolinks,
@@ -395,8 +453,10 @@ export const MarkdownMessage = memo(function MarkdownMessage({
     </MarkdownComponentContext.Provider>
   )
 
-  return inline ? (
-    <span className={rootClassName}>{message}</span>
+  return isInline ? (
+    <StillReferences.Provider value={asTitle === 'still'}>
+      <span className={rootClassName}>{message}</span>
+    </StillReferences.Provider>
   ) : (
     <div className={rootClassName}>{message}</div>
   )

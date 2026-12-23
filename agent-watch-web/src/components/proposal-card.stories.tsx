@@ -2,6 +2,10 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { ProposalCard } from '#components/proposal-card'
+import {
+  TitleReferences,
+  titleWithReferences,
+} from '#components/title-reference-fixtures.test'
 import type { ProposalOption, SessionLinkTarget } from '#types'
 
 const linkedSession: SessionLinkTarget = {
@@ -230,4 +234,16 @@ export const ProposalShowsItWasWithdrawn: Story = {
     resolved: true,
     resolution: 'withdrawn',
   },
+}
+
+export const ProposalTitleShowsCodeAndReferences: Story = {
+  name: 'The title shows its code on a background and its references as links',
+  decorators: [
+    (Story) => (
+      <TitleReferences>
+        <Story />
+      </TitleReferences>
+    ),
+  ],
+  args: { title: titleWithReferences },
 }
