@@ -779,97 +779,59 @@ it('keeps folds across a remount', () => {
   expect(readRows('.repository-nav')).toEqual(['▸repository2'])
 })
 
-it('forgets the fold of a session that left the list', () => {
-  renderNav({ sessions: familySessions() })
-  click('[aria-label="Child sessions of Parent"]')
-
-  act(() => {
-    root?.render(<Nav sessions={[]} />)
-  })
-
-  expect(window.localStorage.getItem('agent-watch-web:nav-folds')).toEqual(
-    '{"repositories":[],"parents":[],"delegates":[]}',
-  )
-})
-
-function delegateSessions(): Session[] {
+function quietSessions(): Session[] {
   return familySessions().map((session) =>
-    session.id === 'child'
-      ? { ...session, category: 'in_progress', isDelegate: true }
-      : session,
+    session.id === 'child' ? { ...session, category: 'in_progress' } : session,
   )
 }
 
-it('expands the delegates row and keeps it expanded across a remount', () => {
-  // Stored before delegates could be expanded.
-  window.localStorage.setItem(
-    'agent-watch-web:nav-folds',
-    '{"repositories":[],"parents":[]}',
-  )
-  renderNav({ sessions: delegateSessions() })
-  const delegates = () => ({
-    rows: readRows('.repository-nav'),
-    expanded: container
-      .querySelector('.nav-more-row button')
-      ?.getAttribute('aria-expanded'),
-  })
-  const before = delegates()
-  click('.nav-more-row button')
+it('keeps a parent unfolded by hand across a remount', () => {
+  renderNav({ sessions: quietSessions() })
+  const before = readRows('.repository-nav')
+  click('.repository-nav [aria-label="Child sessions of Parent"]')
   act(() => root?.unmount())
 
-  renderNav({ sessions: delegateSessions() })
-  const after = delegates()
-  click('.nav-more-row button')
+  renderNav({ sessions: quietSessions() })
 
-  const snapshot = () => ({ before, after, pressedAgain: delegates() })
-  const folded = {
-    rows: ['▾repository1', '▾Parent0s', '▸1 delegate'],
-    expanded: 'false',
-  }
+  const snapshot = () => ({ before, after: readRows('.repository-nav') })
   expect(snapshot()).toEqual({
-    before: folded,
-    after: {
-      rows: ['▾repository1', '▾Parent0s', '▾1 delegate', 'Child0s'],
-      expanded: 'true',
-    },
-    pressedAgain: folded,
+    before: ['▾repository1', '▸Parent0s'],
+    after: ['▾repository1', '▾Parent0s', 'Child0s'],
   })
 })
 
-it('counts several delegates in the plural', () => {
-  renderNav({
-    sessions: [
-      ...delegateSessions(),
-      {
-        ...baseTodaySession,
-        id: 'other-child',
-        title: 'Other child',
-        category: 'in_progress',
-        ancestorSessionIds: ['parent'],
-        isDelegate: true,
-      },
-    ],
-  })
-
-  expect(readRows('.repository-nav')).toEqual([
-    '▾repository1',
-    '▾Parent0s',
-    '▸2 delegates',
-  ])
-})
-
-it('forgets the expanded delegates of a session that left the list', () => {
-  renderNav({ sessions: delegateSessions() })
-  click('.nav-more-row button')
+it('keeps a parent folded by hand when a child comes to need action', () => {
+  renderNav({ sessions: familySessions() })
+  click('.repository-nav [aria-label="Child sessions of Parent"]')
 
   act(() => {
-    root?.render(<Nav sessions={[]} />)
+    root?.render(<Nav sessions={quietSessions()} />)
+  })
+  act(() => {
+    root?.render(<Nav sessions={familySessions()} />)
   })
 
-  expect(window.localStorage.getItem('agent-watch-web:nav-folds')).toEqual(
-    '{"repositories":[],"parents":[],"delegates":[]}',
-  )
+  expect(readRows('.repository-nav')).toEqual(['▾repository2', '▸Parent0s'])
 })
+
+it.each([
+  { choice: 'folded', sessions: familySessions() },
+  { choice: 'unfolded', sessions: quietSessions() },
+])(
+  'forgets a session that left the list after it was $choice',
+  ({ sessions }) => {
+    renderNav({ sessions })
+    click('[aria-label="Child sessions of Parent"]')
+
+    act(() => {
+      root?.render(<Nav sessions={[]} />)
+    })
+
+    expect(window.localStorage.getItem('agent-watch-web:nav-folds')).toEqual(
+      '{"repositories":[],"parents":[],"openedParents":[]}',
+    )
+  },
+)
 
 it('still folds when storage is unavailable', () => {
   vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {

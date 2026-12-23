@@ -12,13 +12,6 @@ export type NavRow =
     }
   | { type: 'more'; key: string; depth: number; count: number }
   | { type: 'less'; key: string; depth: number }
-  | {
-      type: 'delegates'
-      parentId: string
-      depth: number
-      count: number
-      expanded: boolean
-    }
 
 export type NavRepository = {
   key: string
@@ -33,10 +26,9 @@ export type NavSessionTreeOptions = {
   openSession: Session | undefined
   ageSeconds: (session: Session) => number
   collapsedRepositories: ReadonlySet<string>
-  collapsedParents: ReadonlySet<string>
+  // Parents the user has folded (true) or unfolded (false) by hand.
+  parentFolds: ReadonlyMap<string, boolean>
   expandedMores: ReadonlySet<string>
-  // Parents whose "N delegates" row is expanded.
-  expandedDelegates: ReadonlySet<string>
 }
 
 type NavNode = {
@@ -47,6 +39,8 @@ type NavNode = {
   rank: number
   age: number
   fresh: boolean
+  // Holds, itself included, a Needs action session that "N more" does not fold.
+  asking: boolean
   size: number
 }
 
@@ -115,6 +109,7 @@ function buildRoots(
           rank: CATEGORY_RANK.done,
           age: Infinity,
           fresh: false,
+          asking: false,
           size: 0,
         },
       ]
@@ -140,6 +135,9 @@ function buildRoots(
     )
     node.age = Math.min(age, ...node.children.map((child) => child.age))
     node.fresh = node.age < STALE_AGE_SECONDS
+    node.asking =
+      (node.fresh && node.session.category === 'needs_action') ||
+      node.children.some((child) => child.asking)
     node.size = node.children.reduce(
       (size, child) => size + child.size,
       node.ghost ? 0 : 1,
@@ -173,56 +171,21 @@ function openRow(node: NavNode, depth: number): NavRow {
   }
 }
 
-function foldsAsDelegate(node: NavNode, options: NavSessionTreeOptions) {
-  return (
-    node.session.isDelegate === true &&
-    // The rank covers descendants too.
-    node.rank !== CATEGORY_RANK.needs_action &&
-    findNode([node], options.openSession?.id) === undefined
-  )
-}
-
 function siblingRows(
   nodes: readonly NavNode[],
   depth: number,
   moreKey: string,
   showAll: boolean,
   options: NavSessionTreeOptions,
-  // Undefined for the rows of a repository, where delegates do not fold.
-  parentId?: string,
 ): NavRow[] {
   const hidden = showAll ? [] : nodes.filter((node) => !node.fresh)
   const hiddenSize = hidden.reduce((size, node) => size + node.size, 0)
   const expanded = options.expandedMores.has(moreKey)
-  const delegates =
-    showAll || parentId === undefined
-      ? []
-      : nodes.filter((node) => node.fresh && foldsAsDelegate(node, options))
   const rows = nodes
-    .filter(
-      (node) =>
-        !delegates.includes(node) && (expanded || !hidden.includes(node)),
-    )
+    .filter((node) => expanded || !hidden.includes(node))
     .flatMap((node) =>
       nodeRows(node, depth, showAll || hidden.includes(node), options),
     )
-  if (parentId !== undefined && delegates.length > 0) {
-    const listed = options.expandedDelegates.has(parentId)
-    rows.push({
-      type: 'delegates',
-      parentId,
-      depth,
-      count: delegates.length,
-      expanded: listed,
-    })
-    if (listed) {
-      rows.push(
-        ...delegates.flatMap((node) =>
-          nodeRows(node, depth + 1, false, options),
-        ),
-      )
-    }
-  }
   if (expanded) {
     if (hiddenSize > 0) rows.push({ type: 'less', key: moreKey, depth })
     return rows
@@ -235,22 +198,6 @@ function siblingRows(
   return rows
 }
 
-function childRows(
-  parent: NavNode,
-  depth: number,
-  showAll: boolean,
-  options: NavSessionTreeOptions,
-): NavRow[] {
-  return siblingRows(
-    parent.children,
-    depth,
-    `parent:${parent.session.id}`,
-    showAll,
-    options,
-    parent.session.id,
-  )
-}
-
 function nodeRows(
   node: NavNode,
   depth: number,
@@ -258,7 +205,11 @@ function nodeRows(
   options: NavSessionTreeOptions,
 ): NavRow[] {
   const hasChildren = node.children.length > 0
-  const collapsed = hasChildren && options.collapsedParents.has(node.session.id)
+  const collapsed =
+    hasChildren &&
+    (options.parentFolds.get(node.session.id) ??
+      (!node.children.some((child) => child.asking) &&
+        findNode([node], options.openSession?.id) === undefined))
   const row: NavRow = {
     type: 'session',
     session: node.session,
@@ -268,7 +219,11 @@ function nodeRows(
   }
   if (!hasChildren) return [row]
   if (!collapsed) {
-    return [row, ...childRows(node, depth + 1, showAll, options)]
+    const moreKey = `parent:${node.session.id}`
+    return [
+      row,
+      ...siblingRows(node.children, depth + 1, moreKey, showAll, options),
+    ]
   }
   const open = findNode(node.children, options.openSession?.id)
   return open === undefined ? [row] : [row, openRow(open, depth + 1)]

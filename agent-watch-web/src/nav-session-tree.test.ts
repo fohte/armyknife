@@ -43,9 +43,8 @@ function build(
     openSession: undefined,
     ageSeconds: (item) => item.elapsedSeconds,
     collapsedRepositories: new Set(),
-    collapsedParents: new Set(),
+    parentFolds: new Map(),
     expandedMores: new Set(),
-    expandedDelegates: new Set(),
     ...options,
   })
 }
@@ -58,9 +57,6 @@ function outline(repositories: NavRepository[]) {
       const indent = '  '.repeat(row.depth + 1)
       if (row.type === 'more') return `${indent}${String(row.count)} more`
       if (row.type === 'less') return `${indent}Show less`
-      if (row.type === 'delegates') {
-        return `${indent}${row.expanded ? '▾' : '▸'} ${String(row.count)} delegates`
-      }
       const caret = row.hasChildren ? (row.collapsed ? '▸ ' : '▾ ') : ''
       const ended = row.session.category === 'done' ? ' ✓' : ''
       return `${indent}${caret}${row.session.id}${ended}`
@@ -96,6 +92,7 @@ it('places a child under its nearest listed ancestor, across repositories', () =
     session('root'),
     session('grandchild', {
       repo: 'sample/workshop',
+      category: 'needs_action',
       ancestorSessionIds: ['root', 'gone'],
     }),
     session('orphan', {
@@ -105,7 +102,7 @@ it('places a child under its nearest listed ancestor, across repositories', () =
   ])
 
   expect(outline(rows)).toEqual([
-    '▾ garden 0',
+    '▾ garden 1',
     '  ▾ root',
     '    grandchild',
     '▾ workshop 0',
@@ -182,6 +179,10 @@ describe('sessions idle for three days', () => {
     },
   ])('are $state', ({ expandedMores, expected }) => {
     const rows = build(staleFamily, {
+      parentFolds: new Map([
+        ['stale', false],
+        ['parent', false],
+      ]),
       expandedMores: new Set(expandedMores),
     })
 
@@ -209,37 +210,30 @@ describe('the open session', () => {
       place: 'just before N more, outside its count',
       open: 'stale',
       collapsedRepositories: [],
-      collapsedParents: [],
-      expected: [
-        '▾ garden 0',
-        '  ▾ parent',
-        '    ▾ child',
-        '      grandchild',
-        '  stale',
-        '  1 more',
-      ],
+      parentFolds: {},
+      expected: ['▾ garden 0', '  ▸ parent', '  stale', '  1 more'],
     },
     {
       place: 'right under its collapsed repository',
       open: 'grandchild',
       collapsedRepositories: ['sample/garden'],
-      collapsedParents: [],
+      parentFolds: {},
       expected: ['▸ garden 0', '  grandchild'],
     },
     {
       place: 'one level under its collapsed ancestor',
       open: 'grandchild',
       collapsedRepositories: [],
-      collapsedParents: ['parent'],
+      parentFolds: { parent: true },
       expected: ['▾ garden 0', '  ▸ parent', '    grandchild', '  2 more'],
     },
   ])(
     'is shown $place',
-    ({ open, collapsedRepositories, collapsedParents, expected }) => {
+    ({ open, collapsedRepositories, parentFolds, expected }) => {
       const rows = build(family, {
         openSession: family.find((item) => item.id === open),
         collapsedRepositories: new Set(collapsedRepositories),
-        collapsedParents: new Set(collapsedParents),
+        parentFolds: new Map(Object.entries(parentFolds)),
       })
 
       expect(outline(rows)).toEqual(expected)
@@ -279,136 +273,98 @@ describe('the open session', () => {
   })
 })
 
-describe('delegates', () => {
-  const delegate = (id: string, overrides: Partial<Session> = {}) =>
-    session(id, {
-      isDelegate: true,
-      ancestorSessionIds: ['parent'],
+describe('a parent with children', () => {
+  const parent = session('parent')
+  const child = (overrides: Partial<Session> = {}) =>
+    session('child', { ancestorSessionIds: ['parent'], ...overrides })
+  const grandchild = (overrides: Partial<Session> = {}) =>
+    session('grandchild', {
+      ancestorSessionIds: ['parent', 'child'],
       ...overrides,
     })
-  const family = [
-    session('parent'),
-    session('handover', {
-      category: 'later',
-      ancestorSessionIds: ['parent'],
-    }),
-    delegate('asking', { category: 'needs_action' }),
-    delegate('working'),
-    delegate('waiting', { category: 'waiting' }),
-    delegate('later', { category: 'later' }),
-    delegate('done', { category: 'done' }),
-    session('hidden-child', { ancestorSessionIds: ['parent', 'working'] }),
-    delegate('asked-for', { category: 'waiting' }),
-    session('asking-grandchild', {
-      category: 'needs_action',
-      ancestorSessionIds: ['parent', 'asked-for'],
-    }),
-    delegate('idle', { elapsedSeconds: 3 * DAY }),
-    session('rootless', { isDelegate: true }),
-  ]
 
   it.each([
     {
-      state: 'folded into one row between the other children and N more',
+      state: 'closed while its children need no answer',
+      sessions: [parent, child(), grandchild()],
       open: undefined,
-      expandedDelegates: [],
-      collapsedParents: [],
+      parentFolds: {},
       expandedMores: [],
-      expected: [
-        '▾ garden 2',
-        '  ▾ parent',
-        '    ▾ asked-for',
-        '      asking-grandchild',
-        '    asking',
-        '    handover',
-        '    ▸ 4 delegates',
-        '    1 more',
-        '  rootless',
-      ],
+      expected: ['▾ garden 0', '  ▸ parent'],
     },
     {
-      state: 'listed one level deeper once expanded, except the open one',
-      open: 'waiting',
-      expandedDelegates: ['parent'],
-      collapsedParents: [],
-      expandedMores: [],
-      expected: [
-        '▾ garden 2',
-        '  ▾ parent',
-        '    ▾ asked-for',
-        '      asking-grandchild',
-        '    asking',
-        '    waiting',
-        '    handover',
-        '    ▾ 3 delegates',
-        '      ▾ working',
-        '        hidden-child',
-        '      later',
-        '      done ✓',
-        '    1 more',
-        '  rootless',
-      ],
-    },
-    {
-      state: 'kept out of the row by an open descendant',
-      open: 'hidden-child',
-      expandedDelegates: [],
-      collapsedParents: [],
-      expandedMores: [],
-      expected: [
-        '▾ garden 2',
-        '  ▾ parent',
-        '    ▾ asked-for',
-        '      asking-grandchild',
-        '    asking',
-        '    ▾ working',
-        '      hidden-child',
-        '    handover',
-        '    ▸ 3 delegates',
-        '    1 more',
-        '  rootless',
-      ],
-    },
-    {
-      state: 'left ungrouped among the idle sessions of an expanded N more',
+      state: 'open down to a descendant that needs action',
+      sessions: [parent, child(), grandchild({ category: 'needs_action' })],
       open: undefined,
-      expandedDelegates: [],
-      collapsedParents: [],
-      expandedMores: ['parent:parent'],
-      expected: [
-        '▾ garden 2',
-        '  ▾ parent',
-        '    ▾ asked-for',
-        '      asking-grandchild',
-        '    asking',
-        '    idle',
-        '    handover',
-        '    ▸ 4 delegates',
-        '    Show less',
-        '  rootless',
-      ],
+      parentFolds: {},
+      expandedMores: [],
+      expected: ['▾ garden 1', '  ▾ parent', '    ▾ child', '      grandchild'],
     },
     {
-      state: 'hidden with their collapsed parent',
-      open: undefined,
-      expandedDelegates: ['parent'],
-      collapsedParents: ['parent'],
+      state: 'open when it is the open conversation',
+      sessions: [parent, child(), grandchild()],
+      open: 'parent',
+      parentFolds: {},
       expandedMores: [],
-      expected: ['▾ garden 2', '  ▸ parent', '  rootless'],
+      expected: ['▾ garden 0', '  ▾ parent', '    ▸ child'],
+    },
+    {
+      state: 'open down to the open conversation',
+      sessions: [parent, child(), grandchild()],
+      open: 'grandchild',
+      parentFolds: {},
+      expandedMores: [],
+      expected: ['▾ garden 0', '  ▾ parent', '    ▾ child', '      grandchild'],
+    },
+    {
+      state: 'closed when the Needs action under it is folded into N more',
+      sessions: [
+        parent,
+        child(),
+        session('idle', {
+          category: 'needs_action',
+          elapsedSeconds: 3 * DAY,
+          ancestorSessionIds: ['parent'],
+        }),
+      ],
+      open: undefined,
+      parentFolds: {},
+      expandedMores: [],
+      expected: ['▾ garden 1', '  ▸ parent'],
+    },
+    {
+      state: 'closed when N more is expanded to show an idle Needs action',
+      sessions: [
+        session('parent', { elapsedSeconds: 3 * DAY }),
+        child({ category: 'needs_action', elapsedSeconds: 3 * DAY }),
+      ],
+      open: undefined,
+      parentFolds: {},
+      expandedMores: ['repo:sample/garden'],
+      expected: ['▾ garden 1', '  ▸ parent', '  Show less'],
+    },
+    {
+      state: 'kept closed by hand despite a child that needs action',
+      sessions: [parent, child({ category: 'needs_action' })],
+      open: undefined,
+      parentFolds: { parent: true },
+      expandedMores: [],
+      expected: ['▾ garden 1', '  ▸ parent'],
+    },
+    {
+      state: 'kept open by hand while its children need no answer',
+      sessions: [parent, child(), grandchild()],
+      open: undefined,
+      parentFolds: { parent: false },
+      expandedMores: [],
+      expected: ['▾ garden 0', '  ▾ parent', '    ▸ child'],
     },
   ])(
-    'are $state',
-    ({
-      open,
-      expandedDelegates,
-      collapsedParents,
-      expandedMores,
-      expected,
-    }) => {
-      const rows = build(family, {
-        openSession: family.find((item) => item.id === open),
-        expandedDelegates: new Set(expandedDelegates),
-        collapsedParents: new Set(collapsedParents),
+    'is $state',
+    ({ sessions, open, parentFolds, expandedMores, expected }) => {
+      const rows = build(sessions, {
+        openSession: sessions.find((item) => item.id === open),
+        parentFolds: new Map(Object.entries(parentFolds)),
         expandedMores: new Set(expandedMores),
       })
 

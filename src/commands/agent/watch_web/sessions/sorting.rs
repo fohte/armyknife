@@ -84,7 +84,6 @@ mod tests {
             project: "Unsorted".to_string(),
             parent: None,
             has_session_tree: false,
-            is_delegate: false,
             ancestor_session_ids: Vec::new(),
             launch_id: None,
             pull_request: None,
