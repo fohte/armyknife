@@ -339,6 +339,31 @@ it('keeps a missing task as text and a failed lookup as a gray link', async () =
   })
 })
 
+it('shows a link and inline code with a failed lookup as gray links', async () => {
+  stubReferences({
+    github: [answer({ github: { found: [], failed: [reference] } })],
+  })
+
+  await renderMessage(`[#2061](${writtenPullUrl}) \`${reference}\``)
+
+  const link = {
+    href: pullRequestUrl,
+    text: reference,
+    state: 'GitHub',
+    target: '_blank',
+  }
+  const getActual = () => ({
+    text: container.textContent,
+    links: links(),
+    code: codeTexts(),
+  })
+  expect(getActual()).toEqual({
+    text: `${reference} ${reference}`,
+    links: [link, link],
+    code: [],
+  })
+})
+
 it('looks up a failed reference again when its card is shown', async () => {
   const fetcher = stubReferences({
     github: [
