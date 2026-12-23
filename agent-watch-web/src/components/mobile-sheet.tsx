@@ -44,13 +44,14 @@ export function MobileSheet({
   useEffect(() => {
     if (!canDismiss) return
 
-    // A sheet opened from this one is in a portal, outside this one's DOM.
-    const isInAnotherSheet = (target: EventTarget | null) => {
-      const sheet =
+    // A sheet opened from this one, or a dialog such as the full view of a file,
+    // is in a portal, outside this one's DOM.
+    const isInAnotherLayer = (target: EventTarget | null) => {
+      const layer =
         target instanceof Element
-          ? target.closest('.mobile-sheet-overlay')
+          ? target.closest('dialog, .mobile-sheet-overlay')
           : null
-      return sheet !== null && sheet !== overlayRef.current
+      return layer !== null && !layer.contains(overlayRef.current)
     }
 
     const handlePointerDown = (event: PointerEvent) => {
@@ -59,7 +60,7 @@ export function MobileSheet({
         event.target instanceof Node &&
         overlay !== null &&
         !overlay.contains(event.target) &&
-        !isInAnotherSheet(event.target)
+        !isInAnotherLayer(event.target)
       ) {
         onClose()
       }
@@ -69,7 +70,7 @@ export function MobileSheet({
       if (
         event.key !== 'Escape' ||
         event.defaultPrevented ||
-        isInAnotherSheet(event.target)
+        isInAnotherLayer(event.target)
       ) {
         return
       }
