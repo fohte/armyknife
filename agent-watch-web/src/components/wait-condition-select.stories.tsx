@@ -34,4 +34,8 @@ export const WaitsForApproval: Story = {
 export const ShowsChoices: Story = {
   name: 'The open menu offers merged and approved',
   args: { defaultOpen: true },
+  parameters: {
+    // The menu is wider than the button it opens from.
+    overflowCheck: { ignoreSelectors: ['.wait-condition'] },
+  },
 }
