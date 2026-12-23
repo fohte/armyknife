@@ -227,7 +227,7 @@ export const EditingTheSessionTitleOnMobile: Story = {
 }
 
 export const UnlistedSession: Story = {
-  name: 'The desktop header of an unlisted session keeps only the Work type menu',
+  name: 'The desktop header of an unlisted session has the Work type menu but no Star, Vibe mode, or Close',
   args: {
     onSelectWorkType: () => undefined,
     session: {
