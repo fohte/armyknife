@@ -1,5 +1,10 @@
+import type { CardType } from '#card-references'
 import type { ReferenceState } from '#components/reference-icon'
-import type { ReferencedGithubItem, ReferencedTask } from '#referenced-items'
+import type {
+  ReferencedCard,
+  ReferencedGithubItem,
+  ReferencedTask,
+} from '#referenced-items'
 
 const box =
   'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z'
@@ -65,6 +70,42 @@ export const pullRequestStates: Record<
     color: violet,
     label: 'Closed',
   },
+}
+
+export const cardKinds: Record<CardType, { icon: string; label: string }> = {
+  proposal: {
+    icon: 'M6 3v12M21 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM18 9a9 9 0 0 1-9 9',
+    label: 'Proposal',
+  },
+  todo: {
+    icon: 'M3 17l2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8',
+    label: 'To-do',
+  },
+}
+
+export function cardState(
+  type: CardType,
+  state: ReferencedCard['state'],
+): ReferenceState {
+  switch (state) {
+    case 'waiting':
+      return {
+        icon: cardKinds[type].icon,
+        color: 'var(--aw-color-warning)',
+        label: 'Waiting for you',
+      }
+    case 'answered':
+      return { icon: `${ring}${check}`, color: white, label: 'Answered' }
+    case 'done':
+      return { icon: `${ring}${check}`, color: green, label: 'Done' }
+    case 'withdrawn':
+      return { icon: `${ring}M5 5l14 14`, color: gray, label: 'Withdrawn' }
+  }
+}
+
+// For a card whose lookup is running or has failed.
+export function unknownCardState(type: CardType): ReferenceState {
+  return { ...cardKinds[type], color: gray }
 }
 
 // For an item whose lookup is running or has failed.

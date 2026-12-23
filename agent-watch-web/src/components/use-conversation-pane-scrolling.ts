@@ -67,6 +67,7 @@ export function useConversationPaneScrolling(props: ConversationPaneViewProps) {
     olderCursor: linkedWindow ? linkedWindowOlderCursor : olderCursor,
   })
   useConversationMessageHighlight({
+    sessionId: session.id,
     loading,
     linkedMessageLookupPending,
     linkedMessageLookupFailed,

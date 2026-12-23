@@ -39,6 +39,10 @@ export function createReferenceStore<T>({
   const refreshing = new Set<string>()
   let linkableKeys: ReadonlySet<string> = new Set()
   let batch: string[] = []
+  let batchNumber = 0
+  // The batch that each key waits for, so that an older answer cannot replace a
+  // newer one.
+  const awaited = new Map<string, number>()
 
   const publish = () => {
     const next = Array.from(entries).flatMap(([key, { status }]) =>
@@ -67,7 +71,7 @@ export function createReferenceStore<T>({
       const value = answer === null ? lookupFailed : answer.get(key)
       if (value === lookupFailed) {
         // A failed refresh keeps what is shown.
-        if (!refreshed) entries.set(key, { status: 'failed' })
+        if (status === 'loading') entries.set(key, { status: 'failed' })
         continue
       }
       const entry: ReferenceEntry<T> =
@@ -99,13 +103,15 @@ export function createReferenceStore<T>({
 
   const lookUpBatch = () => {
     const keys = batch
+    const sent = batchNumber
     batch = []
+    const current = () => keys.filter((key) => awaited.get(key) === sent)
     void lookUp(keys).match(
       (values) => {
-        completeFound(settle(keys, values))
+        completeFound(settle(current(), values))
       },
       () => {
-        settle(keys, null)
+        settle(current(), null)
       },
     )
   }
@@ -113,7 +119,10 @@ export function createReferenceStore<T>({
   // Keys asked for in the same task go in one request.
   const enqueue = (keys: readonly string[]) => {
     if (keys.length === 0) return
-    if (batch.length === 0) queueMicrotask(lookUpBatch)
+    if (batch.length === 0) {
+      batchNumber += 1
+      queueMicrotask(lookUpBatch)
+    }
     for (const key of keys) {
       const status = entries.get(key)?.status
       if (status === undefined || status === 'failed') {
@@ -121,7 +130,8 @@ export function createReferenceStore<T>({
       } else {
         refreshing.add(key)
       }
-      batch.push(key)
+      if (!batch.includes(key)) batch.push(key)
+      awaited.set(key, batchNumber)
     }
     publish()
   }
@@ -149,8 +159,19 @@ export function createReferenceStore<T>({
     if (entries.get(key)?.status === 'failed') enqueue([key])
   }
 
+  // For what is known to have changed: looks it up even while an earlier lookup
+  // is under way, and keeps it shown meanwhile.
+  const refresh = (references: readonly string[]) => {
+    enqueue(
+      Array.from(new Set(references.map(keyOf))).filter((key) =>
+        entries.has(key),
+      ),
+    )
+  }
+
   return {
     request,
+    refresh,
     retry,
     subscribe: (listener: () => void) => {
       listeners.add(listener)
@@ -200,14 +221,20 @@ export function useReference<T>(
   store: ReferenceStore<T> | undefined,
   reference: string | null,
 ) {
-  return useSyncExternalStore(store?.subscribe ?? subscribeToNothing, () =>
-    reference === null ? undefined : store?.get(reference),
+  const getSnapshot = () =>
+    reference === null ? undefined : store?.get(reference)
+  return useSyncExternalStore(
+    store?.subscribe ?? subscribeToNothing,
+    getSnapshot,
+    getSnapshot,
   )
 }
 
 export function useReferenceKeys<T>(store: ReferenceStore<T> | undefined) {
+  const getSnapshot = () => store?.linkableKeys() ?? noKeys
   return useSyncExternalStore(
     store?.subscribe ?? subscribeToNothing,
-    () => store?.linkableKeys() ?? noKeys,
+    getSnapshot,
+    getSnapshot,
   )
 }

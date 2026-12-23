@@ -23,12 +23,26 @@ export type ReferencedGithubItem = {
   | { kind: 'issue'; state: 'open' | 'closed' }
 )
 
+// A proposal or to-do of a session, keyed `<session-id>/proposal-<number>` or
+// `<session-id>/todo-<number>`.
+export type ReferencedCard = {
+  reference: string
+  title: string
+  state: 'waiting' | 'answered' | 'done' | 'withdrawn'
+  resolvedAt?: string
+  // Proposals only.
+  options?: { label: string; chosen: boolean }[]
+  // To-dos only.
+  detail?: string
+}
+
 export type ReferencedItems = {
   tasks: ReferenceStore<ReferencedTask>
   github: ReferenceStore<ReferencedGithubItem>
+  cards: ReferenceStore<ReferencedCard>
 }
 
-// Null outside the app, where tasks and GitHub items stay as written.
+// Null outside the app, where references to these stay as written.
 export const ReferencedItemsContext = createContext<ReferencedItems | null>(
   null,
 )
@@ -77,10 +91,39 @@ function isReferencedGithubItem(value: unknown): value is ReferencedGithubItem {
   )
 }
 
+const cardStates: readonly unknown[] = [
+  'waiting',
+  'answered',
+  'done',
+  'withdrawn',
+]
+
+function isOption(value: unknown) {
+  return (
+    isRecord(value) &&
+    typeof value['label'] === 'string' &&
+    typeof value['chosen'] === 'boolean'
+  )
+}
+
+function isReferencedCard(value: unknown): value is ReferencedCard {
+  if (!isRecord(value)) return false
+  const { resolvedAt, options, detail } = value
+  return (
+    typeof value['reference'] === 'string' &&
+    typeof value['title'] === 'string' &&
+    cardStates.includes(value['state']) &&
+    (resolvedAt === undefined || typeof resolvedAt === 'string') &&
+    (options === undefined ||
+      (Array.isArray(options) && options.every(isOption))) &&
+    (detail === undefined || typeof detail === 'string')
+  )
+}
+
 // Each kind is asked for on its own, so that a slow or failing one holds back no
 // other.
 function lookUp<T>(
-  kind: 'tasks' | 'github',
+  kind: 'tasks' | 'github' | 'cards',
   keys: readonly (number | string)[],
   isItem: (value: unknown) => value is T,
   keyOfItem: (item: T) => string,
@@ -126,6 +169,12 @@ export function createReferencedItemStores(): ReferencedItems {
       // GitHub ignores the case of owner and repository names.
       keyOf: (reference) => reference.toLowerCase(),
       staleAfterMs,
+    }),
+    cards: createReferenceStore<ReferencedCard>({
+      lookUp: (keys) =>
+        lookUp('cards', keys, isReferencedCard, (card) => card.reference),
+      // A card changes as soon as the user answers it, and reading one is cheap.
+      staleAfterMs: 0,
     }),
   }
 }
