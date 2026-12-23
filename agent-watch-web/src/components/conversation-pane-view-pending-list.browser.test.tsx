@@ -44,8 +44,7 @@ function todo(seq: number, session: Session = parent): PendingCard {
   return sampleTodo(session, seq)
 }
 
-// Forty items from three sessions, the last of them with a body taller than the
-// screen.
+// Forty items from three sessions, the last of them with a long body.
 const manyCards = [parent, ...children].flatMap((session, group) =>
   Array.from({ length: group === 2 ? 14 : 13 }, (_, index): PendingCard => {
     const card = { ...todo(group * 13 + index + 1, session), own: group === 0 }
@@ -143,6 +142,12 @@ async function openItem(index: number) {
   await press(row(index))
 }
 
+// The long body opens folded to two lines, too short to scroll.
+async function openLongItem() {
+  await openItem(-1)
+  await press(find('.pending-card-item .collapsible-text__toggle'))
+}
+
 function top(selector: string) {
   return Math.round(find(selector).getBoundingClientRect().top)
 }
@@ -206,7 +211,7 @@ it.each([{ height: 500 }, { height: 800 }])(
     await page.viewport(1024, height)
     await render({ pendingDescendantCards: manyCards }, height)
 
-    await openItem(-1)
+    await openLongItem()
     const measure = () => {
       const item = find('.pending-card-item').getBoundingClientRect()
       const title = find(
@@ -217,8 +222,13 @@ it.each([{ height: 500 }, { height: 800 }])(
           item.top >=
           find('.conversation-header').getBoundingClientRect().bottom,
         titleShown: title.top >= item.top && title.bottom <= item.bottom,
+        scrolled: find('.pending-card-item').scrollTop > 0,
       }
     }
+    act(() => {
+      find('.pending-card-item').scrollTop = 0
+    })
+    await nextFrames()
     const atOpen = measure()
     act(() => {
       const item = find('.pending-card-item')
@@ -228,8 +238,8 @@ it.each([{ height: 500 }, { height: 800 }])(
     const states = () => [atOpen, measure()]
 
     expect(states()).toEqual([
-      { belowHeader: true, titleShown: true },
-      { belowHeader: true, titleShown: true },
+      { belowHeader: true, titleShown: true, scrolled: false },
+      { belowHeader: true, titleShown: true, scrolled: true },
     ])
   },
 )
@@ -374,6 +384,7 @@ it('grows the list to 198 px and an item to 580 px on a tall screen', async () =
   await pressLine()
   const list = height('.pending-cards-list')
   await press(row(-1))
+  await press(find('.pending-card-item .collapsible-text__toggle'))
 
   const actual = () => ({ list, item: height('.pending-card-item') })
   expect(actual()).toEqual({ list: 198, item: 580 })
@@ -382,7 +393,7 @@ it('grows the list to 198 px and an item to 580 px on a tall screen', async () =
 it('keeps the phone comment field in view when the keyboard takes room', async () => {
   const props = { pendingDescendantCards: manyCards, isMobile: true }
   await render(props, 800)
-  await openItem(-1)
+  await openLongItem()
   act(() => {
     find('.chat-todo-comment').focus()
   })
@@ -392,7 +403,10 @@ it('keeps the phone comment field in view when the keyboard takes room', async (
   const fieldInView = () => {
     const item = find('.pending-card-item').getBoundingClientRect()
     const field = find('.chat-todo-comment').getBoundingClientRect()
-    return field.top >= item.top && field.bottom <= item.bottom
+    return {
+      inView: field.top >= item.top && field.bottom <= item.bottom,
+      scrolled: find('.pending-card-item').scrollTop > 0,
+    }
   }
-  expect(fieldInView()).toBe(true)
+  expect(fieldInView()).toEqual({ inView: true, scrolled: true })
 })

@@ -141,7 +141,7 @@ it('hides the phone composer while a card comment is typed and restores it when 
     root?.render(
       <ConversationPaneView
         session={parent}
-        sessions={[parent, child]}
+        sessions={[parent]}
         messages={[]}
         pendingDescendantCards={[pendingTodo]}
         actions={actions}
@@ -222,7 +222,7 @@ it('leaves Question shortcuts inactive only while a pending item is open', async
     root?.render(
       <ConversationPaneView
         session={parent}
-        sessions={[parent, child]}
+        sessions={[parent]}
         messages={[question]}
         pendingDescendantCards={[pendingTodo]}
         actions={actions}

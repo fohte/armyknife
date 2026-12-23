@@ -9376,7 +9376,7 @@ it('answers a descendant proposal through its owning session and removes it afte
   const sourceLinkReady = await waitForState(
     () =>
       container.querySelector('.pending-card-item-from')?.textContent ===
-      `${childProposal.sessionTitle}↗`,
+      `From ${childProposal.sessionTitle}↗`,
   )
   if (!sourceLinkReady)
     throw new Error('Expected the link to the child session')
