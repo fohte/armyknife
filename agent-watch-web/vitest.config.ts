@@ -151,7 +151,6 @@ const unitTestExcludedFiles = [
   'src/components/task-sessions-fixtures.test.ts',
   'src/image-lightbox-state.test.ts',
   'src/components/permission-command-helpers.test.ts',
-  'src/components/draft-edit-recorder.test.ts',
 ]
 
 export default mergeConfig(

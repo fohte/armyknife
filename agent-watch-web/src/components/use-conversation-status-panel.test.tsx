@@ -4,7 +4,6 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { page } from 'vitest/browser'
 
-import { recordDraftEditing } from '#components/draft-edit-recorder.test'
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import type { WebUiLinkTarget } from '#components/markdown-session-links'
 import type { ReviewDocumentSummary } from '#components/review-document-summary'
@@ -140,10 +139,7 @@ function requestUrl(input: RequestInfo | URL): string {
       : input.url
 }
 
-async function waitForState(
-  condition: () => boolean,
-  describeTimeout?: () => string,
-) {
+async function waitForState(condition: () => boolean) {
   for (let attempt = 0; attempt < 300; attempt += 1) {
     if (condition()) return
     await act(async () => {
@@ -151,9 +147,7 @@ async function waitForState(
     })
   }
   if (condition()) return
-  throw new Error(
-    describeTimeout?.() ?? 'The expected review document state did not appear',
-  )
+  throw new Error('The expected review document state did not appear')
 }
 
 beforeEach(() => {
@@ -985,7 +979,6 @@ it('saves the edited document and sends the same edits before finishing review',
     () => container.querySelector('.review-document-body') !== null,
   )
 
-  const recorder = recordDraftEditing(container)
   await act(async () => {
     await page.getByRole('textbox', { name: 'title' }).fill('Edited title')
   })
@@ -1007,7 +1000,6 @@ it('saves the edited document and sends the same edits before finishing review',
     () =>
       container.querySelector('.review-document-body')?.textContent ===
       'Edited body.',
-    recorder.describeTimeout('the preview text', 'Edited body.'),
   )
   expect(container.querySelector('.review-document-status')?.textContent).toBe(
     'Unsaved changes',
@@ -1201,7 +1193,6 @@ it.each([
     await waitForState(
       () => container.querySelector('.review-document-body') !== null,
     )
-    const recorder = recordDraftEditing(container)
     await act(async () => {
       await page.getByRole('textbox', { name: 'title' }).fill('Edited title')
     })
@@ -1219,13 +1210,11 @@ it.each([
           container.querySelectorAll('.review-document-editor .cm-line'),
           (line) => line.textContent,
         ).join('\n') === 'Edited body.',
-      recorder.describeTimeout('the editor lines', 'Edited body.'),
     )
     await waitForState(
       () =>
         container.querySelector('.review-document-body')?.textContent.trim() ===
         'Edited body.',
-      recorder.describeTimeout('the preview text', 'Edited body.'),
     )
     await act(async () => {
       await page.getByRole('button', { name: 'Preview' }).click()
@@ -1237,15 +1226,11 @@ it.each([
             '.review-document-view-toggle button[aria-pressed="true"]',
           )
           ?.textContent.trim() === 'Preview',
-      recorder.describeTimeout('the pressed view button', 'Preview'),
     )
     await act(async () => {
       await page.getByRole('button', { name: button }).click()
     })
-    await waitForState(
-      () => container.querySelector('[role="alert"]') !== null,
-      recorder.describeTimeout('the alert', 'shown'),
-    )
+    await waitForState(() => container.querySelector('[role="alert"]') !== null)
 
     const snapshot = () => ({
       alert: container.querySelector('[role="alert"]')?.textContent,
