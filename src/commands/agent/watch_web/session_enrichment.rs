@@ -8,6 +8,7 @@ use super::EnrichmentUpdates;
 use super::approvals::{ApprovalLookup, live_lookup};
 use crate::commands::agent::tq_session_tasks::SessionTask;
 use crate::commands::agent::types::{Session, SessionStatus};
+use crate::commands::agent::wait::Lookup;
 use crate::infra::github::{PrNumberQuery, PrProgressInfo, PrState};
 use crate::infra::tq::TqGithubLink;
 
@@ -95,6 +96,7 @@ pub(super) struct SessionEnrichmentCache {
     approvals: Arc<std::sync::Mutex<BlockerMetadata>>,
     approval_seeds: Arc<std::sync::atomic::AtomicU64>,
     approval_lookup: ApprovalLookup,
+    pull_request_states: Arc<std::sync::Mutex<Arc<Lookup>>>,
     pull_requests:
         Arc<RefreshingCache<HashMap<PullRequestKey, Option<PrProgressInfo>>, PullRequestKey>>,
     task_fetcher: TaskMetadataFetcher,
@@ -213,6 +215,7 @@ impl SessionEnrichmentCache {
             approvals: Arc::default(),
             approval_seeds: Arc::default(),
             approval_lookup: live_lookup(),
+            pull_request_states: Arc::default(),
             pull_requests: Arc::new(RefreshingCache::new(
                 updates.clone(),
                 fetch_timeout,

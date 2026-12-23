@@ -4,6 +4,8 @@ use super::super::blockers::{SessionBlockerKind, SessionBlockerState, SessionBlo
 use super::{CONTINUE_MESSAGE, WaitResolution};
 use crate::commands::agent::store::{self, WatchWebTargetCondition};
 use crate::commands::agent::types::Session;
+use crate::commands::agent::wait::Lookup;
+use crate::commands::agent::watch_web::approvals::ends_merge_wait;
 use crate::commands::agent::watch_web::sessions::primary_task_id;
 
 pub(in crate::commands::agent::watch_web) fn sessions_for_task(
@@ -36,6 +38,30 @@ pub(in crate::commands::agent::watch_web) fn sessions_for_task(
         })
         .map(|session| session.session_id.clone())
         .collect()
+}
+
+/// `blockers` as `wait` sees them. The shared list is left as it is, because a
+/// session which did not create the pull request keeps waiting for the merge.
+/// A blocker tq has already cleared or failed stays so.
+pub(super) fn with_requested_changes(
+    blockers: &[SessionBlockerView],
+    wait: &store::WatchWebUntilDoneWait,
+    session: &Session,
+    pull_request_states: &Lookup,
+) -> Vec<SessionBlockerView> {
+    let mut blockers = blockers.to_vec();
+    for target in &wait.targets {
+        if ends_merge_wait(target, wait.registered_at, session, pull_request_states)
+            && let Some(blocker) = blockers
+                .iter_mut()
+                .find(|blocker| blocker.references.contains(target))
+            && blocker.is_waiting()
+        {
+            blocker.state = SessionBlockerState::Resolved;
+            blocker.condition = Some(WatchWebTargetCondition::ChangesRequested);
+        }
+    }
+    blockers
 }
 
 /// `counts_changes_requested` is false for a wait saved without a registration

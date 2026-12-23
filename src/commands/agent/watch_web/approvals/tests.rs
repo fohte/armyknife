@@ -60,7 +60,7 @@ fn at(hour: u32) -> DateTime<Utc> {
 }
 
 fn save_wait(sessions_dir: &Path, target: &str) {
-    save_session_wait(sessions_dir, "fixture-session", target, Some(at(0)));
+    save_session_wait(sessions_dir, "fixture-session", target, Some(at(0)), &[]);
 }
 
 fn save_session_wait(
@@ -68,6 +68,7 @@ fn save_session_wait(
     session_id: &str,
     target: &str,
     registered_at: Option<DateTime<Utc>>,
+    created_pr_urls: &[&str],
 ) {
     let session = serde_json::from_value(json!({
         "session_id": session_id,
@@ -75,6 +76,7 @@ fn save_session_wait(
         "status": "stopped",
         "created_at": "2026-01-01T00:00:00Z",
         "updated_at": "2026-01-01T00:00:00Z",
+        "created_pr_urls": created_pr_urls,
     }))
     .expect("test session should deserialize");
     store::save_session_to(sessions_dir, &session).expect("test session should save");
@@ -142,6 +144,7 @@ async fn poll_counts_changes_requested_after_the_wait_was_registered(
             &format!("fixture-session-{index}"),
             TARGET,
             hour.map(at),
+            &[],
         );
     }
     let enrichment = enrichment(
@@ -383,21 +386,45 @@ async fn an_idle_poller_finds_a_wait_added_later(
     poller.abort();
 }
 
+/// Changes were requested at hour 2. The shared views stay empty, so that the
+/// wait is still shown as a merge wait.
 #[rstest]
+#[case::requested_after_registration(Some(1), &[URL], Some(true), 1)]
+#[case::requested_before_registration(Some(3), &[URL], Some(false), 1)]
+#[case::saved_without_registration_time(None, &[URL], None, 0)]
+#[case::anothers_pull_request(Some(1), &[], None, 0)]
 #[tokio::test]
-async fn poll_does_not_ask_github_without_an_approval_wait(sessions_dir: TempDir) {
-    save_wait(sessions_dir.path(), URL);
+async fn poll_asks_about_a_merge_wait_only_on_the_sessions_own_pull_request(
+    sessions_dir: TempDir,
+    #[case] registered_hour: Option<u32>,
+    #[case] created_pr_urls: &[&str],
+    #[case] settled: Option<bool>,
+    #[case] lookups: usize,
+) {
+    save_session_wait(
+        sessions_dir.path(),
+        "fixture-session",
+        URL,
+        registered_hour.map(at),
+        created_pr_urls,
+    );
     let calls = Arc::new(AtomicUsize::new(0));
-    let enrichment = enrichment(Some(approved_pull_request()), calls.clone());
+    let enrichment = enrichment(Some(changes_requested_pull_request(at(2))), calls.clone());
 
-    let settled = poll(sessions_dir.path(), &enrichment).await;
+    let actual = poll(sessions_dir.path(), &enrichment).await;
 
+    // What the until-done worker reads to end the wait.
+    let states = (lookups > 0)
+        .then(|| (query(), changes_requested_pull_request(at(2))))
+        .into_iter()
+        .collect::<HashMap<_, _>>();
     assert_eq!(
         (
-            settled,
+            actual,
             calls.load(Ordering::SeqCst),
-            enrichment.approvals()
+            enrichment.approvals(),
+            enrichment.pull_request_states().github.clone(),
         ),
-        (None, 0, HashMap::new())
+        (settled, lookups, HashMap::new(), states)
     );
 }

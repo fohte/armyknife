@@ -1,6 +1,8 @@
-//! What is known about the pull requests whose approval is waited for, kept by
-//! tq task so that it reads like the task's blockers.
+//! What is known about the pull requests waited for on GitHub: approval waits,
+//! kept by tq task so that they read like the task's blockers, and the states
+//! from the last poll, which also cover merge waits.
 
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use super::SessionEnrichmentCache;
@@ -25,6 +27,24 @@ impl SessionEnrichmentCache {
         queries: Vec<PrNumberQuery>,
     ) -> Lookup {
         (self.approval_lookup)(queries).await
+    }
+
+    /// The pull requests as the last poll found them.
+    pub(in crate::commands::agent::watch_web) fn pull_request_states(&self) -> Arc<Lookup> {
+        self.pull_request_states
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    pub(in crate::commands::agent::watch_web) fn replace_pull_request_states(
+        &self,
+        states: Arc<Lookup>,
+    ) {
+        *self
+            .pull_request_states
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = states;
     }
 
     pub(in crate::commands::agent::watch_web) fn approvals(&self) -> BlockerMetadata {

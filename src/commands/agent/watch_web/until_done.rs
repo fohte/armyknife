@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
+use std::sync::Arc;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
@@ -8,13 +9,14 @@ use tokio::sync::broadcast;
 use super::session_enrichment::{SessionEnrichmentCache, SessionTaskMetadata};
 use crate::commands::agent::store;
 use crate::commands::agent::types::Session;
+use crate::commands::agent::wait::Lookup;
 use crate::infra::tq::{TqChangeEvent, TqChangeResource, TqEvent};
 
 mod group_updates;
 mod resolution;
 pub(super) use resolution::sessions_for_task;
 pub(super) use resolution::target_views;
-use resolution::{continue_message, failure_reason, wait_resolution};
+use resolution::{continue_message, failure_reason, wait_resolution, with_requested_changes};
 
 pub(super) const CONTINUE_MESSAGE: &str = "The blockers are done. Continue with the task.";
 
@@ -28,6 +30,8 @@ trait WaitMetadataSource {
         &'a self,
         sessions: &'a [Session],
     ) -> impl Future<Output = SessionTaskMetadata> + Send + 'a;
+
+    fn pull_request_states(&self) -> Arc<Lookup>;
 }
 
 impl WaitMetadataSource for SessionEnrichmentCache {
@@ -43,6 +47,10 @@ impl WaitMetadataSource for SessionEnrichmentCache {
         sessions: &'a [Session],
     ) -> impl Future<Output = SessionTaskMetadata> + Send + 'a {
         self.task_metadata(sessions)
+    }
+
+    fn pull_request_states(&self) -> Arc<Lookup> {
+        SessionEnrichmentCache::pull_request_states(self)
     }
 }
 
@@ -182,6 +190,7 @@ async fn handle_waits_from(
         .map(|session| (session.session_id.as_str(), session))
         .collect::<HashMap<_, _>>();
     let (metadata, fresh_task_ids) = metadata_source.fresh_metadata(&waiting_sessions).await;
+    let pull_request_states = metadata_source.pull_request_states();
 
     let mut sibling_context = None;
     let mut failed_task_ids = HashSet::new();
@@ -197,8 +206,9 @@ async fn handle_waits_from(
             .get(&wait.task_id)
             .map(Vec::as_slice)
             .unwrap_or_default();
+        let blockers = with_requested_changes(blockers, wait, session, &pull_request_states);
         let Some(resolution) =
-            wait_resolution(blockers, &wait.targets, wait.registered_at.is_some())
+            wait_resolution(&blockers, &wait.targets, wait.registered_at.is_some())
         else {
             continue;
         };
@@ -218,7 +228,7 @@ async fn handle_waits_from(
         let Some((all_sessions, all_states, all_metadata)) = sibling_context.as_ref() else {
             continue;
         };
-        let target_views = target_views(blockers, &wait.targets);
+        let target_views = target_views(&blockers, &wait.targets);
         let same_task_sessions =
             sessions_for_task(&wait.task_id, all_sessions, all_states, &all_metadata.links);
         let mut same_task_sessions = same_task_sessions;
@@ -408,6 +418,7 @@ mod tests {
     use super::*;
     use crate::commands::agent::tq_session_tasks::SessionTask;
     use crate::commands::agent::types::{Engine, SessionStatus, TmuxInfo};
+    use crate::commands::agent::wait::testing::changes_requested_pull_request;
     use crate::commands::agent::watch_web::actions::resume::{
         RetryResumeError, RetryResumeOutcome,
     };
@@ -433,6 +444,7 @@ mod tests {
     struct StaticMetadataSource {
         task_id: String,
         blockers: Vec<SessionBlockerView>,
+        pull_request_states: Arc<Lookup>,
     }
 
     impl StaticMetadataSource {
@@ -473,6 +485,10 @@ mod tests {
 
         async fn metadata(&self, sessions: &[Session]) -> SessionTaskMetadata {
             self.metadata(sessions)
+        }
+
+        fn pull_request_states(&self) -> Arc<Lookup> {
+            Arc::clone(&self.pull_request_states)
         }
     }
 
@@ -777,7 +793,138 @@ mod tests {
         StaticMetadataSource {
             task_id: "sample-task".to_owned(),
             blockers: vec![blocker(state)],
+            pull_request_states: Arc::default(),
         }
+    }
+
+    const PULL_REQUEST_URL: &str = "https://github.com/sample/project/pull/3";
+
+    /// Changes requested on the pull request of `blocker`, `seconds` after the
+    /// waits of `session` fixtures were registered.
+    fn changes_requested_after(seconds: i64) -> Lookup {
+        let query = crate::infra::github::PrNumberQuery::from_github_url(PULL_REQUEST_URL)
+            .expect("fixture URL should name a pull request");
+        let requested_at = Utc.timestamp_opt(1_234_567 + seconds, 0).unwrap();
+        Lookup {
+            github: HashMap::from([(query, changes_requested_pull_request(requested_at))]),
+            ..Lookup::default()
+        }
+    }
+
+    fn creator(session_id: &str, status: SessionStatus) -> Session {
+        Session {
+            created_pr_urls: vec![PULL_REQUEST_URL.to_owned()],
+            ..session(session_id, status, false)
+        }
+    }
+
+    #[rstest]
+    #[case::requested_after_registration(1, None, true)]
+    #[case::requested_before_registration(-1, None, false)]
+    #[case::requested_between_the_registrations_of_two_creators(1, Some(2), true)]
+    #[tokio::test]
+    async fn changes_requested_ends_only_a_creators_merge_wait_registered_before_it(
+        temp_sessions_dir: TempDir,
+        #[case] seconds: i64,
+        // `None` if the other session did not create the pull request.
+        #[case] other_creator_registered_after: Option<i64>,
+        #[case] ends: bool,
+    ) {
+        let creating = creator("creating-session", SessionStatus::Ended);
+        let other = match other_creator_registered_after {
+            Some(after) => Session {
+                updated_at: creating.updated_at + chrono::Duration::seconds(after),
+                ..creator("other-session", SessionStatus::Stopped)
+            },
+            None => session("other-session", SessionStatus::Stopped, false),
+        };
+        for session in [&creating, &other] {
+            save_wait(
+                temp_sessions_dir.path(),
+                session,
+                "sample-task",
+                PULL_REQUEST_URL,
+            );
+        }
+        let (store_events, _) = tokio::sync::broadcast::channel(8);
+        let runtime = Arc::new(TestRuntime {
+            sessions_dir: temp_sessions_dir.path().to_owned(),
+            calls: Arc::new(Mutex::new(Vec::new())),
+            sent: Mutex::new(Vec::new()),
+            resume_fails: false,
+            send_fails: false,
+            store_events,
+        });
+        let source = StaticMetadataSource {
+            pull_request_states: Arc::new(changes_requested_after(seconds)),
+            ..metadata_source(SessionBlockerState::Waiting)
+        };
+
+        run_wait_handler(temp_sessions_dir.path(), Arc::clone(&runtime), &source).await;
+
+        let waiting_targets = |session_id: &str| {
+            store::watch_web_session_state_from(temp_sessions_dir.path(), session_id)
+                .expect("state should load")
+                .and_then(|state| state.until_done_targets)
+        };
+        let mut resumed = expected_result(
+            store::WatchWebUntilDoneOutcome::Resumed,
+            Utc.timestamp_opt(1_700_000_000, 0).unwrap(),
+            None,
+        );
+        resumed.targets[0].condition = Some(store::WatchWebTargetCondition::ChangesRequested);
+        let still_waiting = Some(vec![PULL_REQUEST_URL.to_owned()]);
+        assert_eq!(
+            (
+                normalize_result_time(latest_result(temp_sessions_dir.path(), "creating-session")),
+                latest_result(temp_sessions_dir.path(), "other-session"),
+                waiting_targets("creating-session"),
+                waiting_targets("other-session"),
+                runtime.calls.lock().unwrap().clone(),
+            ),
+            (
+                ends.then_some(resumed),
+                None,
+                still_waiting.clone().filter(|_| !ends),
+                still_waiting,
+                if ends { vec!["resume", "send"] } else { vec![] },
+            ),
+        );
+    }
+
+    #[rstest]
+    #[case::still_open(
+        SessionBlockerState::Waiting,
+        SessionBlockerState::Resolved,
+        Some(store::WatchWebTargetCondition::ChangesRequested)
+    )]
+    #[case::cleared_by_tq(SessionBlockerState::Resolved, SessionBlockerState::Resolved, None)]
+    #[case::failed_in_tq(SessionBlockerState::Failed, SessionBlockerState::Failed, None)]
+    fn requested_changes_leave_what_tq_has_settled(
+        #[case] in_tq: SessionBlockerState,
+        #[case] state: SessionBlockerState,
+        #[case] condition: Option<store::WatchWebTargetCondition>,
+    ) {
+        let session = creator("sample-session", SessionStatus::Stopped);
+        let wait = store::WatchWebUntilDoneWait {
+            session_id: session.session_id.clone(),
+            task_id: "sample-task".to_owned(),
+            targets: vec![PULL_REQUEST_URL.to_owned()],
+            registered_at: Some(session.updated_at),
+        };
+
+        assert_eq!(
+            with_requested_changes(
+                &[blocker(in_tq)],
+                &wait,
+                &session,
+                &changes_requested_after(1),
+            ),
+            vec![SessionBlockerView {
+                condition,
+                ..blocker(state)
+            }],
+        );
     }
 
     fn approval_blocker(
