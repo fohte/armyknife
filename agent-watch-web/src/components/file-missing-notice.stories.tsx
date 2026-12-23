@@ -4,7 +4,7 @@ import { FileMissingNotice } from '#components/file-missing-notice'
 
 const meta = {
   component: FileMissingNotice,
-  args: { className: 'file-view-missing' },
+  args: { className: 'file-view-message' },
 } satisfies Meta<typeof FileMissingNotice>
 
 export default meta

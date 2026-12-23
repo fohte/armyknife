@@ -1,6 +1,6 @@
 import '#components/file-view.css'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react'
 import type { ThemedToken } from 'shiki/types'
 
 import { FileMissingNotice } from '#components/file-missing-notice'
@@ -15,9 +15,28 @@ import {
   linesAround,
   splitFileLines,
 } from '#file-reference'
+import { cn } from '#lib/utils'
 import type { ReferenceEntry } from '#reference-store'
 
 const MAX_HIGHLIGHTED_BYTES = 200 * 1024
+
+// How many lines an excerpt shows on each side of the referenced ones.
+const EXCERPT_CONTEXT = 3
+// A reference can name any number of lines, and no screen shows more than these.
+const MAX_PENDING_LINES = 100
+
+// The gray lines shown while a file loads, repeated for a longer excerpt.
+const loadingLineStyles: CSSProperties[] = [
+  { width: '58%' },
+  { width: '50%', marginLeft: 20 },
+  { width: '34%', marginLeft: 40 },
+  { width: '44%', marginLeft: 40 },
+  { width: '52%', marginLeft: 40 },
+  { width: '8%', marginLeft: 20 },
+  { width: '4%' },
+  { width: '0%' },
+  { width: '62%' },
+]
 
 const expandIconPath = 'M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7'
 const closeIconPath = 'M18 6 6 18M6 6l12 12'
@@ -70,7 +89,7 @@ function codeRows(
   const fileLines = splitFileLines(content)
   const shown =
     form === 'inline'
-      ? linesAround(fileLines.length, lines, 3)
+      ? linesAround(fileLines.length, lines, EXCERPT_CONTEXT)
       : { start: 1, end: fileLines.length }
   const rows = fileLines
     .slice(shown.start - 1, shown.end)
@@ -106,6 +125,52 @@ function codeRows(
     </div>,
     ...rows.slice(to),
   ]
+}
+
+// Stands in for a file whose content has not arrived, as tall as the excerpt
+// will be.
+function PendingContent({
+  failed,
+  lines,
+}: {
+  failed: boolean
+  lines: LineRange | null
+}) {
+  // The length of the file is not known yet.
+  const { start, end } = linesAround(
+    Number.POSITIVE_INFINITY,
+    lines,
+    EXCERPT_CONTEXT,
+  )
+  const count = Math.min(end - start + 1, MAX_PENDING_LINES)
+  const style: CSSProperties & { '--file-view-lines': number } = {
+    '--file-view-lines': count,
+  }
+  // One element for both states, so that a screen reader announces the failure.
+  return (
+    <div
+      className={cn(
+        'file-view-pending',
+        failed ? 'file-view-message' : 'file-view-loading',
+      )}
+      style={style}
+      role="status"
+      aria-label={failed ? undefined : 'Loading'}
+    >
+      {failed ? (
+        <>
+          <strong>Could not load the file</strong>
+          <div>Close it and open it again to retry.</div>
+        </>
+      ) : (
+        Array.from({ length: count }, (_, line) => (
+          <div key={line}>
+            <span style={loadingLineStyles[line % loadingLineStyles.length]} />
+          </div>
+        ))
+      )}
+    </div>
+  )
 }
 
 export function FileView({
@@ -213,19 +278,25 @@ export function FileView({
         </button>
       </header>
       {missing ? (
-        <FileMissingNotice className="file-view-missing" />
+        <FileMissingNotice className="file-view-message" />
       ) : (
-        // shortcut: loading and a failure both leave the body empty; show each
-        // once it has a design.
         <div
-          className={`file-view-body ${preview ? 'file-view-preview' : 'file-view-code'}`}
+          className={cn(
+            'file-view-body',
+            hasText && (preview ? 'file-view-preview' : 'file-view-code'),
+          )}
           data-status={content?.status ?? 'loading'}
           ref={bodyRef}
           onScroll={(event) => {
             setAway(targetDirection(event.currentTarget))
           }}
         >
-          {text === undefined ? null : preview ? (
+          {text === undefined ? (
+            <PendingContent
+              failed={content?.status === 'failed'}
+              lines={reference.lines}
+            />
+          ) : preview ? (
             <ReferencesAsWritten value>
               <WithoutMarkdownCommands>
                 <MarkdownMessage

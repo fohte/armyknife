@@ -225,6 +225,66 @@ it('shows the referenced line and the lines around it in a card on hover', async
   })
 })
 
+it('keeps the height of the excerpt while loading and after a failure, and loads again when reopened', async () => {
+  // How the server answers for the content; while null, requests are held back.
+  let answer: (() => Response) | null = null
+  const held: ((response: Response) => void)[] = []
+  const respond = (next: () => Response) => {
+    answer = next
+    for (const resolve of held.splice(0)) resolve(next())
+  }
+  vi.stubGlobal('fetch', (url: string) => {
+    if (url === '/api/references') {
+      const files = [{ session_id: 'session-a', path: 'src/notify/retry.ts' }]
+      return Promise.resolve(Response.json({ sessions: [], files }))
+    }
+    return answer === null
+      ? new Promise<Response>((resolve) => {
+          held.push(resolve)
+        })
+      : Promise.resolve(answer())
+  })
+  root.render(
+    messageRow({ type: 'assistant', text: 'See `src/notify/retry.ts:12-14`.' }),
+  )
+  // A click on the element moves no pointer to it, so no hover card, which
+  // would load the file too, is brought up.
+  const click = (selector: string) => {
+    container.querySelector<HTMLElement>(selector)?.click()
+  }
+  const excerpt = () => {
+    const view = container.querySelector('.file-view')
+    const status = view?.querySelector('[role="status"]')
+    return {
+      status: status?.getAttribute('aria-label') ?? status?.textContent,
+      lines: view?.querySelectorAll('.file-view-number').length,
+      height: view?.getBoundingClientRect().height,
+    }
+  }
+  const failure = 'Could not load the fileClose it and open it again to retry.'
+
+  await expect.poll(() => texts('.reference-link').length).toBe(1)
+  click('.reference-link')
+  await expect.poll(() => excerpt().status).toBe('Loading')
+  const loading = excerpt()
+
+  respond(() => new Response(null, { status: 500 }))
+  await expect.poll(() => excerpt().status).toBe(failure)
+  const failed = excerpt()
+
+  click('.file-view-close')
+  await expect.poll(() => excerpt().height).toBeUndefined()
+  answer = () => Response.json({ content: retrySource })
+  click('.reference-link')
+  await expect.poll(() => excerpt().lines).toBe(9)
+  const found = excerpt()
+
+  const height = found.height
+  expect(loading).toEqual({ status: 'Loading', lines: 0, height })
+  expect(failed).toEqual({ status: failure, lines: 0, height })
+  expect(found).toEqual({ status: undefined, lines: 9, height })
+})
+
 it("looks up the paths of a received message in the sender's repository", async () => {
   root.render(
     messageRow({

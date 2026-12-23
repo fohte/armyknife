@@ -126,8 +126,34 @@
 }
 
 /* 20 lines, and the padding around them. */
-.file-view[data-form='inline'] .file-view-body {
+.file-view[data-form='inline'] :is(.file-view-body, .file-view-pending) {
   max-height: 436px;
+}
+
+/* As tall as the lines to come: 21px each, and the padding around them. */
+.file-view-pending {
+  box-sizing: border-box;
+  height: calc(var(--file-view-lines) * 21px + 16px);
+  overflow: hidden;
+}
+
+.file-view[data-form='overlay'] .file-view-pending {
+  height: 100%;
+}
+
+.file-view-loading {
+  padding: 8px 14px;
+}
+
+.file-view-loading > div {
+  display: flex;
+  height: 21px;
+  align-items: center;
+}
+
+.file-view-loading span {
+  height: 10px;
+  background: var(--aw-bg-selected);
 }
 
 .file-view-code {
@@ -192,7 +218,8 @@
   margin-top: 0.75rem;
 }
 
-.file-view-missing {
+/* A file that is gone, or could not be loaded. */
+.file-view-message {
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -203,11 +230,11 @@
   text-align: center;
 }
 
-.file-view-missing > strong {
+.file-view-message > strong {
   font-size: 15px;
 }
 
-.file-view-missing > div {
+.file-view-message > div {
   color: var(--aw-text-muted);
 }
 

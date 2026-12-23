@@ -54,9 +54,14 @@ export const Missing: Story = {
   name: 'The excerpt says that the file no longer exists',
 }
 
-export const NoContent: Story = {
+export const Loading: Story = {
   args: { content: { status: 'loading' } },
-  name: 'Until the content arrives the excerpt is only its header',
+  name: 'Until the content arrives gray lines stand in for the excerpt',
+}
+
+export const Failed: Story = {
+  args: { content: { status: 'failed' } },
+  name: 'The excerpt says that the file could not be loaded',
 }
 
 export const Phone: Story = {
