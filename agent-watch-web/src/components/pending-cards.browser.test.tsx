@@ -434,14 +434,14 @@ it.each([
     card: todo,
     isMobile: false,
     selector: '.chat-todo-footer .aw-button',
-    labels: ['Mark done', 'Reject', 'Later'],
+    labels: ['Mark done', 'Reject'],
   },
   {
     name: 'a phone to-do',
     card: todo,
     isMobile: true,
     selector: '.chat-todo-footer .aw-button',
-    labels: ['Mark done', 'Reject', 'Later'],
+    labels: ['Mark done', 'Reject'],
   },
 ])(
   'uses the pending design button dimensions in $name',
@@ -1082,38 +1082,7 @@ it('marks the line and a session-deferred to-do as later', () => {
     availableActions: [
       { label: 'Mark done', pressed: null },
       { label: 'Reject', pressed: null },
-      { label: '✓ Later', pressed: 'true' },
     ],
-  })
-})
-
-it('outlines the Later control and places it at the right of the desktop row', () => {
-  render(props({ cards: [laterTodo], defaultOpen: true }))
-
-  function getLaterControlStyle() {
-    const laterButton = requireElement(
-      document.querySelector<HTMLButtonElement>('.chat-todo-later'),
-    )
-    const style = getComputedStyle(laterButton)
-    const footer = requireElement(laterButton.closest('.chat-todo-footer'))
-    return {
-      pressed: laterButton.getAttribute('aria-pressed'),
-      borderTopWidth: style.borderTopWidth,
-      borderTopColor: style.borderTopColor,
-      backgroundColor: style.backgroundColor,
-      rightGap: Math.round(
-        footer.getBoundingClientRect().right -
-          laterButton.getBoundingClientRect().right,
-      ),
-    }
-  }
-
-  expect(getLaterControlStyle()).toEqual({
-    pressed: 'true',
-    borderTopWidth: '1px',
-    borderTopColor: 'rgb(161, 161, 170)',
-    backgroundColor: 'rgb(38, 38, 38)',
-    rightGap: 0,
   })
 })
 
@@ -1194,66 +1163,36 @@ it('keeps the attachment preview 10px above the pending proposal actions', async
   expect(getAttachmentGap()).toEqual({ listMarginTop: '0px', gap: 10 })
 })
 
-it('keeps the selected to-do open while Later moves it and toggles back', async () => {
-  const activeProposal: PendingCard = {
-    ...proposal,
-    item: {
-      type: 'proposal',
-      seq: 11,
-      title: 'Choose the sample schedule',
-      summary: 'Select a schedule for the sample flow.',
-      options: proposal.item.type === 'proposal' ? proposal.item.options : [],
-      answer: null,
-      resolved: false,
-      resolution: null,
-      createdAt: '2026-01-01T00:00:00Z',
-      comment: null,
-    },
-  }
+it.each([
+  {
+    button: 'Mark done',
+    selector: '.chat-todo-footer .aw-button--primary',
+    resolution: 'completed',
+  },
+  {
+    button: 'Reject',
+    selector: '.chat-todo-footer .chat-todo-reject',
+    resolution: 'rejected',
+  },
+])('answers a later to-do with $button', async ({ selector, resolution }) => {
   const onAction = vi.fn<ComponentProps<typeof PendingCards>['onAction']>(() =>
     Promise.resolve(true),
   )
-  render(props({ cards: [activeProposal, todo], onAction }))
-  await clickRow(1)
-  await click('.chat-todo-footer .chat-todo-later')
-  render(
-    props({
-      cards: [activeProposal, { ...todo, item: { ...todoItem, folded: true } }],
-      onAction,
-    }),
-  )
+  render(props({ cards: [laterTodo], defaultOpen: true, onAction }))
+  await click(selector)
 
-  function getLaterSelection() {
-    return {
-      expanded: document.querySelector('.pending-card-item-heading > strong')
-        ?.textContent,
-      laterCount: document.querySelector('.pending-cards-later-count')
-        ?.textContent,
-    }
-  }
-
-  expect(getLaterSelection()).toEqual({
-    expanded: 'Check the sample result',
-    laterCount: '· 1 later',
-  })
-  await click('.chat-todo-footer .chat-todo-later')
-  render(props({ cards: [activeProposal, todo], onAction, defaultOpen: true }))
-
-  function getWaitingSelection() {
-    return {
-      expanded: document.querySelector('.pending-card-item-heading > strong')
-        ?.textContent,
-      laterCount: document.querySelector('.pending-cards-later-count')
-        ?.textContent,
-    }
-  }
-  expect(getWaitingSelection()).toEqual({
-    expanded: 'Check the sample result',
-    laterCount: undefined,
-  })
   expect(onAction.mock.calls).toEqual([
-    ['todos/2/fold', { folded: true }, undefined, undefined],
-    ['todos/2/fold', { folded: false }, undefined, undefined],
+    [
+      'todos/8/resolve',
+      {
+        resolution,
+        comment: null,
+        expectedTitle: 'Check the sample result',
+        expectedDetail: 'Open the sample result and review it.',
+      },
+      undefined,
+      undefined,
+    ],
   ])
 })
 

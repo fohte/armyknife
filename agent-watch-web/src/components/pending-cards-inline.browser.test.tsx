@@ -332,24 +332,13 @@ it('opens the next later item after one opened by hand is answered', async () =>
   })
 })
 
-it('keeps the item open through Later while something still waits', async () => {
-  let later = false
-  const view = () => {
-    render({
-      cards: [todo(1, { folded: later }), todo(2)],
-      onAction: () => {
-        later = !later
-        view()
-        return Promise.resolve(true)
-      },
-    })
-  }
-  view()
+it('keeps the item open while it turns later and back', async () => {
+  render({ cards: [todo(1), todo(2)] })
   await click('.pending-cards-line')
   await click('.pending-card-row-trigger')
   const states = []
-  for (let time = 0; time < 2; time++) {
-    await click('.chat-todo-later')
+  for (const folded of [true, false]) {
+    render({ cards: [todo(1, { folded }), todo(2)] })
     states.push(shown())
   }
 
@@ -359,16 +348,10 @@ it('keeps the item open through Later while something still waits', async () => 
   ])
 })
 
-it('closes once Later is pressed on the one waiting item', async () => {
-  render({
-    cards: [todo(1)],
-    onAction: () => {
-      render({ cards: [todo(1, { folded: true })] })
-      return Promise.resolve(true)
-    },
-  })
+it('closes once the one waiting item turns later', async () => {
+  render({ cards: [todo(1)] })
   await click('.pending-cards-line')
-  await click('.chat-todo-later')
+  render({ cards: [todo(1, { folded: true })] })
 
   expect(shown()).toEqual(closedLater)
 })

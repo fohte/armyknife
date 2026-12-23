@@ -24,7 +24,7 @@ Read a JSON object from stdin with a required title and optional detail and fold
   "folded": true
 }
 
-Set folded to true when the user needs to check the task later. It starts folded and is marked as added folded in watch-web.
+Set folded to true when the user needs to check the task later. watch-web lists it last in the pending list above the reply field, marked "later · set by the session".
 
 When `agent.delegated_request_notification` is configured and this session has an available parent, a delegated session forwards the request. Otherwise, it is recorded. After forwarding, wait for the parent to respond, then end this turn.
 

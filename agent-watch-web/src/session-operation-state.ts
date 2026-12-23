@@ -9,10 +9,6 @@ import type {
 
 type PendingCardOperation = Extract<
   SessionOperation,
-  { type: 'proposal_answer' | 'todo_resolve' | 'todo_fold' }
->
-type PendingCardResolutionOperation = Extract<
-  SessionOperation,
   { type: 'proposal_answer' | 'todo_resolve' }
 >
 
@@ -30,7 +26,7 @@ function isPendingCardForOperation(
 
 function isPendingMessageForOperation(
   message: ChatItem,
-  operation: PendingCardResolutionOperation,
+  operation: PendingCardOperation,
 ) {
   if (operation.type === 'proposal_answer') {
     return (
@@ -48,7 +44,7 @@ function isPendingMessageForOperation(
 
 function hasPendingCardForOperation(
   conversation: ConversationResponse,
-  operation: PendingCardResolutionOperation,
+  operation: PendingCardOperation,
 ) {
   // Empty pending-card lists are omitted from the messages response.
   return (
@@ -140,14 +136,9 @@ function updateChatItems(
 export function applyConversationOperation(
   conversation: ConversationResponse,
   operation: SessionOperation,
-  conversationSessionId?: string,
 ): ConversationResponse {
   let messages = conversation.messages
   let total = conversation.total
-  let pendingDescendantCards = conversation.pendingDescendantCards
-  const ownsOperation =
-    conversationSessionId === undefined ||
-    operation.sessionId === conversationSessionId
   switch (operation.type) {
     case 'message': {
       const messageCountBefore = operation.messageCountBefore
@@ -215,22 +206,6 @@ export function applyConversationOperation(
     case 'proposal_answer':
     case 'todo_resolve':
       break
-    case 'todo_fold':
-      if (ownsOperation) {
-        messages = updateChatItems(messages, (message) =>
-          message.type === 'todo' && message.seq === operation.seq
-            ? { ...message, folded: operation.folded }
-            : message,
-        )
-      }
-      pendingDescendantCards = pendingDescendantCards?.map((card) =>
-        card.sessionId === operation.sessionId &&
-        card.item.type === 'todo' &&
-        card.item.seq === operation.seq
-          ? { ...card, item: { ...card.item, folded: operation.folded } }
-          : card,
-      )
-      break
     case 'permission_retry':
       messages = updateChatItems(messages, (message) =>
         message.type === 'permission_denied' && message.seq === operation.seq
@@ -252,7 +227,6 @@ export function applyConversationOperation(
     ...conversation,
     messages,
     total,
-    ...(pendingDescendantCards === undefined ? {} : { pendingDescendantCards }),
     hasUnansweredProposal: messages.some(
       (message) =>
         message.type === 'proposal' &&
@@ -277,22 +251,12 @@ export function isConversationOperationConfirmed(
   if (
     conversationSessionId !== undefined &&
     operation.sessionId !== conversationSessionId &&
-    (operation.type === 'proposal_answer' ||
-      operation.type === 'todo_resolve' ||
-      operation.type === 'todo_fold')
+    (operation.type === 'proposal_answer' || operation.type === 'todo_resolve')
   ) {
-    const card = conversation.pendingDescendantCards?.find((pendingCard) =>
-      isPendingCardForOperation(pendingCard, operation),
-    )
-    if (
-      operation.type === 'proposal_answer' ||
-      operation.type === 'todo_resolve'
-    ) {
-      return card === undefined
-    }
     return (
-      card?.item.type === 'todo' &&
-      (card.item.folded ?? false) === operation.folded
+      conversation.pendingDescendantCards?.some((card) =>
+        isPendingCardForOperation(card, operation),
+      ) !== true
     )
   }
   switch (operation.type) {
@@ -330,13 +294,6 @@ export function isConversationOperationConfirmed(
     case 'proposal_answer':
     case 'todo_resolve':
       return !hasPendingCardForOperation(conversation, operation)
-    case 'todo_fold':
-      return conversation.messages.some(
-        (message) =>
-          message.type === 'todo' &&
-          message.seq === operation.seq &&
-          (message.folded ?? false) === operation.folded,
-      )
     case 'permission':
       return (
         (actions !== null &&
@@ -461,7 +418,6 @@ export function requiresStateConfirmation(operation: SessionOperation) {
     operation.type === 'answer' ||
     operation.type === 'proposal_answer' ||
     operation.type === 'todo_resolve' ||
-    operation.type === 'todo_fold' ||
     operation.type === 'permission' ||
     operation.type === 'permission_retry' ||
     operation.type === 'permission_dismiss'

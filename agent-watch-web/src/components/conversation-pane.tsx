@@ -200,7 +200,7 @@ export function ConversationPane({
   const [optimisticConversation, dispatchConversationOperation] = useOptimistic(
     conversation,
     (current, operation: SessionOperation) =>
-      applyConversationOperation(current, operation, session.id),
+      applyConversationOperation(current, operation),
   )
   const pendingConversationOperations = useMemo(
     () =>
@@ -208,8 +208,7 @@ export function ConversationPane({
         if (operation.sessionId === session.id) return true
         if (
           operation.type !== 'proposal_answer' &&
-          operation.type !== 'todo_resolve' &&
-          operation.type !== 'todo_fold'
+          operation.type !== 'todo_resolve'
         ) {
           return false
         }
@@ -240,10 +239,10 @@ export function ConversationPane({
     () =>
       pendingConversationOperations.reduce(
         (current, { operation }) =>
-          applyConversationOperation(current, operation, session.id),
+          applyConversationOperation(current, operation),
         optimisticConversation,
       ),
-    [optimisticConversation, pendingConversationOperations, session.id],
+    [optimisticConversation, pendingConversationOperations],
   )
   const cards = useConversationCards({
     sessionId: session.id,

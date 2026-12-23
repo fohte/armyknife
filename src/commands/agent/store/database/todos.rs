@@ -250,33 +250,6 @@ pub(super) fn pending_agent_todos_for_sessions_from_connection(
     rows.map(|row| decode_agent_todo(row?)).collect()
 }
 
-pub(crate) fn set_agent_todo_folded(
-    sessions_dir: &Path,
-    session_id: &str,
-    seq: i64,
-    folded: bool,
-) -> Result<bool> {
-    validate_session_id(session_id)?;
-    let mut connection = open_connection(sessions_dir)?;
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let pending: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM agent_todo
-         WHERE session_id = ?1 AND seq = ?2 AND completed_at IS NULL)",
-        params![session_id, seq],
-        |row| row.get(0),
-    )?;
-    let changed = transaction.execute(
-        "UPDATE agent_todo SET folded = ?1
-         WHERE session_id = ?2 AND seq = ?3 AND completed_at IS NULL AND folded != ?1",
-        params![folded, session_id, seq],
-    )?;
-    if changed > 0 {
-        bump_session_revision(&transaction, session_id)?;
-    }
-    transaction.commit()?;
-    Ok(pending)
-}
-
 #[cfg(test)]
 pub(crate) fn resolve_agent_todo(
     sessions_dir: &Path,
@@ -359,7 +332,7 @@ mod tests {
     use super::{
         AgentTodo, TodoResolution, add_agent_todo, agent_todos, lock_agent_todo_resolution,
         open_connection, resolve_agent_todo, resolve_agent_todo_at,
-        resolve_agent_todo_at_with_reason, set_agent_todo_folded,
+        resolve_agent_todo_at_with_reason,
     };
     use crate::commands::agent::store::WatchWebReadStore;
     use crate::commands::agent::store::session_store_revision_from;
@@ -725,35 +698,6 @@ mod tests {
                 withdrawal_reason: None,
                 comment: None,
             }],
-        );
-    }
-
-    #[rstest]
-    fn folded_todo_state_persists_without_losing_its_added_marker(sessions_dir: TempDir) {
-        create_session(sessions_dir.path(), "session-a");
-        let seq = add_agent_todo(sessions_dir.path(), "session-a", "Check later", None, true)
-            .expect("folded todo should save");
-        let before =
-            session_store_revision_from(sessions_dir.path()).expect("revision should load");
-
-        let unchanged = set_agent_todo_folded(sessions_dir.path(), "session-a", seq, true)
-            .expect("existing todo should remain folded");
-        let changed = set_agent_todo_folded(sessions_dir.path(), "session-a", seq, false)
-            .expect("existing todo should unfold");
-        let after = session_store_revision_from(sessions_dir.path()).expect("revision should load");
-        let todo = agent_todos(sessions_dir.path(), "session-a")
-            .expect("todo should load")
-            .into_iter()
-            .next();
-
-        assert_eq!(
-            (
-                unchanged,
-                changed,
-                after - before,
-                todo.map(|todo| (todo.folded, todo.added_folded))
-            ),
-            (true, true, 1, Some((false, true))),
         );
     }
 

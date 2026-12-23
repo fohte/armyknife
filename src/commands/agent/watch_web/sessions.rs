@@ -3781,7 +3781,15 @@ mod tests {
         )
         .unwrap();
         record_delta!();
-        store::set_agent_todo_folded_from(sessions_dir.path(), session_id, todo_seq, true).unwrap();
+        store::edit_agent_todo_from(
+            sessions_dir.path(),
+            session_id,
+            todo_seq,
+            "fixture edited todo",
+            Some("fixture edited details"),
+            true,
+        )
+        .unwrap();
         record_delta!();
         store::resolve_agent_todo_from(
             sessions_dir.path(),

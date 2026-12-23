@@ -478,17 +478,6 @@ const requests: {
     body: { resolution: 'rejected', comment: 'Not needed' },
   },
   {
-    name: 'fold todo',
-    operation: {
-      type: 'todo_fold',
-      sessionId: 'test-session',
-      seq: 4,
-      folded: true,
-    },
-    path: 'todos/4/fold',
-    body: { folded: true },
-  },
-  {
     name: 'approve permission',
     operation: {
       type: 'permission',
@@ -836,17 +825,6 @@ const operationFactories: [
     },
   ],
   [
-    'todo fold',
-    'todos/4/fold',
-    { folded: true },
-    {
-      type: 'todo_fold',
-      sessionId: session.id,
-      seq: 4,
-      folded: true,
-    },
-  ],
-  [
     'permission approval',
     'permission/approve',
     { requestId: 'permission-request' },
@@ -1028,13 +1006,6 @@ it('keeps confirmation waiters distinct for different target values', () => {
     ...completedTodo,
     resolution: 'rejected',
   }
-  const foldedTodo: SessionOperation = {
-    type: 'todo_fold',
-    sessionId: session.id,
-    seq: 4,
-    folded: true,
-  }
-  const unfoldedTodo: SessionOperation = { ...foldedTodo, folded: false }
   const previewA: SessionOperation = {
     type: 'command_preview',
     sessionId: session.id,
@@ -1074,8 +1045,6 @@ it('keeps confirmation waiters distinct for different target values', () => {
     sessionOperationKey(titleB),
     sessionOperationKey(completedTodo),
     sessionOperationKey(rejectedTodo),
-    sessionOperationKey(foldedTodo),
-    sessionOperationKey(unfoldedTodo),
     sessionOperationKey(previewA),
     sessionOperationKey(previewB),
     sessionOperationKey(waitTargetsA),
@@ -1090,8 +1059,6 @@ it('keeps confirmation waiters distinct for different target values', () => {
     'test-session:title:Title B',
     'test-session:todo_resolve:4:completed:',
     'test-session:todo_resolve:4:rejected:',
-    'test-session:todo_fold:4:true',
-    'test-session:todo_fold:4:false',
     'test-session:command_preview:["Run `! printf a`.",["printf a"]]',
     'test-session:command_preview:["Run `! printf a`.",["printf b"]]',
     `${session.id}:later_until_done:["https://github.com/example-org/sample-repository/pull/23","task-a"]`,
@@ -1676,24 +1643,6 @@ const conversationReducerCases: [
     conversation,
   ],
   [
-    'folds a todo',
-    {
-      type: 'todo_fold',
-      sessionId: session.id,
-      seq: 4,
-      folded: true,
-    },
-    {
-      ...conversation,
-      messages: [
-        questionMessage,
-        proposalMessage,
-        { ...todoMessage, folded: true },
-        deniedMessage,
-      ],
-    },
-  ],
-  [
     'resolves a denied action retry',
     { type: 'permission_retry', sessionId: session.id, seq: 5 },
     {
@@ -1730,27 +1679,6 @@ it.each(conversationReducerCases)(
   },
 )
 
-it('confirms a todo fold after the server returns its saved state', () => {
-  const operation: SessionOperation = {
-    type: 'todo_fold',
-    sessionId: session.id,
-    seq: 4,
-    folded: true,
-  }
-  const serverConversation = {
-    ...conversation,
-    messages: conversation.messages.map((message) =>
-      message.type === 'todo' ? { ...message, folded: true } : message,
-    ),
-  }
-
-  expect(readTodoFoldConfirmationState(operation, serverConversation)).toEqual({
-    optimisticTodo: { ...todoMessage, folded: true },
-    confirmed: true,
-    requiresConfirmation: true,
-  })
-})
-
 it('keeps an own pending proposal hidden without changing a same-sequence child card', () => {
   const childCard: PendingCard = {
     sessionId: 'child-session',
@@ -1775,9 +1703,7 @@ it('keeps an own pending proposal hidden without changing a same-sequence child 
     comment: 'Use the first option.',
   }
 
-  expect(
-    applyConversationOperation(conversationWithCards, operation, session.id),
-  ).toEqual({
+  expect(applyConversationOperation(conversationWithCards, operation)).toEqual({
     ...conversationWithCards,
     pendingDescendantCards: [ownCard, childCard],
   })
@@ -1802,9 +1728,9 @@ it('keeps an own pending to-do hidden until its resolution is confirmed', () => 
     comment: 'Finished the fixture task.',
   }
 
-  expect(
-    applyConversationOperation(conversationWithCards, operation, session.id),
-  ).toEqual(conversationWithCards)
+  expect(applyConversationOperation(conversationWithCards, operation)).toEqual(
+    conversationWithCards,
+  )
 })
 
 it('keeps a child proposal in the list while it is being answered', () => {
@@ -1831,43 +1757,9 @@ it('keeps a child proposal in the list while it is being answered', () => {
     comment: null,
   }
 
-  expect(
-    applyConversationOperation(conversationWithCards, operation, session.id),
-  ).toEqual(conversationWithCards)
-})
-
-it('folds a child to-do without changing an own to-do with the same sequence', () => {
-  const ownCard: PendingCard = {
-    sessionId: session.id,
-    sessionTitle: session.title,
-    own: true,
-    item: { ...todoMessage, createdAt: '2026-01-01T00:00:00Z' },
-  }
-  const childCard: PendingCard = {
-    sessionId: 'child-session',
-    sessionTitle: 'Child task',
-    item: { ...todoMessage, createdAt: '2026-01-01T00:01:00Z' },
-  }
-  const conversationWithCards = {
-    ...conversation,
-    pendingDescendantCards: [ownCard, childCard],
-  }
-  const operation: SessionOperation = {
-    type: 'todo_fold',
-    sessionId: childCard.sessionId,
-    seq: todoMessage.seq,
-    folded: true,
-  }
-
-  expect(
-    applyConversationOperation(conversationWithCards, operation, session.id),
-  ).toEqual({
-    ...conversationWithCards,
-    pendingDescendantCards: [
-      ownCard,
-      { ...childCard, item: { ...childCard.item, folded: true } },
-    ],
-  })
+  expect(applyConversationOperation(conversationWithCards, operation)).toEqual(
+    conversationWithCards,
+  )
 })
 
 it('keeps a child to-do in the list while it is being resolved', () => {
@@ -1894,9 +1786,9 @@ it('keeps a child to-do in the list while it is being resolved', () => {
     comment: null,
   }
 
-  expect(
-    applyConversationOperation(conversationWithCards, operation, session.id),
-  ).toEqual(conversationWithCards)
+  expect(applyConversationOperation(conversationWithCards, operation)).toEqual(
+    conversationWithCards,
+  )
 })
 
 const childCardConfirmationCases: {
@@ -1979,50 +1871,6 @@ const childCardConfirmationCases: {
     ],
     expected: false,
   },
-  {
-    name: 'confirms Later after the child card has the saved folded state',
-    operation: {
-      type: 'todo_fold',
-      sessionId: 'child-session',
-      seq: todoMessage.seq,
-      folded: true,
-    },
-    cards: [
-      {
-        sessionId: session.id,
-        sessionTitle: session.title,
-        own: true,
-        item: { ...todoMessage, createdAt: '2026-01-01T00:00:00Z' },
-      },
-      {
-        sessionId: 'child-session',
-        sessionTitle: 'Child task',
-        item: {
-          ...todoMessage,
-          folded: true,
-          createdAt: '2026-01-01T00:01:00Z',
-        },
-      },
-    ],
-    expected: true,
-  },
-  {
-    name: 'does not confirm Later while the child card has the old folded state',
-    operation: {
-      type: 'todo_fold',
-      sessionId: 'child-session',
-      seq: todoMessage.seq,
-      folded: true,
-    },
-    cards: [
-      {
-        sessionId: 'child-session',
-        sessionTitle: 'Child task',
-        item: { ...todoMessage, createdAt: '2026-01-01T00:00:00Z' },
-      },
-    ],
-    expected: false,
-  },
 ]
 
 it.each(childCardConfirmationCases)(
@@ -2038,22 +1886,6 @@ it.each(childCardConfirmationCases)(
     ).toBe(expected)
   },
 )
-
-function readTodoFoldConfirmationState(
-  operation: SessionOperation,
-  serverConversation: ConversationResponse,
-) {
-  return {
-    optimisticTodo: applyConversationOperation(conversation, operation)
-      .messages[2],
-    confirmed: isConversationOperationConfirmed(
-      serverConversation,
-      operation,
-      null,
-    ),
-    requiresConfirmation: requiresStateConfirmation(operation),
-  }
-}
 
 it('replaces an optimistic message when the server returns it', () => {
   const operation: SessionOperation = {

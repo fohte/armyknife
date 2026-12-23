@@ -400,8 +400,6 @@ function renderMessageContent({
         title={message.title}
         detail={message.detail}
         {...(imageSources === undefined ? {} : { imageSources })}
-        folded={message.folded ?? false}
-        addedFolded={message.addedFolded ?? false}
         resolution={message.resolution}
         {...(message.sessionEndedAt === undefined
           ? {}
@@ -418,14 +416,6 @@ function renderMessageContent({
               expectedDetail: message.detail,
               ...(attachments === undefined ? {} : { attachments }),
             },
-            undefined,
-            message.sourceSession?.id,
-          )
-        }
-        onFold={(folded) =>
-          onAction(
-            `todos/${String(message.seq)}/fold`,
-            { folded },
             undefined,
             message.sourceSession?.id,
           )
