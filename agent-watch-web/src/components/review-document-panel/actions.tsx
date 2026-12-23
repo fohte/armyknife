@@ -178,7 +178,12 @@ export function ReviewDocumentActions({
             </span>
           )}
           {isMobile ? null : (
-            <button disabled={!canSave || busy} type="button" onClick={onSave}>
+            <button
+              className="review-document-save"
+              disabled={!canSave || busy}
+              type="button"
+              onClick={onSave}
+            >
               Save
             </button>
           )}
