@@ -1840,21 +1840,13 @@ it('shows no milestone for a new issue draft', () => {
   ).toEqual(['Labels', 'Assignees', 'Parent issue', 'Sub-issues'])
 })
 
-it.each([
-  { name: 'a name', typed: 'Next release', milestone: 'Next release' },
-  { name: 'nothing', typed: '', milestone: null },
-  { name: 'only spaces', typed: '   ', milestone: null },
-  {
-    name: 'a padded name',
-    typed: '  Next release  ',
-    milestone: 'Next release',
-  },
-])('saves the milestone when $name is typed', async ({ typed, milestone }) => {
+/** Renders an editable existing issue and returns what each Save sends. */
+function renderMilestoneEditor(initialMilestone: string | null) {
   const savedFrontmatter: JsonValue[] = []
 
   function Harness() {
     const [frontmatter, setFrontmatter] = useState<JsonValue>({
-      milestone: 'Quarterly maintenance',
+      milestone: initialMilestone,
       submit: false,
     })
     return (
@@ -1870,6 +1862,20 @@ it.each([
 
   root = createRoot(container)
   act(() => root?.render(<Harness />))
+  return savedFrontmatter
+}
+
+it.each([
+  { name: 'a name', typed: 'Next release', milestone: 'Next release' },
+  { name: 'nothing', typed: '', milestone: null },
+  { name: 'only spaces', typed: '   ', milestone: null },
+  {
+    name: 'a padded name',
+    typed: '  Next release  ',
+    milestone: 'Next release',
+  },
+])('saves the milestone when $name is typed', async ({ typed, milestone }) => {
+  const savedFrontmatter = renderMilestoneEditor('Quarterly maintenance')
 
   await act(async () => {
     await page.getByRole('textbox', { name: 'Milestone' }).fill(typed)
@@ -1882,26 +1888,7 @@ it.each([
 })
 
 it('keeps a typed space in the milestone until the field is left', async () => {
-  const savedFrontmatter: JsonValue[] = []
-
-  function Harness() {
-    const [frontmatter, setFrontmatter] = useState<JsonValue>({
-      milestone: null,
-      submit: false,
-    })
-    return (
-      <ReviewDocumentPanel
-        summary={milestoneSummary}
-        frontmatter={frontmatter}
-        body="Fixture issue body."
-        onFrontmatterChange={setFrontmatter}
-        onSave={() => savedFrontmatter.push(frontmatter)}
-      />
-    )
-  }
-
-  root = createRoot(container)
-  act(() => root?.render(<Harness />))
+  const savedFrontmatter = renderMilestoneEditor(null)
   const input = queryRequiredElement('input[aria-label="Milestone"]')
 
   await act(async () => {
