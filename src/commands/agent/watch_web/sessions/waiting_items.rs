@@ -20,7 +20,7 @@ use crate::commands::agent::user_turn::UserTurnKind;
 pub(super) struct WaitingItem {
     kind: SessionKind,
     /// When the wait started; the session's last conversation activity where that is not recorded.
-    since: DateTime<Utc>,
+    pub(super) since: DateTime<Utc>,
     #[serde(skip_serializing_if = "Option::is_none")]
     title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

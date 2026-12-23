@@ -1689,6 +1689,189 @@ mod tests {
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
 
+    fn old_todo(source: &mut TestSessionSource) {
+        source
+            .unanswered_todo_titles
+            .insert("child-session".to_string(), "Check the page".to_string());
+    }
+
+    fn old_proposal(source: &mut TestSessionSource) {
+        source
+            .unanswered_proposal_titles
+            .insert("child-session".to_string(), "Sample proposal".to_string());
+    }
+
+    fn user_status(source: &mut TestSessionSource, set_at: Option<i64>) {
+        source.sessions[0].agent_status = Some(AgentStatus {
+            kind: "fixture_user_status".to_string(),
+            note: "Check the sample page.".to_string(),
+            set_at: set_at.map(|seconds| Utc.timestamp_opt(seconds, 0).unwrap()),
+            wait: None,
+        });
+        source.agent_statuses.insert(
+            "fixture_user_status".to_string(),
+            AgentStatusConfig {
+                state: AgentStatusState::User,
+            },
+        );
+    }
+
+    fn permission_wait(source: &mut TestSessionSource) {
+        source.sessions[0]
+            .pending_permission_agent_ids
+            .insert(MAIN_THREAD_AGENT_KEY.to_string());
+    }
+
+    fn crit_review(source: &mut TestSessionSource) {
+        source.sessions[0].status = SessionStatus::WaitingInput;
+        source.sessions[0].crit_urls = vec!["http://127.0.0.1:6000".to_string()];
+    }
+
+    fn question_wait(source: &mut TestSessionSource) {
+        source.sessions[0].current_tool_name = Some("AskUserQuestion".to_string());
+    }
+
+    fn plan_wait(source: &mut TestSessionSource) {
+        source.sessions[0].current_tool_name = Some("ExitPlanMode".to_string());
+    }
+
+    fn failure(source: &mut TestSessionSource) {
+        source.sessions[0].status = SessionStatus::Failed;
+    }
+
+    fn until_done_later(
+        source: &mut TestSessionSource,
+        registered_at: Option<i64>,
+        activity_snapshot: i64,
+    ) {
+        let at = |seconds| Utc.timestamp_opt(seconds, 0).unwrap();
+        let state = &mut source.web_states[0];
+        state.later_until = None;
+        state.activity_snapshot = Some(at(activity_snapshot));
+        state.until_done_task_id = Some("task-id".to_string());
+        state.until_done_targets = Some(vec!["sample-task-id".to_string()]);
+        state.until_done_registered_at = registered_at.map(at);
+        source.task_blockers.insert(
+            "task-id".to_string(),
+            vec![SessionBlockerView {
+                kind: SessionBlockerKind::TqTask,
+                title: "Sample prerequisite".to_string(),
+                url: None,
+                state: SessionBlockerState::Waiting,
+                condition: None,
+                references: vec!["sample-task-id".to_string()],
+            }],
+        );
+    }
+
+    /// `category` and `categoryWhenNotLater` of the fixture's session.
+    async fn session_categories(mut source: TestSessionSource) -> serde_json::Value {
+        source.all_sessions[0] = source.sessions[0].clone();
+        let (_, response) = sessions_response(source).await;
+        let session = &response["sessions"][0];
+        serde_json::json!([session["category"], session["categoryWhenNotLater"]])
+    }
+
+    // The fixture's session was last updated at 1000, when its to-dos and proposals were made too.
+    #[rstest]
+    #[case::todo_from_before(old_todo, Some(1_050), 1_000, "later")]
+    #[case::todo_from_after(old_todo, Some(950), 1_000, "needs_action")]
+    #[case::proposal_from_before(old_proposal, Some(1_050), 1_000, "later")]
+    #[case::proposal_from_after(old_proposal, Some(950), 1_000, "needs_action")]
+    #[case::unrecorded_registration_and_older_todo(old_todo, None, 1_000, "later")]
+    #[case::unrecorded_registration_and_newer_todo(old_todo, None, 900, "needs_action")]
+    #[case::status_from_before(|source: &mut TestSessionSource| user_status(source, Some(1_000)), Some(1_050), 900, "later")]
+    #[case::status_from_after(|source: &mut TestSessionSource| user_status(source, Some(1_060)), Some(1_050), 1_000, "needs_action")]
+    #[case::undated_status_without_activity(|source: &mut TestSessionSource| user_status(source, None), Some(950), 1_000, "later")]
+    #[case::undated_status_with_activity(|source: &mut TestSessionSource| user_status(source, None), Some(1_050), 900, "needs_action")]
+    #[case::permission_without_activity(permission_wait, Some(950), 1_000, "later")]
+    #[case::permission_with_activity(permission_wait, Some(1_050), 900, "needs_action")]
+    #[case::question_with_activity(question_wait, Some(1_050), 900, "needs_action")]
+    #[case::plan_with_activity(plan_wait, Some(1_050), 900, "needs_action")]
+    #[case::failure_with_activity(failure, Some(1_050), 900, "needs_action")]
+    #[case::crit_review(crit_review, Some(950), 900, "later")]
+    #[tokio::test]
+    async fn until_done_later_returns_only_for_what_was_asked_after_registration(
+        mut source: TestSessionSource,
+        #[case] ask: fn(&mut TestSessionSource),
+        #[case] registered_at: Option<i64>,
+        #[case] activity_snapshot: i64,
+        #[case] expected: &str,
+    ) {
+        until_done_later(&mut source, registered_at, activity_snapshot);
+        ask(&mut source);
+
+        assert_eq!(
+            session_categories(source).await,
+            serde_json::json!([expected, "needs_action"]),
+        );
+    }
+
+    #[rstest]
+    #[case::without_activity(1_000, "later")]
+    #[case::with_activity(900, "needs_action")]
+    #[tokio::test]
+    async fn until_done_later_returns_for_an_interrupt_with_activity(
+        mut source: TestSessionSource,
+        #[case] activity_snapshot: i64,
+        #[case] expected: &str,
+    ) {
+        until_done_later(&mut source, Some(1_050), activity_snapshot);
+        let (_dir, path) = write_transcript(&[serde_json::json!({
+            "type": "user",
+            "message": {"content": "[Request interrupted by user]"},
+        })]);
+        source.sessions[0].status = SessionStatus::Running;
+        source.sessions[0].transcript_path = Some(path);
+
+        assert_eq!(
+            session_categories(source).await,
+            serde_json::json!([expected, "needs_action"]),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn until_done_later_keeps_a_running_session_with_a_new_user_status(
+        mut source: TestSessionSource,
+    ) {
+        until_done_later(&mut source, Some(1_050), 900);
+        user_status(&mut source, Some(1_060));
+        source.sessions[0].status = SessionStatus::Running;
+
+        assert_eq!(
+            session_categories(source).await,
+            serde_json::json!(["later", "in_progress"]),
+        );
+    }
+
+    #[rstest]
+    #[case::started_before(1_000_000_000_000, "later")]
+    #[case::started_after(1_060_000_000_000, "needs_action")]
+    #[case::start_unrecorded(0, "needs_action")]
+    #[tokio::test]
+    async fn until_done_later_returns_for_a_draft_review_started_after_registration(
+        mut source: TestSessionSource,
+        #[case] started_at_nanos: i64,
+        #[case] expected: &str,
+    ) {
+        until_done_later(&mut source, Some(1_050), 1_000);
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("fixture-draft.md");
+        std::fs::write(&path, "fixture").unwrap();
+        let _lock = crate::shared::human_in_the_loop::LockGuard::acquire(&path).unwrap();
+        source.sessions[0].status = SessionStatus::Running;
+        source.sessions[0].pending_human_review_ids.insert(format!(
+            "fixture-review\0v2\0{started_at_nanos}\0{}\0",
+            path.display()
+        ));
+
+        assert_eq!(
+            session_categories(source).await,
+            serde_json::json!([expected, "in_progress"]),
+        );
+    }
+
     #[rstest]
     #[tokio::test]
     async fn sessions_feed_exposes_resolved_targets_until_the_event_handler_resumes_the_session(
@@ -3597,7 +3780,7 @@ mod tests {
         );
 
         let mut expected = expected_response(
-            "needs_action",
+            "later",
             Some("1970-01-01T01:18:20Z"),
             true,
             ExpectedSessionDetails {
@@ -4109,13 +4292,14 @@ mod tests {
         mut source: TestSessionSource,
     ) {
         source.sessions[0].status = SessionStatus::Running;
+        source.web_states[0].later_until = None;
         source
             .unanswered_todo_titles
             .insert("child-session".to_string(), "Check the page".to_string());
 
         let mut expected = expected_response(
             "needs_action",
-            Some("1970-01-01T01:18:20Z"),
+            None,
             true,
             ExpectedSessionDetails {
                 kind: Some("Todo"),
@@ -4436,7 +4620,7 @@ mod tests {
             .insert("child-session".to_string(), "Check the page".to_string());
 
         let mut expected = expected_response(
-            "needs_action",
+            "later",
             Some("1970-01-01T01:18:20Z"),
             true,
             ExpectedSessionDetails {

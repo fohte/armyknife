@@ -163,7 +163,6 @@ pub(super) async fn session_views<S: SessionSource>(
                 TodoLaterCategoryContext {
                     turn,
                     needs_action,
-                    has_unanswered_todo: todo_title.is_some(),
                     has_folded_todo: folded_todo_summary.is_some(),
                     has_running_background_task,
                     agent_status_state,
@@ -171,17 +170,33 @@ pub(super) async fn session_views<S: SessionSource>(
                     now,
                 },
             );
-            let blocker_needs_action = needs_action
-                || turn.is_some_and(|kind| {
-                    kind != UserTurnKind::AgentStatus
-                        || agent_status_state == Some(config::AgentStatusState::User)
-                })
-                || session.is_current_tool_named("ExitPlanMode");
+            let stored_items = snapshot
+                .stored_waiting_items
+                .get(&session.session_id)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let documents = review_documents
+                .get(&session.session_id)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let asks_since_until_done = state.is_some_and(|state| {
+                until_done::asks_since_registration(
+                    state,
+                    session,
+                    turn,
+                    interrupted,
+                    agent_status_state,
+                    stored_items
+                        .iter()
+                        .map(|item| Some(item.since))
+                        .chain(documents.iter().map(|document| document.since)),
+                )
+            });
             let (mut category, mut category_when_not_later) = categories_with_blockers(
                 category,
                 category_when_not_later,
                 &category_blocker_summary,
-                blocker_needs_action,
+                asks_since_until_done,
                 until_done_targets.is_some(),
                 state.is_some_and(|state| state.blocker_later_disabled),
             );
@@ -240,10 +255,6 @@ pub(super) async fn session_views<S: SessionSource>(
                 .signed_duration_since(last_conversation_activity_at)
                 .num_seconds()
                 .max(0) as u64;
-            let documents = review_documents
-                .get(&session.session_id)
-                .map(Vec::as_slice)
-                .unwrap_or_default();
             let waiting_items = permission_requests
                 .as_ref()
                 .map(|permission_requests| {
@@ -253,11 +264,7 @@ pub(super) async fn session_views<S: SessionSource>(
                         turn,
                         category_when_not_later,
                         last_activity_at: last_conversation_activity_at,
-                        stored: snapshot
-                            .stored_waiting_items
-                            .get(&session.session_id)
-                            .map(Vec::as_slice)
-                            .unwrap_or_default(),
+                        stored: stored_items,
                         documents,
                         permission_requests,
                         question_preview: question_previews.get(&session.session_id),
