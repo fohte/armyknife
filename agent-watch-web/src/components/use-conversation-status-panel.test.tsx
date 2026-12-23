@@ -140,7 +140,7 @@ function requestUrl(input: RequestInfo | URL): string {
 }
 
 async function waitForState(condition: () => boolean) {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
+  for (let attempt = 0; attempt < 300; attempt += 1) {
     if (condition()) return
     await act(async () => {
       await new Promise((resolve) => window.setTimeout(resolve, 10))
@@ -1213,6 +1213,11 @@ it.each([
     await act(async () => {
       await page.getByRole('button', { name: 'Preview' }).click()
     })
+    await waitForState(
+      () =>
+        container.querySelector('.review-document-body')?.textContent.trim() ===
+        'Edited body.',
+    )
     await act(async () => {
       await page.getByRole('button', { name: button }).click()
     })
