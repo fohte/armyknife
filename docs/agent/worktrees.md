@@ -48,7 +48,7 @@ When cleanup removes a merged delegated worktree and a merge notification templa
 
 ## Deletion safety checks
 
-Without `--force`, deletion stops if process inspection is unavailable or if it finds a non-shell process whose current working directory is inside the worktree. `lsof` supplies process working directories and `ps` supplies process ancestry and command details; if either inspection fails, armyknife keeps the worktree. Shell-only panes do not block deletion and are closed with the worktree.
+Without `--force`, deletion stops if process inspection is unavailable or if it finds a non-shell process whose current working directory is inside the worktree. `lsof` supplies process working directories and the process table (libproc on macOS, `ps` elsewhere) supplies process ancestry and command details; if either inspection fails, armyknife keeps the worktree. Shell-only panes do not block deletion and are closed with the worktree.
 
 The check ignores descendants of a managed Codex app-server. It also ignores `sqlite3` only when it is a child of a shell and its arguments begin with `-batch -noheader`, the invocation used by zsh-histdb. Other `sqlite3` processes still block deletion.
 
