@@ -98,6 +98,7 @@
 
 .chat-tool-operations li[data-failed='true'] {
   grid-template-columns: 56px minmax(0, 1fr) 16px;
+  row-gap: 0;
 }
 
 .chat-tool-operations li[data-failed='true'] .chat-tool-operation-status {
@@ -112,10 +113,8 @@
 }
 
 .chat-tool-failure-message {
-  display: flex;
   min-width: 0;
-  align-items: baseline;
-  flex-wrap: wrap;
+  overflow-wrap: anywhere;
 }
 
 .chat-tool-failure-title {
@@ -128,10 +127,13 @@
 }
 
 .chat-tool-failure-reason {
-  min-width: 0;
   margin-left: 8px;
   overflow-wrap: anywhere;
   color: #a1a1aa;
+}
+
+.conversation-pane[data-mobile='true'] .chat-tool-failure-details {
+  font-size: 13px;
 }
 
 .chat-tool-output-toggle {

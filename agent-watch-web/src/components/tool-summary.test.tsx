@@ -43,7 +43,7 @@ it('renders a denied operation and its reason without an output action', () => {
       />,
     ),
   ).toBe(
-    '<details class="chat-tool-summary" data-has-operations="true" open=""><summary><span class="chat-tool-summary-text">1 tool call</span><span class="chat-tool-summary-collapse">‹ Collapse</span></summary><ul class="chat-tool-operations"><li data-has-target="false" data-failed="true" data-denied="true"><span class="chat-tool-name">Read</span><span class="chat-tool-operation-status" role="img" aria-label="Denied">⊘</span><div class="chat-tool-failure-details"><div class="chat-tool-failure-message"><div class="chat-tool-failure-title">Denied by you</div><div class="chat-tool-failure-reason">fixture request was declined</div></div></div></li></ul></details>',
+    '<details class="chat-tool-summary" data-has-operations="true" open=""><summary><span class="chat-tool-summary-text">1 tool call</span><span class="chat-tool-summary-collapse">‹ Collapse</span></summary><ul class="chat-tool-operations"><li data-has-target="false" data-failed="true" data-denied="true"><span class="chat-tool-name">Read</span><span class="chat-tool-operation-status" role="img" aria-label="Denied">⊘</span><div class="chat-tool-failure-details"><div class="chat-tool-failure-message"><strong class="chat-tool-failure-title">Denied by you</strong><span class="chat-tool-failure-reason">fixture request was declined</span></div></div></li></ul></details>',
   )
 })
 

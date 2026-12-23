@@ -57,6 +57,9 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
+const longFailureReason =
+  'The fixture command could not complete because its generated input omitted a required reference value and every retry returned the same validation failure.'
+
 export const CollapsedSummaryShowsActivity: Story = {
   name: 'the collapsed summary shows activity text and a chevron',
 }
@@ -107,6 +110,27 @@ export const FailedToolShowsItsReason: Story = {
           title: 'Exit 3',
           reason: 'fixture command reported an error',
           output: 'Exit code 3\nfixture command reported an error',
+        },
+      },
+    ],
+    open: true,
+  },
+}
+
+export const LongFailedToolReasonWrapsAfterTitle: Story = {
+  name: 'a long failure reason wraps after its title on desktop',
+  decorators: [conversationWidthDecorator],
+  args: {
+    summary: 'Bash ×1 · 1 failed',
+    operations: [
+      {
+        tool: 'Bash',
+        target: 'fixture command',
+        failed: true,
+        failure: {
+          type: 'failed',
+          title: 'Exit 1',
+          reason: longFailureReason,
         },
       },
     ],
@@ -236,6 +260,26 @@ export const PhoneDeniedToolShowsItsReason: Story = {
           type: 'denied',
           title: 'Denied by you',
           reason: 'fixture request was declined',
+        },
+      },
+    ],
+    open: true,
+  },
+}
+
+export const PhoneLongFailedToolReasonWrapsAfterTitle: Story = {
+  name: 'a long failure reason wraps after its title on a phone',
+  decorators: [phoneWidthDecorator],
+  args: {
+    summary: 'Read ×1 · 1 failed',
+    operations: [
+      {
+        tool: 'Read',
+        failed: true,
+        failure: {
+          type: 'failed',
+          title: 'Failed',
+          reason: longFailureReason,
         },
       },
     ],

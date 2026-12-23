@@ -187,9 +187,9 @@ function ToolFailureDetails({
     <>
       <div className="chat-tool-failure-details">
         <div className="chat-tool-failure-message">
-          <div className="chat-tool-failure-title">{failure.title}</div>
+          <strong className="chat-tool-failure-title">{failure.title}</strong>
           {failure.reason === undefined ? null : (
-            <div className="chat-tool-failure-reason">{failure.reason}</div>
+            <span className="chat-tool-failure-reason">{failure.reason}</span>
           )}
         </div>
         {output === undefined ? null : (
