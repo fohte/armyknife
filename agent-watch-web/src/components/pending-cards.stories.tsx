@@ -246,11 +246,12 @@ const meta = {
   },
   decorators: [
     (Story, { args, parameters }) => {
+      const desktopHeight = parameters['isTall'] === true ? '760px' : '440px'
       const frame = args.isMobile
         ? { width: '390px', height: '844px' }
         : parameters['isNarrow'] === true
           ? { width: '440px', height: '760px' }
-          : { width: '760px', height: '440px' }
+          : { width: '760px', height: desktopHeight }
       return (
         <div
           className={args.isMobile ? 'story-mobile-layout' : undefined}
@@ -280,6 +281,7 @@ export const ManyWaiting: Story = {
 
 export const ManyWaitingOpen: Story = {
   name: 'The open list shows one expanded proposal',
+  parameters: { isTall: true },
   args: { defaultOpen: true },
 }
 
@@ -387,6 +389,40 @@ export const PhoneChildProposalOpen: Story = {
   args: {
     sessions: [],
     cards: [childProposal],
+    isMobile: true,
+    defaultOpen: true,
+  },
+}
+
+export const ChildLine: Story = {
+  name: 'The line names the child that sent the only waiting item',
+  args: { sessions: [], cards: [descendantTodo] },
+}
+
+export const PhoneChildLine: Story = {
+  name: 'The phone line names the child that sent the only waiting item',
+  args: { sessions: [], cards: [descendantTodo], isMobile: true },
+}
+
+const longChildTitleCards: PendingCard[] = [
+  {
+    ...descendantTodo,
+    sessionTitle:
+      'Move the sample delivery log to a separate store, keep only daily totals there, and delete every old entry in one batch each night after the totals have been checked',
+  },
+]
+
+export const LongChildTitle: Story = {
+  name: 'A long child title is clamped to two lines in its heading',
+  parameters: { isNarrow: true },
+  args: { sessions: [], cards: longChildTitleCards, defaultOpen: true },
+}
+
+export const PhoneLongChildTitle: Story = {
+  name: 'The phone sheet clamps a long child title to two lines',
+  args: {
+    sessions: [],
+    cards: longChildTitleCards,
     isMobile: true,
     defaultOpen: true,
   },

@@ -9269,13 +9269,13 @@ it('answers a descendant proposal through its owning session and removes it afte
   await openPendingCards()
   const sourceLinkReady = await waitForState(
     () =>
-      container.querySelector('.pending-card-from')?.textContent ===
-      `From ${childProposal.sessionTitle} ↗`,
+      container.querySelector('.pending-cards-group-link')?.textContent ===
+      `${childProposal.sessionTitle}↗`,
   )
-  if (!sourceLinkReady) throw new Error('Expected the child session label')
+  if (!sourceLinkReady) throw new Error('Expected the child session heading')
   await userEvent.click(
     requireElement(
-      container.querySelector<HTMLAnchorElement>('.pending-card-from'),
+      container.querySelector<HTMLAnchorElement>('.pending-cards-group-link'),
     ),
   )
   const selectFirstOption = requireElement(
