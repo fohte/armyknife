@@ -124,6 +124,8 @@ export function useCommandActions() {
       run: async () => {
         const outcome = await executeCommands(
           run,
+          // Without the provider no record shows the outcome, so a long run may
+          // be left unresolved.
           commandRuns ?? createCommandRunTracker(),
           request,
         ).match(

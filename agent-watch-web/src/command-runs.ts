@@ -47,8 +47,7 @@ export function isRunningCommands(value: unknown): value is RunningCommand[] {
  */
 export function createCommandRunTracker() {
   let listed: readonly RunningCommand[] = []
-  // How many lists have arrived.
-  let received = 0
+  let receivedListCount = 0
   let follow: ((run: RunningCommand) => void) | null = null
   // Kept after the runs end, so that a late list does not bring them back.
   const followed = new Set<string>()
@@ -70,7 +69,7 @@ export function createCommandRunTracker() {
       onNewRun: (run: RunningCommand) => void,
     ) {
       listed = runs
-      received += 1
+      receivedListCount += 1
       follow = onNewRun
       for (const check of waiting) check()
       followNewRuns()
@@ -86,14 +85,15 @@ export function createCommandRunTracker() {
         followNewRuns()
       }
     },
-    // Resolves with the number of the first list after `after` without the run.
+    // Resolves once the latest list is newer than `after` and lacks the run,
+    // with the number of that list.
     unlisted(runId: string, after: number): Promise<number> {
       return new Promise((resolve) => {
         const check = () => {
-          if (received <= after) return
+          if (receivedListCount <= after) return
           if (listed.some((run) => run.runId === runId)) return
           waiting.delete(check)
-          resolve(received)
+          resolve(receivedListCount)
         }
         waiting.add(check)
         check()

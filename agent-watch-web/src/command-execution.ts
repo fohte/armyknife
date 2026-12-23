@@ -59,8 +59,8 @@ async function fetchRunState(url: string): Promise<Result<RunState, Error>> {
   }
 }
 
-// Asks for the result only once the run leaves the list of running commands,
-// so that a long command does not keep a connection busy.
+// After a `running` reply, asks again only once the run leaves the list of
+// running commands, so that a long command does not keep a connection busy.
 async function waitForRun(
   tracker: CommandRunTracker,
   sessionId: string,
