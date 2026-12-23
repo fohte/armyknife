@@ -16,6 +16,7 @@ import { ResizableColumns } from '#components/resizable-columns'
 import { ReviewDocumentFocus } from '#components/review-document-focus'
 import { SessionStatusPanel } from '#components/session-status-panel'
 import type { SessionTabReference } from '#components/session-view-tabs'
+import { useConversationCards } from '#components/use-conversation-cards'
 import type { LinkedConversationMessage } from '#components/use-conversation-message-highlight'
 import { useConversationPaneActions } from '#components/use-conversation-pane-actions'
 import { useConversationPaneData } from '#components/use-conversation-pane-data'
@@ -230,19 +231,6 @@ export function ConversationPane({
       }),
     [conversation.pendingDescendantCards, pendingOperations, session.id],
   )
-  const pendingCardOperationKeys = useMemo(
-    () =>
-      pendingConversationOperations.flatMap(({ operation }) => {
-        if (operation.type === 'proposal_answer') {
-          return [`${operation.sessionId}:proposal:${String(operation.seq)}`]
-        }
-        if (operation.type === 'todo_resolve') {
-          return [`${operation.sessionId}:todo:${String(operation.seq)}`]
-        }
-        return []
-      }),
-    [pendingConversationOperations],
-  )
   const nextMessageCountBefore = useRef<number | null>(null)
   useEffect(() => {
     nextMessageCountBefore.current = pendingConversationOperations.reduce(
@@ -263,6 +251,16 @@ export function ConversationPane({
       ),
     [optimisticConversation, pendingConversationOperations, session.id],
   )
+  const cards = useConversationCards({
+    sessionId: session.id,
+    loadedCards: conversation.pendingDescendantCards,
+    displayedCards: displayedConversation.pendingDescendantCards,
+    operations: pendingConversationOperations,
+    linkedMessage,
+    linkedMessageSettled:
+      !loading && !linkedMessageLookupPending && !linkedMessageLookupFailed,
+    onSelectMessage,
+  })
   const { onOpenInTerminal, openInTerminalStatus } =
     useConversationPaneTerminalAction({
       sessionId: session.id,
@@ -415,7 +413,7 @@ export function ConversationPane({
       vibeMode={conversation.vibeMode ?? session.vibeMode}
       sessions={sessions}
       messages={messages}
-      pendingCardOperationKeys={pendingCardOperationKeys}
+      {...cards.viewProps}
       {...(displayedConversation.pendingDescendantCards === undefined
         ? {}
         : {
@@ -529,7 +527,9 @@ export function ConversationPane({
       sessions={sessionLinkTargets}
       isMobile={isMobile}
       onSelectSession={selectLinkedSession}
-      {...(onSelectMessage === undefined ? {} : { onSelectMessage })}
+      {...(onSelectMessage === undefined
+        ? {}
+        : { onSelectMessage, onSelectCard: cards.selectCard })}
       webUis={session.webUis ?? []}
       onOpenWebUi={(webUi, url) => {
         openWebUi(webUi, url)

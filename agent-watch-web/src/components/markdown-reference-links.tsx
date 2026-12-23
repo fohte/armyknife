@@ -3,29 +3,66 @@ import { createContext, type ReactNode, useContext } from 'react'
 import { ItemLink } from '#components/item-link'
 import {
   isRepeatedReferenceUrl,
+  leadingCardKey,
   type Reference,
   referenceFromUrl,
   remarkLinkReferences,
   splitReferences,
+  withoutRepeatedTitle,
 } from '#components/markdown-references'
 import { useMarkdownSessionLinks } from '#components/markdown-session-links'
 import { SessionLink } from '#components/session-link'
 import type { SyntaxCodeBlockLink } from '#components/syntax-code-block'
+import { useReference } from '#reference-store'
+import { ReferencedItemsContext } from '#referenced-items'
 
 // A document (a draft under review, an attached file) is shown as it is, so no
 // title takes the place of a reference in it.
 export const ReferencesAsWritten = createContext(false)
+
+// The session that wrote the text being shown, whose proposals and to-dos it
+// names without a session ID. Null where that is unknown.
+export const ReferenceWriter = createContext<string | null>(null)
+
+export function useReferenceWriter() {
+  const writerId = useContext(ReferenceWriter)
+  // No session wrote a document.
+  return useContext(ReferencesAsWritten) ? null : writerId
+}
+
+// A message that starts with `proposal-4 <title>` shows the title in its link,
+// so the written one is left out.
+export function useWithoutLinkedTitle(source: string): string {
+  const asWritten = useContext(ReferencesAsWritten)
+  const writerId = useReferenceWriter()
+  const items = useContext(ReferencedItemsContext)
+  const card = useReference(
+    items?.cards,
+    asWritten ? null : leadingCardKey(source, writerId),
+  )
+  return card?.status === 'found'
+    ? withoutRepeatedTitle(source, card.value.title)
+    : source
+}
 
 export function useReferenceLinks() {
   const {
     sessionIds,
     taskNumbers,
     githubReferences,
+    cardKeys,
     onSelectSession,
     isMobile,
   } = useMarkdownSessionLinks()
   const asWritten = useContext(ReferencesAsWritten)
-  const scope = { sessionIds, taskNumbers, githubReferences }
+  const writerId = useReferenceWriter()
+  const scope = {
+    sessionIds,
+    taskNumbers,
+    githubReferences,
+    cardKeys,
+    writerId,
+  }
 
   const renderReference = (
     reference: Reference,
@@ -50,7 +87,7 @@ export function useReferenceLinks() {
       <ItemLink
         key={key}
         reference={reference}
-        // A task or GitHub item has its title on the first mention only.
+        // A task, GitHub item or card has its title on the first mention only.
         display={
           titled !== true ? 'written' : repeated === true ? 'number' : 'title'
         }

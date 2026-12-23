@@ -12,11 +12,12 @@ import { ConversationMessageRow } from '#components/conversation-message-row'
 import { MarkdownCommandContextProvider } from '#components/markdown-command-context'
 import { MobileSheet } from '#components/mobile-sheet'
 import {
+  cardMessage,
   countFor,
   isLater,
-  itemKey,
   kindOf,
-  type PendingItem,
+  listedCards,
+  pendingItems,
   type PendingReview,
   pendingReviews,
   titleOf,
@@ -27,7 +28,10 @@ import {
   useSessionElapsedStartedAt,
   useSessionElapsedStore,
 } from '#components/session-elapsed-context'
-import { usePendingCardSelection } from '#components/use-pending-card-selection'
+import {
+  usePendingCardSelection,
+  useRequestedPendingCard,
+} from '#components/use-pending-card-selection'
 import type { PendingCard, Session, SessionActions } from '#types'
 import { useLiveElapsedOffsetSeconds } from '#use-live-elapsed-offset-seconds'
 
@@ -42,6 +46,9 @@ type PendingCardsProps = {
   isMobile: boolean
   hiddenReviews?: boolean
   defaultOpen?: boolean
+  // The row to open the list on and select, until it has been shown.
+  requestedKey?: string | null
+  onRequestedKeyHandled?: () => void
   onOpenChange: (open: boolean) => void
   actions: SessionActions | null
   actionsReady: boolean
@@ -135,6 +142,8 @@ export function PendingCards({
   isMobile,
   hiddenReviews = false,
   defaultOpen = false,
+  requestedKey = null,
+  onRequestedKeyHandled,
   onOpenChange,
   actions,
   actionsReady,
@@ -155,33 +164,23 @@ export function PendingCards({
   const rootRef = useRef<HTMLDivElement>(null)
   const lineRef = useRef<HTMLButtonElement>(null)
   const [editingKey, setEditingKey] = useState<string | null>(null)
-  const pendingCardOperationKeySet = new Set(pendingCardOperationKeys)
-  const items: PendingItem[] = [
-    ...cards
-      .filter((card) => !pendingCardOperationKeySet.has(itemKey(card)))
-      .map((card) => ({
-        kind: 'card' as const,
-        key: itemKey(card),
-        card,
-        waitingSince: Date.parse(card.item.createdAt) || 0,
-      })),
-    ...reviews.map((review) => ({
-      kind: 'review' as const,
-      key: `review:${review.id}`,
-      review,
-      waitingSince: review.waitingSince,
-    })),
-  ].sort(
-    (left, right) =>
-      Number(isLater(left)) - Number(isLater(right)) ||
-      left.waitingSince - right.waitingSince ||
-      left.key.localeCompare(right.key, 'en'),
+  const items = pendingItems(
+    listedCards(cards, pendingCardOperationKeys),
+    reviews,
   )
   const itemKeys = items.map(({ key }) => key)
   const { expandedKey, openIndex, setSelectionKey } = usePendingCardSelection(
     itemKeys,
     open,
   )
+
+  const requestedRowRef = useRequestedPendingCard({
+    requestedKey,
+    onRequestedKeyHandled,
+    setOpen,
+    setSelectionKey,
+  })
+
   const active = items.filter((item) => !isLater(item))
   const later = items.filter(isLater)
   const isOnlyLater = active.length === 0 && later.length > 0
@@ -316,7 +315,11 @@ export function PendingCards({
         cardRow
       )
     return (
-      <div className="pending-card-row" key={item.key}>
+      <div
+        className="pending-card-row"
+        key={item.key}
+        ref={expanded && item.key === requestedKey ? requestedRowRef : null}
+      >
         <Button
           type="button"
           variant="plain"
@@ -470,14 +473,4 @@ export function PendingCards({
       )}
     </>
   )
-}
-
-function cardMessage(card: PendingCard) {
-  const item = card.item
-  return card.own === true
-    ? item
-    : {
-        ...item,
-        sourceSession: { id: card.sessionId, title: card.sessionTitle },
-      }
 }

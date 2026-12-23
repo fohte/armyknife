@@ -97,6 +97,40 @@ const childProposal: PendingCard = {
   },
 }
 
+const phoneLongCommandProposal: PendingCard = {
+  sessionId: parentSession.id,
+  sessionTitle: parentSession.title,
+  own: true,
+  item: {
+    type: 'proposal',
+    seq: 6,
+    title: 'Inspect the sample report',
+    summary: 'Choose how to validate the sample report.',
+    options: [
+      {
+        label: 'Run the full inspection',
+        description:
+          'Use this command to inspect the sample report:\n\n```sh\ndemo-inspector inspect --profile example-profile --resource demo-resource --output /tmp/example-inspection-report.json --include-metadata --timeout 45s\n```',
+        pros: [],
+        cons: [],
+        recommended: false,
+      },
+      {
+        label: 'Skip the inspection',
+        description: 'Continue without running the sample command.',
+        pros: [],
+        cons: [],
+        recommended: false,
+      },
+    ],
+    answer: null,
+    resolved: false,
+    resolution: null,
+    createdAt: '2026-01-01T00:05:00Z',
+    comment: null,
+  },
+}
+
 const cards: PendingCard[] = [
   {
     sessionId: parentSession.id,
@@ -211,22 +245,22 @@ export const ManyWaitingOpen: Story = {
 
 export const OnlyLater: Story = {
   name: 'Only later to-dos leave the line gray',
-  args: { cards: laterOnlyCards },
+  args: { sessions: [], cards: laterOnlyCards },
 }
 
 export const OnlyLaterOpen: Story = {
   name: 'The open desktop list keeps a later to-do ready to answer',
-  args: { cards: laterOnlyCards, defaultOpen: true },
+  args: { sessions: [], cards: laterOnlyCards, defaultOpen: true },
 }
 
 export const OnlyLaterMany: Story = {
   name: 'Two later to-dos use a count in the gray line',
-  args: { cards: laterOnlyCardsMany },
+  args: { sessions: [], cards: laterOnlyCardsMany },
 }
 
 export const WaitingAndLater: Story = {
   name: 'One waiting card stays ahead of one later to-do',
-  args: { cards: waitingAndLaterCards },
+  args: { sessions: [], cards: waitingAndLaterCards },
 }
 
 export const ChildTodoOpen: Story = {
@@ -246,12 +280,35 @@ export const PhoneList: Story = {
 
 export const PhoneOnlyLaterOpen: Story = {
   name: 'The phone sheet keeps a later to-do ready to answer',
-  args: { cards: laterOnlyCards, isMobile: true, defaultOpen: true },
+  args: {
+    sessions: [],
+    cards: laterOnlyCards,
+    isMobile: true,
+    defaultOpen: true,
+  },
 }
 
 export const PhoneProposalOpen: Story = {
   name: 'The phone sheet shows the open proposal without a keyboard hint',
-  args: { cards: ownProposalCards, isMobile: true, defaultOpen: true },
+  args: {
+    sessions: [],
+    cards: ownProposalCards,
+    isMobile: true,
+    defaultOpen: true,
+  },
+}
+
+export const PhoneProposalLongCommandOpen: Story = {
+  name: 'The phone sheet contains a long command inside a proposal option',
+  parameters: {
+    overflowCheck: { ignoreSelectors: ['.syntax-code-block'] },
+  },
+  args: {
+    sessions: [],
+    cards: [phoneLongCommandProposal],
+    isMobile: true,
+    defaultOpen: true,
+  },
 }
 
 export const PhoneChildTodoOpen: Story = {

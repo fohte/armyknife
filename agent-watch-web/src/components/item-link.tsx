@@ -2,20 +2,27 @@ import '#components/item-link.css'
 
 import { type ReactNode, useContext } from 'react'
 
+import { cardKey, cardMessageId, type CardType } from '#card-references'
 import {
+  cardKinds,
+  cardState,
   issueStates,
   pullRequestStates,
   taskCardIcon,
   taskStates,
+  unknownCardState,
   unknownGithubState,
   unknownTaskState,
 } from '#components/item-reference-state'
 import type { Reference } from '#components/markdown-references'
+import { useMarkdownSessionLinks } from '#components/markdown-session-links'
+import { formatMessageTime } from '#components/message-time'
 import type { ReferenceCardContent } from '#components/reference-card'
 import type { ReferenceState } from '#components/reference-icon'
 import { ReferenceLink } from '#components/reference-link'
 import { type ReferenceStore, useReference } from '#reference-store'
 import {
+  type ReferencedCard,
   type ReferencedGithubItem,
   ReferencedItemsContext,
   type ReferencedTask,
@@ -33,7 +40,12 @@ type ItemLinkProps = {
 
 type ItemView = {
   state: ReferenceState
-  card: Pick<ReferenceCardContent, 'icon' | 'side' | 'title' | 'meta' | 'body'>
+  card: Pick<
+    ReferenceCardContent,
+    'icon' | 'side' | 'title' | 'meta' | 'body'
+  > &
+    // What differs from the link's state, or from what its kind of link says.
+    Partial<Pick<ReferenceCardContent, 'state' | 'hint' | 'actionLabel'>>
 }
 
 function Labels({ labels }: { labels: readonly string[] }) {
@@ -79,27 +91,122 @@ function describeGithubItem(item: ReferencedGithubItem): ItemView {
       }
 }
 
+function CardOptions({ card }: { card: ReferencedCard }) {
+  return card.options === undefined ? null : (
+    <ul
+      className="item-link-options"
+      data-resolved={card.state === 'waiting' ? undefined : 'true'}
+    >
+      {card.options.map((option, index) => (
+        <li
+          key={String(index)}
+          data-chosen={option.chosen ? 'true' : undefined}
+        >
+          <span aria-hidden="true">{option.chosen ? '✓' : '·'}</span>
+          <span>
+            {option.label}
+            {option.chosen ? <span className="sr-only"> (chosen)</span> : null}
+          </span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function describeCard(type: CardType, card: ReferencedCard): ItemView {
+  const state = cardState(type, card.state)
+  return {
+    state,
+    card: {
+      icon: cardKinds[type].icon,
+      side: cardKinds[type].label,
+      title: card.title,
+      // The card names an answer in the color of the text around it.
+      state:
+        card.state === 'answered'
+          ? { ...state, color: 'var(--aw-text-body)' }
+          : state,
+      meta: formatMessageTime(card.resolvedAt) ?? undefined,
+      body:
+        type === 'proposal' ? (
+          <CardOptions card={card} />
+        ) : card.detail === undefined ? undefined : (
+          <p className="item-link-detail">{card.detail}</p>
+        ),
+      ...(card.state === 'waiting'
+        ? { hint: 'Click to answer', actionLabel: 'Answer' }
+        : {}),
+    },
+  }
+}
+
 export function ItemLink(props: ItemLinkProps) {
   const items = useContext(ReferencedItemsContext)
+  const { onSelectCard } = useMarkdownSessionLinks()
   const { reference } = props
-  return reference.kind === 'task' ? (
-    <StoredItemLink
-      {...props}
-      store={items?.tasks}
-      itemKey={reference.number}
-      href={`https://tq.fohte.net/tasks/${reference.number}`}
-      destination="in tq"
-      describe={describeTask}
-      placeholder={{ state: unknownTaskState, card: { icon: taskCardIcon } }}
-    />
-  ) : (
+
+  if (reference.kind === 'task') {
+    return (
+      <StoredItemLink
+        {...props}
+        store={items?.tasks}
+        itemKey={reference.number}
+        href={`https://tq.fohte.net/tasks/${reference.number}`}
+        newTab
+        hint="Click to open in tq ↗"
+        actionLabel="Open in tq ↗"
+        describe={describeTask}
+        placeholder={{
+          state: unknownTaskState,
+          card: { icon: taskCardIcon },
+        }}
+      />
+    )
+  }
+
+  if (reference.kind === 'card') {
+    const { sessionId, type, seq } = reference
+    const query = new URLSearchParams({
+      session: sessionId,
+      message: cardMessageId(type, seq),
+    })
+    return (
+      <StoredItemLink
+        {...props}
+        store={items?.cards}
+        itemKey={cardKey(sessionId, type, seq)}
+        href={`?${query.toString()}`}
+        onOpen={
+          onSelectCard === undefined
+            ? undefined
+            : () => {
+                onSelectCard(sessionId, type, seq)
+              }
+        }
+        hint="Click to go to the card"
+        actionLabel="Go to the card"
+        describe={(card) => describeCard(type, card)}
+        placeholder={{
+          state: unknownCardState(type),
+          card: {
+            icon: cardKinds[type].icon,
+            side: cardKinds[type].label,
+          },
+        }}
+      />
+    )
+  }
+
+  return (
     <StoredItemLink
       {...props}
       store={items?.github}
       itemKey={reference.text}
       // GitHub moves an issue URL to the pull request if that is what it is.
       href={`https://github.com/${reference.text.replace('#', '/issues/')}`}
-      destination="on GitHub"
+      newTab
+      hint="Click to open on GitHub ↗"
+      actionLabel="Open on GitHub ↗"
       describe={describeGithubItem}
       placeholder={{
         state: unknownGithubState,
@@ -118,14 +225,21 @@ function StoredItemLink<T>({
   store,
   itemKey,
   href,
-  destination,
+  newTab,
+  onOpen,
+  hint,
+  actionLabel,
   describe,
   placeholder,
 }: ItemLinkProps & {
   store: ReferenceStore<T> | undefined
   itemKey: string
   href: string
-  destination: 'in tq' | 'on GitHub'
+  newTab?: boolean | undefined
+  // Replaces navigation on a plain click.
+  onOpen?: (() => void) | undefined
+  hint: string
+  actionLabel: string
   describe: (item: T) => ItemView
   // Shown while the item is being looked up, or when that has failed.
   placeholder: ItemView
@@ -144,14 +258,18 @@ function StoredItemLink<T>({
   return (
     <ReferenceLink
       href={href}
-      newTab
+      newTab={newTab}
+      onOpen={onOpen}
       card={{
+        hint,
+        actionLabel,
         ...view.card,
         reference: reference.text,
         status: lookup.status === 'found' ? undefined : lookup.status,
-        state: lookup.status === 'found' ? view.state : undefined,
-        hint: `Click to open ${destination} ↗`,
-        actionLabel: `Open ${destination} ↗`,
+        state:
+          lookup.status === 'found'
+            ? (view.card.state ?? view.state)
+            : undefined,
       }}
       // Looks up again an item that has gone stale or has failed.
       onShowCard={() => {

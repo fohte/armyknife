@@ -387,7 +387,7 @@ export function ProposalCard({
             <textarea
               id={`${proposalFieldId}-comment`}
               className="chat-card-comment chat-proposal-comment"
-              rows={2}
+              rows={isPending && !isMobile && comment === '' ? 1 : 2}
               value={comment}
               {...(isPending ? { placeholder: 'Comment (optional)' } : {})}
               aria-label={isPending ? 'Comment (optional)' : undefined}

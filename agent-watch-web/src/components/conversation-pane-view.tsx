@@ -402,6 +402,10 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
           {...(props.pendingCardOperationKeys === undefined
             ? {}
             : { pendingCardOperationKeys: props.pendingCardOperationKeys })}
+          requestedKey={props.requestedCardKey ?? null}
+          {...(props.onRequestedCardKeyHandled === undefined
+            ? {}
+            : { onRequestedKeyHandled: props.onRequestedCardKeyHandled })}
           isMobile={isMobile}
           hiddenReviews={isEnded || actions?.startup === 'stuck'}
           onOpenChange={setPendingCardsOpen}

@@ -149,6 +149,49 @@ it('looks up a stale key again, showing the old answer until a new one', async (
   })
 })
 
+it('refreshes a key, ignoring the answer of the lookup it replaces', async () => {
+  const older = deferredAnswer()
+  const newer = deferredAnswer()
+  const lookUp = vi
+    .fn<LookUp>()
+    .mockReturnValueOnce(older.answer)
+    .mockReturnValueOnce(newer.answer)
+  const store = createReferenceStore({ lookUp })
+
+  store.request(['known'])
+  await flushAnswers()
+  store.refresh(['known', 'never asked'])
+  await flushAnswers()
+  newer.resolve(new Map([['known', 'Newer page']]))
+  await flushAnswers()
+  older.resolve(new Map([['known', 'Older page']]))
+  await flushAnswers()
+
+  const getActual = () => ({
+    entry: store.get('known'),
+    lookedUp: lookUp.mock.calls,
+  })
+  expect(getActual()).toEqual({
+    entry: { status: 'found', value: 'Newer page' },
+    lookedUp: [[['known']], [['known']]],
+  })
+})
+
+it('fails a key whose refresh fails before any answer', async () => {
+  const lookUp = vi
+    .fn<LookUp>()
+    .mockReturnValueOnce(deferredAnswer().answer)
+    .mockReturnValueOnce(errAsync('unavailable'))
+  const store = createReferenceStore({ lookUp })
+
+  store.request(['known'])
+  await flushAnswers()
+  store.refresh(['known'])
+  await flushAnswers()
+
+  expect(store.get('known')).toEqual({ status: 'failed' })
+})
+
 it('drops the answer for a key forgotten during its lookup', async () => {
   const store = createReferenceStore({ lookUp: () => found('Known page') })
 

@@ -356,7 +356,7 @@ export function TodoCard({
         <textarea
           id={commentId}
           className="chat-todo-comment"
-          rows={2}
+          rows={isPending && !isMobile && comment === '' ? 1 : 2}
           value={comment}
           {...(isPending ? { placeholder: 'Comment (optional)' } : {})}
           aria-label={isPending ? 'Comment (optional)' : undefined}

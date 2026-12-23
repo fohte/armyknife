@@ -38,7 +38,11 @@ import type {
   MarkdownNode,
   MarkdownRoot,
 } from '#components/markdown-message-types'
-import { useReferenceLinks } from '#components/markdown-reference-links'
+import {
+  useReferenceLinks,
+  useReferenceWriter,
+  useWithoutLinkedTitle,
+} from '#components/markdown-reference-links'
 import { findSessionIds } from '#components/markdown-references'
 import { useMarkdownSessionLinks } from '#components/markdown-session-links'
 import { remarkMarkdownDetails } from '#components/remark-markdown-details'
@@ -306,13 +310,15 @@ export const MarkdownMessage = memo(function MarkdownMessage({
       : `markdown-message ${className}`
 
   const markdownSource = inline ? children : unwrapTaggedMessage(children)
+  const shownSource = useWithoutLinkedTitle(markdownSource)
+  const writerId = useReferenceWriter()
   const { requestReferences, requestItems } = sessionLinks
   useEffect(() => {
     requestReferences?.(findSessionIds(markdownSource))
   }, [markdownSource, requestReferences])
   useEffect(() => {
-    requestItems?.(markdownSource)
-  }, [markdownSource, requestItems])
+    requestItems?.(markdownSource, writerId)
+  }, [markdownSource, writerId, requestItems])
   const componentContext: MarkdownComponentContextValue = {
     webUis: sessionLinks.webUis ?? [],
     ...(imageSources === undefined ? {} : { imageSources }),
@@ -355,7 +361,7 @@ export const MarkdownMessage = memo(function MarkdownMessage({
           remarkTrimNonAsciiAutolinks,
         ]}
       >
-        {markdownSource}
+        {shownSource}
       </ReactMarkdown>
     </MarkdownComponentContext.Provider>
   )

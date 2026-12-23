@@ -5,6 +5,7 @@ import {
   renderConversationMessage,
 } from '#components/conversation-message'
 import { MarkdownCommandContextProvider } from '#components/markdown-command-context'
+import { ReferenceWriter } from '#components/markdown-reference-links'
 
 function areConversationMessagePropsEqual(
   previous: ConversationMessageRowProps,
@@ -97,11 +98,22 @@ function areConversationMessagePropsEqual(
 export const ConversationMessageRow = memo(function ConversationMessageRow(
   props: ConversationMessageRowProps,
 ) {
-  const content = renderConversationMessage(props)
   const sourceSession =
     props.message.type === 'proposal' || props.message.type === 'todo'
       ? props.message.sourceSession
       : undefined
+  // The session that wrote the message, whose proposals and to-dos it names
+  // without a session ID.
+  const writerId =
+    sourceSession?.id ??
+    (props.message.type === 'peer' && props.message.direction === 'from'
+      ? props.message.session_id
+      : props.sessionId)
+  const content = (
+    <ReferenceWriter.Provider value={writerId ?? null}>
+      {renderConversationMessage(props)}
+    </ReferenceWriter.Provider>
+  )
   if (sourceSession === undefined) return content
 
   return (

@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import {
   createReferencedItemStores,
+  type ReferencedCard,
   type ReferencedGithubItem,
   type ReferencedTask,
 } from '#referenced-items'
@@ -71,6 +72,44 @@ it('asks for each kind in a request of its own and reads the answers', async () 
         { status: 'missing' },
       ],
       github: { status: 'found', value: pullRequest },
+    })
+  })
+})
+
+it('looks up cards by their keys', async () => {
+  const card: ReferencedCard = {
+    reference: 'session-1/proposal-4',
+    title: 'Pick a retry limit',
+    state: 'answered',
+    resolvedAt: '2026-01-02T03:04:05Z',
+    options: [
+      { label: 'Three tries', chosen: true },
+      { label: 'No limit', chosen: false },
+    ],
+  }
+  const requests = stubReferences({ cards: { found: [card], failed: [] } })
+  const { cards } = createReferencedItemStores()
+
+  cards.request(['session-1/proposal-4', 'session-1/todo-9'])
+
+  const getActual = () => ({
+    requests: requests(),
+    cards: ['session-1/proposal-4', 'session-1/todo-9'].map((key) =>
+      cards.get(key),
+    ),
+  })
+  await vi.waitFor(() => {
+    expect(getActual()).toEqual({
+      requests: [
+        {
+          url: '/api/references',
+          body: JSON.stringify({
+            cards: ['session-1/proposal-4', 'session-1/todo-9'],
+            wait: true,
+          }),
+        },
+      ],
+      cards: [{ status: 'found', value: card }, { status: 'missing' }],
     })
   })
 })

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1188](https://github.com/fohte/armyknife/compare/v0.1.1187...v0.1.1188) (2026-12-23)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** keep list open after preview ([#2948](https://github.com/fohte/armyknife/issues/2948)) ([c1be8ec](https://github.com/fohte/armyknife/commit/c1be8ecdfbc6bd328b72c62a7d284be45fcd613e))
+
 ## [0.1.1187](https://github.com/fohte/armyknife/compare/v0.1.1186...v0.1.1187) (2026-12-23)
 
 

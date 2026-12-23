@@ -1,3 +1,4 @@
+import { cardKey, type CardType } from '#card-references'
 import type {
   MarkdownNode,
   MarkdownRoot,
@@ -8,12 +9,25 @@ export type Reference =
   // `number` drops the leading zeros that `text` may have.
   | { kind: 'task'; text: string; number: string }
   | { kind: 'github'; text: string }
+  // A proposal or to-do. `sessionId` is the session that has it, written before
+  // it or, without one, the session that wrote the text.
+  | {
+      kind: 'card'
+      text: string
+      sessionId: string
+      type: CardType
+      seq: number
+    }
 
 type ReferenceScope = {
   sessionIds: ReadonlySet<string>
   // The task numbers and lowercased GitHub references that become links.
   taskNumbers?: ReadonlySet<string> | undefined
   githubReferences?: ReadonlySet<string> | undefined
+  // The keys of the proposals and to-dos that become links.
+  cardKeys?: ReadonlySet<string> | undefined
+  // The session that wrote the text. Null when unknown.
+  writerId?: string | null | undefined
 }
 
 type ReferenceTextPart = { reference: Reference | null; text: string }
@@ -21,7 +35,7 @@ type ReferenceTextPart = { reference: Reference | null; text: string }
 type ReferenceMatch = { reference: Reference; start: number; text: string }
 
 const referenceUrlPrefix = 'https://watch-reference.invalid/'
-// For a task or GitHub item that the message has mentioned before.
+// For a task, GitHub item or card that the message has mentioned before.
 const repeatedReferenceUrlPrefix = `${referenceUrlPrefix}!`
 
 const sessionIdPattern =
@@ -29,6 +43,11 @@ const sessionIdPattern =
 
 // The rule tq itself uses: not within a longer word, a path or a URL.
 const taskPattern = /(?<![\w/-])tq-(?<!:\/\/[!-~]*)(\d{1,9})(?![\w-])/gi
+
+// `proposal-<number>` or `todo-<number>` in lowercase, optionally after
+// `<session-id>/`, within the boundaries of a task.
+const cardPattern =
+  /(?<![\w/-])(?:([\da-fA-F]{8}-[\da-fA-F]{4}-[\da-fA-F]{4}-[\da-fA-F]{4}-[\da-fA-F]{12})\/)?(proposal|todo)-(?<!:\/\/[!-~]*)([1-9]\d{0,8})(?![\w-])/g
 
 // `<owner>/<repo>#<number>`, not within a longer path or a URL.
 const githubPattern =
@@ -66,6 +85,49 @@ export function findTaskNumbers(value: string): string[] {
 
 export function findGithubReferences(value: string): string[] {
   return Array.from(value.matchAll(githubPattern), ([text]) => text)
+}
+
+function cardsIn(value: string, writerId: string | null | undefined) {
+  return Array.from(value.matchAll(cardPattern)).flatMap((match) => {
+    const [text, qualifier, kind, digits] = match
+    const sessionId = qualifier?.toLowerCase() ?? writerId
+    if (sessionId === null || sessionId === undefined) return []
+    const type: CardType = kind === 'proposal' ? 'proposal' : 'todo'
+    const seq = Number(digits)
+    return [
+      {
+        reference: { kind: 'card' as const, text, sessionId, type, seq },
+        key: cardKey(sessionId, type, seq),
+        start: match.index,
+        text,
+      },
+    ]
+  })
+}
+
+export function findCardKeys(value: string, writerId: string | null): string[] {
+  return cardsIn(value, writerId).map(({ key }) => key)
+}
+
+// The key of the card that a message starts with.
+export function leadingCardKey(
+  value: string,
+  writerId: string | null,
+): string | null {
+  const [card] = cardsIn(value, writerId)
+  return card?.start === 0 ? card.key : null
+}
+
+// Drops the title written after a leading card reference, whose link shows it.
+export function withoutRepeatedTitle(value: string, title: string): string {
+  const [card] = value.matchAll(cardPattern)
+  if (card?.index !== 0) return value
+  const rest = value.slice(card[0].length)
+  const written = ` ${title}`
+  const after = rest.slice(written.length)
+  return rest.startsWith(written) && /^(?:[:\s]|$)/.test(after)
+    ? `${card[0]}${after}`
+    : value
 }
 
 function matchSessionIds(
@@ -114,6 +176,15 @@ function matchGithubReferences(
   })
 }
 
+function matchCards(
+  value: string,
+  { cardKeys, writerId }: ReferenceScope,
+): ReferenceMatch[] {
+  return cardsIn(value, writerId).filter(
+    ({ key }) => cardKeys?.has(key) === true,
+  )
+}
+
 // Of overlapping matches the first wins, and the longer of two that start
 // together.
 function matchReferences(
@@ -125,6 +196,7 @@ function matchReferences(
     ...matchSessionIds(value, scope),
     ...matchTasks(value, scope),
     ...matchGithubReferences(value, scope),
+    ...matchCards(value, scope),
   ]
     .sort((a, b) => a.start - b.start || b.text.length - a.text.length)
     .filter(({ start, text }) => {
@@ -156,6 +228,15 @@ export function splitReferences(
   return parts.length > 0 ? parts : [{ reference: null, text: value }]
 }
 
+// What two mentions of the same thing share.
+function mentionKey(
+  reference: Exclude<Reference, { kind: 'session' }>,
+): string {
+  if (reference.kind === 'task') return `tq-${reference.number}`
+  if (reference.kind === 'github') return reference.text.toLowerCase()
+  return cardKey(reference.sessionId, reference.type, reference.seq)
+}
+
 // A link node can only carry a URL, so the matched text travels in it and is
 // matched again when the anchor renders.
 export function remarkLinkReferences(scope: ReferenceScope) {
@@ -164,10 +245,7 @@ export function remarkLinkReferences(scope: ReferenceScope) {
     const urlFor = (reference: Reference, text: string) => {
       // A session is shown by its title, so every mention of it has one.
       if (reference.kind === 'session') return `${referenceUrlPrefix}${text}`
-      const key =
-        reference.kind === 'task'
-          ? `tq-${reference.number}`
-          : text.toLowerCase()
+      const key = mentionKey(reference)
       const prefix = mentioned.has(key)
         ? repeatedReferenceUrlPrefix
         : referenceUrlPrefix
