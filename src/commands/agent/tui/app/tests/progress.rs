@@ -57,6 +57,7 @@ fn fetched_progress_delegate(session: Session) -> FetchedDelegate {
             ci_state: PrCiState::InProgress,
             head_sha: None,
             mergeable: None,
+            closed_at: None,
         }),
         session,
         checklist_item_id: None,
@@ -127,6 +128,7 @@ fn created_pr_plan_for_session(session_id: &str, number: u64) -> ImplementationP
         ci_state: PrCiState::Unknown,
         head_sha: None,
         mergeable: None,
+        closed_at: None,
     };
     let mut plan = session_progress_plan(&[]);
     append_submitted_pull_requests(
@@ -928,6 +930,7 @@ fn local_progress_refresh_uses_current_delegate_state(
                     ci_state: PrCiState::InProgress,
                     head_sha: None,
                     mergeable: None,
+                    closed_at: None,
                 }),
                 lookup_unavailable: false,
             }],
@@ -1251,6 +1254,7 @@ fn reuses_cached_progress_when_returning_to_a_session(
                     ci_state: PrCiState::Successful,
                     head_sha: None,
                     mergeable: None,
+                    closed_at: None,
                 }),
                 lookup_unavailable: false,
             }],
@@ -1336,6 +1340,7 @@ fn keeps_fetched_progress_for_ended_delegates_after_local_refresh(
                     ci_state: PrCiState::InProgress,
                     head_sha: None,
                     mergeable: None,
+                    closed_at: None,
                 }),
                 lookup_unavailable: false,
             }],
