@@ -11,7 +11,6 @@ export type VisibleSessionTreeRow = {
   depth: number
   hasChildren: boolean
   isExpanded: boolean
-  needsActionDescendantCount: number
 }
 
 function selectedSessionPath(
@@ -76,21 +75,6 @@ export function visibleSessionTreeRows(
   expandedIds: ReadonlySet<string>,
 ): VisibleSessionTreeRow[] {
   const children = childrenByParent(sessions)
-  const actionDescendantCounts = new Map<string, number>()
-  const countActionDescendants = (session: SessionTreeNode): number => {
-    const cachedCount = actionDescendantCounts.get(session.id)
-    if (cachedCount !== undefined) return cachedCount
-    const count = (children.get(session.id) ?? []).reduce(
-      (total, child) =>
-        total +
-        (child.category === 'needs_action' ? 1 : 0) +
-        countActionDescendants(child),
-      0,
-    )
-    actionDescendantCounts.set(session.id, count)
-    return count
-  }
-  sessions.forEach((session) => countActionDescendants(session))
   const rows: VisibleSessionTreeRow[] = []
   const visit = (session: SessionTreeNode, depth: number) => {
     const childSessions = children.get(session.id) ?? []
@@ -99,7 +83,6 @@ export function visibleSessionTreeRows(
       depth,
       hasChildren: childSessions.length > 0,
       isExpanded: expandedIds.has(session.id),
-      needsActionDescendantCount: actionDescendantCounts.get(session.id) ?? 0,
     })
     if (expandedIds.has(session.id)) {
       for (const child of childSessions) visit(child, depth + 1)
@@ -107,18 +90,4 @@ export function visibleSessionTreeRows(
   }
   for (const root of children.get(null) ?? []) visit(root, 0)
   return rows
-}
-
-export function needsActionDescendantCount(
-  sessions: readonly SessionTreeNode[],
-  selectedId: string,
-): number {
-  const rows = visibleSessionTreeRows(
-    sessions,
-    new Set(sessions.map(({ id }) => id)),
-  )
-  return (
-    rows.find((row) => row.session.id === selectedId)
-      ?.needsActionDescendantCount ?? 0
-  )
 }

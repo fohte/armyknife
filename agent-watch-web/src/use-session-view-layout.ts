@@ -4,12 +4,12 @@ import type { SessionTabReference } from '#components/session-view-tabs'
 
 type UseSessionViewLayoutOptions = {
   selectedSessionId: string | null
-  statusPanelOpen: boolean
+  sessionInfoOpen: boolean
 }
 
 export function useSessionViewLayout({
   selectedSessionId,
-  statusPanelOpen,
+  sessionInfoOpen,
 }: UseSessionViewLayoutOptions) {
   const [activeSessionView, setActiveSessionView] =
     useState<SessionTabReference | null>(null)
@@ -22,12 +22,12 @@ export function useSessionViewLayout({
     activeSessionView?.sessionId === selectedSessionId &&
     activeSessionView.tabId !== 'conversation'
   const inboxCollapsed =
-    manualInboxCollapsed ?? (statusPanelOpen || sessionTabCollapsesInbox)
+    manualInboxCollapsed ?? (sessionInfoOpen || sessionTabCollapsesInbox)
   const toggleInbox = useCallback(() => {
     setManualInboxCollapsed(
-      (manual) => !(manual ?? (statusPanelOpen || sessionTabCollapsesInbox)),
+      (manual) => !(manual ?? (sessionInfoOpen || sessionTabCollapsesInbox)),
     )
-  }, [sessionTabCollapsesInbox, statusPanelOpen])
+  }, [sessionTabCollapsesInbox, sessionInfoOpen])
 
   return {
     activeSessionView,

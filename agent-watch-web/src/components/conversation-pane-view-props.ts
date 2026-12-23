@@ -96,8 +96,8 @@ export type ConversationPaneViewProps = {
   onOpenDrafts?: () => void
   reviewDocumentSummaries?: ReviewDocumentSummariesState | null
   isMobile?: boolean
-  statusPanelOpen?: boolean
-  mobileStatusPanel?: ReactNode
+  sessionInfoOpen?: boolean
+  sessionInfo?: ReactNode
   pullRequestListTarget?: HTMLElement | null
   sessionTabs?: readonly SessionViewTab[]
   activeSessionTabId?: string
@@ -105,7 +105,7 @@ export type ConversationPaneViewProps = {
   sessionTabPanels?: readonly { id: string; content: ReactNode }[]
   onSessionTabChange?: (id: string) => void
   mobileUpdateNotice?: ReactNode
-  onToggleStatusPanel?: () => void
+  onToggleSessionInfo?: () => void
   onOpenTasks?: () => void
   fileDropActive?: boolean
   onBack?: () => void

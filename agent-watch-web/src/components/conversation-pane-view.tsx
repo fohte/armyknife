@@ -19,6 +19,7 @@ import { FileDropIndicator } from '#components/file-drop-indicator'
 import { MessageComposer } from '#components/message-composer'
 import { PendingCards } from '#components/pending-cards'
 import { scrollToConversationStatusCard } from '#components/scroll-to-conversation-status-card'
+import { SessionInfoSheet } from '#components/session-info-sheet'
 import { SessionLinkElapsedSecondsContext } from '#components/session-link-elapsed-seconds'
 import { SessionUsageRow } from '#components/session-usage-row'
 import { SessionViewPanelStack } from '#components/session-view-panel-stack'
@@ -72,8 +73,8 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     onReviewInCrit,
     onOpenDrafts,
     isMobile = false,
-    statusPanelOpen = false,
-    mobileStatusPanel = null,
+    sessionInfoOpen = false,
+    sessionInfo = null,
     pullRequestListTarget = null,
     sessionTabs = [],
     activeSessionTabId = 'conversation',
@@ -81,7 +82,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     sessionTabPanels = [],
     onSessionTabChange = () => undefined,
     mobileUpdateNotice,
-    onToggleStatusPanel = () => undefined,
+    onToggleSessionInfo = () => undefined,
     onOpenTasks = () => undefined,
     fileDropActive = false,
     onBack,
@@ -302,14 +303,14 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
         vibeMode={vibeMode}
         actions={actions}
         isMobile={isMobile}
-        statusPanelOpen={statusPanelOpen}
+        sessionInfoOpen={sessionInfoOpen}
         backgroundTasks={backgroundTasks}
         openInTerminalStatus={openInTerminalStatus}
         isToday={isToday}
         onAction={onAction}
         onOpenInTerminal={openInTerminal}
         onSelectSession={selectLinkedSession}
-        onToggleStatusPanel={onToggleStatusPanel}
+        onToggleSessionInfo={onToggleSessionInfo}
         onOpenTasks={onOpenTasks}
         {...(onToggleToday === undefined ? {} : { onToggleToday })}
         {...(onBack === undefined ? {} : { onBack })}
@@ -330,6 +331,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
         visitedTabIds={visitedSessionTabIds}
         panels={sessionTabPanels}
         onSelect={onSessionTabChange}
+        aside={isMobile ? null : sessionInfo}
       >
         <div
           className="conversation-timeline-area"
@@ -492,8 +494,10 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
           onReply={replyToSelection}
         />
       </SessionViewPanelStack>
-      {isMobile && statusPanelOpen && mobileStatusPanel !== null ? (
-        <div className="mobile-session-status-overlay">{mobileStatusPanel}</div>
+      {isMobile && sessionInfo !== null ? (
+        <SessionInfoSheet title={session.title} onClose={onToggleSessionInfo}>
+          {sessionInfo}
+        </SessionInfoSheet>
       ) : null}
     </section>
   )

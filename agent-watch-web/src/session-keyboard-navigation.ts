@@ -37,7 +37,7 @@ type SessionKeyboardNavigationOptions = {
     mode?: HistoryMode,
   ) => void
   toggleInbox: () => void
-  toggleStatusPanel: () => void
+  toggleSessionInfo: () => void
   focusComposer: () => boolean
   openNewSession: () => void
 }
@@ -60,7 +60,7 @@ export function useSessionKeyboardNavigation({
   view,
   navigate,
   toggleInbox,
-  toggleStatusPanel,
+  toggleSessionInfo,
   focusComposer,
   openNewSession,
 }: SessionKeyboardNavigationOptions) {
@@ -85,7 +85,7 @@ export function useSessionKeyboardNavigation({
         view === 'inbox'
       ) {
         event.preventDefault()
-        toggleStatusPanel()
+        toggleSessionInfo()
         return
       }
 
@@ -197,7 +197,7 @@ export function useSessionKeyboardNavigation({
     setSelectedInboxRow,
     submitLater,
     toggleInbox,
-    toggleStatusPanel,
+    toggleSessionInfo,
     focusComposer,
     openNewSession,
     view,

@@ -93,13 +93,16 @@ it.each([
     expect(snapshot()).toEqual({
       primary: 'P1 #2048 Improve request reliability',
       count: expectedCount,
-      countLabel: expectedCount === null ? undefined : 'Open 1 linked tq task',
+      countLabel:
+        expectedCount === null
+          ? undefined
+          : 'Show 1 linked tq task in the session info',
       popup: null,
     })
   },
 )
 
-it('opens the Tasks panel when the linked-task count is clicked', () => {
+it('asks to show the linked tasks when the count is clicked', () => {
   const onOpenTasks = vi.fn()
   act(() => {
     root?.render(
