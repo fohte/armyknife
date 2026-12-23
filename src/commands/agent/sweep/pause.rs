@@ -1322,7 +1322,7 @@ mod tests {
         let probe = FakeProbe::with_pids(&[("rewound-session", 4242)]);
         let report = sweep_impl(
             &test_dir.path,
-            Duration::from_secs(1),
+            Duration::from_secs(60),
             &sender,
             &probe,
             &RecordingTmuxStatusSyncer::default(),
