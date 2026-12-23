@@ -23,7 +23,7 @@ use crate::commands::agent::store;
 #[cfg(test)]
 use crate::commands::agent::tq_session_tasks::SessionTask as LinkedSessionTask;
 use crate::commands::agent::types::{
-    ChildLaunchPermission, DisplayStatus, Engine, Session, SessionStatus, WebUiRegistration,
+    DisplayStatus, Engine, Session, SessionStatus, WebUiRegistration,
 };
 use crate::commands::agent::user_turn::{UserTurnKind, user_turns};
 use crate::commands::agent::vibe::VibeState;
@@ -884,7 +884,9 @@ fn session_tree_related_ids(sessions: &[Session]) -> HashSet<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::agent::types::{AgentStatus, MAIN_THREAD_AGENT_KEY, TmuxInfo};
+    use crate::commands::agent::types::{
+        AgentStatus, ChildLaunchPermission, MAIN_THREAD_AGENT_KEY, TmuxInfo,
+    };
     use crate::commands::agent::watch_web::blockers::{SessionBlockerKind, SessionBlockerState};
     use crate::infra::tq::{
         TqGithubLink, TqSubtask, TqTaskDetails, TqTaskSearchResult, TqTaskSummary,
