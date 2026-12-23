@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.1.1202](https://github.com/fohte/armyknife/compare/v0.1.1201...v0.1.1202) (2026-12-23)
+
+
+### Features
+
+* **agent-watch-web:** fold delegates into one row in the navigation ([#2987](https://github.com/fohte/armyknife/issues/2987)) ([3b67177](https://github.com/fohte/armyknife/commit/3b671774664662f31a37a69d9a3df1da3e0f5063))
+* **agent-watch-web:** show a preview beside the draft editor ([#2990](https://github.com/fohte/armyknife/issues/2990)) ([d369d75](https://github.com/fohte/armyknife/commit/d369d75ba474f003745b9b07f67799ff748afe14))
+* **agent:** support latest-model updates in the restart-all API ([#2992](https://github.com/fohte/armyknife/issues/2992)) ([9588685](https://github.com/fohte/armyknife/commit/958868502c198c83efab87382a06ef2640714eb3))
+
+
+### Bug Fixes
+
+* **agent-watch-web:** match draft rewrite UI to the design ([#2988](https://github.com/fohte/armyknife/issues/2988)) ([ccb2e89](https://github.com/fohte/armyknife/commit/ccb2e8973b7183cd12658e8a241825765fa98842))
+* **agent-watch-web:** render markdown and references in card titles ([#2984](https://github.com/fohte/armyknife/issues/2984)) ([3208bd9](https://github.com/fohte/armyknife/commit/3208bd993872d6ee2d162ec2385d932283e0cba5))
+
 ## [0.1.1201](https://github.com/fohte/armyknife/compare/v0.1.1200...v0.1.1201) (2026-12-23)
 
 
