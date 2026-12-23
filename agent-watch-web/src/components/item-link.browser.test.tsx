@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
+import { ConversationMessageRow } from '#components/conversation-message-row'
 import {
   MarkdownMessage,
   MarkdownSessionLinksProvider,
@@ -13,6 +14,7 @@ import {
   ReferencedItemsContext,
   type ReferencedTask,
 } from '#referenced-items'
+import type { ChatItem } from '#types'
 
 const task: ReferencedTask = {
   number: 2048,
@@ -188,6 +190,89 @@ it('looks up a failed reference again when its card is shown', async () => {
     after: `sample-org/example-service#2061${pullRequest.title}`,
     requests: 2,
   })
+})
+
+it('names a proposal without a session ID after the session that wrote it', async () => {
+  const senderId = '11111111-1111-4111-8111-111111111111'
+  const childId = '22222222-2222-4222-8222-222222222222'
+  const title = 'Choose a retry limit'
+  const found = [
+    'sample-session/proposal-4',
+    `${senderId}/proposal-4`,
+    `${childId}/proposal-1`,
+  ].map((reference) => ({ reference, title, state: 'waiting' }))
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(() =>
+      Promise.resolve(answer({ cards: { found, failed: [] } })),
+    ),
+  )
+  const messages: ChatItem[] = [
+    { type: 'user', text: `proposal-4 ${title} chose In the config file` },
+    {
+      type: 'peer',
+      direction: 'from',
+      session_id: senderId,
+      content: [{ type: 'text', text: 'See proposal-4.' }],
+    },
+    {
+      type: 'todo',
+      seq: 2,
+      title: 'Check the sample result',
+      detail: 'Answer proposal-1 first.',
+      completed: false,
+      resolution: null,
+      comment: null,
+      sourceSession: { id: childId, title: 'Child session' },
+    },
+  ]
+  const items = createReferencedItemStores()
+  act(() => {
+    root.render(
+      <ReferencedItemsContext.Provider value={items}>
+        <MarkdownSessionLinksProvider sessions={[]} isMobile={false}>
+          {messages.map((message) => (
+            <ConversationMessageRow
+              key={message.type}
+              actions={null}
+              actionsReady={false}
+              isMobile={false}
+              message={message}
+              pendingAction={null}
+              openInTerminalStatus={null}
+              onAction={() => Promise.resolve(false)}
+              onOpenInTerminal={() => undefined}
+              onSelectSession={() => undefined}
+              sessionEngine="claude"
+              sessionId="sample-session"
+            />
+          ))}
+        </MarkdownSessionLinksProvider>
+      </ReferencedItemsContext.Provider>,
+    )
+  })
+  await settle()
+
+  const cardLinks = () =>
+    Array.from(container.querySelectorAll('a[href*="message="]'), (link) => ({
+      href: link.getAttribute('href'),
+      // The paragraph around the link, where the title must appear only once.
+      text: link.closest('p')?.textContent,
+    }))
+  expect(cardLinks()).toEqual([
+    {
+      href: '?session=sample-session&message=proposal-4',
+      text: `proposal-4${title} chose In the config file`,
+    },
+    {
+      href: `?session=${senderId}&message=proposal-4`,
+      text: `See proposal-4${title}.`,
+    },
+    {
+      href: `?session=${childId}&message=proposal-1`,
+      text: `Answer proposal-1${title} first.`,
+    },
+  ])
 })
 
 it('shows the card in a sheet on a tap, with a button that opens tq', async () => {

@@ -807,6 +807,32 @@ it('opens the oldest item whenever the desktop list opens', async () => {
   expect(getExpandedTitle()).toBe('Choose a sample option')
 })
 
+it('opens the list on the requested row, also after it has been closed', async () => {
+  const requestedKey = `${session.id}:todo:2`
+  const onRequestedKeyHandled = vi.fn()
+  const expandedTitle = () =>
+    document.querySelector(
+      '.pending-card-row-trigger[aria-expanded="true"] strong',
+    )?.textContent
+  render(props())
+  render(props({ requestedKey, onRequestedKeyHandled }))
+  const first = {
+    expanded: expandedTitle(),
+    handled: onRequestedKeyHandled.mock.calls.length,
+  }
+
+  render(props())
+  await clickRow(0)
+  await click('.pending-cards-line')
+  render(props({ requestedKey, onRequestedKeyHandled }))
+  const snapshot = () => ({ first, again: expandedTitle() })
+
+  expect(snapshot()).toEqual({
+    first: { expanded: 'Check the sample result', handled: 1 },
+    again: 'Check the sample result',
+  })
+})
+
 it('opens the child crit review from its pending row', async () => {
   render(props({ sessions: [childReview], cards: [], defaultOpen: true }))
   await click('.pending-card-review-open')

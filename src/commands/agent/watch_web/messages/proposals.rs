@@ -1,8 +1,9 @@
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Utc};
 
 use super::ChatItem;
-use crate::commands::agent::proposal::{ProposalAnswer, ProposalBody};
+use super::items::is_pending_card;
+use crate::commands::agent::proposal::{ProposalAnswer, ProposalBody, ProposalOption};
 use crate::commands::agent::store::AgentProposal;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +39,36 @@ pub(super) fn proposal_chat_item(proposal: &AgentProposal) -> Result<ProposalIte
             ),
             comment: proposal.comment.clone(),
         },
+    })
+}
+
+/// What a reference to a proposal shows.
+pub(in crate::commands::agent::watch_web) struct ProposalSummary {
+    pub(in crate::commands::agent::watch_web) title: String,
+    pub(in crate::commands::agent::watch_web) options: Vec<ProposalOption>,
+    pub(in crate::commands::agent::watch_web) choice: Option<usize>,
+    pub(in crate::commands::agent::watch_web) waiting: bool,
+}
+
+pub(in crate::commands::agent::watch_web) fn proposal_summary(
+    proposal: &AgentProposal,
+) -> Result<ProposalSummary> {
+    let item = proposal_chat_item(proposal)?.item;
+    let waiting = is_pending_card(&item);
+    let ChatItem::Proposal {
+        title,
+        options,
+        answer,
+        ..
+    } = item
+    else {
+        bail!("proposal {} is not a proposal item", proposal.seq);
+    };
+    Ok(ProposalSummary {
+        title,
+        options,
+        choice: answer.and_then(|answer| answer.choice),
+        waiting,
     })
 }
 

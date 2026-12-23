@@ -67,11 +67,58 @@ export function itemKey(card: PendingCard) {
   return `${card.sessionId}:${card.item.type}:${String(card.item.seq)}`
 }
 
+// The card as a conversation item, naming the session it came from.
+export function cardMessage(card: PendingCard) {
+  const item = card.item
+  return card.own === true
+    ? item
+    : {
+        ...item,
+        sourceSession: { id: card.sessionId, title: card.sessionTitle },
+      }
+}
+
+// The cards that no answer is being sent for.
+export function listedCards(
+  cards: readonly PendingCard[],
+  operationKeys: readonly string[],
+) {
+  const answering = new Set(operationKeys)
+  return cards.filter((card) => !answering.has(itemKey(card)))
+}
+
 export function isLater(item: PendingItem) {
   return (
     item.kind === 'card' &&
     item.card.item.type === 'todo' &&
     item.card.item.folded === true
+  )
+}
+
+// The rows of the list: what waits for an answer now, oldest first, then what
+// was put off.
+export function pendingItems(
+  cards: readonly PendingCard[],
+  reviews: readonly PendingReview[],
+): PendingItem[] {
+  return [
+    ...cards.map((card) => ({
+      kind: 'card' as const,
+      key: itemKey(card),
+      card,
+      waitingSince: Date.parse(card.item.createdAt) || 0,
+    })),
+    ...reviews.map((review) => ({
+      kind: 'review' as const,
+      key: `review:${review.id}`,
+      review,
+      waitingSince: review.waitingSince,
+    })),
+  ].sort(
+    (left, right) =>
+      Number(isLater(left)) - Number(isLater(right)) ||
+      left.waitingSince - right.waitingSince ||
+      left.key.localeCompare(right.key, 'en'),
   )
 }
 

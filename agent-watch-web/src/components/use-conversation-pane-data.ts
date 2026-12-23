@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { isLinkTarget, messageHasId } from '#card-references'
 import { shareUnchangedMessages } from '#components/conversation-message-sharing'
 import {
   EMPTY_CONVERSATION,
@@ -63,10 +64,14 @@ export function useConversationPaneData({
   const [loading, setLoading] = useState(
     initialCachedConversation === undefined ||
       (linkedMessageId !== null &&
-        !initialCachedConversation.conversation.messages.some(
-          (message) => 'id' in message && message.id === linkedMessageId,
+        !initialCachedConversation.conversation.messages.some((message) =>
+          messageHasId(message, linkedMessageId),
         )),
   )
+  // The link request whose card a fetch has since shown to be pending.
+  const [checkedLinkRequestId, setCheckedLinkRequestId] = useState<
+    number | null
+  >(null)
   const [error, setError] = useState<string | null>(null)
   const [failedLinkedMessageId, setFailedLinkedMessageId] = useState<
     string | null
@@ -313,6 +318,7 @@ export function useConversationPaneData({
         conversationSessionId.current = sessionId
         markMessagesLoaded()
         updateConversation(refreshedConversation)
+        setCheckedLinkRequestId(linkedMessageRequestId)
       }
       if (
         linkedRefresh.kind === 'lookup' &&
@@ -324,8 +330,7 @@ export function useConversationPaneData({
             ? conversationRef.current
             : EMPTY_CONVERSATION)
         const linkedMessageIsLoaded = latestConversation.messages.some(
-          (message) =>
-            'id' in message && message.id === linkedRefresh.aroundMessageId,
+          (message) => messageHasId(message, linkedRefresh.aroundMessageId),
         )
         if (linkedMessageIsLoaded) {
           exitLinkedWindow()
@@ -427,10 +432,16 @@ export function useConversationPaneData({
 
   const linkedMessageLookupFailed =
     linkedMessageId !== null && failedLinkedMessageId === linkedMessageId
+  // A loaded pending card may have been resolved since, so it counts only once
+  // fetched for this request.
   const linkedMessageIsLoaded =
+    linkedMessageId !== null &&
     conversationSessionId.current === sessionId &&
     conversationRef.current.messages.some(
-      (message) => 'id' in message && message.id === linkedMessageId,
+      (message) =>
+        isLinkTarget(message, linkedMessageId) ||
+        (checkedLinkRequestId === linkedMessageRequestId &&
+          messageHasId(message, linkedMessageId)),
     )
   const linkedMessageLookupPending =
     linkedMessageId !== null &&

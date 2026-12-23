@@ -1,9 +1,12 @@
 import { expect, it } from 'vitest'
 
 import {
+  findCardKeys,
+  leadingCardKey,
   referenceFromUrl,
   remarkLinkReferences,
   splitReferences,
+  withoutRepeatedTitle,
 } from '#components/markdown-references'
 
 const firstId = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa'
@@ -190,4 +193,157 @@ it.each([
   },
 ])('reads a reference URL with $name', ({ url, expected }) => {
   expect(referenceFromUrl(url, scope)).toEqual(expected)
+})
+
+const cardScope = {
+  sessionIds: new Set([firstId, secondId]),
+  cardKeys: new Set([`${firstId}/proposal-4`, `${secondId}/todo-2`]),
+  writerId: firstId,
+}
+
+const card = (
+  text: string,
+  sessionId: string,
+  type: 'proposal' | 'todo',
+  seq: number,
+) => ({ reference: { kind: 'card', text, sessionId, type, seq }, text })
+
+it.each([
+  {
+    name: 'cards of the writer and of a written session',
+    value: `proposal-04, ${secondId.toUpperCase()}/todo-2 and は proposal-4.`,
+    expected: [
+      card('proposal-04', firstId, 'proposal', 4),
+      { reference: null, text: ', ' },
+      card(`${secondId.toUpperCase()}/todo-2`, secondId, 'todo', 2),
+      { reference: null, text: ' and は ' },
+      card('proposal-4', firstId, 'proposal', 4),
+      { reference: null, text: '.' },
+    ],
+  },
+  {
+    name: 'no card within a word, a path or a URL, nor another spelling',
+    value:
+      'xproposal-4 path/proposal-4 proposal-4-a proposal-4a proposal 4 Proposal-4 https://example.com/?q=proposal-4',
+    expected: [
+      {
+        reference: null,
+        text: 'xproposal-4 path/proposal-4 proposal-4-a proposal-4a proposal 4 Proposal-4 https://example.com/?q=proposal-4',
+      },
+    ],
+  },
+  {
+    name: 'only the session of a card that is not there',
+    value: `${secondId}/proposal-4`,
+    expected: [
+      { reference: { kind: 'session', sessionId: secondId }, text: secondId },
+      { reference: null, text: '/proposal-4' },
+    ],
+  },
+])('splits $name', ({ value, expected }) => {
+  expect(splitReferences(value, cardScope)).toEqual(expected)
+})
+
+it('links no card without a session ID when the writer is unknown', () => {
+  expect(
+    splitReferences(`proposal-4 ${secondId}/todo-2`, {
+      ...cardScope,
+      writerId: null,
+    }),
+  ).toEqual([
+    { reference: null, text: 'proposal-4 ' },
+    card(`${secondId}/todo-2`, secondId, 'todo', 2),
+  ])
+})
+
+it.each([
+  {
+    name: 'of the writer and of a named session',
+    writerId: firstId,
+    expected: [`${firstId}/proposal-4`, `${secondId}/todo-2`],
+  },
+  {
+    name: 'of a named session only when the writer is unknown',
+    writerId: null,
+    expected: [`${secondId}/todo-2`],
+  },
+])('finds the card keys $name', ({ writerId, expected }) => {
+  expect(findCardKeys(`proposal-4 and ${secondId}/todo-02`, writerId)).toEqual(
+    expected,
+  )
+})
+
+it.each([
+  {
+    name: 'one that starts it',
+    value: 'todo-2 is ready',
+    expected: `${firstId}/todo-2`,
+  },
+  { name: 'none further in', value: 'see todo-2', expected: null },
+])('finds the card that leads a text: $name', ({ value, expected }) => {
+  expect(leadingCardKey(value, firstId)).toEqual(expected)
+})
+
+it.each([
+  {
+    name: 'before what was chosen',
+    value: 'proposal-4 Pick a color chose Blue',
+    expected: 'proposal-4 chose Blue',
+  },
+  {
+    name: 'before a colon and a comment',
+    value: 'proposal-4 Pick a color: none fit.\n\nTry green.',
+    expected: 'proposal-4: none fit.\n\nTry green.',
+  },
+  {
+    name: 'at the end of the message',
+    value: `${firstId}/proposal-4 Pick a color`,
+    expected: `${firstId}/proposal-4`,
+  },
+  {
+    name: 'but not one that runs on into other words',
+    value: 'proposal-4 Pick a colorful one',
+    expected: 'proposal-4 Pick a colorful one',
+  },
+  {
+    name: 'but not one after a later reference',
+    value: 'see proposal-4 Pick a color',
+    expected: 'see proposal-4 Pick a color',
+  },
+])('drops the repeated title $name', ({ value, expected }) => {
+  expect(withoutRepeatedTitle(value, 'Pick a color')).toEqual(expected)
+})
+
+it('marks a card that a message mentions again, however it is written', () => {
+  const text = (value: string) => ({ type: 'text', value })
+  const link = (url: string, value: string) => ({
+    type: 'link',
+    url: `https://watch-reference.invalid/${url}`,
+    children: [text(value)],
+  })
+  const tree = {
+    type: 'root',
+    children: [
+      {
+        type: 'paragraph',
+        children: [text(`proposal-4 ${firstId}/proposal-4`)],
+      },
+    ],
+  }
+
+  remarkLinkReferences(cardScope)(tree)
+
+  expect(tree).toEqual({
+    type: 'root',
+    children: [
+      {
+        type: 'paragraph',
+        children: [
+          link('proposal-4', 'proposal-4'),
+          text(' '),
+          link(`!${firstId}/proposal-4`, `${firstId}/proposal-4`),
+        ],
+      },
+    ],
+  })
 })
