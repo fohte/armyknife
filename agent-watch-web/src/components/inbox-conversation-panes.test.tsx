@@ -86,7 +86,7 @@ async function waitForState(condition: () => boolean) {
 
 function renderInboxPanes(
   sessions: readonly Session[],
-  selectedSession: Session,
+  selectedSession: Session | null,
   sessionRefreshRevisions: ReadonlyMap<string, number> = new Map(),
   {
     error = null,
@@ -96,7 +96,7 @@ function renderInboxPanes(
   root ??= createRoot(container)
   const inboxProps = {
     sessions,
-    selectedId: selectedSession.id,
+    selectedId: selectedSession?.id ?? null,
     loaded: true,
     error,
     connectionError: null,
@@ -198,6 +198,15 @@ it('shows the error above a full-width conversation without remounting it', () =
     error: 'The session feed disconnected.',
     paneKept: true,
   })
+})
+
+it.each([
+  { shown: 'the Inbox list without a session', inboxHidden: false },
+  { shown: 'a full width without a session', inboxHidden: true },
+])('renders no column separator for $shown', ({ inboxHidden }) => {
+  renderInboxPanes([], null, new Map(), { inboxHidden })
+
+  expect(container.querySelectorAll('[role="separator"]').length).toEqual(0)
 })
 
 it('opens the selected session when it has a collapsed child', async () => {

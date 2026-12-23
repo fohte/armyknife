@@ -430,13 +430,18 @@ export function InboxConversationPanes({
     <ResizableColumns
       first={inboxHidden ? null : inboxView}
       second={
-        // Always wrapped, so an appearing error does not remount the pane.
-        <div className="inbox-conversation-content">
-          {inboxHidden && inboxProps.error !== null ? (
-            <p className="load-message is-error">{inboxProps.error}</p>
-          ) : null}
-          {conversationPane}
-        </div>
+        // Beside the list, nothing to show means no pane and no separator.
+        !inboxHidden && conversationPane === null ? null : (
+          // Always wrapped, so an appearing error does not remount the pane.
+          <div className="inbox-conversation-content">
+            {inboxHidden && inboxProps.error !== null ? (
+              <p className="load-message is-error" role="status">
+                {inboxProps.error}
+              </p>
+            ) : null}
+            {conversationPane}
+          </div>
+        )
       }
       storageKey="agent-watch:inbox-width"
       firstSize={460}
