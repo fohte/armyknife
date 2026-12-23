@@ -110,10 +110,19 @@ pub(super) async fn execute(
         })?;
     // Detached from the request so that the result reaches the session even if the client leaves.
     tokio::spawn(async move {
+        let session_id = session.session_id.clone();
         let status = run_and_deliver(state, session, sessions_dir, marker, request.commands)
             .await
-            .unwrap_or_else(|error| RunStatus::Failed {
-                error: error.message,
+            .unwrap_or_else(|error| {
+                // No client may ever ask for this run, so the log is the only trace.
+                tracing::warn!(
+                    session_id = %session_id,
+                    error = %error.message,
+                    "failed to run a command or deliver its result"
+                );
+                RunStatus::Failed {
+                    error: error.message,
+                }
             });
         run.finish(status);
     });
@@ -167,7 +176,8 @@ async fn run_and_deliver(
     })
 }
 
-/// Waits for the run to finish instead of making the client poll at an interval.
+/// Long-polls a run: responds when it finishes, or with its current status after
+/// [`RUN_STATUS_WAIT`] or once the server starts shutting down for a restart.
 pub(super) async fn run_status(
     State(state): State<ActionState>,
     RoutePath((id, run_id)): RoutePath<(String, String)>,

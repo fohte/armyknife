@@ -837,6 +837,7 @@ mod tests {
         current_peer_pid: Arc<Mutex<Option<u32>>>,
         pub(super) session_action_locks: SessionActionLocks,
         pub(super) command_runs: CommandRuns,
+        pub(super) restart_shutdown: Option<tokio::sync::watch::Receiver<bool>>,
         pub(super) restart_all_liveness_values:
             Arc<Mutex<std::collections::HashMap<String, super::restart_all::AgentLiveness>>>,
     }
@@ -902,7 +903,7 @@ mod tests {
                     self.resume_updates.clone(),
                 ),
                 restart_retries: RestartWhenIdleRetryScheduler::default(),
-                restart_shutdown: None,
+                restart_shutdown: self.restart_shutdown.clone(),
                 process_is_alive,
                 current_peer_pid,
                 restart_all_liveness: super::restart_all::fake_inspector(
@@ -934,7 +935,7 @@ mod tests {
                     self.resume_updates.clone(),
                 ),
                 restart_retries: RestartWhenIdleRetryScheduler::default(),
-                restart_shutdown: None,
+                restart_shutdown: self.restart_shutdown.clone(),
                 process_is_alive,
                 current_peer_pid,
                 restart_all_liveness: super::restart_all::fake_inspector(
@@ -981,7 +982,7 @@ mod tests {
                     self.resume_updates.clone(),
                 ),
                 restart_retries: RestartWhenIdleRetryScheduler::default(),
-                restart_shutdown: None,
+                restart_shutdown: self.restart_shutdown.clone(),
                 process_is_alive,
                 current_peer_pid,
                 restart_all_liveness: super::restart_all::fake_inspector(
@@ -1149,6 +1150,7 @@ mod tests {
             current_peer_pid: Arc::new(Mutex::new(None)),
             session_action_locks: SessionActionLocks::default(),
             command_runs: CommandRuns::default(),
+            restart_shutdown: None,
             restart_all_liveness_values: Arc::new(Mutex::new(std::collections::HashMap::new())),
         }
     }

@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
-use axum::http::{Request, StatusCode};
+use axum::http::{Request, Response, StatusCode};
 use indoc::indoc;
 use rstest::rstest;
 use serde_json::{Value, json};
@@ -31,6 +31,12 @@ fn save_command_session(context: &ActionContext, message: &str) -> Session {
     session
 }
 
+async fn response_parts(response: Response<Body>) -> (StatusCode, Value) {
+    let status = response.status();
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&body).unwrap())
+}
+
 /// Starts a command and returns the URI of its run.
 async fn start_command(router: &Router, body: Value) -> String {
     let response = router
@@ -38,24 +44,21 @@ async fn start_command(router: &Router, body: Value) -> String {
         .oneshot(post("/sessions/sample-session/commands/execute", body))
         .await
         .unwrap();
-    let status = response.status();
-    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    let body: Value = serde_json::from_slice(&body).unwrap();
+    let (status, body) = response_parts(response).await;
     let run_id = body["runId"].as_str().unwrap_or_default().to_string();
     assert_eq!((status, body), (StatusCode::OK, json!({"runId": run_id})));
     format!("/sessions/sample-session/commands/runs/{run_id}")
 }
 
-async fn get_run(router: &Router, context: &ActionContext, uri: &str) -> Value {
+async fn get_run(router: &Router, uri: &str) -> Response<Body> {
     let request = Request::builder().uri(uri).body(Body::empty()).unwrap();
-    let response = router.clone().oneshot(request).await.unwrap();
-    response_snapshot(response, context).await
+    router.clone().oneshot(request).await.unwrap()
 }
 
 /// Waits for the run to finish, so that the snapshot holds every call it made.
 async fn execute_and_wait(router: &Router, context: &ActionContext, body: Value) -> Value {
     let uri = start_command(router, body).await;
-    get_run(router, context, &uri).await
+    response_snapshot(get_run(router, &uri).await, context).await
 }
 
 fn printf_safe_request() -> Value {
@@ -360,7 +363,7 @@ async fn concurrent_identical_commands_execute_only_once(action_context: ActionC
         .unwrap();
     let second = response_snapshot(second, &action_context).await;
     let _ = release_command.send(());
-    let first = get_run(&router, &action_context, &uri).await;
+    let first = response_snapshot(get_run(&router, &uri).await, &action_context).await;
     let cwd = action_context.temp_dir.path().display().to_string();
     let expected_message = indoc! {r#"
         Command exited with code 0 in {cwd}.
@@ -699,17 +702,37 @@ async fn run_status_reports_running_after_waiting_twenty_seconds(action_context:
 
     tokio::time::pause();
     let before = tokio::time::Instant::now();
-    let snapshot = get_run(&router, &action_context, &uri).await;
+    let response = response_parts(get_run(&router, &uri).await).await;
     let waited = before.elapsed().as_secs();
     let _ = release_command.send(());
 
     assert_eq!(
-        (waited, &snapshot["status"], &snapshot["body"]),
-        (
-            20,
-            &json!(StatusCode::OK.as_u16()),
-            &json!({"status": "running"}),
-        ),
+        (waited, response),
+        (20, (StatusCode::OK, json!({"status": "running"}))),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn restart_signal_ends_a_waiting_run_status_request(mut action_context: ActionContext) {
+    let (restart, restart_shutdown) = tokio::sync::watch::channel(false);
+    action_context.restart_shutdown = Some(restart_shutdown);
+    save_command_session(&action_context, "Run `! printf safe` now.");
+    let router = action_context.router();
+    let (command_started, release_command) = action_context.block_next_command();
+    let uri = start_command(&router, printf_safe_request()).await;
+    command_started.await.unwrap();
+
+    tokio::time::pause();
+    let before = tokio::time::Instant::now();
+    restart.send_replace(true);
+    let response = response_parts(get_run(&router, &uri).await).await;
+    let waited = before.elapsed().as_secs();
+    let _ = release_command.send(());
+
+    assert_eq!(
+        (waited, response),
+        (0, (StatusCode::OK, json!({"status": "running"}))),
     );
 }
 
@@ -762,25 +785,30 @@ async fn restart_waits_for_the_running_command_and_then_refuses_new_ones(
         ))
         .await
         .unwrap();
-    let refused = response_snapshot(refused, &action_context).await;
+    let refused = response_parts(refused).await;
     // The server keeps serving when exec fails.
     action_context.command_runs.reopen();
-    let retried = execute_and_wait(&router, &action_context, printf_safe_request()).await;
+    let uri = start_command(&router, printf_safe_request()).await;
+    let retried = response_parts(get_run(&router, &uri).await).await;
 
     assert_eq!(
         (
             restarted_while_running,
             delivered_before_restart,
-            &refused["status"],
-            &refused["body"],
-            &retried["body"]["status"],
+            refused,
+            retried,
         ),
         (
             false,
             1,
-            &json!(StatusCode::SERVICE_UNAVAILABLE.as_u16()),
-            &json!({"error": "watch-web is restarting to update; run the command again"}),
-            &json!("finished"),
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error": "watch-web is restarting to update; run the command again"}),
+            ),
+            (
+                StatusCode::OK,
+                json!({"status": "finished", "exitCode": 0, "succeeded": true, "timedOut": false}),
+            ),
         ),
     );
 }
@@ -809,13 +837,16 @@ async fn run_fails_when_the_session_ends_while_the_command_runs(action_context: 
     session.status = SessionStatus::Ended;
     action_context.save_session(&session);
     let _ = release_command.send(());
-    let snapshot = get_run(&router, &action_context, &uri).await;
+    let response = response_parts(get_run(&router, &uri).await).await;
 
     assert_eq!(
-        (&snapshot["body"], message_calls(&action_context)),
+        (response, message_calls(&action_context)),
         (
-            &json!({"status": "failed", "error": "session has ended"}),
-            0
+            (
+                StatusCode::OK,
+                json!({"status": "failed", "error": "session has ended"}),
+            ),
+            0,
         ),
     );
 }
@@ -835,18 +866,17 @@ async fn untracked_runs_are_not_found(
     let started_run_id = uri.rsplit('/').next().unwrap();
     let run_id = run_id.unwrap_or(started_run_id);
 
-    let snapshot = get_run(
+    let response = get_run(
         &router,
-        &action_context,
         &format!("/sessions/{session_id}/commands/runs/{run_id}"),
     )
     .await;
 
     assert_eq!(
-        (&snapshot["status"], &snapshot["body"]),
+        response_parts(response).await,
         (
-            &json!(StatusCode::NOT_FOUND.as_u16()),
-            &json!({
+            StatusCode::NOT_FOUND,
+            json!({
                 "error": "the result of this command is no longer tracked; check the conversation",
             }),
         ),

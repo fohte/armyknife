@@ -39,7 +39,8 @@ struct Record {
 #[derive(Clone, Default)]
 pub(in crate::commands::agent::watch_web) struct CommandRuns {
     locks: KeyedMutexRegistry<(String, String, Vec<String>)>,
-    // shortcut: finished runs are kept until the process restarts; evict old ones if their number ever matters.
+    // shortcut: finished runs are never evicted, so this grows until watch-web restarts; add eviction
+    // if its memory use becomes noticeable.
     records: Arc<Mutex<HashMap<String, Record>>>,
     activity: Arc<watch::Sender<Activity>>,
 }

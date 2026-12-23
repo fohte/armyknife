@@ -16,6 +16,8 @@ use crate::shared::command;
 const OUTPUT_TAIL_BYTES: usize = 8 * 1024;
 // Detached descendants may keep inherited output pipes open after cleanup.
 const OUTPUT_DRAIN_TIMEOUT: Duration = Duration::from_millis(100);
+// shortcut: the process and its pipes are polled for as long as the command runs; wait on events
+// instead if commands that sit idle for minutes become common.
 const PROCESS_CHECK_INTERVAL: Duration = Duration::from_millis(25);
 
 pub(in crate::commands::agent::watch_web::actions) fn execute_command(
