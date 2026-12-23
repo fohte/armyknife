@@ -43,7 +43,7 @@ A target is written as `owner/repo#123`, a GitHub pull request or issue URL, or 
 
 The command fails without saving the status when a target cannot be read, every target has already settled, or a pull request was closed without merging. It also says when an unanswered proposal or an open todo will keep the session listed as needing attention.
 
-[Sweep](sweep.md) resumes the session once every target has settled, or as soon as one no longer can: a pull request closed without merging, or a target that no longer exists. The message gives each target's outcome and repeats the note. An ended or archived session is not resumed. The resumed turn clears the status even if it uses no tool; a status set during that turn stays.
+[Sweep](sweep.md) resumes the session once every target has settled, or as soon as one no longer can: a pull request closed without merging, or a target that no longer exists. The message gives each target's outcome and repeats the note. Only a stopped or paused session is resumed, and an archived one is not. This needs the sweep [resident process](sweep.md#resident-process) or a one-shot `a agent sweep`. The resumed turn clears the status even if it uses no tool; a status set during that turn stays.
 
 A session with targets is not closed when its own pull request merges, whether by sweep, `a gh pr-merge` or watch-web's Merge button.
 
