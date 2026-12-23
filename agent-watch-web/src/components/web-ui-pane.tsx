@@ -1,5 +1,8 @@
 import '#components/web-ui-pane.css'
 
+import { Button } from '@fohte/ui/button'
+import { Maximize, Minimize } from 'lucide-react'
+
 import { webUiTargetUrl } from '#components/web-ui-target-url'
 
 type WebUiPaneProps = {
@@ -11,6 +14,8 @@ type WebUiPaneProps = {
   navigationRequestId?: number
   size?: 'desktop' | 'phone'
   previewMessage?: string
+  isFullScreen?: boolean
+  onToggleFullScreen: () => void
 }
 
 export function WebUiPane({
@@ -22,6 +27,8 @@ export function WebUiPane({
   navigationRequestId = 0,
   size = 'desktop',
   previewMessage,
+  isFullScreen = false,
+  onToggleFullScreen,
 }: WebUiPaneProps) {
   const isPhone = size === 'phone'
   const targetUrl =
@@ -32,8 +39,16 @@ export function WebUiPane({
         )
       : targetUrlOverride
 
+  const fullScreenLabel = isFullScreen ? 'Exit full screen' : 'Full screen'
+  const FullScreenIcon = isFullScreen ? Minimize : Maximize
+
   return (
-    <section className="web-ui-pane" data-size={size} aria-label={name}>
+    <section
+      className="web-ui-pane"
+      data-size={size}
+      data-full-screen={isFullScreen ? 'true' : undefined}
+      aria-label={name}
+    >
       <header className="web-ui-pane-header">
         <span className="web-ui-pane-url">{targetUrl ?? url}</span>
         {targetUrl === null ? null : (
@@ -62,6 +77,20 @@ export function WebUiPane({
             </svg>
           </a>
         )}
+        <Button
+          className="web-ui-pane-full-screen"
+          type="button"
+          variant="plain"
+          aria-label={fullScreenLabel}
+          title={fullScreenLabel}
+          onClick={onToggleFullScreen}
+        >
+          {/* A `size-` class, because Button forces other icons to 16px. */}
+          <FullScreenIcon
+            className={isPhone ? 'size-5' : 'size-3.75'}
+            aria-hidden="true"
+          />
+        </Button>
       </header>
       {previewMessage !== undefined ? (
         <div className="web-ui-pane-preview">{previewMessage}</div>

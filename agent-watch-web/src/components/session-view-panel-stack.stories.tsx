@@ -58,6 +58,7 @@ function sessionPanels(size: 'desktop' | 'phone') {
           url="http://127.0.0.1:43123/review/sample"
           previewMessage="Preview content for the sample web UI."
           size={size}
+          onToggleFullScreen={() => undefined}
         />
       ),
     },

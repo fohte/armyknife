@@ -108,6 +108,25 @@ html[data-agent-watch-desktop='true']
   -webkit-app-region: no-drag;
 }
 
+/* The full screen web UI covers other drag regions, which stay active below it. */
+html[data-agent-watch-desktop='true'] .web-ui-pane[data-full-screen] {
+  -webkit-app-region: no-drag;
+}
+
+html[data-agent-watch-desktop='true']
+  .web-ui-pane[data-full-screen]
+  .web-ui-pane-header {
+  padding-left: 72px;
+  -webkit-app-region: drag;
+}
+
+html[data-agent-watch-desktop='true']
+  .web-ui-pane[data-full-screen]
+  .web-ui-pane-header
+  :is(a, button) {
+  -webkit-app-region: no-drag;
+}
+
 .brand-mark {
   margin-right: 7px;
   color: var(--primary);

@@ -70,6 +70,7 @@ export function useConversationPanels({
   const [visitedSessionTabIds, setVisitedSessionTabIds] = useState(
     () => new Set(['conversation']),
   )
+  const [fullScreenTabId, setFullScreenTabId] = useState<string | null>(null)
   const [webUiTargetOverrides, setWebUiTargetOverrides] = useState<
     Record<
       string,
@@ -172,6 +173,13 @@ export function useConversationPanels({
   const selectedSessionTabId = sessionTabIds.includes(activeSessionTabId)
     ? activeSessionTabId
     : 'conversation'
+  const isWebUiFullScreen = fullScreenTabId === selectedSessionTabId
+  // Forget the full screen once its tab is left, so returning does not restore it.
+  useEffect(() => {
+    setFullScreenTabId((current) =>
+      current === selectedSessionTabId ? current : null,
+    )
+  }, [selectedSessionTabId])
   const selectSessionTab = (id: string) => {
     if (!sessionTabIds.includes(id)) return
     setActiveSessionTabId(id)
@@ -282,6 +290,10 @@ export function useConversationPanels({
                 }
               : {})}
             size={isMobile ? 'phone' : 'desktop'}
+            isFullScreen={fullScreenTabId === id && isWebUiFullScreen}
+            onToggleFullScreen={() => {
+              setFullScreenTabId((current) => (current === id ? null : id))
+            }}
           />
         ),
       }
@@ -356,6 +368,7 @@ export function useConversationPanels({
     sessionTabs,
     sessionTabPanels,
     selectedSessionTabId,
+    isWebUiFullScreen,
     visitedSessionTabIds,
     selectSessionTab,
     onOpenCrit: () => {

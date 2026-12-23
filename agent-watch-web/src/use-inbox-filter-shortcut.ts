@@ -19,7 +19,10 @@ export function useInboxFilterShortcut(
       }
       if (
         !dialogOpen &&
-        document.querySelector('[aria-modal="true"]') === null
+        // A full screen web UI hides the Inbox, and the dialog inside it.
+        document.querySelector(
+          '[aria-modal="true"], .web-ui-pane[data-full-screen]',
+        ) === null
       ) {
         event.preventDefault()
         openDialog()

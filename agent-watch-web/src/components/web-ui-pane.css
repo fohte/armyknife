@@ -30,13 +30,17 @@
   white-space: nowrap;
 }
 
-.web-ui-pane-open-new-tab {
+.web-ui-pane-open-new-tab,
+.web-ui-pane-header .web-ui-pane-full-screen {
   box-sizing: border-box;
   display: grid;
   width: 32px;
+  min-width: 32px;
   height: 32px;
+  min-height: 32px;
   flex: 0 0 32px;
   place-items: center;
+  padding: 0;
   color: #a1a1aa;
 }
 
@@ -76,12 +80,57 @@
   font-size: 11.5px;
 }
 
-.web-ui-pane[data-size='phone'] .web-ui-pane-open-new-tab {
+.web-ui-pane[data-size='phone'] .web-ui-pane-open-new-tab,
+.web-ui-pane[data-size='phone'] .web-ui-pane-full-screen {
   width: 44px;
+  min-width: 44px;
   height: 44px;
+  min-height: 44px;
   flex-basis: 44px;
 }
 
 .web-ui-pane[data-size='phone'] .web-ui-pane-unavailable {
   font-size: 15px;
+}
+
+/* The pane stays where it is in the DOM, because moving an iframe reloads it. */
+.web-ui-pane[data-full-screen] {
+  position: fixed;
+  /* Above everything within the screen, below the command palette and dialogs. */
+  z-index: 90;
+  top: var(--mobile-viewport-top, 0px);
+  right: 0;
+  left: 0;
+  height: var(--mobile-viewport-height, 100dvh);
+}
+
+/* A query container can become the containing block of a fixed descendant. */
+.conversation-pane
+  .session-view-panel-stack-row:has(.web-ui-pane[data-full-screen]) {
+  container-type: normal;
+}
+
+/* Hidden, not only covered, so Tab cannot reach it. */
+body:has(.web-ui-pane[data-full-screen])
+  :is(
+    .agent-watch-nav,
+    .resizable-columns-separator,
+    .inbox-view,
+    .update-notice,
+    .conversation-header,
+    .session-view-tabs,
+    .session-view-panel-stack-aside
+  ) {
+  visibility: hidden;
+}
+
+/* A phone in landscape uses the desktop size, so both sizes avoid the notch. */
+.web-ui-pane[data-full-screen] .web-ui-pane-header {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-right: calc(4px + env(safe-area-inset-right, 0px));
+  padding-left: calc(24px + env(safe-area-inset-left, 0px));
+}
+
+.web-ui-pane[data-size='phone'][data-full-screen] .web-ui-pane-header {
+  padding-left: calc(16px + env(safe-area-inset-left, 0px));
 }
