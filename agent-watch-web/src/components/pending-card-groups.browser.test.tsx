@@ -126,9 +126,16 @@ function render(
   })
 }
 
+// The open list comes with a hidden copy of its rows, which keeps their room.
+function list() {
+  const element = document.querySelector('.pending-cards-list')
+  if (element === null) throw new Error('Missing the list')
+  return page.elementLocator(element)
+}
+
 function renderedGroups() {
   return Array.from(
-    document.querySelectorAll('.pending-cards-group'),
+    document.querySelectorAll('.pending-cards-list .pending-cards-group'),
     (group) => ({
       label: group.getAttribute('aria-label'),
       heading:
@@ -243,7 +250,7 @@ it('opens the child conversation from its group heading', async () => {
   render({ sessions: [childReview], cards: [], onSelectSession })
   await act(async () => {
     await userEvent.click(
-      page.getByRole('link', { name: childA.sessionTitle }).element(),
+      list().getByRole('link', { name: childA.sessionTitle }).element(),
     )
   })
 
@@ -282,15 +289,15 @@ it.each([
     expected: 'A first',
   },
   {
-    name: 'a later row once nothing waits',
+    name: 'no row once only a later one is left',
     selected: 'A first',
     remaining: [a2Later],
-    expected: 'A later',
+    expected: undefined,
   },
 ])('opens $name after an answer', async ({ selected, remaining, expected }) => {
   render({ cards: [a1, a2Later, b1] })
   await act(async () => {
-    await userEvent.click(page.getByText(selected, { exact: true }).element())
+    await userEvent.click(list().getByText(selected, { exact: true }).element())
   })
   render({ cards: remaining })
 

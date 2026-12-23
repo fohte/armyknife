@@ -41,19 +41,17 @@ export function usePendingCardSelection(
 export function useRequestedPendingCard({
   requestedKey,
   onRequestedKeyHandled,
-  setOpen,
-  setSelectionKey,
+  onRequested,
 }: {
   requestedKey: string | null
   onRequestedKeyHandled: (() => void) | undefined
-  setOpen: (open: boolean) => void
-  setSelectionKey: (key: string) => void
+  onRequested: (key: string) => void
 }) {
+  const onRequestedRef = useRef(onRequested)
+  onRequestedRef.current = onRequested
   useEffect(() => {
-    if (requestedKey === null) return
-    setOpen(true)
-    setSelectionKey(requestedKey)
-  }, [requestedKey, setOpen, setSelectionKey])
+    if (requestedKey !== null) onRequestedRef.current(requestedKey)
+  }, [requestedKey])
 
   return useCallback(
     (row: HTMLDivElement | null) => {
