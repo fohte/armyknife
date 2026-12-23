@@ -415,6 +415,7 @@ mod tests {
     use crate::commands::agent::watch_web::blockers::{
         SessionBlockerKind, SessionBlockerState, SessionBlockerView,
     };
+    use crate::commands::agent::watch_web::messages::queued_prompt;
     use crate::commands::agent::watch_web::session_enrichment::SessionTaskMetadata;
 
     fn blocker(state: SessionBlockerState) -> SessionBlockerView {
@@ -478,6 +479,7 @@ mod tests {
     struct TestRuntime {
         sessions_dir: PathBuf,
         calls: Arc<Mutex<Vec<&'static str>>>,
+        sent: Mutex<Vec<String>>,
         resume_fails: bool,
         send_fails: bool,
         store_events: tokio::sync::broadcast::Sender<()>,
@@ -517,8 +519,9 @@ mod tests {
             Ok(RetryResumeOutcome::Retried)
         }
 
-        fn send_message(&self, _session: &Session, _content: &str) -> anyhow::Result<Option<u32>> {
+        fn send_message(&self, _session: &Session, content: &str) -> anyhow::Result<Option<u32>> {
             self.calls.lock().unwrap().push("send");
+            self.sent.lock().unwrap().push(content.to_owned());
             if self.send_fails {
                 anyhow::bail!("synthetic send failure");
             }
@@ -720,6 +723,7 @@ mod tests {
         let runtime = Arc::new(TestRuntime {
             sessions_dir: sessions_dir.to_owned(),
             calls: Arc::new(Mutex::new(Vec::new())),
+            sent: Mutex::new(Vec::new()),
             resume_fails,
             send_fails,
             store_events,
@@ -844,10 +848,22 @@ mod tests {
 
         run_wait_handler(temp_sessions_dir.path(), Arc::clone(&runtime), &source).await;
 
+        let marker =
+            store::ensure_watch_web_user_marker_from(temp_sessions_dir.path(), "sample-session")
+                .expect("marker should load");
+        let sent = runtime.sent.lock().unwrap().clone();
+        let message_id = sent
+            .first()
+            .and_then(|content| queued_prompt::id_from_content(content))
+            .expect("sent message should carry its id")
+            .to_owned();
+        let message = "<armyknife-until-done-continue>The wait is over because changes were requested on https://github.com/sample/project/pull/3. Address the review, or decide how to proceed.</armyknife-until-done-continue>";
+
         assert_eq!(
             (
                 normalize_result_time(latest_result(temp_sessions_dir.path(), "sample-session")),
                 runtime.calls.lock().unwrap().clone(),
+                sent,
             ),
             (
                 Some(store::WatchWebUntilDoneResult {
@@ -861,6 +877,12 @@ mod tests {
                     reason: None,
                 }),
                 vec!["resume", "send"],
+                vec![queued_prompt::add_id_marker(
+                    &crate::commands::agent::watch_web_user_marker::prefix_message(
+                        &marker, message
+                    ),
+                    &message_id,
+                )],
             ),
         );
     }

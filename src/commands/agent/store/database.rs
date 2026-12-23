@@ -1065,8 +1065,8 @@ mod tests {
         connection
             .execute(
                 "INSERT INTO watch_web_session_state
-                    (session_id, is_today, primary_task_id, watch_web_user_marker, blocker_later_disabled, until_done_task_id, until_done_targets, latest_model_update)
-                 VALUES (?1, 1, ?2, ?3, 1, ?4, ?5, 'requested')",
+                    (session_id, is_today, primary_task_id, watch_web_user_marker, blocker_later_disabled, until_done_task_id, until_done_targets, latest_model_update, until_done_registered_at)
+                 VALUES (?1, 1, ?2, ?3, 1, ?4, ?5, 'requested', '2026-01-01T00:00:00+00:00')",
                 params![previous.session_id, "fixture-task", "fixture-marker", "fixture-task", r#"["fixture-target"]"#],
             )
             .unwrap();
@@ -1093,7 +1093,7 @@ mod tests {
         let connection = open_connection(temp_dir.path()).unwrap();
         let copied_state = connection
             .query_row(
-                "SELECT is_today, primary_task_id, watch_web_user_marker, blocker_later_disabled, until_done_task_id, until_done_targets, latest_model_update
+                "SELECT is_today, primary_task_id, watch_web_user_marker, blocker_later_disabled, until_done_task_id, until_done_targets, latest_model_update, until_done_registered_at
                  FROM watch_web_session_state WHERE session_id = ?1",
                 [&forked.session_id],
                 |row| {
@@ -1105,6 +1105,7 @@ mod tests {
                         row.get::<_, Option<String>>(4)?,
                         row.get::<_, Option<String>>(5)?,
                         row.get::<_, Option<String>>(6)?,
+                        row.get::<_, Option<String>>(7)?,
                     ))
                 },
             )
@@ -1139,6 +1140,7 @@ mod tests {
                     Some("fixture-task".to_string()),
                     Some(r#"["fixture-target"]"#.to_string()),
                     Some("requested".to_string()),
+                    Some("2026-01-01T00:00:00+00:00".to_string()),
                 ),
             ),
         );
