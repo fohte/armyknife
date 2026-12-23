@@ -210,19 +210,10 @@ export function applyConversationOperation(
         }
       })
       break
+    // A card being answered stays here and is only hidden by its key, so that the
+    // list does not count it as answered before the answer succeeds.
     case 'proposal_answer':
-      if (!ownsOperation) {
-        pendingDescendantCards = pendingDescendantCards?.filter(
-          (card) => !isPendingCardForOperation(card, operation),
-        )
-      }
-      break
     case 'todo_resolve':
-      if (!ownsOperation) {
-        pendingDescendantCards = pendingDescendantCards?.filter(
-          (card) => !isPendingCardForOperation(card, operation),
-        )
-      }
       break
     case 'todo_fold':
       if (ownsOperation) {

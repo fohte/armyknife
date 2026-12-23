@@ -4,69 +4,70 @@
   font-size: 14px;
 }
 
-.pending-cards[data-mobile='true'] .pending-cards-list[data-inline='true'] {
+.pending-cards[data-mobile='true'] .pending-cards-slot {
   margin: 0;
+}
+
+.pending-cards[data-mobile='true']
+  :is(.pending-cards-list, .pending-cards-sizer) {
   border-width: 1px 0 0;
 }
 
-.mobile-sheet.pending-cards-sheet {
-  max-height: min(100%, 750px);
-  border-top-color: var(--aw-color-warning);
-  outline: none;
-  background: var(--aw-bg-app);
-  box-shadow: none;
+/* With the keyboard up for a comment, only the opened row stays, in place. */
+.pending-cards[data-mobile='true']
+  .pending-cards-slot[data-over='true']
+  .pending-cards-list,
+.pending-cards[data-typing='list'] .pending-cards-list {
+  max-height: var(--pending-cards-room, 40dvh);
 }
 
-.mobile-sheet.pending-cards-sheet--later-only {
-  border-top-color: var(--aw-border-control);
+.pending-cards[data-typing='list']
+  :is(
+    .pending-cards-line,
+    .pending-cards-group-link,
+    .pending-cards-group-own,
+    .pending-card-row:not(
+      :has(> .pending-card-row-trigger[aria-expanded='true'])
+    ),
+    .pending-cards-group:not(
+      :has(
+        > .pending-card-row > .pending-card-row-trigger[aria-expanded='true']
+      )
+    )
+  ) {
+  display: none;
 }
 
-.pending-cards-sheet .pending-cards-header {
-  min-height: 44px;
-  padding-left: 14px;
-}
-
-.pending-cards-close[data-slot='button'] {
-  width: 44px;
-  height: 44px;
-  margin-left: auto;
-  color: var(--aw-text-body);
-}
-
-/* The sheet and the rows under the line share these. */
-:is(.pending-cards-sheet, .pending-cards[data-mobile='true'])
-  .pending-cards-group-link,
-:is(.pending-cards-sheet, .pending-cards[data-mobile='true'])
-  .pending-cards-group-own {
+.pending-cards[data-mobile='true'] .pending-cards-group-link,
+.pending-cards[data-mobile='true'] .pending-cards-group-own {
   padding: 4px 14px;
 }
 
-:is(.pending-cards-sheet, .pending-cards[data-mobile='true'])
-  .pending-cards-group-link {
+.pending-cards[data-mobile='true'] .pending-cards-group-link {
   min-height: 44px;
 }
 
-:is(.pending-cards-sheet, .pending-cards[data-mobile='true'])
+.pending-cards[data-mobile='true']
   .pending-card-row-trigger[data-slot='button'] {
   min-height: 48px;
   padding: 4px 14px;
   font-size: 15px;
 }
 
-:is(.pending-cards-sheet, .pending-cards[data-mobile='true'])
-  .pending-card-row-heading {
+.pending-cards[data-mobile='true'] .pending-card-row-heading {
   flex-direction: column;
   flex-wrap: nowrap;
   align-items: flex-start;
   gap: 0;
 }
 
-.pending-cards-sheet .pending-card-body {
+.pending-cards[data-mobile='true'] .pending-card-body {
   padding: 2px 14px 14px;
   font-size: 15px;
 }
 
-.pending-cards-sheet .pending-card-review-open[data-slot='button'] {
+.pending-cards[data-mobile='true']
+  .pending-card-review-open[data-slot='button'] {
   min-height: 44px;
   align-self: stretch;
   font-size: 13.5px;
