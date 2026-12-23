@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 import { ConversationPaneView } from '#components/conversation-pane-view'
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { sessionWaitingForCritReview } from '#components/pending-cards-fixtures.test'
-import { SessionStatusPanel } from '#components/session-status-panel'
+import { SessionInfo } from '#components/session-info'
 import { useSessionLinkTargets } from '#session-link-targets'
 import type { ChatItem, Session, SessionActions } from '#types'
 
@@ -29,6 +29,31 @@ const session: Session = {
   parent: { id: 'parent-session', title: 'Service reliability' },
   ancestorSessionIds: ['parent-session'],
   pullRequest: { number: 2049, state: 'Open' },
+}
+
+const runningSubagents = [
+  {
+    id: 'sample-background-task',
+    description: 'Check the request retry flow',
+    elapsedSeconds: 42,
+    kind: 'subagent' as const,
+    agentType: 'Explorer',
+  },
+]
+
+function sessionInfo(isMobile: boolean) {
+  return (
+    <SessionInfo
+      isMobile={isMobile}
+      sessionId={session.id}
+      pullRequestCount={0}
+      onPullRequestListTarget={() => undefined}
+      backgroundTasks={runningSubagents}
+      tasks={[]}
+      primaryTaskId={null}
+      tree={null}
+    />
+  )
 }
 
 const actions: SessionActions = {
@@ -684,51 +709,13 @@ export const StarredCanBeChangedFromTheIPhoneConversation: Story = {
   decorators: [iPhoneViewportDecorator],
 }
 
-export const IPhoneConversationShowsTheStatusPanel: Story = {
-  name: 'The iPhone conversation shows the full-screen status panel',
+export const IPhoneConversationShowsTheSessionInfoSheet: Story = {
+  name: 'The iPhone conversation shows the session info sheet',
   args: {
     isMobile: true,
-    statusPanelOpen: true,
-    backgroundTasks: [
-      {
-        id: 'sample-background-task',
-        description: 'Check the request retry flow',
-        elapsedSeconds: 42,
-        kind: 'subagent',
-        agentType: 'Explorer',
-      },
-    ],
-    mobileStatusPanel: (
-      <SessionStatusPanel
-        tabs={[
-          {
-            id: 'tree',
-            label: 'Tree',
-            count: 1,
-            visible: true,
-            content: <div className="session-tree-feedback">Session tree</div>,
-          },
-          {
-            id: 'crit',
-            label: 'crit',
-            count: 1,
-            content: <div className="session-tree-feedback">Crit review</div>,
-          },
-          {
-            id: 'running',
-            label: 'Running',
-            count: 1,
-            content: (
-              <div className="session-tree-feedback">Background tasks</div>
-            ),
-          },
-        ]}
-        activeTabId="tree"
-        onTabChange={() => undefined}
-        onClose={() => undefined}
-        size="phone"
-      />
-    ),
+    sessionInfoOpen: true,
+    backgroundTasks: runningSubagents,
+    sessionInfo: sessionInfo(true),
   },
   decorators: [iPhoneViewportDecorator],
 }
@@ -974,16 +961,16 @@ export const PermissionApprovalWasSent: Story = {
   },
 }
 
-export const StatusPanelToggleIsActive: Story = {
-  name: 'The conversation header shows an active status panel toggle',
-  args: { statusPanelOpen: true },
+export const SessionInfoToggleIsActive: Story = {
+  name: 'The conversation header shows an active session info toggle',
+  args: { sessionInfoOpen: true },
 }
 
-export const IPhoneReviewHeaderOffersStatusPanel: Story = {
-  name: 'The iPhone review header offers the status panel toggle',
+export const IPhoneReviewHeaderOffersSessionInfo: Story = {
+  name: 'The iPhone review header offers the session info from its title',
   args: {
     isMobile: true,
-    statusPanelOpen: false,
+    sessionInfoOpen: false,
     session: {
       ...session,
       category: 'needs_action',
@@ -1085,36 +1072,21 @@ export const TheConversationShowsOperationSummaries: Story = {
   },
 }
 
-export const DesktopHeaderShowsClosedStatusPanelAndStarredControl: Story = {
-  name: 'The desktop header shows closed status and Starred controls',
+export const DesktopHeaderShowsClosedSessionInfoAndStarredControl: Story = {
+  name: 'The desktop header shows closed session info and Starred controls',
   args: {
-    backgroundTasks: [
-      {
-        id: 'sample-background-task',
-        description: 'Inspect the request flow',
-        elapsedSeconds: 12,
-        kind: 'subagent',
-        agentType: 'Inspector',
-      },
-    ],
+    backgroundTasks: runningSubagents,
     isToday: false,
   },
 }
 
-export const DesktopHeaderShowsOpenStatusPanelAndStarredControl: Story = {
-  name: 'The desktop header shows open status and an active Starred control',
+export const DesktopShowsOpenSessionInfoAndStarredControl: Story = {
+  name: 'The desktop shows the session info column and an active Starred control',
   args: {
-    backgroundTasks: [
-      {
-        id: 'sample-background-task',
-        description: 'Inspect the request flow',
-        elapsedSeconds: 12,
-        kind: 'subagent',
-        agentType: 'Inspector',
-      },
-    ],
+    backgroundTasks: runningSubagents,
     isToday: true,
-    statusPanelOpen: true,
+    sessionInfoOpen: true,
+    sessionInfo: sessionInfo(false),
   },
 }
 

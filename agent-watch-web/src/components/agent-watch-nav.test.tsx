@@ -788,7 +788,86 @@ it('forgets the fold of a session that left the list', () => {
   })
 
   expect(window.localStorage.getItem('agent-watch-web:nav-folds')).toEqual(
+    '{"repositories":[],"parents":[],"delegates":[]}',
+  )
+})
+
+function delegateSessions(): Session[] {
+  return familySessions().map((session) =>
+    session.id === 'child'
+      ? { ...session, category: 'in_progress', isDelegate: true }
+      : session,
+  )
+}
+
+it('expands the delegates row and keeps it expanded across a remount', () => {
+  // Stored before delegates could be expanded.
+  window.localStorage.setItem(
+    'agent-watch-web:nav-folds',
     '{"repositories":[],"parents":[]}',
+  )
+  renderNav({ sessions: delegateSessions() })
+  const delegates = () => ({
+    rows: readRows('.repository-nav'),
+    expanded: container
+      .querySelector('.nav-more-row button')
+      ?.getAttribute('aria-expanded'),
+  })
+  const before = delegates()
+  click('.nav-more-row button')
+  act(() => root?.unmount())
+
+  renderNav({ sessions: delegateSessions() })
+  const after = delegates()
+  click('.nav-more-row button')
+
+  const snapshot = () => ({ before, after, pressedAgain: delegates() })
+  const folded = {
+    rows: ['▾repository1', '▾Parent0s', '▸1 delegate'],
+    expanded: 'false',
+  }
+  expect(snapshot()).toEqual({
+    before: folded,
+    after: {
+      rows: ['▾repository1', '▾Parent0s', '▾1 delegate', 'Child0s'],
+      expanded: 'true',
+    },
+    pressedAgain: folded,
+  })
+})
+
+it('counts several delegates in the plural', () => {
+  renderNav({
+    sessions: [
+      ...delegateSessions(),
+      {
+        ...baseTodaySession,
+        id: 'other-child',
+        title: 'Other child',
+        category: 'in_progress',
+        ancestorSessionIds: ['parent'],
+        isDelegate: true,
+      },
+    ],
+  })
+
+  expect(readRows('.repository-nav')).toEqual([
+    '▾repository1',
+    '▾Parent0s',
+    '▸2 delegates',
+  ])
+})
+
+it('forgets the expanded delegates of a session that left the list', () => {
+  renderNav({ sessions: delegateSessions() })
+  click('.nav-more-row button')
+
+  act(() => {
+    root?.render(<Nav sessions={[]} />)
+  })
+
+  expect(window.localStorage.getItem('agent-watch-web:nav-folds')).toEqual(
+    '{"repositories":[],"parents":[],"delegates":[]}',
   )
 })
 
@@ -824,6 +903,118 @@ it('shades the open session in both Starred and its repository', () => {
     { title: 'Parent', background: 'rgb(38, 38, 38)' },
     { title: 'Child', background: 'rgba(0, 0, 0, 0)' },
   ])
+})
+
+it('opens the session from the space before a row without children', () => {
+  const onSelectSession = vi.fn<(id: string) => void>()
+  renderNav({ sessions: [baseTodaySession], onSelectSession })
+
+  click('.repository-nav .nav-session-row .nav-row-caret[aria-hidden="true"]')
+
+  expect(onSelectSession.mock.calls).toEqual([['today-session']])
+})
+
+it('indents repository rows by level and lines up rows without children', () => {
+  const idle = 3 * 24 * 60 * 60
+  const child = { ancestorSessionIds: ['parent'] }
+  renderNav({
+    sessions: [
+      { ...baseTodaySession, id: 'parent', title: 'Parent' },
+      { ...baseTodaySession, ...child, id: 'child', title: 'Child' },
+      {
+        ...baseTodaySession,
+        ...child,
+        id: 'idle-child',
+        title: 'Idle child',
+        elapsedSeconds: idle,
+      },
+      { ...baseTodaySession, id: 'solo', title: 'Solo', isToday: true },
+      {
+        ...baseTodaySession,
+        id: 'idle',
+        title: 'Idle',
+        elapsedSeconds: idle,
+      },
+    ],
+  })
+  const headingLeft =
+    container
+      .querySelector('.nav-repository-row .nav-row-caret')
+      ?.getBoundingClientRect().left ?? 0
+  const offset = (element: Element | null) =>
+    element === null ? null : element.getBoundingClientRect().left - headingLeft
+  const rows = Array.from(container.querySelectorAll('.nav-row'), (row) => ({
+    text: row.textContent,
+    caret: offset(row.querySelector('button > span')),
+    status: offset(row.querySelector('.session-row-status')),
+  }))
+
+  expect(rows).toEqual([
+    { text: 'Solo0s', caret: 0, status: 18 },
+    { text: '▾repository5', caret: 0, status: null },
+    { text: '▾Parent0s', caret: 12, status: 30 },
+    { text: 'Child0s', caret: 26, status: 44 },
+    { text: '▸1 more', caret: 26, status: null },
+    { text: 'Solo0s', caret: 12, status: 30 },
+    { text: '▸1 more', caret: 12, status: null },
+  ])
+})
+
+it('keeps the repository heading of the rows in view at the top of the list', () => {
+  renderNav({
+    sessions: ['garden', 'workshop'].flatMap((repository) =>
+      ['1', '2', '3', '4'].map((number) => ({
+        ...baseTodaySession,
+        id: `${repository}-${number}`,
+        title: `${repository} ${number}`,
+        repo: `example/${repository}`,
+      })),
+    ),
+  })
+  const scroll = container.querySelector<HTMLElement>('.agent-watch-nav-scroll')
+  if (scroll === null) throw new Error('The scroll area is missing')
+  scroll.style.flex = 'none'
+  scroll.style.height = '84px'
+  const rows = Array.from(
+    container.querySelectorAll<HTMLElement>('.repository-nav .nav-row'),
+  )
+  const row = (index: number) => {
+    const found = rows[index]
+    if (found === undefined) throw new Error(`Row not found: ${String(index)}`)
+    return found
+  }
+  const scrollToTop = (index: number) => {
+    scroll.scrollTop +=
+      row(index).getBoundingClientRect().top -
+      scroll.getBoundingClientRect().top
+  }
+  // What is painted in the first row of the list.
+  const atTop = () => {
+    const { left, top } = scroll.getBoundingClientRect()
+    return document.elementFromPoint(left + 40, top + 14)?.closest('.nav-row')
+      ?.textContent
+  }
+
+  scrollToTop(2)
+  const inGarden = atTop()
+  scrollToTop(7)
+  const inWorkshop = atTop()
+  row(7).querySelector('button')?.focus()
+  const focusedRowClearsHeading =
+    row(7).getBoundingClientRect().top >= row(5).getBoundingClientRect().bottom
+
+  const snapshot = () => ({
+    inGarden,
+    inWorkshop,
+    headingBackground: getComputedStyle(row(5)).backgroundColor,
+    focusedRowClearsHeading,
+  })
+  expect(snapshot()).toEqual({
+    inGarden: '▾garden4',
+    inWorkshop: '▾workshop4',
+    headingBackground: 'rgb(15, 15, 15)',
+    focusedRowClearsHeading: true,
+  })
 })
 
 it.each([

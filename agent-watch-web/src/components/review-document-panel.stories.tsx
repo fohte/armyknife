@@ -232,7 +232,7 @@ const issueBodyActionStoryArgs = {
 } satisfies Story['args']
 
 export const EditingTheReviewDocument: Story = {
-  name: 'The editor shows an issue comment as raw Markdown',
+  name: 'The editor shows raw Markdown beside its rendered preview',
   args: {
     summary: issueComment,
     frontmatter: null,
@@ -296,7 +296,7 @@ export const MobileNewIssueDraftShowsRelatedTitles: Story = {
 }
 
 export const IssueBodyEditShowsMilestone: Story = {
-  name: 'An issue body keeps its milestone visible in Edit mode',
+  name: 'An issue body edits its milestone among the other issue fields',
   args: {
     summary: issueBody,
     frontmatter: {
@@ -313,6 +313,21 @@ export const IssueBodyEditShowsMilestone: Story = {
     view: 'edit',
   },
   decorators: [desktopViewport],
+}
+
+export const MobileIssueBodyShowsEmptyMilestone: Story = {
+  name: 'The mobile issue body shows an empty field for an unset milestone',
+  args: {
+    summary: issueBody,
+    frontmatter: {
+      title: '設定画面から再送の上限を変えられるようにする',
+      milestone: null,
+      submit: false,
+    },
+    body: issueBodyText,
+    isMobile: true,
+  },
+  decorators: [phoneViewport],
 }
 
 export const MobileIssueBodyShowsTypedMetadata: Story = {

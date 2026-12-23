@@ -61,7 +61,6 @@ export function AsyncActionFeedbackProvider({
     setActiveMergeRetryConfirmationActionId,
   ] = useState<number | null>(null)
   const [selectedActionId, setSelectedActionId] = useState<number | null>(null)
-  const toastRef = useRef<HTMLDivElement>(null)
   const nextId = useRef(0)
   const runs = useRef(new Map<number, () => Promise<AsyncActionOutcome>>())
   const retryHandlers = useRef(
@@ -111,9 +110,14 @@ export function AsyncActionFeedbackProvider({
             ...action,
             status: runningStatusFor(action.kind),
           }
+          if (!isAsyncActionRunningStatus(action.status)) {
+            next.restartedAt = Date.now()
+          }
           delete next.error
           delete next.retryable
           delete next.message
+          delete next.title
+          delete next.notes
           delete next.checks
           delete next.completedAt
           return next
@@ -130,6 +134,10 @@ export function AsyncActionFeedbackProvider({
             completedAt,
           }
           if ('message' in outcome) next.message = outcome.message
+          if ('title' in outcome) {
+            next.title = outcome.title
+            next.notes = outcome.notes
+          }
           if ('error' in outcome) next.error = outcome.error
           else delete next.error
           if ('retryable' in outcome) {
@@ -208,6 +216,9 @@ export function AsyncActionFeedbackProvider({
           ...(options.command === undefined
             ? {}
             : { command: options.command }),
+          ...(options.commandMessageText === undefined
+            ? {}
+            : { commandMessageText: options.commandMessageText }),
           ...(options.initialMessage === undefined
             ? {}
             : { initialMessage: options.initialMessage }),
@@ -238,6 +249,9 @@ export function AsyncActionFeedbackProvider({
           ...(options.workTypeName === undefined
             ? {}
             : { workTypeName: options.workTypeName }),
+          ...(options.runningTitle === undefined
+            ? {}
+            : { runningTitle: options.runningTitle }),
           createdAt: options.createdAt ?? Date.now(),
         },
         ...current.filter((action) => action.id !== replacedActionId),
@@ -422,7 +436,6 @@ export function AsyncActionFeedbackProvider({
       value={{
         actions,
         toastIds,
-        toastRef,
         activityOpen,
         activityPosition,
         toastBottomOffset,
@@ -455,7 +468,6 @@ export function AsyncActionFeedbackProvider({
       <AsyncActionFeedbackHost
         actions={actions}
         toastIds={toastIds}
-        toastRef={toastRef}
         activityOpen={activityOpen}
         activityPosition={activityPosition}
         toastBottomOffset={toastBottomOffset}

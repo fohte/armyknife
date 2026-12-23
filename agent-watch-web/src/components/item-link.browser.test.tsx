@@ -21,6 +21,10 @@ import {
   ReferencedItemsContext,
   type ReferencedTask,
 } from '#referenced-items'
+import {
+  createReferencedSessionStore,
+  ReferencedSessionsContext,
+} from '#referenced-sessions'
 import type { ChatItem, Session, SessionLinkTarget } from '#types'
 
 const task: ReferencedTask = {
@@ -97,22 +101,48 @@ async function renderMessage(
     isMobile = false,
     sessions = [],
     asWritten = false,
+    app,
   }: {
     isMobile?: boolean
     sessions?: SessionLinkTarget[]
     asWritten?: boolean
+    // What the app and the view around a message do with clicks.
+    app?: {
+      openReferenced: (id: string) => void
+      onSelectSession: (id: string) => void
+      onClickAround: () => void
+    }
   } = {},
 ) {
   const items = createReferencedItemStores()
   act(() => {
     root.render(
-      <ReferencedItemsContext.Provider value={items}>
-        <MarkdownSessionLinksProvider sessions={sessions} isMobile={isMobile}>
-          <ReferencesAsWritten.Provider value={asWritten}>
-            <MarkdownMessage>{markdown}</MarkdownMessage>
-          </ReferencesAsWritten.Provider>
-        </MarkdownSessionLinksProvider>
-      </ReferencedItemsContext.Provider>,
+      <ReferencedSessionsContext.Provider
+        value={
+          app === undefined
+            ? null
+            : {
+                store: createReferencedSessionStore(),
+                open: app.openReferenced,
+              }
+        }
+      >
+        <ReferencedItemsContext.Provider value={items}>
+          <MarkdownSessionLinksProvider
+            sessions={sessions}
+            isMobile={isMobile}
+            {...(app === undefined
+              ? {}
+              : { onSelectSession: app.onSelectSession })}
+          >
+            <ReferencesAsWritten.Provider value={asWritten}>
+              <div onClick={app?.onClickAround}>
+                <MarkdownMessage>{markdown}</MarkdownMessage>
+              </div>
+            </ReferencesAsWritten.Provider>
+          </MarkdownSessionLinksProvider>
+        </ReferencedItemsContext.Provider>
+      </ReferencedSessionsContext.Provider>,
     )
   })
   await settle()
@@ -674,7 +704,16 @@ it.each([
 
     await tapFirstLink()
 
-    expect(sessionsSection()).toEqual({
+    const getActual = () => ({
+      ...sessionsSection(),
+      pressable: document.querySelectorAll(
+        'section[aria-label="Sessions"] :is(a, button)',
+      ).length,
+      pressableAroundMore: document
+        .querySelector('.task-sessions-more')
+        ?.closest('a, button'),
+    })
+    expect(getActual()).toEqual({
       status: undefined,
       rows: Array.from({ length: 5 }, (_, index) => [
         index < open ? 'Working' : 'Closed',
@@ -682,6 +721,8 @@ it.each([
         `${String(index + 1)}m`,
       ]),
       more,
+      pressable: 5,
+      pressableAroundMore: null,
     })
   },
 )
@@ -706,5 +747,270 @@ it('asks again for sessions that could not be loaded when the card is shown agai
       rows: [],
       more: undefined,
     },
+  })
+})
+
+const surfaces = [
+  { surface: 'card', isMobile: false },
+  { surface: 'sheet', isMobile: true },
+]
+
+async function showTaskCard(isMobile: boolean) {
+  await act(async () => {
+    if (isMobile) {
+      await userEvent.click(firstLink())
+      return
+    }
+    await userEvent.hover(firstLink())
+    await new Promise((resolve) => setTimeout(resolve, 250))
+  })
+  await settle()
+}
+
+const rowTitle = 'Raise the retry limit'
+const runningRow = relatedSession('row-1', rowTitle, 'working', 2)
+const listedRow: SessionLinkTarget = {
+  id: 'row-1',
+  title: rowTitle,
+  repo: '',
+  task: null,
+}
+
+function rowLink() {
+  const link = Array.from(
+    document.querySelectorAll<HTMLAnchorElement>(
+      'section[aria-label="Sessions"] a',
+    ),
+  ).find((row) => row.textContent.startsWith(rowTitle))
+  if (link === undefined) throw new Error('Expected a session row')
+  return link
+}
+
+// Shows the card of a task whose sessions are the given one and another.
+async function showSessionRow(
+  isMobile: boolean,
+  session: Session,
+  listed: SessionLinkTarget[] = [],
+) {
+  stubReferences({
+    tasks: [answer({ tasks: { found: [task], failed: [] } })],
+    taskSessions: [
+      taskSessionsAnswer([
+        relatedSession('other-1', 'Count the retries', 'working', 1),
+        session,
+      ]),
+    ],
+  })
+  const app = {
+    openReferenced: vi.fn<(id: string) => void>(),
+    onSelectSession: vi.fn<(id: string) => void>(),
+    onClickAround: vi.fn<() => void>(),
+  }
+  await renderMessage('tq-2048', { isMobile, sessions: listed, app })
+  await showTaskCard(isMobile)
+  return app
+}
+
+function afterRowClick(app: Awaited<ReturnType<typeof showSessionRow>>) {
+  return {
+    card: document.querySelector('.reference-card'),
+    view: app.onSelectSession.mock.calls,
+    app: app.openReferenced.mock.calls,
+    around: app.onClickAround.mock.calls,
+  }
+}
+
+const rowOpenCases = [
+  {
+    name: 'a listed running session through the view',
+    session: runningRow,
+    listed: [listedRow],
+    view: [['row-1']],
+    app: [],
+  },
+  {
+    name: 'a session the list does not show through the app',
+    session: runningRow,
+    listed: [],
+    view: [],
+    app: [['row-1']],
+  },
+  {
+    name: 'a closed session through the app',
+    session: relatedSession('row-1', rowTitle, 'closed', 2),
+    listed: [],
+    view: [],
+    app: [['row-1']],
+  },
+  {
+    name: 'a listed session that has ended through the app',
+    session: runningRow,
+    listed: [{ ...listedRow, isEnded: true }],
+    view: [],
+    app: [['row-1']],
+  },
+]
+
+it.each(
+  surfaces.flatMap((surface) =>
+    rowOpenCases.map((openCase) => ({ ...surface, ...openCase })),
+  ),
+)(
+  'closes the $surface on a press of a row and opens $name',
+  async ({ isMobile, session, listed, view, app: opened }) => {
+    const app = await showSessionRow(isMobile, session, listed)
+    // Taken while capturing, as the row stops the click from propagating.
+    const clicks: Event[] = []
+    document.addEventListener('click', (click) => clicks.push(click), {
+      capture: true,
+      once: true,
+    })
+
+    await act(async () => userEvent.click(rowLink()))
+    await settle()
+
+    const getActual = () => ({
+      // Otherwise the browser also opens the row in a new tab.
+      defaultPrevented: clicks.map((click) => click.defaultPrevented),
+      ...afterRowClick(app),
+    })
+    expect(getActual()).toEqual({
+      defaultPrevented: [true],
+      card: null,
+      view,
+      app: opened,
+      around: [],
+    })
+  },
+)
+
+it.each(
+  surfaces.flatMap((surface) => [
+    { ...surface, key: 'Meta', modifiers: { metaKey: true } },
+    { ...surface, key: 'Control', modifiers: { ctrlKey: true } },
+  ]),
+)(
+  'closes the $surface on a $key-click of a row and leaves it to the browser',
+  async ({ isMobile, modifiers }) => {
+    const app = await showSessionRow(isMobile, runningRow, [listedRow])
+    const link = rowLink()
+    const click = new MouseEvent('click', {
+      bubbles: true,
+      cancelable: true,
+      ...modifiers,
+    })
+
+    act(() => {
+      link.dispatchEvent(click)
+    })
+
+    const getActual = () => ({
+      defaultPrevented: click.defaultPrevented,
+      href: link.getAttribute('href'),
+      target: link.target,
+      ...afterRowClick(app),
+    })
+    expect(getActual()).toEqual({
+      defaultPrevented: false,
+      href: '?session=row-1',
+      target: '_blank',
+      card: null,
+      view: [],
+      app: [],
+      around: [],
+    })
+  },
+)
+
+it.each([
+  { surface: 'card', isMobile: false, height: 28, hover: 'rgb(47, 47, 51)' },
+  { surface: 'sheet', isMobile: true, height: 44, hover: 'rgba(0, 0, 0, 0)' },
+])(
+  'draws the session rows of the $surface $height px high, with lines between',
+  async ({ isMobile, height, hover }) => {
+    stubReferences({
+      tasks: [answer({ tasks: { found: [task], failed: [] } })],
+      taskSessions: [taskSessionsAnswer(fewSessions())],
+    })
+    await renderMessage('tq-2048', { isMobile })
+    await showTaskCard(isMobile)
+    const card = document.querySelector<HTMLElement>('.reference-card')
+    const rows = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        'section[aria-label="Sessions"] li',
+      ),
+    )
+    const first = rows[0]?.querySelector('a')
+    if (card === null || first === null || first === undefined) {
+      throw new Error('Expected session rows')
+    }
+
+    await act(async () => userEvent.hover(first))
+
+    const getActual = () =>
+      rows.map((row) => {
+        const link = row.querySelector('a')
+        const { borderTopWidth, borderTopColor } = getComputedStyle(row)
+        return {
+          height: link?.offsetHeight,
+          line:
+            borderTopWidth === '0px'
+              ? null
+              : `${borderTopWidth} ${borderTopColor}`,
+          background:
+            link === null ? null : getComputedStyle(link).backgroundColor,
+          reachesEdges: row.offsetWidth === card.clientWidth,
+        }
+      })
+    const row = (line: string | null, background: string) => ({
+      height,
+      line,
+      background,
+      reachesEdges: true,
+    })
+    const line = '1px rgb(42, 42, 46)'
+    expect(getActual()).toEqual([
+      row(null, hover),
+      row(line, 'rgba(0, 0, 0, 0)'),
+      row(line, 'rgba(0, 0, 0, 0)'),
+    ])
+  },
+)
+
+it('shows a proposal title with code and reference IDs, written once, in its link and sheet', async () => {
+  const reference = '11111111-1111-4111-8111-111111111111/proposal-4'
+  const title =
+    '`retry()` limit in https://github.com/sample-org/example-service/pull/2061 or tq-2048'
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(() =>
+      Promise.resolve(
+        answer({
+          cards: {
+            found: [{ reference, title, state: 'waiting' }],
+            failed: [],
+          },
+        }),
+      ),
+    ),
+  )
+  await renderMessage(`${reference} ${title} chose the config file`, {
+    isMobile: true,
+  })
+
+  await act(async () => userEvent.click(firstLink()))
+  await settle()
+
+  const shown =
+    '<span class="markdown-message markdown-title"><code>retry()</code> limit in sample-org/example-service#2061 or tq-2048</span>'
+  const getActual = () => ({
+    message: container.querySelector('.markdown-message p')?.textContent,
+    link: container.querySelector('.reference-link-title')?.innerHTML,
+    sheet: document.querySelector('.reference-card-title')?.innerHTML,
+  })
+  expect(getActual()).toEqual({
+    message: `${reference}retry() limit in sample-org/example-service#2061 or tq-2048 chose the config file`,
+    link: shown,
+    sheet: shown,
   })
 })

@@ -3,7 +3,11 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { RestartAllDialog } from '#components/restart-all-dialog'
 
 const preview = {
-  targets: [{ sessionId: 'session-1' }, { sessionId: 'session-2' }],
+  targets: [
+    { sessionId: 'session-1', engine: 'claude' as const },
+    { sessionId: 'session-2', engine: 'codex' as const },
+  ],
+  stopped: [{ sessionId: 'session-5' }, { sessionId: 'session-6' }],
   excluded: [{ sessionId: 'session-3', reason: 'The process has exited.' }],
   unknown: [{ sessionId: 'session-4', reason: 'No recorded terminal pane.' }],
 }
@@ -15,6 +19,7 @@ const meta = {
     onCancel: () => undefined,
     onConfirm: () => undefined,
     onEngineChange: () => undefined,
+    onUpdateToLatestModelChange: () => undefined,
   },
 } satisfies Meta<typeof RestartAllDialog>
 
@@ -41,11 +46,71 @@ export const NoEligibleSessions: Story = {
       engine: 'all',
       preview: {
         targets: [],
+        stopped: [],
         excluded: preview.excluded,
         unknown: preview.unknown,
       },
     },
   },
+}
+
+export const LatestModel: Story = {
+  name: 'The choice moves Claude Code sessions to the latest model',
+  args: {
+    state: {
+      kind: 'confirm',
+      mode: 'immediate',
+      engine: 'all',
+      preview,
+      updateToLatestModel: true,
+    },
+  },
+}
+
+export const LatestModelWhenIdle: Story = {
+  name: 'Idle restarts use the latest model',
+  args: {
+    state: {
+      kind: 'confirm',
+      mode: 'whenIdle',
+      engine: 'all',
+      preview,
+      updateToLatestModel: true,
+    },
+  },
+}
+
+export const LatestModelForCodex: Story = {
+  name: 'The latest model choice is unavailable for Codex',
+  args: {
+    state: {
+      kind: 'confirm',
+      mode: 'immediate',
+      engine: 'codex',
+      preview: { ...preview, stopped: [] },
+      updateToLatestModel: true,
+    },
+  },
+}
+
+export const OnlyStoppedSessions: Story = {
+  name: 'Only stopped sessions can be updated when nothing is running',
+  args: {
+    state: {
+      kind: 'confirm',
+      mode: 'immediate',
+      engine: 'all',
+      preview: { ...preview, targets: [] },
+      updateToLatestModel: true,
+    },
+  },
+}
+
+export const OnlyStoppedSessionsOnPhone: Story = {
+  ...OnlyStoppedSessions,
+  name: 'The phone sheet offers to update the stopped sessions',
+  args: { ...OnlyStoppedSessions.args, mobile: true },
+  parameters: { viewport: { defaultViewport: 'mobile2' } },
 }
 
 export const ClaudeCodeFilter: Story = {
@@ -69,7 +134,7 @@ export const RefreshingFilteredPreview: Story = {
       kind: 'confirm',
       mode: 'whenIdle',
       engine: 'codex',
-      preview: { targets: [], excluded: [], unknown: [] },
+      preview: { targets: [], stopped: [], excluded: [], unknown: [] },
       previewLoading: true,
     },
   },

@@ -697,12 +697,14 @@ mod tests {
             kind: "awaiting_build".to_string(),
             note: "waiting for a build".to_string(),
             set_at: None,
+            wait: None,
         });
         let mut done = create_test_session();
         done.agent_status = Some(AgentStatus {
             kind: "finished_work".to_string(),
             note: "work is complete".to_string(),
             set_at: None,
+            wait: None,
         });
 
         assert_eq!(
@@ -742,6 +744,7 @@ mod tests {
             }
             .to_string(),
             set_at: None,
+            wait: None,
         });
 
         assert_eq!(
@@ -793,6 +796,7 @@ mod tests {
             kind: "finished_work".to_string(),
             note: "work is complete".to_string(),
             set_at: None,
+            wait: None,
         });
 
         assert_eq!(render_tmux_status_to_string(&[done], &agent_config), "");

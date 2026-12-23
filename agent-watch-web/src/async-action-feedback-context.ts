@@ -1,4 +1,4 @@
-import { createContext, type RefObject } from 'react'
+import { createContext } from 'react'
 
 import type {
   AsyncAction,
@@ -15,7 +15,6 @@ export type AsyncActionRetryUpdate = Pick<
 export type AsyncActionFeedbackValue = {
   actions: readonly AsyncAction[]
   toastIds: readonly number[]
-  toastRef: RefObject<HTMLDivElement | null>
   activityOpen: boolean
   activityPosition: { left: number; bottom: number } | null
   toastBottomOffset: number | null

@@ -6,12 +6,12 @@ import { useSessionViewLayout } from '#use-session-view-layout'
 
 function LayoutHarness({
   selectedSessionId,
-  statusPanelOpen,
+  sessionInfoOpen,
 }: {
   selectedSessionId: string | null
-  statusPanelOpen: boolean
+  sessionInfoOpen: boolean
 }) {
-  const layout = useSessionViewLayout({ selectedSessionId, statusPanelOpen })
+  const layout = useSessionViewLayout({ selectedSessionId, sessionInfoOpen })
 
   return (
     <>
@@ -57,13 +57,13 @@ afterEach(() => {
 
 function renderLayout(
   selectedSessionId = 'fixture-session',
-  statusPanelOpen = false,
+  sessionInfoOpen = false,
 ) {
   act(() => {
     root?.render(
       <LayoutHarness
         selectedSessionId={selectedSessionId}
-        statusPanelOpen={statusPanelOpen}
+        sessionInfoOpen={sessionInfoOpen}
       />,
     )
   })

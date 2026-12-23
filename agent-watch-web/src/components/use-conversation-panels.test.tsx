@@ -6,12 +6,12 @@ import { page } from 'vitest/browser'
 
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import type { WebUiLinkTarget } from '#components/markdown-session-links'
+import { replaceDraftBody } from '#components/replace-draft-body.test'
 import type { ReviewDocumentSummary } from '#components/review-document-summary'
-import { SessionPullRequests } from '#components/session-pull-requests'
-import { SessionStatusPanel } from '#components/session-status-panel'
+import { SessionPullRequestRows } from '#components/session-pull-requests'
 import { SessionViewPanelStack } from '#components/session-view-panel-stack'
-import { useConversationStatusPanel } from '#components/use-conversation-status-panel'
-import type { BackgroundTask, Session } from '#types'
+import { useConversationPanels } from '#components/use-conversation-panels'
+import type { BackgroundTask, Session, SessionTreeNode } from '#types'
 
 const session: Session = {
   id: 'fixture-session',
@@ -36,7 +36,7 @@ let root: Root | null = null
 function SessionTabsHarness({
   panel,
 }: {
-  panel: ReturnType<typeof useConversationStatusPanel>
+  panel: ReturnType<typeof useConversationPanels>
 }) {
   return (
     <SessionViewPanelStack
@@ -51,22 +51,35 @@ function SessionTabsHarness({
   )
 }
 
-function StatusPanelHarness({
+function PanelsHarness({
   currentSession,
-  statusPanelOpen = false,
+  draftTabOpen = false,
+  sessionInfoOpen = true,
   reviewDocumentSummaries,
   reviewDocumentError,
   onRetryReviewDocumentSummaries,
   isMobile = false,
   backgroundTasks = [],
+  sessionTree = null,
+  onSelectSession,
+  onCloseSessionInfo,
+  onAction = () => Promise.resolve(true),
 }: {
   currentSession: Session
-  statusPanelOpen?: boolean
+  draftTabOpen?: boolean
+  sessionInfoOpen?: boolean
   reviewDocumentSummaries?: ReviewDocumentSummary[]
   reviewDocumentError?: string
   onRetryReviewDocumentSummaries?: () => void
   isMobile?: boolean
   backgroundTasks?: readonly BackgroundTask[]
+  sessionTree?: readonly SessionTreeNode[] | null
+  onSelectSession?: (id: string) => void
+  onCloseSessionInfo?: () => void
+  onAction?: (
+    action: string,
+    payload?: Record<string, unknown>,
+  ) => Promise<boolean>
 }) {
   const summaries =
     reviewDocumentSummaries ??
@@ -77,7 +90,7 @@ function StatusPanelHarness({
       canSave: true,
       canFinish: true,
     }))
-  const panel = useConversationStatusPanel({
+  const panel = useConversationPanels({
     session: currentSession,
     reviewDocumentSummaries:
       reviewDocumentError === undefined
@@ -87,43 +100,34 @@ function StatusPanelHarness({
       ? {}
       : { onRetryReviewDocumentSummaries }),
     backgroundTasks,
+    sessionTree,
+    sessionInfoOpen,
+    ...(onSelectSession === undefined ? {} : { onSelectSession }),
+    ...(onCloseSessionInfo === undefined ? {} : { onCloseSessionInfo }),
     isMobile,
-    onAction: () => Promise.resolve(true),
+    onAction,
   })
   const panelRef = useRef(panel)
   panelRef.current = panel
   useEffect(() => {
-    if (statusPanelOpen) panelRef.current.selectSessionTab('review-document')
-  }, [statusPanelOpen])
-  const pullRequests =
-    currentSession.pullRequests !== undefined &&
-    currentSession.pullRequests.length > 0
-      ? currentSession.pullRequests
-      : currentSession.pullRequest === null
-        ? []
-        : [currentSession.pullRequest]
+    if (draftTabOpen) panelRef.current.selectSessionTab('review-document')
+  }, [draftTabOpen])
   return panel.sessionTabs.length > 1 ? (
     <SessionTabsHarness panel={panel} />
   ) : (
     <>
-      <SessionStatusPanel
-        tabs={panel.tabs}
-        activeTabId={panel.activeTabId}
-        onTabChange={panel.onTabChange}
-        onClose={() => undefined}
-        showCollapseControl={false}
-        size={isMobile ? 'phone' : 'desktop'}
-      />
+      {panel.sessionInfo}
       {panel.pullRequestListTarget === null
         ? null
         : createPortal(
-            <SessionPullRequests
-              pullRequests={pullRequests}
+            <SessionPullRequestRows
+              pullRequests={
+                currentSession.pullRequest === null
+                  ? []
+                  : [currentSession.pullRequest]
+              }
               repo={currentSession.repo}
-              isMobile
-              open={false}
-              presentation="list"
-              onOpenChange={() => undefined}
+              isMobile={isMobile}
             />,
             panel.pullRequestListTarget,
           )}
@@ -150,6 +154,13 @@ async function waitForState(condition: () => boolean) {
   throw new Error('The expected review document state did not appear')
 }
 
+function sectionHeadings() {
+  return Array.from(
+    container.querySelectorAll('.session-info h2'),
+    (heading) => heading.textContent,
+  )
+}
+
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   container = document.createElement('div')
@@ -171,7 +182,7 @@ afterEach(() => {
 it('shows a session draft tab only for sessions with an active review document', () => {
   const render = (currentSession: Session) => {
     act(() => {
-      root?.render(<StatusPanelHarness currentSession={currentSession} />)
+      root?.render(<PanelsHarness currentSession={currentSession} />)
     })
     return {
       tabs: Array.from(
@@ -239,7 +250,7 @@ it.each([
 ])('$name', ({ ids, summaries, expected }) => {
   act(() => {
     root?.render(
-      <StatusPanelHarness
+      <PanelsHarness
         currentSession={{ ...session, reviewDocumentIds: ids }}
         {...(summaries === null ? {} : { reviewDocumentSummaries: summaries })}
         {...(summaries === null
@@ -257,32 +268,46 @@ it.each([
   ).toEqual(expected)
 })
 
-it('shows linked open and completed tasks in the Tasks tab', () => {
+const linkedTask = {
+  id: 'example-open-task',
+  number: 18,
+  title: 'Improve request reliability',
+  priority: 1,
+}
+
+const pullRequest = {
+  number: 42,
+  state: 'Open' as const,
+  owner: 'fixture',
+  repo: 'toolkit',
+  title: 'Improve request reliability',
+  headSha: 'fixture-head-sha',
+  ciState: 'Successful' as const,
+  isCurrentBranch: true,
+}
+
+const backgroundTask: BackgroundTask = {
+  id: 'fixture-background-task',
+  description: 'Run the request checks',
+  elapsedSeconds: 10,
+  kind: 'background_task',
+}
+
+it('counts completed tasks in the Tasks section and folds them into one row', () => {
   act(() => {
     root?.render(
-      <StatusPanelHarness
+      <PanelsHarness
         currentSession={{
           ...session,
-          task: {
-            id: 'example-open-task',
-            number: 18,
-            title: 'Improve request reliability',
-            priority: 1,
-          },
+          task: linkedTask,
           tasks: [
-            {
-              id: 'example-open-task',
-              number: 18,
-              title: 'Improve request reliability',
-              priority: 1,
-            },
+            linkedTask,
             {
               id: 'example-completed-task',
               number: 17,
               title: 'Document request behavior',
               priority: null,
               isClosed: true,
-              updatedAt: new Date(Date.now() - 3_600_000).toISOString(),
             },
           ],
         }}
@@ -291,207 +316,195 @@ it('shows linked open and completed tasks in the Tasks tab', () => {
   })
 
   const snapshot = () => ({
-    tabs: Array.from(
-      container.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
-      (tab) => ({
-        text: tab.textContent,
-        selected: tab.getAttribute('aria-selected'),
-      }),
-    ),
+    headings: sectionHeadings(),
     tasks: Array.from(
-      container.querySelectorAll('.session-tasks-panel-item'),
+      container.querySelectorAll('.session-tasks-panel-list li'),
       (task) => task.textContent,
     ),
-    primaryControls: Array.from(
-      container.querySelectorAll(
-        '.session-tasks-panel-primary, .session-tasks-panel-primary-action',
-      ),
-      (control) => control.textContent,
-    ),
+    completedRow: container.querySelector(
+      '.session-tasks-panel-completed-toggle',
+    )?.textContent,
   })
 
   expect(snapshot()).toEqual({
-    tabs: [{ text: 'Tasks2', selected: 'true' }],
-    tasks: [
-      '●#18 Improve request reliabilityP1 · toolkit',
-      '✓#17 Document request behavior 1h',
-    ],
-    primaryControls: ['Primary', 'Make primary'],
+    headings: ['Tasks 2'],
+    tasks: ['#18 Improve request reliabilityPrimary'],
+    completedRow: '1 completed ›',
   })
 })
 
-it('shows linked tasks without adding a PRs tab', () => {
+it('sends the primary task change for the pressed task', async () => {
+  const onAction = vi.fn(() => Promise.resolve(true))
   act(() => {
     root?.render(
-      <StatusPanelHarness
+      <PanelsHarness
         currentSession={{
           ...session,
-          task: {
-            id: 'fixture-task',
-            number: 17,
-            title: 'Fixture task',
-            priority: null,
-          },
-          pullRequest: { number: 42, state: 'Open' },
+          task: linkedTask,
+          tasks: [
+            linkedTask,
+            {
+              id: 'example-other-task',
+              number: 19,
+              title: 'Document request behavior',
+              priority: null,
+            },
+          ],
         }}
+        onAction={onAction}
       />,
     )
   })
 
-  expect(
-    Array.from(
-      container.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
-      (tab) => tab.textContent,
-    ),
-  ).toEqual(['Tasks1'])
+  await act(async () => {
+    container
+      .querySelector<HTMLButtonElement>('[aria-label="Make #19 primary"]')
+      ?.click()
+    await Promise.resolve()
+  })
+
+  expect(onAction.mock.calls).toEqual([
+    ['primary-task', { taskId: 'example-other-task' }],
+  ])
 })
 
-it('shows the PRs tab after Running and renders its merge row on mobile', () => {
+it('stacks pull requests, running tasks, and linked tasks in one column', () => {
   act(() => {
     root?.render(
-      <StatusPanelHarness
+      <PanelsHarness
         currentSession={{
           ...session,
-          pullRequest: {
-            number: 42,
-            state: 'Open',
-            owner: 'fixture',
-            repo: 'toolkit',
-            title: 'Improve request reliability',
-            headSha: 'fixture-head-sha',
-            ciState: 'Successful',
-            isCurrentBranch: true,
-          },
+          task: linkedTask,
+          pullRequest,
         }}
-        backgroundTasks={[
-          {
-            id: 'fixture-background-task',
-            description: 'Run the request checks',
-            elapsedSeconds: 10,
-            kind: 'background_task',
-          },
-        ]}
+        backgroundTasks={[backgroundTask]}
         isMobile
       />,
     )
   })
 
   const snapshot = () => ({
-    tabs: Array.from(
-      container.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
-      (tab) => ({
-        label: tab.textContent,
-        selected: tab.getAttribute('aria-selected'),
-      }),
-    ),
-    pullRequestRows: container.querySelectorAll('.session-pr-row').length,
+    headings: sectionHeadings(),
     mergeDisabled:
       container.querySelector<HTMLButtonElement>(
-        '.session-pr-row button[aria-label="Merge PR #42 in fixture/toolkit"]',
+        '.session-pr-rows button[aria-label="Merge PR #42 in fixture/toolkit"]',
       )?.disabled ?? null,
   })
-  const initial = snapshot()
 
-  act(() => {
-    container
-      .querySelector<HTMLButtonElement>('#session-status-tab-pull-requests')
-      ?.click()
-  })
-
-  const result = () => ({ initial, selected: snapshot() })
-  expect(result()).toEqual({
-    initial: {
-      tabs: [
-        { label: 'Running1', selected: 'true' },
-        { label: 'PRs1', selected: 'false' },
-      ],
-      pullRequestRows: 0,
-      mergeDisabled: null,
-    },
-    selected: {
-      tabs: [
-        { label: 'Running1', selected: 'false' },
-        { label: 'PRs1', selected: 'true' },
-      ],
-      pullRequestRows: 1,
-      mergeDisabled: false,
-    },
+  expect(snapshot()).toEqual({
+    headings: ['Pull requests 1', 'Running 1', 'Tasks 1'],
+    mergeDisabled: false,
   })
 })
 
-it('returns to Running when a background task starts after PRs was the only tab', () => {
-  const currentSession: Session = {
-    ...session,
-    pullRequest: {
-      number: 42,
-      state: 'Open',
-      owner: 'fixture',
-      repo: 'toolkit',
-      title: 'Improve request reliability',
-      headSha: 'fixture-head-sha',
-      ciState: 'Successful',
-      isCurrentBranch: true,
+it.each([
+  {
+    name: 'says so when every section is empty',
+    backgroundTasks: [],
+    sessionInfoOpen: true,
+    expected: {
+      column: true,
+      headings: [],
+      empty: 'No session status items.',
     },
-  }
-  const backgroundTask: BackgroundTask = {
-    id: 'fixture-background-task',
-    description: 'Run the request checks',
-    elapsedSeconds: 10,
-    kind: 'background_task',
-  }
-  const selectedTab = () =>
-    container.querySelector('[role="tab"][aria-selected="true"]')
-      ?.textContent ?? null
-  const render = (backgroundTasks: readonly BackgroundTask[]) => {
-    act(() => {
-      root?.render(
-        <StatusPanelHarness
-          currentSession={currentSession}
-          backgroundTasks={backgroundTasks}
-          isMobile
-        />,
-      )
-    })
-    return selectedTab()
-  }
-
-  const selection = () => ({
-    whileRunning: render([backgroundTask]),
-    afterTaskCompletes: render([]),
-    afterTaskStartsAgain: render([backgroundTask]),
-  })
-
-  expect(selection()).toEqual({
-    whileRunning: 'Running1',
-    afterTaskCompletes: 'PRs1',
-    afterTaskStartsAgain: 'Running1',
-  })
-})
-
-it('hides the PRs tab on mobile when a session has no pull requests', () => {
+  },
+  {
+    name: 'omits the empty sections',
+    backgroundTasks: [backgroundTask],
+    sessionInfoOpen: true,
+    expected: { column: true, headings: ['Running 1'], empty: null },
+  },
+  {
+    name: 'renders no column while closed',
+    backgroundTasks: [backgroundTask],
+    sessionInfoOpen: false,
+    expected: { column: false, headings: [], empty: null },
+  },
+])('$name', ({ backgroundTasks, sessionInfoOpen, expected }) => {
   act(() => {
     root?.render(
-      <StatusPanelHarness
-        currentSession={{ ...session, pullRequest: null, pullRequests: [] }}
-        backgroundTasks={[
-          {
-            id: 'fixture-background-task',
-            description: 'Run the request checks',
-            elapsedSeconds: 10,
-            kind: 'background_task',
-          },
-        ]}
-        isMobile
+      <PanelsHarness
+        currentSession={session}
+        backgroundTasks={backgroundTasks}
+        sessionInfoOpen={sessionInfoOpen}
       />,
     )
   })
 
-  expect(
-    Array.from(
-      container.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
-      (tab) => tab.textContent,
-    ),
-  ).toEqual(['Running1'])
+  const snapshot = () => ({
+    column: container.querySelector('.session-info') !== null,
+    headings: sectionHeadings(),
+    empty: container.querySelector('.session-info-empty')?.textContent ?? null,
+  })
+
+  expect(snapshot()).toEqual(expected)
+})
+
+it.each([
+  {
+    name: 'closes the phone sheet when a tree session is picked',
+    isMobile: true,
+    closeCalls: [[]],
+  },
+  {
+    name: 'keeps the desktop column open when a tree session is picked',
+    isMobile: false,
+    closeCalls: [],
+  },
+])('$name', ({ isMobile, closeCalls }) => {
+  const node: SessionTreeNode = {
+    id: session.id,
+    parentId: null,
+    category: 'needs_action',
+    isActive: true,
+    kind: null,
+    title: session.title,
+    preview: null,
+    elapsedSeconds: 30,
+    task: null,
+    repo: session.repo,
+    vibeMode: { mode: 'disabled' },
+    pullRequest: null,
+  }
+  const onSelectSession = vi.fn()
+  const onCloseSessionInfo = vi.fn()
+  act(() => {
+    root?.render(
+      <PanelsHarness
+        currentSession={{ ...session, hasSessionTree: true }}
+        sessionTree={[
+          node,
+          {
+            ...node,
+            id: 'child-session',
+            parentId: session.id,
+            title: 'Child session',
+          },
+        ]}
+        isMobile={isMobile}
+        onSelectSession={onSelectSession}
+        onCloseSessionInfo={onCloseSessionInfo}
+      />,
+    )
+  })
+
+  act(() => {
+    container
+      .querySelector<HTMLElement>('#session-tree-row-child-session')
+      ?.click()
+  })
+
+  const calls = () => ({
+    headings: sectionHeadings(),
+    selected: onSelectSession.mock.calls,
+    closed: onCloseSessionInfo.mock.calls,
+  })
+
+  expect(calls()).toEqual({
+    headings: ['Tree 2'],
+    selected: [['child-session']],
+    closed: closeCalls,
+  })
 })
 
 it.each(['Todo', 'Proposal'] as const)(
@@ -499,7 +512,7 @@ it.each(['Todo', 'Proposal'] as const)(
   (kind) => {
     act(() => {
       root?.render(
-        <StatusPanelHarness
+        <PanelsHarness
           currentSession={{
             ...session,
             kind,
@@ -532,7 +545,7 @@ it.each(['Todo', 'Proposal'] as const)(
 it('does not synthesize a legacy Crit tab outside needs_action', () => {
   act(() => {
     root?.render(
-      <StatusPanelHarness
+      <PanelsHarness
         currentSession={{
           ...session,
           category: 'in_progress',
@@ -552,7 +565,7 @@ it('does not synthesize a legacy Crit tab outside needs_action', () => {
   expect(snapshot()).toEqual({ tabs: [] })
 })
 
-it('fetches and renders the review document when the status panel opens', async () => {
+it('fetches and renders the review document when the draft tab opens', async () => {
   const fetcher = vi.fn<typeof fetch>(() =>
     Promise.resolve(
       new Response(
@@ -570,7 +583,7 @@ it('fetches and renders the review document when the status panel opens', async 
 
   act(() => {
     root?.render(
-      <StatusPanelHarness
+      <PanelsHarness
         currentSession={{ ...session, reviewDocumentIds: ['fixture-review-a'] }}
       />,
     )
@@ -584,9 +597,9 @@ it('fetches and renders the review document when the status panel opens', async 
 
   act(() => {
     root?.render(
-      <StatusPanelHarness
+      <PanelsHarness
         currentSession={{ ...session, reviewDocumentIds: ['fixture-review-a'] }}
-        statusPanelOpen
+        draftTabOpen
       />,
     )
   })
@@ -659,13 +672,13 @@ it('loads each selected draft and restores the previous draft when switching bac
 
   act(() => {
     root?.render(
-      <StatusPanelHarness
+      <PanelsHarness
         currentSession={{
           ...session,
           reviewDocumentIds: ['fixture-review-a', 'fixture-review-b'],
         }}
         reviewDocumentSummaries={reviewDocumentSummaries}
-        statusPanelOpen
+        draftTabOpen
       />,
     )
   })
@@ -742,7 +755,7 @@ it('selects the first draft and keeps the chosen one while it stays open', async
   const selectedAfterRender = async (...ids: string[]) => {
     act(() => {
       root?.render(
-        <StatusPanelHarness
+        <PanelsHarness
           currentSession={{ ...session, reviewDocumentIds: ids }}
           reviewDocumentSummaries={ids.map((id) => ({
             id,
@@ -751,7 +764,7 @@ it('selects the first draft and keeps the chosen one while it stays open', async
             canSave: true,
             canFinish: true,
           }))}
-          statusPanelOpen
+          draftTabOpen
         />,
       )
     })
@@ -788,60 +801,6 @@ it('selects the first draft and keeps the chosen one while it stays open', async
   })
 })
 
-it('shows the Full width action on desktop and hides it on phone', async () => {
-  const fetcher = vi.fn<typeof fetch>(() =>
-    Promise.resolve(
-      new Response(
-        JSON.stringify({
-          id: 'fixture-review-a',
-          revision: 'fixture-revision',
-          frontmatter: {},
-          body: 'Readable draft body',
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      ),
-    ),
-  )
-  vi.stubGlobal('fetch', fetcher)
-
-  act(() => {
-    root?.render(
-      <StatusPanelHarness
-        currentSession={{ ...session, reviewDocumentIds: ['fixture-review-a'] }}
-        statusPanelOpen
-      />,
-    )
-  })
-  await waitForState(
-    () => container.querySelector('.review-document-body') !== null,
-  )
-  const desktopFullWidthActions = container.querySelectorAll(
-    '.review-document-full-width',
-  ).length
-
-  act(() => {
-    root?.render(
-      <StatusPanelHarness
-        currentSession={{ ...session, reviewDocumentIds: ['fixture-review-a'] }}
-        isMobile
-        statusPanelOpen
-      />,
-    )
-  })
-
-  const expansionSnapshot = () => ({
-    desktopFullWidthActions,
-    phoneFullWidthActions: container.querySelectorAll(
-      '.review-document-full-width',
-    ).length,
-  })
-
-  expect(expansionSnapshot()).toEqual({
-    desktopFullWidthActions: 1,
-    phoneFullWidthActions: 0,
-  })
-})
-
 it('preserves unsaved review edits when a preview link opens a web UI', async () => {
   const webUi: WebUiLinkTarget = {
     name: 'Canvas editor',
@@ -863,7 +822,7 @@ it('preserves unsaved review edits when a preview link opens a web UI', async ()
   vi.stubGlobal('fetch', fetcher)
 
   function ReviewLinkHarness() {
-    const panel = useConversationStatusPanel({
+    const panel = useConversationPanels({
       session: {
         ...session,
         reviewDocumentIds: ['fixture-review-a'],
@@ -969,9 +928,9 @@ it('saves the edited document and sends the same edits before finishing review',
 
   act(() => {
     root?.render(
-      <StatusPanelHarness
+      <PanelsHarness
         currentSession={{ ...session, reviewDocumentIds: ['fixture-review-a'] }}
-        statusPanelOpen
+        draftTabOpen
       />,
     )
   })
@@ -988,10 +947,8 @@ it('saves the edited document and sends the same edits before finishing review',
   await act(async () => {
     await page.getByRole('button', { name: 'Edit' }).click()
   })
-  await act(async () => {
-    await page
-      .getByRole('textbox', { name: 'Markdown body' })
-      .fill('Edited body.')
+  act(() => {
+    replaceDraftBody(container, 'Edited body.')
   })
   await act(async () => {
     await page.getByRole('button', { name: 'Preview' }).click()
@@ -1103,7 +1060,7 @@ it.each([
 
   act(() => {
     root?.render(
-      <StatusPanelHarness
+      <PanelsHarness
         currentSession={{
           ...session,
           reviewDocumentIds: ['fixture-new-issue'],
@@ -1117,7 +1074,7 @@ it.each([
             canFinish: true,
           },
         ]}
-        statusPanelOpen
+        draftTabOpen
       />,
     )
   })
@@ -1181,12 +1138,12 @@ it.each([
 
     act(() => {
       root?.render(
-        <StatusPanelHarness
+        <PanelsHarness
           currentSession={{
             ...session,
             reviewDocumentIds: ['fixture-review-a'],
           }}
-          statusPanelOpen
+          draftTabOpen
         />,
       )
     })
@@ -1199,10 +1156,8 @@ it.each([
     await act(async () => {
       await page.getByRole('button', { name: 'Edit' }).click()
     })
-    await act(async () => {
-      await page
-        .getByRole('textbox', { name: 'Markdown body' })
-        .fill('Edited body.')
+    act(() => {
+      replaceDraftBody(container, 'Edited body.')
     })
     await waitForState(
       () =>
@@ -1300,9 +1255,9 @@ it('refetches the review document when its active ID changes', async () => {
 
   act(() => {
     root?.render(
-      <StatusPanelHarness
+      <PanelsHarness
         currentSession={{ ...session, reviewDocumentIds: ['fixture-review-a'] }}
-        statusPanelOpen
+        draftTabOpen
       />,
     )
   })
@@ -1314,9 +1269,9 @@ it('refetches the review document when its active ID changes', async () => {
 
   act(() => {
     root?.render(
-      <StatusPanelHarness
+      <PanelsHarness
         currentSession={{ ...session, reviewDocumentIds: ['fixture-review-b'] }}
-        statusPanelOpen
+        draftTabOpen
       />,
     )
   })
@@ -1361,9 +1316,9 @@ it('follows an external draft rewrite while the panel is clean', async () => {
 
   act(() => {
     root?.render(
-      <StatusPanelHarness
+      <PanelsHarness
         currentSession={{ ...session, reviewDocumentIds: ['fixture-review-a'] }}
-        statusPanelOpen
+        draftTabOpen
       />,
     )
   })
@@ -1416,9 +1371,9 @@ it('keeps a frontmatter-only edit after an external draft rewrite', async () => 
 
   act(() => {
     root?.render(
-      <StatusPanelHarness
+      <PanelsHarness
         currentSession={{ ...session, reviewDocumentIds: ['fixture-review-a'] }}
-        statusPanelOpen
+        draftTabOpen
       />,
     )
   })
@@ -1482,9 +1437,9 @@ it('shows a refresh failure separately from review action errors', async () => {
 
   act(() => {
     root?.render(
-      <StatusPanelHarness
+      <PanelsHarness
         currentSession={{ ...session, reviewDocumentIds: ['fixture-review-a'] }}
-        statusPanelOpen
+        draftTabOpen
       />,
     )
   })
@@ -1549,7 +1504,7 @@ it('creates a PR using the revision from an external rewrite', async () => {
 
   act(() => {
     root?.render(
-      <StatusPanelHarness
+      <PanelsHarness
         currentSession={{ ...session, reviewDocumentIds: ['fixture-review-a'] }}
         reviewDocumentSummaries={[
           {
@@ -1563,7 +1518,7 @@ it('creates a PR using the revision from an external rewrite', async () => {
             canFinish: true,
           },
         ]}
-        statusPanelOpen
+        draftTabOpen
       />,
     )
   })
@@ -1681,7 +1636,7 @@ it('keeps a PR action pending while a draft refresh completes', async () => {
 
   act(() => {
     root?.render(
-      <StatusPanelHarness
+      <PanelsHarness
         currentSession={{ ...session, reviewDocumentIds: ['fixture-review-a'] }}
         reviewDocumentSummaries={[
           {
@@ -1695,7 +1650,7 @@ it('keeps a PR action pending while a draft refresh completes', async () => {
             canFinish: true,
           },
         ]}
-        statusPanelOpen
+        draftTabOpen
       />,
     )
   })
@@ -1854,7 +1809,7 @@ it('keeps the opened draft available after a PR revision conflict', async () => 
 
   act(() => {
     root?.render(
-      <StatusPanelHarness
+      <PanelsHarness
         currentSession={{ ...session, reviewDocumentIds: ['fixture-review-a'] }}
         reviewDocumentSummaries={[
           {
@@ -1868,7 +1823,7 @@ it('keeps the opened draft available after a PR revision conflict', async () => 
             canFinish: true,
           },
         ]}
-        statusPanelOpen
+        draftTabOpen
       />,
     )
   })
@@ -1990,7 +1945,7 @@ it('refreshes after an in-flight read is invalidated by a PR action', async () =
 
   act(() => {
     root?.render(
-      <StatusPanelHarness
+      <PanelsHarness
         currentSession={{ ...session, reviewDocumentIds: ['fixture-review-a'] }}
         reviewDocumentSummaries={[
           {
@@ -2004,7 +1959,7 @@ it('refreshes after an in-flight read is invalidated by a PR action', async () =
             canFinish: true,
           },
         ]}
-        statusPanelOpen
+        draftTabOpen
       />,
     )
   })
@@ -2107,9 +2062,9 @@ it('retries loading a draft after the request fails', async () => {
 
   act(() => {
     root?.render(
-      <StatusPanelHarness
+      <PanelsHarness
         currentSession={{ ...session, reviewDocumentIds: ['fixture-review-a'] }}
-        statusPanelOpen
+        draftTabOpen
       />,
     )
   })
@@ -2148,14 +2103,14 @@ it('offers to retry when the open draft list cannot be loaded', async () => {
 
   act(() => {
     root?.render(
-      <StatusPanelHarness
+      <PanelsHarness
         currentSession={{
           ...session,
           reviewDocumentIds: ['fixture-review-a'],
         }}
         reviewDocumentError="Fixture list failure"
         onRetryReviewDocumentSummaries={onRetryReviewDocumentSummaries}
-        statusPanelOpen
+        draftTabOpen
       />,
     )
   })
@@ -2182,7 +2137,7 @@ it('opens a linked web UI URL in its session tab', async () => {
   }
   const linkUrl = 'http://localhost:43123/studio/pages/sample#page-fakehash'
   function LinkHarness() {
-    const panel = useConversationStatusPanel({
+    const panel = useConversationPanels({
       session: { ...session, webUis: [webUi] },
       backgroundTasks: [],
       onAction: () => Promise.resolve(true),
@@ -2225,7 +2180,7 @@ it('reopens a linked web UI URL when the same link is selected again', async () 
   }
   const linkUrl = 'http://localhost:43123/studio/pages/sample#page-fakehash'
   function LinkHarness() {
-    const panel = useConversationStatusPanel({
+    const panel = useConversationPanels({
       session: { ...session, webUis: [webUi] },
       backgroundTasks: [],
       onAction: () => Promise.resolve(true),
@@ -2276,7 +2231,7 @@ it('opens crit in its session tab', async () => {
       'https://crit.example.invalid/review/sample?token=exposed#exposed-page',
   }
   function CritHarness() {
-    const panel = useConversationStatusPanel({
+    const panel = useConversationPanels({
       session: { ...session, webUis: [crit] },
       backgroundTasks: [],
       hostname: 'watch.example.invalid',
@@ -2316,7 +2271,7 @@ it('does not remount a web UI tab that was registered again', () => {
   }
   function RegistrationHarness() {
     const [webUis, setWebUis] = useState<WebUiLinkTarget[]>([webUi])
-    const panel = useConversationStatusPanel({
+    const panel = useConversationPanels({
       session: { ...session, webUis },
       backgroundTasks: [],
       onAction: () => Promise.resolve(true),
@@ -2383,7 +2338,7 @@ it('opens a linked web UI in a phone session tab and returns to conversation', a
   }
   const linkUrl = 'http://localhost:43123/studio/pages/sample#page-fakehash'
   function MobileLinkHarness() {
-    const panel = useConversationStatusPanel({
+    const panel = useConversationPanels({
       session: { ...session, webUis: [webUi] },
       backgroundTasks: [],
       isMobile: true,
@@ -2436,4 +2391,41 @@ it('opens a linked web UI in a phone session tab and returns to conversation', a
     },
     webUiPanel: { ariaHidden: 'true', inert: true },
   })
+})
+
+it('closes the open row when the session changes', () => {
+  const currentSession = {
+    ...session,
+    tasks: [
+      {
+        id: 'example-completed-task',
+        number: 17,
+        title: 'Document request behavior',
+        priority: null,
+        isClosed: true,
+      },
+    ],
+  }
+  const render = (id: string) => {
+    act(() => {
+      root?.render(<PanelsHarness currentSession={{ ...currentSession, id }} />)
+    })
+  }
+  const completedRow = () =>
+    container.querySelector<HTMLButtonElement>(
+      '.session-tasks-panel-completed-toggle',
+    )
+  render('fixture-session')
+  act(() => {
+    completedRow()?.click()
+  })
+  const opened = completedRow() === null
+
+  render('fixture-other-session')
+
+  const snapshot = () => ({
+    opened,
+    completedRow: completedRow()?.textContent,
+  })
+  expect(snapshot()).toEqual({ opened: true, completedRow: '1 completed ›' })
 })

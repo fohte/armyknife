@@ -1,3 +1,5 @@
+import '#components/mobile-conversation-layout.css'
+
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { SessionHeading } from '#components/session-heading'
@@ -30,4 +32,16 @@ export const SessionWithoutCopyControl: Story = {
     </div>
   ),
   name: 'The session title appears without a copy button',
+}
+
+export const PhoneTitleOpensSessionInfo: Story = {
+  args: { info: { open: false, onToggle: () => undefined } },
+  render: (args) => (
+    <div className="conversation-pane" data-mobile="true">
+      <div className="mobile-conversation-title conversation-header-copy">
+        <SessionHeading {...args} />
+      </div>
+    </div>
+  ),
+  name: 'The phone title is a button that opens the session info',
 }

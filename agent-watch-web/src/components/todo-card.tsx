@@ -12,6 +12,7 @@ import {
 import { CollapsibleText } from '#components/collapsible-text'
 import { ConversationParentLink } from '#components/conversation-parent-link'
 import { FileDropIndicator } from '#components/file-drop-indicator'
+import { WithoutMarkdownCommands } from '#components/markdown-command-context'
 import { MarkdownMessage } from '#components/markdown-message'
 import type { EncodedAttachment } from '#components/use-attachments'
 import { useAttachments } from '#components/use-attachments'
@@ -231,14 +232,18 @@ export function TodoCard({
             ? {}
             : { sourceSession, onSelectSession })}
         />
-        <h3>{title}</h3>
+        <h3>
+          <MarkdownMessage asTitle="link">{title}</MarkdownMessage>
+        </h3>
         {completionComment !== '' ? (
-          <MarkdownMessage
-            className="chat-todo-completed-comment"
-            {...(imageSources === undefined ? {} : { imageSources })}
-          >
-            {completionComment}
-          </MarkdownMessage>
+          <WithoutMarkdownCommands>
+            <MarkdownMessage
+              className="chat-todo-completed-comment"
+              {...(imageSources === undefined ? {} : { imageSources })}
+            >
+              {completionComment}
+            </MarkdownMessage>
+          </WithoutMarkdownCommands>
         ) : null}
         {resolution === null && canAttach ? (
           <AttachmentPreviewList attachments={attachmentState.attachments} />
@@ -281,7 +286,9 @@ export function TodoCard({
             {addedFolded ? <span> · set by the session</span> : null}
           </span>
           <span className="chat-todo-folded-title-row">
-            <strong className="chat-todo-folded-title">{title}</strong>
+            <strong className="chat-todo-folded-title">
+              <MarkdownMessage asTitle="still">{title}</MarkdownMessage>
+            </strong>
             <ChevronDown aria-hidden="true" className="chat-todo-chevron" />
           </span>
         </Button>
@@ -326,7 +333,9 @@ export function TodoCard({
               <ChevronUp aria-hidden="true" />
             </Button>
           </header>
-          <h3>{title}</h3>
+          <h3>
+            <MarkdownMessage asTitle="link">{title}</MarkdownMessage>
+          </h3>
         </>
       )}
       {detailContent !== null ? (

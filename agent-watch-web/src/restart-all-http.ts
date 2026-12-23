@@ -24,7 +24,15 @@ function isRestartAllPreview(value: unknown): value is RestartAllPreview {
     isRecord(value) &&
     Array.isArray(value['targets']) &&
     value['targets'].every(
-      (target) => isRecord(target) && typeof target['sessionId'] === 'string',
+      (target) =>
+        isRecord(target) &&
+        typeof target['sessionId'] === 'string' &&
+        (target['engine'] === 'claude' || target['engine'] === 'codex'),
+    ) &&
+    Array.isArray(value['stopped']) &&
+    value['stopped'].every(
+      (session) =>
+        isRecord(session) && typeof session['sessionId'] === 'string',
     ) &&
     Array.isArray(value['excluded']) &&
     value['excluded'].every(isSessionReason) &&
@@ -44,7 +52,8 @@ function isRestartAllResponse(value: unknown): value is RestartAllResponse {
         (result['outcome'] === 'restarted' ||
           result['outcome'] === 'scheduled' ||
           result['outcome'] === 'excluded' ||
-          result['outcome'] === 'failed') &&
+          result['outcome'] === 'failed' ||
+          result['outcome'] === 'updatesOnResume') &&
         (result['reason'] === undefined ||
           typeof result['reason'] === 'string'),
     )
@@ -70,9 +79,20 @@ export function getRestartAllPreview(engine?: SessionEngine) {
   return requestGetJson(`/api/restart-all${suffix}`, isRestartAllPreview)
 }
 
-export function restartAllSessions(mode: RestartAllMode, sessionIds: string[]) {
+// Passing `stoppedSessionIds`, even empty, asks for the latest model.
+export function restartAllSessions(
+  mode: RestartAllMode,
+  sessionIds: string[],
+  stoppedSessionIds?: string[],
+) {
   return requestPostJson('/api/restart-all', isRestartAllResponse, {
-    payload: { mode, sessionIds },
+    payload: {
+      mode,
+      sessionIds,
+      ...(stoppedSessionIds === undefined
+        ? {}
+        : { updateToLatestModel: true, stoppedSessionIds }),
+    },
   })
 }
 

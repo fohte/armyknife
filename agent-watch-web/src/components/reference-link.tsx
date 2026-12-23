@@ -1,7 +1,14 @@
 import '#components/reference-link.css'
 
 import { Tooltip } from '@base-ui/react/tooltip'
-import { type MouseEvent, type ReactNode, useRef, useState } from 'react'
+import {
+  createContext,
+  type MouseEvent,
+  type ReactNode,
+  useContext,
+  useRef,
+  useState,
+} from 'react'
 
 import { isModifiedClick } from '#components/is-modified-click'
 import { MobileSheet } from '#components/mobile-sheet'
@@ -9,6 +16,7 @@ import {
   ReferenceCard,
   type ReferenceCardContent,
 } from '#components/reference-card'
+import { ReferenceCardCloseContext } from '#components/reference-card-close-context'
 import { ReferenceIcon, type ReferenceState } from '#components/reference-icon'
 
 type ReferenceLinkText =
@@ -23,7 +31,7 @@ type ReferenceLinkText =
       children?: undefined
       state: ReferenceState
       identifier?: string | undefined
-      title?: string | undefined
+      title?: ReactNode
     }
 
 export type ReferenceLinkProps = ReferenceLinkText & {
@@ -45,7 +53,11 @@ export type ReferenceLinkProps = ReferenceLinkText & {
   anchorTitle?: string | undefined
 }
 
+// Set where a reference is shown but cannot be pressed, such as inside a button.
+export const StillReferences = createContext(false)
+
 export function ReferenceLink(props: ReferenceLinkProps) {
+  const still = useContext(StillReferences)
   const { href, newTab = false, onOpen, card, sheet = false, open } = props
   const { opensInPlace = false, expanded } = props
   const [internalOpen, setInternalOpen] = useState(false)
@@ -60,6 +72,9 @@ export function ReferenceLink(props: ReferenceLinkProps) {
     setDialog(anchorRef.current?.closest('dialog') ?? undefined)
     props.onShowCard?.()
   }
+  const close = () => {
+    setOpen(false)
+  }
   const target = newTab
     ? { rel: 'noopener noreferrer', target: '_blank' }
     : undefined
@@ -73,6 +88,28 @@ export function ReferenceLink(props: ReferenceLinkProps) {
     event.preventDefault()
     onOpen()
   }
+
+  const content =
+    props.state === undefined ? (
+      props.children
+    ) : (
+      <>
+        <ReferenceIcon
+          className="reference-link-icon"
+          path={props.state.icon}
+          color={props.state.color}
+          label={props.state.label}
+        />
+        {props.identifier === undefined ? null : (
+          <span className="reference-link-identifier">{props.identifier}</span>
+        )}
+        {props.title === undefined ? null : (
+          <span className="reference-link-title">{props.title}</span>
+        )}
+      </>
+    )
+
+  if (still) return <span className="reference-link">{content}</span>
 
   const link = (
     <a
@@ -93,26 +130,7 @@ export function ReferenceLink(props: ReferenceLinkProps) {
         openOnClick(event)
       }}
     >
-      {props.state === undefined ? (
-        props.children
-      ) : (
-        <>
-          <ReferenceIcon
-            className="reference-link-icon"
-            path={props.state.icon}
-            color={props.state.color}
-            label={props.state.label}
-          />
-          {props.identifier === undefined ? null : (
-            <span className="reference-link-identifier">
-              {props.identifier}
-            </span>
-          )}
-          {props.title === undefined ? null : (
-            <span className="reference-link-title">{props.title}</span>
-          )}
-        </>
-      )}
+      {content}
     </a>
   )
 
@@ -124,24 +142,24 @@ export function ReferenceLink(props: ReferenceLinkProps) {
           <MobileSheet
             label="Reference"
             className="reference-sheet"
-            onClose={() => {
-              setOpen(false)
-            }}
+            onClose={close}
             focusContainer
             portal={dialog ?? true}
             stopPropagation
           >
-            <ReferenceCard
-              content={card}
-              action={{
-                href,
-                ...target,
-                onClick: (event) => {
-                  setOpen(false)
-                  openOnClick(event)
-                },
-              }}
-            />
+            <ReferenceCardCloseContext value={close}>
+              <ReferenceCard
+                content={card}
+                action={{
+                  href,
+                  ...target,
+                  onClick: (event) => {
+                    close()
+                    openOnClick(event)
+                  },
+                }}
+              />
+            </ReferenceCardCloseContext>
           </MobileSheet>
         ) : null}
       </>
@@ -150,11 +168,17 @@ export function ReferenceLink(props: ReferenceLinkProps) {
 
   return (
     <Tooltip.Root open={isOpen} onOpenChange={setOpen}>
-      <Tooltip.Trigger delay={200} render={link} />
+      {/* Without a close delay, the card closes on a pointer that pauses in the
+          gap on its way to the card. */}
+      <Tooltip.Trigger delay={200} closeDelay={300} render={link} />
       <Tooltip.Portal container={dialog}>
         <Tooltip.Positioner className="reference-popover" sideOffset={8}>
           <Tooltip.Popup>
-            {isOpen ? <ReferenceCard content={card} /> : null}
+            {isOpen ? (
+              <ReferenceCardCloseContext value={close}>
+                <ReferenceCard content={card} />
+              </ReferenceCardCloseContext>
+            ) : null}
           </Tooltip.Popup>
         </Tooltip.Positioner>
       </Tooltip.Portal>

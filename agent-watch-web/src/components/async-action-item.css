@@ -107,6 +107,15 @@
 .async-action-item--row .async-action-error--until-done {
   color: #d4d4d8 !important;
 }
+.async-action-item-content > .async-action-note--body {
+  color: var(--aw-text-body);
+}
+.async-action-item-content > .async-action-note--error {
+  color: var(--aw-color-error);
+}
+.async-action-item-content > .async-action-note--muted {
+  color: var(--aw-text-muted);
+}
 .async-action-controls {
   display: flex;
   gap: 8px;

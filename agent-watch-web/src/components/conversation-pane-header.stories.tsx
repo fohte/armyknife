@@ -97,14 +97,14 @@ const meta = {
     session,
     actions,
     isMobile: false,
-    statusPanelOpen: false,
+    sessionInfoOpen: false,
     backgroundTasks: [],
     openInTerminalStatus: null,
     isToday: false,
     onAction: () => Promise.resolve(true),
     onOpenInTerminal: () => undefined,
     onSelectSession: () => undefined,
-    onToggleStatusPanel: () => undefined,
+    onToggleSessionInfo: () => undefined,
     onToggleToday: () => undefined,
     onClose: () => undefined,
   },
@@ -490,32 +490,6 @@ export const PhoneTitleTruncatesAfterTwoLines: Story = {
     isMobile: true,
     isToday: true,
     session: { ...phoneSession },
-  },
-}
-
-export const PhoneHeaderShowsNoPullRequests: Story = {
-  name: 'The phone header has no pull request status badge',
-  args: {
-    isMobile: true,
-    isToday: true,
-    session: {
-      ...phoneSession,
-      vibeMode: {
-        mode: 'inherited',
-        ancestorSessionId: 'sample-parent-session',
-      },
-      pullRequest: null,
-      pullRequests: [],
-    },
-  },
-}
-
-export const PhoneHeaderShowsPullRequestStatus: Story = {
-  name: 'The phone header shows pull request count and CI status',
-  args: {
-    isMobile: true,
-    isToday: true,
-    session: phoneSession,
   },
 }
 

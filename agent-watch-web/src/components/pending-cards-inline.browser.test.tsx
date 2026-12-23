@@ -89,17 +89,22 @@ function remount(props: Parameters<typeof render>[0]) {
   render(props)
 }
 
+function visibleInList(selector: string) {
+  return Array.from(
+    document.querySelectorAll(`.pending-cards-list ${selector}`),
+  ).filter((element) => element.checkVisibility())
+}
+
 function shown() {
   return {
     line: Array.from(
       document.querySelector('.pending-cards-line')?.children ?? [],
       (part) => part.textContent,
     ).join('|'),
-    rows: Array.from(
-      document.querySelectorAll('.pending-card-row-trigger strong'),
+    rows: visibleInList('.pending-card-row-heading > strong').map(
       (title) => title.textContent,
     ),
-    opened: document.querySelectorAll('.pending-card-body').length,
+    opened: visibleInList('.pending-card-body').length,
   }
 }
 
@@ -137,16 +142,26 @@ function listBox() {
 
 const two = [todo(1), todo(2)]
 const rowsOnly = {
-  line: '|2 waiting for you|2 to-dos|▾',
+  line: '|2 waiting for you|2 to-dos|Hide ▾',
   rows: ['Sample to-do 1', 'Sample to-do 2'],
   opened: 0,
 }
 const foldedAway = {
-  line: '|2 waiting for you|2 to-dos|▴',
+  line: '|2 waiting for you|2 to-dos|Show ▴',
   rows: [],
   opened: 0,
 }
 const opened = { ...rowsOnly, opened: 1 }
+const laterFolded = {
+  line: '|To-do · later|Sample to-do 1|Show ▴',
+  rows: [],
+  opened: 0,
+}
+const laterRows = {
+  line: '|1 for later||Hide ▾',
+  rows: ['Sample to-do 1'],
+  opened: 0,
+}
 
 beforeEach(() => {
   container = document.createElement('div')
@@ -169,7 +184,7 @@ it.each([
     name: 'one waiting item as a count',
     cards: [todo(1)],
     expected: {
-      line: '|1 waiting for you|1 to-do|▾',
+      line: '|1 waiting for you|1 to-do|Hide ▾',
       rows: ['Sample to-do 1'],
       opened: 0,
     },
@@ -177,11 +192,7 @@ it.each([
   {
     name: 'no rows for later items alone',
     cards: [todo(1, { folded: true })],
-    expected: {
-      line: '|To-do · later|Sample to-do 1|▴',
-      rows: [],
-      opened: 0,
-    },
+    expected: laterFolded,
   },
 ])('shows $name at first', ({ cards, expected }) => {
   render({ cards })
@@ -193,13 +204,13 @@ it('counts each kind of waiting item on the line', () => {
   render({ cards: [proposal, todo(1)], sessions: [childReview] })
 
   expect(shown()).toEqual({
-    line: '|3 waiting for you|1 proposal · 1 to-do · 1 review|▾',
+    line: '|3 waiting for you|1 proposal · 1 to-do · 1 review|Hide ▾',
     rows: ['Sample proposal', 'Sample to-do 1', 'crit のレビュー'],
     opened: 0,
   })
 })
 
-it('opens and closes from the line when only later items wait', async () => {
+it('lists and folds the rows from the line when only later items wait', async () => {
   render({ cards: [todo(1, { folded: true })] })
   const states = []
   for (let press = 0; press < 2; press++) {
@@ -207,14 +218,55 @@ it('opens and closes from the line when only later items wait', async () => {
     states.push(shown())
   }
 
-  expect(states).toEqual([
-    {
-      line: '|To-do · later|Sample to-do 1|▾',
-      rows: ['Sample to-do 1'],
-      opened: 1,
-    },
-    { line: '|To-do · later|Sample to-do 1|▴', rows: [], opened: 0 },
-  ])
+  expect(states).toEqual([laterRows, laterFolded])
+})
+
+it('forgets that later items were shown after leaving the conversation', async () => {
+  const cards = [todo(1, { folded: true })]
+  render({ cards })
+  await click('.pending-cards-line')
+  remount({ cards })
+
+  expect(shown()).toEqual(laterFolded)
+})
+
+it('folds once answering leaves only later items', () => {
+  render({ cards: [todo(1), todo(2, { folded: true })], defaultOpen: true })
+  render({ cards: [todo(2, { folded: true })], defaultOpen: true })
+
+  expect(shown()).toEqual({
+    line: '|To-do · later|Sample to-do 2|Show ▴',
+    rows: [],
+    opened: 0,
+  })
+})
+
+// The last waiting answer is in flight beside a later item.
+const oneEach = [todo(1), todo(2, { folded: true })]
+const answering = [pendingCardKey(session.id, 'todo', 1)]
+
+it('finds the row still open when the last waiting answer fails', async () => {
+  render({ cards: oneEach })
+  await click('.pending-card-row-trigger')
+  render({ cards: oneEach, pendingCardOperationKeys: answering })
+  render({ cards: oneEach, pendingCardOperationKeys: [] })
+
+  expect(shown()).toEqual({
+    line: '|1 waiting for you|1 to-do|· 1 later|Hide ▾',
+    rows: ['Sample to-do 1', 'Sample to-do 2'],
+    opened: 1,
+  })
+})
+
+it('lists later items on request while the last waiting answer is in flight', async () => {
+  render({ cards: oneEach, pendingCardOperationKeys: answering })
+  await click('.pending-cards-line')
+
+  expect(shown()).toEqual({
+    line: '|1 for later||Hide ▾',
+    rows: ['Sample to-do 2'],
+    opened: 0,
+  })
 })
 
 it('names a single item on the line once folded', async () => {
@@ -222,7 +274,7 @@ it('names a single item on the line once folded', async () => {
   await click('.pending-cards-line')
 
   expect(shown()).toEqual({
-    line: '|To-do|Sample to-do 1|▴',
+    line: '|To-do|Sample to-do 1|Show ▴',
     rows: [],
     opened: 0,
   })
@@ -236,11 +288,14 @@ it('moves between the rows, the folded line, and an opened row', async () => {
     '.pending-cards-line',
     '.pending-card-row-trigger',
     '.pending-cards-line',
+    '.pending-cards-line',
+    '.pending-card-row-trigger',
+    '.pending-card-row-trigger',
+    '.pending-card-row-trigger',
   ]) {
     await click(selector)
     states.push(shown())
   }
-  await click('.pending-card-row-trigger')
   await act(async () => {
     await userEvent.keyboard('{Escape}')
   })
@@ -251,36 +306,33 @@ it('moves between the rows, the folded line, and an opened row', async () => {
     foldedAway,
     rowsOnly,
     opened,
+    foldedAway,
     rowsOnly,
+    opened,
+    rowsOnly,
+    opened,
     rowsOnly,
   ])
 })
 
-it('returns to the rows when the phone sheet is closed', async () => {
-  render({ cards: two, isMobile: true })
-  const states = []
-  for (const selector of [
-    '.pending-card-row-trigger',
-    '.pending-cards-close',
-  ]) {
-    await click(selector)
-    states.push(shown())
-  }
-
-  expect(states).toEqual([opened, rowsOnly])
-})
-
-it('keeps the focus on the row that opens', async () => {
+it('keeps the focus on the row that opens and closes', async () => {
   render({ cards: two })
   const row = document.querySelector<HTMLButtonElement>(
     '.pending-card-row-trigger',
   )
   row?.focus()
-  await act(async () => {
-    await userEvent.keyboard('{Enter}')
-  })
+  const states = []
+  for (let press = 0; press < 2; press++) {
+    await act(async () => {
+      await userEvent.keyboard('{Enter}')
+    })
+    states.push(shownWithFocus(row))
+  }
 
-  expect(shownWithFocus(row)).toEqual({ ...opened, focused: true })
+  expect(states).toEqual([
+    { ...opened, focused: true },
+    { ...rowsOnly, focused: true },
+  ])
 })
 
 it.each([
@@ -288,13 +340,17 @@ it.each([
   {
     name: 'fewer items',
     cards: [todo(1)],
-    expected: { line: '|To-do|Sample to-do 1|▴', rows: [], opened: 0 },
+    expected: {
+      line: '|To-do|Sample to-do 1|Show ▴',
+      rows: [],
+      opened: 0,
+    },
   },
   {
     name: 'a new item',
     cards: [...two, todo(3)],
     expected: {
-      line: '|3 waiting for you|3 to-dos|▾',
+      line: '|3 waiting for you|3 to-dos|Hide ▾',
       rows: ['Sample to-do 1', 'Sample to-do 2', 'Sample to-do 3'],
       opened: 0,
     },
@@ -321,7 +377,7 @@ it('keeps the rows after the item that brought them back is gone', async () => {
 })
 
 const foldedReview = {
-  line: `|Review|crit のレビュー|From ${childReview.title}|▴`,
+  line: `|Review|crit のレビュー|From ${childReview.title}|Show ▴`,
   rows: [],
   opened: 0,
 }
@@ -343,7 +399,7 @@ it.each([
     name: 'lists a review that was asked for again while away',
     elapsedSeconds: 10,
     expected: {
-      line: '|1 waiting for you|1 review|▾',
+      line: '|1 waiting for you|1 review|Hide ▾',
       rows: ['crit のレビュー'],
       opened: 0,
     },
@@ -374,12 +430,21 @@ it('folds the rows again after a folded item opened on request is closed', async
   expect(states).toEqual([opened, foldedAway])
 })
 
-it('names the single item on the line while it is open', async () => {
+it('lists later items to open the requested one', () => {
+  render({
+    cards: [todo(1, { folded: true })],
+    requestedKey: pendingCardKey(session.id, 'todo', 1),
+  })
+
+  expect(shown()).toEqual({ ...laterRows, opened: 1 })
+})
+
+it('counts a single item on the line while it is open', async () => {
   render({ cards: [todo(1)] })
   await click('.pending-card-row-trigger')
 
   expect(shown()).toEqual({
-    line: '|To-do|Sample to-do 1|▾',
+    line: '|1 waiting for you|1 to-do|Hide ▾',
     rows: ['Sample to-do 1'],
     opened: 1,
   })
@@ -407,18 +472,20 @@ it('leaves the focus and the typed text in the reply field when rows arrive', as
   })
 })
 
-it('lists no rows while a phone field is focused', () => {
+it('hides the list while the phone reply is typed and restores the opened row', async () => {
   render({ cards: two, isMobile: true })
+  await click('.pending-card-row-trigger')
+  const states = [shown()]
   act(() => {
     replyField().focus()
   })
-  const states = [shown()]
+  states.push(shown())
   act(() => {
     replyField().blur()
   })
   states.push(shown())
 
-  expect(states).toEqual([foldedAway, rowsOnly])
+  expect(states).toEqual([opened, foldedAway, opened])
 })
 
 it.each([
@@ -440,18 +507,15 @@ it.each([
   },
 )
 
-it('does not return to the phone field after a later-only sheet closes', async () => {
+it('closes the phone keyboard and lists later rows when the line is pressed', async () => {
   render({ cards: [todo(1, { folded: true })], isMobile: true })
   act(() => {
     replyField().focus()
   })
   await click('.pending-cards-line')
-  await click('.pending-cards-close')
 
   expect(shownWithFocus(replyField())).toEqual({
-    line: '|To-do · later|Sample to-do 1|▴',
-    rows: [],
-    opened: 0,
+    ...laterRows,
     focused: false,
   })
 })
@@ -460,8 +524,56 @@ it('scrolls inside the rows past four tenths of the screen', () => {
   render({ cards: Array.from({ length: 20 }, (_, index) => todo(index + 1)) })
 
   expect(listBox()).toEqual({
-    position: 'static',
+    position: 'relative',
     height: Math.round(window.innerHeight * 0.4),
     scrolls: true,
   })
+})
+
+it.each([
+  {
+    name: 'from the line',
+    showLater: () => click('.pending-cards-line'),
+    opened: 0,
+  },
+  {
+    name: 'by a request',
+    showLater: () => {
+      render({
+        cards: [todo(1, { folded: true })],
+        requestedKey: pendingCardKey(session.id, 'todo', 1),
+      })
+      return Promise.resolve()
+    },
+    opened: 1,
+  },
+])(
+  'keeps an item listed that is taken back from later shown $name',
+  async ({ showLater, opened }) => {
+    render({ cards: [todo(1)] })
+    await click('.pending-cards-line')
+    render({ cards: [todo(1, { folded: true })] })
+    await showLater()
+    render({ cards: [todo(1)] })
+
+    expect(shown()).toEqual({
+      line: '|1 waiting for you|1 to-do|Hide ▾',
+      rows: ['Sample to-do 1'],
+      opened,
+    })
+  },
+)
+
+it('folds once Later is pressed on the one waiting item', async () => {
+  render({
+    cards: [todo(1)],
+    onAction: () => {
+      render({ cards: [todo(1, { folded: true })] })
+      return Promise.resolve(true)
+    },
+  })
+  await click('.pending-card-row-trigger')
+  await click('.chat-todo-later')
+
+  expect(shown()).toEqual(laterFolded)
 })

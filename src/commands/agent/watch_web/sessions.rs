@@ -234,6 +234,8 @@ pub(super) struct SessionView {
     project: String,
     parent: Option<ParentSessionView>,
     has_session_tree: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    is_delegate: bool,
     ancestor_session_ids: Vec<String>,
     launch_id: Option<String>,
     pull_request: Option<SessionPullRequestView>,
@@ -882,7 +884,9 @@ fn session_tree_related_ids(sessions: &[Session]) -> HashSet<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::agent::types::{AgentStatus, MAIN_THREAD_AGENT_KEY, TmuxInfo};
+    use crate::commands::agent::types::{
+        AgentStatus, ChildLaunchPermission, MAIN_THREAD_AGENT_KEY, TmuxInfo,
+    };
     use crate::commands::agent::watch_web::blockers::{SessionBlockerKind, SessionBlockerState};
     use crate::infra::tq::{
         TqGithubLink, TqSubtask, TqTaskDetails, TqTaskSearchResult, TqTaskSummary,
@@ -3851,6 +3855,47 @@ mod tests {
     }
 
     #[rstest]
+    #[case::child_launch_denied(ChildLaunchPermission::Deny, true)]
+    #[case::child_launch_allowed(ChildLaunchPermission::Allow, false)]
+    #[tokio::test]
+    async fn sessions_route_marks_delegates(
+        mut source: TestSessionSource,
+        #[case] child_launch: ChildLaunchPermission,
+        #[case] is_delegate: bool,
+    ) {
+        source.sessions[0].status = SessionStatus::Running;
+        source.sessions[0].child_launch = child_launch;
+        source.web_states[0].later_until = None;
+
+        let actual = sessions_response(source).await;
+        let mut expected = expected_response(
+            "in_progress",
+            None,
+            true,
+            ExpectedSessionDetails {
+                kind: None,
+                category_when_not_later: "in_progress",
+                is_paused: false,
+                unread: false,
+                crit_url: None,
+            },
+            ExpectedSessionResponse {
+                engine: "claude",
+                work_type: None,
+                work_type_nav_labels: serde_json::json!({}),
+                updated_at: "1970-01-01T00:16:40Z",
+                elapsed_seconds: 100,
+                can_open_in_terminal: true,
+            },
+        );
+        if is_delegate {
+            expected["sessions"][0]["isDelegate"] = serde_json::json!(true);
+        }
+
+        assert_eq!(actual, (StatusCode::OK, expected));
+    }
+
+    #[rstest]
     #[tokio::test]
     async fn sessions_route_includes_compacting_state(mut source: TestSessionSource) {
         source.sessions[0].status = SessionStatus::Running;
@@ -4521,6 +4566,7 @@ mod tests {
                 kind: status_kind.to_string(),
                 note: "The synthetic task is complete.".to_string(),
                 set_at: None,
+                wait: None,
             });
             source
                 .agent_statuses
@@ -4567,6 +4613,7 @@ mod tests {
             kind: "external_wait".to_string(),
             note: "waiting for an external build".to_string(),
             set_at: None,
+            wait: None,
         });
         source.agent_statuses.insert(
             "external_wait".to_string(),
@@ -4694,6 +4741,7 @@ mod tests {
                 kind: status_kind.to_string(),
                 note: "waiting for an external build".to_string(),
                 set_at: None,
+                wait: None,
             });
             source.agent_statuses.insert(
                 status_kind.to_string(),
@@ -4754,6 +4802,7 @@ mod tests {
             kind: "external_wait".to_string(),
             note: "Review the retry policy changes".to_string(),
             set_at: None,
+            wait: None,
         });
         source.agent_statuses.insert(
             "external_wait".to_string(),

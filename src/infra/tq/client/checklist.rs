@@ -65,6 +65,11 @@ pub struct TqGithubLink {
 }
 
 #[derive(Deserialize)]
+struct TaskStatusOnly {
+    status: String,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct TaskGithubLinks {
     #[serde(default)]
@@ -126,6 +131,22 @@ impl TqClient {
             tokio::task::spawn_blocking(move || run_task_github_links(&task_id)).await;
         match join_result {
             Ok(result) => result,
+            Err(error) => Err(TqError::command_failed(
+                &args,
+                format!("task panicked: {error}"),
+                None,
+            )),
+        }
+    }
+
+    /// The status of the task numbered `number`, or `None` when tq has no such task.
+    pub async fn task_status(&self, number: u64) -> Result<Option<String>> {
+        let args = build_task_get_args(&number.to_string());
+        let command_args = args.clone();
+        let join_result =
+            tokio::task::spawn_blocking(move || run_tq_json::<TaskStatusOnly>(&command_args)).await;
+        match join_result {
+            Ok(result) => status_of_task(result),
             Err(error) => Err(TqError::command_failed(
                 &args,
                 format!("task panicked: {error}"),
@@ -198,6 +219,22 @@ fn run_task_details(task_id: &str) -> Result<super::TqTaskDetails> {
     run_tq_json(&build_task_get_args(task_id))
 }
 
+fn status_of_task(task: Result<TaskStatusOnly>) -> Result<Option<String>> {
+    match task {
+        Ok(task) => Ok(Some(task.status)),
+        // tq exits with the same status for every failure.
+        Err(TqError::CommandFailed(failed))
+            if failed
+                .stderr
+                .as_deref()
+                .is_some_and(|stderr| stderr.contains("Task not found (HTTP 404)")) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 fn run_tq_json<T: serde::de::DeserializeOwned>(args: &[String]) -> Result<T> {
     let output = run_tq_output(args)?;
     Ok(serde_json::from_slice(&output.stdout)?)
@@ -232,6 +269,46 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+
+    #[rstest]
+    #[case::found(Ok("completed"), Ok(Some("completed")))]
+    #[case::no_such_task(Err("Error: Task not found (HTTP 404)"), Ok(None))]
+    #[case::other_failure(
+        Err("Error: Unauthorized (HTTP 401)"),
+        Err("tq task get 1 failed: command exited with non-zero status")
+    )]
+    fn tells_a_missing_task_from_a_failed_lookup(
+        #[case] output: std::result::Result<&str, &str>,
+        #[case] expected: std::result::Result<Option<&str>, &str>,
+    ) {
+        let output = output
+            .map(|status| TaskStatusOnly {
+                status: status.to_string(),
+            })
+            .map_err(|stderr| {
+                TqError::command_failed(
+                    &build_task_get_args("1"),
+                    "command exited with non-zero status",
+                    Some(stderr.to_string()),
+                )
+            });
+
+        let actual = status_of_task(output).map_err(|error| {
+            error
+                .to_string()
+                .lines()
+                .next()
+                .map(str::to_string)
+                .unwrap_or_default()
+        });
+
+        assert_eq!(
+            actual,
+            expected
+                .map(|status| status.map(str::to_string))
+                .map_err(str::to_string),
+        );
+    }
 
     #[rstest]
     #[case::pull_request_url(

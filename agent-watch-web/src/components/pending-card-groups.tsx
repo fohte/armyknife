@@ -6,6 +6,7 @@ import type {
 } from '#components/command-result-message'
 import { ConversationMessageRow } from '#components/conversation-message-row'
 import { MarkdownCommandContextProvider } from '#components/markdown-command-context'
+import { PendingTitle, PendingTitleScope } from '#components/pending-card-title'
 import {
   cardMessage,
   isLater,
@@ -27,8 +28,6 @@ type RowSharedProps = {
   actionsReady: boolean
   onSelectRow: (key: string) => void
   onOpenCrit: (review: PendingReview) => void
-  // The key of the row whose text field has focus.
-  onEditingChange: (key: string | null) => void
   onAction: (
     action: string,
     payload?: Record<string, unknown>,
@@ -45,12 +44,6 @@ type PendingCardGroupsProps = RowSharedProps & {
   expandedKey: string | null | undefined
   requestedKey: string | null
   requestedRowRef: (row: HTMLDivElement | null) => void
-}
-
-const TEXT_FIELDS = 'textarea, [contenteditable="true"]'
-
-function isTextField(target: EventTarget | null): target is HTMLElement {
-  return target instanceof HTMLElement && target.matches(TEXT_FIELDS)
 }
 
 function WaitingDuration({ session }: { session: Session }) {
@@ -75,7 +68,6 @@ function PendingCardRow({
   actionsReady,
   onSelectRow,
   onOpenCrit,
-  onEditingChange,
   onAction,
   onSelectSession,
   onCommandExecuted,
@@ -111,78 +103,76 @@ function PendingCardRow({
     ) : null
   return (
     <div className="pending-card-row" ref={rowRef}>
-      <Button
-        type="button"
-        variant="plain"
-        className="pending-card-row-trigger"
-        aria-expanded={expanded}
-        onClick={() => {
-          onSelectRow(item.key)
-        }}
+      <PendingTitleScope
+        item={item}
+        folded={!expanded}
+        excerptClassName="pending-card-row-excerpt"
       >
-        <span className="pending-card-row-content">
-          <span className="pending-card-row-kind">{kindOf(item)}</span>
-          <span className="pending-card-row-heading">
-            <strong>{titleOf(item)}</strong>
-            {sub === '' ? null : <span>{sub}</span>}
-          </span>
-          <span className="pending-card-row-chevron" aria-hidden="true">
-            {expanded ? '▾' : '▸'}
-          </span>
-        </span>
-      </Button>
-      {expanded ? (
-        item.kind === 'review' ? (
-          <div className="pending-card-body">
-            <WaitingDuration session={item.review.session} />
-            <Button
-              type="button"
-              variant="solid"
-              className="pending-card-review-open"
-              onClick={() => {
-                onOpenCrit(item.review)
-              }}
-            >
-              Review in crit →
-            </Button>
-          </div>
-        ) : (
-          <div
-            className="pending-card-body"
-            onFocusCapture={(event) => {
-              if (isTextField(event.target)) onEditingChange(item.key)
+        {/* The button lies under the content, as it cannot contain the links
+            of the title. */}
+        <div className="pending-card-row-head">
+          <Button
+            type="button"
+            variant="plain"
+            className="pending-card-row-trigger"
+            aria-expanded={expanded}
+            aria-label={[kindOf(item), titleOf(item), sub]
+              .filter((part) => part !== '')
+              .join(' ')}
+            onClick={() => {
+              onSelectRow(item.key)
             }}
-            onBlurCapture={(event) => {
-              if (
-                isTextField(event.target) &&
-                !(
-                  isTextField(event.relatedTarget) &&
-                  event.currentTarget.contains(event.relatedTarget)
-                )
-              ) {
-                onEditingChange(null)
-              }
-            }}
-          >
-            {item.card.own === true ? (
-              <MarkdownCommandContextProvider
-                sessionId={item.card.sessionId}
-                sessionTitle={item.card.sessionTitle}
-                {...(onCommandExecuted === undefined
-                  ? {}
-                  : { onCommandExecuted })}
-                {...(onCommandStarted === undefined
-                  ? {}
-                  : { onCommandStarted })}
+          />
+          <span className="pending-card-row-content">
+            <span className="pending-card-row-kind">{kindOf(item)}</span>
+            <span className="pending-card-row-heading">
+              <strong>
+                <PendingTitle item={item} as={expanded ? 'link' : 'still'} />
+              </strong>
+              {sub === '' ? null : <span>{sub}</span>}
+            </span>
+            <span className="pending-card-row-chevron" aria-hidden="true">
+              {expanded ? '▾' : '▸'}
+            </span>
+          </span>
+        </div>
+        {expanded ? (
+          item.kind === 'review' ? (
+            <div className="pending-card-body">
+              <WaitingDuration session={item.review.session} />
+              <Button
+                type="button"
+                variant="solid"
+                className="pending-card-review-open"
+                onClick={() => {
+                  onOpenCrit(item.review)
+                }}
               >
-                {cardRow}
-              </MarkdownCommandContextProvider>
-            ) : (
-              cardRow
-            )}
-          </div>
-        )
-      ) : null}
+                Review in crit →
+              </Button>
+            </div>
+          ) : (
+            <div className="pending-card-body">
+              {item.card.own === true ? (
+                <MarkdownCommandContextProvider
+                  sessionId={item.card.sessionId}
+                  sessionTitle={item.card.sessionTitle}
+                  {...(onCommandExecuted === undefined
+                    ? {}
+                    : { onCommandExecuted })}
+                  {...(onCommandStarted === undefined
+                    ? {}
+                    : { onCommandStarted })}
+                >
+                  {cardRow}
+                </MarkdownCommandContextProvider>
+              ) : (
+                cardRow
+              )}
+            </div>
+          )
+        ) : null}
+      </PendingTitleScope>
     </div>
   )
 }

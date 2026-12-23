@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { http, HttpResponse } from 'msw'
 
 import {
   MarkdownMessage,
@@ -157,6 +158,15 @@ export const IndentedBangCommand: Story = {
   args: {
     children: '    ! printf result',
     sessionId: 'sample-session',
+  },
+  parameters: {
+    msw: {
+      handlers: [
+        http.get('/api/shell-commands', () =>
+          HttpResponse.json({ commands: ['printf'] }),
+        ),
+      ],
+    },
   },
 }
 

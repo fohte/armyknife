@@ -1,6 +1,6 @@
 import '#index.css'
 
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -54,18 +54,18 @@ const tasks: BackgroundTask[] = [
   },
 ]
 
-function getOutputButtonCounts(container: HTMLElement) {
-  return {
-    subagentRows: container.querySelectorAll(
-      'section[aria-label="Subagents"] .running-task',
-    ).length,
-    subagentOutputButtons: container.querySelectorAll(
-      'section[aria-label="Subagents"] .running-task-output-button',
-    ).length,
-    backgroundTaskOutputButtons: container.querySelectorAll(
-      'section[aria-label="Background tasks"] .running-task-output-button',
-    ).length,
-  }
+function Panel() {
+  const [openTaskId, setOpenTaskId] = useState<string | null>(null)
+  return (
+    <RunningTasksPanel
+      sessionId="fixture-session"
+      tasks={tasks}
+      openTaskId={openTaskId}
+      onToggleTask={(taskId) => {
+        setOpenTaskId((current) => (current === taskId ? null : taskId))
+      }}
+    />
+  )
 }
 
 let container: HTMLDivElement
@@ -97,18 +97,20 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-it('shows an output button only on background task rows', () => {
+it('lists subagents first and lets only background task rows be pressed', () => {
   act(() => {
-    root?.render(
-      <RunningTasksPanel sessionId="fixture-session" tasks={tasks} />,
-    )
+    root?.render(<Panel />)
   })
 
-  expect(getOutputButtonCounts(container)).toEqual({
-    subagentRows: 1,
-    subagentOutputButtons: 0,
-    backgroundTaskOutputButtons: 1,
-  })
+  expect(
+    Array.from(container.querySelectorAll('li'), (row) => ({
+      title: row.querySelector('.session-info-row-title')?.textContent,
+      pressable: row.querySelector('button') !== null,
+    })),
+  ).toEqual([
+    { title: 'Inspect a sample module', pressable: false },
+    { title: 'Run a fixture command', pressable: true },
+  ])
 })
 
 it('opens one event stream without polling and closes it with the row', () => {
@@ -116,13 +118,11 @@ it('opens one event stream without polling and closes it with the row', () => {
   const fetcher = vi.fn<typeof fetch>(() => Promise.resolve(new Response('')))
   vi.stubGlobal('fetch', fetcher)
   act(() => {
-    root?.render(
-      <RunningTasksPanel sessionId="fixture-session" tasks={tasks} />,
-    )
+    root?.render(<Panel />)
   })
 
   const outputButton = container.querySelector<HTMLButtonElement>(
-    '.running-task-output-button',
+    'button[aria-expanded]',
   )
   const beforeOpen = {
     sourceCountBeforeOpen: eventSources.length,
@@ -164,12 +164,10 @@ it('opens one event stream without polling and closes it with the row', () => {
 
 it('renders the pre output pane without a border', () => {
   act(() => {
-    root?.render(
-      <RunningTasksPanel sessionId="fixture-session" tasks={tasks} />,
-    )
+    root?.render(<Panel />)
   })
   const outputButton = container.querySelector<HTMLButtonElement>(
-    '.running-task-output-button',
+    'button[aria-expanded]',
   )
   act(() => outputButton?.click())
   const output = container.querySelector<HTMLElement>('pre')
@@ -180,12 +178,10 @@ it('renders the pre output pane without a border', () => {
 
 it('renders each output update received from the event stream', () => {
   act(() => {
-    root?.render(
-      <RunningTasksPanel sessionId="fixture-session" tasks={tasks} />,
-    )
+    root?.render(<Panel />)
   })
   const outputButton = container.querySelector<HTMLButtonElement>(
-    '.running-task-output-button',
+    'button[aria-expanded]',
   )
   act(() => outputButton?.click())
   const source = eventSources[0]
@@ -219,12 +215,10 @@ it('renders each output update received from the event stream', () => {
 
 it('renders an empty output received from the event stream', () => {
   act(() => {
-    root?.render(
-      <RunningTasksPanel sessionId="fixture-session" tasks={tasks} />,
-    )
+    root?.render(<Panel />)
   })
   const outputButton = container.querySelector<HTMLButtonElement>(
-    '.running-task-output-button',
+    'button[aria-expanded]',
   )
   act(() => outputButton?.click())
   const source = eventSources[0]
@@ -237,12 +231,10 @@ it('renders an empty output received from the event stream', () => {
 
 it('shows a failure when the event stream is permanently closed', () => {
   act(() => {
-    root?.render(
-      <RunningTasksPanel sessionId="fixture-session" tasks={tasks} />,
-    )
+    root?.render(<Panel />)
   })
   const outputButton = container.querySelector<HTMLButtonElement>(
-    '.running-task-output-button',
+    'button[aria-expanded]',
   )
   act(() => outputButton?.click())
   const source = eventSources[0]
@@ -260,12 +252,10 @@ it('shows a failure when the event stream is permanently closed', () => {
 
 it('shows a failure when an output event has an invalid payload', () => {
   act(() => {
-    root?.render(
-      <RunningTasksPanel sessionId="fixture-session" tasks={tasks} />,
-    )
+    root?.render(<Panel />)
   })
   const outputButton = container.querySelector<HTMLButtonElement>(
-    '.running-task-output-button',
+    'button[aria-expanded]',
   )
   act(() => outputButton?.click())
   const source = eventSources[0]
@@ -280,12 +270,10 @@ it('shows a failure when an output event has an invalid payload', () => {
 
 it('shows a reconnecting message while the event stream is reconnecting', () => {
   act(() => {
-    root?.render(
-      <RunningTasksPanel sessionId="fixture-session" tasks={tasks} />,
-    )
+    root?.render(<Panel />)
   })
   const outputButton = container.querySelector<HTMLButtonElement>(
-    '.running-task-output-button',
+    'button[aria-expanded]',
   )
   act(() => outputButton?.click())
   const source = eventSources[0]

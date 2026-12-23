@@ -482,7 +482,8 @@ it('shows restart-all success, partial failure, and request error in Activity', 
       sessionId: 'all-sessions',
       sessionTitle: 'All sessions',
       status: 'restartedAll',
-      message: 'Restarted 2 · Scheduled 1 · Excluded 0 · Unknown 0 · Failed 0',
+      title: '1 session restarts when idle',
+      notes: [{ tone: 'body', text: '2 idle sessions already restarted.' }],
       createdAt: 1_799_000_000_015,
     },
     {
@@ -491,8 +492,11 @@ it('shows restart-all success, partial failure, and request error in Activity', 
       sessionId: 'all-sessions',
       sessionTitle: 'All sessions',
       status: 'restartAllPartial',
-      message: 'Restarted 1 · Scheduled 0 · Excluded 0 · Unknown 0 · Failed 1',
-      error: 'sample-session: The terminal pane is busy.',
+      title: 'Restarted 1 of 2 sessions',
+      notes: [
+        { tone: 'error', text: 'sample-session: The terminal pane is busy.' },
+        { tone: 'muted', text: '3 excluded' },
+      ],
       createdAt: 1_799_000_000_018,
     },
     {
@@ -521,17 +525,12 @@ it('shows restart-all success, partial failure, and request error in Activity', 
 
   expect(snapshots).toEqual([
     {
-      title: 'Restarted all sessions',
-      details: [
-        'Restarted 2 · Scheduled 1 · Excluded 0 · Unknown 0 · Failed 0',
-      ],
+      title: '1 session restarts when idle',
+      details: ['2 idle sessions already restarted.'],
     },
     {
-      title: 'Restart all completed with failures',
-      details: [
-        'Restarted 1 · Scheduled 0 · Excluded 0 · Unknown 0 · Failed 1',
-        'sample-session: The terminal pane is busy.',
-      ],
+      title: 'Restarted 1 of 2 sessions',
+      details: ['sample-session: The terminal pane is busy.', '3 excluded'],
     },
     {
       title: 'Could not restart sessions',

@@ -17,6 +17,7 @@ mod pr_stack;
 mod repo;
 mod repository_labels;
 mod retry_timestamp;
+mod review_state;
 
 pub use client::GitHubClient;
 pub use error::GitHubError;
@@ -34,3 +35,4 @@ pub use pr_number::PrNumberQuery;
 pub use pr_stack::{PrStackClient, PullRequestStack, PullRequestStackEntry};
 pub use repo::RepoClient;
 pub(crate) use retry_timestamp::created_at_is_at_or_after_attempt;
+pub use review_state::IssueOrPrProgress;

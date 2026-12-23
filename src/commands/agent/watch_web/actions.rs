@@ -48,6 +48,7 @@ pub(super) mod resume;
 pub(super) mod rewind;
 mod runtime;
 mod session_controls;
+mod shell_commands;
 mod support;
 mod title;
 mod todos;
@@ -56,6 +57,7 @@ mod vibe;
 mod work_type;
 
 pub(super) use api_error::ApiError;
+pub(super) use bang_commands::CommandRuns;
 use interrupt_locks::InterruptLocks;
 use keyed_mutex_registry::KeyedMutexRegistry;
 pub(super) type SessionActionLocks = KeyedMutexRegistry<String>;
@@ -81,6 +83,7 @@ pub(in crate::commands::agent::watch_web) fn router_with_restart_dependencies(
     resume_pending: PendingSessionResumes,
     pull_request_cache: SessionEnrichmentCache,
     session_action_locks: SessionActionLocks,
+    command_runs: CommandRuns,
     restart_retries: RestartWhenIdleRetryScheduler,
     restart_shutdown: Option<tokio::sync::watch::Receiver<bool>>,
 ) -> Router {
@@ -93,7 +96,7 @@ pub(in crate::commands::agent::watch_web) fn router_with_restart_dependencies(
         repo_identity: Arc::new(crate::commands::agent::vibe::repo_identity_for_path),
         proposal_answer_locks: ProposalAnswerLocks::default(),
         permission_denied_locks: PermissionDeniedLocks::default(),
-        bang_command_locks: KeyedMutexRegistry::default(),
+        command_runs,
         interrupt_locks: InterruptLocks::default(),
         resume_locks: KeyedMutexRegistry::default(),
         session_action_locks,
@@ -166,6 +169,7 @@ fn router_with_state(state: ActionState) -> Router {
             post(queued_prompts::resend),
         )
         .route("/sessions/{id}/rewind", post(rewind::rewind))
+        .route("/shell-commands", get(shell_commands::list))
         .route(
             "/sessions/{id}/commands/preview",
             post(bang_commands::preview),
@@ -173,6 +177,10 @@ fn router_with_state(state: ActionState) -> Router {
         .route(
             "/sessions/{id}/commands/execute",
             post(bang_commands::execute),
+        )
+        .route(
+            "/sessions/{id}/commands/runs/{runId}",
+            get(bang_commands::run_status),
         )
         .route(
             "/sessions/{id}/proposals/{seq}/answer",
@@ -238,7 +246,7 @@ struct ActionState {
     // Delivery precedes persistence, so repeated answers for one proposal must serialize.
     proposal_answer_locks: ProposalAnswerLocks,
     permission_denied_locks: PermissionDeniedLocks,
-    bang_command_locks: KeyedMutexRegistry<(String, String, Vec<String>)>,
+    command_runs: CommandRuns,
     interrupt_locks: InterruptLocks,
     resume_locks: KeyedMutexRegistry<String>,
     session_action_locks: SessionActionLocks,
@@ -350,6 +358,9 @@ mod tests {
 
     #[path = "bang_commands.rs"]
     mod bang_commands;
+
+    #[path = "shell_commands.rs"]
+    mod shell_commands;
 
     #[path = "proposals.rs"]
     mod proposals;
@@ -553,11 +564,17 @@ mod tests {
             Ok((session.engine == Engine::Claude).then_some(4242))
         }
 
-        fn execute_command(&self, cwd: &std::path::Path, command: &str) -> Result<CommandResult> {
+        fn execute_command(
+            &self,
+            cwd: &std::path::Path,
+            command: &str,
+            timeout: std::time::Duration,
+        ) -> Result<CommandResult> {
             self.calls.lock().unwrap().push(json!({
                 "kind": "execute-command",
                 "cwd": cwd,
                 "command": command,
+                "timeoutSeconds": timeout.as_secs(),
             }));
             if let Some((started, release)) = self.command_gate.lock().unwrap().take() {
                 let _ = started.send(());
@@ -819,6 +836,8 @@ mod tests {
         process_is_alive: Arc<Mutex<bool>>,
         current_peer_pid: Arc<Mutex<Option<u32>>>,
         pub(super) session_action_locks: SessionActionLocks,
+        pub(super) command_runs: CommandRuns,
+        pub(super) restart_shutdown: Option<tokio::sync::watch::Receiver<bool>>,
         pub(super) restart_all_liveness_values:
             Arc<Mutex<std::collections::HashMap<String, super::restart_all::AgentLiveness>>>,
     }
@@ -876,7 +895,7 @@ mod tests {
                 repo_identity: Arc::new(repo_identity),
                 proposal_answer_locks: ProposalAnswerLocks::default(),
                 permission_denied_locks: PermissionDeniedLocks::default(),
-                bang_command_locks: KeyedMutexRegistry::default(),
+                command_runs: self.command_runs.clone(),
                 interrupt_locks: InterruptLocks::default(),
                 resume_locks: KeyedMutexRegistry::default(),
                 session_action_locks: self.session_action_locks.clone(),
@@ -884,7 +903,7 @@ mod tests {
                     self.resume_updates.clone(),
                 ),
                 restart_retries: RestartWhenIdleRetryScheduler::default(),
-                restart_shutdown: None,
+                restart_shutdown: self.restart_shutdown.clone(),
                 process_is_alive,
                 current_peer_pid,
                 restart_all_liveness: super::restart_all::fake_inspector(
@@ -908,7 +927,7 @@ mod tests {
                 repo_identity: Arc::new(|_| None),
                 proposal_answer_locks: ProposalAnswerLocks::default(),
                 permission_denied_locks: permission_denied_locks.clone(),
-                bang_command_locks: KeyedMutexRegistry::default(),
+                command_runs: self.command_runs.clone(),
                 interrupt_locks: InterruptLocks::default(),
                 resume_locks: KeyedMutexRegistry::default(),
                 session_action_locks: self.session_action_locks.clone(),
@@ -916,7 +935,7 @@ mod tests {
                     self.resume_updates.clone(),
                 ),
                 restart_retries: RestartWhenIdleRetryScheduler::default(),
-                restart_shutdown: None,
+                restart_shutdown: self.restart_shutdown.clone(),
                 process_is_alive,
                 current_peer_pid,
                 restart_all_liveness: super::restart_all::fake_inspector(
@@ -955,7 +974,7 @@ mod tests {
                 repo_identity: Arc::new(|_| None),
                 proposal_answer_locks: proposal_answer_locks.clone(),
                 permission_denied_locks: PermissionDeniedLocks::default(),
-                bang_command_locks: KeyedMutexRegistry::default(),
+                command_runs: self.command_runs.clone(),
                 interrupt_locks: InterruptLocks::default(),
                 resume_locks: KeyedMutexRegistry::default(),
                 session_action_locks: self.session_action_locks.clone(),
@@ -963,7 +982,7 @@ mod tests {
                     self.resume_updates.clone(),
                 ),
                 restart_retries: RestartWhenIdleRetryScheduler::default(),
-                restart_shutdown: None,
+                restart_shutdown: self.restart_shutdown.clone(),
                 process_is_alive,
                 current_peer_pid,
                 restart_all_liveness: super::restart_all::fake_inspector(
@@ -1130,6 +1149,8 @@ mod tests {
             process_is_alive: Arc::new(Mutex::new(false)),
             current_peer_pid: Arc::new(Mutex::new(None)),
             session_action_locks: SessionActionLocks::default(),
+            command_runs: CommandRuns::default(),
+            restart_shutdown: None,
             restart_all_liveness_values: Arc::new(Mutex::new(std::collections::HashMap::new())),
         }
     }

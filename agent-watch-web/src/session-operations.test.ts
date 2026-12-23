@@ -302,7 +302,7 @@ const requests: {
       messageText: 'Run `! printf safe`.',
       commands: ['printf safe'],
     },
-    response: { exitCode: 0, succeeded: true, timedOut: false },
+    response: { runId: 'run-1' },
   },
   {
     name: 'answer question',
@@ -1807,7 +1807,7 @@ it('keeps an own pending to-do hidden until its resolution is confirmed', () => 
   ).toEqual(conversationWithCards)
 })
 
-it('answers a child proposal without changing an own proposal with the same sequence', () => {
+it('keeps a child proposal in the list while it is being answered', () => {
   const ownCard: PendingCard = {
     sessionId: session.id,
     sessionTitle: session.title,
@@ -1833,10 +1833,7 @@ it('answers a child proposal without changing an own proposal with the same sequ
 
   expect(
     applyConversationOperation(conversationWithCards, operation, session.id),
-  ).toEqual({
-    ...conversationWithCards,
-    pendingDescendantCards: [ownCard],
-  })
+  ).toEqual(conversationWithCards)
 })
 
 it('folds a child to-do without changing an own to-do with the same sequence', () => {
@@ -1873,7 +1870,7 @@ it('folds a child to-do without changing an own to-do with the same sequence', (
   })
 })
 
-it('resolves a child to-do without removing an own to-do with the same sequence', () => {
+it('keeps a child to-do in the list while it is being resolved', () => {
   const ownCard: PendingCard = {
     sessionId: session.id,
     sessionTitle: session.title,
@@ -1899,10 +1896,7 @@ it('resolves a child to-do without removing an own to-do with the same sequence'
 
   expect(
     applyConversationOperation(conversationWithCards, operation, session.id),
-  ).toEqual({
-    ...conversationWithCards,
-    pendingDescendantCards: [ownCard],
-  })
+  ).toEqual(conversationWithCards)
 })
 
 const childCardConfirmationCases: {

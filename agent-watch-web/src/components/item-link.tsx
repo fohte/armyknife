@@ -20,6 +20,7 @@ import { formatMessageTime } from '#components/message-time'
 import type { ReferenceCardContent } from '#components/reference-card'
 import type { ReferenceState } from '#components/reference-icon'
 import { ReferenceLink } from '#components/reference-link'
+import { ReferenceTitle } from '#components/reference-title'
 import { TaskSessions } from '#components/task-sessions'
 import { type ReferenceStore, useReference } from '#reference-store'
 import {
@@ -125,7 +126,7 @@ function describeCard(type: CardType, card: ReferencedCard): ItemView {
     card: {
       icon: cardKinds[type].icon,
       side: cardKinds[type].label,
-      title: card.title,
+      title: <ReferenceTitle>{card.title}</ReferenceTitle>,
       // The card names an answer in the color of the text around it.
       state:
         card.state === 'answered'

@@ -137,6 +137,21 @@
   font-size: 0.9em;
 }
 
+/* A title keeps the color, weight and wrapping of its heading or row. */
+.markdown-message.markdown-title {
+  white-space: inherit;
+}
+
+.markdown-message.markdown-title :not(pre) > code {
+  padding: 1px 4px;
+  background: var(--aw-bg-selected);
+  font-weight: 400;
+}
+
+.markdown-title a.reference-link {
+  color: inherit;
+}
+
 .markdown-message pre:not(.syntax-code-block) {
   overflow-x: auto;
   padding: 0.75rem 0.9rem;

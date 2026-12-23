@@ -838,7 +838,7 @@ function RunCommandFeedbackScene({
       : {
           type: 'user',
           timestamp: '2030-09-12T03:03:00.000Z',
-          text: `${state === 'timedOut' ? 'Command timed out after 30 seconds' : `Command exited with code ${state === 'succeeded' ? '0' : '1'}`} in /workspace/example.
+          text: `${state === 'timedOut' ? 'Command timed out after 10 minutes' : `Command exited with code ${state === 'succeeded' ? '0' : '1'}`} in /workspace/example.
 
 Command:
 \`\`\`text
@@ -1290,26 +1290,86 @@ export const RestartAllInProgress: Story = {
   args: { action: restartAllAction, form: 'row' },
 }
 
+export const RestartAllSchedulingInProgress: Story = {
+  name: 'Activity shows that restarts are being scheduled.',
+  args: {
+    action: { ...restartAllAction, runningTitle: 'Scheduling restarts' },
+    form: 'row',
+  },
+}
+
+export const RestartAllStoppedUpdateInProgress: Story = {
+  name: 'Activity shows that stopped sessions are being updated.',
+  args: {
+    action: { ...restartAllAction, runningTitle: 'Updating stopped sessions' },
+    form: 'row',
+  },
+}
+
 export const RestartAllSucceeded: Story = {
-  name: 'Activity keeps the restart counts after success.',
+  name: 'Activity counts the restarted sessions and the later model change.',
   args: {
     action: {
       ...restartAllAction,
       status: 'restartedAll',
-      message: 'Restarted 2 · Scheduled 1 · Excluded 0 · Unknown 0 · Failed 0',
+      title: 'Restarted 12 sessions',
+      notes: [
+        {
+          tone: 'body',
+          text: '8 stopped sessions get the latest model the next time they resume.',
+        },
+        { tone: 'muted', text: '3 excluded · 1 unknown' },
+      ],
     },
     form: 'row',
   },
 }
 
+export const RestartAllScheduled: Story = {
+  name: 'Activity separates scheduled restarts from the idle ones already done.',
+  args: {
+    action: {
+      ...restartAllAction,
+      status: 'restartedAll',
+      title: '7 sessions restart when idle',
+      notes: [{ tone: 'body', text: '5 idle sessions already restarted.' }],
+    },
+    form: 'row',
+  },
+}
+
+export const RestartAllStoppedUpdated: Story = {
+  name: 'The toast says that updated sessions stay stopped.',
+  args: {
+    action: {
+      ...restartAllAction,
+      status: 'restartedAll',
+      title: 'Updated 8 stopped sessions',
+      notes: [
+        {
+          tone: 'body',
+          text: 'They stay stopped and get the latest model the next time they resume.',
+        },
+      ],
+    },
+    form: 'toast',
+  },
+}
+
 export const RestartAllPartiallyFailed: Story = {
-  name: 'Activity shows restart counts and the failed session reason.',
+  name: 'Activity shows the failed session reasons in red.',
   args: {
     action: {
       ...restartAllAction,
       status: 'restartAllPartial',
-      message: 'Restarted 1 · Scheduled 0 · Excluded 0 · Unknown 0 · Failed 1',
-      error: 'example-session: The terminal pane is busy.',
+      title: 'Restarted 10 of 12 sessions',
+      notes: [
+        {
+          tone: 'error',
+          text: 'example-a: The terminal pane is busy. · example-b: The terminal pane is busy.',
+        },
+        { tone: 'muted', text: '3 excluded · 1 unknown' },
+      ],
       retryable: false,
     },
     form: 'row',
