@@ -2,8 +2,8 @@ import '#index.css'
 
 import { act, type ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { userEvent } from 'vitest/browser'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { page, userEvent } from 'vitest/browser'
 
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { PendingCards } from '#components/pending-cards'
@@ -1626,4 +1626,131 @@ it('opens a tq link from a sheet that leaves the phone list open', async () => {
     presses: 1,
     sheets: ['1 waiting for you'],
   })
+})
+
+const longTitle = 'Check every part of the sample result '.repeat(6).trim()
+const unbrokenTitle = `https://example.com/${'sample'.repeat(30)}`
+
+async function renderLongTitleRows(
+  title: string,
+  width: number,
+  isMobile: boolean,
+) {
+  const { innerWidth, innerHeight } = window
+  onTestFinished(() => page.viewport(innerWidth, innerHeight))
+  await page.viewport(width, 844)
+  render(
+    props({
+      cards: [
+        { ...todo, item: { ...todoItem, title } },
+        {
+          ...todo,
+          item: {
+            ...todoItem,
+            seq: 8,
+            folded: true,
+            addedFolded: true,
+            title,
+          },
+        },
+      ],
+      isMobile,
+      defaultOpen: true,
+    }),
+  )
+  return Array.from(document.querySelectorAll('.pending-card-row-trigger'))
+}
+
+const narrowList = {
+  list: 'a narrow desktop list',
+  width: 440,
+  isMobile: false,
+}
+const phoneSheet = { list: 'the phone sheet', width: 390, isMobile: true }
+
+it.each([
+  { name: 'words', title: longTitle, ...narrowList },
+  { name: 'a URL', title: unbrokenTitle, ...narrowList },
+  { name: 'words', title: longTitle, ...phoneSheet },
+  { name: 'a URL', title: unbrokenTitle, ...phoneSheet },
+])(
+  'shows the open title in full and two lines of a closed one for $name in $list',
+  async ({ title, width, isMobile }) => {
+    const rows = await renderLongTitleRows(title, width, isMobile)
+
+    expect(
+      rows.map((row) => {
+        const element = requireElement(row.querySelector('strong'))
+        const lines = Math.round(
+          element.clientHeight /
+            parseFloat(getComputedStyle(element).lineHeight),
+        )
+        return {
+          cut:
+            element.scrollHeight > element.clientHeight ||
+            element.scrollWidth > element.clientWidth,
+          lines: lines > 2 ? 'more than 2' : lines,
+        }
+      }),
+    ).toEqual([
+      { cut: false, lines: 'more than 2' },
+      { cut: true, lines: 2 },
+    ])
+  },
+)
+
+it.each([narrowList, phoneSheet])(
+  'aligns the kind and the chevron to the first title line in $list',
+  async ({ width, isMobile }) => {
+    // The probe below adds a line in front of an unbreakable word, so this
+    // needs a title made of words.
+    const rows = await renderLongTitleRows(longTitle, width, isMobile)
+
+    expect(
+      rows.map((row) => {
+        const baselines = [
+          '.pending-card-row-kind',
+          'strong',
+          '.pending-card-row-chevron',
+        ].map((selector) => {
+          // An empty inline-block sits on the baseline of the first line.
+          const probe = document.createElement('span')
+          probe.style.display = 'inline-block'
+          requireElement(row.querySelector(selector)).prepend(probe)
+          const baseline = Math.round(probe.getBoundingClientRect().bottom)
+          probe.remove()
+          return baseline
+        })
+        return new Set(baselines).size
+      }),
+    ).toEqual([1, 1])
+  },
+)
+
+it.each([
+  { name: 'beside a short title', title: 'Check it', placement: 'beside' },
+  { name: 'below a long title', title: longTitle, placement: 'below' },
+])('puts the desktop row note $name', ({ title, placement }) => {
+  render(
+    props({
+      cards: [
+        {
+          ...todo,
+          item: { ...todoItem, folded: true, addedFolded: true, title },
+        },
+      ],
+      defaultOpen: true,
+    }),
+  )
+  const heading = requireElement(
+    document.querySelector('.pending-card-row-heading'),
+  )
+  const titleBox = requireElement(
+    heading.querySelector('strong'),
+  ).getBoundingClientRect()
+  const noteBox = requireElement(
+    heading.querySelector('span'),
+  ).getBoundingClientRect()
+
+  expect(noteBox.top >= titleBox.bottom ? 'below' : 'beside').toBe(placement)
 })

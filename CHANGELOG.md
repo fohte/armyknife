@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.1.1191](https://github.com/fohte/armyknife/compare/v0.1.1190...v0.1.1191) (2026-12-23)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** wrap long titles in the pending list ([#2954](https://github.com/fohte/armyknife/issues/2954)) ([f12e8b7](https://github.com/fohte/armyknife/commit/f12e8b7e5cf89b5c1c0937d0dbd4c7afdbd754c5))
+
+## [0.1.1190](https://github.com/fohte/armyknife/compare/v0.1.1189...v0.1.1190) (2026-12-23)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** reject changed drafts ([#2953](https://github.com/fohte/armyknife/issues/2953)) ([8d1ff62](https://github.com/fohte/armyknife/commit/8d1ff625c6fabdedb4293d94aa5d6e7999f31517))
+
+## [0.1.1189](https://github.com/fohte/armyknife/compare/v0.1.1188...v0.1.1189) (2026-12-23)
+
+
+### Features
+
+* **agent-watch-web:** link proposals and to-dos ([#2950](https://github.com/fohte/armyknife/issues/2950)) ([a954be2](https://github.com/fohte/armyknife/commit/a954be29e931151ff6952caba88d1be0d0e7dc63))
+
+
+### Bug Fixes
+
+* **agent-watch-web:** align pending cards ([#2951](https://github.com/fohte/armyknife/issues/2951)) ([bdb004a](https://github.com/fohte/armyknife/commit/bdb004aa09f886e9907206b731c42f211dabeb8f))
+
 ## [0.1.1188](https://github.com/fohte/armyknife/compare/v0.1.1187...v0.1.1188) (2026-12-23)
 
 

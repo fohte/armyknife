@@ -21,6 +21,9 @@ export function numberShortcutChoice(
     return null
   }
 
+  // A dialog covers the cards, so a number typed over it is not an answer.
+  if (document.querySelector('dialog[open]') !== null) return null
+
   if (!/^[1-9]$/.test(event.key)) return null
   const choice = Number(event.key) - 1
   return choice < choiceCount ? choice : null

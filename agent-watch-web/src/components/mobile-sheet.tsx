@@ -14,7 +14,8 @@ type MobileSheetProps = {
   focusContainer?: boolean | undefined
   presentation?: 'bottom' | 'fullscreen' | undefined
   canDismiss?: boolean | undefined
-  portal?: boolean | undefined
+  // The element to portal into, or true for the body.
+  portal?: boolean | Element | undefined
   stopPropagation?: boolean | undefined
 }
 
@@ -124,7 +125,7 @@ export function MobileSheet({
     </div>
   )
 
-  return portal && typeof document !== 'undefined'
-    ? createPortal(sheet, document.body)
+  return portal !== false && typeof document !== 'undefined'
+    ? createPortal(sheet, portal === true ? document.body : portal)
     : sheet
 }

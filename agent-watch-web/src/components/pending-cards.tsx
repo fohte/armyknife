@@ -329,13 +329,15 @@ export function PendingCards({
             setSelectionKey(item.key)
           }}
         >
-          <span className="pending-card-row-kind">{kindOf(item)}</span>
-          <span className="pending-card-row-heading">
-            <strong>{title}</strong>
-            {sub === '' ? null : <span>{sub}</span>}
-          </span>
-          <span className="pending-card-row-chevron" aria-hidden="true">
-            {expanded ? '▾' : '▸'}
+          <span className="pending-card-row-content">
+            <span className="pending-card-row-kind">{kindOf(item)}</span>
+            <span className="pending-card-row-heading">
+              <strong>{title}</strong>
+              {sub === '' ? null : <span>{sub}</span>}
+            </span>
+            <span className="pending-card-row-chevron" aria-hidden="true">
+              {expanded ? '▾' : '▸'}
+            </span>
           </span>
         </Button>
         {expanded ? (

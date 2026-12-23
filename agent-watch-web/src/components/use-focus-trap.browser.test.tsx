@@ -218,6 +218,23 @@ function StackedTrap({ name }: { name: string }) {
   )
 }
 
+it('leaves Tab to a modal dialog over the container', async () => {
+  renderFocusTrap({ initiallyOpen: true })
+  const dialog = document.createElement('dialog')
+  dialog.innerHTML = `
+    <button type="button">Upper first</button>
+    <button type="button">Upper last</button>
+  `
+  document.body.append(dialog)
+  dialog.showModal()
+
+  await userEvent.keyboard('{Tab}')
+  const focused = document.activeElement?.textContent
+  dialog.remove()
+
+  expect(focused).toBe('Upper last')
+})
+
 it('leaves focus to the trap activated last until it is gone', async () => {
   root = createRoot(container)
   const renderTraps = (...names: string[]) => {
