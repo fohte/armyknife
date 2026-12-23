@@ -267,6 +267,10 @@
   margin: 2px 0;
 }
 
+.chat-tool-operations li[data-failed='true'] .chat-tool-shell-target {
+  margin-bottom: 0;
+}
+
 .syntax-code-block.chat-tool-shell-code {
   display: block;
   overflow: hidden;

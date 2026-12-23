@@ -95,19 +95,17 @@ pub(in crate::commands::agent::watch_web::messages::parser) fn denial_title_from
 }
 
 fn denial_reason_from_output(output: &str) -> Option<&str> {
-    if denial_title_from_output(Some(output)) == Some("Denied by you") {
-        return after_ci(output, "the user said:");
+    match denial_title_from_output(Some(output)) {
+        Some("Denied by you") => after_ci(output, "the user said:"),
+        Some("Denied by hook") => {
+            if let Some(reason) = after_ci(output, "hook error: ") {
+                Some(reason)
+            } else {
+                after_ci(output, "PreToolUse hook: ").map(trim_codex_denial_suffix)
+            }
+        }
+        _ => first_non_empty_line(output),
     }
-    if let Some(reason) = after_ci(output, "hook error: ") {
-        return Some(reason);
-    }
-    if let Some(reason) = after_ci(output, "PreToolUse hook: ") {
-        return Some(trim_codex_denial_suffix(reason));
-    }
-    if let Some(reason) = after_ci(output, "the user said:") {
-        return Some(reason);
-    }
-    script_error_reason(output).or_else(|| first_non_empty_line(output))
 }
 
 fn script_error_reason(output: &str) -> Option<&str> {
@@ -177,23 +175,14 @@ fn error_words(line: &str) -> Vec<ErrorWord<'_>> {
     let mut previous_end = 0;
 
     for (index, character) in line.char_indices() {
+        let is_double_colon = character == ':'
+            && (line[index..].starts_with("::")
+                || (index > 0 && line.as_bytes()[index - 1] == b':'));
         let is_separator = character.is_whitespace()
+            || (character == ':' && !is_double_colon)
             || matches!(
                 character,
-                ':' | ','
-                    | ';'
-                    | '('
-                    | ')'
-                    | '['
-                    | ']'
-                    | '{'
-                    | '}'
-                    | '!'
-                    | '?'
-                    | '"'
-                    | '\''
-                    | '`'
-                    | '='
+                ',' | ';' | '(' | ')' | '[' | ']' | '{' | '}' | '!' | '?' | '"' | '\'' | '`' | '='
             );
         if is_separator {
             if let Some(start) = word_start.take() {
@@ -223,7 +212,9 @@ fn has_error_term(words: &[ErrorWord<'_>]) -> bool {
         let lower = word.text.to_ascii_lowercase();
         let is_count_term = matches!(lower.as_str(), "failed" | "error" | "errors");
         let is_zero_count = is_count_term
-            && ((index > 0 && words[index - 1].text == "0")
+            && ((index > 0
+                && words[index - 1].text == "0"
+                && word.separator_before.chars().all(char::is_whitespace))
                 || (index + 1 < words.len()
                     && words[index + 1].text == "0"
                     && matches!(
@@ -451,6 +442,44 @@ mod tests {
             output: Some("2 errors, 0 warnings".to_string()),
         }
     )]
+    #[case::zero_before_error_location_does_not_hide_error(
+        Some("src/main.c:10:0: error: expected ';'"),
+        None,
+        ToolFailure::Failed {
+            title: "Failed".to_string(),
+            reason: Some("src/main.c:10:0: error: expected ';'".to_string()),
+            output: Some("src/main.c:10:0: error: expected ';'".to_string()),
+        }
+    )]
+    #[case::nonzero_error_count_after_zero_failed_count_is_detected(
+        Some("failed: 0, errors: 2"),
+        None,
+        ToolFailure::Failed {
+            title: "Failed".to_string(),
+            reason: Some("failed: 0, errors: 2".to_string()),
+            output: Some("failed: 0, errors: 2".to_string()),
+        }
+    )]
+    #[case::crate_error_path_is_not_an_error_term(
+        Some(indoc! {r#"warning: unused import: crate::error::Result
+            error: fixture compilation failed"#}),
+        None,
+        ToolFailure::Failed {
+            title: "Failed".to_string(),
+            reason: Some("error: fixture compilation failed".to_string()),
+            output: Some(indoc! {r#"warning: unused import: crate::error::Result
+                error: fixture compilation failed"#}.trim_end().to_string()),
+        }
+    )]
+    #[case::qualified_error_type_is_detected(
+        Some("std::io::Error: fixture read failed"),
+        None,
+        ToolFailure::Failed {
+            title: "Failed".to_string(),
+            reason: Some("std::io::Error: fixture read failed".to_string()),
+            output: Some("std::io::Error: fixture read failed".to_string()),
+        }
+    )]
     #[case::failed_test_status_is_detected(
         Some(indoc! {r#"test retry::reports_last_error ... ok
             test retry::stops_after_limit ... FAILED"#}),
@@ -613,15 +642,12 @@ mod tests {
             reason: None,
         }
     )]
-    #[case::script_error_uses_last_marker(
-        None,
-        Some(indoc! {r#"Script error:
-            first fixture detail
-            Script error:
-            last fixture detail"#}),
+    #[case::generic_denial_uses_first_line_even_with_script_error_text(
+        Some("user-rejected"),
+        Some("This Bash command requires approval: rg 'Script error:' src"),
         ToolFailure::Denied {
             title: "Denied".to_string(),
-            reason: Some("last fixture detail".to_string()),
+            reason: Some("This Bash command requires approval: rg 'Script error:' src".to_string()),
         }
     )]
     fn parses_denial_title_and_first_reason_line(

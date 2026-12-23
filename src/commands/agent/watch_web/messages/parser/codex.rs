@@ -1601,6 +1601,24 @@ mod tests {
             "#}.trim_end().to_string()),
         }),
     )]
+    #[case::script_failure_uses_text_after_last_error_marker(
+        indoc! {r#"
+            {"type":"response_item","payload":{"type":"custom_tool_call","call_id":"fixture-call","name":"exec","input":"echo fixture"}}
+            {"type":"response_item","timestamp":"2030-01-02T03:04:05Z","payload":{"type":"custom_tool_call_output","call_id":"fixture-call","output":[{"type":"text","text":"Script failed"},{"type":"text","text":"Wall time 1s"},{"type":"text","text":"Script error:"},{"type":"text","text":"first fixture detail"},{"type":"text","text":"Script error:"},{"type":"text","text":"SyntaxError: invalid fixture"}]}}
+        "#},
+        Some(ToolFailure::Failed {
+            title: "Failed".to_string(),
+            reason: Some("SyntaxError: invalid fixture".to_string()),
+            output: Some(indoc! {r#"
+                Script failed
+                Wall time 1s
+                Script error:
+                first fixture detail
+                Script error:
+                SyntaxError: invalid fixture
+            "#}.trim_end().to_string()),
+        }),
+    )]
     #[case::script_completed_keeps_inner_exit_code_successful(
         indoc! {r#"
             {"type":"response_item","payload":{"type":"custom_tool_call","call_id":"fixture-call","name":"exec","input":"echo fixture"}}
