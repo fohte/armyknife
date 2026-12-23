@@ -295,7 +295,7 @@ it.each([
     expected: undefined,
   },
 ])('opens $name after an answer', async ({ selected, remaining, expected }) => {
-  render({ cards: [a1, a2Later, b1] })
+  render({ cards: [a1, a2Later, b1], defaultOpen: false })
   await act(async () => {
     await userEvent.click(list().getByText(selected, { exact: true }).element())
   })

@@ -329,3 +329,34 @@ it('keeps only the opened row while its phone comment is typed', async () => {
     },
   ])
 })
+
+it('keeps the phone line where it is while the list and a row open and close', async () => {
+  await render({
+    pendingDescendantCards: [1, 2, 3].map((seq) => todo(seq)),
+    isMobile: true,
+  })
+  const tops = [top('.pending-cards-line')]
+  for (const target of [
+    () => row(0),
+    () => row(0),
+    () => row(0),
+    () => find('.pending-cards-line'),
+    () => find('.pending-cards-line'),
+  ]) {
+    await press(target())
+    tops.push(top('.pending-cards-line'))
+  }
+
+  expect(tops).toEqual(Array<number | undefined>(6).fill(tops[0]))
+})
+
+it('grows the opened list no further than 620 px on a tall screen', async () => {
+  const { innerWidth, innerHeight } = window
+  onTestFinished(() => page.viewport(innerWidth, innerHeight))
+  await page.viewport(1024, 1000)
+  await render({ pendingDescendantCards: manyCards }, 1000)
+
+  await press(row(-1))
+
+  expect(find('.pending-cards-list').getBoundingClientRect().height).toBe(620)
+})
