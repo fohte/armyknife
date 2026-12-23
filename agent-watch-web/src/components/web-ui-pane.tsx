@@ -1,6 +1,7 @@
 import '#components/web-ui-pane.css'
 
 import { Button } from '@fohte/ui/button'
+import { Maximize, Minimize } from 'lucide-react'
 
 import { webUiTargetUrl } from '#components/web-ui-target-url'
 
@@ -39,6 +40,7 @@ export function WebUiPane({
       : targetUrlOverride
 
   const fullScreenLabel = isFullScreen ? 'Exit full screen' : 'Full screen'
+  const FullScreenIcon = isFullScreen ? Minimize : Maximize
 
   return (
     <section
@@ -83,33 +85,11 @@ export function WebUiPane({
           title={fullScreenLabel}
           onClick={onToggleFullScreen}
         >
-          <svg
-            width={isPhone ? '20' : '15'}
-            height={isPhone ? '20' : '15'}
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
+          {/* A `size-` class, because Button forces other icons to 16px. */}
+          <FullScreenIcon
+            className={isPhone ? 'size-5' : 'size-3.75'}
             aria-hidden="true"
-          >
-            {isFullScreen ? (
-              <>
-                <path d="M8 3v3a2 2 0 0 1-2 2H3" />
-                <path d="M21 8h-3a2 2 0 0 1-2-2V3" />
-                <path d="M3 16h3a2 2 0 0 1 2 2v3" />
-                <path d="M16 21v-3a2 2 0 0 1 2-2h3" />
-              </>
-            ) : (
-              <>
-                <path d="M8 3H5a2 2 0 0 0-2 2v3" />
-                <path d="M21 8V5a2 2 0 0 0-2-2h-3" />
-                <path d="M3 16v3a2 2 0 0 0 2 2h3" />
-                <path d="M16 21h3a2 2 0 0 0 2-2v-3" />
-              </>
-            )}
-          </svg>
+          />
         </Button>
       </header>
       {previewMessage !== undefined ? (
