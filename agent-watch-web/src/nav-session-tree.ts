@@ -1,6 +1,6 @@
 import type { Session } from '#types'
 
-export type NavRow = {
+type NavRow = {
   session: Session
   depth: number
   hasChildren: boolean
