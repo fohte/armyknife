@@ -27,8 +27,6 @@ type RowSharedProps = {
   actionsReady: boolean
   onSelectRow: (key: string) => void
   onOpenCrit: (review: PendingReview) => void
-  // The key of the row whose text field has focus.
-  onEditingChange: (key: string | null) => void
   onAction: (
     action: string,
     payload?: Record<string, unknown>,
@@ -45,12 +43,6 @@ type PendingCardGroupsProps = RowSharedProps & {
   expandedKey: string | null | undefined
   requestedKey: string | null
   requestedRowRef: (row: HTMLDivElement | null) => void
-}
-
-const TEXT_FIELDS = 'textarea, [contenteditable="true"]'
-
-function isTextField(target: EventTarget | null): target is HTMLElement {
-  return target instanceof HTMLElement && target.matches(TEXT_FIELDS)
 }
 
 function WaitingDuration({ session }: { session: Session }) {
@@ -75,7 +67,6 @@ function PendingCardRow({
   actionsReady,
   onSelectRow,
   onOpenCrit,
-  onEditingChange,
   onAction,
   onSelectSession,
   onCommandExecuted,
@@ -147,23 +138,7 @@ function PendingCardRow({
             </Button>
           </div>
         ) : (
-          <div
-            className="pending-card-body"
-            onFocusCapture={(event) => {
-              if (isTextField(event.target)) onEditingChange(item.key)
-            }}
-            onBlurCapture={(event) => {
-              if (
-                isTextField(event.target) &&
-                !(
-                  isTextField(event.relatedTarget) &&
-                  event.currentTarget.contains(event.relatedTarget)
-                )
-              ) {
-                onEditingChange(null)
-              }
-            }}
-          >
+          <div className="pending-card-body">
             {item.card.own === true ? (
               <MarkdownCommandContextProvider
                 sessionId={item.card.sessionId}
