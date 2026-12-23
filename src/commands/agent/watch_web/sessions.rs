@@ -124,6 +124,8 @@ struct SessionPullRequestView {
     state: PrState,
     ci_state: PrCiState,
     is_current_branch: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    closed_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -188,6 +190,7 @@ fn session_pull_request_view(pull_request: &SessionPullRequestInfo) -> SessionPu
         state: pull_request.progress.pull_request.state.clone(),
         ci_state: pull_request.progress.ci_state,
         is_current_branch: pull_request.from_cwd_branch,
+        closed_at: pull_request.progress.closed_at,
     }
 }
 
@@ -899,6 +902,44 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tower::ServiceExt;
 
+    #[rstest]
+    fn pull_request_view_exposes_the_close_time() {
+        let view = session_pull_request_view(&SessionPullRequestInfo {
+            owner: "example-org".to_string(),
+            repo: "example-repo".to_string(),
+            progress: crate::infra::github::PrProgressInfo {
+                pull_request: crate::infra::github::PrInfo {
+                    number: 41,
+                    title: "closed pull request".to_string(),
+                    state: PrState::Closed,
+                    url: "https://example.com/pull/41".to_string(),
+                    merged_at: None,
+                },
+                ci_state: PrCiState::Unknown,
+                head_sha: None,
+                mergeable: None,
+                closed_at: Some(Utc.timestamp_opt(1_000, 0).unwrap()),
+            },
+            from_cwd_branch: false,
+        });
+
+        assert_eq!(
+            serde_json::to_value(view).unwrap(),
+            serde_json::json!({
+                "number": 41,
+                "owner": "example-org",
+                "repo": "example-repo",
+                "title": "closed pull request",
+                "url": "https://example.com/pull/41",
+                "headSha": null,
+                "state": "Closed",
+                "ciState": "Unknown",
+                "isCurrentBranch": false,
+                "closedAt": "1970-01-01T00:16:40Z",
+            }),
+        );
+    }
+
     fn session(status: SessionStatus) -> Session {
         Session {
             launch_id: None,
@@ -1444,6 +1485,7 @@ mod tests {
                             ci_state: PrCiState::Failed,
                             head_sha: Some("fixture-head".to_string()),
                             mergeable: Some(crate::infra::github::PrMergeableState::Conflicting),
+                            closed_at: None,
                         },
                         from_cwd_branch: true,
                     },
@@ -1461,6 +1503,7 @@ mod tests {
                             ci_state: PrCiState::Successful,
                             head_sha: Some("submitted-head".to_string()),
                             mergeable: None,
+                            closed_at: None,
                         },
                         from_cwd_branch: false,
                     },
@@ -2335,6 +2378,7 @@ mod tests {
                     ci_state: PrCiState::InProgress,
                     head_sha: None,
                     mergeable: None,
+                    closed_at: None,
                 },
                 from_cwd_branch: false,
             }],

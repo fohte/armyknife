@@ -881,6 +881,43 @@ it.each([
   },
 )
 
+it('keeps a pull request merged while listed in its place', () => {
+  const [running, mergeable] = pullRequests
+  if (running === undefined || mergeable === undefined) {
+    throw new Error('Expected two pull requests')
+  }
+  const render = (listed: readonly PullRequest[]) => {
+    act(() => {
+      root?.render(
+        <SessionPullRequestRows
+          pullRequests={listed}
+          repo="example-org/example-repo"
+          isMobile={false}
+        />,
+      )
+    })
+  }
+
+  render([running, mergeable])
+  render([{ ...running, state: 'Closed' }, mergeable])
+
+  const snapshot = () =>
+    Array.from(container.querySelectorAll('li'), (row) => ({
+      number: row.querySelector('a')?.textContent,
+      mark: row.querySelector('[role="img"]')?.getAttribute('aria-label'),
+      state: row.querySelector('.pr-merge-entry, .session-info-row-meta')
+        ?.textContent,
+    }))
+  expect(snapshot()).toEqual([
+    {
+      number: '#42 Show delivery status',
+      mark: 'Closed',
+      state: 'Closed',
+    },
+    { number: '#43 Add retry settings', mark: 'CI passed', state: 'Merge' },
+  ])
+})
+
 it('lists the info column rows in list order without headings', () => {
   const onMerge = vi.fn<(pullRequest: PullRequest) => void>()
   const [running, mergeable, merged] = pullRequests
@@ -931,11 +968,6 @@ it('lists the info column rows in list order without headings', () => {
         link: 'example-org/example-infra #43 Add retry settings',
         ci: 'CI passed',
         state: 'Merge',
-      },
-      {
-        link: 'example-org/example-repo #41 Record attempts',
-        ci: 'Merged',
-        state: 'Merged',
       },
     ],
     onMerge: [[mergeable]],

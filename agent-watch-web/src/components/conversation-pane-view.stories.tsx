@@ -46,7 +46,8 @@ function sessionInfo(isMobile: boolean) {
     <SessionInfo
       isMobile={isMobile}
       sessionId={session.id}
-      pullRequestCount={0}
+      pullRequests={[]}
+      repo="example/service"
       onPullRequestListTarget={() => undefined}
       backgroundTasks={runningSubagents}
       tasks={[]}

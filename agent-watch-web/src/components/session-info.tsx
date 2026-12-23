@@ -10,15 +10,19 @@ import {
 } from 'react'
 
 import { RunningTasksPanel } from '#components/running-tasks-panel'
+import { SessionFinishedPullRequests } from '#components/session-finished-pull-requests'
+import { useFoldedPullRequests } from '#components/session-pull-request-list'
 import { SessionTasksPanel } from '#components/session-tasks-panel'
-import type { BackgroundTask, SessionTask } from '#types'
+import type { BackgroundTask, PullRequest, SessionTask } from '#types'
 
 const COMPLETED_TASKS_ROW = 'completed-tasks'
+const FINISHED_PULL_REQUESTS_ROW = 'finished-pull-requests'
 
 type SessionInfoProps = {
   isMobile: boolean
   sessionId: string
-  pullRequestCount: number
+  pullRequests: readonly PullRequest[]
+  repo: string
   // The header renders the pull request rows here, as it owns the merge state.
   onPullRequestListTarget: (target: HTMLDivElement | null) => void
   backgroundTasks: readonly BackgroundTask[]
@@ -33,7 +37,8 @@ type SessionInfoProps = {
 export function SessionInfo({
   isMobile,
   sessionId,
-  pullRequestCount,
+  pullRequests,
+  repo,
   onPullRequestListTarget,
   backgroundTasks,
   tasks,
@@ -43,12 +48,15 @@ export function SessionInfo({
   revealTasks = false,
   onTasksRevealed,
 }: SessionInfoProps) {
-  // Only one row is open in the column: the completed tasks or one task output.
+  // Only one row is open in the column: the finished pull requests, the
+  // completed tasks or one task output.
   const [openRow, setOpenRow] = useState<string | null>(null)
   const tasksRef = useRef<HTMLElement>(null)
   const toggleRow = (row: string) => {
     setOpenRow((current) => (current === row ? null : row))
   }
+  const pullRequestCount = pullRequests.length
+  const { folded } = useFoldedPullRequests(pullRequests, repo)
   const isEmpty =
     pullRequestCount === 0 &&
     backgroundTasks.length === 0 &&
@@ -89,6 +97,14 @@ export function SessionInfo({
       {pullRequestCount > 0 ? (
         <SessionInfoSection title="Pull requests" count={pullRequestCount}>
           <div ref={attachPullRequestList} />
+          <SessionFinishedPullRequests
+            pullRequests={folded}
+            repo={repo}
+            open={openRow === FINISHED_PULL_REQUESTS_ROW}
+            onOpen={() => {
+              setOpenRow(FINISHED_PULL_REQUESTS_ROW)
+            }}
+          />
         </SessionInfoSection>
       ) : null}
       {backgroundTasks.length > 0 ? (
