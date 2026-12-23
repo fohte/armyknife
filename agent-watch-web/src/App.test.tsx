@@ -3746,6 +3746,7 @@ it('keeps the crit tab available on mobile without changing the desktop layout',
   act(() => {
     setMobileViewport(true)
   })
+  clickButton('[data-session-row]')
   clickButton('#session-view-tab-crit')
 
   const snapshot = () => ({
