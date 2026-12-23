@@ -143,8 +143,8 @@ fn arm(path: &Path, session: &Session, now: DateTime<Utc>) -> Result<Grace> {
 }
 
 fn marker_path(sessions_dir: &Path, session_id: &str) -> PathBuf {
-    let digest = Sha256::digest(session_id.as_bytes());
-    let file_name = format!("{digest:x}.json");
+    let digest = crate::shared::hex::encode(&Sha256::digest(session_id.as_bytes()));
+    let file_name = format!("{digest}.json");
     sessions_dir.join("paused-reap-grace").join(file_name)
 }
 

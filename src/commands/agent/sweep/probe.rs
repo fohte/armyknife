@@ -18,7 +18,7 @@ use resolution::{
     ResumePidAction, ResumePidLookup, resolve_pane_process_pid,
     resolve_paused_pids_after_resume_lookup, resolve_pid_without_pane_agent,
     resolve_pid_without_tmux_info, resolve_rejected_resume, resume_pid_action,
-    resume_pid_matches_session, unresolved_pane_lookup,
+    resume_pid_matches_session,
 };
 
 /// Runs `f` with a probe over the current process table and tmux panes.

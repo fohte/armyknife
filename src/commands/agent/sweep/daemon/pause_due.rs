@@ -127,7 +127,7 @@ mod tests {
     use crate::commands::agent::signal::test_support::RecordingSender;
     use crate::commands::agent::store;
     use crate::commands::agent::store::save_session_to;
-    use crate::commands::agent::sweep::pause::{RETRY_AFTER, Wait, after};
+    use crate::commands::agent::sweep::pause::{RETRY_AFTER, after};
     use crate::commands::agent::types::{Session, SessionStatus};
     use crate::infra::process::ProcessStartInfo;
     use crate::shared::active_session::{DraftObservation, DraftProbe};
