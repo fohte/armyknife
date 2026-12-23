@@ -33,7 +33,7 @@
 }
 
 .session-repo-name {
-  min-width: 10ch;
+  min-width: var(--session-repo-name-min-width);
   flex: 1 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;

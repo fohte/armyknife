@@ -508,26 +508,6 @@ it('shows compact rows without a preview and labels the missing role', () => {
 
 it('keeps the full layout for mobile Inbox rows', () => {
   renderRow('full', session, true)
-  const line = container.querySelector<HTMLElement>('.session-meta-line')
-  console.log(
-    'meta-line-widths',
-    JSON.stringify({
-      line: line?.clientWidth,
-      children: Array.from(line?.children ?? [], (child) => [
-        child.className,
-        child.getBoundingClientRect().width,
-      ]),
-      title: line?.querySelector('.session-task-title')?.scrollWidth,
-      reference: line
-        ?.querySelector('.session-task-reference')
-        ?.getBoundingClientRect().width,
-      repository: line
-        ?.querySelector('.session-repo-measure')
-        ?.getBoundingClientRect().width,
-    }),
-  )
-  container.style.width = '600px'
-  renderRow('full', session, true)
 
   expect(snapshot()).toEqual({
     density: 'full',
