@@ -8,6 +8,7 @@ import { getCommandPaletteShortcut } from '#command-palette-shortcut'
 import { createNewSessionStoryState } from '#new-session-story-fixtures.test'
 import type { Session } from '#types'
 import { useAppSessionClose } from '#use-app-session-close'
+import { useLaterSessionActions } from '#use-later-session-actions'
 
 const titleReadsBySessionId = new Map<string, number>()
 const emptySessions: readonly Session[] = []
@@ -106,6 +107,16 @@ function WorkspaceProbe({
     openInTerminal: () => Promise.resolve(),
     setError: noop,
   })
+  const { openLater } = useLaterSessionActions({
+    isMobile: true,
+    sessions,
+    navigableSessions: sessions,
+    pendingOperations: [],
+    navigate: noop,
+    runSessionOperation,
+    setError: noop,
+    setLaterExpanded: noop,
+  })
   const state: AppWorkspaceProps['state'] = {
     isMobile: true,
     view: 'inbox',
@@ -199,7 +210,7 @@ function WorkspaceProbe({
     confirmCloseSession: noop,
     cancelDiscardConfirmation: noop,
     confirmDiscardChanges: noop,
-    onLater: noop,
+    onLater: openLater,
     closeLater: noop,
     closeWaitPalette: noop,
     laterSubmissionInFlight,
