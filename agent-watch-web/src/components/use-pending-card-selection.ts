@@ -22,15 +22,13 @@ export function usePendingCardSelection(
       ? selectionKey
       : (nextAfterSelection ?? itemKeys[0])
     : null
-  const openIndex = itemKeys.findIndex((key) => key === expandedKey)
-
   useEffect(() => {
     if (selectionKey !== expandedKey) setSelectionKey(expandedKey ?? null)
     previousItemKeys.current =
       itemKeysSignature === '' ? [] : itemKeysSignature.split('\u0000')
   }, [expandedKey, itemKeysSignature, selectionKey])
 
-  return { expandedKey, openIndex, setSelectionKey }
+  return { expandedKey, setSelectionKey }
 }
 
 // Opens the list on the row that has been asked for, and returns the ref to

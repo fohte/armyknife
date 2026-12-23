@@ -391,3 +391,37 @@ export const PhoneChildProposalOpen: Story = {
     defaultOpen: true,
   },
 }
+
+export const ChildLine: Story = {
+  name: 'The line names the child that sent the only waiting item',
+  args: { sessions: [], cards: [descendantTodo] },
+}
+
+export const PhoneChildLine: Story = {
+  name: 'The phone line names the child that sent the only waiting item',
+  args: { sessions: [], cards: [descendantTodo], isMobile: true },
+}
+
+const longChildTitleCards: PendingCard[] = [
+  {
+    ...descendantTodo,
+    sessionTitle:
+      'Move the sample delivery log to a separate store, keep only daily totals there, and delete every old entry in one batch each night after the totals have been checked',
+  },
+]
+
+export const LongChildTitle: Story = {
+  name: 'A long child title is clamped to two lines in its heading',
+  parameters: { isNarrow: true },
+  args: { sessions: [], cards: longChildTitleCards, defaultOpen: true },
+}
+
+export const PhoneLongChildTitle: Story = {
+  name: 'The phone sheet clamps a long child title to two lines',
+  args: {
+    sessions: [],
+    cards: longChildTitleCards,
+    isMobile: true,
+    defaultOpen: true,
+  },
+}

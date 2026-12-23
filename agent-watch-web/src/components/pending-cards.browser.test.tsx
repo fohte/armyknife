@@ -1417,21 +1417,6 @@ it('keeps an opened crit pane mounted when its review leaves the list', async ()
   ).toBe(`http://${location.hostname}:4100/${childReview.id}`)
 })
 
-it('opens the child conversation from the review From link', async () => {
-  const onSelectSession = vi.fn()
-  render(
-    props({
-      sessions: [childReview],
-      cards: [],
-      defaultOpen: true,
-      onSelectSession,
-    }),
-  )
-  await click('.pending-card-from')
-
-  expect(onSelectSession.mock.calls).toEqual([[childReview.id]])
-})
-
 it('closes the desktop list with Escape and returns focus to the line', async () => {
   render(props({ defaultOpen: true }))
   await act(async () => {

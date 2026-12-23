@@ -67,6 +67,17 @@
   flex: none;
 }
 
+/* A zero basis makes this give up its room before the title does. */
+.pending-cards-from {
+  max-width: max-content;
+  min-width: 0;
+  flex: 1 1 0;
+  overflow: hidden;
+  color: var(--aw-text-muted);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+}
+
 .pending-cards-chevron {
   flex: none;
   margin-left: auto;
@@ -109,8 +120,57 @@
   color: var(--aw-text-body);
 }
 
+.pending-cards-group {
+  border-top: 1px solid var(--aw-border);
+}
+
+.pending-cards-group:not(:only-of-type) {
+  border-top-color: var(--aw-border-control);
+}
+
+.pending-cards-group-link,
+.pending-cards-group-own {
+  display: flex;
+  min-height: 30px;
+  align-items: center;
+  padding: 4px 16px;
+  background: #18181b;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.pending-cards-group-link {
+  gap: 6px;
+  color: var(--aw-text-body);
+  text-decoration: none;
+}
+
+.pending-cards-group-own {
+  color: var(--aw-text-muted);
+}
+
+.pending-cards-group-title {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
+.pending-cards-group-arrow {
+  flex: none;
+  color: var(--aw-text-muted);
+}
+
 .pending-card-row {
   border-top: 1px solid var(--aw-border);
+}
+
+/* Without a heading, the first row's line would double the group's. */
+.pending-cards-group > .pending-card-row:first-child {
+  border-top: 0;
 }
 
 .pending-card-row-trigger[data-slot='button'] {
@@ -352,19 +412,6 @@
   margin-left: auto;
 }
 
-.pending-card-from {
-  display: flex;
-  max-width: 100%;
-  min-height: 20px;
-  align-self: flex-start;
-  align-items: center;
-  color: var(--aw-text-muted);
-  font-size: 12.5px;
-  overflow-wrap: anywhere;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
 .pending-card-waiting {
   color: var(--aw-text-body);
   font-size: 13px;
@@ -409,6 +456,15 @@
   color: var(--aw-text-body);
 }
 
+.pending-cards-sheet .pending-cards-group-link,
+.pending-cards-sheet .pending-cards-group-own {
+  padding: 4px 14px;
+}
+
+.pending-cards-sheet .pending-cards-group-link {
+  min-height: 44px;
+}
+
 .pending-cards-sheet .pending-card-row-trigger[data-slot='button'] {
   min-height: 48px;
   padding: 4px 14px;
@@ -425,10 +481,6 @@
 .pending-cards-sheet .pending-card-body {
   padding: 2px 14px 14px;
   font-size: 15px;
-}
-
-.pending-cards-sheet .pending-card-from {
-  min-height: 44px;
 }
 
 .pending-cards-sheet .pending-card-review-open[data-slot='button'] {
