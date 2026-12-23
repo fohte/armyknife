@@ -191,7 +191,8 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
 
 /// Waits until there is a reason to wake, and returns the events received by
 /// then, which are none when `wake_at` came first. Store changes are gathered
-/// for `STORE_CHANGE_WINDOW`; any other event ends the wait at once.
+/// for up to `STORE_CHANGE_WINDOW`; `wake_at` or any other event ends the wait
+/// at once.
 async fn next_events(
     received: &mut mpsc::UnboundedReceiver<Event>,
     wake_at: Option<DateTime<Utc>>,
@@ -588,6 +589,7 @@ mod tests {
     #[rstest]
     #[case::only_store_changes(None, None, vec![Event::StoreChanged; 4], 5)]
     #[case::deadline_during_the_window(Some(2), None, vec![Event::StoreChanged; 2], 2)]
+    #[case::deadline_after_the_window(Some(60), None, vec![Event::StoreChanged; 4], 5)]
     #[case::other_event_during_the_window(
         None,
         Some(Event::Exited(4242)),
@@ -604,7 +606,6 @@ mod tests {
         let (events, mut received) = mpsc::unbounded_channel();
         let start = Instant::now();
         let wake_at = deadline_secs.map(|secs| Utc::now() + chrono::Duration::seconds(secs));
-        // Another event 1 s after a store change, or store changes 1.5 s apart.
         // The sender is returned to keep the channel open, as the daemon does.
         let _sender = tokio::spawn(async move {
             let _ = events.send(Event::StoreChanged);

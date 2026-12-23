@@ -41,7 +41,7 @@ Set `agent.auto_pause.enabled: false` to disable only the auto-pause pass. Dead-
 
 ## Resident process
 
-`a agent sweep daemon` runs every pass once at startup, then stays running and wakes only when the session store changes, a deadline comes, a process a session depends on exits, or GitHub reports a change to a [pull request it follows](#pull-request-subscriptions). It runs each pass for the sessions such an event concerns. Session store changes are gathered for up to 5 seconds and handled together; the other events end that wait. What no such event reports waits for a later one or a daemon restart, as noted below:
+`a agent sweep daemon` runs every pass once at startup, then stays running and wakes only when the session store changes, a deadline comes, a process a session depends on exits, or GitHub reports a change to a [pull request it follows](#pull-request-subscriptions). It runs each pass for the sessions such an event concerns. Session store changes are gathered for up to 5 seconds and handled together; the other events end that wait. A status change undone within that time goes unnoticed, so what it would have started waits for a later one. What no such event reports waits for a later one or a daemon restart, as noted below:
 
 - **Auto-pause, Codex turn reconciliation, and unreported-stop notifications** run when their deadlines come. A process that ignores a shutdown request is asked again after five minutes.
 - **Dead-session recovery** runs a minute after the session's process exits, which leaves time for its end to be recorded.
