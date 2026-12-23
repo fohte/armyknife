@@ -118,9 +118,31 @@ export function MarkdownEditor({
 
   useEffect(() => {
     const editor = editorRef.current
-    if (editor === null || editor.state.doc.toString() === value) return
+    if (editor === null) return
+    const current = editor.state.doc.toString()
+    if (current === value) return
+    // Replacing only the changed span keeps the caret and scroll position when
+    // the preview beside the editor changes the body.
+    const next = editor.state.toText(value).toString()
+    let from = 0
+    let kept = 0
+    // A value differing only in line endings replaces the whole document, so
+    // the editor still reports the normalized body through onChange.
+    if (next !== current) {
+      const limit = Math.min(current.length, next.length)
+      while (from < limit && current[from] === next[from]) from++
+      while (
+        kept < limit - from &&
+        current[current.length - 1 - kept] === next[next.length - 1 - kept]
+      )
+        kept++
+    }
     editor.dispatch({
-      changes: { from: 0, to: editor.state.doc.length, insert: value },
+      changes: {
+        from,
+        to: current.length - kept,
+        insert: next.slice(from, next.length - kept),
+      },
     })
   }, [value])
 

@@ -261,10 +261,10 @@
   display: flex;
   flex: 0 0 auto;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   border-top: 1px solid #2a2a2a;
-  padding: 10px 24px 12px;
-  background: #0f0f0f;
+  padding: 10px 24px;
+  background: #0a0a0a;
 }
 
 .review-document-conflict-actions > div {
@@ -278,7 +278,7 @@
   min-height: 30px;
   border: 1px solid #fafafa;
   border-radius: 0;
-  padding: 0 12px;
+  padding: 0 14px;
   color: #fafafa;
   background: transparent;
   font-size: 12px;
@@ -292,6 +292,10 @@
   text-align: left;
 }
 
+.review-document-conflict-actions[data-mobile='true'] {
+  padding: 10px 16px max(16px, env(safe-area-inset-bottom));
+}
+
 .review-document-conflict-actions[data-mobile='true'] > div {
   flex-direction: column;
 }
@@ -300,6 +304,7 @@
   width: 100%;
   height: 44px;
   min-height: 44px;
+  font-size: 14px;
 }
 
 .review-document-previous-edits {
