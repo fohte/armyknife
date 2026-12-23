@@ -341,8 +341,8 @@ mod tests {
                     failed: true,
                     failure: Some(ToolFailure::Failed {
                         title: "Failed".to_string(),
-                        reason: None,
-                        output: None,
+                        reason: Some("File was not sent.".to_string()),
+                        output: Some("File was not sent.".to_string()),
                     }),
                 }],
                 timestamp: Some("2030-01-01T12:00:00+00:00".to_string()),

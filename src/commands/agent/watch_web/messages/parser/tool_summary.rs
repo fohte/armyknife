@@ -21,6 +21,7 @@ pub(in crate::commands::agent::watch_web::messages) struct ToolSummary {
 }
 
 impl ToolSummary {
+    #[cfg(test)]
     pub(super) fn record(
         &mut self,
         name: &str,
