@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1207](https://github.com/fohte/armyknife/compare/v0.1.1206...v0.1.1207) (2026-12-23)
+
+
+### Features
+
+* **agent-watch-web:** fold waiting cards into one line ([#3012](https://github.com/fohte/armyknife/issues/3012)) ([f6ebc82](https://github.com/fohte/armyknife/commit/f6ebc824ed5a752f083e81b2d8a8d51776cea7c4))
+* **agent-watch-web:** support full screen for web UI tabs ([#3009](https://github.com/fohte/armyknife/issues/3009)) ([e28d1f1](https://github.com/fohte/armyknife/commit/e28d1f1af0defc05979bfd342ceac5f9212c6ba3))
+
 ## [0.1.1206](https://github.com/fohte/armyknife/compare/v0.1.1205...v0.1.1206) (2026-12-23)
 
 
