@@ -11,7 +11,7 @@ import {
   type NavRow,
   navStarredSessions,
 } from '#nav-session-tree'
-import { getPageClockTime, subscribeToPageClock } from '#page-clock'
+import { getElapsedOffsetSeconds, subscribeToPageClock } from '#page-clock'
 import type { Session } from '#types'
 import type { NavFolds } from '#use-nav-folds'
 
@@ -42,8 +42,7 @@ export function NavSessionList({
     const startedAt = elapsedStore?.getStartedAt(session.id) ?? null
     return startedAt === null
       ? session.elapsedSeconds
-      : session.elapsedSeconds +
-          Math.floor(Math.max(0, getPageClockTime() - startedAt) / 1_000)
+      : session.elapsedSeconds + getElapsedOffsetSeconds(startedAt)
   }
   const countStale = () => countStaleSessions(sessions, ageSeconds)
   useSyncExternalStore(subscribeToPageClock, countStale, countStale)

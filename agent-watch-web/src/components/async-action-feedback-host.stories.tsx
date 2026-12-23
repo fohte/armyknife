@@ -7,6 +7,7 @@ import {
 } from '#async-action-feedback'
 import { AgentWatchNav } from '#components/agent-watch-nav'
 import { AsyncActionFeedbackHost } from '#components/async-action-feedback-host'
+import { noNavFolds } from '#components/nav-folds-fixtures.test'
 import type { Session } from '#types'
 
 const phoneSheetStarredSession: Session = {
@@ -37,15 +38,6 @@ const phoneSheetPmSession: Session = {
   kind: null,
   title: 'Review the example monitor',
   unread: false,
-}
-
-const noNavFolds = {
-  collapsedRepositories: new Set<string>(),
-  collapsedParents: new Set<string>(),
-  expandedMores: new Set<string>(),
-  toggleRepository: () => undefined,
-  toggleParent: () => undefined,
-  toggleMore: () => undefined,
 }
 
 const desktopNavStarredSession: Session = {

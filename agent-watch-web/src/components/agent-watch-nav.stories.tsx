@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import type { ComponentType } from 'react'
 
 import { AgentWatchNav } from '#components/agent-watch-nav'
+import { noNavFolds } from '#components/nav-folds-fixtures.test'
 import type { Session } from '#types'
 
 const starredSession: Session = {
@@ -54,14 +55,7 @@ const meta = {
     selectedSavedViewId: null,
     sessions: [starredSession, childSession],
     openSession: starredSession,
-    folds: {
-      collapsedRepositories: new Set<string>(),
-      collapsedParents: new Set<string>(),
-      expandedMores: new Set<string>(),
-      toggleRepository: () => undefined,
-      toggleParent: () => undefined,
-      toggleMore: () => undefined,
-    },
+    folds: noNavFolds,
     onViewChange: () => undefined,
     onSelectSavedView: () => undefined,
     onDeleteSavedView: () => undefined,

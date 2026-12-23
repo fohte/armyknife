@@ -958,7 +958,8 @@ it.each([
   ).toEqual([])
 })
 
-it('keeps an ended starred session out of the navigation until it is open', () => {
+it('lists an ended starred session in the navigation only while it is open', () => {
+  window.history.replaceState(null, '', '/?session=ended-session')
   renderApp()
   publishSessions({
     revision: 1,
@@ -977,7 +978,40 @@ it('keeps an ended starred session out of the navigation until it is open', () =
       (title) => title.textContent,
     )
 
-  expect(titles()).toEqual([])
+  const inInbox = titles()
+  act(() => {
+    dispatchKey(window, 'B', { shiftKey: true })
+  })
+
+  const snapshot = () => ({ inInbox, onBoard: titles() })
+  expect(snapshot()).toEqual({
+    inInbox: ['Ended session', 'service', 'Ended session'],
+    onBoard: [],
+  })
+})
+
+it('shades the navigation row on a phone only while the conversation is on screen', () => {
+  renderMobileApp()
+  publishSessions({
+    revision: 1,
+    sessions: [session('session-a', 'First session')],
+  })
+  const shaded = () =>
+    Array.from(
+      container.querySelectorAll('.nav-session-row.is-open .nav-row-title'),
+      (title) => title.textContent,
+    )
+  clickButton('[aria-label="Open navigation"]')
+  const fromInbox = shaded()
+
+  clickButton('.repository-nav .nav-row-button:has([title="First session"])')
+  clickButton('[aria-label="Open navigation"]')
+
+  const snapshot = () => ({ fromInbox, fromConversation: shaded() })
+  expect(snapshot()).toEqual({
+    fromInbox: [],
+    fromConversation: ['First session'],
+  })
 })
 
 it('reveals a selected Waiting session beyond the Inbox row limit', () => {

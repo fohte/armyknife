@@ -85,8 +85,7 @@ export function navStarredSessions(
 function compareNodes(left: NavNode, right: NavNode) {
   return (
     left.rank - right.rank ||
-    // Both are Infinity for ended sessions, where the difference is NaN.
-    (left.age === right.age ? 0 : left.age - right.age) ||
+    left.age - right.age ||
     left.session.id.localeCompare(right.session.id, 'en')
   )
 }
@@ -191,7 +190,6 @@ function siblingRows(
   return rows
 }
 
-// How the children of a session are arranged under it.
 function childRows(
   parent: NavNode,
   depth: number,
@@ -295,7 +293,8 @@ export function buildNavRepositories(
   })
 }
 
-// Changes exactly when a session crosses into "N more" as time passes.
+// Re-render snapshot: changes whenever time alone can move a session into
+// "N more".
 export function countStaleSessions(
   sessions: readonly Session[],
   ageSeconds: (session: Session) => number,

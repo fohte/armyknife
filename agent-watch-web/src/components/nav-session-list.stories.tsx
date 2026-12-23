@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
+import { noNavFolds } from '#components/nav-folds-fixtures.test'
 import { NavSessionList } from '#components/nav-session-list'
 import type { Session } from '#types'
 
@@ -68,14 +69,7 @@ const meta = {
   component: NavSessionList,
   args: {
     sessions,
-    folds: {
-      collapsedRepositories: new Set<string>(),
-      collapsedParents: new Set<string>(),
-      expandedMores: new Set<string>(),
-      toggleRepository: () => undefined,
-      toggleParent: () => undefined,
-      toggleMore: () => undefined,
-    },
+    folds: noNavFolds,
     onSelectSession: () => undefined,
   },
   decorators: [
@@ -97,10 +91,7 @@ export const Repositories: Story = {
 export const Expanded: Story = {
   name: 'An expanded repository ends with Show less',
   args: {
-    folds: {
-      ...meta.args.folds,
-      expandedMores: new Set(['repo:example/garden']),
-    },
+    folds: { ...noNavFolds, expandedMores: new Set(['repo:example/garden']) },
   },
 }
 
@@ -108,7 +99,7 @@ export const Collapsed: Story = {
   name: 'A collapsed repository and a collapsed parent hide their rows',
   args: {
     folds: {
-      ...meta.args.folds,
+      ...noNavFolds,
       collapsedRepositories: new Set(['example/workshop']),
       collapsedParents: new Set(['planner']),
     },

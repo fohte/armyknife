@@ -11,6 +11,10 @@ import {
 } from '#async-action-feedback'
 import { AgentWatchNav } from '#components/agent-watch-nav'
 import { MobileNavDrawer } from '#components/mobile-nav-drawer'
+import {
+  createSessionElapsedStore,
+  SessionElapsedStoreProvider,
+} from '#components/session-elapsed-context'
 import type { Session } from '#types'
 import { useNavFolds } from '#use-nav-folds'
 
@@ -38,10 +42,17 @@ const baseTodaySession: Session = {
   pullRequest: null,
 }
 
-type NavOverrides = Partial<Omit<ComponentProps<typeof AgentWatchNav>, 'folds'>>
+type NavOverrides = Partial<
+  Omit<ComponentProps<typeof AgentWatchNav>, 'folds'>
+> & { loaded?: boolean }
 
-function Nav({ sessions = [], openSession, ...overrides }: NavOverrides) {
-  const folds = useNavFolds(sessions, openSession?.id, true)
+function Nav({
+  sessions = [],
+  openSession,
+  loaded = true,
+  ...overrides
+}: NavOverrides) {
+  const folds = useNavFolds(sessions, openSession?.id, loaded)
 
   return (
     <AgentWatchNav
@@ -152,6 +163,7 @@ afterEach(() => {
   titleBarFixture?.remove()
   titleBarFixture = null
   document.documentElement.removeAttribute('data-agent-watch-desktop')
+  vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
@@ -984,3 +996,74 @@ it.each([
     expect(snapshot()).toEqual({ height, paddingRight })
   },
 )
+
+it('keeps a stored parent fold while the list is still loading', () => {
+  window.localStorage.setItem(
+    'agent-watch-web:nav-folds',
+    '{"repositories":[],"parents":["parent"]}',
+  )
+  renderNav({ sessions: [], loaded: false })
+
+  act(() => {
+    root?.render(<Nav sessions={familySessions()} />)
+  })
+
+  expect(readRows('.repository-nav')).toEqual(['▾repository2', '▸Parent0s'])
+})
+
+it('shows idle sessions from N more and folds them again from Show less', () => {
+  renderNav({
+    sessions: [
+      { ...baseTodaySession, id: 'fresh', title: 'Fresh' },
+      {
+        ...baseTodaySession,
+        id: 'idle',
+        title: 'Idle',
+        elapsedSeconds: 3 * 24 * 60 * 60,
+      },
+    ],
+  })
+
+  click('.repository-nav .nav-more-row button')
+  const expanded = readRows('.repository-nav')
+  click('.repository-nav .nav-more-row button')
+
+  const snapshot = () => ({ expanded, folded: readRows('.repository-nav') })
+  expect(snapshot()).toEqual({
+    expanded: ['▾repository2', 'Fresh0s', 'Idle3d', '▾Show less'],
+    folded: ['▾repository2', 'Fresh0s', '▸1 more'],
+  })
+})
+
+it('folds a session into N more once it has been idle for three days', () => {
+  vi.useFakeTimers()
+  const elapsedStore = createSessionElapsedStore()
+  elapsedStore.setStartedAt('idle', Date.now())
+  const sessions = [
+    {
+      ...baseTodaySession,
+      id: 'idle',
+      title: 'Idle',
+      elapsedSeconds: 3 * 24 * 60 * 60 - 1,
+    },
+  ]
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionElapsedStoreProvider store={elapsedStore}>
+        <Nav sessions={sessions} />
+      </SessionElapsedStoreProvider>,
+    )
+  })
+  const before = readRows('.repository-nav')
+
+  act(() => {
+    vi.advanceTimersByTime(2_000)
+  })
+
+  const snapshot = () => ({ before, after: readRows('.repository-nav') })
+  expect(snapshot()).toEqual({
+    before: ['▾repository1', 'Idle2d'],
+    after: ['▾repository1', '▸1 more'],
+  })
+})

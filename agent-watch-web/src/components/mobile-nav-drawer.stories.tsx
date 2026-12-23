@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { AgentWatchNav } from '#components/agent-watch-nav'
 import { MobileNavDrawer } from '#components/mobile-nav-drawer'
+import { noNavFolds } from '#components/nav-folds-fixtures.test'
 import type { Session } from '#types'
 
 function createNavigation(sessionCount: number, waiting = false) {
@@ -49,14 +50,7 @@ function createNavigation(sessionCount: number, waiting = false) {
       ]}
       selectedSavedViewId={null}
       sessions={sessions}
-      folds={{
-        collapsedRepositories: new Set<string>(),
-        collapsedParents: new Set<string>(),
-        expandedMores: new Set<string>(),
-        toggleRepository: () => undefined,
-        toggleParent: () => undefined,
-        toggleMore: () => undefined,
-      }}
+      folds={noNavFolds}
       onViewChange={() => undefined}
       onSelectSavedView={() => undefined}
       onDeleteSavedView={() => undefined}

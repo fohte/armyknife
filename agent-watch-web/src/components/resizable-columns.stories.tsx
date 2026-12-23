@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { AgentWatchNav } from '#components/agent-watch-nav'
+import { noNavFolds } from '#components/nav-folds-fixtures.test'
 import { ResizableColumns } from '#components/resizable-columns'
 import type { Session } from '#types'
 
@@ -52,14 +53,7 @@ function navigation(activeView: 'inbox' | 'board') {
       ]}
       selectedSavedViewId="needs-review"
       sessions={[todaySession]}
-      folds={{
-        collapsedRepositories: new Set<string>(),
-        collapsedParents: new Set<string>(),
-        expandedMores: new Set<string>(),
-        toggleRepository: () => undefined,
-        toggleParent: () => undefined,
-        toggleMore: () => undefined,
-      }}
+      folds={noNavFolds}
       onViewChange={() => undefined}
       onSelectSavedView={() => undefined}
       onDeleteSavedView={() => undefined}
