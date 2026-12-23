@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1214](https://github.com/fohte/armyknife/compare/v0.1.1213...v0.1.1214) (2026-12-23)
+
+
+### Features
+
+* **agent-watch-web:** move the session info toggles next to the column ([#3024](https://github.com/fohte/armyknife/issues/3024)) ([fcb12ea](https://github.com/fohte/armyknife/commit/fcb12ea06235528df7f6e719bdd66daf9803377b))
+
 ## [0.1.1213](https://github.com/fohte/armyknife/compare/v0.1.1212...v0.1.1213) (2026-12-23)
 
 
