@@ -183,7 +183,7 @@ pub(super) fn resolve_paused_pids_after_resume_lookup(
     if pids.is_empty() && session.engine == Engine::Claude {
         if let Some(pid) = registered_pid()? {
             pids.push(pid);
-        } else if rejected {
+        } else if rejected || session.tmux_info.is_none() {
             return Ok(None);
         }
     } else if pids.is_empty()
@@ -465,6 +465,13 @@ mod tests {
     ) {
         let mut session = crate::commands::agent::test_support::deferred_stop_delegate();
         session.engine = Engine::Claude;
+        session.tmux_info = Some(TmuxInfo {
+            session_name: "fixture".to_string(),
+            window_name: "fixture".to_string(),
+            window_index: 0,
+            pane_id: "%1".to_string(),
+            socket_path: None,
+        });
 
         assert_eq!(
             resolve_paused_pids_after_resume_lookup(&session, Vec::new(), false, || {

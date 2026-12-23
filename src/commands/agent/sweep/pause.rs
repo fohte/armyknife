@@ -1239,94 +1239,148 @@ mod tests {
         );
     }
 
+    #[derive(Debug)]
+    struct PausedProtectionInput {
+        remote_control: bool,
+        dry_run: bool,
+        process_start_unavailable: bool,
+        draft_observed: bool,
+        already_armed: bool,
+        grace_elapsed: bool,
+    }
+
+    #[derive(Debug)]
+    struct PausedProtectionExpected {
+        report: SweepReport,
+        sweep_signaled: bool,
+    }
+
     #[rstest]
     #[case::remote_control_keeps_session_active(
-        SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
-        true,
-        false,
-        false,
-        false,
-        false,
+        PausedProtectionInput {
+            remote_control: true,
+            dry_run: false,
+            process_start_unavailable: false,
+            draft_observed: false,
+            already_armed: false,
+            grace_elapsed: false,
+        },
+        PausedProtectionExpected {
+            report: SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
+            sweep_signaled: false,
+        },
     )]
     #[case::remote_control_rearms_hook_grace(
-        SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
-        true,
-        false,
-        false,
-        false,
-        true,
+        PausedProtectionInput {
+            remote_control: true,
+            dry_run: false,
+            process_start_unavailable: false,
+            draft_observed: false,
+            already_armed: true,
+            grace_elapsed: false,
+        },
+        PausedProtectionExpected {
+            report: SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
+            sweep_signaled: false,
+        },
     )]
     #[case::dry_run_waits_for_resume_hook(
-        SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
-        false,
-        true,
-        false,
-        false,
-        false,
+        PausedProtectionInput {
+            remote_control: false,
+            dry_run: true,
+            process_start_unavailable: false,
+            draft_observed: false,
+            already_armed: false,
+            grace_elapsed: false,
+        },
+        PausedProtectionExpected {
+            report: SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
+            sweep_signaled: false,
+        },
     )]
     #[case::dry_run_reports_signal_after_grace(
-        SweepReport { scanned: 1, signaled: 1, ..SweepReport::default() },
-        false,
-        true,
-        false,
-        false,
-        true,
+        PausedProtectionInput {
+            remote_control: false,
+            dry_run: true,
+            process_start_unavailable: false,
+            draft_observed: false,
+            already_armed: true,
+            grace_elapsed: true,
+        },
+        PausedProtectionExpected {
+            report: SweepReport { scanned: 1, signaled: 1, ..SweepReport::default() },
+            sweep_signaled: true,
+        },
     )]
     #[case::unknown_start_time_keeps_session_active(
-        SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
-        false,
-        false,
-        true,
-        false,
-        false,
+        PausedProtectionInput {
+            remote_control: false,
+            dry_run: false,
+            process_start_unavailable: true,
+            draft_observed: false,
+            already_armed: false,
+            grace_elapsed: false,
+        },
+        PausedProtectionExpected {
+            report: SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
+            sweep_signaled: false,
+        },
     )]
     #[case::draft_keeps_session_active(
-        SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
-        false,
-        false,
-        false,
-        true,
-        false,
+        PausedProtectionInput {
+            remote_control: false,
+            dry_run: false,
+            process_start_unavailable: false,
+            draft_observed: true,
+            already_armed: false,
+            grace_elapsed: false,
+        },
+        PausedProtectionExpected {
+            report: SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
+            sweep_signaled: false,
+        },
     )]
     #[case::draft_rearms_hook_grace(
-        SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
-        false,
-        false,
-        false,
-        true,
-        true,
+        PausedProtectionInput {
+            remote_control: false,
+            dry_run: false,
+            process_start_unavailable: false,
+            draft_observed: true,
+            already_armed: true,
+            grace_elapsed: false,
+        },
+        PausedProtectionExpected {
+            report: SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
+            sweep_signaled: false,
+        },
     )]
     fn preserves_paused_process_protections(
         test_dir: TestDir,
-        #[case] expected_report: SweepReport,
-        #[case] remote_control: bool,
-        #[case] dry_run: bool,
-        #[case] process_start_unavailable: bool,
-        #[case] draft_observed: bool,
-        #[case] already_armed: bool,
+        #[case] input: PausedProtectionInput,
+        #[case] expected: PausedProtectionExpected,
     ) {
         let updated_at = Utc::now() - TimeDelta::hours(1);
         let process_started_at = updated_at - TimeDelta::minutes(1);
         let mut session = make_session("sess-paused-protected", SessionStatus::Paused, updated_at);
-        session.sweep_signaled = already_armed;
+        session.sweep_signaled = input.already_armed;
         save_session_to(&test_dir.path, &session).expect("save");
 
         let sender = RecordingSender::default();
         let syncer = RecordingTmuxStatusSyncer::default();
-        let process_start_times = if process_start_unavailable {
+        let process_start_times = if input.process_start_unavailable {
             Vec::new()
         } else {
             vec![(4242, process_started_at)]
         };
         let probe = FakeProbe::with_pids(&[("sess-paused-protected", 4242)])
             .with_process_start_times(&process_start_times)
-            .with_drafts(if draft_observed {
+            .with_drafts(if input.draft_observed {
                 &["sess-paused-protected"]
             } else {
                 &[]
             })
-            .with_remote_control(if remote_control { &[4242] } else { &[] });
-        if dry_run && expected_report.signaled > 0 {
+            .with_remote_control(if input.remote_control { &[4242] } else { &[] });
+        if input.grace_elapsed {
             make_paused_reap_grace_ready(&test_dir.path, "sess-paused-protected");
         }
         let report = sweep_impl(
@@ -1335,7 +1389,7 @@ mod tests {
             &sender,
             &probe,
             &syncer,
-            dry_run,
+            input.dry_run,
         )
         .expect("sweep");
         let reloaded = store::load_session_from(&test_dir.path, "sess-paused-protected")
@@ -1354,10 +1408,10 @@ mod tests {
                 ),
             ),
             (
-                expected_report,
+                expected.report,
                 Vec::new(),
                 Vec::new(),
-                (SessionStatus::Paused, dry_run && already_armed, updated_at),
+                (SessionStatus::Paused, expected.sweep_signaled, updated_at),
             ),
         );
     }
@@ -1663,38 +1717,121 @@ mod tests {
         );
     }
 
+    #[derive(Debug)]
+    struct PausedReapingInput {
+        dry_run: bool,
+        has_recent_message: bool,
+        notification_scan_failed: bool,
+        initial_sweep_signaled: bool,
+        grace_elapsed: bool,
+    }
+
+    #[derive(Debug)]
+    struct PausedReapingExpected {
+        expected_sweep_signaled: bool,
+        expected_wait_exit: Option<u32>,
+        expected_report: SweepReport,
+        expected_signals: Vec<(u32, i32)>,
+    }
+
     #[rstest]
-    #[case::pending_notification(false, true, false, true, false)]
-    #[case::dry_run_pending_notification(true, true, false, false, false)]
-    #[case::no_pending_notification_pid_started_before_grace_boundary(
-        false, false, false, true, true
+    #[case::pending_notification(
+        PausedReapingInput {
+            dry_run: false,
+            has_recent_message: true,
+            notification_scan_failed: false,
+            initial_sweep_signaled: true,
+            grace_elapsed: false,
+        },
+        PausedReapingExpected {
+            expected_sweep_signaled: false,
+            expected_wait_exit: None,
+            expected_report: SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
+            expected_signals: Vec::new(),
+        },
     )]
-    #[case::notification_scan_failed(false, false, true, true, false)]
-    #[case::dry_run_elapsed_grace(true, false, false, false, false)]
+    #[case::dry_run_pending_notification(
+        PausedReapingInput {
+            dry_run: true,
+            has_recent_message: true,
+            notification_scan_failed: false,
+            initial_sweep_signaled: false,
+            grace_elapsed: false,
+        },
+        PausedReapingExpected {
+            expected_sweep_signaled: false,
+            expected_wait_exit: None,
+            expected_report: SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
+            expected_signals: Vec::new(),
+        },
+    )]
+    #[case::no_pending_notification_pid_started_before_grace_boundary(
+        PausedReapingInput {
+            dry_run: false,
+            has_recent_message: false,
+            notification_scan_failed: false,
+            initial_sweep_signaled: true,
+            grace_elapsed: true,
+        },
+        PausedReapingExpected {
+            expected_sweep_signaled: true,
+            expected_wait_exit: Some(4242),
+            expected_report: SweepReport { scanned: 1, signaled: 1, ..SweepReport::default() },
+            expected_signals: vec![(4242, libc::SIGTERM)],
+        },
+    )]
+    #[case::notification_scan_failed(
+        PausedReapingInput {
+            dry_run: false,
+            has_recent_message: false,
+            notification_scan_failed: true,
+            initial_sweep_signaled: true,
+            grace_elapsed: false,
+        },
+        PausedReapingExpected {
+            expected_sweep_signaled: false,
+            expected_wait_exit: None,
+            expected_report: SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
+            expected_signals: Vec::new(),
+        },
+    )]
+    #[case::dry_run_elapsed_grace(
+        PausedReapingInput {
+            dry_run: true,
+            has_recent_message: false,
+            notification_scan_failed: false,
+            initial_sweep_signaled: false,
+            grace_elapsed: true,
+        },
+        PausedReapingExpected {
+            expected_sweep_signaled: false,
+            expected_wait_exit: None,
+            expected_report: SweepReport { scanned: 1, signaled: 1, ..SweepReport::default() },
+            expected_signals: Vec::new(),
+        },
+    )]
     fn paused_reaping_handles_recent_notifications(
         test_dir: TestDir,
-        #[case] dry_run: bool,
-        #[case] has_recent_message: bool,
-        #[case] notification_scan_failed: bool,
-        #[case] initial_sweep_signaled: bool,
-        #[case] expected_sweep_signaled: bool,
+        #[case] input: PausedReapingInput,
+        #[case] expected: PausedReapingExpected,
     ) {
         let now = Utc::now();
         let session_id = "fixture-paused-session";
         let mut session = make_session(session_id, SessionStatus::Paused, now);
-        session.sweep_signaled = initial_sweep_signaled;
+        session.sweep_signaled = input.initial_sweep_signaled;
         save_session_to(&test_dir.path, &session).expect("save");
 
-        let process_started_at = now - TimeDelta::seconds(RETRY_AFTER.as_secs() as i64 + 75);
+        let process_started_at =
+            now - TimeDelta::seconds(RETRY_AFTER.as_secs() as i64) - TimeDelta::minutes(5);
         let mut probe = FakeProbe::with_pids(&[(session_id, 4242)])
             .with_process_start_times(&[(4242, process_started_at)]);
-        if has_recent_message {
+        if input.has_recent_message {
             probe = probe.with_recent_notifications(&[session_id]);
         }
-        if notification_scan_failed {
+        if input.notification_scan_failed {
             probe = probe.with_failed_notification_queries(&[session_id]);
         }
-        if !has_recent_message && !notification_scan_failed {
+        if input.grace_elapsed {
             make_paused_reap_grace_ready(&test_dir.path, session_id);
         }
         let sender = RecordingSender::default();
@@ -1705,7 +1842,7 @@ mod tests {
             sender: &sender,
             probe: &probe,
             syncer: &syncer,
-            dry_run,
+            dry_run: input.dry_run,
         };
         let mut report = SweepReport::default();
         let wait = evaluate(&context, session_id, now, &mut report)
@@ -1715,28 +1852,9 @@ mod tests {
         let reloaded = store::load_session_from(&test_dir.path, session_id)
             .expect("load")
             .expect("session exists");
-        let deferred = has_recent_message || notification_scan_failed;
         let expected_wait = Wait {
             at: after(now, RETRY_AFTER),
-            exit: (!deferred && !dry_run).then_some(4242),
-        };
-        let expected_report = if deferred {
-            SweepReport {
-                scanned: 1,
-                active: 1,
-                ..SweepReport::default()
-            }
-        } else {
-            SweepReport {
-                scanned: 1,
-                signaled: 1,
-                ..SweepReport::default()
-            }
-        };
-        let expected_signals = if expected_wait.exit.is_some() {
-            vec![(4242, libc::SIGTERM)]
-        } else {
-            Vec::new()
+            exit: expected.expected_wait_exit,
         };
 
         assert_eq!(
@@ -1749,10 +1867,10 @@ mod tests {
             ),
             (
                 expected_wait,
-                expected_report,
+                expected.expected_report,
                 SessionStatus::Paused,
-                expected_sweep_signaled,
-                expected_signals,
+                expected.expected_sweep_signaled,
+                expected.expected_signals,
             ),
         );
     }
