@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
 import { useAsyncActionStarter } from '#async-action-feedback'
+import { executeCommands } from '#command-execution'
 import {
   BangCommandButton,
   type CommandStatus,
@@ -24,11 +25,6 @@ type BangCommandActionsProps = {
 }
 
 type CommandPreview = { cwd: string }
-type CommandExecution = {
-  exitCode: number
-  succeeded: boolean
-  timedOut: boolean
-}
 
 function isCommandPreview(value: unknown): value is CommandPreview {
   return (
@@ -36,19 +32,6 @@ function isCommandPreview(value: unknown): value is CommandPreview {
     value !== null &&
     'cwd' in value &&
     typeof value.cwd === 'string'
-  )
-}
-
-function isCommandExecution(value: unknown): value is CommandExecution {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'exitCode' in value &&
-    typeof value.exitCode === 'number' &&
-    'succeeded' in value &&
-    typeof value.succeeded === 'boolean' &&
-    'timedOut' in value &&
-    typeof value.timedOut === 'boolean'
   )
 }
 
@@ -128,28 +111,12 @@ export function BangCommandActions({
       command: commands.join('\n'),
       run: async () => {
         try {
-          const operation = createSessionOperation(
+          return await executeCommands(run, {
             sessionId,
-            'commands/execute',
-            {
-              messageText,
-              commands,
-            },
-          )
-          if (operation.isErr()) {
-            onFailure(key, operation.error)
-            return { status: 'commandFailed', error: operation.error.message }
-          }
-          const result = await run(operation.value)
-          return await result.match(
+            messageText,
+            commands,
+          }).match(
             async (response) => {
-              if (!isCommandExecution(response)) {
-                const error = new Error(
-                  'The server returned an invalid response',
-                )
-                onFailure(key, error)
-                return { status: 'commandFailed', error: error.message }
-              }
               const commandOutputIndex =
                 (await onCommandExecuted?.(commands, outputStartIndex)) ?? null
               setStatuses((current) => ({

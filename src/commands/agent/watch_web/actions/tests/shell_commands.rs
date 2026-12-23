@@ -74,7 +74,7 @@ async fn lists_executables_on_the_login_shell_path(action_context: ActionContext
         json!({
             "status": StatusCode::OK.as_u16(),
             "body": {"commands": [".", "alpha", "cd", "eval", "exec", "export", "source", "zeta"]},
-            "calls": [{"kind": "execute-command", "cwd": "/", "command": PATH_SCRIPT}],
+            "calls": [{"kind": "execute-command", "cwd": "/", "command": PATH_SCRIPT, "timeoutSeconds": 30}],
         }),
     );
 }
@@ -96,7 +96,7 @@ async fn reports_an_error_when_path_is_unavailable(
             "body": {
                 "error": "failed to read PATH from the login shell (exit code 0, timed out: false): profile error",
             },
-            "calls": [{"kind": "execute-command", "cwd": "/", "command": PATH_SCRIPT}],
+            "calls": [{"kind": "execute-command", "cwd": "/", "command": PATH_SCRIPT, "timeoutSeconds": 30}],
         }),
     );
 }

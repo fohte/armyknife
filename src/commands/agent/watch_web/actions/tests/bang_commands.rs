@@ -1,9 +1,12 @@
 use std::path::PathBuf;
+use std::time::Duration;
 
-use axum::http::StatusCode;
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::{Request, Response, StatusCode};
 use indoc::indoc;
 use rstest::rstest;
-use serde_json::json;
+use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use super::super::CommandResult;
@@ -26,6 +29,51 @@ fn save_command_session(context: &ActionContext, message: &str) -> Session {
     session.transcript_path = Some(transcript_path);
     context.save_session(&session);
     session
+}
+
+async fn response_parts(response: Response<Body>) -> (StatusCode, Value) {
+    let status = response.status();
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    (status, serde_json::from_slice(&body).unwrap())
+}
+
+/// Starts a command and returns the URI of its run.
+async fn start_command(router: &Router, body: Value) -> String {
+    let response = router
+        .clone()
+        .oneshot(post("/sessions/sample-session/commands/execute", body))
+        .await
+        .unwrap();
+    let (status, body) = response_parts(response).await;
+    let run_id = body["runId"].as_str().unwrap_or_default().to_string();
+    assert_eq!((status, body), (StatusCode::OK, json!({"runId": run_id})));
+    format!("/sessions/sample-session/commands/runs/{run_id}")
+}
+
+async fn get_run(router: &Router, uri: &str) -> Response<Body> {
+    let request = Request::builder().uri(uri).body(Body::empty()).unwrap();
+    router.clone().oneshot(request).await.unwrap()
+}
+
+/// Waits for the run to finish, so that the snapshot holds every call it made.
+async fn execute_and_wait(router: &Router, context: &ActionContext, body: Value) -> Value {
+    let uri = start_command(router, body).await;
+    response_snapshot(get_run(router, &uri).await, context).await
+}
+
+fn printf_safe_request() -> Value {
+    json!({
+        "messageText": "Run `! printf safe` now.",
+        "commands": ["printf safe"],
+    })
+}
+
+fn message_calls(context: &ActionContext) -> usize {
+    let calls = context.runtime.calls.lock().unwrap();
+    calls
+        .iter()
+        .filter(|call| call["kind"] == "message")
+        .count()
 }
 
 #[rstest]
@@ -115,17 +163,7 @@ async fn command_from_a_todo_body_can_be_previewed_and_executed(action_context: 
         &action_context,
     )
     .await;
-    let execution = response_snapshot(
-        router
-            .oneshot(post(
-                "/sessions/sample-session/commands/execute",
-                request_body,
-            ))
-            .await
-            .unwrap(),
-        &action_context,
-    )
-    .await;
+    let execution = execute_and_wait(&router, &action_context, request_body).await;
     let cwd = action_context.temp_dir.path().display().to_string();
     let expected_message = indoc! {r#"
         Command exited with code 0 in {cwd}.
@@ -166,10 +204,10 @@ async fn command_from_a_todo_body_can_be_previewed_and_executed(action_context: 
             }),
             json!({
                 "status": StatusCode::OK.as_u16(),
-                "body": { "exitCode": 0, "succeeded": true, "timedOut": false },
+                "body": { "status": "finished", "exitCode": 0, "succeeded": true, "timedOut": false },
                 "calls": [
                     {
-                        "kind": "execute-command",
+                        "kind": "execute-command", "timeoutSeconds": 600,
                         "cwd": action_context.temp_dir.path(),
                         "command": expected_script,
                     },
@@ -306,47 +344,26 @@ async fn command_execution_rejects_ended_sessions(action_context: ActionContext)
 }
 
 #[rstest]
-#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+#[tokio::test]
 async fn concurrent_identical_commands_execute_only_once(action_context: ActionContext) {
     let message = "Run `! printf safe` now.";
     save_command_session(&action_context, message);
     let router = action_context.router();
     let (command_started, release_command) = action_context.block_next_command();
-    let first_router = router.clone();
-    let first = tokio::spawn(async move {
-        first_router
-            .oneshot(post(
-                "/sessions/sample-session/commands/execute",
-                json!({
-                    "messageText": message,
-                    "commands": ["printf safe"],
-                }),
-            ))
-            .await
-            .unwrap()
-    });
+    let uri = start_command(&router, printf_safe_request()).await;
     command_started.await.unwrap();
 
-    let second_router = router.clone();
-    let second = tokio::spawn(async move {
-        second_router
-            .oneshot(post(
-                "/sessions/sample-session/commands/execute",
-                json!({
-                    "messageText": message,
-                    "commands": ["printf safe"],
-                }),
-            ))
-            .await
-            .unwrap()
-    });
-    let second = tokio::time::timeout(std::time::Duration::from_secs(1), second)
+    let second = router
+        .clone()
+        .oneshot(post(
+            "/sessions/sample-session/commands/execute",
+            printf_safe_request(),
+        ))
         .await
-        .unwrap()
         .unwrap();
     let second = response_snapshot(second, &action_context).await;
     let _ = release_command.send(());
-    let first = response_snapshot(first.await.unwrap(), &action_context).await;
+    let first = response_snapshot(get_run(&router, &uri).await, &action_context).await;
     let cwd = action_context.temp_dir.path().display().to_string();
     let expected_message = indoc! {r#"
         Command exited with code 0 in {cwd}.
@@ -376,7 +393,7 @@ async fn concurrent_identical_commands_execute_only_once(action_context: ActionC
                 "body": {"error": "this command is already running"},
                 "calls": [
                     json!({
-                        "kind": "execute-command",
+                        "kind": "execute-command", "timeoutSeconds": 600,
                         "cwd": action_context.temp_dir.path(),
                         "command": indoc! {r#"
                             set +e
@@ -392,10 +409,10 @@ async fn concurrent_identical_commands_execute_only_once(action_context: ActionC
             }),
             json!({
                 "status": StatusCode::OK.as_u16(),
-                "body": {"exitCode": 0, "succeeded": true, "timedOut": false},
+                "body": {"status": "finished", "exitCode": 0, "succeeded": true, "timedOut": false},
                 "calls": [
                     json!({
-                        "kind": "execute-command",
+                        "kind": "execute-command", "timeoutSeconds": 600,
                         "cwd": action_context.temp_dir.path(),
                         "command": indoc! {r#"
                             set +e
@@ -444,18 +461,15 @@ async fn command_execution_returns_output_to_the_session(
     session.transcript_path = Some(transcript_path);
     action_context.save_session(&session);
 
-    let response = action_context
-        .router()
-        .oneshot(post(
-            "/sessions/sample-session/commands/execute",
-            json!({
-                "messageText": message,
-                "commands": ["printf safe"],
-            }),
-        ))
-        .await
-        .unwrap();
-    let body = response_snapshot(response, &action_context).await;
+    let body = execute_and_wait(
+        &action_context.router(),
+        &action_context,
+        json!({
+            "messageText": message,
+            "commands": ["printf safe"],
+        }),
+    )
+    .await;
     let has_marker = crate::commands::agent::store::watch_web_user_marker_from(
         &action_context.temp_dir.path().join("sessions"),
         "sample-session",
@@ -488,10 +502,10 @@ async fn command_execution_returns_output_to_the_session(
         (
             json!({
                 "status": StatusCode::OK.as_u16(),
-                "body": {"exitCode": 0, "succeeded": true, "timedOut": false},
+                "body": {"status": "finished", "exitCode": 0, "succeeded": true, "timedOut": false},
                 "calls": [
                     json!({
-                        "kind": "execute-command",
+                        "kind": "execute-command", "timeoutSeconds": 600,
                         "cwd": action_context.temp_dir.path(),
                         "command": indoc::indoc! {"
                             set +e
@@ -539,18 +553,12 @@ async fn command_execution_delivers_output_when_queue_storage_fails(action_conte
         .unwrap();
     drop(database);
 
-    let response = action_context
-        .router()
-        .oneshot(post(
-            "/sessions/sample-session/commands/execute",
-            json!({
-                "messageText": message,
-                "commands": ["printf safe"],
-            }),
-        ))
-        .await
-        .unwrap();
-    let body = response_snapshot(response, &action_context).await;
+    let body = execute_and_wait(
+        &action_context.router(),
+        &action_context,
+        printf_safe_request(),
+    )
+    .await;
     let queued_prompts = normalized_queued_prompts(&action_context, "sample-session", None);
     let cwd = action_context.temp_dir.path().display().to_string();
     let expected_message = indoc! {r#"
@@ -578,10 +586,10 @@ async fn command_execution_delivers_output_when_queue_storage_fails(action_conte
         (
             json!({
                 "status": StatusCode::OK.as_u16(),
-                "body": {"exitCode": 0, "succeeded": true, "timedOut": false},
+                "body": {"status": "finished", "exitCode": 0, "succeeded": true, "timedOut": false},
                 "calls": [
                     json!({
-                        "kind": "execute-command",
+                        "kind": "execute-command", "timeoutSeconds": 600,
                         "cwd": session.cwd,
                         "command": indoc! {r#"
                             set +e
@@ -627,21 +635,15 @@ async fn timed_out_command_sends_partial_output_and_reports_timeout(action_conte
         timed_out: true,
     });
 
-    let response = action_context
-        .router()
-        .oneshot(post(
-            "/sessions/sample-session/commands/execute",
-            json!({
-                "messageText": message,
-                "commands": ["printf safe"],
-            }),
-        ))
-        .await
-        .unwrap();
-    let body = response_snapshot(response, &action_context).await;
+    let body = execute_and_wait(
+        &action_context.router(),
+        &action_context,
+        printf_safe_request(),
+    )
+    .await;
     let cwd = action_context.temp_dir.path().display().to_string();
     let expected_message = indoc! {r#"
-        Command timed out after 30 seconds in {cwd}.
+        Command timed out after 10 minutes in {cwd}.
 
         Command:
         ```
@@ -664,10 +666,10 @@ async fn timed_out_command_sends_partial_output_and_reports_timeout(action_conte
         body,
         json!({
             "status": StatusCode::OK.as_u16(),
-            "body": {"exitCode": 124, "succeeded": false, "timedOut": true},
+            "body": {"status": "finished", "exitCode": 124, "succeeded": false, "timedOut": true},
             "calls": [
                 json!({
-                    "kind": "execute-command",
+                    "kind": "execute-command", "timeoutSeconds": 600,
                     "cwd": action_context.temp_dir.path(),
                     "command": indoc! {r#"
                         set +e
@@ -686,5 +688,197 @@ async fn timed_out_command_sends_partial_output_and_reports_timeout(action_conte
                 }),
             ],
         }),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn run_status_reports_running_after_waiting_twenty_seconds(action_context: ActionContext) {
+    save_command_session(&action_context, "Run `! printf safe` now.");
+    let router = action_context.router();
+    let (command_started, release_command) = action_context.block_next_command();
+    let uri = start_command(&router, printf_safe_request()).await;
+    command_started.await.unwrap();
+
+    tokio::time::pause();
+    let before = tokio::time::Instant::now();
+    let response = response_parts(get_run(&router, &uri).await).await;
+    let waited = before.elapsed().as_secs();
+    let _ = release_command.send(());
+
+    assert_eq!(
+        (waited, response),
+        (20, (StatusCode::OK, json!({"status": "running"}))),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn restart_signal_ends_a_waiting_run_status_request(mut action_context: ActionContext) {
+    let (restart, restart_shutdown) = tokio::sync::watch::channel(false);
+    action_context.restart_shutdown = Some(restart_shutdown);
+    save_command_session(&action_context, "Run `! printf safe` now.");
+    let router = action_context.router();
+    let (command_started, release_command) = action_context.block_next_command();
+    let uri = start_command(&router, printf_safe_request()).await;
+    command_started.await.unwrap();
+
+    tokio::time::pause();
+    let before = tokio::time::Instant::now();
+    restart.send_replace(true);
+    let response = response_parts(get_run(&router, &uri).await).await;
+    let waited = before.elapsed().as_secs();
+    let _ = release_command.send(());
+
+    assert_eq!(
+        (waited, response),
+        (0, (StatusCode::OK, json!({"status": "running"}))),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn result_is_delivered_once_when_the_client_disconnects(action_context: ActionContext) {
+    save_command_session(&action_context, "Run `! printf safe` now.");
+    let router = action_context.router();
+    let (command_started, release_command) = action_context.block_next_command();
+    let uri = start_command(&router, printf_safe_request()).await;
+    command_started.await.unwrap();
+
+    let request = Request::builder().uri(&uri).body(Body::empty()).unwrap();
+    let waiting_client = tokio::spawn(router.clone().oneshot(request));
+    tokio::task::yield_now().await;
+    waiting_client.abort();
+    let _ = release_command.send(());
+    action_context.command_runs.close_when_idle().await;
+
+    assert_eq!(message_calls(&action_context), 1);
+}
+
+#[rstest]
+#[tokio::test]
+async fn restart_waits_for_the_running_command_and_then_refuses_new_ones(
+    action_context: ActionContext,
+) {
+    save_command_session(&action_context, "Run `! printf safe` now.");
+    let router = action_context.router();
+    let (command_started, release_command) = action_context.block_next_command();
+    start_command(&router, printf_safe_request()).await;
+    command_started.await.unwrap();
+
+    let command_runs = action_context.command_runs.clone();
+    let restart = tokio::spawn(async move { command_runs.close_when_idle().await });
+    tokio::task::yield_now().await;
+    let restarted_while_running = restart.is_finished();
+    let _ = release_command.send(());
+    tokio::time::timeout(Duration::from_secs(5), restart)
+        .await
+        .unwrap()
+        .unwrap();
+    let delivered_before_restart = message_calls(&action_context);
+
+    let refused = router
+        .clone()
+        .oneshot(post(
+            "/sessions/sample-session/commands/execute",
+            printf_safe_request(),
+        ))
+        .await
+        .unwrap();
+    let refused = response_parts(refused).await;
+    // The server keeps serving when exec fails.
+    action_context.command_runs.reopen();
+    let uri = start_command(&router, printf_safe_request()).await;
+    let retried = response_parts(get_run(&router, &uri).await).await;
+
+    assert_eq!(
+        (
+            restarted_while_running,
+            delivered_before_restart,
+            refused,
+            retried,
+        ),
+        (
+            false,
+            1,
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error": "watch-web is restarting to update; run the command again"}),
+            ),
+            (
+                StatusCode::OK,
+                json!({"status": "finished", "exitCode": 0, "succeeded": true, "timedOut": false}),
+            ),
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn restart_does_not_wait_without_a_running_command(action_context: ActionContext) {
+    let closed = tokio::time::timeout(
+        Duration::from_secs(1),
+        action_context.command_runs.close_when_idle(),
+    )
+    .await;
+
+    assert_eq!(closed, Ok(()));
+}
+
+#[rstest]
+#[tokio::test]
+async fn run_fails_when_the_session_ends_while_the_command_runs(action_context: ActionContext) {
+    let mut session = save_command_session(&action_context, "Run `! printf safe` now.");
+    let router = action_context.router();
+    let (command_started, release_command) = action_context.block_next_command();
+    let uri = start_command(&router, printf_safe_request()).await;
+    command_started.await.unwrap();
+
+    session.status = SessionStatus::Ended;
+    action_context.save_session(&session);
+    let _ = release_command.send(());
+    let response = response_parts(get_run(&router, &uri).await).await;
+
+    assert_eq!(
+        (response, message_calls(&action_context)),
+        (
+            (
+                StatusCode::OK,
+                json!({"status": "failed", "error": "session has ended"}),
+            ),
+            0,
+        ),
+    );
+}
+
+#[rstest]
+#[case::unknown_run("sample-session", Some("unknown-run"))]
+#[case::run_of_another_session("other-session", None)]
+#[tokio::test]
+async fn untracked_runs_are_not_found(
+    #[case] session_id: &str,
+    #[case] run_id: Option<&str>,
+    action_context: ActionContext,
+) {
+    save_command_session(&action_context, "Run `! printf safe` now.");
+    let router = action_context.router();
+    let uri = start_command(&router, printf_safe_request()).await;
+    let started_run_id = uri.rsplit('/').next().unwrap();
+    let run_id = run_id.unwrap_or(started_run_id);
+
+    let response = get_run(
+        &router,
+        &format!("/sessions/{session_id}/commands/runs/{run_id}"),
+    )
+    .await;
+
+    assert_eq!(
+        response_parts(response).await,
+        (
+            StatusCode::NOT_FOUND,
+            json!({
+                "error": "the result of this command is no longer tracked; check the conversation",
+            }),
+        ),
     );
 }

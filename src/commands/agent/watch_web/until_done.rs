@@ -517,7 +517,12 @@ mod tests {
             Ok(None)
         }
 
-        fn execute_command(&self, _cwd: &Path, _command: &str) -> anyhow::Result<CommandResult> {
+        fn execute_command(
+            &self,
+            _cwd: &Path,
+            _command: &str,
+            _timeout: std::time::Duration,
+        ) -> anyhow::Result<CommandResult> {
             Ok(CommandResult {
                 exit_code: 0,
                 stdout: String::new(),
