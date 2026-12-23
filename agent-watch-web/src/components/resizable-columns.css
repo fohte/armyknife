@@ -24,10 +24,6 @@
   min-height: 0;
 }
 
-.resizable-columns-pane > .web-ui-pane {
-  min-width: 300px;
-}
-
 .resizable-columns-first-pane {
   flex: 0 0 auto;
 }

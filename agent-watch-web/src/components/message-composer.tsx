@@ -11,6 +11,7 @@ import {
   handleAttachmentPaste,
 } from '#components/attachment-preview-list'
 import { Composer } from '#components/composer'
+import { useSessionConversationKeyboardActive } from '#components/session-conversation-keyboard-context'
 import {
   skillCompletionTextareaAttributes,
   SkillSuggestionList,
@@ -88,10 +89,12 @@ export function MessageComposer({
     onDraftChange: handleDraftChange,
     onKeyDown,
   })
-  useDismissableLayer(skillCompletion.isOpen, skillCompletion.dismiss, [
-    skillCompletion.textareaRef,
-    skillCompletion.suggestionsRef,
-  ])
+  const isSessionConversationActive = useSessionConversationKeyboardActive()
+  useDismissableLayer(
+    skillCompletion.isOpen && isSessionConversationActive,
+    skillCompletion.dismiss,
+    [skillCompletion.textareaRef, skillCompletion.suggestionsRef],
+  )
 
   useLayoutEffect(() => {
     const textarea = skillCompletion.textareaRef.current

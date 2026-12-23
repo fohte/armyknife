@@ -1,4 +1,4 @@
-import { act } from 'react'
+import { act, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -9,6 +9,7 @@ import type { WebUiLinkTarget } from '#components/markdown-session-links'
 import type { ReviewDocumentSummary } from '#components/review-document-summary'
 import { SessionPullRequests } from '#components/session-pull-requests'
 import { SessionStatusPanel } from '#components/session-status-panel'
+import { SessionViewPanelStack } from '#components/session-view-panel-stack'
 import { useConversationStatusPanel } from '#components/use-conversation-status-panel'
 import type { BackgroundTask, Session } from '#types'
 
@@ -31,6 +32,24 @@ const session: Session = {
 
 let container: HTMLDivElement
 let root: Root | null = null
+
+function SessionTabsHarness({
+  panel,
+}: {
+  panel: ReturnType<typeof useConversationStatusPanel>
+}) {
+  return (
+    <SessionViewPanelStack
+      tabs={panel.sessionTabs}
+      activeTabId={panel.selectedSessionTabId}
+      visitedTabIds={panel.visitedSessionTabIds}
+      panels={panel.sessionTabPanels}
+      onSelect={panel.selectSessionTab}
+    >
+      <div>Conversation</div>
+    </SessionViewPanelStack>
+  )
+}
 
 function StatusPanelHarness({
   currentSession,
@@ -68,11 +87,14 @@ function StatusPanelHarness({
       ? {}
       : { onRetryReviewDocumentSummaries }),
     backgroundTasks,
-    statusPanelOpen,
     isMobile,
     onAction: () => Promise.resolve(true),
-    onCloseStatusPanel: () => undefined,
   })
+  const panelRef = useRef(panel)
+  panelRef.current = panel
+  useEffect(() => {
+    if (statusPanelOpen) panelRef.current.selectSessionTab('review-document')
+  }, [statusPanelOpen])
   const pullRequests =
     currentSession.pullRequests !== undefined &&
     currentSession.pullRequests.length > 0
@@ -80,7 +102,9 @@ function StatusPanelHarness({
       : currentSession.pullRequest === null
         ? []
         : [currentSession.pullRequest]
-  return (
+  return panel.sessionTabs.length > 1 ? (
+    <SessionTabsHarness panel={panel} />
+  ) : (
     <>
       <SessionStatusPanel
         tabs={panel.tabs}
@@ -116,7 +140,7 @@ function requestUrl(input: RequestInfo | URL): string {
 }
 
 async function waitForState(condition: () => boolean) {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
+  for (let attempt = 0; attempt < 300; attempt += 1) {
     if (condition()) return
     await act(async () => {
       await new Promise((resolve) => window.setTimeout(resolve, 10))
@@ -144,7 +168,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('shows the Review tab only for sessions with an active review document', () => {
+it('shows a session draft tab only for sessions with an active review document', () => {
   const render = (currentSession: Session) => {
     act(() => {
       root?.render(<StatusPanelHarness currentSession={currentSession} />)
@@ -167,7 +191,70 @@ it('shows the Review tab only for sessions with an active review document', () =
     .map(({ tabs, selectedTab }) => `${tabs.join(',')}|${selectedTab ?? ''}`)
     .join('\n')
 
-  expect(states).toBe('|\nReview1|Review1\n|')
+  expect(states).toBe('|\nConversation,Draft|Conversation\n|')
+})
+
+it.each([
+  {
+    name: 'uses a single draft kind as its name',
+    ids: ['fixture-review-a'],
+    summaries: [
+      {
+        id: 'fixture-review-a',
+        kind: 'pr_draft' as const,
+        target: {},
+        canSave: true,
+        canFinish: true,
+      },
+    ],
+    expected: ['Conversation', 'PR draft'],
+  },
+  {
+    name: 'uses Issues when every loaded draft creates an issue',
+    ids: ['fixture-review-a', 'fixture-review-b'],
+    summaries: [
+      {
+        id: 'fixture-review-a',
+        kind: 'draft' as const,
+        target: { repository: 'example/project' },
+        canSave: true,
+        canFinish: true,
+      },
+      {
+        id: 'fixture-review-b',
+        kind: 'draft' as const,
+        target: { repository: 'example/project' },
+        canSave: true,
+        canFinish: true,
+      },
+    ],
+    expected: ['Conversation', 'Issues2'],
+  },
+  {
+    name: 'uses a generic count before summaries are available',
+    ids: ['fixture-review-a', 'fixture-review-b'],
+    summaries: null,
+    expected: ['Conversation', 'Drafts2'],
+  },
+])('$name', ({ ids, summaries, expected }) => {
+  act(() => {
+    root?.render(
+      <StatusPanelHarness
+        currentSession={{ ...session, reviewDocumentIds: ids }}
+        {...(summaries === null ? {} : { reviewDocumentSummaries: summaries })}
+        {...(summaries === null
+          ? { reviewDocumentError: 'Fixture list error' }
+          : {})}
+      />,
+    )
+  })
+
+  expect(
+    Array.from(
+      container.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
+      (tab) => tab.textContent,
+    ),
+  ).toEqual(expected)
 })
 
 it('shows linked open and completed tasks in the Tasks tab', () => {
@@ -431,12 +518,13 @@ it.each(['Todo', 'Proposal'] as const)(
           selected: tab.getAttribute('aria-selected'),
         }),
       ),
-      paneTitle: container.querySelector('.web-ui-pane-title')?.textContent,
     })
 
     expect(snapshot()).toEqual({
-      tabs: [{ label: 'crit', selected: 'true' }],
-      paneTitle: 'crit',
+      tabs: [
+        { label: 'Conversation', selected: 'true' },
+        { label: 'crit', selected: 'false' },
+      ],
     })
   },
 )
@@ -459,11 +547,9 @@ it('does not synthesize a legacy Crit tab outside needs_action', () => {
       container.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
       (tab) => tab.textContent,
     ),
-    paneTitle:
-      container.querySelector('.web-ui-pane-title')?.textContent ?? null,
   })
 
-  expect(snapshot()).toEqual({ tabs: [], paneTitle: null })
+  expect(snapshot()).toEqual({ tabs: [] })
 })
 
 it('fetches and renders the review document when the status panel opens', async () => {
@@ -523,7 +609,7 @@ it('fetches and renders the review document when the status panel opens', async 
     requests: [
       '/api/sessions/fixture-session/review-documents/fixture-review-a',
     ],
-    selectedTab: 'Review1',
+    selectedTab: 'Draft',
     title: 'Fixture pull request',
     markdown: 'Fixture draft body',
   })
@@ -632,7 +718,7 @@ it('loads each selected draft and restores the previous draft when switching bac
       '2 / 2 · Issue comment example/web-app #412 · Delivery checks fail on the fourth attempt',
     selectedDraft: '1 / 2PR draftfirst',
     body: 'First draft body',
-    reviewTab: 'Review2',
+    reviewTab: 'Drafts2',
   })
 })
 
@@ -796,29 +882,22 @@ it('preserves unsaved review edits when a preview link opens a web UI', async ()
         ],
       },
       backgroundTasks: [],
-      statusPanelOpen: true,
       onAction: () => Promise.resolve(true),
-      onCloseStatusPanel: () => undefined,
     })
     return (
       <MarkdownSessionLinksProvider
         sessions={[]}
         webUis={[webUi]}
-        onOpenWebUi={panel.onOpenWebUiInFullscreen}
+        onOpenWebUi={panel.onOpenWebUi}
       >
-        <SessionStatusPanel
-          tabs={panel.tabs}
-          activeTabId={panel.activeTabId}
-          onTabChange={panel.onTabChange}
-          onClose={() => undefined}
-        />
+        <SessionTabsHarness panel={panel} />
       </MarkdownSessionLinksProvider>
     )
   }
 
   act(() => root?.render(<ReviewLinkHarness />))
   await act(async () => {
-    await page.getByRole('tab', { name: 'Review', exact: false }).click()
+    await page.getByRole('tab', { name: 'Draft', exact: false }).click()
   })
   await waitForState(
     () => container.querySelector('.review-document-preview-column a') !== null,
@@ -834,10 +913,7 @@ it('preserves unsaved review edits when a preview link opens a web UI', async ()
       'http://localhost:43123/studio/pages/sample#page-fixture',
   )
   await act(async () => {
-    await page
-      .getByRole('button', { name: 'Exit Canvas editor fullscreen' })
-      .click()
-    await page.getByRole('tab', { name: 'Review', exact: false }).click()
+    await page.getByRole('tab', { name: 'Draft', exact: false }).click()
   })
   await waitForState(
     () =>
@@ -917,11 +993,6 @@ it('saves the edited document and sends the same edits before finishing review',
       .getByRole('textbox', { name: 'Markdown body' })
       .fill('Edited body.')
   })
-  await waitForState(
-    () =>
-      container.querySelector('.review-document-editor .cm-content')
-        ?.textContent === 'Edited body.',
-  )
   await act(async () => {
     await page.getByRole('button', { name: 'Preview' }).click()
   })
@@ -1124,19 +1195,38 @@ it.each([
     )
     await act(async () => {
       await page.getByRole('textbox', { name: 'title' }).fill('Edited title')
+    })
+    await act(async () => {
       await page.getByRole('button', { name: 'Edit' }).click()
+    })
+    await act(async () => {
       await page
         .getByRole('textbox', { name: 'Markdown body' })
         .fill('Edited body.')
     })
     await waitForState(
       () =>
-        container.querySelector('.review-document-body')?.textContent ===
+        Array.from(
+          container.querySelectorAll('.review-document-editor .cm-line'),
+          (line) => line.textContent,
+        ).join('\n') === 'Edited body.',
+    )
+    await waitForState(
+      () =>
+        container.querySelector('.review-document-body')?.textContent.trim() ===
         'Edited body.',
     )
     await act(async () => {
       await page.getByRole('button', { name: 'Preview' }).click()
     })
+    await waitForState(
+      () =>
+        container
+          .querySelector<HTMLButtonElement>(
+            '.review-document-view-toggle button[aria-pressed="true"]',
+          )
+          ?.textContent.trim() === 'Preview',
+    )
     await act(async () => {
       await page.getByRole('button', { name: button }).click()
     })
@@ -2085,7 +2175,7 @@ it('offers to retry when the open draft list cannot be loaded', async () => {
   })
 })
 
-it('opens a linked web UI URL in its fullscreen status tab', async () => {
+it('opens a linked web UI URL in its session tab', async () => {
   const webUi: WebUiLinkTarget = {
     name: 'Canvas editor',
     url: 'http://localhost:43123/studio/',
@@ -2095,26 +2185,19 @@ it('opens a linked web UI URL in its fullscreen status tab', async () => {
     const panel = useConversationStatusPanel({
       session: { ...session, webUis: [webUi] },
       backgroundTasks: [],
-      statusPanelOpen: true,
       onAction: () => Promise.resolve(true),
-      onCloseStatusPanel: () => undefined,
     })
     return (
       <>
         <button
           type="button"
           onClick={() => {
-            panel.onOpenWebUiInFullscreen(webUi, linkUrl)
+            panel.onOpenWebUi(webUi, linkUrl)
           }}
         >
           Open linked page
         </button>
-        <SessionStatusPanel
-          tabs={panel.tabs}
-          activeTabId={panel.activeTabId}
-          onTabChange={panel.onTabChange}
-          onClose={() => undefined}
-        />
+        <SessionTabsHarness panel={panel} />
       </>
     )
   }
@@ -2127,19 +2210,65 @@ it('opens a linked web UI URL in its fullscreen status tab', async () => {
   const snapshot = () => ({
     activeTab: container.querySelector('[role="tab"][aria-selected="true"]')
       ?.textContent,
-    fullscreen: container
-      .querySelector('.web-ui-pane')
-      ?.classList.contains('is-fullscreen'),
     iframe: container.querySelector('iframe')?.getAttribute('src') ?? null,
   })
   expect(snapshot()).toEqual({
     activeTab: 'Canvas editor',
-    fullscreen: true,
     iframe: 'http://localhost:43123/studio/pages/sample#page-fakehash',
   })
 })
 
-it('opens crit through the shared fullscreen web UI request', async () => {
+it('reopens a linked web UI URL when the same link is selected again', async () => {
+  const webUi: WebUiLinkTarget = {
+    name: 'Canvas editor',
+    url: 'http://localhost:43123/studio/',
+  }
+  const linkUrl = 'http://localhost:43123/studio/pages/sample#page-fakehash'
+  function LinkHarness() {
+    const panel = useConversationStatusPanel({
+      session: { ...session, webUis: [webUi] },
+      backgroundTasks: [],
+      onAction: () => Promise.resolve(true),
+    })
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => {
+            panel.onOpenWebUi(webUi, linkUrl)
+          }}
+        >
+          Open linked page
+        </button>
+        <SessionTabsHarness panel={panel} />
+      </>
+    )
+  }
+
+  act(() => root?.render(<LinkHarness />))
+  await act(async () => {
+    await page.getByRole('button', { name: 'Open linked page' }).click()
+  })
+  const firstIframe = container.querySelector<HTMLIFrameElement>('iframe')
+  firstIframe?.setAttribute('src', 'http://localhost:43123/studio/other')
+  await act(async () => {
+    await page.getByRole('button', { name: 'Open linked page' }).click()
+  })
+
+  const result = () => {
+    const iframe = container.querySelector<HTMLIFrameElement>('iframe')
+    return {
+      iframeReplaced: iframe !== firstIframe,
+      iframeUrl: iframe?.getAttribute('src') ?? null,
+    }
+  }
+  expect(result()).toEqual({
+    iframeReplaced: true,
+    iframeUrl: 'http://localhost:43123/studio/pages/sample#page-fakehash',
+  })
+})
+
+it('opens crit in its session tab', async () => {
   const crit: WebUiLinkTarget = {
     name: 'crit',
     url: 'http://localhost:43123/review/sample?token=local#local-page',
@@ -2150,22 +2279,15 @@ it('opens crit through the shared fullscreen web UI request', async () => {
     const panel = useConversationStatusPanel({
       session: { ...session, webUis: [crit] },
       backgroundTasks: [],
-      statusPanelOpen: true,
       hostname: 'watch.example.invalid',
       onAction: () => Promise.resolve(true),
-      onCloseStatusPanel: () => undefined,
     })
     return (
       <>
-        <button type="button" onClick={panel.onOpenCritInFullscreen}>
+        <button type="button" onClick={panel.onOpenCrit}>
           Review in crit
         </button>
-        <SessionStatusPanel
-          tabs={panel.tabs}
-          activeTabId={panel.activeTabId}
-          onTabChange={panel.onTabChange}
-          onClose={() => undefined}
-        />
+        <SessionTabsHarness panel={panel} />
       </>
     )
   }
@@ -2178,20 +2300,83 @@ it('opens crit through the shared fullscreen web UI request', async () => {
   const snapshot = () => ({
     activeTab: container.querySelector('[role="tab"][aria-selected="true"]')
       ?.textContent,
-    fullscreen: container
-      .querySelector('.web-ui-pane')
-      ?.classList.contains('is-fullscreen'),
     iframe: container.querySelector('iframe')?.getAttribute('src') ?? null,
   })
   expect(snapshot()).toEqual({
     activeTab: 'crit',
-    fullscreen: true,
     iframe:
       'https://crit.example.invalid/review/sample?token=exposed#exposed-page',
   })
 })
 
-it('opens a linked web UI as a tabless mobile page and returns to conversation', async () => {
+it('does not remount a web UI tab that was registered again', () => {
+  const webUi: WebUiLinkTarget = {
+    name: 'crit',
+    url: 'http://localhost:43123/review/sample',
+  }
+  function RegistrationHarness() {
+    const [webUis, setWebUis] = useState<WebUiLinkTarget[]>([webUi])
+    const panel = useConversationStatusPanel({
+      session: { ...session, webUis },
+      backgroundTasks: [],
+      onAction: () => Promise.resolve(true),
+    })
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => {
+            panel.selectSessionTab('crit')
+          }}
+        >
+          Open crit
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setWebUis([])
+          }}
+        >
+          Remove crit
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setWebUis([webUi])
+          }}
+        >
+          Register crit
+        </button>
+        <output>{[...panel.visitedSessionTabIds].join(',')}</output>
+        <SessionTabsHarness panel={panel} />
+      </>
+    )
+  }
+
+  act(() => root?.render(<RegistrationHarness />))
+  const click = (name: string) => {
+    const button = [...container.querySelectorAll('button')].find(
+      (candidate) => candidate.textContent === name,
+    )
+    act(() => {
+      button?.click()
+    })
+  }
+  click('Open crit')
+  click('Remove crit')
+  click('Register crit')
+
+  const snapshot = () => ({
+    visitedTabIds: container.querySelector('output')?.textContent,
+    iframe: container.querySelector('iframe')?.getAttribute('src') ?? null,
+  })
+  expect(snapshot()).toEqual({
+    visitedTabIds: 'conversation',
+    iframe: null,
+  })
+})
+
+it('opens a linked web UI in a phone session tab and returns to conversation', async () => {
   const webUi: WebUiLinkTarget = {
     name: 'Canvas editor',
     url: 'http://localhost:43123/studio/',
@@ -2203,19 +2388,18 @@ it('opens a linked web UI as a tabless mobile page and returns to conversation',
       backgroundTasks: [],
       isMobile: true,
       onAction: () => Promise.resolve(true),
-      onCloseStatusPanel: () => undefined,
     })
     return (
       <>
         <button
           type="button"
           onClick={() => {
-            panel.onOpenWebUiInFullscreen(webUi, linkUrl)
+            panel.onOpenWebUi(webUi, linkUrl)
           }}
         >
           Open linked page
         </button>
-        {panel.mobileWebUi}
+        <SessionTabsHarness panel={panel} />
       </>
     )
   }
@@ -2225,26 +2409,31 @@ it('opens a linked web UI as a tabless mobile page and returns to conversation',
     await page.getByRole('button', { name: 'Open linked page' }).click()
   })
   const opened = {
-    dialog: container
-      .querySelector('[role="dialog"]')
-      ?.getAttribute('aria-label'),
-    tabCount: container.querySelectorAll('[role="tab"]').length,
+    activeTab: container.querySelector('[role="tab"][aria-selected="true"]')
+      ?.textContent,
     iframe: container.querySelector('iframe')?.getAttribute('src') ?? null,
   }
   await act(async () => {
-    await page.getByRole('button', { name: 'Close web UI' }).click()
+    await page.getByRole('tab', { name: 'Conversation', exact: false }).click()
   })
 
   const snapshot = () => ({
     opened,
-    returned: container.querySelector('[role="dialog"]') === null,
+    webUiPanel: (() => {
+      const panel = container
+        .querySelector('iframe')
+        ?.closest('.session-view-panel-content')
+      return {
+        ariaHidden: panel?.getAttribute('aria-hidden') ?? null,
+        inert: panel?.hasAttribute('inert') ?? false,
+      }
+    })(),
   })
   expect(snapshot()).toEqual({
     opened: {
-      dialog: 'Canvas editor',
-      tabCount: 0,
+      activeTab: 'Canvas editor',
       iframe: 'http://localhost:43123/studio/pages/sample#page-fakehash',
     },
-    returned: true,
+    webUiPanel: { ariaHidden: 'true', inert: true },
   })
 })

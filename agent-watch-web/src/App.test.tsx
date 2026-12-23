@@ -3485,7 +3485,7 @@ it('restores the desktop navigation width after keyboard resizing', () => {
   })
 })
 
-it('shows crit in the mobile status panel without changing desktop layout', () => {
+it('keeps the crit tab available on mobile without changing the desktop layout', () => {
   renderApp()
   publishSessions({
     revision: 1,
@@ -3506,6 +3506,7 @@ it('shows crit in the mobile status panel without changing desktop layout', () =
       .querySelector<HTMLButtonElement>('.conversation-status-panel-toggle')
       ?.click()
   })
+  clickButton('#session-view-tab-crit')
   const desktopIframeCount = container.querySelectorAll('iframe').length
   const desktopResizers = Array.from(
     container.querySelectorAll<HTMLElement>('[role="separator"]'),
@@ -3514,6 +3515,7 @@ it('shows crit in the mobile status panel without changing desktop layout', () =
   act(() => {
     setMobileViewport(true)
   })
+  clickButton('#session-view-tab-crit')
 
   const snapshot = () => ({
     guidance: container.querySelector('.mobile-review-note')?.textContent,
@@ -3566,12 +3568,14 @@ it('updates the crit frame when keyboard navigation selects another review', () 
       .querySelector<HTMLButtonElement>('.conversation-status-panel-toggle')
       ?.click()
   })
+  clickButton('#session-view-tab-crit')
   const firstSrc = container
     .querySelector<HTMLIFrameElement>('.web-ui-pane iframe')
     ?.getAttribute('src')
   act(() => {
     dispatchKey(window, 'j')
   })
+  clickButton('#session-view-tab-crit')
 
   const snapshot = () => ({
     firstSrc,

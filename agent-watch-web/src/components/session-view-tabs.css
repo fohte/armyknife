@@ -1,0 +1,64 @@
+.session-view-tabs {
+  box-sizing: border-box;
+  display: flex;
+  height: 40px;
+  min-height: 40px;
+  flex: 0 0 40px;
+  gap: 22px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0 24px;
+  border-bottom: 1px solid #2a2a2a;
+  background: #0a0a0a;
+  scrollbar-width: none;
+}
+
+.session-view-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.session-view-tab {
+  display: inline-flex;
+  height: 100%;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 0;
+  background: transparent;
+  color: #a1a1aa;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.session-view-tab[aria-selected='true'] {
+  border-bottom-color: #fafafa;
+  color: #fafafa;
+  font-weight: 700;
+}
+
+.session-view-tab:focus-visible {
+  outline: 2px solid #fbbf24;
+  outline-offset: -3px;
+}
+
+.session-view-tab-count {
+  color: #fbbf24;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.conversation-pane[data-mobile='true'] .session-view-tabs {
+  height: 44px;
+  min-height: 44px;
+  flex-basis: 44px;
+  gap: 20px;
+  padding: 0 16px;
+}
+
+.conversation-pane[data-mobile='true'] .session-view-tab {
+  font-size: 14px;
+}

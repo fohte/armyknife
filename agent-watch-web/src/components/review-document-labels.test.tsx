@@ -25,7 +25,7 @@ function Harness({
   const [labels, setLabels] = useState(['settings'])
   return (
     <div
-      className="session-status-panel"
+      className="session-review-panel"
       data-size={size}
       onKeyDown={(event) => {
         parentKeyEvents.push(event.key)

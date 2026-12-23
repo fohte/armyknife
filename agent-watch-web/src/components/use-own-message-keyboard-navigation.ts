@@ -3,16 +3,18 @@ import { useEffect } from 'react'
 import { conversationMessageHighlightDurationMs } from '#components/use-conversation-message-highlight'
 
 type UseOwnMessageKeyboardNavigationOptions = {
+  isConversationTabActive: boolean
   isMobile: boolean
   scrollRef: { current: HTMLDivElement | null }
 }
 
 export function useOwnMessageKeyboardNavigation({
+  isConversationTabActive,
   isMobile,
   scrollRef,
 }: UseOwnMessageKeyboardNavigationOptions) {
   useEffect(() => {
-    if (isMobile) return
+    if (isMobile || !isConversationTabActive) return
 
     let highlightedMessage: HTMLElement | null = null
     let highlightTimeout: number | undefined
@@ -103,5 +105,5 @@ export function useOwnMessageKeyboardNavigation({
       window.removeEventListener('keydown', onKeyDown)
       clearHighlight()
     }
-  }, [isMobile, scrollRef])
+  }, [isConversationTabActive, isMobile, scrollRef])
 }

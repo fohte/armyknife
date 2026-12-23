@@ -1,16 +1,18 @@
 import { useEffect } from 'react'
 
 type UseConversationMessageKeyboardNavigationOptions = {
+  isConversationTabActive: boolean
   isMobile: boolean
   scrollRef: { current: HTMLDivElement | null }
 }
 
 export function useConversationMessageKeyboardNavigation({
+  isConversationTabActive,
   isMobile,
   scrollRef,
 }: UseConversationMessageKeyboardNavigationOptions) {
   useEffect(() => {
-    if (isMobile) return
+    if (isMobile || !isConversationTabActive) return
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (
@@ -90,5 +92,5 @@ export function useConversationMessageKeyboardNavigation({
     return () => {
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [isMobile, scrollRef])
+  }, [isConversationTabActive, isMobile, scrollRef])
 }

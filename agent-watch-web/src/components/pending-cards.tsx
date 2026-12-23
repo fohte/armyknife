@@ -4,7 +4,6 @@ import '#components/pending-cards-phone.css'
 import { Button } from '@fohte/ui/button'
 import { X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 
 import type {
   CommandOutputRefresh,
@@ -24,13 +23,13 @@ import {
   titleOf,
 } from '#components/pending-cards-model'
 import type { PermissionRequestIdentity } from '#components/permission-card'
+import { useSessionConversationKeyboardActive } from '#components/session-conversation-keyboard-context'
 import { useSessionElapsedStore } from '#components/session-elapsed-context'
 import { useFoldedPendingCards } from '#components/use-folded-pending-cards'
 import {
   usePendingCardSelection,
   useRequestedPendingCard,
 } from '#components/use-pending-card-selection'
-import { WebUiPane } from '#components/web-ui-pane'
 import { useTextFieldFocused } from '#mobile-layout'
 import type { PendingCard, Session, SessionActions } from '#types'
 
@@ -59,6 +58,7 @@ type PendingCardsProps = {
     targetSessionId?: string,
   ) => Promise<boolean>
   onSelectSession: (id: string) => void
+  onOpenSessionTab?: (sessionId: string, tabId: string) => void
   onCardEditingChange: (editing: boolean) => void
   onCommandExecuted?: CommandOutputRefresh
   onCommandStarted?: CommandOutputStart
@@ -80,19 +80,18 @@ export function PendingCards({
   actionsReady,
   onAction,
   onSelectSession,
+  onOpenSessionTab,
   onCardEditingChange,
   onCommandExecuted,
   onCommandStarted,
 }: PendingCardsProps) {
+  const sessionConversationKeyboardActive =
+    useSessionConversationKeyboardActive()
   const elapsedStore = useSessionElapsedStore()
   const reviews = hiddenReviews
     ? []
     : pendingReviews(sessions, session.id, elapsedStore)
   const [open, setOpen] = useState(defaultOpen)
-  const [crit, setCrit] = useState<{
-    url: string
-    exposedUrl: string | null
-  } | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const lineRef = useRef<HTMLButtonElement>(null)
   const [editingKey, setEditingKey] = useState<string | null>(null)
@@ -164,9 +163,10 @@ export function PendingCards({
   }, [editingKey, expandedKey, onCardEditingChange, open])
 
   useEffect(() => {
-    if (!open || isMobile || crit !== null) return
+    if (!open || isMobile) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (
+        !sessionConversationKeyboardActive ||
         event.key !== 'Escape' ||
         event.isComposing ||
         (event.target instanceof Element &&
@@ -187,7 +187,7 @@ export function PendingCards({
     return () => {
       document.removeEventListener('keydown', onKeyDown, true)
     }
-  }, [crit, isMobile, onCardEditingChange, open])
+  }, [isMobile, onCardEditingChange, open, sessionConversationKeyboardActive])
 
   const changeEditing = (key: string | null) => {
     setEditingKey(key)
@@ -220,7 +220,9 @@ export function PendingCards({
         setSelectionKey(key)
         setOpen(true)
       }}
-      onOpenCrit={setCrit}
+      onOpenCrit={(review) => {
+        onOpenSessionTab?.(review.id, 'crit')
+      }}
       onEditingChange={changeEditing}
       session={session}
       actions={actions}
@@ -301,7 +303,7 @@ export function PendingCards({
               </div>
             ) : null}
           </div>
-          {open && isMobile && crit === null ? (
+          {open && isMobile ? (
             <MobileSheet
               label={head}
               className={`pending-cards-sheet${isOnlyLater ? ' pending-cards-sheet--later-only' : ''}`}
@@ -331,22 +333,6 @@ export function PendingCards({
           ) : null}
         </>
       )}
-      {crit === null
-        ? null
-        : createPortal(
-            <WebUiPane
-              name="crit"
-              url={crit.url}
-              exposedUrl={crit.exposedUrl}
-              size={isMobile ? 'phone' : 'desktop'}
-              defaultFullscreen
-              closeOnExitFullscreen
-              onClose={() => {
-                setCrit(null)
-              }}
-            />,
-            document.querySelector('.agent-watch-shell') ?? document.body,
-          )}
     </>
   )
 }

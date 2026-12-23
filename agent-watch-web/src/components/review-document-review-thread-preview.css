@@ -159,31 +159,31 @@
   opacity: 0.6;
 }
 
-.session-status-panel[data-size='phone'] .review-document-thread-resolve {
+.session-review-panel[data-size='phone'] .review-document-thread-resolve {
   min-height: 44px;
   font-size: 12.5px;
 }
 
-.session-status-panel[data-size='phone'] .review-document-thread-resolve input {
+.session-review-panel[data-size='phone'] .review-document-thread-resolve input {
   width: 20px;
   height: 20px;
 }
 
-.session-status-panel[data-size='phone']
+.session-review-panel[data-size='phone']
   .review-document-thread-reply
   textarea {
   min-height: 40px;
   font-size: 16px;
 }
 
-.session-status-panel[data-size='phone'] .review-document-thread-diff {
+.session-review-panel[data-size='phone'] .review-document-thread-diff {
   font-size: 12px;
 }
 
-.session-status-panel[data-size='phone'] .review-document-thread-comment-body {
+.session-review-panel[data-size='phone'] .review-document-thread-comment-body {
   font-size: 15px;
 }
 
-.session-status-panel[data-size='phone'] .review-document-thread-reply {
+.session-review-panel[data-size='phone'] .review-document-thread-reply {
   font-size: 12.5px;
 }

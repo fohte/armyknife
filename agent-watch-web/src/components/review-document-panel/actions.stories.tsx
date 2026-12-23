@@ -55,7 +55,7 @@ const newIssueDraft: ReviewDocumentSummary = {
 
 const viewport = (Story: ComponentType) => (
   <div
-    className="session-status-panel"
+    className="session-review-panel"
     data-size="desktop"
     style={{ width: '640px', minHeight: '120px', display: 'flex' }}
   >

@@ -15,6 +15,7 @@ import { ReferencesAsWritten } from '#components/markdown-reference-links'
 import { ResizableColumns } from '#components/resizable-columns'
 import { ReviewDocumentFocus } from '#components/review-document-focus'
 import { SessionStatusPanel } from '#components/session-status-panel'
+import type { SessionTabReference } from '#components/session-view-tabs'
 import { useConversationCards } from '#components/use-conversation-cards'
 import type { LinkedConversationMessage } from '#components/use-conversation-message-highlight'
 import { useConversationPaneActions } from '#components/use-conversation-pane-actions'
@@ -23,6 +24,7 @@ import { useConversationPaneOperation } from '#components/use-conversation-pane-
 import { useConversationPanePendingPermissionActions } from '#components/use-conversation-pane-pending-permission-actions'
 import { useConversationPaneResumeRetry } from '#components/use-conversation-pane-resume-retry'
 import { useConversationPaneTerminalAction } from '#components/use-conversation-pane-terminal-action'
+import { useConversationSessionTabs } from '#components/use-conversation-session-tabs'
 import { useConversationStatusPanel } from '#components/use-conversation-status-panel'
 import { useLinkedMessageMissingNotice } from '#components/use-linked-message-missing-notice'
 import { useReviewDocumentSummaries } from '#components/use-review-document-summaries'
@@ -58,6 +60,10 @@ type ConversationPaneProps = {
   refreshKey: number
   linkedMessage?: LinkedConversationMessage | null
   onSelectSession: (id: string) => void
+  onOpenSessionTab?: (sessionId: string, tabId: string) => void
+  onSessionViewChange?: (sessionId: string, tabId: string) => void
+  sessionTabRequest?: SessionTabReference | null
+  onSessionTabRequestHandled?: () => void
   onSelectMessage?: (sessionId: string, messageId: string) => void
   isMobile?: boolean
   statusPanelOpen?: boolean
@@ -95,6 +101,10 @@ export function ConversationPane({
   refreshKey,
   linkedMessage = null,
   onSelectSession,
+  onOpenSessionTab,
+  onSessionViewChange,
+  sessionTabRequest = null,
+  onSessionTabRequestHandled,
   onSelectMessage,
   isMobile = false,
   statusPanelOpen = false,
@@ -335,12 +345,16 @@ export function ConversationPane({
   } = useReviewDocumentSummaries(session)
   const {
     activeTabId,
+    sessionTabs,
+    sessionTabPanels,
+    selectedSessionTabId,
+    visitedSessionTabIds,
+    selectSessionTab,
     isReviewFocusOpen,
     reviewFocusBody,
     onCloseReviewFocus,
-    onOpenCritInFullscreen,
-    onOpenWebUiInFullscreen,
-    mobileWebUi,
+    onOpenCrit,
+    onOpenWebUi,
     onTabChange,
     tabs: panelTabs,
     pullRequestListTarget,
@@ -356,11 +370,26 @@ export function ConversationPane({
     onSessionTreeViewStateChange: (state) =>
       onSessionTreeViewStateChange?.(session.id, state),
     onSelectSession,
-    statusPanelOpen,
-    onOpenStatusPanel: onToggleStatusPanel,
     isMobile,
-    onAction,
+    statusPanelOpen,
     onCloseStatusPanel,
+    onAction,
+  })
+  const { openSessionView, openCrit, openWebUi } = useConversationSessionTabs({
+    sessionId: session.id,
+    sessionTabs,
+    selectedSessionTabId,
+    selectSessionTab,
+    isMobile,
+    statusPanelOpen,
+    onCloseStatusPanel,
+    sessionTabRequest,
+    ...(onSessionTabRequestHandled === undefined
+      ? {}
+      : { onSessionTabRequestHandled }),
+    ...(onSessionViewChange === undefined ? {} : { onSessionViewChange }),
+    onOpenCrit,
+    onOpenWebUi,
   })
   const statusPanel = statusPanelOpen ? (
     <SessionStatusPanel
@@ -440,14 +469,11 @@ export function ConversationPane({
       onRewind={onRewind}
       onOpenInTerminal={onOpenInTerminal}
       onSelectSession={selectLinkedSession}
-      onReviewInCrit={() => {
-        onOpenCritInFullscreen()
-        if (!statusPanelOpen) onToggleStatusPanel()
-      }}
+      {...(onOpenSessionTab === undefined ? {} : { onOpenSessionTab })}
+      onReviewInCrit={openCrit}
       reviewDocumentSummaries={reviewDocumentSummaries}
       onOpenDrafts={() => {
-        onTabChange('review-document')
-        if (!statusPanelOpen) onToggleStatusPanel()
+        openSessionView('review-document')
       }}
       onOpenTasks={() => {
         onTabChange('tasks')
@@ -459,7 +485,11 @@ export function ConversationPane({
       mobileStatusPanel={statusPanel}
       pullRequestListTarget={pullRequestListTarget}
       mobileNavOpen={mobileNavOpen}
-      mobileWebUi={mobileWebUi}
+      sessionTabs={sessionTabs}
+      activeSessionTabId={selectedSessionTabId}
+      visitedSessionTabIds={visitedSessionTabIds}
+      sessionTabPanels={sessionTabPanels}
+      onSessionTabChange={openSessionView}
       onBack={onBack}
       {...(onOpenNavigation === undefined ? {} : { onOpenNavigation })}
       onLater={onLater}
@@ -502,8 +532,7 @@ export function ConversationPane({
         : { onSelectMessage, onSelectCard: cards.selectCard })}
       webUis={session.webUis ?? []}
       onOpenWebUi={(webUi, url) => {
-        onOpenWebUiInFullscreen(webUi, url)
-        if (!isMobile && !statusPanelOpen) onToggleStatusPanel()
+        openWebUi(webUi, url)
       }}
     >
       <BackgroundTaskElapsedStartedAtProvider value={messagesLoadedAt}>

@@ -8,6 +8,10 @@ import { page, userEvent } from 'vitest/browser'
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { PendingCards } from '#components/pending-cards'
 import { sessionWaitingForCritReview } from '#components/pending-cards-fixtures.test'
+import {
+  selectWebUiTab,
+  SessionTabHarness,
+} from '#components/session-view-tab-fixtures.test'
 import { clearSessionAttachments } from '#components/use-attachments'
 import {
   createReferencedItemStores,
@@ -262,10 +266,20 @@ function props(
   }
 }
 
-function render(componentProps: ComponentProps<typeof PendingCards>) {
+function render(
+  componentProps: ComponentProps<typeof PendingCards>,
+  withSessionTabs = false,
+) {
   root ??= createRoot(container)
   act(() => {
-    root?.render(<PendingCards {...componentProps} />)
+    const pendingCards = <PendingCards {...componentProps} />
+    root?.render(
+      withSessionTabs ? (
+        <SessionTabHarness>{pendingCards}</SessionTabHarness>
+      ) : (
+        pendingCards
+      ),
+    )
   })
 }
 
@@ -1353,27 +1367,19 @@ it('opens the list on the requested row, also after it has been closed', async (
   })
 })
 
-it('opens the child crit review from its pending row', async () => {
-  render(props({ sessions: [childReview], cards: [], defaultOpen: true }))
+it('opens the child session crit tab from its pending row', async () => {
+  const onOpenSessionTab = vi.fn()
+  render(
+    props({
+      sessions: [childReview],
+      cards: [],
+      defaultOpen: true,
+      onOpenSessionTab,
+    }),
+  )
   await click('.pending-card-review-open')
 
-  expect(
-    document
-      .querySelector('.web-ui-pane.is-fullscreen iframe')
-      ?.getAttribute('src'),
-  ).toBe(`http://${location.hostname}:4100/${childReview.id}`)
-})
-
-it('keeps an opened crit pane mounted when its review leaves the list', async () => {
-  render(props({ sessions: [childReview], cards: [], defaultOpen: true }))
-  await click('.pending-card-review-open')
-  render(props({ sessions: [], cards: [] }))
-
-  expect(
-    document
-      .querySelector('.web-ui-pane.is-fullscreen iframe')
-      ?.getAttribute('src'),
-  ).toBe(`http://${location.hostname}:4100/${childReview.id}`)
+  expect(onOpenSessionTab.mock.calls).toEqual([[childReview.id, 'crit']])
 })
 
 it('closes the desktop list with Escape and returns focus to the line', async () => {
@@ -1402,6 +1408,28 @@ it('closes the desktop list with Escape and returns focus to the line', async ()
     rowsOnly: true,
     focusReturned: true,
   })
+})
+
+it('leaves the desktop list open when Escape is pressed on a web UI tab', () => {
+  render(props({ defaultOpen: true }), true)
+  selectWebUiTab(container)
+
+  const event = new KeyboardEvent('keydown', {
+    key: 'Escape',
+    bubbles: true,
+    cancelable: true,
+  })
+  act(() => {
+    document.body.dispatchEvent(event)
+  })
+
+  function actual() {
+    return {
+      listOpen: document.querySelector('.pending-cards-list') !== null,
+      defaultPrevented: event.defaultPrevented,
+    }
+  }
+  expect(actual()).toEqual({ listOpen: true, defaultPrevented: false })
 })
 
 it.each([

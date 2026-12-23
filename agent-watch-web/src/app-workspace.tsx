@@ -1,6 +1,7 @@
 import { useRef } from 'react'
 
 import { AppWorkspaceLaterOverlays } from '#app-workspace-later-overlays'
+import { openMessageFromWorkspace } from '#app-workspace-message-navigation'
 import { AppWorkspaceSessionConfirmations } from '#app-workspace-session-confirmations'
 import type { AppWorkspaceProps } from '#app-workspace-types'
 import { AgentWatchNav } from '#components/agent-watch-nav'
@@ -158,6 +159,17 @@ export function AppWorkspace({
           showMobileConversation={state.showMobileConversation}
           inboxCollapsed={state.inboxCollapsed}
           statusPanelOpen={state.statusPanelOpen}
+          sessionTabRequest={state.sessionTabRequest}
+          onSessionViewChange={(sessionId, tabId) => {
+            actions.setActiveSessionView((current) =>
+              current?.sessionId === sessionId && current.tabId === tabId
+                ? current
+                : { sessionId, tabId },
+            )
+          }}
+          onSessionTabRequestHandled={() => {
+            actions.setSessionTabRequest(null)
+          }}
           mobileNavOpen={state.mobileNavOpen}
           onOpenNavigation={() => {
             actions.setMobileNavOpen(true)
@@ -194,7 +206,25 @@ export function AppWorkspace({
             }
             actions.selectSession(id)
           }}
-          onSelectMessage={actions.openMessageFromNavigation}
+          onOpenSessionTab={(id, tabId) => {
+            if (!actions.orderedSessions.some((session) => session.id === id)) {
+              return
+            }
+            actions.setSessionTabRequest({ sessionId: id, tabId })
+            if (state.newSessionMode === 'form') {
+              actions.switchFromNewSessionToSession(id, false)
+              return
+            }
+            actions.selectSession(id)
+          }}
+          onSelectMessage={(sessionId, messageId) => {
+            openMessageFromWorkspace(
+              sessionId,
+              messageId,
+              actions.setSessionTabRequest,
+              actions.openMessageFromNavigation,
+            )
+          }}
           composerFocusRequest={state.composerFocusRequest}
           onComposerFocusRequestHandled={actions.onComposerFocusRequestHandled}
           mobileUpdateNotice={mobileUpdateNotice}

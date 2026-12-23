@@ -24,7 +24,7 @@ pub struct AddArgs {
     /// Local HTTP URL, including its port.
     pub url: String,
 
-    /// Name shown in the watch-web status panel.
+    /// Name shown in the watch-web session tabs.
     #[arg(long)]
     pub name: String,
 }

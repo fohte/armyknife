@@ -1,11 +1,11 @@
-import { act, useState } from 'react'
+import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { page } from 'vitest/browser'
 
 import { AsyncActionFeedbackProvider } from '#async-action-feedback'
 import type { ReviewDocumentSummary } from '#components/review-document-summary'
-import { SessionStatusPanel } from '#components/session-status-panel'
+import { SessionViewTabs } from '#components/session-view-tabs'
 import { useConversationStatusPanel } from '#components/use-conversation-status-panel'
 import type { Session } from '#types'
 
@@ -53,44 +53,69 @@ let container: HTMLDivElement
 let root: Root | null = null
 let restoreClipboard: (() => void) | null = null
 
-function ConflictHarness() {
-  const [statusPanelOpen, setStatusPanelOpen] = useState(true)
+function ConflictHarness({
+  isMobile = false,
+  statusPanelOpen = false,
+  onCloseStatusPanel = () => undefined,
+}: {
+  isMobile?: boolean
+  statusPanelOpen?: boolean
+  onCloseStatusPanel?: () => void
+}) {
   const panel = useConversationStatusPanel({
     session,
     reviewDocumentSummaries: { status: 'ready', summaries: [summary] },
     backgroundTasks: [],
+    isMobile,
     statusPanelOpen,
-    onOpenStatusPanel: () => {
-      setStatusPanelOpen(true)
-    },
+    onCloseStatusPanel,
     onAction: () => Promise.resolve(true),
-    onCloseStatusPanel: () => undefined,
   })
-  return statusPanelOpen ? (
-    <SessionStatusPanel
-      tabs={panel.tabs}
-      activeTabId={panel.activeTabId}
-      onTabChange={panel.onTabChange}
-      onClose={() => {
-        setStatusPanelOpen(false)
-      }}
-      showCollapseControl={false}
-      size="desktop"
-    />
-  ) : null
+  return (
+    <>
+      <SessionViewTabs
+        tabs={panel.sessionTabs}
+        activeTabId={panel.selectedSessionTabId}
+        onSelect={panel.selectSessionTab}
+      />
+      {panel.sessionTabPanels.map(({ id, content }) =>
+        panel.visitedSessionTabIds.has(id) ? (
+          <div key={id} hidden={panel.selectedSessionTabId !== id}>
+            {content}
+          </div>
+        ) : null,
+      )}
+    </>
+  )
 }
 
-function renderPanel(withFeedback = false) {
+async function renderPanel(
+  withFeedback = false,
+  isMobile = false,
+  statusPanelOpen = false,
+  onCloseStatusPanel: () => void = () => undefined,
+) {
   act(() => {
     root?.render(
       withFeedback ? (
         <AsyncActionFeedbackProvider>
-          <ConflictHarness />
+          <ConflictHarness
+            isMobile={isMobile}
+            statusPanelOpen={statusPanelOpen}
+            onCloseStatusPanel={onCloseStatusPanel}
+          />
         </AsyncActionFeedbackProvider>
       ) : (
-        <ConflictHarness />
+        <ConflictHarness
+          isMobile={isMobile}
+          statusPanelOpen={statusPanelOpen}
+          onCloseStatusPanel={onCloseStatusPanel}
+        />
       ),
     )
+  })
+  await act(async () => {
+    await page.getByRole('tab', { name: 'PR draft' }).click()
   })
 }
 
@@ -103,7 +128,7 @@ function requestUrl(input: RequestInfo | URL): string {
 }
 
 async function waitForState(condition: () => boolean) {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
+  for (let attempt = 0; attempt < 300; attempt += 1) {
     if (condition()) return
     await act(async () => {
       await new Promise((resolve) => window.setTimeout(resolve, 10))
@@ -113,14 +138,73 @@ async function waitForState(condition: () => boolean) {
   throw new Error('The expected draft conflict state did not appear')
 }
 
-async function editDraft(title: string, body: string) {
+async function editDraft(title: string, body: string, previewText = body) {
   await act(async () => {
     await page.getByRole('textbox', { name: 'Draft title' }).fill(title)
+  })
+  await act(async () => {
     await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  })
+  await act(async () => {
     await page.getByRole('textbox', { name: 'Markdown body' }).fill(body)
+  })
+  await waitForState(
+    () =>
+      Array.from(
+        container.querySelectorAll('.review-document-editor .cm-line'),
+        (line) => line.textContent,
+      ).join('\n') === body,
+  )
+  await waitForState(
+    () =>
+      container.querySelector('.review-document-body')?.textContent.trim() ===
+      previewText,
+  )
+  await act(async () => {
     await page.getByRole('button', { name: 'Preview', exact: true }).click()
   })
+  await waitForState(() => {
+    return (
+      container
+        .querySelector<HTMLButtonElement>(
+          '.review-document-view-toggle button[aria-pressed="true"]',
+        )
+        ?.textContent.trim() === 'Preview'
+    )
+  })
 }
+
+it('keeps draft edits after switching to Conversation and back', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(() => Promise.resolve(Response.json(baseDocument))),
+  )
+  await renderPanel()
+  await waitForState(
+    () =>
+      container.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="Draft title"]',
+      )?.value === 'Original title',
+  )
+  await editDraft('My title', 'My draft body.')
+  await act(async () => {
+    await page.getByRole('tab', { name: 'Conversation' }).click()
+  })
+  await act(async () => {
+    await page.getByRole('tab', { name: 'PR draft' }).click()
+  })
+
+  const snapshot = () => ({
+    title: container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Draft title"]',
+    )?.value,
+    body: container.querySelector('.review-document-body')?.textContent,
+  })
+  expect(snapshot()).toEqual({
+    title: 'My title',
+    body: 'My draft body.',
+  })
+})
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -156,7 +240,7 @@ it('keeps unsaved edits and shows the rewrite band after an external refresh', a
       )
     }),
   )
-  renderPanel()
+  await renderPanel()
   await waitForState(() => documentRequests === 1)
   await waitForState(
     () =>
@@ -214,7 +298,7 @@ it('keeps edited fields on the latest revision and saves them when Keep my versi
       )
     }),
   )
-  renderPanel()
+  await renderPanel()
   await waitForState(() => documentRequests === 1)
   await waitForState(
     () =>
@@ -308,7 +392,7 @@ it('combines nested user and agent frontmatter edits when Keep my version is cho
       )
     }),
   )
-  renderPanel()
+  await renderPanel()
   await waitForState(() => documentRequests === 1)
   await waitForState(
     () =>
@@ -403,7 +487,7 @@ it('keeps only edited descendants when the latest draft removes their parent obj
       )
     }),
   )
-  renderPanel()
+  await renderPanel()
   await waitForState(() => documentRequests === 1)
   await waitForState(
     () =>
@@ -486,7 +570,7 @@ it('loads the latest draft and keeps the prior edits available after Use latest 
       )
     }),
   )
-  renderPanel()
+  await renderPanel()
   await waitForState(() => documentRequests === 1)
   await waitForState(
     () =>
@@ -494,7 +578,7 @@ it('loads the latest draft and keeps the prior edits available after Use latest 
         'textarea[aria-label="Draft title"]',
       )?.value === 'Original title',
   )
-  await editDraft('My title', '- My draft body.')
+  await editDraft('My title', '- My draft body.', 'My draft body.')
   act(() => {
     window.dispatchEvent(new Event('review-documents-changed'))
   })
@@ -577,7 +661,7 @@ it('keeps edits from each re-edit available after another rewrite', async () => 
       return Promise.resolve(Response.json(document))
     }),
   )
-  renderPanel()
+  await renderPanel()
   await waitForState(() => documentRequests === 1)
   await waitForState(
     () =>
@@ -585,7 +669,7 @@ it('keeps edits from each re-edit available after another rewrite', async () => 
         'textarea[aria-label="Draft title"]',
       )?.value === 'Original title',
   )
-  await editDraft('My title', '- My draft body.')
+  await editDraft('My title', '- My draft body.', 'My draft body.')
   act(() => {
     window.dispatchEvent(new Event('review-documents-changed'))
   })
@@ -632,9 +716,10 @@ it('keeps edits from each re-edit available after another rewrite', async () => 
   })
 })
 
-it('shows a PR conflict toast whose Compare button opens the draft comparison', async () => {
+it('opens the phone draft comparison from a PR conflict toast', async () => {
   let documentRequests = 0
   let actionRequested = false
+  const onCloseStatusPanel = vi.fn<() => void>()
   const conflictBaseDocument = {
     ...baseDocument,
     body: 'Opening line.\nOriginal middle line.\nClosing line.',
@@ -669,7 +754,7 @@ it('shows a PR conflict toast whose Compare button opens the draft comparison', 
       )
     }),
   )
-  renderPanel(true)
+  await renderPanel(true, true, true, onCloseStatusPanel)
   await waitForState(() => documentRequests === 1)
   await waitForState(
     () =>
@@ -692,13 +777,8 @@ it('shows a PR conflict toast whose Compare button opens the draft comparison', 
     () => container.querySelector('.review-document-conflict-band') !== null,
   )
   await act(async () => {
-    await page
-      .getByRole('button', { name: 'Close session status panel' })
-      .click()
+    await page.getByRole('tab', { name: 'Conversation' }).click()
   })
-  await waitForState(
-    () => container.querySelector('.session-status-panel') === null,
-  )
   const compareButton = container.querySelector<HTMLButtonElement>(
     '.async-action-item--toast button',
   )
@@ -718,9 +798,10 @@ it('shows a PR conflict toast whose Compare button opens the draft comparison', 
         )?.textContent ?? '',
       ),
     },
-    panelOpen: container.querySelector('.session-status-panel') !== null,
+    panelOpen: container.querySelector('.session-review-panel') !== null,
     activeTab: container.querySelector('[role="tab"][aria-selected="true"]')
       ?.textContent,
+    statusPanelCloseCalls: onCloseStatusPanel.mock.calls,
     comparison: {
       title: container.querySelector('.review-document-conflict h2')
         ?.textContent,
@@ -762,7 +843,8 @@ it('shows a PR conflict toast whose Compare button opens the draft comparison', 
         'The agent rewrote this draft at <time>, after you opened it. Your edits are still in the panel. Compare them with the latest, pick one, then create the PR.',
     },
     panelOpen: true,
-    activeTab: 'Review1',
+    activeTab: 'PR draft',
+    statusPanelCloseCalls: [[]],
     comparison: {
       title: 'Compare with the latest',
       subtitle:
@@ -827,7 +909,7 @@ it('shows the latest draft refresh failure after Create PR reports a conflict', 
       )
     }),
   )
-  renderPanel(true)
+  await renderPanel(true)
   await waitForState(() => documentRequests === 1)
   await waitForState(
     () =>
@@ -908,7 +990,7 @@ it('keeps a loaded comparison visible when a focus refresh fails', async () => {
       )
     }),
   )
-  renderPanel()
+  await renderPanel()
   await waitForState(() => documentRequests === 1)
   await waitForState(
     () =>

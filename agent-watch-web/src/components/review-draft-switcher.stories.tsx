@@ -57,7 +57,7 @@ const manyDrafts = Array.from({ length: 24 }, (_, index) =>
 
 const viewport = (size: 'desktop' | 'phone') => (Story: ComponentType) => (
   <div
-    className="session-status-panel"
+    className="session-review-panel"
     data-size={size}
     style={{
       width: size === 'phone' ? '390px' : '640px',

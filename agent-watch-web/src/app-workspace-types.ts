@@ -3,6 +3,7 @@ import type { Dispatch, SetStateAction } from 'react'
 import type { BoardProject } from '#board-model'
 import type { PaletteItem } from '#command-palette-model'
 import type { CommandPaletteShortcut } from '#command-palette-shortcut'
+import type { SessionTabReference } from '#components/session-view-tabs'
 import type { InboxSort } from '#inbox-sort'
 import type { LaunchSessionRequest } from '#new-session-api'
 import type {
@@ -50,6 +51,8 @@ type AppWorkspaceState = {
   waitingExpanded: boolean
   doneExpanded: boolean
   statusPanelOpen: boolean
+  activeSessionView: SessionTabReference | null
+  sessionTabRequest: SessionTabReference | null
   pendingLaunch: PendingLaunchView | null
   projects: readonly BoardProject[]
   focusedProjectName: string | null
@@ -90,6 +93,8 @@ type AppWorkspaceActions = {
   setDoneExpanded: Dispatch<SetStateAction<boolean>>
   setMobileNavOpen: Dispatch<SetStateAction<boolean>>
   setStatusPanelOpen: Dispatch<SetStateAction<boolean>>
+  setActiveSessionView: Dispatch<SetStateAction<SessionTabReference | null>>
+  setSessionTabRequest: Dispatch<SetStateAction<SessionTabReference | null>>
   onStart: (request: LaunchSessionRequest) => void
   setHideQuietProjects: Dispatch<SetStateAction<boolean>>
   setCommandPaletteOpen: Dispatch<SetStateAction<boolean>>

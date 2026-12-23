@@ -5,9 +5,9 @@ import { ReviewDocumentTitleField } from '#components/review-document-title-fiel
 
 const viewport = (Story: ComponentType) => (
   <div
-    className="session-status-panel"
+    className="session-review-panel"
     data-size="desktop"
-    style={{ width: '520px', padding: '12px 18px', background: '#0f0f0f' }}
+    style={{ width: '520px', padding: '12px 24px', background: '#0a0a0a' }}
   >
     <Story />
   </div>

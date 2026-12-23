@@ -1,11 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { useOptionalAsyncActionFeedback } from '#async-action-feedback'
 import { getPendingCritReviewUrl } from '#components/conversation-crit-url'
 import { ReferencesAsWritten } from '#components/markdown-reference-links'
 import { reviewDocumentBodyForSession } from '#components/review-document-operation'
 import { ReviewDocumentPanelContainer } from '#components/review-document-panel-container'
-import type { ReviewDocumentSummariesState } from '#components/review-document-summary'
+import {
+  isNewIssueDraft,
+  kindLabel,
+  type ReviewDocumentSummariesState,
+} from '#components/review-document-summary'
 import { ReviewDraftSwitcher } from '#components/review-draft-switcher'
 import { RunningTasksPanel } from '#components/running-tasks-panel'
 import { getSessionPullRequests } from '#components/session-pull-request-utils'
@@ -13,10 +17,9 @@ import type { SessionStatusPanelTab } from '#components/session-status-panel'
 import { SessionTasksPanel } from '#components/session-tasks-panel'
 import { SessionTreePanel } from '#components/session-tree-panel'
 import { useReviewDocumentLoader } from '#components/use-review-document-loader'
-import { useWebUiFullscreen } from '#components/use-web-ui-fullscreen'
+import { webUiLinkTargetUrl } from '#components/web-ui-link-target'
 import { WebUiPane } from '#components/web-ui-pane'
 import { webUiTabId } from '#components/web-ui-tab-id'
-import { webUiTargetUrl } from '#components/web-ui-target-url'
 import { useSessionOperations } from '#session-operation-context'
 import { getSessionTasks } from '#session-task-utils'
 import {
@@ -36,15 +39,14 @@ type UseConversationStatusPanelOptions = {
   sessionTreeViewState?: SessionTreeViewState | null
   onSessionTreeViewStateChange?: (state: SessionTreeViewState) => void
   onSelectSession?: (id: string) => void
-  statusPanelOpen?: boolean
-  onOpenStatusPanel?: () => void
   isMobile?: boolean
+  statusPanelOpen?: boolean
+  onCloseStatusPanel?: () => void
   hostname?: string
   onAction: (
     action: string,
     payload?: Record<string, unknown>,
   ) => Promise<boolean>
-  onCloseStatusPanel: () => void
 }
 
 export function useConversationStatusPanel({
@@ -56,20 +58,32 @@ export function useConversationStatusPanel({
   sessionTreeViewState = null,
   onSessionTreeViewStateChange,
   onSelectSession = () => undefined,
-  statusPanelOpen = false,
-  onOpenStatusPanel,
   isMobile = false,
+  statusPanelOpen = false,
+  onCloseStatusPanel = () => undefined,
   hostname,
   onAction,
-  onCloseStatusPanel,
   reviewDocumentSummaries = null,
   onRetryReviewDocumentSummaries,
 }: UseConversationStatusPanelOptions) {
-  const statusPanelOpenRef = useRef(statusPanelOpen)
-  statusPanelOpenRef.current = statusPanelOpen
   const { run } = useSessionOperations()
   const actionFeedback = useOptionalAsyncActionFeedback()
   const [activePanelTabId, setActivePanelTabId] = useState<string | null>(null)
+  const [activeSessionTabId, setActiveSessionTabId] = useState('conversation')
+  const [visitedSessionTabIds, setVisitedSessionTabIds] = useState(
+    () => new Set(['conversation']),
+  )
+  const [webUiTargetOverrides, setWebUiTargetOverrides] = useState<
+    Record<
+      string,
+      {
+        url: string
+        exposedUrl: string | null
+        targetUrl: string | null
+        navigationRequestId: number
+      }
+    >
+  >({})
   const [pullRequestListTarget, setPullRequestListTarget] =
     useState<HTMLDivElement | null>(null)
   const [selectedReviewDocumentId, setSelectedReviewDocumentId] = useState<
@@ -101,19 +115,6 @@ export function useConversationStatusPanel({
       ? [...registeredWebUis, { name: 'crit', url: pendingCritReviewUrl }]
       : registeredWebUis
   const webUiTabIds = webUis.map(webUiTabId)
-  const {
-    request: fullscreenRequest,
-    webUiRequest: fullscreenWebUi,
-    mobileWebUi,
-    openWebUi: onOpenWebUiInFullscreen,
-    closeWebUi: closeFullscreenWebUi,
-  } = useWebUiFullscreen({
-    isMobile,
-    statusPanelOpen,
-    ...(hostname === undefined ? {} : { hostname }),
-    onSelectTab: setActivePanelTabId,
-    onClose: onCloseStatusPanel,
-  })
   const treeCount =
     sessionTree === null
       ? 0
@@ -130,16 +131,12 @@ export function useConversationStatusPanel({
     ...(isMobile && pullRequests.length > 0 ? ['pull-requests'] : []),
     ...(sessionTasks.length === 0 ? [] : ['tasks']),
     ...(treeAvailable ? ['tree'] : []),
-    ...(reviewTabCount === 0 ? [] : ['review-document']),
-    ...webUiTabIds,
   ]
-  const defaultPanelTabId =
-    [...[...webUiTabIds].reverse(), 'review-document', 'running'].find((id) =>
-      availableTabIds.includes(id),
-    ) ??
-    availableTabIds.find((id) => id !== 'pull-requests') ??
-    availableTabIds[0] ??
-    null
+  const defaultPanelTabId = availableTabIds.includes('running')
+    ? 'running'
+    : (availableTabIds.find((id) => id !== 'pull-requests') ??
+      availableTabIds[0] ??
+      null)
   const activeTabId =
     activePanelTabId !== null && availableTabIds.includes(activePanelTabId)
       ? activePanelTabId
@@ -156,12 +153,61 @@ export function useConversationStatusPanel({
     sessionUpdatedAt: session.updatedAt,
     sessionRefreshRevision,
     selectedDocumentId,
-    active: statusPanelOpen && activeTabId === 'review-document',
+    active: activeSessionTabId === 'review-document',
   })
+  const draftTabLabel =
+    reviewDocuments.length === 1
+      ? reviewDocuments[0] === undefined
+        ? 'Draft'
+        : kindLabel(reviewDocuments[0])
+      : reviewDocumentSummaries?.status === 'ready' &&
+          reviewDocuments.length > 0 &&
+          reviewDocuments.every(isNewIssueDraft)
+        ? 'Issues'
+        : reviewTabCount > 1
+          ? 'Drafts'
+          : 'Draft'
+  const sessionTabs = [
+    { id: 'conversation', label: 'Conversation' },
+    ...webUis.map((webUi, index) => ({
+      id: webUiTabIds[index] ?? `web-ui-${String(index)}`,
+      label: webUi.name,
+    })),
+    ...(reviewTabCount === 0
+      ? []
+      : [
+          {
+            id: 'review-document',
+            label: draftTabLabel,
+            ...(reviewTabCount > 1 ? { count: reviewTabCount } : {}),
+          },
+        ]),
+  ]
+  const sessionTabIds = sessionTabs.map(({ id }) => id)
+  const sessionTabIdsKey = sessionTabIds.join('\0')
   useEffect(() => {
-    if (!statusPanelOpen || isMobile) setReviewFocusOpen(false)
-  }, [isMobile, statusPanelOpen])
-  const tabs: readonly SessionStatusPanelTab[] = [
+    setVisitedSessionTabIds((current) => {
+      const availableIds = new Set(sessionTabIdsKey.split('\0'))
+      const next = new Set([...current].filter((id) => availableIds.has(id)))
+      return next.size === current.size ? current : next
+    })
+  }, [sessionTabIdsKey])
+  const selectedSessionTabId = sessionTabIds.includes(activeSessionTabId)
+    ? activeSessionTabId
+    : 'conversation'
+  const selectSessionTab = (id: string) => {
+    if (!sessionTabIds.includes(id)) return
+    setActiveSessionTabId(id)
+    setVisitedSessionTabIds((current) =>
+      current.has(id) ? current : new Set([...current, id]),
+    )
+  }
+  useEffect(() => {
+    if (selectedSessionTabId !== 'review-document' || isMobile) {
+      setReviewFocusOpen(false)
+    }
+  }, [isMobile, selectedSessionTabId])
+  const statusPanelTabs: readonly SessionStatusPanelTab[] = [
     ...(availableTabIds.includes('running')
       ? [
           {
@@ -248,111 +294,123 @@ export function useConversationStatusPanel({
           },
         ]
       : []),
-    ...(availableTabIds.includes('review-document')
-      ? [
+  ]
+  const sessionTabPanels = [
+    ...(reviewTabCount === 0
+      ? []
+      : [
           {
             id: 'review-document',
-            label: 'Review',
-            count: reviewTabCount,
-            visible: true,
-            showCount: true,
             content: (
-              <ReviewDraftSwitcher
-                summaries={reviewDocuments}
-                selectedId={selectedDocumentId}
-                onSelect={setSelectedReviewDocumentId}
+              <div
+                className="session-review-panel"
+                data-size={isMobile ? 'phone' : 'desktop'}
               >
-                {selectedSummary === null ? (
-                  reviewDocumentSummaries?.status === 'unavailable' ? (
-                    <div className="session-tree-feedback" role="alert">
-                      Could not load open drafts:{' '}
-                      {reviewDocumentSummaries.error}
-                      {onRetryReviewDocumentSummaries === undefined ? null : (
-                        <button
-                          type="button"
-                          onClick={onRetryReviewDocumentSummaries}
-                        >
-                          Retry drafts
-                        </button>
-                      )}
-                    </div>
-                  ) : (
+                <ReviewDraftSwitcher
+                  summaries={reviewDocuments}
+                  selectedId={selectedDocumentId}
+                  onSelect={setSelectedReviewDocumentId}
+                >
+                  {selectedSummary === null ? (
+                    reviewDocumentSummaries?.status === 'unavailable' ? (
+                      <div className="session-tree-feedback" role="alert">
+                        Could not load open drafts:{' '}
+                        {reviewDocumentSummaries.error}
+                        {onRetryReviewDocumentSummaries === undefined ? null : (
+                          <button
+                            type="button"
+                            onClick={onRetryReviewDocumentSummaries}
+                          >
+                            Retry drafts
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="session-tree-feedback" role="status">
+                        {reviewDocumentSummaries === null
+                          ? 'Loading drafts…'
+                          : 'No open drafts.'}
+                      </div>
+                    )
+                  ) : reviewDocumentState === null ||
+                    reviewDocumentState.sessionId !== session.id ||
+                    (reviewDocumentState.loading &&
+                      reviewDocumentState.document === null) ? (
                     <div className="session-tree-feedback" role="status">
-                      {reviewDocumentSummaries === null
-                        ? 'Loading drafts…'
-                        : 'No open drafts.'}
+                      Loading draft…
                     </div>
-                  )
-                ) : reviewDocumentState === null ||
-                  reviewDocumentState.sessionId !== session.id ||
-                  (reviewDocumentState.loading &&
-                    reviewDocumentState.document === null) ? (
-                  <div className="session-tree-feedback" role="status">
-                    Loading draft…
-                  </div>
-                ) : reviewDocumentState.error !== null &&
-                  reviewDocumentState.document === null ? (
-                  <div className="session-tree-feedback" role="alert">
-                    Could not load the draft: {reviewDocumentState.error}
-                    <button type="button" onClick={retrySelectedReviewDocument}>
-                      Retry draft
-                    </button>
-                  </div>
-                ) : reviewDocumentState.document === null ? null : (
-                  <ReferencesAsWritten value>
-                    <ReviewDocumentPanelContainer
-                      sessionId={session.id}
-                      sessionTitle={session.title}
-                      summary={selectedSummary}
-                      state={reviewDocumentState}
-                      setStates={setReviewDocumentStates}
-                      updateState={updateSelectedReviewDocument}
-                      invalidateReads={invalidateReviewDocumentReads}
-                      refreshDocument={refreshSelectedReviewDocument}
-                      run={run}
-                      feedback={actionFeedback}
-                      isMobile={isMobile}
-                      onSelectDocument={setSelectedReviewDocumentId}
-                      onOpenConflict={() => {
-                        setActivePanelTabId('review-document')
-                        if (!statusPanelOpenRef.current) onOpenStatusPanel?.()
-                      }}
-                      onOpenFocus={() => {
-                        if (!isMobile) setReviewFocusOpen(true)
-                      }}
-                    />
-                  </ReferencesAsWritten>
-                )}
-              </ReviewDraftSwitcher>
+                  ) : reviewDocumentState.error !== null &&
+                    reviewDocumentState.document === null ? (
+                    <div className="session-tree-feedback" role="alert">
+                      Could not load the draft: {reviewDocumentState.error}
+                      <button
+                        type="button"
+                        onClick={retrySelectedReviewDocument}
+                      >
+                        Retry draft
+                      </button>
+                    </div>
+                  ) : reviewDocumentState.document === null ? null : (
+                    <ReferencesAsWritten value>
+                      <ReviewDocumentPanelContainer
+                        sessionId={session.id}
+                        sessionTitle={session.title}
+                        summary={selectedSummary}
+                        state={reviewDocumentState}
+                        setStates={setReviewDocumentStates}
+                        updateState={updateSelectedReviewDocument}
+                        invalidateReads={invalidateReviewDocumentReads}
+                        refreshDocument={refreshSelectedReviewDocument}
+                        run={run}
+                        feedback={actionFeedback}
+                        isMobile={isMobile}
+                        onSelectDocument={setSelectedReviewDocumentId}
+                        onOpenConflict={() => {
+                          selectSessionTab('review-document')
+                          if (isMobile && statusPanelOpen) onCloseStatusPanel()
+                        }}
+                        onOpenFocus={() => {
+                          if (!isMobile) setReviewFocusOpen(true)
+                        }}
+                      />
+                    </ReferencesAsWritten>
+                  )}
+                </ReviewDraftSwitcher>
+              </div>
             ),
           },
-        ]
-      : []),
-    ...webUis.map((webUi, index) => ({
-      id: webUiTabIds[index] ?? `web-ui-${String(index)}`,
-      label: webUi.name,
-      count: 1,
-      content: (
-        <WebUiPane
-          name={webUi.name}
-          url={
-            fullscreenWebUi?.webUi.name === webUi.name
-              ? fullscreenWebUi.url
-              : webUi.url
-          }
-          {...(fullscreenWebUi?.webUi.name === webUi.name
-            ? { targetUrlOverride: fullscreenWebUi.targetUrl }
-            : {})}
-          exposedUrl={webUi.exposedUrl ?? null}
-          size={isMobile ? 'phone' : 'desktop'}
-          fullscreenRequest={
-            fullscreenWebUi?.webUi.name === webUi.name ? fullscreenRequest : 0
-          }
-          onClose={closeFullscreenWebUi}
-        />
-      ),
-    })),
+        ]),
+    ...webUis.map((webUi, index) => {
+      const id = webUiTabIds[index] ?? `web-ui-${String(index)}`
+      const targetOverride = webUiTargetOverrides[id]
+      const overrideMatchesRegistration =
+        targetOverride?.url === webUi.url &&
+        targetOverride.exposedUrl === (webUi.exposedUrl ?? null)
+      return {
+        id,
+        content: (
+          <WebUiPane
+            name={webUi.name}
+            url={webUi.url}
+            exposedUrl={webUi.exposedUrl ?? null}
+            {...(hostname === undefined ? {} : { hostname })}
+            {...(overrideMatchesRegistration
+              ? {
+                  targetUrlOverride: targetOverride.targetUrl,
+                  navigationRequestId: targetOverride.navigationRequestId,
+                }
+              : {})}
+            size={isMobile ? 'phone' : 'desktop'}
+          />
+        ),
+      }
+    }),
   ]
+  useEffect(() => {
+    if (activeSessionTabId !== selectedSessionTabId) {
+      setActiveSessionTabId(selectedSessionTabId)
+    }
+  }, [activeSessionTabId, selectedSessionTabId])
   useEffect(() => {
     if (
       activePanelTabId !== activeTabId &&
@@ -364,19 +422,31 @@ export function useConversationStatusPanel({
   return {
     activeTabId,
     pullRequestListTarget,
-    onOpenCritInFullscreen: () => {
+    sessionTabs,
+    sessionTabPanels,
+    selectedSessionTabId,
+    visitedSessionTabIds,
+    selectSessionTab,
+    onOpenCrit: () => {
       const critWebUi = webUis.find((webUi) => webUi.name === 'crit')
       if (critWebUi !== undefined) {
-        onOpenWebUiInFullscreen(
-          critWebUi,
-          critWebUi.url,
-          webUiTargetUrl(critWebUi, hostname),
-        )
+        selectSessionTab(webUiTabId(critWebUi))
       }
     },
-    onOpenWebUiInFullscreen,
-    fullscreenWebUi,
-    mobileWebUi,
+    onOpenWebUi: (webUi: (typeof webUis)[number], url: string) => {
+      const id = webUiTabId(webUi)
+      const targetUrl = webUiLinkTargetUrl(webUi, url, hostname)
+      setWebUiTargetOverrides((current) => ({
+        ...current,
+        [id]: {
+          url: webUi.url,
+          exposedUrl: webUi.exposedUrl ?? null,
+          targetUrl,
+          navigationRequestId: (current[id]?.navigationRequestId ?? 0) + 1,
+        },
+      }))
+      selectSessionTab(id)
+    },
     isReviewFocusOpen,
     reviewFocusBody: reviewDocumentBodyForSession(
       reviewDocumentState,
@@ -386,6 +456,6 @@ export function useConversationStatusPanel({
       setReviewFocusOpen(false)
     },
     onTabChange: setActivePanelTabId,
-    tabs,
+    tabs: statusPanelTabs,
   }
 }

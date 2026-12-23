@@ -63,7 +63,7 @@
   background: #2a2a2e;
 }
 
-.session-status-panel[data-size='phone']
+.session-review-panel[data-size='phone']
   .review-document-issue-fields
   .review-document-label-field
   .review-document-issue-add-field--label {
@@ -72,10 +72,10 @@
   font-size: 16px;
 }
 
-.session-status-panel[data-size='phone'] .review-document-label-suggestions {
+.session-review-panel[data-size='phone'] .review-document-label-suggestions {
   max-height: 360px;
 }
 
-.session-status-panel[data-size='phone'] .review-document-label-suggestion {
+.session-review-panel[data-size='phone'] .review-document-label-suggestion {
   min-height: 44px;
 }

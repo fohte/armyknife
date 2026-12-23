@@ -71,10 +71,7 @@ export function MarkdownEditor({
   const onChangeRef = useRef(onChange)
 
   disabledRef.current = disabled
-
-  useEffect(() => {
-    onChangeRef.current = onChange
-  }, [onChange])
+  onChangeRef.current = onChange
 
   useEffect(() => {
     const container = containerRef.current

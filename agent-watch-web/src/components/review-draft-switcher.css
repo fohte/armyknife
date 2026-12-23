@@ -23,7 +23,7 @@
   align-items: center;
   gap: 10px;
   border: 0;
-  padding: 0 18px;
+  padding: 0 24px;
   color: #fafafa;
   background: transparent;
   font-family:
@@ -116,16 +116,16 @@
   outline-offset: -2px;
 }
 
-.session-status-panel[data-size='phone'] .review-draft-switcher-current,
-.session-status-panel[data-size='phone'] .review-draft-switcher-option {
+.session-review-panel[data-size='phone'] .review-draft-switcher-current,
+.session-review-panel[data-size='phone'] .review-draft-switcher-option {
   padding-inline: 16px;
   font-size: 14px;
 }
 
-.session-status-panel[data-size='phone'] .review-draft-switcher-list {
+.session-review-panel[data-size='phone'] .review-draft-switcher-list {
   max-height: calc(100% - 45px - env(safe-area-inset-bottom, 0px));
 }
 
-.session-status-panel[data-size='phone'] .review-draft-switcher-option {
+.session-review-panel[data-size='phone'] .review-draft-switcher-option {
   height: 44px;
 }

@@ -14,7 +14,7 @@ The Inbox groups sessions by whether they need action, are later, waiting, in pr
 
 For a session with a persistent work type, the session usage row below the input shows its role and whether skill injection is pending, in progress, or has failed. Open the role status to inspect the skill path, versions, injection time, or error. Choose **Work type** from the session actions menu to assign one of the work types configured for that session's repository, or clear its role. Changes take effect on the next hook; watch-web does not send a prompt or signal the session. The injection state refreshes when the conversation opens and when an existing session update arrives. If the session is idle, a changed `SKILL.md` is not reflected until the state next refreshes. See [persistent work types](work-types.md#persistent-work-types) for status meanings and delivery behavior.
 
-Sessions can be marked for Today or moved to Later. A session with an active parent or child has a Tree view, and a session with a live review document has a Review view. The command palette also provides immediate or when-idle restarts for eligible sessions.
+Sessions can be marked for Today or moved to Later. A session with an active parent or child has a Tree view. When a session has a live review document or a registered web UI, its header gains session tabs alongside Conversation. On desktop, press ⌥1, ⌥2, and later numbers to switch tabs. The command palette also provides immediate or when-idle restarts for eligible sessions.
 
 A full session ID written in a conversation ([reference notation](references.md)) links to that session. A closed or ended session that is not listed opens from that link, or from its `?session=<ID>` URL, without joining the Inbox or Board; the navigation lists it only while it is open. Its header and ⋯ menu offer no Close, Later, Star, or Vibe mode, and their keys do nothing, until Resume lists it again.
 
@@ -60,7 +60,7 @@ Deleting a session also removes its saved image copies.
 
 ## Registering a local Web UI
 
-An agent can register a local development interface so it appears beside its conversation:
+An agent can register a local development interface so it appears in the session tabs:
 
 ```console
 $ a agent web-ui add http://127.0.0.1:49321/ --name "Sample preview"

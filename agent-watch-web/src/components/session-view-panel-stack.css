@@ -1,0 +1,36 @@
+.session-view-panel-stack {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+
+.session-view-panel-stack-body {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+.conversation-pane-body,
+.session-view-panel-content {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+
+.session-view-panel-stack-body > [data-active='false'] {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.session-view-panel-stack-body > [data-active='true'] {
+  position: relative;
+  flex: 1 1 auto;
+}
