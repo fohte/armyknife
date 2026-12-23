@@ -50,11 +50,14 @@ async function fetchRunState(url: string): Promise<Result<RunState, Error>> {
   let failures = 0
   for (;;) {
     const received = await requestBufferedResponse(url)
-    if (received.isOk()) {
-      return await jsonFromResponse(received.value, isRunState)
+    // A proxy in front of watch-web answers 502 while watch-web restarts.
+    const unreachable = received.isErr() || received.value.status === 502
+    if (unreachable) failures += 1
+    if (!unreachable || failures >= MAX_NETWORK_FAILURES) {
+      return received.isOk()
+        ? await jsonFromResponse(received.value, isRunState)
+        : err(received.error)
     }
-    failures += 1
-    if (failures >= MAX_NETWORK_FAILURES) return err(received.error)
     await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS))
   }
 }

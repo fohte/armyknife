@@ -51,6 +51,13 @@ it.each<{
     retryCount: 29,
   },
   {
+    name: 'asks again while a proxy cannot reach watch-web',
+    replies: [{ status: 502, body: {} }, finished],
+    result: { execution },
+    requestCount: 2,
+    retryCount: 1,
+  },
+  {
     name: 'reports the server error without retrying',
     replies: [
       {

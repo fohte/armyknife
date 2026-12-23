@@ -860,6 +860,30 @@ async fn restart_waits_for_the_running_command_and_then_refuses_new_ones(
 
 #[rstest]
 #[tokio::test]
+async fn result_of_a_run_is_answered_after_a_restart(mut action_context: ActionContext) {
+    save_command_session(&action_context, "Run `! printf safe` now.");
+    let router = action_context.router();
+    let uri = start_command(&router, printf_safe_request()).await;
+    // A restart starts from here.
+    action_context.command_runs.close_when_idle().await;
+    let handed_over = action_context.temp_dir.path().join("command-runs.json");
+    action_context.command_runs.save_finished(&handed_over);
+
+    action_context.command_runs = Default::default();
+    action_context.command_runs.restore_finished(&handed_over);
+    let response = response_parts(get_run(&action_context.router(), &uri).await).await;
+
+    assert_eq!(
+        response,
+        (
+            StatusCode::OK,
+            json!({"status": "finished", "exitCode": 0, "succeeded": true, "timedOut": false}),
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
 async fn restart_does_not_wait_without_a_running_command(action_context: ActionContext) {
     let closed = tokio::time::timeout(
         Duration::from_secs(1),

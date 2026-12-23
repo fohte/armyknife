@@ -20,7 +20,9 @@ mod runs;
 mod transcript;
 
 pub(super) use process::execute_command;
-pub(in crate::commands::agent::watch_web) use runs::{CommandRuns, RunningCommand};
+pub(in crate::commands::agent::watch_web) use runs::{
+    CommandRuns, RunningCommand, finished_runs_path,
+};
 use runs::{NewRun, RunStatus};
 use transcript::transcript_contains_message;
 

@@ -343,6 +343,16 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
     let mut listener = listener;
     let session_action_locks = actions::SessionActionLocks::default();
     let command_runs = actions::CommandRuns::default();
+    let finished_runs_path = actions::finished_runs_path();
+    if finished_runs_path.is_none() {
+        tracing::warn!("command results are not kept across restarts without a state directory");
+    }
+    // Before serving, so that no request for a result of before the restart misses it.
+    if restart::is_restarted_process()
+        && let Some(path) = &finished_runs_path
+    {
+        command_runs.restore_finished(path);
+    }
     loop {
         let (restart_sender, restart_receiver) = watch::channel(false);
         let mut shutdown_receiver = restart_sender.subscribe();
@@ -415,6 +425,9 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
             restart::ServerOutcome::Exited => return Ok(()),
             restart::ServerOutcome::Restart => {
                 crate::shared::run_journal::clear_watch_web_signal_handlers_ready();
+                if let Some(path) = &finished_runs_path {
+                    command_runs.save_finished(path);
+                }
                 match restart::exec_replacement(&executable, replacement.identity, &restart_args) {
                     Ok(_) => {}
                     Err(error) => {
