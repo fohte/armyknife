@@ -66,6 +66,24 @@ function todo(
   }
 }
 
+function proposal(sender: Sender, title: string, minute: number): PendingCard {
+  return {
+    ...sender,
+    item: {
+      type: 'proposal',
+      seq: minute,
+      title,
+      summary: 'Choose a sample option.',
+      options: [],
+      answer: null,
+      resolved: false,
+      resolution: null,
+      createdAt: `2026-01-01T00:0${String(minute)}:00Z`,
+      comment: null,
+    },
+  }
+}
+
 // Waiting since 2001, so it is older than every card below.
 const childReview = sessionWaitingForCritReview(childA.sessionId, {
   ancestorSessionIds: [session.id],
@@ -175,7 +193,7 @@ it.each([
     cards: [
       todo(childB, 'B waiting', 1),
       todo(childA, 'A later', 2, true),
-      todo(childA, 'A waiting', 3),
+      proposal(childA, 'A waiting', 3),
       todo(own, 'Own later', 4, true),
       todo(own, 'Own waiting', 5),
     ],
@@ -244,6 +262,39 @@ it('opens rows in the order they are shown as each one is answered', () => {
   opened.push(expandedTitle())
 
   expect(opened).toEqual(['Own first', 'Own second', 'Child item'])
+})
+
+const a1 = todo(childA, 'A first', 1)
+const a2Later = todo(childA, 'A later', 2, true)
+const b1 = todo(childB, 'B first', 3)
+
+it.each([
+  {
+    name: 'the next waiting row, past a later one',
+    selected: 'A first',
+    remaining: [a2Later, b1],
+    expected: 'B first',
+  },
+  {
+    name: 'the first waiting row when none follows',
+    selected: 'B first',
+    remaining: [a1, a2Later],
+    expected: 'A first',
+  },
+  {
+    name: 'a later row once nothing waits',
+    selected: 'A first',
+    remaining: [a2Later],
+    expected: 'A later',
+  },
+])('opens $name after an answer', async ({ selected, remaining, expected }) => {
+  render({ cards: [a1, a2Later, b1] })
+  await act(async () => {
+    await userEvent.click(page.getByText(selected, { exact: true }).element())
+  })
+  render({ cards: remaining })
+
+  expect(expandedTitle()).toBe(expected)
 })
 
 it('keeps the open row when putting it off moves its group', () => {

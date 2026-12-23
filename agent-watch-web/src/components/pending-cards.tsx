@@ -95,9 +95,11 @@ export function PendingCards({
     pendingItems(listedCards(cards, pendingCardOperationKeys), reviews),
   )
   const items = groups.flatMap((group) => group.items)
-  const itemKeys = items.map(({ key }) => key)
+  const active = items.filter((item) => !isLater(item))
+  const later = items.filter(isLater)
   const { expandedKey, setSelectionKey } = usePendingCardSelection(
-    itemKeys,
+    items.map(({ key }) => key),
+    active.map(({ key }) => key),
     open,
   )
 
@@ -108,8 +110,6 @@ export function PendingCards({
     setSelectionKey,
   })
 
-  const active = items.filter((item) => !isLater(item))
-  const later = items.filter(isLater)
   const isOnlyLater = active.length === 0 && later.length > 0
   const head = isOnlyLater
     ? `${String(later.length)} for later`

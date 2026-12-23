@@ -246,11 +246,12 @@ const meta = {
   },
   decorators: [
     (Story, { args, parameters }) => {
+      const desktopHeight = parameters['isTall'] === true ? '760px' : '440px'
       const frame = args.isMobile
         ? { width: '390px', height: '844px' }
         : parameters['isNarrow'] === true
           ? { width: '440px', height: '760px' }
-          : { width: '760px', height: '440px' }
+          : { width: '760px', height: desktopHeight }
       return (
         <div
           className={args.isMobile ? 'story-mobile-layout' : undefined}
@@ -280,6 +281,7 @@ export const ManyWaiting: Story = {
 
 export const ManyWaitingOpen: Story = {
   name: 'The open list shows one expanded proposal',
+  parameters: { isTall: true },
   args: { defaultOpen: true },
 }
 
