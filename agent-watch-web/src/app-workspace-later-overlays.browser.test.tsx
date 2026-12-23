@@ -1,7 +1,7 @@
 import { useRef } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { userEvent } from 'vitest/browser'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { page, userEvent } from 'vitest/browser'
 
 import { AppWorkspaceLaterOverlays } from '#app-workspace-later-overlays'
 import type { Session } from '#types'
@@ -39,7 +39,7 @@ const onSubmit = vi.fn<(targets: readonly string[]) => void>()
 const onClose = vi.fn<() => void>()
 const noop = () => undefined
 
-function Palette() {
+function Palette({ isMobile }: { isMobile: boolean }) {
   const waitPalette = useWaitPalette({
     sessionId: session.id,
     sessions,
@@ -49,7 +49,7 @@ function Palette() {
   const laterSubmissionInFlight = useRef(false)
   return (
     <AppWorkspaceLaterOverlays
-      isMobile={false}
+      isMobile={isMobile}
       laterMutationPending={false}
       laterSession={session}
       laterSubmissionInFlight={laterSubmissionInFlight}
@@ -110,33 +110,46 @@ function focus() {
   }
 }
 
-beforeEach(async () => {
-  onSubmit.mockClear()
-  onClose.mockClear()
+const pullRequest = (reference: string) => ({
+  kind: 'pull_request',
+  reference,
+  title: 'Publish an imaginary update',
+  state: 'open',
+  isResolved: false,
+})
+
+const otherTask = {
+  kind: 'task',
+  reference: 'task-imaginary-other',
+  number: 58,
+  title: 'Water the fictional plants',
+  state: 'open',
+  isResolved: false,
+}
+
+async function renderPalette({
+  isMobile = false,
+  related = [pullRequest(firstUrl), pullRequest(secondUrl)],
+}: { isMobile?: boolean; related?: object[] } = {}) {
   vi.stubGlobal('fetch', () =>
     Promise.resolve(
-      new Response(
-        JSON.stringify({
-          related: [firstUrl, secondUrl].map((reference) => ({
-            kind: 'pull_request',
-            reference,
-            title: 'Publish an imaginary update',
-            state: 'open',
-            isResolved: false,
-          })),
-          search: [],
-        }),
-        { headers: { 'Content-Type': 'application/json' } },
-      ),
+      new Response(JSON.stringify({ related, search: [] }), {
+        headers: { 'Content-Type': 'application/json' },
+      }),
     ),
   )
+  root.render(<Palette isMobile={isMobile} />)
+  await vi.waitFor(() => {
+    row(firstUrl)
+  })
+}
+
+beforeEach(() => {
+  onSubmit.mockClear()
+  onClose.mockClear()
   container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
-  root.render(<Palette />)
-  await vi.waitFor(() => {
-    row(secondUrl)
-  })
 })
 
 afterEach(() => {
@@ -146,6 +159,7 @@ afterEach(() => {
 })
 
 it('sends only the pull request set to approved with the approval prefix', async () => {
+  await renderPalette()
   await userEvent.click(row(firstUrl))
   await userEvent.click(row(secondUrl))
   await chooseApproved()
@@ -166,6 +180,7 @@ it('sends only the pull request set to approved with the approval prefix', async
 })
 
 it('waits for a merge again after a pull request is picked again', async () => {
+  await renderPalette()
   await userEvent.click(row(firstUrl))
   await chooseApproved()
   await userEvent.click(row(firstUrl))
@@ -181,6 +196,7 @@ it('waits for a merge again after a pull request is picked again', async () => {
 })
 
 it('keeps the focus in the dialog when the trigger closes the menu', async () => {
+  await renderPalette()
   await userEvent.click(row(firstUrl))
   await userEvent.click(trigger())
   await userEvent.click(trigger())
@@ -193,6 +209,7 @@ it('keeps the focus in the dialog when the trigger closes the menu', async () =>
 })
 
 it('changes and submits the condition from the keyboard', async () => {
+  await renderPalette()
   await userEvent.click(row(firstUrl))
   search().focus()
 
@@ -234,4 +251,41 @@ it('changes and submits the condition from the keyboard', async () => {
     onEscapeFromMenu: inSearch,
     submitted: [[[`approved:${firstUrl}`]]],
   })
+})
+
+it.each([
+  {
+    name: 'opens the menu from the left edge of its trigger',
+    isMobile: false,
+    width: 1000,
+    alignedToTrigger: true,
+  },
+  {
+    name: 'moves the menu left to keep it inside a phone-wide dialog',
+    isMobile: true,
+    width: 390,
+    alignedToTrigger: false,
+  },
+])('$name', async ({ isMobile, width, alignedToTrigger }) => {
+  const { innerWidth, innerHeight } = window
+  onTestFinished(() => page.viewport(innerWidth, innerHeight))
+  await page.viewport(width, 844)
+  await renderPalette({
+    isMobile,
+    related: [otherTask, pullRequest(firstUrl)],
+  })
+  await userEvent.click(find('[data-candidate-id="task:task-imaginary-other"]'))
+  await userEvent.click(row(firstUrl))
+  await userEvent.click(trigger())
+
+  const dialog = find('.wait-palette')
+  const bounds = dialog.getBoundingClientRect()
+  const menu = find('[role="menu"]').getBoundingClientRect()
+  const snapshot = () => ({
+    alignedToTrigger:
+      Math.abs(menu.left - trigger().getBoundingClientRect().left) < 1,
+    inside: menu.left >= bounds.left && menu.right < bounds.right + 1,
+    scrollLeft: dialog.scrollLeft,
+  })
+  expect(snapshot()).toEqual({ alignedToTrigger, inside: true, scrollLeft: 0 })
 })

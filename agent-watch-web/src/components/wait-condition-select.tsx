@@ -28,9 +28,20 @@ export function WaitConditionSelect({
   useDismissableLayer(open, setOpen, [containerRef])
   useLayoutEffect(() => {
     if (!open) return
-    menuRef.current
-      ?.querySelector<HTMLButtonElement>('[aria-checked="true"]')
-      ?.focus()
+    const menu = menuRef.current
+    if (menu === null) return
+    // The dialog clips what overflows it, and focusing an option out there
+    // would scroll the whole dialog sideways.
+    const dialog = menu.closest('[role="dialog"]')
+    if (dialog !== null) {
+      const overflow =
+        menu.getBoundingClientRect().right -
+        (dialog.getBoundingClientRect().left +
+          dialog.clientLeft +
+          dialog.clientWidth)
+      if (overflow > 0) menu.style.left = `${String(-overflow)}px`
+    }
+    menu.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus()
   }, [open])
 
   return (
