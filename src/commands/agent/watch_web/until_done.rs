@@ -848,16 +848,13 @@ mod tests {
 
         run_wait_handler(temp_sessions_dir.path(), Arc::clone(&runtime), &source).await;
 
-        let marker =
-            store::ensure_watch_web_user_marker_from(temp_sessions_dir.path(), "sample-session")
-                .expect("marker should load");
         let sent = runtime.sent.lock().unwrap().clone();
         let message_id = sent
             .first()
             .and_then(|content| queued_prompt::id_from_content(content))
             .expect("sent message should carry its id")
             .to_owned();
-        let message = "<armyknife-until-done-continue>The wait is over because changes were requested on https://github.com/sample/project/pull/3. Address the review, or decide how to proceed.</armyknife-until-done-continue>";
+        let message = "The wait is over because changes were requested on https://github.com/sample/project/pull/3. Address the review, or decide how to proceed.";
 
         assert_eq!(
             (
@@ -877,12 +874,7 @@ mod tests {
                     reason: None,
                 }),
                 vec!["resume", "send"],
-                vec![queued_prompt::add_id_marker(
-                    &crate::commands::agent::watch_web_user_marker::prefix_message(
-                        &marker, message
-                    ),
-                    &message_id,
-                )],
+                vec![queued_prompt::add_id_marker(message, &message_id)],
             ),
         );
     }
