@@ -22,10 +22,12 @@ use crate::shared::human_in_the_loop::{
 };
 use crate::shared::repo_language::copier_answers_path_for_repo_at;
 
+mod base_dir;
 mod post_submit;
 
+use base_dir::{ExternalCalls, SubmitRequest, repo_identity_at, run_in_base_dir};
 use post_submit::{
-    PostSubmitProcessor, PrSeriesPostSubmitProcessor, SubmitEffects, body_for_existing_pr_update,
+    GitHubSeriesSync, PostSubmitProcessor, SubmitEffects, body_for_existing_pr_update,
     format_post_submit_failure, record_created_pr_url,
 };
 #[cfg(test)]
@@ -68,7 +70,7 @@ struct ReviewRepositoryLanguageContext {
     copier_answers_path: Option<PathBuf>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SubmitLockPolicy {
     RequireUnlocked,
     OwnedByReview,
@@ -109,7 +111,7 @@ pub async fn run(args: &SubmitArgs) -> anyhow::Result<()> {
         result.print_for_agent();
         return Ok(());
     }
-    run_with_review_language_context(args, None, SubmitLockPolicy::RequireUnlocked, None)
+    run_with_github(SubmitRequest::for_cli(args))
         .await
         .map(|_| ())
 }
@@ -124,39 +126,27 @@ pub(super) async fn run_for_review(
         expected_repo_id: expected_repo_id.to_owned(),
         copier_answers_path: copier_answers_path_for_repo_at(session_cwd, expected_repo_id),
     };
-    run_with_review_language_context(
+    run_with_github(SubmitRequest::for_review(
         args,
-        Some(context),
-        SubmitLockPolicy::OwnedByReview,
+        session_cwd,
+        context,
         expected_pr_target,
-    )
+    ))
     .await
 }
 
-async fn run_with_review_language_context(
-    args: &SubmitArgs,
-    review_language_context: Option<ReviewRepositoryLanguageContext>,
-    lock_policy: SubmitLockPolicy,
-    expected_pr_target: Option<ExpectedPullRequestTarget>,
-) -> anyhow::Result<String> {
+async fn run_with_github(request: SubmitRequest<'_>) -> anyhow::Result<String> {
     let client = GitHubClient::get()?;
-    let post_submit_processor = PrSeriesPostSubmitProcessor { github: client };
-    let submit_effects = SubmitEffects {
-        post_submit_processor: &post_submit_processor,
-        record_created_pr_url,
-    };
-    run_impl_with_review_language_context(
-        args,
+    run_in_base_dir(
+        request,
         client,
         default_runner(),
-        write_pr_url_config,
-        SubmitContext {
-            current_repo_identity: read_current_repo_identity,
-            review_language_context: review_language_context.as_ref(),
-            lock_policy,
-            expected_pr_target,
+        ExternalCalls {
+            run_git: |dir: &Path, args: &[&str]| run_git(dir, args),
+            repo_identity: repo_identity_at,
+            series_sync: GitHubSeriesSync { github: client },
+            record_created_pr_url,
         },
-        &submit_effects,
         |owner, repo| ensure_no_review_access(is_vibe_enabled, load_config, owner, repo),
     )
     .await
@@ -507,24 +497,6 @@ fn ensure_expected_pr_target_matches(
     Ok(())
 }
 
-fn write_pr_url_config(key: &str, url: &str) -> anyhow::Result<()> {
-    write_pr_url_config_with(key, url, |path, args| run_git(path, args))
-}
-
-fn write_pr_url_config_with(
-    key: &str,
-    url: &str,
-    run_git: impl FnOnce(&Path, [&str; 4]) -> anyhow::Result<String>,
-) -> anyhow::Result<()> {
-    run_git(Path::new("."), ["config", "--local", key, url])?;
-    Ok(())
-}
-
-fn read_current_repo_identity() -> Option<(String, String)> {
-    let repo_info = RepoInfo::from_git_only().ok()?;
-    Some((repo_info.owner, repo_info.repo))
-}
-
 #[cfg(test)]
 mod tests {
     use anyhow::Result;
@@ -854,7 +826,7 @@ mod tests {
 
     /// Hook stub that always succeeds. Use when the test does not care about
     /// hook invocation.
-    fn noop_hook(_name: &str, _env: &[(&str, &str)]) -> anyhow::Result<()> {
+    pub(super) fn noop_hook(_name: &str, _env: &[(&str, &str)]) -> anyhow::Result<()> {
         Ok(())
     }
 
@@ -862,7 +834,7 @@ mod tests {
         Ok(())
     }
 
-    fn series_plan(pull_request_count: usize) -> PrSeriesPlan {
+    pub(super) fn series_plan(pull_request_count: usize) -> PrSeriesPlan {
         PrSeriesPlan {
             name: "sample series".to_string(),
             purpose: "exercise submit checks".to_string(),
@@ -1423,12 +1395,12 @@ mod tests {
         }
     }
 
-    struct TestDraftDirectory {
+    pub(super) struct TestDraftDirectory {
         path: PathBuf,
     }
 
     impl TestDraftDirectory {
-        fn new(owner: &str, repo: &str) -> Self {
+        pub(super) fn new(owner: &str, repo: &str) -> Self {
             crate::shared::testing::init_approval_dir();
             let path = DraftFile::draft_dir().join(owner).join(repo);
             if path.exists() {
@@ -1444,11 +1416,11 @@ mod tests {
         }
     }
 
-    type CreatePrCall = (String, String, String, String, Option<String>, bool);
+    pub(super) type CreatePrCall = (String, String, String, String, Option<String>, bool);
 
     #[derive(Default)]
-    struct SubmitClientStub {
-        create_calls: Mutex<Vec<CreatePrCall>>,
+    pub(super) struct SubmitClientStub {
+        pub(super) create_calls: Mutex<Vec<CreatePrCall>>,
         update_calls: Mutex<Vec<u64>>,
         existing_pr_number: Option<u64>,
         lock_path_at_create: Option<PathBuf>,
@@ -1609,7 +1581,7 @@ mod tests {
         }
     }
 
-    fn create_approved_draft(
+    pub(super) fn create_approved_draft(
         owner: &str,
         repo: &str,
         branch: &str,
@@ -2959,32 +2931,6 @@ mod tests {
                 .map(|()| cached_config.into_inner().expect("cache spy mutex"))
                 .map_err(|error| error.to_string()),
             Ok(None),
-        );
-    }
-
-    #[test]
-    fn write_pr_url_config_uses_local_git_config() {
-        let mut command = None;
-        let result = write_pr_url_config_with(
-            "branch.feature/example.pr-url",
-            "https://github.com/example/project/pull/123",
-            |path, args| {
-                command = Some((path.to_path_buf(), args.map(|arg| arg.to_string()).to_vec()));
-                Ok(String::new())
-            },
-        );
-
-        assert_eq!(
-            result.map(|()| command).map_err(|error| error.to_string()),
-            Ok(Some((
-                std::path::PathBuf::from("."),
-                vec![
-                    "config".to_string(),
-                    "--local".to_string(),
-                    "branch.feature/example.pr-url".to_string(),
-                    "https://github.com/example/project/pull/123".to_string(),
-                ],
-            ))),
         );
     }
 
