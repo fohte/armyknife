@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
+use serde::Deserialize;
 
 use super::{
     Result, SessionTasks, TqError, TqTaskSearchResult, TqTaskSummary, parse_session_list,
@@ -85,6 +86,33 @@ pub(super) fn build_task_search_args(query: &str) -> Vec<String> {
 pub(super) fn run_task_search(args: &[String]) -> Result<Vec<TqTaskSearchResult>> {
     let output = run_tq_command(args)?;
     Ok(serde_json::from_slice(&output.stdout)?)
+}
+
+pub(super) fn build_task_sessions_args(number: u32) -> Vec<String> {
+    vec![
+        "task".to_string(),
+        "sessions".to_string(),
+        number.to_string(),
+    ]
+}
+
+pub(super) fn run_task_sessions(args: &[String]) -> Result<Vec<String>> {
+    let output = run_tq_command(args)?;
+    parse_task_session_ids(&output.stdout)
+}
+
+fn parse_task_session_ids(stdout: &[u8]) -> Result<Vec<String>> {
+    // `id` in the same object is tq's own ID, not the agent's.
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct TaskSession {
+        session_id: String,
+    }
+    let sessions: Vec<TaskSession> = serde_json::from_slice(stdout)?;
+    Ok(sessions
+        .into_iter()
+        .map(|session| session.session_id)
+        .collect())
 }
 
 pub(super) fn run_task_list(task_ids: &[String]) -> Result<Vec<TqTaskSummary>> {
@@ -397,6 +425,22 @@ mod tests {
     ])]
     fn builds_task_search_args(#[case] query: &str, #[case] expected: Vec<&str>) {
         assert_eq!(build_task_search_args(query), expected);
+    }
+
+    #[test]
+    fn asks_for_the_sessions_of_one_task_and_reads_their_agent_session_ids() {
+        let stdout = br#"[{"id": "tq-internal-id", "sessionId": "session-1", "endedAt": null}]"#;
+
+        assert_eq!(
+            (
+                build_task_sessions_args(12),
+                parse_task_session_ids(stdout).unwrap(),
+            ),
+            (
+                vec!["task".to_string(), "sessions".to_string(), "12".to_string()],
+                vec!["session-1".to_string()],
+            ),
+        );
     }
 
     #[test]

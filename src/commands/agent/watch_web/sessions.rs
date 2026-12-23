@@ -270,6 +270,12 @@ pub(super) struct SessionView {
     rev: i64,
 }
 
+impl SessionView {
+    pub(super) fn id(&self) -> &str {
+        &self.row.id
+    }
+}
+
 impl std::ops::Deref for SessionView {
     type Target = SessionRowView;
 

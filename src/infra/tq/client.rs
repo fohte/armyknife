@@ -243,6 +243,23 @@ impl TqClient {
         }
     }
 
+    /// Lists the IDs of the agent sessions linked to a task. Fails for a task that does not
+    /// exist.
+    pub async fn list_task_session_ids(&self, number: u32) -> Result<Vec<String>> {
+        let args = task_query::build_task_sessions_args(number);
+        let command_args = args.clone();
+        let join_result =
+            tokio::task::spawn_blocking(move || task_query::run_task_sessions(&command_args)).await;
+        match join_result {
+            Ok(result) => result,
+            Err(error) => Err(TqError::command_failed(
+                &args,
+                format!("task panicked: {error}"),
+                None,
+            )),
+        }
+    }
+
     /// Searches tasks across contexts and statuses for watch-web wait candidates.
     pub async fn search_tasks(&self, query: &str) -> Result<Vec<TqTaskSearchResult>> {
         let query = query.to_string();
