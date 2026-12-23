@@ -43,6 +43,7 @@ const appTestFiles = [
   'src/components/mobile-navigation-actions.browser.test.tsx',
   'src/components/inbox-session-list-item.browser.test.tsx',
   'src/components/mobile-sheet.browser.test.tsx',
+  'src/components/inline-command.browser.test.tsx',
   'src/components/pending-cards.browser.test.tsx',
   'src/components/pending-card-groups.browser.test.tsx',
   'src/components/pending-card-title.browser.test.tsx',

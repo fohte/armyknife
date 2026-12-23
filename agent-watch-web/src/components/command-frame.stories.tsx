@@ -30,7 +30,7 @@ const phone: Pick<Story, 'decorators' | 'parameters'> = {
       <div
         className="story-mobile-layout"
         data-layout="mobile"
-        style={{ width: 390, height: 844, position: 'relative' }}
+        style={{ width: 'min(390px, 100%)', height: 844, position: 'relative' }}
       >
         <MobileSheet label="Command" onClose={() => undefined}>
           <Story />

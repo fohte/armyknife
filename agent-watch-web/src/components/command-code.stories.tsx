@@ -12,7 +12,7 @@ const meta = {
     (Story, { parameters }) => (
       <p
         style={{
-          width: parameters['phone'] === true ? 358 : 652,
+          maxWidth: parameters['phone'] === true ? 358 : 652,
           color: 'var(--aw-text-body)',
           fontSize: parameters['phone'] === true ? 15 : 14,
           lineHeight: 1.7,
