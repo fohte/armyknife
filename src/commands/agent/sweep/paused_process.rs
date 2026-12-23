@@ -59,12 +59,13 @@ fn count_active_once(report: &mut SweepReport, active_reported: &mut bool) {
     }
 }
 
-pub(super) fn defer_for_recent_redelivery(
+fn defer_for_recent_redelivery<P: SessionProbe>(
     sessions_dir: &Path,
     session: &Session,
-    has_recent_message: impl FnOnce(&str) -> Result<bool>,
+    probe: &P,
+    dry_run: bool,
 ) -> Result<bool> {
-    let should_defer = match has_recent_message(&session.session_id) {
+    let should_defer = match probe.has_recent_undelivered_notification(session) {
         Ok(should_defer) => should_defer,
         Err(error) => {
             tracing::warn!(
@@ -75,7 +76,14 @@ pub(super) fn defer_for_recent_redelivery(
             true
         }
     };
-    if should_defer && session.sweep_signaled {
+    if should_defer {
+        tracing::info!(
+            event = "agent.sweep.paused_redelivery_pending",
+            session = %session.session_id,
+            dry_run,
+        );
+    }
+    if should_defer && !dry_run && session.sweep_signaled {
         clear_paused_reap_marker(sessions_dir, session)?;
     }
     Ok(should_defer)
@@ -144,15 +152,12 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
         return Ok(Wait::default());
     }
 
-    if defer_for_recent_redelivery(sessions_dir, session, |session| {
-        probe.has_recent_undelivered_notification(session)
-    })? {
-        report.active += 1;
-        return Ok(retry);
-    }
-
     match probe.resolve_pids_for_paused(session) {
         Ok(None) => {
+            if defer_for_recent_redelivery(sessions_dir, session, probe, dry_run)? {
+                report.active += 1;
+                return Ok(Wait::default());
+            }
             tracing::warn!(
                 event = "agent.sweep.process_unresolved",
                 session = %session.session_id,
@@ -167,6 +172,10 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
             return Ok(Wait::default());
         }
         Ok(Some(pids)) => {
+            if defer_for_recent_redelivery(sessions_dir, session, probe, dry_run)? {
+                report.active += 1;
+                return Ok(retry);
+            }
             let mut active_reported = false;
             if probe.observe_draft(session, now).observed_at.is_some() {
                 count_active_once(report, &mut active_reported);
