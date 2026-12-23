@@ -24,6 +24,30 @@ function isBlankOrComment(line: string): boolean {
   return text === '' || text.startsWith('#')
 }
 
+/**
+ * The lines after `lines[end]` that the heredocs of `source` take, or null when
+ * one of them has no end.
+ */
+function heredocBodies(
+  lines: readonly string[],
+  end: number,
+  source: string,
+): string[] | null {
+  let index = end
+  for (const [, dash, single, double, bare] of source.matchAll(HEREDOC)) {
+    const delimiter = single ?? double ?? bare
+    if (delimiter === undefined) continue
+    let closed = false
+    while (!closed && index + 1 < lines.length) {
+      index += 1
+      const body = lines[index] ?? ''
+      closed = (dash === '-' ? body.replace(/^\t+/, '') : body) === delimiter
+    }
+    if (!closed) return null
+  }
+  return lines.slice(end + 1, index + 1)
+}
+
 function markedCommands(lines: readonly string[]): string[] | null {
   const commands: string[] = []
   let marked = false
@@ -43,25 +67,13 @@ function markedCommands(lines: readonly string[]): string[] | null {
       }
       // The quote of `)"` would otherwise pair with a later one and hide `<<`.
       const source = command.slice(start).join('\n').replace(CLOSING, '')
-      let heredoc = false
-      for (const match of source.matchAll(HEREDOC)) {
-        const [, dash, single, double, bare] = match
-        const delimiter = single ?? double ?? bare
-        if (delimiter === undefined) continue
-        heredoc = true
-        let closed = false
-        while (!closed && index + 1 < lines.length) {
-          index += 1
-          const body = lines[index] ?? ''
-          command.push(body)
-          closed =
-            (dash === '-' ? body.replace(/^\t+/, '') : body) === delimiter
-        }
-        // Running a heredoc without its end would write less than it says.
-        if (!closed) return []
-      }
+      const bodies = heredocBodies(lines, index, source)
+      // Running a heredoc without its end would write less than it says.
+      if (bodies === null) return []
+      command.push(...bodies)
+      index += bodies.length
       // `"$(cat <<EOF` is closed only after the end of the body.
-      if (!heredoc || !CLOSING.test(lines[index + 1] ?? '')) break
+      if (bodies.length === 0 || !CLOSING.test(lines[index + 1] ?? '')) break
       index += 1
       last = lines[index] ?? ''
     }
