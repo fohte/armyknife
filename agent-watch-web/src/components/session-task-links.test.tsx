@@ -159,6 +159,35 @@ it('hides the task title but not its number until there is room', () => {
   })
 })
 
+it('shows a title shorter than its wrapping width in a content-sized link', () => {
+  // A flex parent sizes the link to its content, as the conversation header does.
+  container.style.display = 'flex'
+  act(() => {
+    root?.render(
+      <SessionTaskLinks
+        task={{ ...primaryTask, title: 'UI' }}
+        tasks={[primaryTask]}
+        onOpenTasks={() => undefined}
+      />,
+    )
+  })
+
+  const slot = container.querySelector<HTMLElement>('.session-task-title-slot')
+  const title = container.querySelector<HTMLElement>('.session-task-title')
+  if (slot === null || title === null) throw new Error('Expected a task link')
+
+  const snapshot = () => ({
+    titleSlotOverflowing: slot.scrollWidth > slot.clientWidth,
+    titleVisible:
+      title.getBoundingClientRect().top <
+      slot.getBoundingClientRect().bottom - 1,
+  })
+  expect(snapshot()).toEqual({
+    titleSlotOverflowing: false,
+    titleVisible: true,
+  })
+})
+
 it('asks to show the linked tasks when the count is clicked', () => {
   const onOpenTasks = vi.fn()
   act(() => {
