@@ -39,7 +39,7 @@ a agent status set waiting_for_ci "Rebase once the dependency lands" --until exa
 | `--until`          | tq task      | Completed          |
 | `--until-approved` | Pull request | Approved or merged |
 
-A target is written as `owner/repo#123`, a GitHub pull request or issue URL, or `tq-<number>`; `--until-approved` takes pull requests only. A pull request counts as approved when GitHub's review decision is approved. Where no review decision exists, it counts when someone other than a bot approved it and no change request remains.
+A target is written as `owner/repo#123`, a GitHub pull request or issue URL, or `tq-<number>`; `--until-approved` takes pull requests only. A pull request counts as approved when GitHub's review decision is approved. Where no review decision exists, only reviews by people with write access count, bots excluded: one of them approved it and none of them still requests changes.
 
 The command fails without saving the status when a target cannot be read, every target has already settled, or a pull request was closed without merging. It also says when an unanswered proposal or an open todo will keep the session listed as needing attention.
 

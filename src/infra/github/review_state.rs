@@ -22,7 +22,8 @@ pub struct IssueOrPrProgress {
 const PROGRESS_FIELDS: &str = "__typename \
      ... on Issue { issueState: state } \
      ... on PullRequest { pullRequestState: state reviewDecision \
-     latestOpinionatedReviews(first: 100) { nodes { state author { __typename } } } }";
+     latestOpinionatedReviews(first: 100, writersOnly: true) \
+     { nodes { state author { __typename } } } }";
 
 #[derive(Deserialize)]
 #[serde(tag = "__typename")]
@@ -163,7 +164,7 @@ mod tests {
         #[case] approved: bool,
     ) {
         let mock = GitHubMockServer::start().await;
-        mock.graphql_issues_or_pull_requests(json!({
+        mock.graphql_writer_reviews(json!({
             "data": {
                 "repo0": {
                     "item0": {

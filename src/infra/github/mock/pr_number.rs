@@ -31,6 +31,19 @@ impl GitHubMockServer {
             .await;
     }
 
+    /// Like `graphql_issues_or_pull_requests`, but answers only a query that
+    /// leaves out the reviews of those without write access.
+    pub async fn graphql_writer_reviews(&self, response: serde_json::Value) {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains(
+                "latestOpinionatedReviews(first: 100, writersOnly: true)",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(response))
+            .mount(&self.server)
+            .await;
+    }
+
     /// Mock numbered pull requests with partial data and per-alias errors.
     pub async fn graphql_pull_requests_by_number_with_ci(
         &self,
