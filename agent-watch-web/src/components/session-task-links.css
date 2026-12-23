@@ -27,6 +27,11 @@
   grid-area: 1 / 2;
 }
 
+/* Auto placement would move the slot below the sizer that shares its cell. */
+.session-task-line .session-task-title-slot {
+  grid-area: 1 / 2;
+}
+
 /* A title with less room than its flex-basis wraps below the clipped line. */
 .session-task-title-slot {
   display: flex;

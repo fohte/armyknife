@@ -172,18 +172,27 @@ it('shows a title shorter than its wrapping width in a content-sized link', () =
     )
   })
 
+  const reference = container.querySelector<HTMLElement>(
+    '.session-task-link-id',
+  )
   const slot = container.querySelector<HTMLElement>('.session-task-title-slot')
   const title = container.querySelector<HTMLElement>('.session-task-title')
-  if (slot === null || title === null) throw new Error('Expected a task link')
+  if (reference === null || slot === null || title === null) {
+    throw new Error('Expected a task link')
+  }
 
   const snapshot = () => ({
     titleSlotOverflowing: slot.scrollWidth > slot.clientWidth,
+    titleBesideNumber:
+      title.getBoundingClientRect().top <
+      reference.getBoundingClientRect().bottom,
     titleVisible:
       title.getBoundingClientRect().top <
       slot.getBoundingClientRect().bottom - 1,
   })
   expect(snapshot()).toEqual({
     titleSlotOverflowing: false,
+    titleBesideNumber: true,
     titleVisible: true,
   })
 })
