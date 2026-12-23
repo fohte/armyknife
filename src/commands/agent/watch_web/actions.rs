@@ -48,6 +48,7 @@ pub(super) mod resume;
 pub(super) mod rewind;
 mod runtime;
 mod session_controls;
+mod shell_commands;
 mod support;
 mod title;
 mod todos;
@@ -166,6 +167,7 @@ fn router_with_state(state: ActionState) -> Router {
             post(queued_prompts::resend),
         )
         .route("/sessions/{id}/rewind", post(rewind::rewind))
+        .route("/shell-commands", get(shell_commands::list))
         .route(
             "/sessions/{id}/commands/preview",
             post(bang_commands::preview),
@@ -350,6 +352,9 @@ mod tests {
 
     #[path = "bang_commands.rs"]
     mod bang_commands;
+
+    #[path = "shell_commands.rs"]
+    mod shell_commands;
 
     #[path = "proposals.rs"]
     mod proposals;

@@ -206,7 +206,6 @@ function cardWithImage(card: PendingCard): PendingCard {
 
 function getImageLightboxState() {
   return {
-    sheetOpen: document.querySelector('.pending-cards-sheet') !== null,
     listOpen: document.querySelector('.pending-cards-list') !== null,
     cardOpen:
       document.querySelector(
@@ -379,7 +378,7 @@ it('renders pending proposal details without conversation headings', () => {
   })
 })
 
-it('uses a 16px comment field in the phone sheet', () => {
+it('uses a 16px comment field on a phone', () => {
   render(props({ cards: [proposal], isMobile: true, defaultOpen: true }))
 
   function getCommentFontSize() {
@@ -393,26 +392,26 @@ it('uses a 16px comment field in the phone sheet', () => {
   expect(getCommentFontSize()).toBe('16px')
 })
 
-it('keeps a long option code block inside the phone sheet width', () => {
+it('keeps a long option code block inside the phone list width', () => {
   render(
     props({ cards: [longCodeProposal], isMobile: true, defaultOpen: true }),
   )
 
   function getOverflowState() {
-    const sheet = requireElement(document.querySelector('.pending-cards-sheet'))
+    const list = requireElement(document.querySelector('.pending-cards-list'))
     const codeBlock = requireElement(
-      sheet.querySelector(
+      list.querySelector(
         '.chat-proposal-option-description .syntax-code-block',
       ),
     )
     return {
-      sheetFits: sheet.scrollWidth === sheet.clientWidth,
+      listFits: list.scrollWidth === list.clientWidth,
       codeBlockOverflows: codeBlock.scrollWidth > codeBlock.clientWidth,
     }
   }
 
   expect(getOverflowState()).toEqual({
-    sheetFits: true,
+    listFits: true,
     codeBlockOverflows: true,
   })
 })
@@ -950,6 +949,7 @@ it('keeps proposal drafts when another row opens and the list closes', async () 
     comment: 'Keep this note for later.',
   })
   await click('.pending-cards-line')
+  await click('.pending-cards-line')
   await clickRow(0)
   expect(getProposalDraft()).toEqual({
     selected: [false, true],
@@ -979,6 +979,7 @@ it('keeps a pasted attachment when another row opens and the list closes', async
     }),
   )
   await clickRow(1)
+  await click('.pending-cards-line')
   await click('.pending-cards-line')
   await clickRow(0)
 
@@ -1024,7 +1025,7 @@ it('keeps the selected row through new older items and opens its next row when r
   expect(expandedTitle()).toBe('Check the sample result')
 })
 
-it('closes the phone sheet after a failed answer and restores its draft', async () => {
+it('keeps the phone card open with its draft after a failed answer', async () => {
   render(
     props({
       isMobile: true,
@@ -1042,12 +1043,9 @@ it('closes the phone sheet after a failed answer and restores its draft', async 
     )
   })
   await click('.chat-proposal-actions .aw-button--primary')
-  const sheetClosed = document.querySelector('.pending-cards-sheet') === null
-  await clickRow(0)
 
   function getFailedAnswerState() {
     return {
-      sheetClosed,
       proposalVisible: document.querySelector('.chat-proposal-card') !== null,
       comment: document.querySelector<HTMLTextAreaElement>(
         '.chat-proposal-comment',
@@ -1056,7 +1054,6 @@ it('closes the phone sheet after a failed answer and restores its draft', async 
   }
 
   expect(getFailedAnswerState()).toEqual({
-    sheetClosed: true,
     proposalVisible: true,
     comment: 'Keep this answer until the request succeeds.',
   })
@@ -1088,7 +1085,7 @@ it('marks the line and a session-deferred to-do as later', () => {
 
   expect(getRenderedPendingState()).toEqual({
     laterOnly: 'true',
-    lineParts: ['', 'To-do · later', 'Check the sample result', '▾'],
+    lineParts: ['', '1 for later', '', 'Hide ▾'],
     rowHeading: 'Check the sample resultlater · set by the session',
     detail: 'Open the sample result and review it.',
     commentPlaceholder: 'Comment (optional)',
@@ -1138,82 +1135,40 @@ it('uses the count in the line when every to-do is later', () => {
     return {
       label: line.querySelector('.pending-cards-label')?.textContent,
       detail: line.querySelector('.pending-cards-detail')?.textContent,
-      heading: document.querySelector('.pending-cards-header h2')?.textContent,
     }
   }
 
   expect(getLaterLine()).toEqual({
     label: '2 for later',
     detail: '',
-    heading: undefined,
   })
 })
 
-it('uses gray accents for the later-only phone sheet', () => {
-  render(props({ cards: [laterTodo], isMobile: true, defaultOpen: true }))
-
-  function getLaterOnlyStyle() {
-    return {
-      lineState: document
-        .querySelector('.pending-cards')
-        ?.getAttribute('data-later-only'),
-      sheetClass: document
-        .querySelector('.pending-cards-sheet')
-        ?.classList.contains('pending-cards-sheet--later-only'),
-    }
-  }
-  expect(getLaterOnlyStyle()).toEqual({ lineState: 'true', sheetClass: true })
-})
-
 it.each([
-  {
-    name: 'the closed desktop line',
-    isMobile: false,
-    defaultOpen: false,
-    hasDesktopList: false,
-    hasPhoneSheet: false,
-  },
-  {
-    name: 'the open desktop list',
-    isMobile: false,
-    defaultOpen: true,
-    hasDesktopList: true,
-    hasPhoneSheet: false,
-  },
-  {
-    name: 'the open phone sheet',
-    isMobile: true,
-    defaultOpen: true,
-    hasDesktopList: false,
-    hasPhoneSheet: true,
-  },
+  { name: 'the folded desktop line', isMobile: false, defaultOpen: false },
+  { name: 'the open desktop list', isMobile: false, defaultOpen: true },
+  { name: 'the open phone list', isMobile: true, defaultOpen: true },
 ])(
   'uses control gray for later-only borders and dot in $name',
-  ({ isMobile, defaultOpen, hasDesktopList, hasPhoneSheet }) => {
+  ({ isMobile, defaultOpen }) => {
     render(props({ cards: [laterTodo], isMobile, defaultOpen }))
 
     function getColors() {
-      const root = requireElement(document.querySelector('.pending-cards'))
+      const line = requireElement(document.querySelector('.pending-cards-line'))
       const dot = requireElement(document.querySelector('.pending-cards-dot'))
       const list = document.querySelector('.pending-cards-list')
-      const sheet = document.querySelector(
-        '.mobile-sheet.pending-cards-sheet--later-only',
-      )
       return {
-        lineBorder: getComputedStyle(root).borderTopColor,
+        lineBorder: getComputedStyle(line).borderTopColor,
         dot: getComputedStyle(dot).backgroundColor,
-        desktopListBorder:
+        listBorder:
           list === null ? null : getComputedStyle(list).borderTopColor,
-        phoneSheetBorder:
-          sheet === null ? null : getComputedStyle(sheet).borderTopColor,
       }
     }
 
     expect(getColors()).toEqual({
       lineBorder: 'rgb(63, 63, 70)',
       dot: 'rgb(113, 113, 122)',
-      desktopListBorder: hasDesktopList ? 'rgb(63, 63, 70)' : null,
-      phoneSheetBorder: hasPhoneSheet ? 'rgb(63, 63, 70)' : null,
+      listBorder: defaultOpen ? 'rgb(63, 63, 70)' : null,
     })
   },
 )
@@ -1286,7 +1241,9 @@ it('keeps the selected to-do open while Later moves it and toggles back', async 
   function getLaterSelection() {
     return {
       order: Array.from(
-        document.querySelectorAll('.pending-card-row-trigger strong'),
+        document.querySelectorAll(
+          '.pending-cards-list .pending-card-row-trigger strong',
+        ),
         (item) => item.textContent,
       ),
       expanded: document.querySelector(
@@ -1335,7 +1292,9 @@ it('orders a pending review with cards by its waiting time', () => {
 
   expect(
     Array.from(
-      document.querySelectorAll('.pending-card-row-trigger strong'),
+      document.querySelectorAll(
+        '.pending-cards-list .pending-card-row-trigger strong',
+      ),
       (item) => item.textContent,
     ),
   ).toEqual(['Check the sample result', 'crit のレビュー'])
@@ -1382,7 +1341,7 @@ it('opens the child session crit tab from its pending row', async () => {
   expect(onOpenSessionTab.mock.calls).toEqual([[childReview.id, 'crit']])
 })
 
-it('closes the desktop list with Escape and returns focus to the line', async () => {
+it('closes the opened card with Escape and moves the focus to its row', async () => {
   render(props({ defaultOpen: true }))
   await act(async () => {
     await userEvent.click(
@@ -1396,21 +1355,19 @@ it('closes the desktop list with Escape and returns focus to the line', async ()
   function getEscapeState() {
     return {
       openedCard: document.querySelector('.pending-card-body') !== null,
-      rowsOnly:
-        document.querySelector('.pending-cards-list[data-inline="true"]') !==
-        null,
-      focusReturned: document.activeElement?.matches('.pending-cards-line'),
+      listed: document.querySelector('.pending-cards-list') !== null,
+      rowFocused: document.activeElement?.matches('.pending-card-row-trigger'),
     }
   }
 
   expect(getEscapeState()).toEqual({
     openedCard: false,
-    rowsOnly: true,
-    focusReturned: true,
+    listed: true,
+    rowFocused: true,
   })
 })
 
-it('leaves the desktop list open when Escape is pressed on a web UI tab', () => {
+it('leaves the card open when Escape is pressed on a web UI tab', () => {
   render(props({ defaultOpen: true }), true)
   selectWebUiTab(container)
 
@@ -1425,18 +1382,18 @@ it('leaves the desktop list open when Escape is pressed on a web UI tab', () => 
 
   function actual() {
     return {
-      listOpen: document.querySelector('.pending-cards-list') !== null,
+      cardOpen: document.querySelector('.pending-card-body') !== null,
       defaultPrevented: event.defaultPrevented,
     }
   }
-  expect(actual()).toEqual({ listOpen: true, defaultPrevented: false })
+  expect(actual()).toEqual({ cardOpen: true, defaultPrevented: false })
 })
 
 it.each([
   { name: 'proposal', card: cardWithImage(proposal) },
   { name: 'to-do', card: cardWithImage(todo) },
 ])(
-  'keeps the phone $name sheet open after closing its image lightbox',
+  'keeps the phone $name open after closing its image lightbox',
   async ({ card }) => {
     render(props({ cards: [card], isMobile: true }))
     await clickRow(0)
@@ -1448,8 +1405,7 @@ it.each([
     )
 
     expect(getImageLightboxState()).toEqual({
-      sheetOpen: true,
-      listOpen: false,
+      listOpen: true,
       cardOpen: true,
       lightboxOpen: false,
     })
@@ -1463,8 +1419,7 @@ it('keeps the phone list open when Escape closes an image lightbox', async () =>
   await act(async () => userEvent.keyboard('{Escape}'))
 
   expect(getImageLightboxState()).toEqual({
-    sheetOpen: true,
-    listOpen: false,
+    listOpen: true,
     cardOpen: true,
     lightboxOpen: false,
   })
@@ -1476,7 +1431,6 @@ it('keeps the desktop list open when Escape closes an image lightbox', async () 
   await act(async () => userEvent.keyboard('{Escape}'))
 
   expect(getImageLightboxState()).toEqual({
-    sheetOpen: false,
     listOpen: true,
     cardOpen: true,
     lightboxOpen: false,
@@ -1487,7 +1441,7 @@ it.each([
   { name: 'an IME composition', isComposing: true, role: null },
   { name: 'a menu', isComposing: false, role: 'menu' },
 ])(
-  'leaves the desktop list open while Escape belongs to $name',
+  'leaves the card open while Escape belongs to $name',
   ({ isComposing, role }) => {
     render(props({ defaultOpen: true }))
     const boundary = document.createElement('div')
@@ -1502,12 +1456,12 @@ it.each([
       boundary.dispatchEvent(event)
     })
 
-    expect(document.querySelector('.pending-cards-list') !== null).toBe(true)
+    expect(document.querySelector('.pending-card-body') !== null).toBe(true)
     boundary.remove()
   },
 )
 
-it('opens a tq link from a sheet that leaves the phone list open', async () => {
+it('opens a tq link from a phone card that stays open', async () => {
   const task = {
     number: 2048,
     title: 'Pass the retry limit through the config',
@@ -1546,7 +1500,7 @@ it('opens a tq link from a sheet that leaves the phone list open', async () => {
     await new Promise((resolve) => window.setTimeout(resolve, 50))
   })
 
-  await click('.pending-cards-sheet .reference-link')
+  await click('.pending-cards-list .reference-link')
   const button = requireElement(
     document.querySelector<HTMLAnchorElement>('.reference-card-action > a'),
   )
@@ -1562,10 +1516,12 @@ it('opens a tq link from a sheet that leaves the phone list open', async () => {
     sheets: Array.from(document.querySelectorAll('[role="dialog"]'), (sheet) =>
       sheet.getAttribute('aria-label'),
     ),
+    cardOpen: document.querySelector('.pending-card-body') !== null,
   })
   expect(getActual()).toEqual({
     presses: 1,
-    sheets: ['1 waiting for you'],
+    sheets: [],
+    cardOpen: true,
   })
 })
 
@@ -1599,7 +1555,9 @@ async function renderLongTitleRows(
       defaultOpen: true,
     }),
   )
-  return Array.from(document.querySelectorAll('.pending-card-row-trigger'))
+  return Array.from(
+    document.querySelectorAll('.pending-cards-list .pending-card-row-trigger'),
+  )
 }
 
 const narrowList = {
@@ -1607,13 +1565,13 @@ const narrowList = {
   width: 440,
   isMobile: false,
 }
-const phoneSheet = { list: 'the phone sheet', width: 390, isMobile: true }
+const phoneList = { list: 'the phone list', width: 390, isMobile: true }
 
 it.each([
   { name: 'words', title: longTitle, ...narrowList },
   { name: 'a URL', title: unbrokenTitle, ...narrowList },
-  { name: 'words', title: longTitle, ...phoneSheet },
-  { name: 'a URL', title: unbrokenTitle, ...phoneSheet },
+  { name: 'words', title: longTitle, ...phoneList },
+  { name: 'a URL', title: unbrokenTitle, ...phoneList },
 ])(
   'shows the open title in full and two lines of a closed one for $name in $list',
   async ({ title, width, isMobile }) => {
@@ -1640,7 +1598,7 @@ it.each([
   },
 )
 
-it.each([narrowList, phoneSheet])(
+it.each([narrowList, phoneList])(
   'aligns the kind and the chevron to the first title line in $list',
   async ({ width, isMobile }) => {
     // The probe below adds a line in front of an unbreakable word, so this

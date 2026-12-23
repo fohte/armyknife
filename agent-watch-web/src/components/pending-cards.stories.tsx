@@ -316,12 +316,12 @@ export const PhoneLine: Story = {
 }
 
 export const PhoneList: Story = {
-  name: 'The phone list opens in a bottom sheet',
+  name: 'The phone list shows one expanded proposal',
   args: { isMobile: true, defaultOpen: true },
 }
 
 export const PhoneOnlyLaterOpen: Story = {
-  name: 'The phone sheet keeps a later to-do ready to answer',
+  name: 'The open phone list keeps a later to-do ready to answer',
   args: {
     sessions: [],
     cards: laterOnlyCards,
@@ -331,7 +331,7 @@ export const PhoneOnlyLaterOpen: Story = {
 }
 
 export const PhoneProposalOpen: Story = {
-  name: 'The phone sheet shows the open proposal without a keyboard hint',
+  name: 'The phone list shows the open proposal without a keyboard hint',
   args: {
     sessions: [],
     cards: ownProposalCards,
@@ -341,7 +341,7 @@ export const PhoneProposalOpen: Story = {
 }
 
 export const PhoneProposalLongCommandOpen: Story = {
-  name: 'The phone sheet contains a long command inside a proposal option',
+  name: 'The phone list contains a long command inside a proposal option',
   parameters: {
     overflowCheck: { ignoreSelectors: ['.syntax-code-block'] },
   },
@@ -354,7 +354,7 @@ export const PhoneProposalLongCommandOpen: Story = {
 }
 
 export const PhoneChildTodoOpen: Story = {
-  name: 'The phone sheet shows the open child to-do',
+  name: 'The phone list shows the open child to-do',
   args: {
     sessions: [],
     cards: [descendantTodo],
@@ -375,7 +375,7 @@ export const NarrowLongTitles: Story = {
 }
 
 export const PhoneLongTitles: Story = {
-  name: 'The phone sheet wraps long titles and clamps closed rows',
+  name: 'The phone list wraps long titles and clamps closed rows',
   args: {
     sessions: [],
     cards: longTitleCards,
@@ -385,7 +385,7 @@ export const PhoneLongTitles: Story = {
 }
 
 export const PhoneChildProposalOpen: Story = {
-  name: 'The phone sheet shows the open child proposal',
+  name: 'The phone list shows the open child proposal',
   args: {
     sessions: [],
     cards: [childProposal],
@@ -469,11 +469,57 @@ export const LongChildTitle: Story = {
 }
 
 export const PhoneLongChildTitle: Story = {
-  name: 'The phone sheet clamps a long child title to two lines',
+  name: 'The phone list clamps a long child title to two lines',
   args: {
     sessions: [],
     cards: longChildTitleCards,
     isMobile: true,
     defaultOpen: true,
   },
+}
+
+export const OnlyLaterRows: Story = {
+  name: 'Shown later to-dos are listed as gray rows',
+  args: { sessions: [], cards: laterOnlyCardsMany, defaultFolded: false },
+}
+
+export const PhoneOnlyLaterRows: Story = {
+  name: 'The phone lists shown later to-dos as gray rows',
+  args: {
+    sessions: [],
+    cards: laterOnlyCardsMany,
+    isMobile: true,
+    defaultFolded: false,
+  },
+}
+
+export const ReviewOpen: Story = {
+  name: 'The open review offers to open it in crit',
+  args: { cards: [], defaultOpen: true },
+}
+
+export const PhoneReviewOpen: Story = {
+  name: 'The phone offers to open the open review in crit',
+  args: { cards: [], isMobile: true, defaultOpen: true },
+}
+
+export const ManyRowsOpen: Story = {
+  name: 'An opened row grows a long list up to the top of the conversation',
+  parameters: { isTall: true },
+  args: { sessions: [], cards: manyTodos, defaultOpen: true },
+}
+
+export const PhoneManyRowsOpen: Story = {
+  name: 'An opened row grows a long phone list up to the top of the conversation',
+  args: { sessions: [], cards: manyTodos, isMobile: true, defaultOpen: true },
+}
+
+export const PhoneCommentTyping: Story = {
+  name: 'The phone keeps only the opened row while its comment is typed',
+  args: { isMobile: true, defaultOpen: true, defaultTypingIn: 'list' },
+}
+
+export const PhoneReplyTyping: Story = {
+  name: 'The phone leaves only the line while the reply is typed',
+  args: { isMobile: true, defaultTypingIn: 'reply' },
 }

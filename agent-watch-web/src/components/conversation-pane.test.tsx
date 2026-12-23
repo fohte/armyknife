@@ -9561,7 +9561,6 @@ it.each([
       () => container.querySelector('.pending-cards-line') !== null,
     )
     if (!lineRestored) throw new Error('Expected the pending line to return')
-    await openPendingCards()
 
     function getRestoredState() {
       return {
