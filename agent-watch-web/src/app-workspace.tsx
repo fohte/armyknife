@@ -15,7 +15,7 @@ import { ResizableColumns } from '#components/resizable-columns'
 import { RestartAllDialog } from '#components/restart-all-dialog'
 import { UpdateNotice } from '#components/update-notice'
 import { sessionHref } from '#components/use-session-opener'
-import { switchView } from '#session-history'
+import { isInboxListHidden, switchView } from '#session-history'
 import { useAppWorkspaceSessionCallbacks } from '#use-app-workspace-session-callbacks'
 import { useNavFolds } from '#use-nav-folds'
 
@@ -46,9 +46,7 @@ export function AppWorkspace({
       ? state.selectedSession
       : undefined
   // A desktop gives an open conversation or new session form the whole width.
-  const inboxHidden =
-    !state.isMobile &&
-    (state.conversationOpen || state.newSessionMode === 'form')
+  const inboxHidden = !state.isMobile && isInboxListHidden(state)
   const navFolds = useNavFolds(state.sessions, openSession?.id, state.loaded)
   const mobileUpdateNotice =
     state.isMobile && updateNoticeVersion !== null ? (

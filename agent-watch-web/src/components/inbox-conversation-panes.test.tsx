@@ -88,13 +88,17 @@ function renderInboxPanes(
   sessions: readonly Session[],
   selectedSession: Session,
   sessionRefreshRevisions: ReadonlyMap<string, number> = new Map(),
+  {
+    error = null,
+    inboxHidden = false,
+  }: { error?: string | null; inboxHidden?: boolean } = {},
 ) {
   root ??= createRoot(container)
   const inboxProps = {
     sessions,
     selectedId: selectedSession.id,
     loaded: true,
-    error: null,
+    error,
     connectionError: null,
     lastUpdatedAt: 0,
     showAllInProgress: false,
@@ -125,6 +129,7 @@ function renderInboxPanes(
           sessionRefreshRevisions={sessionRefreshRevisions}
           isMobile={false}
           showMobileConversation={false}
+          inboxHidden={inboxHidden}
           sessionInfoOpen
           onBack={() => undefined}
           onLater={() => undefined}
@@ -169,6 +174,30 @@ afterEach(() => {
   container.remove()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+})
+
+it('shows the error above a full-width conversation without remounting it', () => {
+  const selected = treeSession('root-session', 'Root session')
+  vi.stubGlobal(
+    'fetch',
+    inboxFetch(() => new Promise<Response>(() => undefined)),
+  )
+  renderInboxPanes([selected], selected, new Map(), { inboxHidden: true })
+  const pane = container.querySelector('.conversation-pane')
+
+  renderInboxPanes([selected], selected, new Map(), {
+    inboxHidden: true,
+    error: 'The session feed disconnected.',
+  })
+
+  const snapshot = () => ({
+    error: container.querySelector('.load-message.is-error')?.textContent,
+    paneKept: container.querySelector('.conversation-pane') === pane,
+  })
+  expect(snapshot()).toEqual({
+    error: 'The session feed disconnected.',
+    paneKept: true,
+  })
 })
 
 it('opens the selected session when it has a collapsed child', async () => {

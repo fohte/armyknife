@@ -42,6 +42,8 @@ export function createSessionNavigationActions({
     }))
     requestComposerFocus(sessionId)
   }
+  // Unlike `selectSession`, this also opens the conversation, which a desktop
+  // shows without the Inbox list.
   const openSessionInInbox = (
     sessionId: string,
     mode: HistoryMode = 'push',

@@ -429,7 +429,15 @@ export function InboxConversationPanes({
   return (
     <ResizableColumns
       first={inboxHidden ? null : inboxView}
-      second={conversationPane}
+      second={
+        // Always wrapped, so an appearing error does not remount the pane.
+        <div className="inbox-conversation-content">
+          {inboxHidden && inboxProps.error !== null ? (
+            <p className="load-message is-error">{inboxProps.error}</p>
+          ) : null}
+          {conversationPane}
+        </div>
+      }
       storageKey="agent-watch:inbox-width"
       firstSize={460}
       firstMinSize={200}

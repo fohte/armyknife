@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 
 import {
   type HistoryMode,
+  isInboxListHidden,
   type SessionHistoryState,
   switchView,
 } from '#session-history'
@@ -37,7 +38,7 @@ type SessionKeyboardNavigationOptions = {
   ) => void
   view: SessionView
   conversationOpen: boolean
-  newSessionFormOpen: boolean
+  newSessionMode: SessionHistoryState['newSessionMode']
   navigate: (
     update: (current: SessionHistoryState) => SessionHistoryState,
     mode?: HistoryMode,
@@ -64,7 +65,7 @@ export function useSessionKeyboardNavigation({
   setSelectedInboxRow,
   view,
   conversationOpen,
-  newSessionFormOpen,
+  newSessionMode,
   navigate,
   toggleSessionInfo,
   focusComposer,
@@ -72,8 +73,10 @@ export function useSessionKeyboardNavigation({
 }: SessionKeyboardNavigationOptions) {
   useEffect(() => {
     // The new session form hides the selected session, so no key may act on it.
-    const sessionShown = view === 'inbox' && !newSessionFormOpen
-    const inboxListShown = sessionShown && !conversationOpen
+    const sessionShown = view === 'inbox' && newSessionMode !== 'form'
+    const inboxListShown =
+      view === 'inbox' &&
+      !isInboxListHidden({ conversationOpen, newSessionMode })
     const onKeyDown = (event: KeyboardEvent) => {
       if (
         event.defaultPrevented ||
@@ -204,6 +207,6 @@ export function useSessionKeyboardNavigation({
     openNewSession,
     view,
     conversationOpen,
-    newSessionFormOpen,
+    newSessionMode,
   ])
 }

@@ -777,6 +777,61 @@ it('ignores session shortcuts on the new-session screen', async () => {
   })
 })
 
+it('returns to the Inbox list from the new-session screen', async () => {
+  vi.stubGlobal('fetch', createSessionLaunchFetcher(mockPendingResponse()))
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [session('session-a', 'First session')],
+  })
+  clickButton('[aria-label="New session"]')
+  await waitForDirectoryResults()
+
+  clickButton('.view-switch-button')
+
+  const snapshot = () => ({
+    form: container.querySelector('.new-session-view') !== null,
+    screen: readDesktopScreen(),
+  })
+  expect(snapshot()).toEqual({
+    form: false,
+    screen: {
+      activeView: 'Inbox',
+      inboxList: true,
+      conversationTitle: 'First session',
+      shadedRows: [],
+    },
+  })
+})
+
+it('opens the session info and the Later menu over a full-width conversation', async () => {
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(mockSessionActionFetch))
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [session('session-a', 'First session')],
+  })
+  clickButton('.repository-nav .nav-row-button:has([title="First session"])')
+
+  const events: KeyboardEvent[] = []
+  await act(async () => {
+    events.push(dispatchKey(window, '.', { metaKey: true }))
+    events.push(dispatchKey(window, 'l'))
+    await flushAsyncState()
+  })
+
+  const snapshot = () => ({
+    prevented: events.map((event) => event.defaultPrevented),
+    sessionInfo: container.querySelector('.session-info') !== null,
+    laterMenu: document.querySelector('.later-menu') !== null,
+  })
+  expect(snapshot()).toEqual({
+    prevented: [true, true],
+    sessionInfo: true,
+    laterMenu: true,
+  })
+})
+
 it('returns to the Inbox list when the full-width session leaves the list', () => {
   window.history.replaceState(
     null,

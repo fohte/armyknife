@@ -178,6 +178,7 @@ function useMobileNavigation({
     if (!sessionsLoaded) {
       return
     }
+    // A desktop needs this too: without it, the Inbox list would stay hidden.
     if (conversationOpen && !selectedSessionExists) {
       setConversationOpen(false)
     }

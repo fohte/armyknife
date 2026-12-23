@@ -17,6 +17,14 @@ const sessionHistoryKey = 'agentWatchSessionHistory'
 type StateUpdate =
   SessionHistoryState | ((current: SessionHistoryState) => SessionHistoryState)
 
+// Whether the Inbox view gives the whole width to something else on a desktop.
+export function isInboxListHidden({
+  conversationOpen,
+  newSessionMode,
+}: Pick<SessionHistoryState, 'conversationOpen' | 'newSessionMode'>) {
+  return conversationOpen || newSessionMode === 'form'
+}
+
 // Leaves a full-width conversation or new session form for the view itself.
 export function switchView(
   current: SessionHistoryState,

@@ -337,6 +337,16 @@ kbd {
   color: var(--aw-color-error);
 }
 
+.inbox-conversation-content {
+  display: flex;
+  flex-direction: column;
+}
+
+.inbox-conversation-content > :not(.load-message) {
+  min-height: 0;
+  flex: 1 1 0;
+}
+
 .story-inbox-container {
   display: flex;
   width: 460px;

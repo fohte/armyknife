@@ -182,7 +182,7 @@ export function useAppSessionNavigationEffects({
     setSelectedInboxRow,
     view,
     conversationOpen,
-    newSessionFormOpen: newSessionMode === 'form',
+    newSessionMode,
     navigate,
     toggleSessionInfo,
     focusComposer,
