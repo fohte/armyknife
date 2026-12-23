@@ -20,6 +20,7 @@ import { formatMessageTime } from '#components/message-time'
 import type { ReferenceCardContent } from '#components/reference-card'
 import type { ReferenceState } from '#components/reference-icon'
 import { ReferenceLink } from '#components/reference-link'
+import { TaskSessions } from '#components/task-sessions'
 import { type ReferenceStore, useReference } from '#reference-store'
 import {
   type ReferencedCard,
@@ -65,8 +66,12 @@ function describeTask(task: ReferencedTask): ItemView {
       icon: taskCardIcon,
       title: task.title,
       meta: task.priority === null ? undefined : `P${String(task.priority)}`,
-      body:
-        task.labels.length === 0 ? undefined : <Labels labels={task.labels} />,
+      body: (
+        <>
+          {task.labels.length === 0 ? null : <Labels labels={task.labels} />}
+          <TaskSessions number={task.number} />
+        </>
+      ),
     },
   }
 }
@@ -155,6 +160,11 @@ export function ItemLink(props: ItemLinkProps) {
         newTab
         hint="Click to open in tq ↗"
         actionLabel="Open in tq ↗"
+        // Asked only for a shown card: the server runs tq once for each task.
+        onShowCard={() => {
+          items?.taskSessions.request([reference.number])
+          items?.taskSessions.retry(reference.number)
+        }}
         describe={describeTask}
         placeholder={{
           state: unknownTaskState,
@@ -231,6 +241,7 @@ function StoredItemLink<T>({
   actionLabel,
   describe,
   placeholder,
+  onShowCard,
 }: ItemLinkProps & {
   store: ReferenceStore<T> | undefined
   itemKey: string
@@ -243,6 +254,7 @@ function StoredItemLink<T>({
   describe: (item: T) => ItemView
   // Shown while the item is being looked up, or when that has failed.
   placeholder: ItemView
+  onShowCard?: (() => void) | undefined
 }) {
   const lookup = useReference(store, itemKey)
   // An item without a record stays as written.
@@ -275,6 +287,7 @@ function StoredItemLink<T>({
       onShowCard={() => {
         store.request([itemKey])
         store.retry(itemKey)
+        onShowCard?.()
       }}
       sheet={sheet}
       open={open}

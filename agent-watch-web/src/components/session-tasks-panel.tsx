@@ -2,22 +2,10 @@ import '#components/session-tasks-panel.css'
 
 import { useState } from 'react'
 
+import { formatCompactAge } from '#components/format-compact-age'
 import type { SessionTask } from '#types'
 
 const INITIAL_COMPLETED_TASKS = 4
-
-function formatTaskAge(updatedAt: string) {
-  const updatedAtMs = Date.parse(updatedAt)
-  if (Number.isNaN(updatedAtMs)) return null
-  const elapsedMinutes = Math.max(
-    0,
-    Math.floor((Date.now() - updatedAtMs) / 60_000),
-  )
-  if (elapsedMinutes < 60) return `${String(elapsedMinutes)}m`
-  const elapsedHours = Math.floor(elapsedMinutes / 60)
-  if (elapsedHours < 24) return `${String(elapsedHours)}h`
-  return `${String(Math.floor(elapsedHours / 24))}d`
-}
 
 export function SessionTasksPanel({
   tasks,
@@ -120,7 +108,7 @@ export function SessionTasksPanel({
           <ul className="session-tasks-panel-list">
             {visibleCompletedTasks.map((task) => {
               const age =
-                task.updatedAt == null ? null : formatTaskAge(task.updatedAt)
+                task.updatedAt == null ? null : formatCompactAge(task.updatedAt)
               return (
                 <li
                   key={task.id}
