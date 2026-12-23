@@ -229,6 +229,10 @@ async fn forward_tq_events<E: TqEventReceiver + 'static>(
     .await;
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Keep event sources and worker dependencies explicit so tests can drive each one"
+)]
 async fn forward_tq_events_with_handler<E, H, Fut>(
     mut events: E,
     mut approval_wakeups: mpsc::Receiver<()>,

@@ -3153,35 +3153,35 @@ mod tests {
     #[rstest]
     #[case::blank_target(
         "  ",
-        "Each target must be a tq task ID or number, or a canonical GitHub issue or pull request URL."
+        "Each target must be a tq task ID or number, a canonical GitHub issue or pull request URL, or `approved:` followed by a pull request URL."
     )]
     #[case::zero_task_number(
         "0",
-        "Each target must be a tq task ID or number, or a canonical GitHub issue or pull request URL."
+        "Each target must be a tq task ID or number, a canonical GitHub issue or pull request URL, or `approved:` followed by a pull request URL."
     )]
     #[case::task_number_exceeds_supported_range(
         "4294967296",
-        "Each target must be a tq task ID or number, or a canonical GitHub issue or pull request URL."
+        "Each target must be a tq task ID or number, a canonical GitHub issue or pull request URL, or `approved:` followed by a pull request URL."
     )]
     #[case::comma_delimited_targets(
         "42,43",
-        "Each target must be a tq task ID or number, or a canonical GitHub issue or pull request URL."
+        "Each target must be a tq task ID or number, a canonical GitHub issue or pull request URL, or `approved:` followed by a pull request URL."
     )]
     #[case::non_uuid_task_id(
         "task-sample",
-        "Each target must be a tq task ID or number, or a canonical GitHub issue or pull request URL."
+        "Each target must be a tq task ID or number, a canonical GitHub issue or pull request URL, or `approved:` followed by a pull request URL."
     )]
     #[case::github_url_with_query(
         "https://github.com/example-team/sample-repo/issues/18?tab=comments",
-        "Each target must be a tq task ID or number, or a canonical GitHub issue or pull request URL."
+        "Each target must be a tq task ID or number, a canonical GitHub issue or pull request URL, or `approved:` followed by a pull request URL."
     )]
     #[case::github_url_with_noncanonical_host(
         "https://www.github.com/example-team/sample-repo/issues/18",
-        "Each target must be a tq task ID or number, or a canonical GitHub issue or pull request URL."
+        "Each target must be a tq task ID or number, a canonical GitHub issue or pull request URL, or `approved:` followed by a pull request URL."
     )]
     #[case::github_url_with_leading_zero_number(
         "https://github.com/example-team/sample-repo/issues/018",
-        "Each target must be a tq task ID or number, or a canonical GitHub issue or pull request URL."
+        "Each target must be a tq task ID or number, a canonical GitHub issue or pull request URL, or `approved:` followed by a pull request URL."
     )]
     #[case::own_task_number("41", "A tq task cannot block itself.")]
     #[case::own_task_id(
