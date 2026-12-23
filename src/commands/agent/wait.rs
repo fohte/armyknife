@@ -131,8 +131,9 @@ impl Lookup {
 
     /// Changes requested count on an approval target, and on a merge target
     /// listed in `created_pr_urls`, the pull requests the waiting session
-    /// created. They count only when requested after `registered_at`: the review
-    /// stands until its author reviews again, even once it has been addressed.
+    /// created or updated. They count only when requested after `registered_at`:
+    /// the review stands until its author reviews again, even once it has been
+    /// addressed.
     pub(super) fn progress(
         &self,
         target: &WaitTarget,
