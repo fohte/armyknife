@@ -18,24 +18,30 @@ pub(super) enum Checked {
     /// To be looked at again; holds the URLs of the pull requests still waited on.
     Pending(Vec<String>),
     Notified,
-    /// The session stopped waiting while it was being checked.
+    /// The session was no longer stopped on the checked wait once it was done.
     NotWaiting,
 }
 
-/// The status of `session` if it is stopped on a wait it has not been told is over.
-pub(super) fn waiting_status(session: &Session) -> Option<&AgentStatus> {
-    if session.archived_at.is_some()
-        || !matches!(
-            session.status,
-            SessionStatus::Stopped | SessionStatus::Paused
-        )
-    {
+/// The status of `session` while it holds a wait it has not been told is over,
+/// whether or not it is stopped on it.
+pub(super) fn unnotified_wait(session: &Session) -> Option<&AgentStatus> {
+    if session.archived_at.is_some() || session.status == SessionStatus::Ended {
         return None;
     }
     session
         .agent_status
         .as_ref()
         .filter(|status| status.wait.as_ref().is_some_and(|wait| !wait.notified))
+}
+
+/// The status of `session` if it is stopped on a wait it has not been told is over.
+pub(super) fn waiting_status(session: &Session) -> Option<&AgentStatus> {
+    unnotified_wait(session).filter(|_| {
+        matches!(
+            session.status,
+            SessionStatus::Stopped | SessionStatus::Paused
+        )
+    })
 }
 
 /// Checks every session that waits, and returns how many were found done waiting.

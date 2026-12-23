@@ -29,37 +29,52 @@ impl Followups {
             settled_waits::save_message,
         )
         .await;
-        self.take_in_waits(checked, now, GitHubClient::get);
+        self.take_in_waits(&due, checked, now, GitHubClient::get);
     }
 
     fn take_in_waits(
         &mut self,
-        checked: HashMap<String, Checked>,
+        due: &[String],
+        mut checked: HashMap<String, Checked>,
         now: DateTime<Utc>,
         client: impl Fn() -> Result<&'static GitHubClient>,
     ) {
-        for (id, checked) in checked {
-            let urls = match checked {
-                Checked::Pending(urls) => {
+        for id in due {
+            let urls = match checked.remove(id) {
+                Some(Checked::Pending(urls)) => {
                     // Only pull requests report changes, and even their events can be missed.
                     self.jobs
-                        .run_at(Pass::WaitCheck, &id, after(now, RETRY_AFTER));
+                        .run_at(Pass::WaitCheck, id, after(now, RETRY_AFTER));
                     urls
                 }
-                Checked::Notified => {
-                    self.jobs.run_at(Pass::Redelivery, &id, Some(now));
+                Some(Checked::Notified) => {
+                    self.jobs.run_at(Pass::Redelivery, id, Some(now));
                     Vec::new()
                 }
-                Checked::NotWaiting => Vec::new(),
+                // A turn that changes nothing can start and end between two reads
+                // of the record, so no change to it would schedule the next check.
+                Some(Checked::NotWaiting) | None => {
+                    let one = std::slice::from_ref(id);
+                    let sessions = self.load(Pass::WaitCheck, one, now);
+                    if sessions
+                        .iter()
+                        .any(|session| settled_waits::unnotified_wait(session).is_some())
+                    {
+                        self.jobs
+                            .run_at(Pass::WaitCheck, id, after(now, RETRY_AFTER));
+                        continue;
+                    }
+                    Vec::new()
+                }
             };
             self.subscriptions
-                .unwatch_except(Pass::WaitCheck, &id, &urls);
+                .unwatch_except(Pass::WaitCheck, id, &urls);
             if !self.dry_run
                 && !urls.is_empty()
                 && let Ok(client) = client()
             {
                 for url in &urls {
-                    self.subscriptions.watch(client, Pass::WaitCheck, &id, url);
+                    self.subscriptions.watch(client, Pass::WaitCheck, id, url);
                 }
             }
         }
@@ -75,7 +90,10 @@ mod tests {
 
     use super::super::tests::{SESSION_ID, followups, stopped, with_status};
     use super::*;
-    use crate::commands::agent::types::SessionStatus;
+    use crate::commands::agent::store;
+    use crate::commands::agent::types::{
+        AgentStatus, AgentWait, Session, SessionStatus, WaitTarget,
+    };
 
     const PR_URL: &str = "https://github.com/owner/repo/pull/1";
 
@@ -85,9 +103,59 @@ mod tests {
             GitHubClient::with_base_url("http://github.invalid", "test-token").expect("client"),
         ));
         followups.take_in_waits(
+            &[SESSION_ID.to_string()],
             HashMap::from([(SESSION_ID.to_string(), checked)]),
             now,
             || Ok(client),
+        );
+    }
+
+    /// `status` of `session_status`, stopped on a wait or left without one.
+    fn holding(session_status: SessionStatus, waits: bool) -> Session {
+        Session {
+            agent_status: waits.then(|| AgentStatus {
+                kind: "external_wait".to_string(),
+                note: "waiting for a task".to_string(),
+                set_at: None,
+                wait: Some(AgentWait {
+                    targets: vec![WaitTarget::TqTask { number: 1 }],
+                    notified: false,
+                }),
+            }),
+            ..with_status(session_status)
+        }
+    }
+
+    #[rstest]
+    #[case::still_waiting(SessionStatus::Running, true, vec![SESSION_ID.to_string()])]
+    #[case::wait_is_gone(SessionStatus::Running, false, vec![])]
+    #[case::ended(SessionStatus::Ended, true, vec![])]
+    #[tokio::test]
+    async fn session_at_work_during_a_check_is_checked_again_while_it_waits(
+        #[case] status: SessionStatus,
+        #[case] waits: bool,
+        #[case] checked_again: Vec<String>,
+    ) {
+        let root = TempDir::new().expect("temp dir");
+        let mut followups = followups(root.path());
+        let sessions = root.path().join("sessions");
+        let now = Utc::now();
+        let stopped = holding(SessionStatus::Stopped, true);
+        store::save_session_to(&sessions, &stopped).expect("save");
+        followups.observe(&stopped, true, now);
+
+        // The record changes without the daemon seeing it before the check.
+        store::save_session_to(&sessions, &holding(status, waits)).expect("save");
+        followups.check_waits(now).await;
+        // Back to what the daemon saw last, which schedules nothing by itself.
+        store::save_session_to(&sessions, &stopped).expect("save");
+        followups.observe(&stopped, true, now);
+
+        assert_eq!(
+            followups
+                .jobs
+                .take_due(Pass::WaitCheck, now + chrono::Duration::days(1)),
+            checked_again,
         );
     }
 
