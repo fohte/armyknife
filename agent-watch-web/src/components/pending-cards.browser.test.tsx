@@ -97,6 +97,40 @@ const proposal: PendingCard = {
   },
 }
 
+const longCodeProposal: PendingCard = {
+  sessionId: 'sample-overflow',
+  sessionTitle: 'Inspect the sample workspace',
+  own: true,
+  item: {
+    type: 'proposal',
+    seq: 10,
+    title: 'Inspect the sample workspace',
+    summary: 'Choose how to inspect the sample workspace.',
+    options: [
+      {
+        label: 'Run the sample inspection',
+        description: [
+          'Use this fictional command:',
+          '',
+          '```sh',
+          'a inspect --workspace /sample/workspace/with/a/fictional/path/segment/' +
+            'that/continues/with/more/segments/to/force/horizontal/scrolling' +
+            ' --output /sample/output/result.json --format machine-readable',
+          '```',
+        ].join('\n'),
+        pros: [],
+        cons: [],
+        recommended: false,
+      },
+    ],
+    answer: null,
+    resolved: false,
+    resolution: null,
+    createdAt: '2026-01-01T00:04:00Z',
+    comment: null,
+  },
+}
+
 const commandProposal: PendingCard = {
   sessionId: session.id,
   sessionTitle: session.title,
@@ -337,6 +371,30 @@ it('uses a 16px comment field in the phone sheet', () => {
   expect(getCommentFontSize()).toBe('16px')
 })
 
+it('keeps a long option code block inside the phone sheet width', () => {
+  render(
+    props({ cards: [longCodeProposal], isMobile: true, defaultOpen: true }),
+  )
+
+  function getOverflowState() {
+    const sheet = requireElement(document.querySelector('.pending-cards-sheet'))
+    const codeBlock = requireElement(
+      sheet.querySelector(
+        '.chat-proposal-option-description .syntax-code-block',
+      ),
+    )
+    return {
+      sheetFits: sheet.scrollWidth === sheet.clientWidth,
+      codeBlockOverflows: codeBlock.scrollWidth > codeBlock.clientWidth,
+    }
+  }
+
+  expect(getOverflowState()).toEqual({
+    sheetFits: true,
+    codeBlockOverflows: true,
+  })
+})
+
 it.each([
   {
     name: 'a desktop proposal',
@@ -424,6 +482,13 @@ it.each([
         buttons: getButtonStyles(),
         keyboardHintVisible:
           document.querySelector('.chat-proposal-hint') !== null,
+        proposalFooterLayout:
+          card.item.type === 'proposal'
+            ? {
+                alignItems: getComputedStyle(footer).alignItems,
+                flexDirection: getComputedStyle(footer).flexDirection,
+              }
+            : null,
         phoneRowFill: isMobile
           ? {
               rowToFooter: Math.round(
@@ -456,6 +521,10 @@ it.each([
         }
       }),
       keyboardHintVisible: !isMobile && card.item.type === 'proposal',
+      proposalFooterLayout:
+        card.item.type === 'proposal'
+          ? { alignItems: 'center', flexDirection: 'row' }
+          : null,
       phoneRowFill: isMobile ? { rowToFooter: 0, buttonsToRow: 0 } : null,
     })
   },
@@ -629,22 +698,22 @@ it.each([
     function getActual() {
       return {
         rows: comment.rows,
+        height: Math.round(comment.getBoundingClientRect().height),
         borderColor: style.borderTopColor,
         padding: [style.paddingTop, style.paddingRight],
         resize: style.resize,
         fontSize: style.fontSize,
-        flex: [style.flexGrow, style.flexShrink, style.flexBasis],
       }
     }
 
     expect(getActual()).toEqual({
       rows: !isMobile && commentText === null ? 1 : 2,
+      height: isMobile ? 66 : commentText === null ? 34 : 53,
       borderColor:
         commentText === null ? 'rgb(63, 63, 70)' : 'rgb(250, 250, 250)',
       padding: isMobile ? ['8px', '10px'] : ['6px', '8px'],
       resize: 'none',
       fontSize: isMobile ? '16px' : '13px',
-      flex: ['0', '0', 'auto'],
     })
   },
 )
@@ -1074,6 +1143,94 @@ it('uses gray accents for the later-only phone sheet', () => {
     }
   }
   expect(getLaterOnlyStyle()).toEqual({ lineState: 'true', sheetClass: true })
+})
+
+it.each([
+  {
+    name: 'the closed desktop line',
+    isMobile: false,
+    defaultOpen: false,
+    hasDesktopList: false,
+    hasPhoneSheet: false,
+  },
+  {
+    name: 'the open desktop list',
+    isMobile: false,
+    defaultOpen: true,
+    hasDesktopList: true,
+    hasPhoneSheet: false,
+  },
+  {
+    name: 'the open phone sheet',
+    isMobile: true,
+    defaultOpen: true,
+    hasDesktopList: false,
+    hasPhoneSheet: true,
+  },
+])(
+  'uses control gray for later-only borders and dot in $name',
+  ({ isMobile, defaultOpen, hasDesktopList, hasPhoneSheet }) => {
+    render(props({ cards: [laterTodo], isMobile, defaultOpen }))
+
+    function getColors() {
+      const root = requireElement(document.querySelector('.pending-cards'))
+      const dot = requireElement(document.querySelector('.pending-cards-dot'))
+      const list = document.querySelector('.pending-cards-list')
+      const sheet = document.querySelector(
+        '.mobile-sheet.pending-cards-sheet--later-only',
+      )
+      return {
+        lineBorder: getComputedStyle(root).borderTopColor,
+        dot: getComputedStyle(dot).backgroundColor,
+        desktopListBorder:
+          list === null ? null : getComputedStyle(list).borderTopColor,
+        phoneSheetBorder:
+          sheet === null ? null : getComputedStyle(sheet).borderTopColor,
+      }
+    }
+
+    expect(getColors()).toEqual({
+      lineBorder: 'rgb(63, 63, 70)',
+      dot: 'rgb(113, 113, 122)',
+      desktopListBorder: hasDesktopList ? 'rgb(63, 63, 70)' : null,
+      phoneSheetBorder: hasPhoneSheet ? 'rgb(63, 63, 70)' : null,
+    })
+  },
+)
+
+it('keeps the attachment preview 10px above the pending proposal actions', async () => {
+  const attachedProposal: PendingCard = {
+    ...proposal,
+    sessionId: 'attachment-session',
+    item: { ...proposal.item, seq: 60 },
+  }
+  render(props({ cards: [attachedProposal], defaultOpen: true }))
+  await pasteFile(
+    requireElement(
+      document.querySelector<HTMLTextAreaElement>('.chat-proposal-comment'),
+    ),
+    new File(['sample attachment'], 'sample-notes.txt', {
+      type: 'text/plain',
+    }),
+  )
+
+  function getAttachmentGap() {
+    const list = requireElement(
+      document.querySelector('.attachment-preview-list'),
+    )
+    const footer = requireElement(
+      document.querySelector('.chat-proposal-footer'),
+    )
+    return {
+      listMarginTop: getComputedStyle(list).marginTop,
+      gap: Math.round(
+        footer.getBoundingClientRect().top -
+          list.getBoundingClientRect().bottom,
+      ),
+    }
+  }
+
+  expect(getAttachmentGap()).toEqual({ listMarginTop: '0px', gap: 10 })
 })
 
 it('keeps the selected to-do open while Later moves it and toggles back', async () => {

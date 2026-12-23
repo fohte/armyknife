@@ -97,6 +97,40 @@ const childProposal: PendingCard = {
   },
 }
 
+const phoneLongCommandProposal: PendingCard = {
+  sessionId: parentSession.id,
+  sessionTitle: parentSession.title,
+  own: true,
+  item: {
+    type: 'proposal',
+    seq: 6,
+    title: 'Inspect the sample report',
+    summary: 'Choose how to validate the sample report.',
+    options: [
+      {
+        label: 'Run the full inspection',
+        description:
+          'Use this command to inspect the sample report:\n\n```sh\ndemo-inspector inspect --profile example-profile --resource demo-resource --output /tmp/example-inspection-report.json --include-metadata --timeout 45s\n```',
+        pros: [],
+        cons: [],
+        recommended: false,
+      },
+      {
+        label: 'Skip the inspection',
+        description: 'Continue without running the sample command.',
+        pros: [],
+        cons: [],
+        recommended: false,
+      },
+    ],
+    answer: null,
+    resolved: false,
+    resolution: null,
+    createdAt: '2026-01-01T00:05:00Z',
+    comment: null,
+  },
+}
+
 const cards: PendingCard[] = [
   {
     sessionId: parentSession.id,
@@ -259,6 +293,19 @@ export const PhoneProposalOpen: Story = {
   args: {
     sessions: [],
     cards: ownProposalCards,
+    isMobile: true,
+    defaultOpen: true,
+  },
+}
+
+export const PhoneProposalLongCommandOpen: Story = {
+  name: 'The phone sheet contains a long command inside a proposal option',
+  parameters: {
+    overflowCheck: { ignoreSelectors: ['.syntax-code-block'] },
+  },
+  args: {
+    sessions: [],
+    cards: [phoneLongCommandProposal],
     isMobile: true,
     defaultOpen: true,
   },

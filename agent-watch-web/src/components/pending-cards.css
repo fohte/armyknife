@@ -12,7 +12,7 @@
 }
 
 .pending-cards[data-later-only='true'] {
-  border-top-color: var(--aw-border);
+  border-top-color: var(--aw-border-control);
 }
 
 .pending-cards-line[data-slot='button'] {
@@ -43,7 +43,7 @@
 }
 
 .pending-cards[data-later-only='true'] .pending-cards-dot {
-  background: var(--aw-text-muted);
+  background: var(--aw-text-disabled);
 }
 
 .pending-cards[data-later-only='true'] .pending-cards-label {
@@ -87,7 +87,7 @@
 }
 
 .pending-cards[data-later-only='true'] .pending-cards-list {
-  border-color: var(--aw-border);
+  border-color: var(--aw-border-control);
 }
 
 .pending-cards-header {
@@ -196,7 +196,6 @@
   clip-path: inset(50%);
 }
 
-.chat-proposal-card--pending .chat-proposal-summary,
 .chat-todo-card--pending .chat-todo-detail {
   margin: 0;
 }
@@ -208,7 +207,8 @@
   gap: 10px;
 }
 
-.chat-proposal-card--pending .chat-proposal-summary {
+.pending-card-body > .chat-proposal-card--pending .chat-proposal-summary {
+  margin: 0;
   color: var(--aw-text-body);
   font-size: 13px;
 }
@@ -229,7 +229,6 @@
 
 .chat-proposal-card--pending .chat-proposal-comment,
 .chat-todo-card--pending .chat-todo-comment {
-  flex: none;
   min-height: 0;
   padding: 6px 8px;
   line-height: 1.5;
@@ -270,7 +269,9 @@
   font-size: 11.5px;
 }
 
-.chat-proposal-card--pending[data-mobile='true'] .chat-proposal-footer {
+.pending-card-body
+  > .chat-proposal-card--pending[data-mobile='true']
+  .chat-proposal-footer {
   align-items: center;
   flex-direction: row;
 }
@@ -280,7 +281,9 @@
   flex-wrap: wrap;
 }
 
-.chat-proposal-card--pending[data-mobile='true'] .chat-proposal-summary {
+.pending-card-body
+  > .chat-proposal-card--pending[data-mobile='true']
+  .chat-proposal-summary {
   font-size: 14px;
 }
 
@@ -315,6 +318,13 @@
 
 .chat-todo-card--pending[data-mobile='true'] .chat-todo-detail {
   font-size: 14px;
+}
+
+.pending-card-body > .chat-proposal-card--pending .attachment-preview-list,
+.pending-card-body > .chat-todo-card--pending .attachment-preview-list,
+.pending-card-body > .chat-proposal-card--pending .conversation-error,
+.pending-card-body > .chat-todo-card--pending .conversation-error {
+  margin: 0;
 }
 
 .chat-todo-card--pending .chat-todo-footer {
@@ -377,7 +387,7 @@
 }
 
 .mobile-sheet.pending-cards-sheet--later-only {
-  border-top-color: var(--aw-border);
+  border-top-color: var(--aw-border-control);
 }
 
 .pending-cards-sheet .pending-cards-header {
