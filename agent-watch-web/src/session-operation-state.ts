@@ -2,9 +2,64 @@ import type { SessionOperation } from '#session-operation-types'
 import type {
   ChatItem,
   ConversationResponse,
+  PendingCard,
   Session,
   SessionActions,
 } from '#types'
+
+type PendingCardOperation = Extract<
+  SessionOperation,
+  { type: 'proposal_answer' | 'todo_resolve' | 'todo_fold' }
+>
+type PendingCardResolutionOperation = Extract<
+  SessionOperation,
+  { type: 'proposal_answer' | 'todo_resolve' }
+>
+
+function isPendingCardForOperation(
+  card: PendingCard,
+  operation: PendingCardOperation,
+) {
+  return (
+    card.sessionId === operation.sessionId &&
+    card.item.type ===
+      (operation.type === 'proposal_answer' ? 'proposal' : 'todo') &&
+    card.item.seq === operation.seq
+  )
+}
+
+function isPendingMessageForOperation(
+  message: ChatItem,
+  operation: PendingCardResolutionOperation,
+) {
+  if (operation.type === 'proposal_answer') {
+    return (
+      message.type === 'proposal' &&
+      message.seq === operation.seq &&
+      !message.resolved
+    )
+  }
+  return (
+    message.type === 'todo' &&
+    message.seq === operation.seq &&
+    !message.completed
+  )
+}
+
+function hasPendingCardForOperation(
+  conversation: ConversationResponse,
+  operation: PendingCardResolutionOperation,
+) {
+  // Empty pending-card lists are omitted from the messages response.
+  return (
+    conversation.messages.some((message) =>
+      isPendingMessageForOperation(message, operation),
+    ) ||
+    conversation.pendingDescendantCards?.some((card) =>
+      isPendingCardForOperation(card, operation),
+    ) === true
+  )
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -156,50 +211,18 @@ export function applyConversationOperation(
       })
       break
     case 'proposal_answer':
-      if (ownsOperation) {
-        messages = updateChatItems(messages, (message) =>
-          message.type === 'proposal' && message.seq === operation.seq
-            ? {
-                ...message,
-                answer: {
-                  choice: operation.choice,
-                  comment: operation.comment,
-                },
-                resolved: true,
-              }
-            : message,
+      if (!ownsOperation) {
+        pendingDescendantCards = pendingDescendantCards?.filter(
+          (card) => !isPendingCardForOperation(card, operation),
         )
       }
-      pendingDescendantCards = pendingDescendantCards?.filter(
-        (card) =>
-          !(
-            card.sessionId === operation.sessionId &&
-            card.item.type === 'proposal' &&
-            card.item.seq === operation.seq
-          ),
-      )
       break
     case 'todo_resolve':
-      if (ownsOperation) {
-        messages = updateChatItems(messages, (message) =>
-          message.type === 'todo' && message.seq === operation.seq
-            ? {
-                ...message,
-                completed: true,
-                resolution: operation.resolution,
-                comment: operation.comment,
-              }
-            : message,
+      if (!ownsOperation) {
+        pendingDescendantCards = pendingDescendantCards?.filter(
+          (card) => !isPendingCardForOperation(card, operation),
         )
       }
-      pendingDescendantCards = pendingDescendantCards?.filter(
-        (card) =>
-          !(
-            card.sessionId === operation.sessionId &&
-            card.item.type === 'todo' &&
-            card.item.seq === operation.seq
-          ),
-      )
       break
     case 'todo_fold':
       if (ownsOperation) {
@@ -267,15 +290,8 @@ export function isConversationOperationConfirmed(
       operation.type === 'todo_resolve' ||
       operation.type === 'todo_fold')
   ) {
-    const card = conversation.pendingDescendantCards?.find(
-      (pendingCard) =>
-        pendingCard.sessionId === operation.sessionId &&
-        pendingCard.item.seq === operation.seq &&
-        ((operation.type === 'proposal_answer' &&
-          pendingCard.item.type === 'proposal') ||
-          ((operation.type === 'todo_resolve' ||
-            operation.type === 'todo_fold') &&
-            pendingCard.item.type === 'todo')),
+    const card = conversation.pendingDescendantCards?.find((pendingCard) =>
+      isPendingCardForOperation(pendingCard, operation),
     )
     if (
       operation.type === 'proposal_answer' ||
@@ -321,23 +337,8 @@ export function isConversationOperationConfirmed(
       )
     }
     case 'proposal_answer':
-      return conversation.messages.some(
-        (message) =>
-          message.type === 'proposal' &&
-          message.seq === operation.seq &&
-          message.answer?.choice === operation.choice &&
-          message.answer.comment === operation.comment &&
-          message.resolved,
-      )
     case 'todo_resolve':
-      return conversation.messages.some(
-        (message) =>
-          message.type === 'todo' &&
-          message.seq === operation.seq &&
-          message.completed &&
-          message.resolution === operation.resolution &&
-          message.comment === operation.comment,
-      )
+      return !hasPendingCardForOperation(conversation, operation)
     case 'todo_fold':
       return conversation.messages.some(
         (message) =>

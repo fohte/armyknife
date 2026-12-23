@@ -786,6 +786,20 @@ function mockScrollDimensions(
   }
 }
 
+function mockConversationChildRects(scroll: HTMLDivElement) {
+  const originalGetBoundingClientRect: (this: HTMLElement) => DOMRect =
+    Reflect.get(HTMLElement.prototype, 'getBoundingClientRect')
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+    function (this: HTMLElement) {
+      if (this === scroll) return new DOMRect(0, 0, 900, 100)
+      const index = Array.from(scroll.children).indexOf(this)
+      return index >= 0
+        ? new DOMRect(0, 24 + index * 74 - scroll.scrollTop, 900, 60)
+        : Reflect.apply(originalGetBoundingClientRect, this, [])
+    },
+  )
+}
+
 function scrollToPosition(scroll: HTMLDivElement, scrollTop: number) {
   act(() => {
     scroll.scrollTop = scrollTop
@@ -1559,6 +1573,7 @@ function renderConversationMessages(
   messages: readonly ChatItem[],
   start: number,
   isMobile = false,
+  loadingOlder = false,
 ) {
   root ??= createRoot(container)
   act(() => {
@@ -1569,6 +1584,7 @@ function renderConversationMessages(
         start={start}
         actions={actions}
         loading={false}
+        loadingOlder={loadingOlder}
         error={null}
         onAction={() => Promise.resolve(true)}
         onSelectSession={() => undefined}
@@ -8495,6 +8511,19 @@ it('renders file attachments returned by the messages endpoint', async () => {
 })
 it('posts a proposal answer to its sequence route and refreshes the conversation', async () => {
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:proposal-action-image')
+  const pendingCard: PendingCard = {
+    sessionId: session.id,
+    sessionTitle: session.title,
+    own: true,
+    item: { ...proposal, createdAt: '2026-01-01T00:00:00Z' },
+  }
+  const answeredProposal: ChatItem = {
+    ...proposal,
+    answer: { choice: 1, comment: null },
+    resolved: true,
+  }
+  let proposalAnswered = false
+  let resolveAnswerPost: ((response: Response) => void) | undefined
   const jsonResponse = (body: unknown) =>
     new Response(JSON.stringify(body), {
       headers: { 'Content-Type': 'application/json' },
@@ -8517,13 +8546,30 @@ it('posts a proposal answer to its sequence route and refreshes the conversation
       method,
       body: typeof init?.body === 'string' ? init.body : null,
     })
-    return Promise.resolve(
-      method === 'POST'
-        ? new Response(null, { status: 204 })
-        : url.split('?')[0]?.endsWith('/messages') === true
-          ? jsonResponse(messagesResponse([proposal]))
-          : jsonResponse(actions),
-    )
+    if (method === 'POST') {
+      return new Promise<Response>((resolve) => {
+        resolveAnswerPost = resolve
+      })
+    }
+    if (url.split('?')[0]?.endsWith('/messages') === true) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse(
+            [proposalAnswered ? answeredProposal : proposal],
+            [],
+            {
+              start: 0,
+              total: 1,
+              hasUnansweredProposal: !proposalAnswered,
+              ...(proposalAnswered
+                ? {}
+                : { pendingDescendantCards: [pendingCard] }),
+            },
+          ),
+        ),
+      )
+    }
+    return Promise.resolve(jsonResponse(actions))
   })
   vi.stubGlobal('fetch', fetcher)
   root = createRoot(container)
@@ -8541,6 +8587,7 @@ it('posts a proposal answer to its sequence route and refreshes the conversation
     for (let index = 0; index < 6; index += 1) await Promise.resolve()
   })
 
+  await openPendingCards()
   const comment = requireElement(
     container.querySelector<HTMLTextAreaElement>('.chat-proposal-comment'),
   )
@@ -8576,6 +8623,20 @@ it('posts a proposal answer to its sequence route and refreshes the conversation
   })
   await waitForState(() =>
     requests.some((request) => request.method === 'POST'),
+  )
+  expect(
+    container.querySelector('.conversation-scroll .chat-proposal-card'),
+  ).toBeNull()
+  expect(container.querySelector('.pending-cards-line')).toBeNull()
+  proposalAnswered = true
+  await act(async () => {
+    resolveAnswerPost?.(new Response(null, { status: 204 }))
+    await Promise.resolve()
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.conversation-scroll .chat-proposal-card h2')
+        ?.textContent === 'Proposal · chose Show the choice earlier',
   )
 
   const snapshot = () => ({
@@ -8986,7 +9047,7 @@ it.each([
     }
     expect(getOptimisticState()).toEqual({
       pendingCardVisible: false,
-      answeredOwnCardVisible: isOwn,
+      answeredOwnCardVisible: false,
     })
 
     if (resolvePostResponse === undefined) {
@@ -14323,6 +14384,242 @@ it.each([
   },
 )
 
+it.each([
+  { position: 'mid-conversation', atBottom: false, nativeAnchoring: false },
+  { position: 'mid-conversation', atBottom: false, nativeAnchoring: true },
+  { position: 'latest', atBottom: true, nativeAnchoring: false },
+  { position: 'latest', atBottom: true, nativeAnchoring: true },
+])(
+  'keeps a visible row in place when a resolved card is inserted above $position with nativeAnchoring=$nativeAnchoring',
+  ({ atBottom, nativeAnchoring }) => {
+    stubResizeObserver()
+    const visibleIndex = atBottom ? 7 : 3
+    const messages: ChatItem[] = Array.from({ length: 8 }, (_, index) => ({
+      type: 'assistant',
+      id: `fixture-visible-row-${String(index)}`,
+      text: `Fixture visible row ${String(index)}`,
+    }))
+    const resolvedCard: ChatItem = {
+      ...proposal,
+      answer: { choice: 0, comment: null },
+      resolved: true,
+    }
+    renderConversationMessages(messages, 0)
+    const scroll = requireElement(
+      container.querySelector<HTMLDivElement>('.conversation-scroll'),
+    )
+    const setHeight = mockScrollDimensions(scroll, 640, 100)
+    mockConversationChildRects(scroll)
+    renderConversationMessages(messages.slice(), 0)
+    const visibleRow = Array.from(scroll.children).find(
+      (child) =>
+        child.getAttribute('data-message-id') ===
+        `fixture-visible-row-${String(visibleIndex)}`,
+    )
+    if (!(visibleRow instanceof HTMLElement)) {
+      throw new Error('Expected the visible conversation row')
+    }
+    const initialScrollTop = atBottom ? 540 : 180
+    scrollToPosition(scroll, initialScrollTop)
+    const visibleRowTop = visibleRow.getBoundingClientRect().top
+
+    setHeight(714)
+    if (nativeAnchoring) scroll.scrollTop += 74
+    renderConversationMessages(
+      [...messages.slice(0, 1), resolvedCard, ...messages.slice(1)],
+      0,
+    )
+
+    const actual = () => ({
+      scrollTop: scroll.scrollTop,
+      visibleRowTop: visibleRow.getBoundingClientRect().top,
+      atBottom:
+        scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= 24,
+    })
+    const expected = {
+      scrollTop: initialScrollTop + 74,
+      visibleRowTop,
+      atBottom,
+    }
+    expect(actual()).toEqual(expected)
+  },
+)
+
+it('keeps following the bottom when a reply appears before a queued user message', () => {
+  const messages: ChatItem[] = [
+    ...Array.from({ length: 7 }, (_, index) => ({
+      type: 'assistant' as const,
+      id: `fixture-queued-row-${String(index)}`,
+      text: `Fixture queued row ${String(index)}`,
+    })),
+    {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Queued fixture prompt' }],
+      queuedPromptId: 'fixture-queued-prompt',
+    },
+  ]
+  const reply: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-queued-reply',
+    text: 'Fixture reply',
+  }
+  renderConversationMessages(messages, 0)
+  const scroll = requireElement(
+    container.querySelector<HTMLDivElement>('.conversation-scroll'),
+  )
+  const setHeight = mockScrollDimensions(scroll, 640, 150)
+  mockConversationChildRects(scroll)
+  renderConversationMessages(messages.slice(), 0)
+  scrollToPosition(scroll, 490)
+
+  setHeight(714)
+  renderConversationMessages(
+    [...messages.slice(0, 7), reply, ...messages.slice(7)],
+    0,
+  )
+
+  const actual = () => ({
+    scrollTop: scroll.scrollTop,
+    atBottom:
+      scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= 24,
+  })
+  const expected = { scrollTop: 564, atBottom: true }
+  expect(actual()).toEqual(expected)
+})
+
+it('keeps following the bottom when a resolved card and reply arrive together', () => {
+  const messages: ChatItem[] = Array.from({ length: 8 }, (_, index) => ({
+    type: 'assistant',
+    id: `fixture-follow-row-${String(index)}`,
+    text: `Fixture follow row ${String(index)}`,
+  }))
+  const resolvedCard: ChatItem = {
+    ...proposal,
+    answer: { choice: 0, comment: null },
+    resolved: true,
+  }
+  const firstReply: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-first-reply',
+    text: 'Fixture first reply',
+  }
+  const nextReply: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-next-reply',
+    text: 'Fixture next reply',
+  }
+  renderConversationMessages(messages, 0)
+  const scroll = requireElement(
+    container.querySelector<HTMLDivElement>('.conversation-scroll'),
+  )
+  const setHeight = mockScrollDimensions(scroll, 640, 100)
+  mockConversationChildRects(scroll)
+  renderConversationMessages(messages.slice(), 0)
+  scrollToPosition(scroll, 540)
+
+  setHeight(788)
+  renderConversationMessages(
+    [...messages.slice(0, 1), resolvedCard, ...messages.slice(1), firstReply],
+    0,
+  )
+  const afterFirstReply = {
+    scrollTop: scroll.scrollTop,
+    atBottom:
+      scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= 24,
+  }
+
+  setHeight(862)
+  renderConversationMessages(
+    [
+      ...messages.slice(0, 1),
+      resolvedCard,
+      ...messages.slice(1),
+      firstReply,
+      nextReply,
+    ],
+    0,
+  )
+
+  const actual = () => ({
+    afterFirstReply,
+    afterNextReply: scroll.scrollTop,
+  })
+  expect(actual()).toEqual({
+    afterFirstReply: { scrollTop: 688, atBottom: true },
+    afterNextReply: 762,
+  })
+})
+
+it('keeps a visible row anchored while the older button is visible during card insertion', () => {
+  const messages: ChatItem[] = Array.from({ length: 8 }, (_, index) => ({
+    type: 'assistant',
+    id: `fixture-older-row-${String(index)}`,
+    text: `Fixture older row ${String(index)}`,
+  }))
+  const olderMessages: ChatItem[] = Array.from({ length: 10 }, (_, index) => ({
+    type: 'assistant',
+    id: `fixture-prepended-row-${String(index)}`,
+    text: `Fixture prepended row ${String(index)}`,
+  }))
+  const resolvedCard: ChatItem = {
+    ...proposal,
+    answer: { choice: 0, comment: null },
+    resolved: true,
+  }
+  renderConversationMessages(messages, 50)
+  const scroll = requireElement(
+    container.querySelector<HTMLDivElement>('.conversation-scroll'),
+  )
+  const setHeight = mockScrollDimensions(scroll, 1000, 100)
+  mockConversationChildRects(scroll)
+  renderConversationMessages(messages.slice(), 50)
+  scrollToPosition(scroll, 50)
+  const visibleRow = requireElement(
+    Array.from(scroll.children).find(
+      (child) =>
+        child.getAttribute('data-message-id') === 'fixture-older-row-0',
+    ) ?? null,
+  )
+  const visibleRowTop = visibleRow.getBoundingClientRect().top
+  const olderButton = requireElement(
+    scroll.querySelector<HTMLButtonElement>('.conversation-load-older'),
+  )
+  const scrollBounds = scroll.getBoundingClientRect()
+  const olderButtonVisible =
+    olderButton.getBoundingClientRect().top < scrollBounds.bottom &&
+    olderButton.getBoundingClientRect().bottom > scrollBounds.top
+  act(() => {
+    olderButton.click()
+  })
+  renderConversationMessages(messages.slice(), 50, false, true)
+
+  setHeight(1074)
+  renderConversationMessages([resolvedCard, ...messages], 50, false, true)
+  const afterCardInsertion = {
+    scrollTop: scroll.scrollTop,
+    visibleRowTop: visibleRow.getBoundingClientRect().top,
+  }
+
+  setHeight(1814)
+  renderConversationMessages([...olderMessages, resolvedCard, ...messages], 40)
+
+  const actual = () => ({
+    olderButtonVisible,
+    afterCardInsertion,
+    afterOlderPage: {
+      scrollTop: scroll.scrollTop,
+      visibleRowTop: visibleRow.getBoundingClientRect().top,
+    },
+    initialVisibleRowTop: visibleRowTop,
+  })
+  expect(actual()).toEqual({
+    olderButtonVisible: true,
+    afterCardInsertion: { scrollTop: 124, visibleRowTop },
+    afterOlderPage: { scrollTop: 864, visibleRowTop },
+    initialVisibleRowTop: visibleRowTop,
+  })
+})
+
 it('keeps following the bottom when a message grows after it is added', async () => {
   const notifyResize = stubResizeObserver()
   const onAction = vi.fn(() => Promise.resolve(true))
@@ -17054,6 +17351,19 @@ it('prepends an older page without moving existing messages in the viewport', as
     clientHeight: { configurable: true, value: 100 },
     scrollTop: { configurable: true, writable: true, value: 0 },
   })
+  const originalGetBoundingClientRect: (this: HTMLElement) => DOMRect =
+    Reflect.get(HTMLElement.prototype, 'getBoundingClientRect')
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+    function (this: HTMLElement) {
+      if (this === scroll) return new DOMRect(0, 0, 900, 100)
+      const index = Array.from(
+        container.querySelectorAll('.chat-assistant-message'),
+      ).indexOf(this)
+      return index >= 0
+        ? new DOMRect(0, 24 + index * 40 - scroll.scrollTop, 900, 40)
+        : Reflect.apply(originalGetBoundingClientRect, this, [])
+    },
+  )
   act(() => {
     scroll.scrollTop = 30
     scroll.dispatchEvent(new Event('scroll'))
