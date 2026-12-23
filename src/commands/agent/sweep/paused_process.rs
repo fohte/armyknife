@@ -143,7 +143,7 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
             if !dry_run {
                 clear_paused_reap_marker(sessions_dir, session)?;
             }
-            tracing::warn!(
+            tracing::info!(
                 event = "agent.sweep.process_unresolved",
                 session = %session.session_id,
             );
@@ -206,27 +206,34 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
             }
 
             if dry_run {
-                if !session.sweep_signaled {
-                    tracing::info!(
-                        event = "agent.sweep.dry_run_paused_process_wait_for_hook",
-                        session = %session.session_id,
-                    );
-                    count_active_once(report, &mut active_reported);
-                    return Ok(retry);
-                } else {
-                    for (pid, _) in &eligible_pids {
+                match super::paused_reap_grace::inspect(sessions_dir, session, now)? {
+                    super::paused_reap_grace::Grace::Armed
+                    | super::paused_reap_grace::Grace::Waiting(_) => {
                         tracing::info!(
-                            event = "agent.sweep.dry_run_paused_process_signal",
+                            event = "agent.sweep.dry_run_paused_process_wait_for_hook",
                             session = %session.session_id,
-                            pid,
                         );
-                        eprintln!(
-                            "[armyknife] agent sweep (dry-run): would signal paused {} (pid={pid})",
-                            session.session_id,
-                        );
+                        count_active_once(report, &mut active_reported);
+                        return Ok(retry);
                     }
-                    report.signaled += 1;
-                    return Ok(retry);
+                    super::paused_reap_grace::Grace::Ready => {
+                        for (pid, _) in &eligible_pids {
+                            tracing::info!(
+                                event = "agent.sweep.dry_run_paused_process_signal",
+                                session = %session.session_id,
+                                pid,
+                            );
+                            eprintln!(
+                                "[armyknife] agent sweep (dry-run): would signal paused {} (pid={pid})",
+                                session.session_id,
+                            );
+                        }
+                        report.signaled += 1;
+                        return Ok(retry);
+                    }
+                    super::paused_reap_grace::Grace::SessionChanged => {
+                        return Ok(Wait::default());
+                    }
                 }
             } else {
                 match super::paused_reap_grace::prepare(sessions_dir, session, now)? {

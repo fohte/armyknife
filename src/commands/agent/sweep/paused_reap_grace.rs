@@ -33,16 +33,8 @@ pub(super) fn prepare(sessions_dir: &Path, session: &Session, now: DateTime<Utc>
     }
 
     let path = marker_path(sessions_dir, &session.session_id);
-    let marker = match std::fs::read_to_string(&path) {
-        Ok(contents) => serde_json::from_str::<Marker>(&contents)
-            .with_context(|| format!("reading paused reap grace marker {}", path.display()))?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return arm(&path, session, now);
-        }
-        Err(error) => {
-            return Err(error)
-                .with_context(|| format!("reading paused reap grace marker {}", path.display()));
-        }
+    let Some(marker) = read_marker(&path)? else {
+        return arm(&path, session, now);
     };
 
     if marker.record_updated_at != session.updated_at {
@@ -53,6 +45,47 @@ pub(super) fn prepare(sessions_dir: &Path, session: &Session, now: DateTime<Utc>
         Ok(Grace::Ready)
     } else {
         Ok(Grace::Waiting(deadline.unwrap_or(now)))
+    }
+}
+
+pub(super) fn inspect(sessions_dir: &Path, session: &Session, now: DateTime<Utc>) -> Result<Grace> {
+    if session.status != SessionStatus::Paused {
+        return Ok(Grace::SessionChanged);
+    }
+    let path = marker_path(sessions_dir, &session.session_id);
+    let Some(marker) = read_marker(&path)? else {
+        return Ok(Grace::Armed);
+    };
+    if marker.record_updated_at != session.updated_at {
+        return Ok(Grace::Armed);
+    }
+    let deadline = after(marker.started_at, RETRY_AFTER);
+    if deadline.is_some_and(|deadline| deadline <= now) {
+        Ok(Grace::Ready)
+    } else {
+        Ok(Grace::Waiting(deadline.unwrap_or(now)))
+    }
+}
+
+fn read_marker(path: &Path) -> Result<Option<Marker>> {
+    let contents = match std::fs::read_to_string(path) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("reading paused reap grace marker {}", path.display()));
+        }
+    };
+    match serde_json::from_str::<Marker>(&contents) {
+        Ok(marker) => Ok(Some(marker)),
+        Err(error) => {
+            tracing::warn!(
+                event = "agent.sweep.paused_reap_grace_marker_invalid",
+                path = %path.display(),
+                error = %error,
+            );
+            Ok(None)
+        }
     }
 }
 
@@ -163,15 +196,78 @@ mod tests {
     }
 
     #[rstest]
-    fn records_are_keyed_without_using_session_ids_as_paths(sessions_dir: TempDir) {
-        let session_id = "session/with/path";
-        let path = marker_path(sessions_dir.path(), session_id);
-        let marker_dir = sessions_dir.path().join("paused-reap-grace");
+    fn inspect_reads_grace_without_arming_or_mutating_the_marker(sessions_dir: TempDir) {
+        let session = session();
+        store::save_session_to(sessions_dir.path(), &session).expect("save paused session");
 
-        assert_eq!(path.parent(), Some(marker_dir.as_path()));
-        assert!(
-            path.file_name()
-                .is_some_and(|name| name.to_string_lossy().ends_with(".json"))
+        let before =
+            inspect(sessions_dir.path(), &session, at(10)).expect("inspect missing marker");
+        let armed = prepare(sessions_dir.path(), &session, at(10)).expect("arm grace");
+        let waiting = inspect(sessions_dir.path(), &session, at(14)).expect("inspect grace");
+        let ready = inspect(sessions_dir.path(), &session, at(15)).expect("inspect elapsed grace");
+
+        assert_eq!(
+            (before, armed, waiting, ready),
+            (
+                Grace::Armed,
+                Grace::Armed,
+                Grace::Waiting(at(15)),
+                Grace::Ready,
+            ),
+        );
+    }
+
+    #[rstest]
+    fn replaces_a_corrupt_marker_and_restarts_the_grace(sessions_dir: TempDir) {
+        let session = session();
+        store::save_session_to(sessions_dir.path(), &session).expect("save paused session");
+        prepare(sessions_dir.path(), &session, at(10)).expect("arm grace");
+        let marker_dir = sessions_dir.path().join("paused-reap-grace");
+        let marker_path = std::fs::read_dir(&marker_dir)
+            .expect("read grace directory")
+            .next()
+            .expect("marker entry")
+            .expect("marker entry is readable")
+            .path();
+        std::fs::write(&marker_path, "not-json").expect("corrupt grace marker");
+
+        let rearmed = prepare(sessions_dir.path(), &session, at(14)).expect("repair marker");
+        let waiting =
+            inspect(sessions_dir.path(), &session, at(18)).expect("inspect repaired marker");
+
+        assert_eq!((rearmed, waiting), (Grace::Armed, Grace::Waiting(at(19))));
+    }
+
+    #[rstest]
+    fn stores_markers_as_regular_files_in_the_grace_directory(sessions_dir: TempDir) {
+        let mut session = session();
+        session.session_id = "session-sycamore".to_string();
+        store::save_session_to(sessions_dir.path(), &session).expect("save paused session");
+        let grace = prepare(sessions_dir.path(), &session, at(10)).expect("arm grace");
+        let entries = std::fs::read_dir(sessions_dir.path().join("paused-reap-grace"))
+            .expect("read grace directory")
+            .map(|entry| {
+                let entry = entry.expect("grace entry is readable");
+                (
+                    entry.file_name().to_string_lossy().into_owned(),
+                    entry
+                        .file_type()
+                        .expect("grace entry type is readable")
+                        .is_file(),
+                )
+            })
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            (grace, entries),
+            (
+                Grace::Armed,
+                vec![(
+                    "4b9a20c4bb9953acfcb1d6dc2f1e75ae24632b89445dca5ffc0c76769c76446d.json"
+                        .to_string(),
+                    true,
+                )],
+            ),
         );
     }
 }

@@ -16,13 +16,14 @@ use tracing::Instrument;
 
 use super::super::bg_tasks;
 use super::super::crit::daemon_registry::crit_sessions_dir;
+use super::super::graceful_quit::GracefulQuitRequester;
 use super::super::session_store_event::SessionStoreFileWatcher;
-use super::super::signal::LibcSignalSender;
+use super::super::signal::{LibcSignalSender, SignalSender};
 use super::super::store;
-use super::super::tmux_sync::LiveTmuxStatusSyncer;
+use super::super::tmux_sync::{LiveTmuxStatusSyncer, TmuxStatusSyncer};
 use super::pause::{self, PauseContext, RETRY_AFTER, SweepReport, after};
 use super::schedule::Schedule;
-use super::{SweepArgs, codex_turn_status, deferred_stop, lock, recover_sweep_pass};
+use super::{SessionProbe, SweepArgs, codex_turn_status, deferred_stop, lock, recover_sweep_pass};
 use crate::infra::github::GitHubClient;
 use crate::infra::process::{exec_replace, process_start_time, wait_for_process_exit_event};
 use crate::shared::config::{self, Config};
@@ -326,13 +327,18 @@ impl Daemon {
             let current = current_id == session.session_id;
             let listed = current && session.archived_at.is_none();
             self.followups.observe(&session, listed, now);
+            if session.status != super::super::types::SessionStatus::Paused {
+                super::paused_reap_grace::clear(&self.sessions_dir, &session.session_id)?;
+            }
             if current {
                 self.schedule.observe(session, now, self.pause_timeout);
             } else {
                 self.schedule.remove(&session.session_id);
             }
         }
-        self.schedule.retain(&changes.existing_session_ids);
+        for session_id in self.schedule.retain(&changes.existing_session_ids) {
+            super::paused_reap_grace::clear(&self.sessions_dir, &session_id)?;
+        }
         self.followups.retain(&changes.existing_session_ids, now);
         self.revision = changes.revision;
         self.unread_changes = false;
@@ -350,51 +356,78 @@ impl Daemon {
     /// Returns the start times of the processes that the evaluated sessions now
     /// wait for.
     fn pause_due(&mut self, now: DateTime<Utc>) -> HashMap<u32, String> {
-        let mut start_times = HashMap::new();
         let due = self.schedule.take_due_pause(now);
         if due.is_empty() {
-            return start_times;
+            return HashMap::new();
         }
         let evaluated = super::with_live_probe(self.dry_run, |probe| {
-            let ctx = PauseContext {
-                sessions_dir: &self.sessions_dir,
-                stopped_timeout: self.pause_timeout,
-                sender: &LibcSignalSender,
+            self.evaluate_due_pause_sessions(
+                now,
+                &due,
+                &LibcSignalSender,
                 probe,
-                syncer: &LiveTmuxStatusSyncer,
-                dry_run: self.dry_run,
-            };
-            for session_id in &due {
-                match pause::evaluate(&ctx, session_id, now, &mut SweepReport::default()) {
-                    Ok(evaluation) => {
-                        // Read right after the pid was resolved, so that the
-                        // wait does not take a process that reuses it.
-                        if let Some(pid) = evaluation.as_ref().and_then(|found| found.wait.exit)
-                            && let Some(start_time) = process_start_time(pid)
-                        {
-                            start_times.insert(pid, start_time);
-                        }
-                        self.schedule.evaluated(session_id, evaluation);
+                &LiveTmuxStatusSyncer,
+            )
+        });
+        match evaluated {
+            Ok(start_times) => start_times,
+            Err(error) => {
+                self.retry_if_not_evaluated(Err(error), &due, now);
+                HashMap::new()
+            }
+        }
+    }
+
+    fn evaluate_due_pause_sessions<S, P, T>(
+        &mut self,
+        now: DateTime<Utc>,
+        due: &[String],
+        sender: &S,
+        probe: &P,
+        syncer: &T,
+    ) -> Result<HashMap<u32, String>>
+    where
+        S: SignalSender + GracefulQuitRequester,
+        P: SessionProbe,
+        T: TmuxStatusSyncer,
+    {
+        let mut start_times = HashMap::new();
+        let ctx = PauseContext {
+            sessions_dir: &self.sessions_dir,
+            stopped_timeout: self.pause_timeout,
+            sender,
+            probe,
+            syncer,
+            dry_run: self.dry_run,
+        };
+        for session_id in due {
+            match pause::evaluate(&ctx, session_id, now, &mut SweepReport::default()) {
+                Ok(evaluation) => {
+                    // Read right after the pid was resolved, so that the wait
+                    // does not take a process that reuses it.
+                    if let Some(pid) = evaluation.as_ref().and_then(|found| found.wait.exit)
+                        && let Some(start_time) = process_start_time(pid)
+                    {
+                        start_times.insert(pid, start_time);
                     }
-                    Err(error) => {
-                        let failure_event = if self.pause_timeout.is_some() {
-                            "agent.sweep.auto_pause_failed"
-                        } else {
-                            "agent.sweep.paused_process_reap_failed"
-                        };
-                        tracing::warn!(
-                            event = failure_event,
-                            session = %session_id,
-                            error = %format!("{error:#}"),
-                        );
-                        self.schedule.retry_pause(session_id, now);
-                    }
+                    self.schedule.evaluated(session_id, evaluation);
+                }
+                Err(error) => {
+                    let failure_event = if self.pause_timeout.is_some() {
+                        "agent.sweep.auto_pause_failed"
+                    } else {
+                        "agent.sweep.paused_process_reap_failed"
+                    };
+                    tracing::warn!(
+                        event = failure_event,
+                        session = %session_id,
+                        error = %format!("{error:#}"),
+                    );
+                    self.schedule.retry_pause(session_id, now);
                 }
             }
-            Ok(())
-        });
-        self.retry_if_not_evaluated(evaluated, &due, now);
-        start_times
+        }
+        Ok(start_times)
     }
 
     /// Taking `due` cleared their deadlines, so they are set again when none of
@@ -503,21 +536,25 @@ impl Daemon {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
     use std::fs;
     use std::path::Path;
 
-    use chrono::TimeZone;
+    use chrono::{TimeDelta, TimeZone};
     use rstest::rstest;
     use serde_json::json;
     use tempfile::TempDir;
 
     use super::*;
+    use crate::commands::agent::signal::test_support::RecordingSender;
     use crate::commands::agent::store::{
         delete_session_from_with_storage, save_rewind_sessions, save_session_to,
     };
     use crate::commands::agent::sweep::pause::{Evaluation, Wait};
     use crate::commands::agent::test_support::deferred_stop_delegate;
     use crate::commands::agent::types::{Session, SessionStatus};
+    use crate::infra::process::ProcessStartInfo;
+    use crate::shared::active_session::{DraftObservation, DraftProbe};
     use crate::shared::testing::{ExecutableReplacement, executable_replacement};
 
     fn stopped(session_id: &str) -> Session {
@@ -571,6 +608,54 @@ mod tests {
     /// Whole minutes from `start`, to compare times taken from the clock.
     fn minutes_from(start: DateTime<Utc>, at: Option<DateTime<Utc>>) -> Option<i64> {
         at.map(|at| (at - start).num_minutes())
+    }
+
+    struct PausedProcessProbe {
+        pids: Option<Vec<u32>>,
+        process_started_at: HashMap<u32, DateTime<Utc>>,
+    }
+
+    impl DraftProbe for PausedProcessProbe {
+        fn draft_observed_at(
+            &self,
+            _session: &Session,
+            _now: DateTime<Utc>,
+        ) -> Option<DateTime<Utc>> {
+            None
+        }
+
+        fn observe_draft(&self, _session: &Session, _now: DateTime<Utc>) -> DraftObservation {
+            DraftObservation {
+                observed_at: None,
+                codex_process_running: None,
+            }
+        }
+    }
+
+    impl SessionProbe for PausedProcessProbe {
+        fn resolve_pid(&self, _session: &Session) -> Result<Option<u32>> {
+            Ok(self.pids.as_ref().and_then(|pids| pids.first().copied()))
+        }
+
+        fn resolve_pids_for_paused(&self, _session: &Session) -> Result<Option<Vec<u32>>> {
+            Ok(self.pids.clone())
+        }
+
+        fn process_started_at(&self, pid: u32) -> Option<DateTime<Utc>> {
+            self.process_started_at.get(&pid).copied()
+        }
+
+        fn process_start_info(&self, pid: u32) -> Option<ProcessStartInfo> {
+            self.process_started_at(pid)
+                .map(|started_at| ProcessStartInfo {
+                    token: format!("fixture:{pid}"),
+                    started_at,
+                })
+        }
+
+        fn process_start_info_matches(&self, pid: u32, expected_token: &str) -> bool {
+            self.process_started_at.contains_key(&pid) && expected_token == format!("fixture:{pid}")
+        }
     }
 
     #[rstest]
@@ -756,6 +841,85 @@ mod tests {
         assert_eq!(
             (due, daemon.schedule.next_deadline()),
             (vec!["fixture-waiting".to_string()], after(now, RETRY_AFTER)),
+        );
+    }
+
+    #[rstest]
+    fn rediscovers_a_paused_process_that_appears_after_a_daemon_evaluation() {
+        let directory = TempDir::new().expect("temp dir");
+        let now = Utc.with_ymd_and_hms(2100, 1, 1, 0, 0, 0).unwrap();
+        let session_id = "fixture-late-paused-process";
+        let mut session = stopped(session_id);
+        session.status = SessionStatus::Paused;
+        session.updated_at = now;
+        session.tmux_info = None;
+        save_session_to(directory.path(), &session).expect("save paused session");
+        let (mut daemon, _) = daemon(directory.path());
+        daemon.schedule.observe(session, now, None);
+        let sender = RecordingSender::default();
+        let syncer =
+            crate::commands::agent::tmux_sync::test_support::RecordingTmuxStatusSyncer::default();
+        let absent_process = PausedProcessProbe {
+            pids: None,
+            process_started_at: HashMap::new(),
+        };
+        let first_due = daemon.schedule.take_due_pause(now);
+        daemon
+            .evaluate_due_pause_sessions(now, &first_due, &sender, &absent_process, &syncer)
+            .expect("evaluate before process appears");
+        let first_deadline = daemon.schedule.next_deadline();
+
+        let appeared_at = now + TimeDelta::minutes(5);
+        let appeared_process = PausedProcessProbe {
+            pids: Some(vec![4242]),
+            process_started_at: HashMap::from([(4242, appeared_at)]),
+        };
+        let appeared_due = daemon.schedule.take_due_pause(appeared_at);
+        daemon
+            .evaluate_due_pause_sessions(
+                appeared_at,
+                &appeared_due,
+                &sender,
+                &appeared_process,
+                &syncer,
+            )
+            .expect("evaluate after process appears");
+        let grace_deadline = daemon.schedule.next_deadline();
+
+        let signal_at = appeared_at + TimeDelta::minutes(5);
+        let signal_due = daemon.schedule.take_due_pause(signal_at);
+        daemon
+            .evaluate_due_pause_sessions(
+                signal_at,
+                &signal_due,
+                &sender,
+                &appeared_process,
+                &syncer,
+            )
+            .expect("signal process after grace");
+        let stored = store::load_session_from(directory.path(), session_id)
+            .expect("load session")
+            .expect("session exists");
+
+        assert_eq!(
+            (
+                first_due,
+                first_deadline,
+                appeared_due,
+                grace_deadline,
+                signal_due,
+                stored.sweep_signaled,
+                sender.calls.borrow().clone(),
+            ),
+            (
+                vec![session_id.to_string()],
+                after(now, RETRY_AFTER),
+                vec![session_id.to_string()],
+                after(appeared_at, RETRY_AFTER),
+                vec![session_id.to_string()],
+                true,
+                vec![(4242, libc::SIGTERM)],
+            ),
         );
     }
 

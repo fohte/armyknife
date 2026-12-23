@@ -83,11 +83,16 @@ pub(super) fn clear_if_stale(
 #[cfg(test)]
 mod tests {
     use chrono::{TimeDelta, Utc};
-    use rstest::rstest;
+    use rstest::{fixture, rstest};
     use tempfile::TempDir;
 
     use super::*;
     use crate::commands::agent::store;
+
+    #[fixture]
+    fn sessions_dir() -> TempDir {
+        TempDir::new().expect("sessions directory")
+    }
 
     #[derive(Debug, Clone, Copy)]
     enum ProcessState {

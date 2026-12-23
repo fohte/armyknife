@@ -11,6 +11,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use anyhow::Context;
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::Deserialize;
 
@@ -120,10 +121,20 @@ fn is_registrant_running(entry: &RegistryEntry) -> bool {
 /// The running Claude Code process that has registered `session_id`. Fails
 /// when the registry cannot be read, which does not mean that none has.
 pub(crate) fn running_pid(session_id: &str) -> anyhow::Result<Option<u32>> {
+    Ok(running_pids()?.get(session_id).copied())
+}
+
+/// The running Claude Code processes keyed by their session IDs. Loading the
+/// map once lets a sweep resolve multiple records without rereading the whole
+/// registry for each one.
+pub(crate) fn running_pids() -> anyhow::Result<HashMap<String, u32>> {
     let home = crate::shared::dirs::home_dir().context("failed to find the home directory")?;
     let entries = load_registry_entries_in(&home, is_registrant_running)
         .context("failed to read the Claude Code session registry")?;
-    Ok(entries.get(session_id).map(|entry| entry.pid))
+    Ok(entries
+        .into_iter()
+        .map(|(session_id, entry)| (session_id, entry.pid))
+        .collect())
 }
 
 /// Reads every `~/.claude/sessions/*.json` file and returns a

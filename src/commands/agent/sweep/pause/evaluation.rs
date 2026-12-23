@@ -69,6 +69,46 @@ pub(crate) struct PauseContext<'a, S, P, T> {
     pub(crate) dry_run: bool,
 }
 
+enum PendingTaskCheck {
+    Cleared,
+    Pending(Option<u32>),
+    SessionChanged,
+    Unresolved,
+}
+
+fn clear_stale_pending_tasks<P: SessionProbe>(
+    sessions_dir: &Path,
+    session: &mut Session,
+    probe: &P,
+    dry_run: bool,
+) -> Result<PendingTaskCheck> {
+    let pid = match probe.resolve_pid(session) {
+        Ok(pid) => pid,
+        Err(error) => {
+            tracing::warn!(
+                event = "agent.sweep.pane_query_failed",
+                session = %session.session_id,
+                error = %error,
+            );
+            return Ok(PendingTaskCheck::Unresolved);
+        }
+    };
+    let process = pid.map_or(pending_tasks::PendingTaskProcess::Missing, |pid| {
+        pending_tasks::PendingTaskProcess::Running(probe.process_started_at(pid))
+    });
+    if matches!(
+        pending_tasks::clear_if_stale(sessions_dir, session, process, dry_run)?,
+        pending_tasks::ClearPendingTasksOutcome::SessionChanged,
+    ) {
+        return Ok(PendingTaskCheck::SessionChanged);
+    }
+    if session.has_pending_bg_tasks() {
+        Ok(PendingTaskCheck::Pending(pid))
+    } else {
+        Ok(PendingTaskCheck::Cleared)
+    }
+}
+
 /// Pauses one session if it is due, and tells when to look at it again.
 /// Returns `None` for a session that is never paused: missing, archived, or
 /// ended.
@@ -84,13 +124,22 @@ where
     T: TmuxStatusSyncer,
 {
     let Some(mut session) = store::load_session_from(ctx.sessions_dir, session_id)? else {
+        if !ctx.dry_run {
+            super::super::paused_reap_grace::clear(ctx.sessions_dir, session_id)?;
+        }
         return Ok(None);
     };
     // Skip ended sessions so the scanned count lines up with `a agent list`.
     // Ended sessions are retained on disk only so that `claude -c` can
     // restore their label / ancestor chain -- they never need pausing.
     if session.archived_at.is_some() || session.status == SessionStatus::Ended {
+        if !ctx.dry_run {
+            super::super::paused_reap_grace::clear(ctx.sessions_dir, session_id)?;
+        }
         return Ok(None);
+    }
+    if session.status != SessionStatus::Paused && !ctx.dry_run {
+        super::super::paused_reap_grace::clear(ctx.sessions_dir, session_id)?;
     }
     report.scanned += 1;
 
@@ -147,36 +196,23 @@ where
 
     if session.status == SessionStatus::Paused {
         if session.has_pending_bg_tasks() {
-            let pid = match probe.resolve_pid(session) {
-                Ok(pid) => pid,
-                Err(error) => {
-                    tracing::warn!(
-                        event = "agent.sweep.pane_query_failed",
-                        session = %session.session_id,
-                        error = %error,
-                    );
+            match clear_stale_pending_tasks(sessions_dir, session, probe, dry_run)? {
+                PendingTaskCheck::Unresolved => {
                     report.active += 1;
                     return Ok(retry);
                 }
-            };
-            let process = pid.map_or(pending_tasks::PendingTaskProcess::Missing, |pid| {
-                pending_tasks::PendingTaskProcess::Running(probe.process_started_at(pid))
-            });
-            if matches!(
-                pending_tasks::clear_if_stale(sessions_dir, session, process, dry_run)?,
-                pending_tasks::ClearPendingTasksOutcome::SessionChanged,
-            ) {
-                return Ok(Wait::default());
-            }
-            if session.has_pending_bg_tasks() {
-                if !dry_run {
-                    paused_process::clear_paused_reap_marker(sessions_dir, session)?;
+                PendingTaskCheck::SessionChanged => return Ok(Wait::default()),
+                PendingTaskCheck::Pending(pid) => {
+                    if !dry_run {
+                        paused_process::clear_paused_reap_marker(sessions_dir, session)?;
+                    }
+                    report.active += 1;
+                    return Ok(Wait {
+                        at: retry.at,
+                        exit: pid,
+                    });
                 }
-                report.active += 1;
-                return Ok(Wait {
-                    at: retry.at,
-                    exit: pid,
-                });
+                PendingTaskCheck::Cleared => {}
             }
         }
         return paused_process::reap_paused_session(
@@ -197,33 +233,20 @@ where
     // A resumed process may miss `SessionStart`, so a process started
     // after `session.updated_at` cannot own these pending task ids.
     if session.has_pending_bg_tasks() {
-        let pid = match probe.resolve_pid(session) {
-            Ok(pid) => pid,
-            Err(error) => {
-                tracing::warn!(
-                    event = "agent.sweep.pane_query_failed",
-                    session = %session.session_id,
-                    error = %error,
-                );
+        match clear_stale_pending_tasks(sessions_dir, session, probe, dry_run)? {
+            PendingTaskCheck::Unresolved => {
                 report.active += 1;
                 return Ok(retry);
             }
-        };
-        let process = pid.map_or(pending_tasks::PendingTaskProcess::Missing, |pid| {
-            pending_tasks::PendingTaskProcess::Running(probe.process_started_at(pid))
-        });
-        if matches!(
-            pending_tasks::clear_if_stale(sessions_dir, session, process, dry_run)?,
-            pending_tasks::ClearPendingTasksOutcome::SessionChanged,
-        ) {
-            return Ok(Wait::default());
-        }
-        if session.has_pending_bg_tasks() {
-            report.active += 1;
-            return Ok(Wait {
-                at: None,
-                exit: pid,
-            });
+            PendingTaskCheck::SessionChanged => return Ok(Wait::default()),
+            PendingTaskCheck::Pending(pid) => {
+                report.active += 1;
+                return Ok(Wait {
+                    at: None,
+                    exit: pid,
+                });
+            }
+            PendingTaskCheck::Cleared => {}
         }
     }
 

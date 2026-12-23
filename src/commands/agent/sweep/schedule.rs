@@ -116,9 +116,16 @@ impl Schedule {
         self.sessions.remove(session_id);
     }
 
-    pub(super) fn retain(&mut self, existing_session_ids: &HashSet<String>) {
+    pub(super) fn retain(&mut self, existing_session_ids: &HashSet<String>) -> Vec<String> {
+        let removed = self
+            .sessions
+            .keys()
+            .filter(|session_id| !existing_session_ids.contains(*session_id))
+            .cloned()
+            .collect();
         self.sessions
             .retain(|session_id, _| existing_session_ids.contains(session_id));
+        removed
     }
 
     /// Takes the sessions due for a pause evaluation. Their deadlines are
@@ -474,8 +481,8 @@ mod tests {
             TIMEOUT,
         );
 
-        schedule.retain(&HashSet::new());
+        let removed = schedule.retain(&HashSet::new());
 
-        assert_eq!(schedule.next_deadline(), None);
+        assert_eq!((removed, schedule.next_deadline()), (ids(true), None));
     }
 }
