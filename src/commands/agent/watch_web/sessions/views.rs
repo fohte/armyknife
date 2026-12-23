@@ -7,6 +7,8 @@ pub(super) struct SessionViewDetails {
     pub(super) task_metadata: SessionTaskMetadata,
     pub(super) pull_requests: HashMap<String, Vec<SessionPullRequestInfo>>,
     pub(super) question_previews: HashMap<String, String>,
+    /// `None` leaves `waitingItems` out of the views.
+    pub(super) permission_requests: Option<HashMap<String, store::PermissionRequestData>>,
 }
 
 /// Starts looking for user interrupts in transcripts, so that callers can fetch meanwhile.
@@ -35,14 +37,15 @@ pub(super) async fn session_views<S: SessionSource>(
         task_metadata,
         pull_requests,
         question_previews,
+        permission_requests,
     } = details;
     let turn_kinds = user_turns(response_sessions.iter(), &snapshot.agent_config)
         .into_iter()
         .map(|turn| (turn.session.session_id.as_str(), turn.kind))
         .collect::<HashMap<_, _>>();
     let sessions_for_review_documents = response_sessions.to_vec();
-    let review_document_ids = tokio::task::spawn_blocking(move || {
-        super::super::review_document::open_review_document_ids(&sessions_for_review_documents)
+    let review_documents = tokio::task::spawn_blocking(move || {
+        super::super::review_document::open_review_documents(&sessions_for_review_documents)
     })
     .await
     .map_err(|error| {
@@ -237,6 +240,30 @@ pub(super) async fn session_views<S: SessionSource>(
                 .signed_duration_since(last_conversation_activity_at)
                 .num_seconds()
                 .max(0) as u64;
+            let documents = review_documents
+                .get(&session.session_id)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let waiting_items = permission_requests
+                .as_ref()
+                .map(|permission_requests| {
+                    waiting_items(WaitingContext {
+                        session,
+                        display_status,
+                        turn,
+                        category_when_not_later,
+                        last_activity_at: last_conversation_activity_at,
+                        stored: snapshot
+                            .stored_waiting_items
+                            .get(&session.session_id)
+                            .map(Vec::as_slice)
+                            .unwrap_or_default(),
+                        documents,
+                        permission_requests,
+                        question_preview: question_previews.get(&session.session_id),
+                    })
+                })
+                .unwrap_or_default();
             let work_type_view = snapshot
                 .work_type_views_by_id
                 .get(&session.session_id)
@@ -333,10 +360,11 @@ pub(super) async fn session_views<S: SessionSource>(
                     .get(&session.session_id)
                     .and_then(|summary| summary.first_title.clone()),
                 pending_card_revision: pending_card_revisions.get(&session.session_id).cloned(),
-                review_document_ids: review_document_ids
-                    .get(&session.session_id)
-                    .cloned()
-                    .unwrap_or_default(),
+                review_document_ids: documents
+                    .iter()
+                    .map(|document| document.id.clone())
+                    .collect(),
+                waiting_items,
                 rev: session_revisions
                     .get(&session.session_id)
                     .copied()

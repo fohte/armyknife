@@ -81,6 +81,8 @@ pub(super) async fn lookup<S: SessionSource>(
             pull_requests,
             // Reading previews would push the list's sessions out of their cache.
             question_previews: HashMap::new(),
+            // References do not list what a session waits for.
+            permission_requests: None,
         },
     )
     .await

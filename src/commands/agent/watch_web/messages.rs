@@ -56,6 +56,7 @@ pub(super) use self::pending_permissions::{
     permission_request_command, permission_request_command_summary, permission_request_description,
 };
 pub(super) use self::proposals::proposal_summary;
+pub(super) use self::question_preview::permission_question_preview;
 #[cfg(test)]
 use self::questions::QuestionChoice;
 use self::questions::{QuestionPrompt, question_item_from_input};

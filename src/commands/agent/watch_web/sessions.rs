@@ -75,6 +75,10 @@ mod todo_summary;
 use self::todo_summary::{FoldedTodoSummary, summarize as summarize_todos};
 mod views;
 use self::views::{SessionViewDetails, check_interrupts, session_views};
+mod waiting_items;
+use self::waiting_items::{
+    WaitingContext, WaitingItem, load_permission_requests, stored_waiting_items, waiting_items,
+};
 mod referenced;
 pub(super) use self::referenced::ReferencedSessions;
 
@@ -266,6 +270,8 @@ pub(super) struct SessionView {
     pending_card_revision: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     review_document_ids: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    waiting_items: Vec<WaitingItem>,
     // Side-table writes can change `/messages` without changing serialized session fields.
     #[serde(skip)]
     rev: i64,
@@ -312,6 +318,8 @@ pub(super) struct SessionSnapshot {
     unanswered_proposal_titles: HashMap<String, String>,
     unanswered_todo_titles: HashMap<String, String>,
     folded_todo_summaries: HashMap<String, FoldedTodoSummary>,
+    /// Waiting items that come from the session store.
+    stored_waiting_items: HashMap<String, Vec<WaitingItem>>,
     pending_card_revisions: HashMap<String, String>,
     agent_config: AgentConfig,
     vibe_config: Arc<Config>,
@@ -364,6 +372,14 @@ trait SessionSource: Clone + Send + Sync + 'static {
         _sessions: &[Session],
     ) -> impl Future<Output = anyhow::Result<HashMap<String, String>>> + Send {
         async { Ok(HashMap::new()) }
+    }
+
+    /// Inputs of the pending permission requests, by request ID.
+    fn permission_requests(
+        &self,
+        _sessions: &[Session],
+    ) -> impl Future<Output = HashMap<String, store::PermissionRequestData>> + Send {
+        async { HashMap::new() }
     }
 
     fn fetch_task_metadata(
@@ -503,6 +519,20 @@ impl SessionSource for LiveSessionSource {
         let sessions = sessions.to_vec();
         let loaders = self.message_loaders.clone();
         tokio::task::spawn_blocking(move || question_previews(&sessions, &loaders)).await?
+    }
+
+    async fn permission_requests(
+        &self,
+        sessions: &[Session],
+    ) -> HashMap<String, store::PermissionRequestData> {
+        let sessions = sessions.to_vec();
+        let loaders = self.message_loaders.clone();
+        tokio::task::spawn_blocking(move || load_permission_requests(&sessions, &loaders))
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "failed to load session permission requests");
+                HashMap::new()
+            })
     }
 
     async fn fetch_task_metadata(&self, sessions: &[Session]) -> SessionTaskMetadata {
@@ -669,9 +699,10 @@ async fn list_sessions<S: SessionSource>(
         .fetch_task_metadata_with_fresh_blocker_ids(&response_sessions)
         .await;
     source.retain_session_pr_snapshots(&response_sessions).await;
-    let (pull_requests, question_previews) = tokio::join!(
+    let (pull_requests, question_previews, permission_requests) = tokio::join!(
         source.fetch_pull_requests(&response_sessions, &task_metadata),
         source.question_previews(&response_sessions),
+        source.permission_requests(&response_sessions),
     );
     let interrupted_session_ids = interrupted_sessions
         .await
@@ -691,6 +722,7 @@ async fn list_sessions<S: SessionSource>(
             task_metadata,
             pull_requests,
             question_previews,
+            permission_requests: Some(permission_requests),
         },
     )
     .await?;
@@ -744,13 +776,14 @@ fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<Sessio
         .map(|session| session.session_id.clone())
         .collect::<Vec<_>>();
     let unanswered_proposals = read_store.unanswered_agent_proposals(&visible_session_ids)?;
-    for (session_id, _seq, body) in &unanswered_proposals {
+    for (session_id, _seq, body, _created_at) in &unanswered_proposals {
         let proposal: ProposalBody = serde_json::from_str(body)?;
         unanswered_proposal_titles
             .entry(session_id.clone())
             .or_insert(proposal.title);
     }
     let incomplete_todos = read_store.incomplete_agent_todos(&visible_session_ids)?;
+    let stored_waiting_items = stored_waiting_items(&unanswered_proposals, &incomplete_todos)?;
     let (unanswered_todo_titles, folded_todo_summaries) = summarize_todos(
         incomplete_todos
             .iter()
@@ -787,6 +820,7 @@ fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<Sessio
         unanswered_proposal_titles,
         unanswered_todo_titles,
         folded_todo_summaries,
+        stored_waiting_items,
         pending_card_revisions,
         agent_config,
         vibe_config: Arc::new(config),
@@ -798,11 +832,11 @@ fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<Sessio
 }
 
 fn build_pending_card_revisions(
-    proposals: &[(String, i64, String)],
+    proposals: &[store::UnansweredProposalRow],
     todos: &[store::IncompleteAgentTodo],
 ) -> HashMap<String, String> {
     let mut revisions = HashMap::<String, Sha256>::new();
-    for (session_id, seq, body) in proposals {
+    for (session_id, seq, body, _created_at) in proposals {
         let revision = revisions.entry(session_id.clone()).or_default();
         revision.update(b"proposal\0");
         revision.update((*seq).to_be_bytes());
@@ -1132,6 +1166,31 @@ mod tests {
                 agent_response_timestamps: self.agent_response_timestamps.clone(),
                 unanswered_proposal_titles: self.unanswered_proposal_titles.clone(),
                 unanswered_todo_titles: self.unanswered_todo_titles.clone(),
+                stored_waiting_items: {
+                    let created_at = Utc.timestamp_opt(1_000, 0).unwrap();
+                    let proposals = self
+                        .unanswered_proposal_titles
+                        .iter()
+                        .map(|(id, title)| {
+                            let body = serde_json::json!({ "title": title, "options": [] });
+                            (id.clone(), 1, body.to_string(), created_at)
+                        })
+                        .collect::<Vec<_>>();
+                    let todos = self
+                        .unanswered_todo_titles
+                        .iter()
+                        .map(|(id, title)| store::IncompleteAgentTodo {
+                            session_id: id.clone(),
+                            seq: 1,
+                            title: title.clone(),
+                            detail: None,
+                            folded: false,
+                            added_folded: false,
+                            created_at,
+                        })
+                        .collect::<Vec<_>>();
+                    stored_waiting_items(&proposals, &todos)?
+                },
                 folded_todo_summaries: self.folded_todo_summaries.clone(),
                 pending_card_revisions,
                 agent_config,
@@ -1157,6 +1216,13 @@ mod tests {
             let sessions = sessions.to_vec();
             let loaders = self.message_loaders.clone();
             tokio::task::spawn_blocking(move || question_previews(&sessions, &loaders)).await?
+        }
+
+        async fn permission_requests(
+            &self,
+            sessions: &[Session],
+        ) -> HashMap<String, store::PermissionRequestData> {
+            load_permission_requests(sessions, &self.message_loaders)
         }
 
         async fn fetch_task_metadata(&self, _sessions: &[Session]) -> SessionTaskMetadata {
@@ -1306,6 +1372,7 @@ mod tests {
                     .insert("child-session".to_string(), 1);
                 if let Some(session_id) = &self.resolved_proposal_session_id {
                     snapshot.unanswered_proposal_titles.remove(session_id);
+                    snapshot.stored_waiting_items.remove(session_id);
                     snapshot.pending_card_revisions.remove(session_id);
                 }
             }
@@ -1774,6 +1841,7 @@ mod tests {
             "occurredAt": "2023-11-14T22:13:20Z",
             "reason": "Sample change was closed without merging"
         });
+        expected["sessions"][0]["waitingItems"] = waiting_since_last_activity("Stopped");
 
         assert_eq!((status, response), (StatusCode::OK, expected));
     }
@@ -3073,7 +3141,25 @@ mod tests {
             }]
         });
         expected["sessions"][0]["vibeMode"] = serde_json::json!({ "mode": "repo_disabled" });
+        // A session that needs action for no listed reason waits as stopped.
+        if details.kind == Some("Stopped") && details.category_when_not_later == "needs_action" {
+            expected["sessions"][0]["waitingItems"] = waiting_since_last_activity("Stopped");
+        }
         expected
+    }
+
+    /// `waitingItems` holding one untitled item that started with the fixture's last conversation.
+    fn waiting_since_last_activity(kind: &str) -> serde_json::Value {
+        serde_json::json!([{ "kind": kind, "since": "1970-01-01T00:16:40Z" }])
+    }
+
+    fn stored_waiting_item(kind: &str, title: &str) -> serde_json::Value {
+        serde_json::json!({
+            "kind": kind,
+            "since": "1970-01-01T00:16:40Z",
+            "title": title,
+            "seq": 1,
+        })
     }
 
     fn question_inbox_response(kind: &str, preview: Option<&str>) -> serde_json::Value {
@@ -3201,7 +3287,18 @@ mod tests {
         let (_transcript_dir, transcript_path) = write_transcript(&[transcript]);
         source.sessions[0].transcript_path = Some(transcript_path);
 
-        let expected = question_inbox_response("Question", Some(expected_preview));
+        let mut expected = question_inbox_response("Question", Some(expected_preview));
+        let question = serde_json::json!({
+            "kind": "Question",
+            "since": "1970-01-01T00:16:40Z",
+            "title": expected_preview,
+        });
+        expected["sessions"][0]["waitingItems"] = proposal_title
+            .map(|title| stored_waiting_item("Proposal", title))
+            .into_iter()
+            .chain(todo_title.map(|title| stored_waiting_item("Todo", title)))
+            .chain([question])
+            .collect();
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -3248,6 +3345,7 @@ mod tests {
             session_delta(&router, token).await;
         let mut expected_session = first_response["sessions"][0].clone();
         expected_session["preview"] = serde_json::json!("Which updated layout?");
+        expected_session["waitingItems"][0]["title"] = serde_json::json!("Which updated layout?");
 
         assert_eq!(
             (
@@ -3297,7 +3395,8 @@ mod tests {
         let (_transcript_dir, transcript_path) = write_transcript(&records);
         source.sessions[0].transcript_path = Some(transcript_path);
 
-        let expected = question_inbox_response(expected_kind, None);
+        let mut expected = question_inbox_response(expected_kind, None);
+        expected["sessions"][0]["waitingItems"] = waiting_since_last_activity(expected_kind);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -3335,7 +3434,14 @@ mod tests {
             }))
         });
 
-        let expected = question_inbox_response("Approve", Some("Which fallback should appear?"));
+        let mut expected =
+            question_inbox_response("Approve", Some("Which fallback should appear?"));
+        expected["sessions"][0]["waitingItems"] = serde_json::json!([{
+            "kind": "Question",
+            "since": "1970-01-01T00:16:40Z",
+            "title": "Which fallback should appear?",
+            "requestId": "fixture-permission-question",
+        }]);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -3350,7 +3456,8 @@ mod tests {
         source.sessions[0].current_tool_name = Some("AskUserQuestion".to_string());
         source.question_preview_error = true;
 
-        let expected = question_inbox_response("Question", None);
+        let mut expected = question_inbox_response("Question", None);
+        expected["sessions"][0]["waitingItems"] = waiting_since_last_activity("Question");
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -3451,6 +3558,28 @@ mod tests {
             serde_json::json!(["fixture-review", "queued-review"]);
         expected["sessions"][0]["isWaitingForCritReview"] = serde_json::json!(true);
         expected["sessions"][0]["preview"] = serde_json::json!("Check the sample page");
+        expected["sessions"][0]["waitingItems"] = serde_json::json!([
+            {
+                "kind": "Review",
+                "since": "1970-01-01T00:00:00.000000042Z",
+                "document": {
+                    "id": "fixture-review",
+                    "kind": "draft",
+                    "target": { "path": "fixture-draft.md" },
+                },
+            },
+            {
+                "kind": "Review",
+                "since": "1970-01-01T00:00:00.000000043Z",
+                "document": {
+                    "id": "queued-review",
+                    "kind": "draft",
+                    "target": { "path": "queued-draft.md" },
+                },
+            },
+            { "kind": "Review", "since": "1970-01-01T00:15:00Z" },
+            stored_waiting_item("Todo", "Check the sample page"),
+        ]);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -3493,6 +3622,8 @@ mod tests {
             "name": "crit",
             "url": "http://127.0.0.1:6000",
         }]);
+        expected["sessions"][0]["waitingItems"] =
+            serde_json::json!([stored_waiting_item("Todo", "Check the sample page"),]);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -3966,6 +4097,8 @@ mod tests {
         );
         expected["sessions"][0]["activityStatus"] = serde_json::json!("working");
         expected["sessions"][0]["preview"] = serde_json::json!("Sample proposal");
+        expected["sessions"][0]["waitingItems"] =
+            serde_json::json!([stored_waiting_item("Proposal", "Sample proposal")]);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -4002,6 +4135,8 @@ mod tests {
         );
         expected["sessions"][0]["activityStatus"] = serde_json::json!("working");
         expected["sessions"][0]["preview"] = serde_json::json!("Check the page");
+        expected["sessions"][0]["waitingItems"] =
+            serde_json::json!([stored_waiting_item("Todo", "Check the page")]);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -4124,6 +4259,7 @@ mod tests {
                 can_open_in_terminal: true,
             },
         );
+        expected["sessions"][0]["waitingItems"] = waiting_since_last_activity("Plan");
         expected["sessions"][0]["todoLaterCount"] = serde_json::json!(1);
         expected["sessions"][0]["todoLaterTitle"] = serde_json::json!("Check the alert sound");
         expected["sessions"][0]["preview"] = serde_json::json!("Check the alert sound");
@@ -4183,6 +4319,10 @@ mod tests {
         expected["sessions"][0]["preview"] = serde_json::json!("Check the alert sound");
         expected["sessions"][0]["isWaitingForCritReview"] =
             serde_json::json!(is_waiting_for_crit_review);
+        expected["sessions"][0]["waitingItems"] = waiting_since_last_activity(expected_kind);
+        if status == SessionStatus::Failed {
+            expected["sessions"][0]["waitingItems"][0]["title"] = serde_json::json!("last message");
+        }
         if let Some(crit_url) = crit_url {
             expected["sessions"][0]["webUis"] = serde_json::json!([{
                 "name": "crit",
@@ -4277,6 +4417,8 @@ mod tests {
         expected["sessions"][0]["preview"] = serde_json::json!("Check the page now");
         expected["sessions"][0]["todoLaterCount"] = serde_json::json!(1);
         expected["sessions"][0]["todoLaterTitle"] = serde_json::json!("Check the alert sound");
+        expected["sessions"][0]["waitingItems"] =
+            serde_json::json!([stored_waiting_item("Todo", "Check the page now")]);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -4315,6 +4457,8 @@ mod tests {
         );
         expected["sessions"][0]["preview"] = serde_json::json!("Check the page");
         expected["sessions"][0]["isEnded"] = serde_json::json!(true);
+        expected["sessions"][0]["waitingItems"] =
+            serde_json::json!([stored_waiting_item("Todo", "Check the page")]);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
@@ -4370,6 +4514,8 @@ mod tests {
             },
         );
         expected_full["mode"] = serde_json::json!("full");
+        expected_full["sessions"][0]["waitingItems"] =
+            serde_json::json!([stored_waiting_item("Proposal", "Sample proposal")]);
         expected_full["sessions"][0]["preview"] = serde_json::json!("Sample proposal");
         expected_full["sessions"][0]["isEnded"] = serde_json::json!(true);
         expected_full["sessions"][0]["pendingCardRevision"] =
@@ -4547,6 +4693,9 @@ mod tests {
             });
         if status == SessionStatus::Ended {
             expected["sessions"][0]["isEnded"] = serde_json::json!(true);
+        }
+        if expected_category == "needs_action" {
+            expected["sessions"][0]["waitingItems"] = waiting_since_last_activity("Stopped");
         }
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
@@ -4844,6 +4993,7 @@ mod tests {
             "name": "crit",
             "url": "https://crit.example/review/1"
         }]);
+        expected["sessions"][0]["waitingItems"] = waiting_since_last_activity("Review");
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
