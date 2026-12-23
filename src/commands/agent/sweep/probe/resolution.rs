@@ -160,9 +160,10 @@ pub(super) fn resolve_pid_without_tmux_info(
     no_tmux_pid_resolution(session.sweep_signaled, false)
 }
 
-pub(super) fn resolve_pid_without_recorded_pane(
+pub(super) fn resolve_pid_without_pane_agent(
     session: &Session,
     forked_resume: bool,
+    reason: &str,
     registered_pid: impl FnOnce() -> Result<Option<u32>>,
 ) -> Result<Option<u32>> {
     if session.engine == Engine::Claude
@@ -170,10 +171,7 @@ pub(super) fn resolve_pid_without_recorded_pane(
     {
         return Ok(Some(pid));
     }
-    unresolved_pane_lookup(
-        forked_resume,
-        "the recorded tmux pane and a matching resume process were not found",
-    )
+    unresolved_pane_lookup(forked_resume, reason)
 }
 
 pub(super) fn resolve_paused_pids_after_resume_lookup(
@@ -420,9 +418,42 @@ mod tests {
         });
 
         assert_eq!(
-            resolve_pid_without_recorded_pane(&session, forked_resume, || {
-                registered_pid.map_err(anyhow::Error::msg)
-            })
+            resolve_pid_without_pane_agent(
+                &session,
+                forked_resume,
+                "the recorded tmux pane and a matching resume process were not found",
+                || registered_pid.map_err(anyhow::Error::msg),
+            )
+            .map_err(|error| error.to_string()),
+            expected,
+        );
+    }
+
+    #[rstest]
+    #[case::registry_finds_agent(Ok(Some(4242)), Ok(Some(4242)))]
+    #[case::registry_has_no_agent(Ok(None), Ok(None))]
+    #[case::registry_read_failed(Err("registry unavailable"), Err("registry unavailable".to_string()))]
+    fn resolves_a_claude_session_without_an_agent_in_its_recorded_pane_from_registry(
+        #[case] registered_pid: Result<Option<u32>, &'static str>,
+        #[case] expected: Result<Option<u32>, String>,
+    ) {
+        let mut session = crate::commands::agent::test_support::deferred_stop_delegate();
+        session.engine = Engine::Claude;
+        session.tmux_info = Some(TmuxInfo {
+            session_name: "fixture".to_string(),
+            window_name: "fixture".to_string(),
+            window_index: 0,
+            pane_id: "%1".to_string(),
+            socket_path: None,
+        });
+
+        assert_eq!(
+            resolve_pid_without_pane_agent(
+                &session,
+                false,
+                "no agent process was found in the recorded pane",
+                || registered_pid.map_err(anyhow::Error::msg),
+            )
             .map_err(|error| error.to_string()),
             expected,
         );

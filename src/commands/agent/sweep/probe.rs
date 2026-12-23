@@ -16,7 +16,7 @@ mod resolution;
 
 use resolution::{
     ResumePidAction, ResumePidLookup, resolve_pane_process_pid,
-    resolve_paused_pids_after_resume_lookup, resolve_pid_without_recorded_pane,
+    resolve_paused_pids_after_resume_lookup, resolve_pid_without_pane_agent,
     resolve_pid_without_tmux_info, resolve_rejected_resume, resume_pid_action,
     resume_pid_matches_session, unresolved_pane_lookup,
 };
@@ -286,9 +286,12 @@ impl<A: DraftProbe> SessionProbe for TmuxSessionProbe<'_, A> {
             });
         };
         let Some(pane_process) = self.pane_process_info(tmux_info)? else {
-            return resolve_pid_without_recorded_pane(session, forked_resume, || {
-                self.registered_claude_pid(&session.session_id)
-            });
+            return resolve_pid_without_pane_agent(
+                session,
+                forked_resume,
+                "the recorded tmux pane and a matching resume process were not found",
+                || self.registered_claude_pid(&session.session_id),
+            );
         };
         let Some(pids) = snapshot.find_self_and_descendants_by_command_excluding(
             pane_process.pane_pid,
@@ -301,7 +304,12 @@ impl<A: DraftProbe> SessionProbe for TmuxSessionProbe<'_, A> {
             ));
         };
         if pids.is_empty() {
-            return unresolved_pane_lookup(forked_resume, "no agent process was found in the pane");
+            return resolve_pid_without_pane_agent(
+                session,
+                forked_resume,
+                "no agent process was found in the recorded pane",
+                || self.registered_claude_pid(&session.session_id),
+            );
         }
 
         let candidates = pids.into_iter().map(|pid| {
