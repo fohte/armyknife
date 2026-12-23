@@ -35,9 +35,7 @@ fn load_agent_config_for_session(
     let Some(session) = session else {
         return AgentConfig::default();
     };
-    if session.child_launch != ChildLaunchPermission::Deny
-        || session.ancestor_session_ids.is_empty()
-    {
+    if !session.is_delegate() {
         return AgentConfig::default();
     }
     match load_config() {

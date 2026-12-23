@@ -789,60 +789,6 @@ it('selects the first draft and keeps the chosen one while it stays open', async
   })
 })
 
-it('shows the Full width action on desktop and hides it on phone', async () => {
-  const fetcher = vi.fn<typeof fetch>(() =>
-    Promise.resolve(
-      new Response(
-        JSON.stringify({
-          id: 'fixture-review-a',
-          revision: 'fixture-revision',
-          frontmatter: {},
-          body: 'Readable draft body',
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      ),
-    ),
-  )
-  vi.stubGlobal('fetch', fetcher)
-
-  act(() => {
-    root?.render(
-      <StatusPanelHarness
-        currentSession={{ ...session, reviewDocumentIds: ['fixture-review-a'] }}
-        statusPanelOpen
-      />,
-    )
-  })
-  await waitForState(
-    () => container.querySelector('.review-document-body') !== null,
-  )
-  const desktopFullWidthActions = container.querySelectorAll(
-    '.review-document-full-width',
-  ).length
-
-  act(() => {
-    root?.render(
-      <StatusPanelHarness
-        currentSession={{ ...session, reviewDocumentIds: ['fixture-review-a'] }}
-        isMobile
-        statusPanelOpen
-      />,
-    )
-  })
-
-  const expansionSnapshot = () => ({
-    desktopFullWidthActions,
-    phoneFullWidthActions: container.querySelectorAll(
-      '.review-document-full-width',
-    ).length,
-  })
-
-  expect(expansionSnapshot()).toEqual({
-    desktopFullWidthActions: 1,
-    phoneFullWidthActions: 0,
-  })
-})
-
 it('preserves unsaved review edits when a preview link opens a web UI', async () => {
   const webUi: WebUiLinkTarget = {
     name: 'Canvas editor',

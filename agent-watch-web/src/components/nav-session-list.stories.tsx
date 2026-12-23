@@ -115,6 +115,34 @@ export const Collapsed: Story = {
   },
 }
 
+const delegated = [
+  ...sessions,
+  session('valve', {
+    title: 'Check the valve timing',
+    ancestorSessionIds: ['planner'],
+    isDelegate: true,
+  }),
+  session('report', {
+    title: 'Format the moisture report',
+    category: 'done',
+    ancestorSessionIds: ['planner'],
+    isDelegate: true,
+  }),
+]
+
+export const FoldedDelegates: Story = {
+  name: 'Delegates that need nothing are folded into one row under their parent',
+  args: { sessions: delegated },
+}
+
+export const ExpandedDelegates: Story = {
+  name: 'An expanded delegates row lists them one level deeper',
+  args: {
+    sessions: delegated,
+    folds: { ...noNavFolds, expandedDelegates: new Set(['planner']) },
+  },
+}
+
 export const OpenIdleSession: Story = {
   name: 'The open session stays visible and shaded just above N more',
   args: {

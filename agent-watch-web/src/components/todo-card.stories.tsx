@@ -1,6 +1,10 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
+import {
+  TitleReferences,
+  titleWithReferences,
+} from '#components/title-reference-fixtures.test'
 import { TodoCard } from '#components/todo-card'
 import type { SessionLinkTarget } from '#types'
 
@@ -152,4 +156,22 @@ export const TodoIsRejected: Story = {
 export const TodoIsWithdrawn: Story = {
   name: 'A withdrawn to-do shows only its heading and title, even with a saved comment',
   args: { resolution: 'withdrawn', defaultComment: 'The plan changed.' },
+}
+
+export const TodoTitleShowsCodeAndReferences: Story = {
+  name: 'The title shows its code on a background and its references as links',
+  decorators: [
+    (Story) => (
+      <TitleReferences>
+        <Story />
+      </TitleReferences>
+    ),
+  ],
+  args: { title: titleWithReferences },
+}
+
+export const FoldedTodoTitleShowsReferencesWithoutLinks: Story = {
+  name: 'A folded to-do cuts its title to one line, with references that are not links',
+  decorators: TodoTitleShowsCodeAndReferences.decorators ?? [],
+  args: { title: titleWithReferences, folded: true },
 }

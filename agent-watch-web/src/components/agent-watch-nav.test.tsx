@@ -788,7 +788,86 @@ it('forgets the fold of a session that left the list', () => {
   })
 
   expect(window.localStorage.getItem('agent-watch-web:nav-folds')).toEqual(
+    '{"repositories":[],"parents":[],"delegates":[]}',
+  )
+})
+
+function delegateSessions(): Session[] {
+  return familySessions().map((session) =>
+    session.id === 'child'
+      ? { ...session, category: 'in_progress', isDelegate: true }
+      : session,
+  )
+}
+
+it('expands the delegates row and keeps it expanded across a remount', () => {
+  // Stored before delegates could be expanded.
+  window.localStorage.setItem(
+    'agent-watch-web:nav-folds',
     '{"repositories":[],"parents":[]}',
+  )
+  renderNav({ sessions: delegateSessions() })
+  const delegates = () => ({
+    rows: readRows('.repository-nav'),
+    expanded: container
+      .querySelector('.nav-more-row button')
+      ?.getAttribute('aria-expanded'),
+  })
+  const before = delegates()
+  click('.nav-more-row button')
+  act(() => root?.unmount())
+
+  renderNav({ sessions: delegateSessions() })
+  const after = delegates()
+  click('.nav-more-row button')
+
+  const snapshot = () => ({ before, after, pressedAgain: delegates() })
+  const folded = {
+    rows: ['▾repository1', '▾Parent0s', '▸1 delegate'],
+    expanded: 'false',
+  }
+  expect(snapshot()).toEqual({
+    before: folded,
+    after: {
+      rows: ['▾repository1', '▾Parent0s', '▾1 delegate', 'Child0s'],
+      expanded: 'true',
+    },
+    pressedAgain: folded,
+  })
+})
+
+it('counts several delegates in the plural', () => {
+  renderNav({
+    sessions: [
+      ...delegateSessions(),
+      {
+        ...baseTodaySession,
+        id: 'other-child',
+        title: 'Other child',
+        category: 'in_progress',
+        ancestorSessionIds: ['parent'],
+        isDelegate: true,
+      },
+    ],
+  })
+
+  expect(readRows('.repository-nav')).toEqual([
+    '▾repository1',
+    '▾Parent0s',
+    '▸2 delegates',
+  ])
+})
+
+it('forgets the expanded delegates of a session that left the list', () => {
+  renderNav({ sessions: delegateSessions() })
+  click('.nav-more-row button')
+
+  act(() => {
+    root?.render(<Nav sessions={[]} />)
+  })
+
+  expect(window.localStorage.getItem('agent-watch-web:nav-folds')).toEqual(
+    '{"repositories":[],"parents":[],"delegates":[]}',
   )
 })
 
