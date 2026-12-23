@@ -18,6 +18,7 @@ const white = 'var(--aw-text-primary)'
 const green = 'var(--aw-color-success)'
 const gray = 'var(--aw-color-neutral)'
 const violet = 'var(--aw-color-merged)'
+const red = 'var(--aw-color-error)'
 
 export const taskStates: Record<ReferencedTask['state'], ReferenceState> = {
   todo: { icon: box, color: white, label: 'To do' },
@@ -67,7 +68,7 @@ export const pullRequestStates: Record<
   },
   closed: {
     icon: `${commits}M6 9v12M21 3l-6 6M21 9l-6-6M18 12v3`,
-    color: violet,
+    color: red,
     label: 'Closed',
   },
 }

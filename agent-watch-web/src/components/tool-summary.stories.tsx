@@ -57,6 +57,9 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
+const longFailureReason =
+  'The fixture command could not complete because its generated input omitted a required reference value and every retry returned the same validation failure.'
+
 export const CollapsedSummaryShowsActivity: Story = {
   name: 'the collapsed summary shows activity text and a chevron',
 }
@@ -90,6 +93,197 @@ export const FailedSummaryHighlightsFailures: Story = {
       { tool: 'Edit', target: 'src/sample.rs', failed: false },
       { tool: 'Bash', target: 'echo fictional failure', failed: true },
     ],
+  },
+}
+
+export const FailedToolShowsItsReason: Story = {
+  name: 'the failed tool shows its exit code and reason',
+  args: {
+    summary: 'Bash ×1 · 1 failed',
+    operations: [
+      {
+        tool: 'Bash',
+        target: 'echo fixture',
+        failed: true,
+        failure: {
+          type: 'failed',
+          title: 'Exit 3',
+          reason: 'fixture command reported an error',
+          output: 'Exit code 3\nfixture command reported an error',
+        },
+      },
+    ],
+    open: true,
+  },
+}
+
+export const LongFailedToolReasonWrapsAfterTitle: Story = {
+  name: 'a long failure reason wraps after its title on desktop',
+  decorators: [conversationWidthDecorator],
+  args: {
+    summary: 'Bash ×1 · 1 failed',
+    operations: [
+      {
+        tool: 'Bash',
+        target: 'fixture command',
+        failed: true,
+        failure: {
+          type: 'failed',
+          title: 'Exit 1',
+          reason: longFailureReason,
+        },
+      },
+    ],
+    open: true,
+  },
+}
+
+export const FailedToolOutputIsOpen: Story = {
+  name: 'the failed tool output is open below its reason',
+  args: {
+    summary: 'Bash ×1 · 1 failed',
+    operations: [
+      {
+        tool: 'Bash',
+        target: 'echo fixture',
+        failed: true,
+        failure: {
+          type: 'failed',
+          title: 'Exit 3',
+          reason: 'fixture command reported an error',
+          output: 'Exit code 3\nfixture command reported an error',
+        },
+      },
+    ],
+    open: true,
+    openOutput: true,
+  },
+}
+
+export const DeniedToolShowsItsReason: Story = {
+  name: 'the denied tool shows its hook reason',
+  args: {
+    summary: 'Bash ×1 · 1 failed',
+    operations: [
+      {
+        tool: 'Bash',
+        target: 'echo fixture',
+        failed: true,
+        failure: {
+          type: 'denied',
+          title: 'Denied by hook',
+          reason: 'fixture permission rule blocked the command',
+        },
+      },
+    ],
+    open: true,
+  },
+}
+
+export const TimedOutToolShowsItsReason: Story = {
+  name: 'the timed out tool shows its timeout and output action',
+  args: {
+    summary: 'Read ×1 · 1 failed',
+    operations: [
+      {
+        tool: 'Read',
+        failed: true,
+        failure: {
+          type: 'failed',
+          title: 'Timed out',
+          reason: 'after 30 seconds',
+          output: 'Command timed out after 30 seconds',
+        },
+      },
+    ],
+    open: true,
+  },
+}
+
+export const DesktopFailedToolOutputIsOpen: Story = {
+  name: 'the desktop output opens in a scrollable frame at the latest lines',
+  decorators: [conversationWidthDecorator],
+  args: {
+    summary: 'Bash ×1 · 1 failed',
+    operations: [
+      {
+        tool: 'Bash',
+        failed: true,
+        failure: {
+          type: 'failed',
+          title: 'Exit 1',
+          reason: 'fixture command reported an error',
+          output: Array.from(
+            { length: 36 },
+            (_, line) => `fixture output line ${String(line + 1)}`,
+          ).join('\n'),
+        },
+      },
+    ],
+    open: true,
+    openOutput: true,
+  },
+}
+
+export const PhoneFailedToolOutputIsOpen: Story = {
+  name: 'the phone shows the full width output panel',
+  decorators: [phoneWidthDecorator],
+  args: {
+    summary: 'Bash ×1 · 1 failed',
+    operations: [
+      {
+        tool: 'Bash',
+        failed: true,
+        failure: {
+          type: 'failed',
+          title: 'Timed out',
+          reason: 'after 30 seconds',
+          output: 'Command timed out after 30 seconds',
+        },
+      },
+    ],
+    open: true,
+    openOutput: true,
+  },
+}
+
+export const PhoneDeniedToolShowsItsReason: Story = {
+  name: 'the phone shows the denied reason below an empty target',
+  decorators: [phoneWidthDecorator],
+  args: {
+    summary: 'Read ×1 · 1 failed',
+    operations: [
+      {
+        tool: 'Read',
+        failed: true,
+        failure: {
+          type: 'denied',
+          title: 'Denied by you',
+          reason: 'fixture request was declined',
+        },
+      },
+    ],
+    open: true,
+  },
+}
+
+export const PhoneLongFailedToolReasonWrapsAfterTitle: Story = {
+  name: 'a long failure reason wraps after its title on a phone',
+  decorators: [phoneWidthDecorator],
+  args: {
+    summary: 'Read ×1 · 1 failed',
+    operations: [
+      {
+        tool: 'Read',
+        failed: true,
+        failure: {
+          type: 'failed',
+          title: 'Failed',
+          reason: longFailureReason,
+        },
+      },
+    ],
+    open: true,
   },
 }
 

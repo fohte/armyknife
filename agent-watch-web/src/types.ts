@@ -347,7 +347,12 @@ export type ToolOperation = {
   tool: string
   target?: string
   failed?: boolean
+  failure?: ToolFailure
 }
+
+export type ToolFailure =
+  | { type: 'failed'; title: string; reason?: string; output?: string }
+  | { type: 'denied'; title: string; reason?: string }
 
 export type ToolGroupItem =
   | { type: 'thinking'; text: string; thinkingDurationMs?: number }
@@ -356,6 +361,7 @@ export type ToolGroupItem =
       tool: string
       target?: string
       failed: boolean
+      failure?: ToolFailure
     }
 
 export type BackgroundTask = {

@@ -932,6 +932,7 @@ mod tests {
                     tool: tool.to_string(),
                     target: Some((*target).to_string()),
                     failed: false,
+                    failure: None,
                 })
                 .collect(),
             timestamp: Some(timestamp(at).to_rfc3339()),

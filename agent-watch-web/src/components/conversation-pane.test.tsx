@@ -816,6 +816,31 @@ function mockConversationChildRects(scroll: HTMLDivElement) {
   )
 }
 
+function mockAssistantMessageLayout(scroll: HTMLDivElement) {
+  Object.defineProperties(scroll, {
+    scrollHeight: {
+      configurable: true,
+      get: () =>
+        100 + container.querySelectorAll('.chat-assistant-message').length * 40,
+    },
+    clientHeight: { configurable: true, value: 100 },
+    scrollTop: { configurable: true, writable: true, value: 0 },
+  })
+  const originalGetBoundingClientRect: (this: HTMLElement) => DOMRect =
+    Reflect.get(HTMLElement.prototype, 'getBoundingClientRect')
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+    function (this: HTMLElement) {
+      if (this === scroll) return new DOMRect(0, 0, 900, 100)
+      const index = Array.from(
+        container.querySelectorAll('.chat-assistant-message'),
+      ).indexOf(this)
+      return index >= 0
+        ? new DOMRect(0, 24 + index * 40 - scroll.scrollTop, 900, 40)
+        : Reflect.apply(originalGetBoundingClientRect, this, [])
+    },
+  )
+}
+
 function scrollToPosition(scroll: HTMLDivElement, scrollTop: number) {
   act(() => {
     scroll.scrollTop = scrollTop
@@ -17937,28 +17962,7 @@ it('prepends an older page without moving existing messages in the viewport', as
   const scroll = requireElement(
     container.querySelector<HTMLDivElement>('.conversation-scroll'),
   )
-  Object.defineProperties(scroll, {
-    scrollHeight: {
-      configurable: true,
-      get: () =>
-        100 + container.querySelectorAll('.chat-assistant-message').length * 40,
-    },
-    clientHeight: { configurable: true, value: 100 },
-    scrollTop: { configurable: true, writable: true, value: 0 },
-  })
-  const originalGetBoundingClientRect: (this: HTMLElement) => DOMRect =
-    Reflect.get(HTMLElement.prototype, 'getBoundingClientRect')
-  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
-    function (this: HTMLElement) {
-      if (this === scroll) return new DOMRect(0, 0, 900, 100)
-      const index = Array.from(
-        container.querySelectorAll('.chat-assistant-message'),
-      ).indexOf(this)
-      return index >= 0
-        ? new DOMRect(0, 24 + index * 40 - scroll.scrollTop, 900, 40)
-        : Reflect.apply(originalGetBoundingClientRect, this, [])
-    },
-  )
+  mockAssistantMessageLayout(scroll)
   act(() => {
     scroll.scrollTop = 30
     scroll.dispatchEvent(new Event('scroll'))
@@ -18063,21 +18067,8 @@ it('loads older messages from a tail cursor and anchors when the epoch changes',
   const scroll = requireElement(
     container.querySelector<HTMLDivElement>('.conversation-scroll'),
   )
-  Object.defineProperties(scroll, {
-    scrollHeight: {
-      configurable: true,
-      get: () =>
-        100 + container.querySelectorAll('.chat-assistant-message').length * 40,
-    },
-    clientHeight: { configurable: true, value: 100 },
-    scrollTop: { configurable: true, writable: true, value: 0 },
-  })
-  act(() => {
-    scroll.scrollTop = 12
-    container
-      .querySelector<HTMLButtonElement>('.conversation-load-older')
-      ?.click()
-  })
+  mockAssistantMessageLayout(scroll)
+  scrollToPosition(scroll, 12)
   await waitForState(
     () => container.querySelectorAll('.chat-assistant-message').length === 2,
   )
