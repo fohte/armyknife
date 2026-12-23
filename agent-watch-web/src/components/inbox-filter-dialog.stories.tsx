@@ -94,3 +94,38 @@ type Story = StoryObj<typeof meta>
 export const ProjectAndKindValuesAreSelected: Story = {
   name: 'The dialog shows selected kinds and their available counts',
 }
+
+const savedViews = [
+  {
+    id: '0',
+    name: 'web-app reviews',
+    query: 'project:web-app kind:Review',
+    count: 1,
+    countTone: null,
+  },
+  {
+    id: '1',
+    name: 'Questions',
+    query: 'kind:Question',
+    count: 1,
+    countTone: 'needs-action' as const,
+  },
+]
+
+export const SavedViewsAreListedFirst: Story = {
+  name: 'The dialog opens on saved views with the first one highlighted',
+  args: { query: '', initialSelectedKey: undefined, savedViews },
+}
+
+export const IPhoneSavedViewsAreListedFirst: Story = {
+  name: 'The full screen iPhone filter lists saved views without a highlight',
+  args: {
+    query: '',
+    initialSelectedKey: undefined,
+    savedViews,
+    mobile: true,
+  },
+  parameters: {
+    overflowCheck: { ignoreSelectors: ['.inbox-filter-fields'] },
+  },
+}

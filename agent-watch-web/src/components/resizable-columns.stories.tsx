@@ -34,23 +34,6 @@ function navigation(activeView: 'inbox' | 'board') {
         ariaLabel: 'Command K',
       }}
       needsActionCount={3}
-      savedViews={[
-        {
-          id: 'needs-review',
-          name: 'Needs review',
-          query: 'kind:review',
-          count: 2,
-          countTone: 'needs-action',
-        },
-        {
-          id: 'errors',
-          name: 'Errors',
-          query: 'kind:error',
-          count: 1,
-          countTone: 'error',
-        },
-      ]}
-      selectedSavedViewId="needs-review"
       todaySessions={[todaySession]}
       workTypeNavGroups={[
         {
@@ -59,8 +42,6 @@ function navigation(activeView: 'inbox' | 'board') {
         },
       ]}
       onViewChange={() => undefined}
-      onSelectSavedView={() => undefined}
-      onDeleteSavedView={() => undefined}
       onSelectToday={() => undefined}
       onSelectSession={() => undefined}
       onOpenPalette={() => undefined}

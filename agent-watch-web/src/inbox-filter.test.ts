@@ -3,6 +3,7 @@ import { expect, it } from 'vitest'
 import {
   filterInboxSessions,
   formatInboxFilterQuery,
+  getInboxFilterKeyAt,
   getInboxFilterOptions,
   parseInboxFilterQuery,
 } from '#inbox-filter'
@@ -169,4 +170,35 @@ it('counts each value after applying the other selected filters', () => {
     { value: 'Question', count: 1 },
     { value: 'Review', count: 1 },
   ])
+})
+
+it.each([
+  { name: 'a typed prefix', query: 'kind:', cursor: 5, key: 'kind' },
+  {
+    name: 'the last of two conditions',
+    query: 'project:web-app Task:#123',
+    cursor: 25,
+    key: 'task',
+  },
+  {
+    name: 'an earlier condition',
+    query: 'project:web-app kind:review',
+    cursor: 10,
+    key: 'project',
+  },
+  {
+    name: 'a prefix inside quotes',
+    query: 'project:"a kind:b"',
+    cursor: 17,
+    key: 'project',
+  },
+  { name: 'an unfinished prefix', query: 'kin', cursor: 3, key: undefined },
+  {
+    name: 'the start of the input',
+    query: 'kind:review',
+    cursor: 0,
+    key: undefined,
+  },
+])('finds the field of $name at the cursor', ({ query, cursor, key }) => {
+  expect(getInboxFilterKeyAt(query, cursor)).toEqual(key)
 })

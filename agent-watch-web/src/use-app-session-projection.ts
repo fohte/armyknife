@@ -12,7 +12,6 @@ import {
   laterSessionGroupIds,
   laterSessionRowsForDisplay,
 } from '#inbox-later-groups'
-import type { SessionHistoryState } from '#session-history'
 import type { Session } from '#types'
 import { useInboxSort } from '#use-inbox-sort'
 import { useSavedInboxViews } from '#use-saved-inbox-views'
@@ -26,7 +25,6 @@ type UseAppSessionProjectionOptions = {
   selectedId: string | null
   setShowAllInProgress: Dispatch<SetStateAction<boolean>>
   setShowAllWaiting: Dispatch<SetStateAction<boolean>>
-  view: SessionHistoryState['view']
   setError: Dispatch<SetStateAction<string | null>>
 }
 
@@ -57,7 +55,6 @@ export function useAppSessionProjection({
   selectedId,
   setShowAllInProgress,
   setShowAllWaiting,
-  view,
   setError,
 }: UseAppSessionProjectionOptions) {
   const [collapsedLaterGroupIds, setCollapsedLaterGroupIds] = useState<
@@ -179,7 +176,6 @@ export function useAppSessionProjection({
   const savedViews = useSavedInboxViews(
     inboxSessions,
     normalizedInboxFilterQuery,
-    view === 'inbox',
     setError,
   )
   const navigableSessions = useMemo(
