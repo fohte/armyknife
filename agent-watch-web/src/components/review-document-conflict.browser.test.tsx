@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { page } from 'vitest/browser'
 
 import { AsyncActionFeedbackProvider } from '#async-action-feedback'
+import { recordDraftEditing } from '#components/draft-edit-recorder.test'
 import type { ReviewDocumentSummary } from '#components/review-document-summary'
 import { SessionViewTabs } from '#components/session-view-tabs'
 import { useConversationStatusPanel } from '#components/use-conversation-status-panel'
@@ -127,7 +128,10 @@ function requestUrl(input: RequestInfo | URL): string {
       : input.url
 }
 
-async function waitForState(condition: () => boolean) {
+async function waitForState(
+  condition: () => boolean,
+  describeTimeout?: () => string,
+) {
   for (let attempt = 0; attempt < 300; attempt += 1) {
     if (condition()) return
     await act(async () => {
@@ -135,10 +139,13 @@ async function waitForState(condition: () => boolean) {
     })
   }
   if (condition()) return
-  throw new Error('The expected draft conflict state did not appear')
+  throw new Error(
+    describeTimeout?.() ?? 'The expected draft conflict state did not appear',
+  )
 }
 
 async function editDraft(title: string, body: string, previewText = body) {
+  const recorder = recordDraftEditing(container)
   await act(async () => {
     await page.getByRole('textbox', { name: 'Draft title' }).fill(title)
   })
@@ -154,24 +161,29 @@ async function editDraft(title: string, body: string, previewText = body) {
         container.querySelectorAll('.review-document-editor .cm-line'),
         (line) => line.textContent,
       ).join('\n') === body,
+    recorder.describeTimeout('the editor lines', body),
   )
   await waitForState(
     () =>
       container.querySelector('.review-document-body')?.textContent.trim() ===
       previewText,
+    recorder.describeTimeout('the preview text', previewText),
   )
   await act(async () => {
     await page.getByRole('button', { name: 'Preview', exact: true }).click()
   })
-  await waitForState(() => {
-    return (
-      container
-        .querySelector<HTMLButtonElement>(
-          '.review-document-view-toggle button[aria-pressed="true"]',
-        )
-        ?.textContent.trim() === 'Preview'
-    )
-  })
+  await waitForState(
+    () => {
+      return (
+        container
+          .querySelector<HTMLButtonElement>(
+            '.review-document-view-toggle button[aria-pressed="true"]',
+          )
+          ?.textContent.trim() === 'Preview'
+      )
+    },
+    recorder.describeTimeout('the pressed view button', 'Preview'),
+  )
 }
 
 it('keeps draft edits after switching to Conversation and back', async () => {
