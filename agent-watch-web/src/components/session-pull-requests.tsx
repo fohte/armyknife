@@ -6,6 +6,13 @@ import { useRef } from 'react'
 
 import type { AsyncActionStatus } from '#async-action-feedback'
 import { PullRequestMergeButton } from '#components/pull-request-merge-button'
+import {
+  pullRequestKey,
+  pullRequestRepo,
+  pullRequestUrl,
+  useFoldedPullRequests,
+} from '#components/session-pull-request-list'
+import { SessionPullRequestRow } from '#components/session-pull-request-row'
 import { useDismissableLayer } from '#components/use-dismissable-layer'
 import type { PullRequest } from '#types'
 
@@ -127,23 +134,6 @@ function pullRequestGroups(pullRequests: readonly PullRequest[]) {
   return groups.filter((group) => group.pullRequests.length > 0)
 }
 
-function pullRequestUrl(pullRequest: PullRequest, fallbackRepo: string) {
-  if (pullRequest.url !== undefined) return pullRequest.url
-  const repo = pullRequestRepo(pullRequest, fallbackRepo)
-  return `https://github.com/${repo}/pull/${String(pullRequest.number)}`
-}
-
-function pullRequestRepo(pullRequest: PullRequest, fallbackRepo: string) {
-  if (pullRequest.owner !== undefined && pullRequest.repo !== undefined) {
-    return `${pullRequest.owner}/${pullRequest.repo}`
-  }
-  return fallbackRepo
-}
-
-function pullRequestKey(pullRequest: PullRequest, fallbackRepo: string) {
-  return `${pullRequest.owner ?? fallbackRepo}/${pullRequest.repo ?? ''}/${String(pullRequest.number)}`
-}
-
 function getRepresentativePullRequest(pullRequests: readonly PullRequest[]) {
   return (
     pullRequests.find((pullRequest) => pullRequest.isCurrentBranch === true) ??
@@ -255,57 +245,53 @@ export function SessionPullRequestRows({
   canRetryMerge,
   ...mergeActions
 }: SessionPullRequestRowsProps) {
+  const { listed } = useFoldedPullRequests(pullRequests, repo)
   return (
     <ul className="session-pr-rows">
-      {pullRequestGroups(pullRequests)
-        .flatMap((group) => group.pullRequests)
-        .map((pullRequest) => {
-          const canRetry = canRetryMerge?.(pullRequest) ?? true
-          const status = mergeEntryStatus(
-            pullRequest,
-            currentMergeStatus(pullRequest, mergeStatus),
-            canRetry,
-          )
-          const title = pullRequest.title ?? 'Untitled pull request'
-          const merged =
-            pullRequest.state === 'Merged' ||
-            status === 'merged' ||
-            status === 'alreadyMerged'
-          const ciLabel = merged ? 'Merged' : ciStateLabel(pullRequest.ciState)
-          return (
-            <li
-              className="session-info-row"
-              key={pullRequestKey(pullRequest, repo)}
-            >
-              <span
-                className={`session-pr-ci-dot ${ciStateClass(pullRequest.ciState)}${merged ? ' is-merged' : ''}`}
-                role="img"
-                aria-label={ciLabel}
-                title={ciLabel}
+      {[
+        ...listed.filter(({ isCurrentBranch }) => isCurrentBranch === true),
+        ...listed.filter(({ isCurrentBranch }) => isCurrentBranch !== true),
+      ].map((pullRequest) => {
+        const canRetry = canRetryMerge?.(pullRequest) ?? true
+        const status = mergeEntryStatus(
+          pullRequest,
+          currentMergeStatus(pullRequest, mergeStatus),
+          canRetry,
+        )
+        const merged = status === 'merged' || status === 'alreadyMerged'
+        const finishedState =
+          pullRequest.state === 'Merged' || pullRequest.state === 'Closed'
+            ? pullRequest.state
+            : null
+        const markLabel =
+          finishedState ??
+          (merged ? 'Merged' : ciStateLabel(pullRequest.ciState))
+        return (
+          <SessionPullRequestRow
+            key={pullRequestKey(pullRequest, repo)}
+            pullRequest={pullRequest}
+            repo={repo}
+            markLabel={markLabel}
+            markClass={
+              finishedState !== null || merged
+                ? 'is-merged'
+                : ciStateClass(pullRequest.ciState)
+            }
+          >
+            {finishedState === null ? (
+              <RowMergeButton
+                pullRequest={pullRequest}
+                status={status}
+                canRetry={canRetry}
+                isMobile={isMobile}
+                {...mergeActions}
               />
-              <a
-                className="session-info-row-title"
-                href={pullRequestUrl(pullRequest, repo)}
-                target="_blank"
-                rel="noreferrer"
-                title={`${pullRequestRepo(pullRequest, repo)} #${String(pullRequest.number)} ${title}`}
-              >
-                #{String(pullRequest.number)} {title}
-              </a>
-              {pullRequest.state === 'Merged' ? (
-                <span className="session-info-row-meta">Merged</span>
-              ) : (
-                <RowMergeButton
-                  pullRequest={pullRequest}
-                  status={status}
-                  canRetry={canRetry}
-                  isMobile={isMobile}
-                  {...mergeActions}
-                />
-              )}
-            </li>
-          )
-        })}
+            ) : (
+              <span className="session-info-row-meta">{finishedState}</span>
+            )}
+          </SessionPullRequestRow>
+        )
+      })}
     </ul>
   )
 }

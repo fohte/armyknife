@@ -49,6 +49,8 @@ export function isPullRequest(value: unknown): value is PullRequest {
       value['ciState'] === 'Successful' ||
       value['ciState'] === 'Failed' ||
       value['ciState'] === 'Unknown') &&
+    (value['closedAt'] === undefined ||
+      typeof value['closedAt'] === 'string') &&
     (value['isCurrentBranch'] === undefined ||
       typeof value['isCurrentBranch'] === 'boolean')
   )

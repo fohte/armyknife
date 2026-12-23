@@ -35,6 +35,7 @@ export type PullRequest = {
   mergeable?: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN'
   ciState?: 'Waiting' | 'InProgress' | 'Successful' | 'Failed' | 'Unknown'
   isCurrentBranch?: boolean
+  closedAt?: string
 }
 
 export type PullRequestCondition = 'merged' | 'approved'

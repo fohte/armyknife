@@ -276,6 +276,7 @@ fn fetched_delegate(session: Session) -> FetchedDelegate {
             ci_state: PrCiState::InProgress,
             head_sha: None,
             mergeable: None,
+            closed_at: None,
         }),
         lookup_unavailable: false,
     }

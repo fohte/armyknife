@@ -31,15 +31,6 @@ const meta = {
         ciState: 'Failed',
         isCurrentBranch: false,
       },
-      {
-        number: 41,
-        state: 'Merged',
-        owner: 'example-org',
-        repo: 'example-repo',
-        title: 'Record attempts',
-        ciState: 'Successful',
-        isCurrentBranch: false,
-      },
     ],
     onMerge: () => undefined,
   },
@@ -59,8 +50,8 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-export const MergeableBlockedAndMerged: Story = {
-  name: 'The rows offer Merge, explain a blocked merge and mark a merged one',
+export const MergeableAndBlocked: Story = {
+  name: 'The rows offer Merge and explain a blocked merge',
 }
 
 export const PhoneRows: Story = {

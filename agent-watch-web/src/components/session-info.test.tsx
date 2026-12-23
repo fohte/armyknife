@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { SessionInfo } from '#components/session-info'
-import type { BackgroundTask, SessionTask } from '#types'
+import type { BackgroundTask, PullRequest, SessionTask } from '#types'
 
 const backgroundTasks: BackgroundTask[] = [
   {
@@ -36,6 +36,21 @@ const tasks: SessionTask[] = [
   },
 ]
 
+function openPullRequest(number: number): PullRequest {
+  return { number, state: 'Open', title: 'Sample change' }
+}
+
+// Listed oldest first, so the newest-first order shows.
+const finishedPullRequests: PullRequest[] = Array.from(
+  { length: 12 },
+  (_, index) => ({
+    number: index + 1,
+    state: index === 0 ? 'Closed' : 'Merged',
+    title: 'Sample change',
+    closedAt: `2026-01-${String(index + 1).padStart(2, '0')}T00:00:00Z`,
+  }),
+)
+
 let container: HTMLDivElement
 let root: Root
 let eventSources: { url: string; closed: boolean }[]
@@ -46,7 +61,8 @@ function render(props: Partial<ComponentProps<typeof SessionInfo>> = {}) {
       <SessionInfo
         isMobile={false}
         sessionId="fixture-session"
-        pullRequestCount={0}
+        pullRequests={[]}
+        repo="example-org/example-repo"
         onPullRequestListTarget={() => undefined}
         backgroundTasks={[]}
         tasks={[]}
@@ -119,7 +135,7 @@ it.each([
   {
     description: 'every section has items',
     props: {
-      pullRequestCount: 2,
+      pullRequests: [openPullRequest(52), openPullRequest(51)],
       backgroundTasks,
       tasks,
       tree: { count: 4, content: null },
@@ -208,4 +224,121 @@ it('scrolls to the Tasks heading once the requested tasks are loaded', () => {
     scrolled: [{ heading: 'Tasks 2', options: { block: 'start' } }],
     revealed: [[]],
   })
+})
+
+it('folds finished pull requests and lists the newest ten first', () => {
+  render({ pullRequests: finishedPullRequests, backgroundTasks, tasks })
+  const state = () => ({
+    rows: Array.from(
+      container.querySelectorAll('.session-pr-rows li'),
+      (row) => row.querySelector('a')?.textContent,
+    ),
+    toggle:
+      container.querySelector('.session-pr-finished-toggle')?.textContent ??
+      null,
+    focused:
+      document.activeElement instanceof HTMLAnchorElement
+        ? document.activeElement.textContent
+        : null,
+    openOutputs: container.querySelectorAll(
+      '.session-info-section button[aria-expanded="true"]:not(.session-pr-finished-toggle)',
+    ).length,
+  })
+
+  const folded = state()
+  press('Run the fixture build')
+  press('11 merged')
+  const firstTen = state()
+  press('Show 2 more')
+  const all = state()
+  press('Run the fixture build')
+  const foldedAgain = state()
+  press('11 merged')
+  const reopened = state()
+
+  const rows = (from: number, to: number) =>
+    Array.from(
+      { length: from - to + 1 },
+      (_, index) => `#${String(from - index)} Sample change`,
+    )
+  const closed = {
+    rows: [],
+    toggle: '11 merged · 1 closed ›',
+    focused: null,
+    openOutputs: 0,
+  }
+  const open = {
+    rows: rows(12, 3),
+    toggle: 'Show 2 more',
+    focused: null,
+    openOutputs: 0,
+  }
+  const snapshot = () => ({
+    folded,
+    firstTen,
+    all,
+    foldedAgain,
+    reopened,
+  })
+  expect(snapshot()).toEqual({
+    folded: closed,
+    firstTen: open,
+    all: {
+      rows: rows(12, 1),
+      toggle: null,
+      focused: '#2 Sample change',
+      openOutputs: 0,
+    },
+    foldedAgain: { ...closed, openOutputs: 1 },
+    reopened: open,
+  })
+})
+
+it('counts a pull request seen open out of the folded row until remounted', () => {
+  const pullRequest = openPullRequest(52)
+  const state = () => ({
+    heading: headings(),
+    toggle:
+      container.querySelector('.session-pr-finished-toggle')?.textContent ??
+      null,
+  })
+
+  render({ pullRequests: [pullRequest] })
+  render({ pullRequests: [{ ...pullRequest, state: 'Merged' }] })
+  const sameMount = state()
+  act(() => {
+    root.render(null)
+  })
+  render({ pullRequests: [{ ...pullRequest, state: 'Merged' }] })
+  const remounted = state()
+
+  const snapshot = () => ({ sameMount, remounted })
+  expect(snapshot()).toEqual({
+    sameMount: { heading: ['Pull requests 1'], toggle: null },
+    remounted: { heading: ['Pull requests 1'], toggle: '1 merged ›' },
+  })
+})
+
+it('moves focus to the first row when all finished pull requests show at once', () => {
+  render({ pullRequests: finishedPullRequests.slice(0, 2) })
+
+  press('1 merged')
+
+  const snapshot = () => ({
+    toggle: container.querySelector('.session-pr-finished-toggle'),
+    focused: document.activeElement?.textContent,
+  })
+  expect(snapshot()).toEqual({ toggle: null, focused: '#2 Sample change' })
+})
+
+it('folds a merged pull request again after the list was empty', () => {
+  const pullRequest = openPullRequest(52)
+
+  render({ pullRequests: [pullRequest] })
+  render({ pullRequests: [] })
+  render({ pullRequests: [{ ...pullRequest, state: 'Merged' }] })
+
+  const snapshot = () =>
+    container.querySelector('.session-pr-finished-toggle')?.textContent
+  expect(snapshot()).toEqual('1 merged ›')
 })

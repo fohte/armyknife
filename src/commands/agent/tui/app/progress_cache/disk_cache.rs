@@ -709,6 +709,7 @@ mod tests {
             ci_state: PrCiState::InProgress,
             head_sha: None,
             mergeable: None,
+            closed_at: None,
         };
         let checklist = TqChecklist {
             id: "checklist-placeholder".to_string(),

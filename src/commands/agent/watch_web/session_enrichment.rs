@@ -659,6 +659,7 @@ mod tests {
             ci_state: PrCiState::Successful,
             head_sha: Some("sample-head".to_string()),
             mergeable: None,
+            closed_at: None,
         }
     }
 

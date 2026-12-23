@@ -66,6 +66,9 @@ pub struct PrProgressInfo {
     pub head_sha: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mergeable: Option<PrMergeableState>,
+    /// When the pull request left the open state, whether merged or not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed_at: Option<DateTime<Utc>>,
 }
 
 /// GitHub's current mergeability assessment for a pull request.
@@ -279,7 +282,7 @@ fn pr_info_from_response(pr: PrResponse) -> PrInfo {
         title: pr.title.unwrap_or_default(),
         state,
         url: pr.html_url.unwrap_or_default(),
-        merged_at: parse_merge_time(pr.merged_at.as_deref()),
+        merged_at: parse_timestamp(pr.merged_at.as_deref()),
     }
 }
 
@@ -304,7 +307,7 @@ impl PrBodyClient for GitHubClient {
 /// Maximum number of branch queries per single GraphQL request.
 /// GitHub GraphQL API has complexity limits; 50 branches keeps us well within bounds.
 const BATCH_SIZE: usize = 50;
-pub(super) const PR_PROGRESS_FIELDS: &str = "number title state url mergedAt headRefOid mergeable commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }";
+pub(super) const PR_PROGRESS_FIELDS: &str = "number title state url mergedAt closedAt headRefOid mergeable commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }";
 
 #[derive(Clone, Copy)]
 enum BranchPrQueryFields {
@@ -519,11 +522,11 @@ fn parse_pr_node(node: &serde_json::Value) -> Option<PrInfo> {
         title,
         state,
         url,
-        merged_at: parse_merge_time(merged_at),
+        merged_at: parse_timestamp(merged_at),
     })
 }
 
-fn parse_merge_time(value: Option<&str>) -> Option<DateTime<Utc>> {
+fn parse_timestamp(value: Option<&str>) -> Option<DateTime<Utc>> {
     value
         .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
         .map(|value| value.with_timezone(&Utc))
@@ -564,6 +567,7 @@ pub(super) fn parse_pr_progress_node(node: &serde_json::Value) -> Option<PrProgr
                 "UNKNOWN" => Some(PrMergeableState::Unknown),
                 _ => None,
             }),
+        closed_at: parse_timestamp(node.get("closedAt").and_then(serde_json::Value::as_str)),
     })
 }
 
@@ -671,6 +675,7 @@ mod tests {
                     ci_state: PrCiState::InProgress,
                     head_sha: Some("head-sha".to_string()),
                     mergeable: Some(PrMergeableState::Conflicting),
+                    closed_at: None,
                 }),
             )]),
         );
@@ -852,6 +857,42 @@ mod tests {
                 ci_state: expected,
                 head_sha: Some("head-sha".to_string()),
                 mergeable: None,
+                closed_at: None,
+            }),
+        );
+    }
+
+    #[rstest]
+    #[case::merged("MERGED", Some("2026-01-02T03:04:05Z"), PrState::Merged)]
+    #[case::closed_without_merge("CLOSED", None, PrState::Closed)]
+    fn parses_close_time(
+        #[case] state: &str,
+        #[case] merged_at: Option<&str>,
+        #[case] expected_state: PrState,
+    ) {
+        let input = json!({
+            "number": 7,
+            "title": "Example change",
+            "state": state,
+            "url": "https://github.com/example-org/example-project/pull/7",
+            "mergedAt": merged_at,
+            "closedAt": "2026-01-02T03:04:05Z",
+        });
+
+        assert_eq!(
+            parse_pr_progress_node(&input),
+            Some(PrProgressInfo {
+                pull_request: PrInfo {
+                    number: 7,
+                    title: "Example change".to_string(),
+                    state: expected_state,
+                    url: "https://github.com/example-org/example-project/pull/7".to_string(),
+                    merged_at: merged_at.map(expected_timestamp),
+                },
+                ci_state: PrCiState::Unknown,
+                head_sha: None,
+                mergeable: None,
+                closed_at: Some(expected_timestamp("2026-01-02T03:04:05Z")),
             }),
         );
     }
@@ -891,6 +932,7 @@ mod tests {
                 ci_state: PrCiState::Successful,
                 head_sha: Some("head-sha".to_string()),
                 mergeable: Some(expected),
+                closed_at: None,
             }),
         );
     }
