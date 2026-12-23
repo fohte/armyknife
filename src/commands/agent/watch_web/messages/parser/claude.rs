@@ -1900,11 +1900,7 @@ mod tests {
                             .to_string()
                     ),
                     failed: false,
-                    failure: Some(ToolFailure::Failed {
-                        title: "Failed".to_string(),
-                        reason: None,
-                        output: None,
-                    }),
+                    failure: None,
                 }],
                 timestamp: None,
             }],

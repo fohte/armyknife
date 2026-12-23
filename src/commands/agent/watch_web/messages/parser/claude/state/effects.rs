@@ -106,7 +106,7 @@ impl ClaudeParserState {
                                 None
                             };
                             if tool_use.name == "SendUserFile" {
-                                effects.push(ClaudeEffect::SendUserFile { tool_use, failed });
+                                effects.push(ClaudeEffect::SendUserFile { tool_use, failure });
                             } else {
                                 effects.push(ClaudeEffect::ToolAction {
                                     tool_assistant_uuid_id: tool_use.assistant_uuid_id,

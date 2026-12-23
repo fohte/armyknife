@@ -44,7 +44,7 @@ pub(super) enum ClaudeEffect {
     },
     SendUserFile {
         tool_use: ToolUse,
-        failed: bool,
+        failure: Option<ToolFailure>,
     },
     Question {
         id: Option<String>,

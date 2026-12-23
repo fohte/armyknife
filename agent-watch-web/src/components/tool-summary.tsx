@@ -1,13 +1,6 @@
 import '#components/tool-summary.css'
 
-import {
-  type ReactNode,
-  type RefObject,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-} from 'react'
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
 import { SyntaxCodeBlock } from '#components/syntax-code-block'
 import type { ToolFailure, ToolGroupItem, ToolOperation } from '#types'
@@ -120,15 +113,6 @@ function ToolOperationRow({
   const codeLanguage = codeToolLanguages.get(operation.tool)
   const failure = operation.failure
   const isDenied = failure?.type === 'denied'
-  const [outputOpen, setOutputOpen] = useState(openOutput)
-  const outputId = useId()
-  const outputRef = useRef<HTMLPreElement>(null)
-
-  useEffect(() => {
-    if (outputOpen && outputRef.current !== null) {
-      outputRef.current.scrollTop = outputRef.current.scrollHeight
-    }
-  }, [outputOpen])
 
   return (
     <li
@@ -175,13 +159,7 @@ function ToolOperationRow({
         </span>
       ) : null}
       {failure === undefined ? null : (
-        <ToolFailureDetails
-          failure={failure}
-          outputId={outputId}
-          outputOpen={outputOpen}
-          outputRef={outputRef}
-          setOutputOpen={setOutputOpen}
-        />
+        <ToolFailureDetails failure={failure} openOutput={openOutput} />
       )}
     </li>
   )
@@ -189,17 +167,21 @@ function ToolOperationRow({
 
 function ToolFailureDetails({
   failure,
-  outputId,
-  outputOpen,
-  outputRef,
-  setOutputOpen,
+  openOutput,
 }: {
   failure: ToolFailure
-  outputId: string
-  outputOpen: boolean
-  outputRef: RefObject<HTMLPreElement | null>
-  setOutputOpen: (open: boolean) => void
+  openOutput: boolean
 }) {
+  const [outputOpen, setOutputOpen] = useState(openOutput)
+  const outputId = useId()
+  const outputRef = useRef<HTMLPreElement>(null)
+
+  useEffect(() => {
+    if (outputOpen && outputRef.current !== null) {
+      outputRef.current.scrollTop = outputRef.current.scrollHeight
+    }
+  }, [outputOpen])
+
   return (
     <div className="chat-tool-failure-details">
       <div className="chat-tool-failure-title">{failure.title}</div>
