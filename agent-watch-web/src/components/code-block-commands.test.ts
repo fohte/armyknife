@@ -32,6 +32,24 @@ describe('codeBlockCommands', () => {
       commands: ['ls', 'echo done'],
     },
     {
+      name: 'keeps the body of a heredoc with its marked line',
+      language: undefined,
+      code: lines('$ cat <<-"END"', '$ not a command', '\tEND', '$ ls'),
+      commands: [lines('cat <<-"END"', '$ not a command', '\tEND'), 'ls'],
+    },
+    {
+      name: 'does not run a marked heredoc without its end',
+      language: 'sh',
+      code: lines('! ls', '! cat > a.txt <<EOF', 'first'),
+      commands: [],
+    },
+    {
+      name: 'does not take a here-string for a heredoc',
+      language: 'sh',
+      code: lines('! cat <<<word', 'word'),
+      commands: ['cat <<<word'],
+    },
+    {
       name: 'runs a bash block with a heredoc as one script',
       language: 'bash',
       code: lines('cat <<EOF', 'first', '', 'EOF', ''),

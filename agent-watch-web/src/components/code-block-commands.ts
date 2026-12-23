@@ -9,6 +9,9 @@ const SHELL_LANGUAGES: ReadonlySet<string> = new Set([
 // An odd number of trailing backslashes continues the command on the next line.
 const CONTINUES = /(?<!\\)(?:\\\\)*\\$/
 
+// Captures the dash of `<<-` and the word that ends the body. `<<<` is not one.
+const HEREDOC = /(?<!<)<<(-?)(?!<)\s*\\?(["']?)([A-Za-z_]\w*)\2/g
+
 const ASSIGNMENT = /^[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|[^\s"'])*\s*/
 
 function isBlankOrComment(line: string): boolean {
@@ -29,6 +32,18 @@ function markedCommands(lines: readonly string[]): string[] | null {
       index += 1
       last = lines[index] ?? ''
       command.push(last)
+    }
+    const heredocs = command.flatMap((part) => [...part.matchAll(HEREDOC)])
+    for (const [, dash, , delimiter] of heredocs) {
+      let closed = false
+      while (!closed && index + 1 < lines.length) {
+        index += 1
+        const body = lines[index] ?? ''
+        command.push(body)
+        closed = (dash === '-' ? body.replace(/^\t+/, '') : body) === delimiter
+      }
+      // Running a heredoc without its end would write less than it says.
+      if (!closed) return []
     }
     if (!isBlankOrComment(command[0] ?? '')) commands.push(command.join('\n'))
   }
