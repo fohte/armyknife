@@ -165,7 +165,7 @@ fn push_prompts(items: &mut Vec<WaitingItem>, context: &WaitingContext<'_>) {
     let since = context.last_activity_at;
     let mut asked = false;
     let mut plan_request = None;
-    // `current_tool_name` is shared with subagents, so only trust it while none are waiting.
+    // Without a main thread request, a waiting subagent may have set `current_tool_name`.
     let only_main_waits = session
         .pending_permission_agent_ids
         .iter()
@@ -177,12 +177,10 @@ fn push_prompts(items: &mut Vec<WaitingItem>, context: &WaitingContext<'_>) {
         let request_id = session.pending_permission_request_ids.get(agent_key);
         let data = request_id.and_then(|id| context.permission_requests.get(id));
         let is_main = agent_key == MAIN_THREAD_AGENT_KEY;
-        let tool = data.and_then(|data| data.tool_name.as_deref()).or_else(|| {
-            session
-                .current_tool_name
-                .as_deref()
-                .filter(|_| only_main_waits)
-        });
+        // Subagent hooks leave `current_tool_name` alone while a main thread request is pending.
+        let tool = data
+            .and_then(|data| data.tool_name.as_deref())
+            .or_else(|| session.current_tool_name.as_deref().filter(|_| is_main));
         match tool {
             Some("AskUserQuestion") => {
                 asked = true;

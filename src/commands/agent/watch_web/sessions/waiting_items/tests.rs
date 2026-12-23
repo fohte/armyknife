@@ -138,6 +138,34 @@ fn request(id: &str, tool: &str, tool_input: Value) -> (String, PermissionReques
     Vec::new(),
     json!([{ "kind": "Approve", "since": "1970-01-01T00:16:40Z", "requestId": "request-a" }]),
 )]
+#[case::unreadable_main_question_stays_one_while_a_subagent_waits(
+    Session {
+        current_tool_name: Some("AskUserQuestion".to_owned()),
+        ..session(&[(MAIN_THREAD_AGENT_KEY, "request-main"), ("agent-a", "request-a")], None)
+    },
+    None,
+    SessionCategory::NeedsAction,
+    Vec::new(),
+    Vec::new(),
+    json!([
+        { "kind": "Question", "since": "1970-01-01T00:16:40Z", "requestId": "request-main" },
+        { "kind": "Approve", "since": "1970-01-01T00:16:40Z", "requestId": "request-a" },
+    ]),
+)]
+#[case::unreadable_main_plan_stays_one_while_a_subagent_waits(
+    Session {
+        current_tool_name: Some("ExitPlanMode".to_owned()),
+        ..session(&[(MAIN_THREAD_AGENT_KEY, "request-main"), ("agent-a", "request-a")], None)
+    },
+    None,
+    SessionCategory::NeedsAction,
+    Vec::new(),
+    Vec::new(),
+    json!([
+        { "kind": "Approve", "since": "1970-01-01T00:16:40Z", "requestId": "request-a" },
+        { "kind": "Plan", "since": "1970-01-01T00:16:40Z", "requestId": "request-main" },
+    ]),
+)]
 #[case::waiting_session_waits_for_its_crit_review(
     reviewing_session(SessionStatus::WaitingInput),
     Some(UserTurnKind::Crit),
