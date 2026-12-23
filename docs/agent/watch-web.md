@@ -16,7 +16,7 @@ For a session with a persistent work type, the session usage row below the input
 
 Sessions can be marked for Today or moved to Later. A session with an active parent or child has a Tree view, and a session with a live review document has a Review view. The command palette also provides immediate or when-idle restarts for eligible sessions.
 
-A full session ID written in a conversation ([reference notation](references.md)) links to that session. A closed or ended session that is not listed opens from that link, or from its `?session=<ID>` URL, without joining the lists.
+A full session ID written in a conversation ([reference notation](references.md)) links to that session. A closed or ended session that is not listed opens from that link, or from its `?session=<ID>` URL, without joining the lists. Its header and ⋯ menu offer no Close, Later, Star, or Vibe mode, and their keys do nothing, until Resume lists it again.
 
 A file path in backticks in a conversation message or card becomes a link when it names a UTF-8 text file of up to 1 MiB inside the repository of the session that wrote it. The repository is the nearest directory at or above that session's directory that has `.git`, so after a worktree under the main checkout is removed, its paths are looked up in the main checkout. Hover the link (tap it on a phone) to see the referenced lines, click it to open an excerpt under the message, and use the excerpt's expand button to read the whole file. Files over 200 KiB have no syntax highlighting, except for the code blocks in a Markdown preview.
 

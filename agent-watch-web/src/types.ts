@@ -83,6 +83,8 @@ export type Session = {
   isEnded?: boolean
   isArchived?: boolean
   isClosed?: boolean
+  // Set by the app on a session looked up because the session list lacks it.
+  isUnlisted?: boolean
   isSweepSignaled?: boolean
   isPaused: boolean
   restartWhenIdle?: boolean
