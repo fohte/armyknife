@@ -1598,97 +1598,101 @@ it('opens a tq link from a sheet that leaves the phone list open', async () => {
 })
 
 const longTitle = 'Check every part of the sample result '.repeat(6).trim()
-
-function getTitleRows() {
-  return Array.from(
-    document.querySelectorAll('.pending-card-row-trigger'),
-    (row) => {
-      const title = requireElement(row.querySelector('strong'))
-      const lines = Math.round(
-        title.clientHeight / parseFloat(getComputedStyle(title).lineHeight),
-      )
-      // An empty inline-block sits on the baseline of the first line.
-      const baselines = [
-        '.pending-card-row-kind',
-        'strong',
-        '.pending-card-row-chevron',
-      ].map((selector) => {
-        const element = requireElement(row.querySelector(selector))
-        const probe = document.createElement('span')
-        probe.style.display = 'inline-block'
-        element.prepend(probe)
-        const baseline = Math.round(probe.getBoundingClientRect().bottom)
-        probe.remove()
-        return baseline
-      })
-      return {
-        cut:
-          title.scrollHeight > title.clientHeight ||
-          title.scrollWidth > title.clientWidth,
-        lines: lines > 2 ? 'more than 2' : lines,
-        alignedToFirstLine: new Set(baselines).size === 1,
-      }
-    },
-  )
-}
-
 const unbrokenTitle = `https://example.com/${'sample'.repeat(30)}`
 
-it.each([
-  {
-    name: 'words in a narrow desktop list',
-    title: longTitle,
-    width: 440,
-    isMobile: false,
-  },
-  {
-    name: 'a URL in a narrow desktop list',
-    title: unbrokenTitle,
-    width: 440,
-    isMobile: false,
-  },
-  {
-    name: 'words in the phone sheet',
-    title: longTitle,
-    width: 390,
-    isMobile: true,
-  },
-  {
-    name: 'a URL in the phone sheet',
-    title: unbrokenTitle,
-    width: 390,
-    isMobile: true,
-  },
-])(
-  'shows the open title in full and two lines of a closed one for $name',
-  async ({ title, width, isMobile }) => {
-    const { innerWidth, innerHeight } = window
-    onTestFinished(() => page.viewport(innerWidth, innerHeight))
-    await page.viewport(width, 844)
-    render(
-      props({
-        cards: [
-          { ...todo, item: { ...todoItem, title } },
-          {
-            ...todo,
-            item: {
-              ...todoItem,
-              seq: 8,
-              folded: true,
-              addedFolded: true,
-              title,
-            },
+async function renderLongTitleRows(
+  title: string,
+  width: number,
+  isMobile: boolean,
+) {
+  const { innerWidth, innerHeight } = window
+  onTestFinished(() => page.viewport(innerWidth, innerHeight))
+  await page.viewport(width, 844)
+  render(
+    props({
+      cards: [
+        { ...todo, item: { ...todoItem, title } },
+        {
+          ...todo,
+          item: {
+            ...todoItem,
+            seq: 8,
+            folded: true,
+            addedFolded: true,
+            title,
           },
-        ],
-        isMobile,
-        defaultOpen: true,
-      }),
-    )
+        },
+      ],
+      isMobile,
+      defaultOpen: true,
+    }),
+  )
+  return Array.from(document.querySelectorAll('.pending-card-row-trigger'))
+}
 
-    expect(getTitleRows()).toEqual([
-      { cut: false, lines: 'more than 2', alignedToFirstLine: true },
-      { cut: true, lines: 2, alignedToFirstLine: true },
+const narrowList = {
+  list: 'a narrow desktop list',
+  width: 440,
+  isMobile: false,
+}
+const phoneSheet = { list: 'the phone sheet', width: 390, isMobile: true }
+
+it.each([
+  { name: 'words', title: longTitle, ...narrowList },
+  { name: 'a URL', title: unbrokenTitle, ...narrowList },
+  { name: 'words', title: longTitle, ...phoneSheet },
+  { name: 'a URL', title: unbrokenTitle, ...phoneSheet },
+])(
+  'shows the open title in full and two lines of a closed one for $name in $list',
+  async ({ title, width, isMobile }) => {
+    const rows = await renderLongTitleRows(title, width, isMobile)
+
+    expect(
+      rows.map((row) => {
+        const element = requireElement(row.querySelector('strong'))
+        const lines = Math.round(
+          element.clientHeight /
+            parseFloat(getComputedStyle(element).lineHeight),
+        )
+        return {
+          cut:
+            element.scrollHeight > element.clientHeight ||
+            element.scrollWidth > element.clientWidth,
+          lines: lines > 2 ? 'more than 2' : lines,
+        }
+      }),
+    ).toEqual([
+      { cut: false, lines: 'more than 2' },
+      { cut: true, lines: 2 },
     ])
+  },
+)
+
+it.each([narrowList, phoneSheet])(
+  'aligns the kind and the chevron to the first title line in $list',
+  async ({ width, isMobile }) => {
+    // The probe below adds a line in front of an unbreakable word, so this
+    // needs a title made of words.
+    const rows = await renderLongTitleRows(longTitle, width, isMobile)
+
+    expect(
+      rows.map((row) => {
+        const baselines = [
+          '.pending-card-row-kind',
+          'strong',
+          '.pending-card-row-chevron',
+        ].map((selector) => {
+          // An empty inline-block sits on the baseline of the first line.
+          const probe = document.createElement('span')
+          probe.style.display = 'inline-block'
+          requireElement(row.querySelector(selector)).prepend(probe)
+          const baseline = Math.round(probe.getBoundingClientRect().bottom)
+          probe.remove()
+          return baseline
+        })
+        return new Set(baselines).size
+      }),
+    ).toEqual([1, 1])
   },
 )
 
