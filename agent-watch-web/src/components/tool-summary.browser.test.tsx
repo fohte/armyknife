@@ -359,7 +359,7 @@ it('opens the failed output at its end and closes it from the same button', asyn
 
 it('uses the phone output height and full row width', () => {
   container.className = 'conversation-pane'
-  container.dataset.mobile = 'true'
+  container.dataset['mobile'] = 'true'
   root = createRoot(container)
   act(() => {
     root?.render(
