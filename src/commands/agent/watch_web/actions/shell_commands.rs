@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::time::Duration;
 
 use anyhow::Context;
 use axum::Json;
@@ -11,6 +12,7 @@ use crate::shared::command::is_executable;
 
 const PATH_MARKER: &str = "__armyknife_path__";
 const SHELL_BUILTINS: [&str; 6] = ["cd", "export", "source", ".", "eval", "exec"];
+const SHELL_PATH_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Serialize)]
 pub(super) struct ShellCommandsResponse {
@@ -27,7 +29,7 @@ pub(super) async fn list(
     let commands = run_blocking(move || {
         // The marker separates PATH from whatever the login profile prints.
         let script = format!(r#"printf '\n{PATH_MARKER}%s\n' "$PATH""#);
-        let output = runtime.execute_command(Path::new("/"), &script)?;
+        let output = runtime.execute_command(Path::new("/"), &script, SHELL_PATH_TIMEOUT)?;
         let path = output
             .stdout
             .lines()

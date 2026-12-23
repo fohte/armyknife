@@ -319,6 +319,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
 
     let mut listener = listener;
     let session_action_locks = actions::SessionActionLocks::default();
+    let command_runs = actions::CommandRuns::default();
     loop {
         let (restart_sender, restart_receiver) = watch::channel(false);
         let mut shutdown_receiver = restart_sender.subscribe();
@@ -329,6 +330,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
         let relay_session_store_events = session_store_events.resubscribe();
         let server_read_store = read_store.clone();
         let server_session_action_locks = session_action_locks.clone();
+        let server_command_runs = command_runs.clone();
         let watch_web_server = async move {
             let (relay_shutdown_sender, relay_shutdown_receiver) = watch::channel(false);
             // Relay registrations are shared, so a development process must not reconcile them.
@@ -353,6 +355,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
                     output_shutdown_receiver,
                     crate::infra::tq::subscribe_events(),
                     server_session_action_locks,
+                    server_command_runs,
                 ),
             )
             .with_graceful_shutdown(async move {
@@ -377,7 +380,10 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
         let server = watch_web_server;
         let outcome = restart::wait_for_server_or_restart(
             server,
-            replacement.replaced(),
+            async {
+                replacement.replaced().await;
+                command_runs.close_when_idle().await;
+            },
             restart_sender,
             restart::SERVER_SHUTDOWN_TIMEOUT,
         )
@@ -396,6 +402,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
                     }
                 }
                 listener = bind_listener(address.port()).await?.0;
+                command_runs.reopen();
             }
         }
     }
@@ -408,6 +415,7 @@ fn app(
     output_shutdown_signal: watch::Receiver<bool>,
     tq_events: Option<TqEventSubscription>,
     session_action_locks: actions::SessionActionLocks,
+    command_runs: actions::CommandRuns,
 ) -> Router {
     let session_store = read_store.clone();
     let user_marker_store = read_store.clone();
@@ -483,6 +491,7 @@ fn app(
         output_shutdown_signal,
         tq_events,
         session_action_locks,
+        command_runs,
     )
 }
 
@@ -540,6 +549,7 @@ fn app_with_assets_and_loader_and_restart_signal(
         watch::channel(false).1,
         None,
         actions::SessionActionLocks::default(),
+        actions::CommandRuns::default(),
     )
 }
 
@@ -558,6 +568,7 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
     output_shutdown_signal: watch::Receiver<bool>,
     tq_events: Option<TqEventSubscription>,
     session_action_locks: actions::SessionActionLocks,
+    command_runs: actions::CommandRuns,
 ) -> Router {
     let SessionStoreWatch {
         events: session_store_events,
@@ -595,6 +606,7 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
             resume_pending,
             session_enrichment.clone(),
             session_action_locks.clone(),
+            command_runs,
             restart_retries,
             Some(output_shutdown_signal.clone()),
         ))
@@ -1036,6 +1048,7 @@ mod tests {
             watch::channel(false).1,
             None,
             super::actions::SessionActionLocks::default(),
+            super::actions::CommandRuns::default(),
         )
         .oneshot(request(method, uri, host, origin))
         .await
@@ -1076,6 +1089,7 @@ mod tests {
             watch::channel(false).1,
             None,
             super::actions::SessionActionLocks::default(),
+            super::actions::CommandRuns::default(),
         )
         .oneshot(request)
         .await
@@ -1187,6 +1201,7 @@ mod tests {
             shutdown_signal,
             None,
             super::actions::SessionActionLocks::default(),
+            super::actions::CommandRuns::default(),
         );
         let response = router
             .oneshot(request(
@@ -1394,6 +1409,7 @@ mod tests {
             watch::channel(false).1,
             None,
             super::actions::SessionActionLocks::default(),
+            super::actions::CommandRuns::default(),
         )
         .oneshot(
             Request::builder()

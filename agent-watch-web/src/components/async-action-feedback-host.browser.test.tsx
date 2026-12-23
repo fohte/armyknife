@@ -256,7 +256,7 @@ it('shows command output as the only command failure action', () => {
   })
   expect(snapshot()).toEqual({
     beforeClick: {
-      actionText: `Command timed outprintf 'sample output'Stopped after 30 s.Show output${formatAsyncActionTime(action.createdAt)}`,
+      actionText: `Command timed outprintf 'sample output'Stopped after 10 min.Show output${formatAsyncActionTime(action.createdAt)}`,
       buttons: ['Show output'],
       commandTag: "printf 'sample output'",
     },
