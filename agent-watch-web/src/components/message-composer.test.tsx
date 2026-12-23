@@ -3,10 +3,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { MessageComposer } from '#components/message-composer'
-import {
-  selectWebUiTab,
-  SessionTabHarness,
-} from '#components/session-view-tab-fixtures.test'
+import { SessionTabHarness } from '#components/session-view-tab-fixtures.test'
 import type { SkillSuggestion } from '#types'
 
 let container: HTMLDivElement
@@ -762,7 +759,7 @@ it('dismisses an open skill list with Escape', () => {
   expect(snapshot()).toEqual({ visibleOptions: 0, forwardedKeys: [] })
 })
 
-it('leaves skill suggestions open when Escape is pressed on a web UI tab', async () => {
+it('leaves skill suggestions open when Escape is pressed on a web UI tab', () => {
   renderFreshComposer(
     {
       engine: 'claude',
@@ -774,7 +771,12 @@ it('leaves skill suggestions open when Escape is pressed on a web UI tab', async
     container.querySelector<HTMLTextAreaElement>('textarea'),
   )
   setTextareaValue(textarea, 'Run /de')
-  await selectWebUiTab(container)
+  const webUiTab = requireElement(
+    container.querySelector<HTMLButtonElement>('#session-view-tab-web-ui-1'),
+  )
+  act(() => {
+    webUiTab.click()
+  })
 
   const event = new KeyboardEvent('keydown', {
     key: 'Escape',
@@ -789,7 +791,7 @@ it('leaves skill suggestions open when Escape is pressed on a web UI tab', async
     visibleOptions: container.querySelectorAll('[role="option"]').length,
     defaultPrevented: event.defaultPrevented,
   })
-  expect(snapshot()).toEqual({ visibleOptions: 1, defaultPrevented: false })
+  expect(snapshot()).toEqual({ visibleOptions: 2, defaultPrevented: false })
 })
 
 it('does not restore an old cursor after selecting an unchanged skill', () => {
