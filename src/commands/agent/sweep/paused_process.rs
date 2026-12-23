@@ -201,7 +201,7 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                     );
                     protected_process = true;
                 } else {
-                    eligible_pids.push((pid, start_info.token));
+                    eligible_pids.push((pid, start_info.token, start_info.started_at));
                 }
             }
             if protected_process {
@@ -215,9 +215,18 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
             if eligible_pids.is_empty() {
                 return Ok(Wait::default());
             }
+            let process_start_times = eligible_pids
+                .iter()
+                .map(|(_, _, started_at)| started_at.to_owned())
+                .collect::<Vec<_>>();
 
             if dry_run {
-                match super::paused_reap_grace::inspect(sessions_dir, session, now)? {
+                match super::paused_reap_grace::inspect_with_process_start_times(
+                    sessions_dir,
+                    session,
+                    now,
+                    &process_start_times,
+                )? {
                     super::paused_reap_grace::Grace::Armed
                     | super::paused_reap_grace::Grace::Waiting(_) => {
                         tracing::info!(
@@ -228,7 +237,7 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                         return Ok(retry);
                     }
                     super::paused_reap_grace::Grace::Ready => {
-                        for (pid, _) in &eligible_pids {
+                        for (pid, _, _) in &eligible_pids {
                             tracing::info!(
                                 event = "agent.sweep.dry_run_paused_process_signal",
                                 session = %session.session_id,
@@ -247,7 +256,12 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                     }
                 }
             } else {
-                match super::paused_reap_grace::prepare(sessions_dir, session, now)? {
+                match super::paused_reap_grace::prepare_with_process_start_times(
+                    sessions_dir,
+                    session,
+                    now,
+                    &process_start_times,
+                )? {
                     super::paused_reap_grace::Grace::Armed => {
                         tracing::info!(
                             event = "agent.sweep.paused_process_waiting_for_hook",
@@ -267,7 +281,7 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                         let mut first_signaled_pid = None;
                         let mut session_changed = false;
                         let mut process_changed = false;
-                        for (pid, start_token) in eligible_pids {
+                        for (pid, start_token, _) in eligible_pids {
                             match signal_paused_process(
                                 sessions_dir,
                                 session,

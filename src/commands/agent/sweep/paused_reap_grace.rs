@@ -9,6 +9,9 @@ use super::super::store;
 use super::super::types::{Session, SessionStatus};
 use super::pause::{RETRY_AFTER, after};
 
+// Process start timestamps may lag the wall clock after a system time correction.
+const PROCESS_START_TIME_TOLERANCE_SECONDS: i64 = 60;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Grace {
     Armed,
@@ -23,7 +26,17 @@ struct Marker {
     started_at: DateTime<Utc>,
 }
 
+#[cfg(test)]
 pub(super) fn prepare(sessions_dir: &Path, session: &Session, now: DateTime<Utc>) -> Result<Grace> {
+    prepare_with_process_start_times(sessions_dir, session, now, &[])
+}
+
+pub(super) fn prepare_with_process_start_times(
+    sessions_dir: &Path,
+    session: &Session,
+    now: DateTime<Utc>,
+    process_start_times: &[DateTime<Utc>],
+) -> Result<Grace> {
     let lock = store::lock_session_for_update(sessions_dir, &session.session_id)?;
     let Some(current) = lock.load()? else {
         return Ok(Grace::SessionChanged);
@@ -33,25 +46,53 @@ pub(super) fn prepare(sessions_dir: &Path, session: &Session, now: DateTime<Utc>
     }
 
     let path = marker_path(sessions_dir, &session.session_id);
-    match classify(read_marker(&path)?, session, now) {
+    match classify(read_marker(&path)?, session, now, process_start_times) {
         Grace::Armed => arm(&path, session, now),
         grace => Ok(grace),
     }
 }
 
+#[cfg(test)]
 pub(super) fn inspect(sessions_dir: &Path, session: &Session, now: DateTime<Utc>) -> Result<Grace> {
+    inspect_with_process_start_times(sessions_dir, session, now, &[])
+}
+
+pub(super) fn inspect_with_process_start_times(
+    sessions_dir: &Path,
+    session: &Session,
+    now: DateTime<Utc>,
+    process_start_times: &[DateTime<Utc>],
+) -> Result<Grace> {
     if session.status != SessionStatus::Paused {
         return Ok(Grace::SessionChanged);
     }
     let path = marker_path(sessions_dir, &session.session_id);
-    Ok(classify(read_marker(&path)?, session, now))
+    Ok(classify(
+        read_marker(&path)?,
+        session,
+        now,
+        process_start_times,
+    ))
 }
 
-fn classify(marker: Option<Marker>, session: &Session, now: DateTime<Utc>) -> Grace {
+fn classify(
+    marker: Option<Marker>,
+    session: &Session,
+    now: DateTime<Utc>,
+    process_start_times: &[DateTime<Utc>],
+) -> Grace {
     let Some(marker) = marker.filter(|marker| marker.record_updated_at == session.updated_at)
     else {
         return Grace::Armed;
     };
+    let earliest_process_start =
+        marker.started_at - chrono::TimeDelta::seconds(PROCESS_START_TIME_TOLERANCE_SECONDS);
+    if process_start_times
+        .iter()
+        .any(|started_at| *started_at >= earliest_process_start)
+    {
+        return Grace::Armed;
+    }
     let deadline = after(marker.started_at, RETRY_AFTER);
     if deadline.is_some_and(|deadline| deadline <= now) {
         Grace::Ready
@@ -207,6 +248,41 @@ mod tests {
                 Grace::Waiting(at(15)),
                 Grace::Ready,
             ),
+        );
+    }
+
+    #[rstest]
+    #[case::started_after_marker(1)]
+    #[case::timestamp_precision_overlap(-30)]
+    fn restarts_grace_for_a_process_starting_after_the_marker(
+        sessions_dir: TempDir,
+        #[case] process_start_offset_seconds: i64,
+    ) {
+        let session = session();
+        store::save_session_to(sessions_dir.path(), &session).expect("save paused session");
+        prepare(sessions_dir.path(), &session, at(10)).expect("arm grace");
+
+        let process_started_at = at(10) + TimeDelta::seconds(process_start_offset_seconds);
+        let dry_run = inspect_with_process_start_times(
+            sessions_dir.path(),
+            &session,
+            at(15),
+            &[process_started_at],
+        )
+        .expect("inspect grace for newer process");
+        let rearmed = prepare_with_process_start_times(
+            sessions_dir.path(),
+            &session,
+            at(15),
+            &[process_started_at],
+        )
+        .expect("restart grace for newer process");
+        let waiting =
+            inspect(sessions_dir.path(), &session, at(19)).expect("inspect restarted grace");
+
+        assert_eq!(
+            (dry_run, rearmed, waiting),
+            (Grace::Armed, Grace::Armed, Grace::Waiting(at(20))),
         );
     }
 
