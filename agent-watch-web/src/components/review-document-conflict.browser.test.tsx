@@ -146,15 +146,21 @@ async function editDraft(title: string, body: string) {
   })
   await waitForState(
     () =>
-      container.querySelector('.review-document-editor .cm-content')
-        ?.textContent === body,
+      Array.from(
+        container.querySelectorAll('.review-document-editor .cm-line'),
+        (line) => line.textContent,
+      ).join('\n') === body,
   )
   await act(async () => {
     await page.getByRole('button', { name: 'Preview', exact: true }).click()
   })
   await waitForState(
     () =>
-      container.querySelector('.review-document-body')?.textContent === body,
+      container
+        .querySelector<HTMLButtonElement>(
+          '.review-document-view-toggle button[aria-pressed="true"]',
+        )
+        ?.textContent.trim() === 'Preview',
   )
 }
 
