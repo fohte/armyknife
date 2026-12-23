@@ -298,10 +298,7 @@ export function FileView({
           ) : preview ? (
             <ReferencesAsWritten value>
               <WithoutMarkdownCommands>
-                <MarkdownMessage
-                  highlightedLines={reference.lines}
-                  mobile={mobile}
-                >
+                <MarkdownMessage highlightedLines={reference.lines}>
                   {text}
                 </MarkdownMessage>
               </WithoutMarkdownCommands>

@@ -1,0 +1,115 @@
+import '#components/syntax-code-block.css'
+import '#components/command-frame.css'
+
+import { LoaderCircle, Play, TextAlignStart, X } from 'lucide-react'
+import type { ComponentProps } from 'react'
+
+import { CodeBlockCopyButton } from '#components/code-block-copy-button'
+import {
+  type CodeBlockRun,
+  describeEndedRun,
+  formatRunningTime,
+} from '#components/code-block-toolbar'
+import type { CopyStatus } from '#components/use-copy-to-clipboard'
+
+type CommandFrameProps = Omit<ComponentProps<'div'>, 'children'> & {
+  // Null while unknown, including when the server cannot tell it.
+  cwd: string | null
+  run: CodeBlockRun
+  copyStatus: CopyStatus
+  onCopy: () => void
+}
+
+/** What opens over a command in a sentence, or in a sheet on a phone. */
+export function CommandFrame({
+  cwd,
+  run,
+  copyStatus,
+  onCopy,
+  ...props
+}: CommandFrameProps) {
+  const { state } = run
+  const ended =
+    state.status === 'succeeded' ||
+    state.status === 'failed' ||
+    state.status === 'timedOut'
+      ? state
+      : null
+  const result = ended === null ? null : describeEndedRun(ended)
+  return (
+    <div
+      {...props}
+      className="command-frame"
+      role="group"
+      aria-label="Command"
+      data-ended={ended === null ? undefined : true}
+    >
+      {ended === null ? (
+        <span className="command-frame-directory">
+          {cwd === null ? null : (
+            <>
+              in <span className="code-block-cwd">{cwd}</span>
+            </>
+          )}
+        </span>
+      ) : null}
+      {state.status === 'running' ? (
+        <span
+          className="command-frame-status"
+          data-status="running"
+          role="status"
+        >
+          <LoaderCircle size={13} aria-hidden="true" />
+          Running {formatRunningTime(state.elapsedSeconds)}
+        </span>
+      ) : null}
+      {ended === null || result === null ? null : (
+        <>
+          <span
+            className="command-frame-status"
+            data-status={ended.status}
+            role="status"
+          >
+            <result.Icon size={13} aria-hidden="true" />
+            {result.label}
+          </span>
+          {ended.onShowOutput === undefined ? null : (
+            <button type="button" onClick={ended.onShowOutput}>
+              <TextAlignStart size={13} aria-hidden="true" />
+              Show output
+            </button>
+          )}
+        </>
+      )}
+      {state.status === 'idle' || ended !== null ? (
+        <button
+          type="button"
+          className="command-frame-run"
+          ref={run.runButtonRef}
+          onClick={run.onRun}
+        >
+          <Play size={13} aria-hidden="true" />
+          <strong>{ended === null ? 'Run' : 'Run again'}</strong>
+        </button>
+      ) : null}
+      {state.status === 'counting' ? (
+        <>
+          <span className="command-frame-count" role="status">
+            Runs in {state.seconds} s
+          </span>
+          <button
+            type="button"
+            className="command-frame-cancel"
+            ref={run.cancelButtonRef}
+            onClick={run.onCancel}
+          >
+            <X size={13} aria-hidden="true" />
+            Cancel
+          </button>
+        </>
+      ) : (
+        <CodeBlockCopyButton onCopy={onCopy} status={copyStatus} />
+      )}
+    </div>
+  )
+}

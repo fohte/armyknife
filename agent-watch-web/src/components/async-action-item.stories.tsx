@@ -4,7 +4,8 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import type { AsyncAction } from '#async-action-feedback'
 import { AsyncActionItem } from '#components/async-action-item'
-import { BangCommandButton } from '#components/bang-command-button'
+import type { CodeBlockRunState } from '#components/code-block-toolbar'
+import { CommandCode } from '#components/command-code'
 import { UserWithContent } from '#components/user-with-content'
 import type { ChatItem } from '#types'
 
@@ -790,6 +791,13 @@ export const ReviewDocumentPrUpdateFailed: Story = {
 
 type RunCommandSceneState = 'running' | 'succeeded' | 'failed' | 'timedOut'
 
+const COMMAND_STATES: Record<RunCommandSceneState, CodeBlockRunState> = {
+  running: { status: 'running', elapsedSeconds: 2 },
+  succeeded: { status: 'succeeded' },
+  failed: { status: 'failed', exitCode: 1 },
+  timedOut: { status: 'timedOut' },
+}
+
 function RunCommandFeedbackScene({
   state,
   mobile,
@@ -799,26 +807,6 @@ function RunCommandFeedbackScene({
   mobile: boolean
   outputHighlighted?: boolean
 }) {
-  const commandStatus =
-    state === 'running'
-      ? 'running'
-      : state === 'succeeded'
-        ? 'succeeded'
-        : 'failed'
-  const commandButtonLabel =
-    state === 'succeeded'
-      ? 'Succeeded'
-      : state === 'failed' || state === 'timedOut'
-        ? 'Failed'
-        : 'Run command'
-  const commandMessage =
-    state === 'succeeded'
-      ? 'Completed'
-      : state === 'failed'
-        ? 'Failed (exit code 1)'
-        : state === 'timedOut'
-          ? 'Timed out'
-          : undefined
   const action: AsyncAction = {
     ...commandAction,
     createdAt: new Date('2030-09-12T03:03:00.000Z').getTime(),
@@ -903,36 +891,13 @@ ${state === 'failed' ? 'sample error' : '(empty)'}
           }}
         >
           <p style={{ margin: 0, color: 'var(--aw-text-body)', fontSize: 13 }}>
-            Run the command to check the example output.
+            Run{' '}
+            <CommandCode
+              code="! printf 'sample output'"
+              state={COMMAND_STATES[state]}
+            />{' '}
+            to check the example output.
           </p>
-          <pre
-            style={{
-              margin: 0,
-              padding: 12,
-              overflowWrap: 'anywhere',
-              background: 'var(--aw-bg-palette-muted)',
-              color: 'var(--aw-text-primary)',
-              fontFamily: 'var(--font-mono, monospace)',
-              fontSize: 12,
-              whiteSpace: 'pre-wrap',
-            }}
-          >
-            ! printf 'sample output'
-          </pre>
-          <div
-            className="conversation-pane"
-            data-mobile={mobile ? 'true' : undefined}
-          >
-            <BangCommandButton
-              label={commandButtonLabel}
-              status={commandStatus}
-              {...(commandMessage === undefined
-                ? {}
-                : { message: commandMessage })}
-              busy={state === 'running'}
-              onClick={() => undefined}
-            />
-          </div>
         </section>
         {resultMessage !== null ? (
           <UserWithContent

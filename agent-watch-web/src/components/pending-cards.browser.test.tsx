@@ -19,15 +19,16 @@ import {
 } from '#referenced-items'
 import type { PendingCard, Session, SessionActions } from '#types'
 
-vi.mock('#components/bang-command', () => ({
-  BangCommandActions: ({
-    sessionId,
-    sessionTitle,
+vi.mock('#components/inline-command', () => ({
+  InlineCommand: ({
+    context,
   }: {
-    sessionId: string
-    sessionTitle: string
+    context: { sessionId: string; sessionTitle: string }
   }) => (
-    <button data-command-session={sessionId} data-command-title={sessionTitle}>
+    <button
+      data-command-session={context.sessionId}
+      data-command-title={context.sessionTitle}
+    >
       Run command
     </button>
   ),
@@ -804,9 +805,7 @@ it('provides the own session context for a command in a pending proposal', () =>
   render(props({ cards: [commandProposal], defaultOpen: true }))
 
   function getCommandContext() {
-    const commandAction = document.querySelector(
-      '.bang-command-inline [data-command-session]',
-    )
+    const commandAction = document.querySelector('[data-command-session]')
     return {
       sessionId: commandAction?.getAttribute('data-command-session'),
       sessionTitle: commandAction?.getAttribute('data-command-title'),

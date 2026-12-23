@@ -8,6 +8,7 @@ import type {
   CommandOutputRefresh,
   CommandOutputStart,
 } from '#components/command-result-message'
+import { OPEN_COMMAND } from '#components/open-command'
 import { PendingCardItem } from '#components/pending-card-item'
 import { PendingCardList } from '#components/pending-card-list'
 import { PendingTitle, PendingTitleScope } from '#components/pending-card-title'
@@ -30,8 +31,7 @@ import {
 import { useFocusedTextField } from '#mobile-layout'
 import type { PendingCard, Session, SessionActions } from '#types'
 
-const ESCAPE_OWNERS =
-  'dialog, [role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"]'
+const ESCAPE_OWNERS = `dialog, [role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"], ${OPEN_COMMAND}`
 
 type PendingCardsProps = {
   session: Session
