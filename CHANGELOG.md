@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1212](https://github.com/fohte/armyknife/compare/v0.1.1211...v0.1.1212) (2026-12-23)
+
+
+### Features
+
+* **agent:** resume sessions on requested changes ([#3023](https://github.com/fohte/armyknife/issues/3023)) ([c6ab829](https://github.com/fohte/armyknife/commit/c6ab829ec402fcbfcba40d4646c66f540c59f994))
+
 ## [0.1.1211](https://github.com/fohte/armyknife/compare/v0.1.1210...v0.1.1211) (2026-12-23)
 
 

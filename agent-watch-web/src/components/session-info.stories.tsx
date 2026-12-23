@@ -48,7 +48,7 @@ function SessionInfoWithContents(props: ComponentProps<typeof SessionInfo>) {
         ? null
         : createPortal(
             <SessionPullRequestRows
-              pullRequests={pullRequests}
+              pullRequests={props.pullRequests}
               repo="example/service"
               isMobile={props.isMobile}
               onMerge={() => undefined}
@@ -65,7 +65,8 @@ const meta = {
     isMobile: false,
     sessionId: 'fixture-session',
     onClose: () => undefined,
-    pullRequestCount: pullRequests.length,
+    pullRequests,
+    repo: 'example/service',
     onPullRequestListTarget: () => undefined,
     backgroundTasks: [
       {
@@ -148,10 +149,21 @@ export const PhoneContents: Story = {
 export const EverySectionIsEmpty: Story = {
   name: 'The column says there are no items when every section is empty',
   args: {
-    pullRequestCount: 0,
+    pullRequests: [],
     backgroundTasks: [],
     tasks: [],
     primaryTaskId: null,
     tree: null,
+  },
+}
+
+export const FinishedPullRequestsFolded: Story = {
+  name: 'The merged and closed pull requests fold into one row under the open ones',
+  args: {
+    pullRequests: [
+      ...pullRequests,
+      { number: 2041, state: 'Merged', title: 'Tidy the retry logs' },
+      { number: 2038, state: 'Closed', title: 'Split the send queue' },
+    ],
   },
 }

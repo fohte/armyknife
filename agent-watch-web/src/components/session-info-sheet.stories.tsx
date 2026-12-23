@@ -13,7 +13,8 @@ const meta = {
       <SessionInfo
         isMobile
         sessionId="fixture-session"
-        pullRequestCount={0}
+        pullRequests={[]}
+        repo="example/service"
         onPullRequestListTarget={() => undefined}
         backgroundTasks={[
           {

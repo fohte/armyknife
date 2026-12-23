@@ -222,6 +222,7 @@ mod tests {
                     ci_state: PrCiState::Successful,
                     head_sha: None,
                     mergeable: None,
+                    closed_at: None,
                 }),
             )]),
         );
@@ -283,6 +284,7 @@ mod tests {
                         ci_state: PrCiState::Successful,
                         head_sha: None,
                         mergeable: None,
+                        closed_at: None,
                     }),
                 ),
             ]),

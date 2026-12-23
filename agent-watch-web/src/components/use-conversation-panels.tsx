@@ -344,7 +344,8 @@ export function useConversationPanels({
       key={session.id}
       isMobile={isMobile}
       sessionId={session.id}
-      pullRequestCount={pullRequests.length}
+      pullRequests={pullRequests}
+      repo={session.repo}
       onPullRequestListTarget={setPullRequestListTarget}
       backgroundTasks={backgroundTasks}
       tasks={sessionTasks}
