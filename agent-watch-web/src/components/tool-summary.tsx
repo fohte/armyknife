@@ -175,6 +175,7 @@ function ToolFailureDetails({
   const [outputOpen, setOutputOpen] = useState(openOutput)
   const outputId = useId()
   const outputRef = useRef<HTMLPreElement>(null)
+  const output = failure.type === 'failed' ? failure.output : undefined
 
   useEffect(() => {
     if (outputOpen && outputRef.current !== null) {
@@ -183,15 +184,15 @@ function ToolFailureDetails({
   }, [outputOpen])
 
   return (
-    <div className="chat-tool-failure-details">
-      <div className="chat-tool-failure-message">
-        <div className="chat-tool-failure-title">{failure.title}</div>
-        {failure.reason === undefined ? null : (
-          <div className="chat-tool-failure-reason">{failure.reason}</div>
-        )}
-      </div>
-      {failure.type !== 'failed' || failure.output === undefined ? null : (
-        <>
+    <>
+      <div className="chat-tool-failure-details">
+        <div className="chat-tool-failure-message">
+          <div className="chat-tool-failure-title">{failure.title}</div>
+          {failure.reason === undefined ? null : (
+            <div className="chat-tool-failure-reason">{failure.reason}</div>
+          )}
+        </div>
+        {output === undefined ? null : (
           <button
             aria-controls={outputId}
             aria-expanded={outputOpen}
@@ -203,24 +204,26 @@ function ToolFailureDetails({
           >
             {outputOpen ? 'Hide output' : 'Show output'}
           </button>
-          <pre
-            aria-label="Output"
-            className="chat-tool-output"
-            hidden={!outputOpen}
-            id={outputId}
-            ref={outputRef}
-            role="region"
-            tabIndex={0}
-          >
-            {failure.output.split('\n').map((line, index) => (
-              <span className="chat-tool-output-line" key={index}>
-                {line}
-              </span>
-            ))}
-          </pre>
-        </>
+        )}
+      </div>
+      {output === undefined ? null : (
+        <pre
+          aria-label="Output"
+          className="chat-tool-output"
+          hidden={!outputOpen}
+          id={outputId}
+          ref={outputRef}
+          role="region"
+          tabIndex={0}
+        >
+          {output.split('\n').map((line, index) => (
+            <span className="chat-tool-output-line" key={index}>
+              {line}
+            </span>
+          ))}
+        </pre>
       )}
-    </div>
+    </>
   )
 }
 
