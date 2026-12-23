@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 
+import { MarkdownSessionLinksProvider } from '#components/markdown-session-links'
 import { ReviewDocumentPanel } from '#components/review-document-panel'
 import type { ReviewDocumentSummary } from '#components/review-document-summary'
 import { SessionStatusPanel } from '#components/session-status-panel'
@@ -91,6 +92,61 @@ function DismissibleReeditPanel({ onDismiss }: { onDismiss: () => void }) {
         onDismiss()
       }}
     />
+  )
+}
+
+function IssueMetadataHarness({
+  initialFrontmatter,
+  initialView = 'edit',
+  body = 'Sample issue body.',
+  onOpenFocus = () => undefined,
+}: {
+  initialFrontmatter: JsonValue
+  initialView?: 'edit' | 'preview'
+  body?: string
+  onOpenFocus?: () => void
+}) {
+  const [frontmatter, setFrontmatter] = useState(initialFrontmatter)
+  const [view, setView] = useState(initialView)
+
+  return (
+    <div
+      className="session-status-panel"
+      data-size="desktop"
+      style={{ width: '640px', height: '900px', display: 'flex' }}
+    >
+      <ReviewDocumentPanel
+        summary={{
+          id: 'fixture-issue-draft',
+          kind: 'draft',
+          target: { repository: 'sample-owner/sample-repo' },
+          canSave: true,
+          canFinish: true,
+        }}
+        frontmatter={frontmatter}
+        body={body}
+        labelSuggestions={['sample-ops']}
+        view={view}
+        onOpenFocus={onOpenFocus}
+        onFrontmatterChange={setFrontmatter}
+        onViewChange={setView}
+      />
+    </div>
+  )
+}
+
+function queryRequiredElement(selector: string): HTMLElement {
+  const element = container.querySelector<HTMLElement>(selector)
+  if (element === null) throw new Error(`Missing test element: ${selector}`)
+  return element
+}
+
+function issueLabelValues(): string[] {
+  return Array.from(
+    container.querySelectorAll(
+      '.review-document-issue-labels .review-document-issue-chip',
+    ),
+    (chip) => chip.textContent.replace('×', '').trim(),
   )
 }
 
@@ -313,6 +369,190 @@ it.each([
     )
   },
 )
+
+function captureReviewDocumentHeadingLayout(size: 'desktop' | 'phone') {
+  const summary: ReviewDocumentSummary = {
+    id: 'fixture-issue-comment',
+    kind: 'issue_comment',
+    target: {
+      repository: 'example/web-app',
+      issueNumber: 42,
+      title:
+        'AnUnbrokenIssueTitleThatKeepsGoingAcrossTheViewportWithoutClippingOrEllipsisInBothDesktopAndPhoneLayouts',
+    },
+    canSave: true,
+    canFinish: true,
+  }
+  const render = (conflict: 'synced' | 'reedit') => {
+    root = createRoot(container)
+    act(() =>
+      root?.render(
+        <div
+          className="session-status-panel"
+          data-size={size}
+          style={{
+            width: size === 'phone' ? '390px' : '640px',
+            display: 'flex',
+          }}
+        >
+          <ReviewDocumentPanel
+            summary={summary}
+            frontmatter={{ title: 'Fixture title' }}
+            body="Fixture body"
+            conflict={conflict}
+            syncedAt="2026-11-29T09:35:00.000Z"
+            conflictUpdatedAt="2026-11-29T09:35:00.000Z"
+            newerVersionAvailable
+            previousEdits={[{ field: 'Issue title', value: 'Earlier title' }]}
+          />
+        </div>,
+      ),
+    )
+  }
+  const cleanup = () => {
+    act(() => root?.unmount())
+    root = null
+    container.replaceChildren()
+  }
+
+  render('synced')
+  const header = container.querySelector('.review-document-header')
+  const context = container.querySelector('.review-document-heading-context')
+  const title = container.querySelector('.review-document-title')
+  const description = container.querySelector('.review-document-description')
+  const synced = container.querySelector('.review-document-synced')
+  const content = container.querySelector('.review-document-content')
+  const titleStyle = title === null ? null : getComputedStyle(title)
+  const titleRange = document.createRange()
+  if (title !== null) titleRange.selectNodeContents(title)
+  const syncedIcon = synced?.querySelector('svg')
+  const headingLayout = {
+    paddingTop: header === null ? null : getComputedStyle(header).paddingTop,
+    paddingBottom:
+      header === null ? null : getComputedStyle(header).paddingBottom,
+    contextFontSize:
+      context === null ? null : getComputedStyle(context).fontSize,
+    contextPaddingInline:
+      context === null
+        ? null
+        : `${getComputedStyle(context).paddingLeft} ${getComputedStyle(context).paddingRight}`,
+    titleFontSize: titleStyle?.fontSize ?? null,
+    titlePaddingInline:
+      title === null
+        ? null
+        : `${getComputedStyle(title).paddingLeft} ${getComputedStyle(title).paddingRight}`,
+    titleFits: title === null ? null : title.scrollWidth <= title.clientWidth,
+    titleWraps: title === null ? null : titleRange.getClientRects().length > 1,
+    descriptionFontSize:
+      description === null ? null : getComputedStyle(description).fontSize,
+    descriptionOverflowWrap:
+      description === null ? null : getComputedStyle(description).overflowWrap,
+    synced: {
+      insideHeader: synced?.parentElement === header,
+      lastInHeader:
+        synced?.parentElement === header && header?.lastElementChild === synced,
+      insideContent: content?.contains(synced) ?? false,
+      fontSize: synced === null ? null : getComputedStyle(synced).fontSize,
+      paddingInline:
+        synced === null
+          ? null
+          : `${getComputedStyle(synced).paddingLeft} ${getComputedStyle(synced).paddingRight}`,
+      paddingTop: synced === null ? null : getComputedStyle(synced).paddingTop,
+      role: synced?.getAttribute('role'),
+      borderBottomWidth:
+        synced === null ? null : getComputedStyle(synced).borderBottomWidth,
+      icon: {
+        hiddenFromAssistiveTechnology: syncedIcon?.getAttribute('aria-hidden'),
+        width: syncedIcon?.getAttribute('width'),
+        strokeWidth: syncedIcon?.getAttribute('stroke-width'),
+      },
+    },
+  }
+  cleanup()
+
+  render('reedit')
+  const reeditHeader = container.querySelector('.review-document-header')
+  const noticesList = Array.from(
+    container.querySelectorAll('.review-document-navigation-notices'),
+  )
+  const notices = noticesList[0] ?? null
+  const band = container.querySelector('.review-document-conflict-band')
+  const previousEdits = container.querySelector(
+    '.review-document-previous-edits',
+  )
+  const reeditContent = container.querySelector('.review-document-content')
+  const result = {
+    heading: headingLayout,
+    notices: {
+      count: noticesList.length,
+      adjacentToHeader:
+        reeditHeader !== null &&
+        notices !== null &&
+        reeditHeader.getBoundingClientRect().bottom ===
+          notices.getBoundingClientRect().top,
+      bothOutsideHeader:
+        notices !== null &&
+        reeditHeader !== null &&
+        !reeditHeader.contains(notices) &&
+        band?.parentElement === notices &&
+        previousEdits?.parentElement === notices,
+      bandBeforePreviousEdits:
+        band !== null &&
+        previousEdits !== null &&
+        (band.compareDocumentPosition(previousEdits) &
+          Node.DOCUMENT_POSITION_FOLLOWING) !==
+          0,
+      outsideContent: !(reeditContent?.contains(notices) ?? false),
+    },
+  }
+  cleanup()
+  return result
+}
+
+it.each([
+  { name: 'desktop', size: 'desktop' as const },
+  { name: 'phone', size: 'phone' as const },
+])('matches draft heading layout on $name', ({ size }) => {
+  const fontSize = size === 'phone' ? '12.5px' : '12px'
+  const titleFontSize = size === 'phone' ? '16px' : '15px'
+  const horizontalPadding = size === 'phone' ? '16px 16px' : '18px 18px'
+  expect(captureReviewDocumentHeadingLayout(size)).toEqual({
+    heading: {
+      paddingTop: '10px',
+      paddingBottom: '12px',
+      contextFontSize: fontSize,
+      contextPaddingInline: horizontalPadding,
+      titleFontSize,
+      titlePaddingInline: '0px 0px',
+      titleFits: true,
+      titleWraps: true,
+      descriptionFontSize: fontSize,
+      descriptionOverflowWrap: 'anywhere',
+      synced: {
+        insideHeader: true,
+        lastInHeader: true,
+        insideContent: false,
+        fontSize,
+        paddingInline: horizontalPadding,
+        paddingTop: '0px',
+        role: 'status',
+        borderBottomWidth: '0px',
+        icon: {
+          hiddenFromAssistiveTechnology: 'true',
+          width: '12',
+          strokeWidth: '2.25',
+        },
+      },
+    },
+    notices: {
+      count: 1,
+      adjacentToHeader: true,
+      bothOutsideHeader: true,
+      bandBeforePreviousEdits: true,
+      outsideContent: true,
+    },
+  })
+})
 
 it('posts an issue comment through its action button and preserves Send back', async () => {
   const summary = {
@@ -1716,6 +1956,479 @@ it('updates parent issue using the issue frontmatter camelCase key', async () =>
   ])
 })
 
+it('opens a sub-issue field after opening the parent issue field at desktop width', async () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <IssueMetadataHarness
+        initialFrontmatter={{
+          title: 'Sample issue',
+          labels: [],
+          assignees: [],
+          parentIssue: 'sample-owner/sample-repo#41',
+          subIssues: [],
+        }}
+      />,
+    ),
+  )
+
+  await act(async () => {
+    await userEvent.click(
+      queryRequiredElement('button[aria-label="Set parent issue"]'),
+    )
+    await userEvent.click(
+      queryRequiredElement('button[aria-label="Add sub-issue"]'),
+    )
+  })
+
+  const parentInputOpen =
+    container.querySelector('input[aria-label="Set parent issue"]') !== null
+  const subIssueInputOpen =
+    container.querySelector('input[aria-label="Add sub-issue"]') !== null
+  const snapshot = () => ({ parentInputOpen, subIssueInputOpen })
+  expect(snapshot()).toEqual({
+    parentInputOpen: false,
+    subIssueInputOpen: true,
+  })
+})
+
+it('commits a parent issue value while opening the sub-issue field', async () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <IssueMetadataHarness
+        initialFrontmatter={{
+          title: 'Sample issue',
+          labels: [],
+          assignees: [],
+          parentIssue: 'sample-owner/sample-repo#41',
+          subIssues: [],
+        }}
+      />,
+    ),
+  )
+
+  await act(async () => {
+    await userEvent.click(
+      queryRequiredElement('button[aria-label="Set parent issue"]'),
+    )
+    await userEvent.fill(
+      queryRequiredElement('input[aria-label="Set parent issue"]'),
+      'sample-owner/sample-repo#42',
+    )
+    await userEvent.click(
+      queryRequiredElement('button[aria-label="Add sub-issue"]'),
+    )
+  })
+
+  const parentReference = container.querySelector(
+    '.review-document-issue-parent a',
+  )?.textContent
+  const subIssueInputOpen =
+    container.querySelector('input[aria-label="Add sub-issue"]') !== null
+  const snapshot = () => ({ parentReference, subIssueInputOpen })
+  expect(snapshot()).toEqual({
+    parentReference: 'sample-owner/sample-repo#42',
+    subIssueInputOpen: true,
+  })
+})
+
+it('ignores a non-primary mouse down before the next click', async () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <IssueMetadataHarness
+        initialFrontmatter={{
+          title: 'Sample issue',
+          labels: [],
+          assignees: [],
+          parentIssue: 'sample-owner/sample-repo#41',
+          subIssues: [],
+        }}
+      />,
+    ),
+  )
+
+  await act(async () => {
+    await userEvent.click(
+      queryRequiredElement('button[aria-label="Set parent issue"]'),
+    )
+    await userEvent.fill(
+      queryRequiredElement('input[aria-label="Set parent issue"]'),
+      'sample-owner/sample-repo#42',
+    )
+    queryRequiredElement('button[aria-label="Add sub-issue"]').dispatchEvent(
+      new MouseEvent('mousedown', {
+        bubbles: true,
+        cancelable: true,
+        button: 2,
+      }),
+    )
+    await userEvent.click(
+      queryRequiredElement('input[aria-label="Set parent issue"]'),
+    )
+  })
+
+  const parentReference = container.querySelector(
+    '.review-document-issue-parent a',
+  )?.textContent
+  const parentInputValue = container.querySelector<HTMLInputElement>(
+    'input[aria-label="Set parent issue"]',
+  )?.value
+  const parentInputOpen = parentInputValue !== undefined
+  const snapshot = () => ({
+    parentReference,
+    parentInputOpen,
+    parentInputValue,
+  })
+  expect(snapshot()).toEqual({
+    parentReference: 'sample-owner/sample-repo#41',
+    parentInputOpen: true,
+    parentInputValue: 'sample-owner/sample-repo#42',
+  })
+})
+
+it('commits a label suggestion while opening the assignee field', async () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <IssueMetadataHarness
+        initialFrontmatter={{
+          title: 'Sample issue',
+          labels: [],
+          assignees: [],
+          parentIssue: '',
+          subIssues: [],
+        }}
+      />,
+    ),
+  )
+
+  await act(async () => {
+    await userEvent.fill(
+      queryRequiredElement('input[aria-label="Add label"]'),
+      'sample',
+    )
+    await userEvent.click(
+      queryRequiredElement('button[aria-label="Add assignee"]'),
+    )
+  })
+
+  const labelValues = issueLabelValues()
+  const assigneeInputOpen =
+    container.querySelector('input[aria-label="Add assignee"]') !== null
+  const snapshot = () => ({ labelValues, assigneeInputOpen })
+  expect(snapshot()).toEqual({
+    labelValues: ['sample'],
+    assigneeInputOpen: true,
+  })
+})
+
+it('adds only the selected label suggestion', async () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <IssueMetadataHarness
+        initialFrontmatter={{
+          title: 'Sample issue',
+          labels: [],
+          assignees: [],
+          parentIssue: '',
+          subIssues: [],
+        }}
+      />,
+    ),
+  )
+
+  await act(async () => {
+    await userEvent.fill(
+      queryRequiredElement('input[aria-label="Add label"]'),
+      'sample',
+    )
+    await userEvent.click(
+      queryRequiredElement('.review-document-label-suggestion'),
+    )
+  })
+
+  const labelValues = issueLabelValues()
+  const labelInputValue = container.querySelector<HTMLInputElement>(
+    'input[aria-label="Add label"]',
+  )?.value
+  const suggestionOpen = container
+    .querySelector<HTMLInputElement>('input[aria-label="Add label"]')
+    ?.getAttribute('aria-expanded')
+  const snapshot = () => ({ labelValues, labelInputValue, suggestionOpen })
+  expect(snapshot()).toEqual({
+    labelValues: ['sample-ops'],
+    labelInputValue: '',
+    suggestionOpen: 'false',
+  })
+})
+
+it('commits a label when switching the body to Edit', async () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <IssueMetadataHarness
+        initialFrontmatter={{
+          title: 'Sample issue',
+          labels: [],
+          assignees: [],
+          parentIssue: '',
+          subIssues: [],
+        }}
+        initialView="preview"
+      />,
+    ),
+  )
+
+  await act(async () => {
+    await userEvent.fill(
+      queryRequiredElement('input[aria-label="Add label"]'),
+      'sample',
+    )
+    await userEvent.click(
+      queryRequiredElement('.review-document-view-toggle button:nth-child(2)'),
+    )
+  })
+
+  const editSelected = container
+    .querySelector('.review-document-view-toggle button:nth-child(2)')
+    ?.getAttribute('aria-pressed')
+  const labelValues = issueLabelValues()
+  const labelInputValue = container.querySelector<HTMLInputElement>(
+    'input[aria-label="Add label"]',
+  )?.value
+  const suggestionOpen = container
+    .querySelector<HTMLInputElement>('input[aria-label="Add label"]')
+    ?.getAttribute('aria-expanded')
+  const snapshot = () => ({
+    editSelected,
+    labelValues,
+    labelInputValue,
+    suggestionOpen,
+  })
+  expect(snapshot()).toEqual({
+    editSelected: 'true',
+    labelValues: ['sample'],
+    labelInputValue: '',
+    suggestionOpen: 'false',
+  })
+})
+
+it('commits a label while removing a sub-issue', async () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <IssueMetadataHarness
+        initialFrontmatter={{
+          title: 'Sample issue',
+          labels: [],
+          assignees: [],
+          parentIssue: '',
+          subIssues: ['sample-owner/sample-repo#43'],
+        }}
+      />,
+    ),
+  )
+
+  await act(async () => {
+    await userEvent.fill(
+      queryRequiredElement('input[aria-label="Add label"]'),
+      'sample',
+    )
+    await userEvent.click(
+      queryRequiredElement(
+        'button[aria-label="Remove sub-issue sample-owner/sample-repo#43"]',
+      ),
+    )
+  })
+
+  const subIssueCount = container.querySelectorAll(
+    '.review-document-issue-sub-items .review-document-issue-reference',
+  ).length
+  const labelValues = issueLabelValues()
+  const suggestionOpen = container
+    .querySelector<HTMLInputElement>('input[aria-label="Add label"]')
+    ?.getAttribute('aria-expanded')
+  const snapshot = () => ({ subIssueCount, labelValues, suggestionOpen })
+  expect(snapshot()).toEqual({
+    subIssueCount: 0,
+    labelValues: ['sample'],
+    suggestionOpen: 'false',
+  })
+})
+
+it('opens body details and commits a label', async () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <IssueMetadataHarness
+        initialFrontmatter={{
+          title: 'Sample issue',
+          labels: [],
+          assignees: [],
+          parentIssue: '',
+          subIssues: [],
+        }}
+        initialView="preview"
+        body={`<details>
+<summary>Sample section</summary>
+
+Sample body.
+
+</details>`}
+      />,
+    ),
+  )
+
+  await act(async () => {
+    await userEvent.fill(
+      queryRequiredElement('input[aria-label="Add label"]'),
+      'sample',
+    )
+    await userEvent.click(
+      queryRequiredElement(
+        '.review-document-preview-column .markdown-details-summary',
+      ),
+    )
+  })
+
+  const detailsExpanded = container
+    .querySelector('.review-document-preview-column .markdown-details-summary')
+    ?.getAttribute('aria-expanded')
+  const detailsBodyVisible =
+    container.querySelector(
+      '.review-document-preview-column .markdown-details-body',
+    ) !== null
+  const labelValues = issueLabelValues()
+  const labelSuggestionsOpen = container
+    .querySelector<HTMLInputElement>('input[aria-label="Add label"]')
+    ?.getAttribute('aria-expanded')
+  const snapshot = () => ({
+    detailsExpanded,
+    detailsBodyVisible,
+    labelValues,
+    labelSuggestionsOpen,
+  })
+  expect(snapshot()).toEqual({
+    detailsExpanded: 'true',
+    detailsBodyVisible: true,
+    labelValues: ['sample'],
+    labelSuggestionsOpen: 'false',
+  })
+})
+
+it('opens a body web UI link and commits a label', async () => {
+  const webUi = {
+    name: 'Sample editor',
+    url: 'https://example.test/editor/',
+  }
+  const openedLinks: { name: string; url: string; labels: string[] }[] = []
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <MarkdownSessionLinksProvider
+        sessions={[]}
+        webUis={[webUi]}
+        onOpenWebUi={(selectedWebUi, url) => {
+          openedLinks.push({
+            name: selectedWebUi.name,
+            url,
+            labels: issueLabelValues(),
+          })
+        }}
+      >
+        <IssueMetadataHarness
+          initialFrontmatter={{
+            title: 'Sample issue',
+            labels: [],
+            assignees: [],
+            parentIssue: '',
+            subIssues: [],
+          }}
+          initialView="preview"
+          body="[Sample link](https://example.test/editor/page)"
+        />
+      </MarkdownSessionLinksProvider>,
+    ),
+  )
+
+  await act(async () => {
+    await userEvent.fill(
+      queryRequiredElement('input[aria-label="Add label"]'),
+      'sample',
+    )
+    await userEvent.click(queryRequiredElement('.markdown-web-ui-link a'))
+  })
+
+  const labelValues = issueLabelValues()
+  const suggestionOpen = container
+    .querySelector<HTMLInputElement>('input[aria-label="Add label"]')
+    ?.getAttribute('aria-expanded')
+  const snapshot = () => ({ openedLinks, labelValues, suggestionOpen })
+  expect(snapshot()).toEqual({
+    openedLinks: [
+      {
+        name: 'Sample editor',
+        url: 'https://example.test/editor/page',
+        labels: ['sample'],
+      },
+    ],
+    labelValues: ['sample'],
+    suggestionOpen: 'false',
+  })
+})
+
+it('opens the draft full width and commits a parent issue value', async () => {
+  const focusCalls: (string | undefined)[] = []
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <IssueMetadataHarness
+        initialFrontmatter={{
+          title: 'Sample issue',
+          labels: [],
+          assignees: [],
+          parentIssue: 'sample-owner/sample-repo#41',
+          subIssues: [],
+        }}
+        onOpenFocus={() => {
+          focusCalls.push(
+            container.querySelector('.review-document-issue-parent a')
+              ?.textContent,
+          )
+        }}
+      />,
+    ),
+  )
+
+  await act(async () => {
+    await userEvent.click(
+      queryRequiredElement('button[aria-label="Set parent issue"]'),
+    )
+    await userEvent.fill(
+      queryRequiredElement('input[aria-label="Set parent issue"]'),
+      'sample-owner/sample-repo#42',
+    )
+    await userEvent.click(
+      queryRequiredElement('button[aria-label="Open draft full width"]'),
+    )
+  })
+
+  const parentReference = container.querySelector(
+    '.review-document-issue-parent a',
+  )?.textContent
+  const parentInputOpen =
+    container.querySelector('input[aria-label="Set parent issue"]') !== null
+  const snapshot = () => ({ focusCalls, parentReference, parentInputOpen })
+  expect(snapshot()).toEqual({
+    focusCalls: ['sample-owner/sample-repo#42'],
+    parentReference: 'sample-owner/sample-repo#42',
+    parentInputOpen: false,
+  })
+})
+
 it('shows an issue comment body without its file metadata', () => {
   const summary = {
     id: 'fixture-issue-comment',
@@ -2393,6 +3106,7 @@ it('starts the comparison below the draft status row without the title input', (
     const comparison = container.querySelector('.review-document-conflict')
     return {
       draftTitle: container.querySelector('textarea[aria-label="Draft title"]'),
+      conflictBand: container.querySelector('.review-document-conflict-band'),
       comparisonFollowsStatusRow:
         statusRow !== null &&
         comparison !== null &&
@@ -2403,6 +3117,7 @@ it('starts the comparison below the draft status row without the title input', (
   }
   expect(snapshot()).toEqual({
     draftTitle: null,
+    conflictBand: null,
     comparisonFollowsStatusRow: true,
   })
 })
@@ -3420,6 +4135,24 @@ it('shows a new rewrite band while keeping previous edits in re-edit mode', () =
   const snapshot = () => ({
     band: container.querySelector('.review-document-conflict-band')
       ?.textContent,
+    noticesCount: container.querySelectorAll(
+      '.review-document-navigation-notices',
+    ).length,
+    noticesOutsideHeader:
+      container.querySelector('.review-document-navigation-notices')
+        ?.parentElement === container.querySelector('.review-document-panel'),
+    noticesImmediatelyAfterHeader: (() => {
+      const header = container.querySelector('.review-document-header')
+      const notices = container.querySelector(
+        '.review-document-navigation-notices',
+      )
+      return (
+        header !== null &&
+        notices !== null &&
+        header.getBoundingClientRect().bottom ===
+          notices.getBoundingClientRect().top
+      )
+    })(),
     noticesBeforeTitle: (() => {
       const notices = container.querySelector(
         '.review-document-navigation-notices',
@@ -3440,6 +4173,9 @@ it('shows a new rewrite band while keeping previous edits in re-edit mode', () =
   })
   expect(snapshot()).toEqual({
     band: 'Updated by the agent · your edits are keptCompare',
+    noticesCount: 1,
+    noticesOutsideHeader: true,
+    noticesImmediatelyAfterHeader: true,
     noticesBeforeTitle: true,
     previousEdits: ['PR titleMy first editCopy'],
   })

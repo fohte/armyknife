@@ -155,17 +155,23 @@ export function ReviewDocumentPanel({
         {...(summary === undefined ? {} : { summary })}
         title={frontmatterTitle}
         hideTitle={isIssueDocument}
+        headingStatus={
+          conflict === 'synced' && syncedAt !== null ? (
+            <ReviewDocumentPanelConflictStatus
+              status={{ type: 'synced', syncedAt }}
+            />
+          ) : null
+        }
         notices={
           showConflictBand || previousEdits.length > 0 ? (
             <>
               {showConflictBand ? (
                 <ReviewDocumentPanelConflictStatus
-                  conflict={conflict}
-                  syncedAt={null}
-                  conflictUpdatedAt={conflictUpdatedAt}
-                  newerVersionAvailable={newerVersionAvailable}
-                  refreshError={null}
-                  onCompare={onCompare}
+                  status={{
+                    type: 'band',
+                    conflictUpdatedAt,
+                    onCompare,
+                  }}
                 />
               ) : null}
               {previousEdits.length > 0 ? (
@@ -180,15 +186,30 @@ export function ReviewDocumentPanel({
           ) : null
         }
       />
-      <div className="review-document-content">
-        <ReviewDocumentPanelConflictStatus
-          conflict={showConflictBand ? 'none' : conflict}
-          syncedAt={syncedAt}
-          conflictUpdatedAt={conflictUpdatedAt}
-          newerVersionAvailable={newerVersionAvailable}
-          refreshError={refreshError}
-          onCompare={onCompare}
-        />
+      <div
+        className="review-document-content"
+        onMouseDown={(event) => {
+          if (event.button !== 0 || event.defaultPrevented) return
+          const target = event.target
+          if (!(target instanceof Element)) return
+          if (target.closest('a, button, input[type="checkbox"]') === null)
+            return
+          const focusedElement = document.activeElement
+          event.preventDefault()
+          window.addEventListener(
+            'mouseup',
+            () => {
+              if (focusedElement instanceof HTMLElement) focusedElement.blur()
+            },
+            { capture: true, once: true },
+          )
+        }}
+      >
+        {refreshError === null || conflict === 'compare' ? null : (
+          <ReviewDocumentPanelConflictStatus
+            status={{ type: 'refresh-error', message: refreshError }}
+          />
+        )}
         {conflict === 'compare' ? (
           <ConflictDiff
             baseDocument={baseDocument}

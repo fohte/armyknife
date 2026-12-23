@@ -10,6 +10,7 @@ use serde_yaml::{Mapping, Value};
 use crate::commands::agent::usage::model::EngineQuota;
 use crate::infra::git::file_lock::{lock_exclusive, open_lock_file};
 use crate::shared::config::{self, Config, format_sorted_names};
+use crate::shared::file_lock::LockedFile;
 
 mod overrides;
 
@@ -179,6 +180,7 @@ fn update_selection_document(
     let lock_path = config_dir.join(SELECTION_LOCK_FILE);
     let lock_file = open_lock_file(&lock_path, "agent profile selection")?;
     lock_exclusive(&lock_file, "agent profile selection")?;
+    let _lock_file = LockedFile::new(lock_file);
     reject_symlink(&path)?;
 
     // Keep the read-modify-write cycle exclusive across concurrent CLI processes.

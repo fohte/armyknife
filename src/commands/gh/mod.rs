@@ -1,3 +1,4 @@
+pub(crate) mod body_compare;
 pub mod issue_agent;
 mod pr_merge;
 

@@ -131,6 +131,7 @@ pub struct TestSetup<'a> {
     pub remote_comments: Vec<RemoteComment<'a>>,
     pub remote_comments_updated_at: &'a str,
     pub comments_after_initial_fetch: Option<(Vec<RemoteComment<'a>>, &'a str)>,
+    pub comments_after_initial_fetch_created_at: Option<&'a str>,
     // Local state (what's in the storage directory)
     pub local_title: &'a str,
     pub local_body: &'a str,
@@ -153,6 +154,7 @@ impl<'a> TestSetup<'a> {
             remote_comments: vec![],
             remote_comments_updated_at: "2024-01-01T12:00:00Z",
             comments_after_initial_fetch: None,
+            comments_after_initial_fetch_created_at: None,
             local_title: "Title",
             local_body: "Body",
             local_labels: vec!["bug"],
@@ -171,6 +173,7 @@ impl<'a> TestSetup<'a> {
         remote_comments: Vec<RemoteComment<'a>>,
         remote_comments_updated_at: &'a str,
         comments_after_initial_fetch: Option<(Vec<RemoteComment<'a>>, &'a str)>,
+        comments_after_initial_fetch_created_at: Option<&'a str>,
         local_title: &'a str,
         local_body: &'a str,
         local_labels: Vec<&'a str>,
@@ -204,8 +207,15 @@ impl<'a> TestSetup<'a> {
                 Some(1),
             )
             .await;
-            ctx.graphql_comments_with_options(&comments, updated_at, None)
+            if let Some(created_at) = self.comments_after_initial_fetch_created_at {
+                ctx.graphql_comments_with_created_at_options(
+                    &comments, created_at, updated_at, None,
+                )
                 .await;
+            } else {
+                ctx.graphql_comments_with_options(&comments, updated_at, None)
+                    .await;
+            }
         } else {
             ctx.graphql_comments_with_options(
                 &self.remote_comments,

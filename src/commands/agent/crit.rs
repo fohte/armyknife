@@ -20,6 +20,7 @@ use crate::infra::process;
 use crate::infra::tmux;
 use crate::shared::caller_pane;
 use crate::shared::env_var::EnvVars;
+use crate::shared::file_lock::LockedFile;
 use crate::shared::log::short_run_id;
 
 use self::url::parse_port;
@@ -34,7 +35,7 @@ pub(super) fn stop_expired_session_daemons(
 pub(in crate::commands::agent) fn lock_port_for_registration(
     sessions_dir: &std::path::Path,
     url: &str,
-) -> Result<std::fs::File> {
+) -> Result<LockedFile> {
     store::lock_crit_port_from(sessions_dir, parse_port(url)?)
 }
 

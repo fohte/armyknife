@@ -1,11 +1,13 @@
-use std::fs::{File, OpenOptions};
+use std::fs::OpenOptions;
 use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
+use crate::shared::file_lock::LockedFile;
+
 pub(super) struct SubmitGuard {
-    _file: File,
+    _file: LockedFile,
 }
 
 impl SubmitGuard {
@@ -22,7 +24,9 @@ impl SubmitGuard {
             // Keep the lock file in place so concurrent submitters always lock the same inode.
             // SAFETY: `file` stays open for the lifetime of the guard.
             if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
-                return Ok(Self { _file: file });
+                return Ok(Self {
+                    _file: LockedFile::new(file),
+                });
             }
             let error = io::Error::last_os_error();
             if error.kind() != io::ErrorKind::Interrupted {
@@ -35,4 +39,31 @@ impl SubmitGuard {
 pub(super) async fn acquire_submit_lock(draft_path: &Path) -> anyhow::Result<SubmitGuard> {
     let draft_path = draft_path.to_owned();
     Ok(tokio::task::spawn_blocking(move || SubmitGuard::acquire(&draft_path)).await??)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::OpenOptions;
+
+    use super::SubmitGuard;
+
+    #[test]
+    fn unlocks_while_a_cloned_file_descriptor_remains_open() {
+        let directory = tempfile::tempdir().unwrap();
+        let draft_path = directory.path().join("draft.md");
+        let guard = SubmitGuard::acquire(&draft_path).unwrap();
+        let lock_path = directory.path().join("draft.md.submit.lock");
+        let cloned_file = guard._file.try_clone().unwrap();
+        drop(guard);
+
+        let probe = OpenOptions::new().write(true).open(lock_path).unwrap();
+        assert_eq!(
+            probe
+                .try_lock()
+                .map_err(|error| std::io::Error::from(error).kind()),
+            Ok(()),
+        );
+
+        drop(cloned_file);
+    }
 }

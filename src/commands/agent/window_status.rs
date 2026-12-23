@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::fs::File;
 use std::io::{self, Write};
 use std::path::Path;
 
@@ -16,6 +15,7 @@ use super::types::{
 };
 use crate::infra::git::file_lock::{lock_exclusive, open_lock_file};
 use crate::infra::tmux;
+use crate::shared::file_lock::LockedFile;
 
 #[derive(Args, Clone, PartialEq, Eq)]
 pub struct WindowStatusArgs {
@@ -99,11 +99,11 @@ pub fn sync_window_option(window_id: &str, sessions_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn lock_window_options(sessions_dir: &Path) -> Result<File> {
+fn lock_window_options(sessions_dir: &Path) -> Result<LockedFile> {
     let lock_path = sessions_dir.join(".window-status.lock");
     let lock_file = open_lock_file(&lock_path, "agent window status")?;
     lock_exclusive(&lock_file, "agent window status")?;
-    Ok(lock_file)
+    Ok(LockedFile::new(lock_file))
 }
 
 /// Recomputes the current window option after an external background task
@@ -219,6 +219,27 @@ mod tests {
     use chrono::Utc;
     use rstest::rstest;
     use std::path::PathBuf;
+
+    #[test]
+    fn unlocks_while_a_cloned_file_descriptor_remains_open() {
+        let directory = tempfile::tempdir().unwrap();
+        let locked_file = lock_window_options(directory.path()).unwrap();
+        let cloned_file = locked_file.try_clone().unwrap();
+        drop(locked_file);
+
+        let probe = std::fs::OpenOptions::new()
+            .write(true)
+            .open(directory.path().join(".window-status.lock"))
+            .unwrap();
+        assert_eq!(
+            probe
+                .try_lock()
+                .map_err(|error| std::io::Error::from(error).kind()),
+            Ok(()),
+        );
+
+        drop(cloned_file);
+    }
 
     fn session(status: SessionStatus, read_at: Option<chrono::DateTime<Utc>>) -> Session {
         Session {
