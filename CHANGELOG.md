@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1194](https://github.com/fohte/armyknife/compare/v0.1.1193...v0.1.1194) (2026-12-23)
+
+
+### Features
+
+* **agent-watch-web:** show rows of waiting items from the start ([#2961](https://github.com/fohte/armyknife/issues/2961)) ([8cc388b](https://github.com/fohte/armyknife/commit/8cc388bf26056e9504948062b1f3803eb1168665))
+
 ## [0.1.1193](https://github.com/fohte/armyknife/compare/v0.1.1192...v0.1.1193) (2026-12-23)
 
 
