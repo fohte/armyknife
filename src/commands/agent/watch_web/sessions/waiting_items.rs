@@ -10,7 +10,7 @@ use super::super::review_document::OpenReviewDocument;
 use super::category::{SessionCategory, SessionKind};
 use crate::commands::agent::proposal::ProposalBody;
 use crate::commands::agent::store::{IncompleteAgentTodo, PermissionRequestData};
-use crate::commands::agent::types::{MAIN_THREAD_AGENT_KEY, Session, SessionStatus};
+use crate::commands::agent::types::{DisplayStatus, MAIN_THREAD_AGENT_KEY, Session};
 use crate::commands::agent::user_turn::UserTurnKind;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -136,9 +136,8 @@ pub(super) fn waiting_items(context: WaitingContext<'_>) -> Vec<WaitingItem> {
         document: Some(document.clone()),
         ..WaitingItem::new(SessionKind::Review, document.since.unwrap_or(since))
     }));
-    // A paused or ended session has no client left to take a crit review.
-    if session.is_waiting_for_crit_review()
-        && !matches!(session.status, SessionStatus::Paused | SessionStatus::Ended)
+    if session.display_status() == DisplayStatus::WaitingInput
+        && session.is_waiting_for_crit_review()
     {
         items.push(WaitingItem::new(SessionKind::Review, since));
     }
@@ -164,16 +163,24 @@ fn push_prompts(items: &mut Vec<WaitingItem>, context: &WaitingContext<'_>) {
     let since = context.last_activity_at;
     let mut asked = false;
     let mut plan_request = None;
+    // `current_tool_name` is shared with subagents, so only trust it while none are waiting.
+    let only_main_waits = session
+        .pending_permission_agent_ids
+        .iter()
+        .all(|agent_key| agent_key == MAIN_THREAD_AGENT_KEY);
+    let is_current_tool = |name| only_main_waits && session.is_current_tool_named(name);
     // shortcut: a request answered in watch-web stays listed until the next hook event, as `kind`
     // does; clear it from the session when the decision is consumed to drop it sooner.
     for agent_key in &session.pending_permission_agent_ids {
         let request_id = session.pending_permission_request_ids.get(agent_key);
         let data = request_id.and_then(|id| context.permission_requests.get(id));
         let is_main = agent_key == MAIN_THREAD_AGENT_KEY;
-        // `current_tool_name` stays the main thread's while its request is pending.
-        let tool = data
-            .and_then(|data| data.tool_name.as_deref())
-            .or_else(|| session.current_tool_name.as_deref().filter(|_| is_main));
+        let tool = data.and_then(|data| data.tool_name.as_deref()).or_else(|| {
+            session
+                .current_tool_name
+                .as_deref()
+                .filter(|_| only_main_waits)
+        });
         match tool {
             Some("AskUserQuestion") => {
                 asked = true;
@@ -198,13 +205,13 @@ fn push_prompts(items: &mut Vec<WaitingItem>, context: &WaitingContext<'_>) {
         }
     }
     // A question or a plan can wait without a permission request.
-    if !asked && session.is_current_tool_named("AskUserQuestion") {
+    if !asked && is_current_tool("AskUserQuestion") {
         items.push(WaitingItem {
             title: context.question_preview.cloned(),
             ..WaitingItem::new(SessionKind::Question, since)
         });
     }
-    if plan_request.is_some() || session.is_current_tool_named("ExitPlanMode") {
+    if plan_request.is_some() || is_current_tool("ExitPlanMode") {
         let (request_id, data) = plan_request.unwrap_or_default();
         items.push(WaitingItem {
             request_id: request_id.cloned(),

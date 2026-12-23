@@ -115,24 +115,46 @@ fn request(id: &str, tool: &str, tool_input: Value) -> (String, PermissionReques
     Vec::new(),
     json!([{ "kind": "Stopped", "since": "1970-01-01T00:16:40Z" }]),
 )]
-#[case::stopped_session_waits_for_its_crit_review(
-    reviewing_session(SessionStatus::Stopped),
+#[case::unreadable_subagent_question_is_one_approval(
+    Session {
+        current_tool_name: Some("AskUserQuestion".to_owned()),
+        ..session(&[("agent-a", "request-a")], None)
+    },
+    None,
+    SessionCategory::NeedsAction,
+    Vec::new(),
+    Vec::new(),
+    json!([{ "kind": "Approve", "since": "1970-01-01T00:16:40Z", "requestId": "request-a" }]),
+)]
+#[case::unreadable_subagent_plan_is_one_approval(
+    Session {
+        current_tool_name: Some("ExitPlanMode".to_owned()),
+        ..session(&[("agent-a", "request-a")], None)
+    },
+    None,
+    SessionCategory::NeedsAction,
+    Vec::new(),
+    Vec::new(),
+    json!([{ "kind": "Approve", "since": "1970-01-01T00:16:40Z", "requestId": "request-a" }]),
+)]
+#[case::waiting_session_waits_for_its_crit_review(
+    reviewing_session(SessionStatus::WaitingInput),
     Some(UserTurnKind::Crit),
     SessionCategory::NeedsAction,
     Vec::new(),
     Vec::new(),
     json!([{ "kind": "Review", "since": "1970-01-01T00:16:40Z" }]),
 )]
-#[case::paused_session_has_no_crit_review(
-    reviewing_session(SessionStatus::Paused),
+#[case::running_session_has_no_crit_review(
+    reviewing_session(SessionStatus::Running),
     None,
     SessionCategory::Done,
     Vec::new(),
     Vec::new(),
     json!([]),
 )]
-#[case::ended_session_has_no_crit_review(
-    reviewing_session(SessionStatus::Ended),
+#[case::stopped_session_without_background_work_has_no_crit_review(
+    reviewing_session(SessionStatus::Stopped),
     None,
     SessionCategory::Done,
     Vec::new(),

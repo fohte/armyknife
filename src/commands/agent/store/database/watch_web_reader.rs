@@ -30,6 +30,9 @@ pub(crate) struct IncompleteAgentTodo {
     pub(crate) created_at: DateTime<Utc>,
 }
 
+/// Session ID, seq, body, and creation time.
+type UnansweredProposalRow = (String, i64, String, DateTime<Utc>);
+
 fn created_at_column(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(&row.get::<_, String>(index)?)
         .map(|created_at| created_at.with_timezone(&Utc))
@@ -121,7 +124,7 @@ impl WatchWebReadStore {
     pub(crate) fn unanswered_agent_proposals(
         &self,
         session_ids: &[String],
-    ) -> Result<Vec<(String, i64, String, DateTime<Utc>)>> {
+    ) -> Result<Vec<UnansweredProposalRow>> {
         if session_ids.is_empty() {
             return Ok(Vec::new());
         }

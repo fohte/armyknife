@@ -3621,10 +3621,8 @@ mod tests {
             "name": "crit",
             "url": "http://127.0.0.1:6000",
         }]);
-        expected["sessions"][0]["waitingItems"] = serde_json::json!([
-            stored_waiting_item("Todo", "Check the sample page"),
-            { "kind": "Review", "since": "1970-01-01T00:16:40Z" },
-        ]);
+        expected["sessions"][0]["waitingItems"] =
+            serde_json::json!([stored_waiting_item("Todo", "Check the sample page"),]);
 
         assert_eq!(sessions_response(source).await, (StatusCode::OK, expected));
     }
