@@ -1,6 +1,7 @@
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
+use std::time::Duration;
 
 use anyhow::Result;
 
@@ -21,7 +22,12 @@ pub(in crate::commands::agent::watch_web) trait ActionRuntime:
         check_generation: &mut dyn FnMut() -> std::result::Result<bool, RetryResumeError>,
     ) -> std::result::Result<RetryResumeOutcome, RetryResumeError>;
     fn send_message(&self, session: &Session, content: &str) -> Result<Option<u32>>;
-    fn execute_command(&self, cwd: &Path, command: &str) -> Result<CommandResult>;
+    fn execute_command(
+        &self,
+        cwd: &Path,
+        command: &str,
+        timeout: Duration,
+    ) -> Result<CommandResult>;
     fn rewind_session(
         &self,
         sessions_dir: &Path,
@@ -151,8 +157,13 @@ impl ActionRuntime for LiveActionRuntime {
         )
     }
 
-    fn execute_command(&self, cwd: &std::path::Path, command: &str) -> Result<CommandResult> {
-        super::bang_commands::execute_command(cwd, command)
+    fn execute_command(
+        &self,
+        cwd: &std::path::Path,
+        command: &str,
+        timeout: Duration,
+    ) -> Result<CommandResult> {
+        super::bang_commands::execute_command(cwd, command, timeout)
     }
 
     fn send_message(&self, session: &Session, content: &str) -> Result<Option<u32>> {

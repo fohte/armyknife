@@ -1,10 +1,12 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::Result;
 use axum::Json;
 use axum::extract::{Path as RoutePath, State};
 use indoc::indoc;
 use serde::{Deserialize, Serialize};
+use tokio::sync::oneshot;
 
 use super::{
     ActionState, ApiError, CommandResult, load_session, resolve_sessions_dir, run_blocking,
@@ -14,11 +16,17 @@ use crate::commands::agent::types::{Engine, Session, SessionStatus};
 
 mod candidates;
 mod process;
+mod runs;
 mod transcript;
 
-use process::COMMAND_TIMEOUT;
 pub(super) use process::execute_command;
+pub(in crate::commands::agent::watch_web) use runs::CommandRuns;
+use runs::RunStatus;
 use transcript::transcript_contains_message;
+
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+// Short enough for proxies and mobile networks to keep the request open.
+const RUN_STATUS_WAIT: Duration = Duration::from_secs(20);
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -30,9 +38,7 @@ pub(super) struct ExecuteRequest {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ExecuteResponse {
-    exit_code: i32,
-    succeeded: bool,
-    timed_out: bool,
+    run_id: String,
 }
 
 #[derive(Serialize)]
@@ -73,10 +79,11 @@ pub(super) async fn execute(
         request.message_text.clone(),
         request.commands.clone(),
     );
-    let lock = state.bang_command_locks.get_or_create(lock_key).await;
-    let _guard = lock
-        .try_lock_owned()
-        .map_err(|_| ApiError::conflict("this command is already running"))?;
+    let lock = state
+        .command_runs
+        .try_lock(lock_key)
+        .await
+        .ok_or_else(|| ApiError::conflict("this command is already running"))?;
 
     validate_message_source(state.clone(), &session, &request).await?;
 
@@ -95,12 +102,48 @@ pub(super) async fn execute(
         None
     };
 
-    let command = command_script(&request.commands);
+    let (run_id, run) = state
+        .command_runs
+        .begin(&session.session_id, lock)
+        .ok_or_else(|| {
+            ApiError::unavailable("watch-web is restarting to update; run the command again")
+        })?;
+    // Detached from the request so that the result reaches the session even if the client leaves.
+    tokio::spawn(async move {
+        let status = run_and_deliver(state, session, sessions_dir, marker, request.commands)
+            .await
+            .unwrap_or_else(|error| RunStatus::Failed {
+                error: error.message,
+            });
+        run.finish(status);
+    });
+
+    Ok(Json(ExecuteResponse { run_id }))
+}
+
+async fn run_and_deliver(
+    state: ActionState,
+    session: Session,
+    sessions_dir: PathBuf,
+    marker: Option<String>,
+    commands: Vec<String>,
+) -> Result<RunStatus, ApiError> {
+    let script = command_script(&commands);
     let cwd = session.cwd.clone();
     let runtime = state.runtime.clone();
-    let result = run_blocking(move || runtime.execute_command(&cwd, &command)).await?;
-    let result_message = command_result_message(&request.commands, &session.cwd, &result);
-    let queued_content = result_message.clone();
+    let (sender, receiver) = oneshot::channel();
+    // Not `spawn_blocking`: a stop signal must not wait for the command.
+    std::thread::spawn(move || {
+        let _ = sender.send(runtime.execute_command(&cwd, &script, COMMAND_TIMEOUT));
+    });
+    let result = receiver.await.map_err(ApiError::internal)??;
+    let result_message = command_result_message(&commands, &session.cwd, &result);
+
+    // The session can end or be resumed while the command runs.
+    let session = load_session(state.clone(), session.session_id).await?;
+    if session.status == SessionStatus::Ended {
+        return Err(ApiError::conflict("session has ended"));
+    }
     super::messages::send_queued_prompt_best_effort(super::messages::QueuedPromptDelivery {
         runtime: state.runtime,
         sessions_dir,
@@ -109,7 +152,7 @@ pub(super) async fn execute(
         message_id: None,
         action_event_kind: None,
         action_event_data: None,
-        queued_content,
+        queued_content: result_message.clone(),
         message_content: result_message,
         queued_attachments: Vec::new(),
         attachment_paths: Vec::new(),
@@ -117,11 +160,47 @@ pub(super) async fn execute(
     })
     .await?;
 
-    Ok(Json(ExecuteResponse {
+    Ok(RunStatus::Finished {
         exit_code: result.exit_code,
         succeeded: result.exit_code == 0 && !result.timed_out,
         timed_out: result.timed_out,
-    }))
+    })
+}
+
+/// Waits for the run to finish instead of making the client poll at an interval.
+pub(super) async fn run_status(
+    State(state): State<ActionState>,
+    RoutePath((id, run_id)): RoutePath<(String, String)>,
+) -> Result<Json<RunStatus>, ApiError> {
+    let mut status = state.command_runs.status(&id, &run_id).ok_or_else(|| {
+        ApiError::not_found_with(
+            "the result of this command is no longer tracked; check the conversation",
+        )
+    })?;
+    let shutdown = state.restart_shutdown;
+    let finished_or_shutting_down = async {
+        let finished = async {
+            let _ = status
+                .wait_for(|status| !matches!(status, RunStatus::Running))
+                .await;
+        };
+        let shutting_down = async {
+            match shutdown {
+                Some(mut shutdown) => {
+                    let _ = shutdown.wait_for(|shutdown| *shutdown).await;
+                }
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            () = finished => {}
+            () = shutting_down => {}
+        }
+    };
+    // Running out of time is not an error: the client asks again.
+    let _ = tokio::time::timeout(RUN_STATUS_WAIT, finished_or_shutting_down).await;
+    let current = status.borrow().clone();
+    Ok(Json(current))
 }
 
 fn validate_request(request: &ExecuteRequest) -> Result<(), ApiError> {
@@ -199,7 +278,7 @@ async fn validate_message_source(
 
 fn command_result_message(commands: &[String], cwd: &Path, result: &CommandResult) -> String {
     let status = if result.timed_out {
-        format!("timed out after {} seconds", COMMAND_TIMEOUT.as_secs())
+        format!("timed out after {} minutes", COMMAND_TIMEOUT.as_secs() / 60)
     } else {
         format!("exited with code {}", result.exit_code)
     };
