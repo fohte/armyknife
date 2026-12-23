@@ -65,12 +65,12 @@
     calc(var(--nav-row-padding) + var(--nav-indent, 0px));
 }
 
-.repository-nav :is(.nav-session-row, .nav-more-row) {
+.repository-nav .nav-session-row {
   --nav-indent: calc(12px + var(--nav-depth) * 14px);
 }
 
 /* Keeps a row focused by the keyboard out from under the sticky heading. */
-.repository-nav :is(.nav-session-row, .nav-more-row) > button {
+.repository-nav .nav-session-row > button {
   scroll-margin-top: var(--nav-row-height);
 }
 
@@ -150,10 +150,6 @@
 
 .agent-watch-nav[data-mobile='true'] .nav-repository-row .nav-row-title {
   font-size: 14px;
-}
-
-.nav-more-row {
-  color: var(--aw-text-secondary);
 }
 
 .nav-row .session-row-status.category-waiting svg {

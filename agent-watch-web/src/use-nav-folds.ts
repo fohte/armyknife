@@ -16,10 +16,8 @@ type StoredFolds = {
 export type NavFolds = {
   collapsedRepositories: ReadonlySet<string>
   parentFolds: ReadonlyMap<string, boolean>
-  expandedMores: ReadonlySet<string>
   toggleRepository: (key: string) => void
   setParentCollapsed: (sessionId: string, collapsed: boolean) => void
-  toggleMore: (key: string) => void
 }
 
 function strings(value: unknown) {
@@ -64,9 +62,6 @@ export function useNavFolds(
   loaded: boolean,
 ): NavFolds {
   const [folds, setFolds] = useState(readStoredFolds)
-  const [expandedMores, setExpandedMores] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  )
   const save = (next: StoredFolds) => {
     setFolds(next)
     writeStoredFolds(next)
@@ -98,7 +93,6 @@ export function useNavFolds(
       ...folds.openedParents.map((id) => [id, false] as const),
       ...folds.parents.map((id) => [id, true] as const),
     ]),
-    expandedMores,
     toggleRepository: (key) => {
       save({
         ...folds,
@@ -111,9 +105,6 @@ export function useNavFolds(
       const openedParents = others(folds.openedParents)
       ;(collapsed ? parents : openedParents).push(sessionId)
       save({ ...folds, parents, openedParents })
-    },
-    toggleMore: (key) => {
-      setExpandedMores((current) => toggled(current, key))
     },
   }
 }

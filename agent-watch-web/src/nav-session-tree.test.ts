@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 
 import {
   buildNavRepositories,
-  countStaleSessions,
   type NavRepository,
   type NavSessionTreeOptions,
   navStarredSessions,
@@ -44,7 +43,6 @@ function build(
     ageSeconds: (item) => item.elapsedSeconds,
     collapsedRepositories: new Set(),
     parentFolds: new Map(),
-    expandedMores: new Set(),
     ...options,
   })
 }
@@ -55,8 +53,6 @@ function outline(repositories: NavRepository[]) {
     `${repository.collapsed ? '▸' : '▾'} ${repository.label} ${String(repository.needsActionCount)}`,
     ...repository.rows.map((row) => {
       const indent = '  '.repeat(row.depth + 1)
-      if (row.type === 'more') return `${indent}${String(row.count)} more`
-      if (row.type === 'less') return `${indent}Show less`
       const caret = row.hasChildren ? (row.collapsed ? '▸ ' : '▾ ') : ''
       const ended = row.session.category === 'done' ? ' ✓' : ''
       return `${indent}${caret}${row.session.id}${ended}`
@@ -134,66 +130,27 @@ it('orders by category then recency, ranking a parent by its subtree', () => {
   ])
 })
 
-const staleFamily = [
-  session('recent', { elapsedSeconds: 3 * DAY - 1 }),
-  session('stale', { category: 'needs_action', elapsedSeconds: 3 * DAY }),
-  session('stale-child', {
-    elapsedSeconds: 4 * DAY,
-    ancestorSessionIds: ['stale'],
-  }),
-  session('parent', { elapsedSeconds: 5 * DAY }),
-  session('fresh-child', { ancestorSessionIds: ['parent'] }),
-  session('old-child', {
-    elapsedSeconds: 5 * DAY,
-    ancestorSessionIds: ['parent'],
-  }),
-]
+it('lists long-idle sessions with the rest, in the same order', () => {
+  const rows = build(
+    [
+      session('recent'),
+      session('asking', { category: 'needs_action', elapsedSeconds: 30 * DAY }),
+      session('idle', { elapsedSeconds: 30 * DAY }),
+      session('idle-child', {
+        elapsedSeconds: 30 * DAY,
+        ancestorSessionIds: ['idle'],
+      }),
+    ],
+    { parentFolds: new Map([['idle', false]]) },
+  )
 
-describe('sessions idle for three days', () => {
-  it.each([
-    {
-      state: 'folded into N more, counting their descendants',
-      expandedMores: [],
-      expected: [
-        '▾ garden 1',
-        '  ▾ parent',
-        '    fresh-child',
-        '    1 more',
-        '  recent',
-        '  2 more',
-      ],
-    },
-    {
-      state: 'listed above Show less once expanded',
-      expandedMores: ['repo:sample/garden'],
-      expected: [
-        '▾ garden 1',
-        '  ▾ stale',
-        '    stale-child',
-        '  ▾ parent',
-        '    fresh-child',
-        '    1 more',
-        '  recent',
-        '  Show less',
-      ],
-    },
-  ])('are $state', ({ expandedMores, expected }) => {
-    const rows = build(staleFamily, {
-      parentFolds: new Map([
-        ['stale', false],
-        ['parent', false],
-      ]),
-      expandedMores: new Set(expandedMores),
-    })
-
-    expect(outline(rows)).toEqual(expected)
-  })
-
-  it('are counted by the number that changes as time passes', () => {
-    expect(
-      countStaleSessions(staleFamily, (item) => item.elapsedSeconds),
-    ).toEqual(4)
-  })
+  expect(outline(rows)).toEqual([
+    '▾ garden 1',
+    '  asking',
+    '  recent',
+    '  ▾ idle',
+    '    idle-child',
+  ])
 })
 
 describe('the open session', () => {
@@ -201,18 +158,9 @@ describe('the open session', () => {
     session('parent'),
     session('child', { ancestorSessionIds: ['parent'] }),
     session('grandchild', { ancestorSessionIds: ['parent', 'child'] }),
-    session('stale', { elapsedSeconds: 3 * DAY }),
-    session('staler', { elapsedSeconds: 4 * DAY }),
   ]
 
   it.each([
-    {
-      place: 'just before N more, outside its count',
-      open: 'stale',
-      collapsedRepositories: [],
-      parentFolds: {},
-      expected: ['▾ garden 0', '  ▸ parent', '  stale', '  1 more'],
-    },
     {
       place: 'right under its collapsed repository',
       open: 'grandchild',
@@ -225,7 +173,7 @@ describe('the open session', () => {
       open: 'grandchild',
       collapsedRepositories: [],
       parentFolds: { parent: true },
-      expected: ['▾ garden 0', '  ▸ parent', '    grandchild', '  2 more'],
+      expected: ['▾ garden 0', '  ▸ parent', '    grandchild'],
     },
   ])(
     'is shown $place',
@@ -289,7 +237,6 @@ describe('a parent with children', () => {
       sessions: [parent, child(), grandchild()],
       open: undefined,
       parentFolds: {},
-      expandedMores: [],
       expected: ['▾ garden 0', '  ▸ parent'],
     },
     {
@@ -297,7 +244,6 @@ describe('a parent with children', () => {
       sessions: [parent, child(), grandchild({ category: 'needs_action' })],
       open: undefined,
       parentFolds: {},
-      expandedMores: [],
       expected: ['▾ garden 1', '  ▾ parent', '    ▾ child', '      grandchild'],
     },
     {
@@ -305,7 +251,6 @@ describe('a parent with children', () => {
       sessions: [parent, child(), grandchild()],
       open: 'parent',
       parentFolds: {},
-      expandedMores: [],
       expected: ['▾ garden 0', '  ▾ parent', '    ▸ child'],
     },
     {
@@ -313,42 +258,23 @@ describe('a parent with children', () => {
       sessions: [parent, child(), grandchild()],
       open: 'grandchild',
       parentFolds: {},
-      expandedMores: [],
       expected: ['▾ garden 0', '  ▾ parent', '    ▾ child', '      grandchild'],
     },
     {
-      state: 'closed when the Needs action under it is folded into N more',
+      state: 'open to a long-idle child that needs action',
       sessions: [
         parent,
-        child(),
-        session('idle', {
-          category: 'needs_action',
-          elapsedSeconds: 3 * DAY,
-          ancestorSessionIds: ['parent'],
-        }),
+        child({ category: 'needs_action', elapsedSeconds: 30 * DAY }),
       ],
       open: undefined,
       parentFolds: {},
-      expandedMores: [],
-      expected: ['▾ garden 1', '  ▸ parent'],
-    },
-    {
-      state: 'closed when N more is expanded to show an idle Needs action',
-      sessions: [
-        session('parent', { elapsedSeconds: 3 * DAY }),
-        child({ category: 'needs_action', elapsedSeconds: 3 * DAY }),
-      ],
-      open: undefined,
-      parentFolds: {},
-      expandedMores: ['repo:sample/garden'],
-      expected: ['▾ garden 1', '  ▸ parent', '  Show less'],
+      expected: ['▾ garden 1', '  ▾ parent', '    child'],
     },
     {
       state: 'kept closed by hand despite a child that needs action',
       sessions: [parent, child({ category: 'needs_action' })],
       open: undefined,
       parentFolds: { parent: true },
-      expandedMores: [],
       expected: ['▾ garden 1', '  ▸ parent'],
     },
     {
@@ -356,21 +282,16 @@ describe('a parent with children', () => {
       sessions: [parent, child(), grandchild()],
       open: undefined,
       parentFolds: { parent: false },
-      expandedMores: [],
       expected: ['▾ garden 0', '  ▾ parent', '    ▸ child'],
     },
-  ])(
-    'is $state',
-    ({ sessions, open, parentFolds, expandedMores, expected }) => {
-      const rows = build(sessions, {
-        openSession: sessions.find((item) => item.id === open),
-        parentFolds: new Map(Object.entries(parentFolds)),
-        expandedMores: new Set(expandedMores),
-      })
+  ])('is $state', ({ sessions, open, parentFolds, expected }) => {
+    const rows = build(sessions, {
+      openSession: sessions.find((item) => item.id === open),
+      parentFolds: new Map(Object.entries(parentFolds)),
+    })
 
-      expect(outline(rows)).toEqual(expected)
-    },
-  )
+    expect(outline(rows)).toEqual(expected)
+  })
 })
 
 it('sorts a category it does not know with Done', () => {
