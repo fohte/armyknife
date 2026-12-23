@@ -29,6 +29,7 @@ import {
   useRequestedPendingCard,
 } from '#components/use-pending-card-selection'
 import {
+  OPENED_TRIGGER,
   useOpenedRowInView,
   useRoomAboveLine,
 } from '#components/use-pending-cards-layout'
@@ -37,8 +38,6 @@ import type { PendingCard, Session, SessionActions } from '#types'
 
 const ESCAPE_OWNERS =
   'dialog, [role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"]'
-
-const OPENED_TRIGGER = '.pending-card-row-trigger[aria-expanded="true"]'
 
 type PendingCardsProps = {
   session: Session
@@ -177,11 +176,16 @@ export function PendingCards({
 
   const hasWaiting = allItems.some((item) => !isLater(item))
   const isEmpty = allItems.length === 0
+  // Waiting items forget that later ones were shown alone. Not run on a press
+  // of the line, which shows them while the last waiting answer is in flight.
+  useEffect(() => {
+    if (hasWaiting) setLaterShown(false)
+  }, [hasWaiting, isOnlyLater])
+
   // Answering the last waiting item folds the later ones. This reads every
   // card, so that a failed answer finds its row still open.
   useEffect(() => {
-    if (hasWaiting) setLaterShown(false)
-    else if (!laterShown || isEmpty) setOpen(false)
+    if (!hasWaiting && (!laterShown || isEmpty)) setOpen(false)
   }, [hasWaiting, isEmpty, laterShown, open])
 
   useEffect(() => {
@@ -279,12 +283,14 @@ export function PendingCards({
             aria-label={head}
             ref={listRef}
             onMouseDown={(event) => {
-              // A press that took the focus would close the keyboard and move
-              // what is being pressed.
+              // A press that took the focus off the text field would close
+              // the keyboard and move what is being pressed.
               if (
                 typingInList &&
                 event.target instanceof Element &&
-                event.target.closest('textarea, input') === null
+                event.target.closest(
+                  'textarea, input:not([type="radio"], [type="checkbox"])',
+                ) === null
               ) {
                 event.preventDefault()
               }

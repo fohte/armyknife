@@ -241,6 +241,34 @@ it('folds once answering leaves only later items', () => {
   })
 })
 
+// The last waiting answer is in flight beside a later item.
+const oneEach = [todo(1), todo(2, { folded: true })]
+const answering = [pendingCardKey(session.id, 'todo', 1)]
+
+it('finds the row still open when the last waiting answer fails', async () => {
+  render({ cards: oneEach })
+  await click('.pending-card-row-trigger')
+  render({ cards: oneEach, pendingCardOperationKeys: answering })
+  render({ cards: oneEach, pendingCardOperationKeys: [] })
+
+  expect(shown()).toEqual({
+    line: '|1 waiting for you|1 to-do|· 1 later|Hide ▾',
+    rows: ['Sample to-do 1', 'Sample to-do 2'],
+    opened: 1,
+  })
+})
+
+it('lists later items on request while the last waiting answer is in flight', async () => {
+  render({ cards: oneEach, pendingCardOperationKeys: answering })
+  await click('.pending-cards-line')
+
+  expect(shown()).toEqual({
+    line: '|1 for later||Hide ▾',
+    rows: ['Sample to-do 2'],
+    opened: 0,
+  })
+})
+
 it('names a single item on the line once folded', async () => {
   render({ cards: [todo(1)] })
   await click('.pending-cards-line')

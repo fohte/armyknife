@@ -1,5 +1,7 @@
 import { type RefObject, useLayoutEffect, useRef } from 'react'
 
+export const OPENED_TRIGGER = '.pending-card-row-trigger[aria-expanded="true"]'
+
 // The open list may grow to the top of the conversation column, which CSS
 // cannot tell from where the list ends.
 export function useRoomAboveLine(
@@ -54,7 +56,7 @@ export function useOpenedRowInView(
   useLayoutEffect(() => {
     if (openedKey == null) return
     listRef.current
-      ?.querySelector('.pending-card-row-trigger[aria-expanded="true"]')
+      ?.querySelector(OPENED_TRIGGER)
       ?.parentElement?.scrollIntoView({ block: 'nearest' })
   }, [listRef, openedKey])
 }

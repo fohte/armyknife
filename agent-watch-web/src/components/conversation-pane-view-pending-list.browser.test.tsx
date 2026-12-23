@@ -224,6 +224,55 @@ it.each([{ height: 500 }, { height: 800 }])(
   },
 )
 
+const proposal: PendingCard = {
+  sessionId: parent.id,
+  sessionTitle: parent.title,
+  own: true,
+  item: {
+    type: 'proposal',
+    seq: 1,
+    title: 'Sample proposal',
+    summary: 'Select one sample option.',
+    options: ['First option', 'Second option'].map((label) => ({
+      label,
+      description: null,
+      pros: [],
+      cons: [],
+      recommended: false,
+    })),
+    answer: null,
+    resolved: false,
+    resolution: null,
+    createdAt: '2026-01-01T00:00:00Z',
+    comment: null,
+  },
+}
+
+it('keeps the phone keyboard up while an option of the card is picked', async () => {
+  await render({ pendingDescendantCards: [proposal], isMobile: true })
+  await press(row(0))
+  await press(find('.chat-proposal-comment'))
+  await press(
+    requireElement(
+      container.querySelectorAll('.chat-proposal-option input').item(1),
+    ),
+  )
+
+  function state() {
+    return {
+      focused: document.activeElement === find('.chat-proposal-comment'),
+      checked: Array.from(
+        container.querySelectorAll<HTMLInputElement>(
+          '.chat-proposal-option input',
+        ),
+        (input) => input.checked,
+      ),
+    }
+  }
+
+  expect(state()).toEqual({ focused: true, checked: [false, true] })
+})
+
 it('keeps only the opened row while its phone comment is typed', async () => {
   await render({
     pendingDescendantCards: [1, 2].map((seq) => todo(seq)),
