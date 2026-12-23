@@ -17,8 +17,9 @@ pub(super) struct ShellCommandsResponse {
     commands: BTreeSet<String>,
 }
 
-/// Lists the names the login shell that runs commands can execute. The PATH of
-/// this process is not used because it differs when started by launchd.
+/// Lists the executables on the login shell's PATH and a few common builtins,
+/// not every name the shell accepts. This process's own PATH differs when
+/// started by launchd.
 pub(super) async fn list(
     State(state): State<ActionState>,
 ) -> Result<Json<ShellCommandsResponse>, ApiError> {
@@ -33,7 +34,14 @@ pub(super) async fn list(
             .rev()
             .find_map(|line| line.strip_prefix(PATH_MARKER))
             .filter(|path| !path.is_empty())
-            .context("failed to read PATH from the login shell")?;
+            .with_context(|| {
+                format!(
+                    "failed to read PATH from the login shell (exit code {}, timed out: {}): {}",
+                    output.exit_code,
+                    output.timed_out,
+                    output.stderr.trim(),
+                )
+            })?;
         Ok(command_names(path))
     })
     .await?;

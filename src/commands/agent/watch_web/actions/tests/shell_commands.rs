@@ -23,7 +23,7 @@ async fn list_shell_commands(context: &ActionContext, stdout: String) -> serde_j
     context.set_command_result(CommandResult {
         exit_code: 0,
         stdout,
-        stderr: String::new(),
+        stderr: "profile error\n".to_string(),
         timed_out: false,
     });
     let request = Request::builder()
@@ -44,9 +44,17 @@ async fn lists_executables_on_the_login_shell_path(action_context: ActionContext
     add_file(&root.join("first/subdirectory/nested"), 0o755);
     add_file(&root.join("second/alpha"), 0o755);
     add_file(&root.join("not-a-directory"), 0o755);
-    let path = ["first", "missing", "not-a-directory", "second"]
+    add_file(&root.join("relative/hidden"), 0o755);
+    // Climbs from the current directory so the entry resolves without `chdir`.
+    let relative = format!(
+        "{}{}",
+        "../".repeat(std::env::current_dir().unwrap().components().count()),
+        root.join("relative").strip_prefix("/").unwrap().display(),
+    );
+    let mut path = ["first", "missing", "not-a-directory", "second"]
         .map(|name| root.join(name).display().to_string())
         .join(":");
+    path = format!("{path}:{relative}");
 
     let body = list_shell_commands(
         &action_context,
@@ -72,8 +80,8 @@ async fn lists_executables_on_the_login_shell_path(action_context: ActionContext
 }
 
 #[rstest]
-#[case::no_marker("profile output\n")]
-#[case::empty_path("__armyknife_path__\n")]
+#[case::no_marker("profile output")]
+#[case::empty_path("__armyknife_path__")]
 #[tokio::test]
 async fn reports_an_error_when_path_is_unavailable(
     #[case] stdout: &str,
@@ -85,7 +93,9 @@ async fn reports_an_error_when_path_is_unavailable(
         body,
         json!({
             "status": StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
-            "body": {"error": "failed to read PATH from the login shell"},
+            "body": {
+                "error": "failed to read PATH from the login shell (exit code 0, timed out: false): profile error",
+            },
             "calls": [{"kind": "execute-command", "cwd": "/", "command": PATH_SCRIPT}],
         }),
     );

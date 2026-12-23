@@ -187,8 +187,18 @@ async fn command_from_a_todo_body_can_be_previewed_and_executed(action_context: 
 #[rstest]
 #[case::indented_bang_line("    ! printf safe", "printf safe")]
 #[case::unmarked_block_in_nested_list(
-    "- step\n\n      ```\n      printf first\n      printf second\n      ```",
-    "printf first\nprintf second"
+    indoc! {"
+        - step
+
+              ```
+              printf first
+              printf second
+              ```
+    "}.trim_end(),
+    indoc! {"
+        printf first
+        printf second
+    "}
 )]
 #[tokio::test]
 async fn command_preview_accepts_commands_in_code(
@@ -222,8 +232,11 @@ async fn command_preview_accepts_commands_in_code(
 }
 
 #[rstest]
+#[case::message_absent_from_the_conversation("Run `! printf unsafe` now.")]
+#[case::command_absent_from_the_message("Run `! printf safe` now.")]
 #[tokio::test]
 async fn command_execution_rejects_commands_absent_from_todos_and_transcript(
+    #[case] message_text: &str,
     action_context: ActionContext,
 ) {
     let transcript_path = action_context.temp_dir.path().join("transcript.jsonl");
@@ -243,7 +256,7 @@ async fn command_execution_rejects_commands_absent_from_todos_and_transcript(
         .oneshot(post(
             "/sessions/sample-session/commands/execute",
             json!({
-                "messageText": "Run `! printf unsafe` now.",
+                "messageText": message_text,
                 "commands": ["printf unsafe"],
             }),
         ))
