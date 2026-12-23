@@ -126,6 +126,8 @@ async function press(element: Element) {
   await nextFrames()
 }
 
+const pressLine = () => press(find('.pending-cards-line'))
+
 function row(index: number) {
   return requireElement(
     Array.from(
@@ -134,6 +136,11 @@ function row(index: number) {
       ),
     ).at(index),
   )
+}
+
+async function openItem(index: number) {
+  await pressLine()
+  await press(row(index))
 }
 
 function top(selector: string) {
@@ -158,61 +165,64 @@ async function scrollConversationUp() {
   await nextFrames()
 }
 
-it('keeps the line and the conversation where they are while a row is opened', async () => {
+it('shrinks the conversation under a line that stays, keeping the reading position', async () => {
   await render({ pendingDescendantCards: [1, 2, 3].map((seq) => todo(seq)) })
   await scrollConversationUp()
-  const rows = layout()
-  const rowsListTop = top('.pending-cards-list')
+  const closed = layout()
 
+  await pressLine()
+  const listed = layout()
   await press(row(0))
   const opened = layout()
-  const grew = top('.pending-cards-list') < rowsListTop
-  await press(find('.pending-cards-line'))
-  const foldedLineTop = top('.pending-cards-line')
-  const actual = () => ({ opened, grew, foldedLineTop })
+  await pressLine()
 
+  const compared = (state: ReturnType<typeof layout>) => ({
+    lineTop: state.lineTop,
+    scrollTop: state.scrollTop,
+    shrunk: state.conversationHeight < closed.conversationHeight,
+  })
+  const shrunk = {
+    lineTop: closed.lineTop,
+    scrollTop: closed.scrollTop,
+    shrunk: true,
+  }
+  const actual = () => ({
+    listed: compared(listed),
+    opened: compared(opened),
+    reclosed: layout(),
+  })
   expect(actual()).toEqual({
-    opened: rows,
-    grew: true,
-    foldedLineTop: rows.lineTop,
+    listed: shrunk,
+    opened: shrunk,
+    reclosed: closed,
   })
 })
 
-it('keeps the room of the rows alone while items arrive under an opened row', async () => {
-  await render({ pendingDescendantCards: [1, 2].map((seq) => todo(seq)) })
-  await press(row(0))
-  const cards = [1, 2, 3, 4].map((seq) => todo(seq))
-  await render({ pendingDescendantCards: cards })
-  const whileOpen = layout()
-
-  await press(row(0))
-
-  expect(whileOpen).toEqual(layout())
-})
-
 it.each([{ height: 500 }, { height: 800 }])(
-  'keeps the opened last title in view below the header at $height px',
+  'keeps the title of a long item in view below the header at $height px',
   async ({ height }) => {
     const { innerWidth, innerHeight } = window
     onTestFinished(() => page.viewport(innerWidth, innerHeight))
     await page.viewport(1024, height)
     await render({ pendingDescendantCards: manyCards }, height)
 
-    await press(row(-1))
+    await openItem(-1)
     const measure = () => {
-      const list = find('.pending-cards-list').getBoundingClientRect()
-      const title = row(-1).getBoundingClientRect()
+      const item = find('.pending-card-item').getBoundingClientRect()
+      const title = find(
+        '.pending-card-item-heading > strong',
+      ).getBoundingClientRect()
       return {
         belowHeader:
-          list.top >=
+          item.top >=
           find('.conversation-header').getBoundingClientRect().bottom,
-        titleShown: title.top >= list.top && title.bottom <= list.bottom,
+        titleShown: title.top >= item.top && title.bottom <= item.bottom,
       }
     }
     const atOpen = measure()
     act(() => {
-      const list = find('.pending-cards-list')
-      list.scrollTop = list.scrollHeight
+      const item = find('.pending-card-item')
+      item.scrollTop = item.scrollHeight
     })
     await nextFrames()
     const states = () => [atOpen, measure()]
@@ -250,7 +260,7 @@ const proposal: PendingCard = {
 
 it('keeps the phone keyboard up while an option of the card is picked', async () => {
   await render({ pendingDescendantCards: [proposal], isMobile: true })
-  await press(row(0))
+  await pressLine()
   await press(find('.chat-proposal-comment'))
   await press(
     requireElement(
@@ -273,12 +283,12 @@ it('keeps the phone keyboard up while an option of the card is picked', async ()
   expect(state()).toEqual({ focused: true, checked: [false, true] })
 })
 
-it('keeps only the opened row while its phone comment is typed', async () => {
+it('keeps only the title and the card while a phone comment is typed', async () => {
   await render({
     pendingDescendantCards: [1, 2].map((seq) => todo(seq)),
     isMobile: true,
   })
-  await press(row(0))
+  await openItem(0)
   await press(find('.chat-todo-comment'))
   await act(async () => {
     await userEvent.keyboard('Sample note')
@@ -295,9 +305,10 @@ it('keeps only the opened row while its phone comment is typed', async () => {
       container.querySelector<HTMLTextAreaElement>('.chat-todo-comment'),
     )
     return {
-      rows: visible(
-        '.pending-cards-list .pending-card-row-heading > strong',
-      ).map((title) => title.textContent),
+      titles: visible('.pending-card-item-heading > strong').map(
+        (title) => title.textContent,
+      ),
+      back: visible('.pending-cards-back').length,
       line: visible('.pending-cards-line').length,
       composer: visible('.conversation-composer').length,
       focused: document.activeElement === comment,
@@ -314,14 +325,16 @@ it('keeps only the opened row while its phone comment is typed', async () => {
 
   expect(states()).toEqual([
     {
-      rows: ['Sample to-do 1'],
+      titles: ['Sample to-do 1'],
+      back: 0,
       line: 0,
       composer: 0,
       focused: true,
       comment: 'Sample note',
     },
     {
-      rows: ['Sample to-do 1', 'Sample to-do 2'],
+      titles: ['Sample to-do 1'],
+      back: 1,
       line: 1,
       composer: 1,
       focused: false,
@@ -330,17 +343,17 @@ it('keeps only the opened row while its phone comment is typed', async () => {
   ])
 })
 
-it('keeps the phone line where it is while the list and a row open and close', async () => {
+it('keeps the phone line where it is while the list and an item open and close', async () => {
   await render({
     pendingDescendantCards: [1, 2, 3].map((seq) => todo(seq)),
     isMobile: true,
   })
   const tops = [top('.pending-cards-line')]
   for (const target of [
-    () => row(0),
-    () => row(0),
-    () => row(0),
     () => find('.pending-cards-line'),
+    () => row(0),
+    () => find('.pending-cards-back'),
+    () => row(0),
     () => find('.pending-cards-line'),
   ]) {
     await press(target())
@@ -350,13 +363,18 @@ it('keeps the phone line where it is while the list and a row open and close', a
   expect(tops).toEqual(Array<number | undefined>(6).fill(tops[0]))
 })
 
-it('grows the opened list no further than 620 px on a tall screen', async () => {
+it('grows the list to 198 px and an item to 580 px on a tall screen', async () => {
   const { innerWidth, innerHeight } = window
   onTestFinished(() => page.viewport(innerWidth, innerHeight))
   await page.viewport(1024, 1000)
   await render({ pendingDescendantCards: manyCards }, 1000)
+  const height = (selector: string) =>
+    find(selector).getBoundingClientRect().height
 
+  await pressLine()
+  const list = height('.pending-cards-list')
   await press(row(-1))
 
-  expect(find('.pending-cards-list').getBoundingClientRect().height).toBe(620)
+  const actual = () => ({ list, item: height('.pending-card-item') })
+  expect(actual()).toEqual({ list: 198, item: 580 })
 })

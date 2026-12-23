@@ -86,6 +86,7 @@ function render(children: ReactNode) {
 }
 
 const rowTitle = '.pending-cards-list .pending-card-row-heading > strong'
+const itemTitle = '.pending-card-item-heading > strong'
 const lineTitle = '.pending-cards-detail'
 const rowButton = '.pending-cards-list .pending-card-row-trigger'
 
@@ -150,20 +151,24 @@ const pressable = {
   underlines: ['underline', 'underline'],
 }
 
-it('links the references of a title only in the opened row', async () => {
+it('links the references of a title only in the opened item', async () => {
+  const card = todo(titleWithReferences)
   render(
     <TitleReferences>
-      {pendingCards(todo(titleWithReferences))}
+      {pendingCards(card, {
+        cards: [card, sampleTodo(session, 2)],
+        defaultOpen: true,
+      })}
     </TitleReferences>,
   )
-  const closed = shownTitle(rowTitle)
+  const listed = shownTitle(rowTitle)
   await pressRowAt(find(`${rowTitle} .reference-link`))
-  const opened = shownTitle(rowTitle)
+  const opened = shownTitle(itemTitle)
   await press(find('.pending-cards-line'))
   const line = shownTitle(lineTitle)
   await press(find(`${lineTitle} .reference-link`))
   const shown = () => ({
-    closed,
+    listed,
     opened,
     line,
     listedByPressOnLine: document.querySelector(rowTitle) !== null,
@@ -171,45 +176,11 @@ it('links the references of a title only in the opened row', async () => {
   })
 
   expect(shown()).toEqual({
-    closed: unpressable,
+    listed: unpressable,
     opened: pressable,
     line: unpressable,
     listedByPressOnLine: true,
     linksInButtons: 0,
-  })
-})
-
-it('keeps the row open on a press of a link and closes it elsewhere', async () => {
-  // Keeps the browser from following the links.
-  const stay = (event: Event) => {
-    const { target } = event
-    if (target instanceof Element && target.closest('a') !== null) {
-      event.preventDefault()
-    }
-  }
-  window.addEventListener('click', stay, true)
-  onTestFinished(() => {
-    window.removeEventListener('click', stay, true)
-  })
-  render(
-    <TitleReferences>
-      {pendingCards(todo('Check tq-2048'), { defaultOpen: true })}
-    </TitleReferences>,
-  )
-  const state = () => ({
-    name: find(rowButton).getAttribute('aria-label'),
-    expanded: find(rowButton).getAttribute('aria-expanded'),
-  })
-
-  await press(find(`${rowTitle} a`))
-  const afterLink = state()
-  await pressRowAt(find('.pending-cards-list .pending-card-row-kind'))
-  const afterRow = state()
-  const states = () => ({ afterLink, afterRow })
-
-  expect(states()).toEqual({
-    afterLink: { name: 'To-do Check tq-2048', expanded: 'true' },
-    afterRow: { name: 'To-do Check tq-2048', expanded: 'false' },
   })
 })
 
@@ -224,12 +195,12 @@ it('shows the sheet of a reference on a phone', async () => {
       </MarkdownSessionLinksProvider>
     </TitleReferences>,
   )
-  await press(find(`${rowTitle} a`))
+  await press(find(`${itemTitle} a`))
   const shown = () => ({
     sheets: Array.from(document.querySelectorAll('[role="dialog"]'), (sheet) =>
       sheet.getAttribute('aria-label'),
     ),
-    expanded: find(rowButton).getAttribute('aria-expanded'),
+    expanded: find('.pending-cards-line').getAttribute('aria-expanded'),
   })
 
   expect(shown()).toEqual({ sheets: ['Reference'], expanded: 'true' })
@@ -263,22 +234,21 @@ const childItems = items()
 
 function shownExcerpt() {
   const excerpt = document.querySelector(
-    '.pending-cards-list .pending-card-row-excerpt',
+    '.pending-card-item .pending-card-excerpt',
   )
   return excerpt === null
     ? null
     : {
         after: excerpt.previousElementSibling?.className,
         file: excerpt.querySelector('.file-view') !== null,
-        padding: getComputedStyle(excerpt).paddingInline,
       }
 }
 
-it('resolves a shorthand on the folded line as the session that wrote the card', async () => {
+it('resolves a shorthand on the closed line as the session that wrote the card', async () => {
   render(
     <ReferencedItemsContext.Provider value={childItems}>
       <MarkdownSessionLinksProvider sessions={[]}>
-        {pendingCards(todo('proposal-3', child), { defaultFolded: true })}
+        {pendingCards(todo('proposal-3', child))}
       </MarkdownSessionLinksProvider>
     </ReferencedItemsContext.Provider>,
   )
@@ -319,22 +289,22 @@ it('resolves what a title names as the session that wrote the card', async () =>
     </ReferencedItemsContext.Provider>,
   )
   const links = () =>
-    Array.from(document.querySelectorAll(`${rowTitle} a`), (link) =>
+    Array.from(document.querySelectorAll(`${itemTitle} a`), (link) =>
       link.getAttribute('href'),
     )
   await expect
     .poll(links)
     .toEqual([`?session=${child.id}&message=proposal-3`, '#'])
 
-  await press(find(`${rowTitle} a[href="#"]`))
+  await press(find(`${itemTitle} a[href="#"]`))
   await expect
     .poll(shownExcerpt)
-    .toEqual({ after: 'pending-card-body', file: true, padding: '16px' })
+    .toEqual({ after: 'pending-card-body', file: true })
 
-  // Closing the row and opening it again leaves no excerpt.
-  await pressRowAt(find('.pending-cards-list .pending-card-row-kind'))
+  // Closing the item and opening it again leaves no excerpt.
+  await press(find('.pending-cards-line'))
   const closed = shownExcerpt()
-  await pressRowAt(find('.pending-cards-list .pending-card-row-kind'))
+  await press(find('.pending-cards-line'))
   const excerpts = () => ({ closed, reopened: shownExcerpt() })
 
   expect(excerpts()).toEqual({ closed: null, reopened: null })
