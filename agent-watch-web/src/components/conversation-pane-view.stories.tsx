@@ -157,7 +157,7 @@ export const QuestionWaitsForAnAnswer: Story = {
 }
 
 export const ReplyWaitingCardsStayInConversation: Story = {
-  name: 'Answered cards stay in history while replies wait in one line.',
+  name: 'Cards awaiting a reply stay in history above the listed waiting items',
   args: {
     messages: [
       {

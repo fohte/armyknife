@@ -6,7 +6,10 @@ import { afterEach, beforeEach, expect, it } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
 import { PendingCards } from '#components/pending-cards'
-import { sessionWaitingForCritReview } from '#components/pending-cards-fixtures.test'
+import {
+  sampleTodo,
+  sessionWaitingForCritReview,
+} from '#components/pending-cards-fixtures.test'
 import type { PendingCard } from '#types'
 
 const session = sessionWaitingForCritReview('sample-parent', {
@@ -17,27 +20,34 @@ const childReview = sessionWaitingForCritReview('sample-child', {
   ancestorSessionIds: [session.id],
 })
 
-function todo(
-  seq: number,
-  { folded = false }: { folded?: boolean } = {},
-): PendingCard {
-  return {
-    sessionId: session.id,
-    sessionTitle: session.title,
-    own: true,
-    item: {
-      type: 'todo',
-      seq,
-      title: `Sample to-do ${String(seq)}`,
-      detail: null,
-      folded,
-      addedFolded: false,
-      completed: false,
-      resolution: null,
-      createdAt: `2026-01-01T00:0${String(seq)}:00Z`,
-      comment: null,
-    },
-  }
+function todo(seq: number, options?: { folded?: boolean }) {
+  return sampleTodo(session, seq, options)
+}
+
+const proposal: PendingCard = {
+  sessionId: session.id,
+  sessionTitle: session.title,
+  own: true,
+  item: {
+    type: 'proposal',
+    seq: 1,
+    title: 'Sample proposal',
+    summary: 'Select one sample option.',
+    options: [
+      {
+        label: 'First option',
+        description: 'The first sample choice.',
+        pros: [],
+        cons: [],
+        recommended: true,
+      },
+    ],
+    answer: null,
+    resolved: false,
+    resolution: null,
+    createdAt: '2026-01-01T00:00:00Z',
+    comment: null,
+  },
 }
 
 let container: HTMLDivElement
@@ -110,6 +120,10 @@ function shownWithFocus(target: Element | null) {
   return { ...shown(), focused: document.activeElement === target }
 }
 
+function replyState() {
+  return { ...shownWithFocus(replyField()), value: replyField().value }
+}
+
 function listBox() {
   const list = document.querySelector('.pending-cards-list')
   if (list === null) throw new Error('Missing the list')
@@ -173,6 +187,34 @@ it.each([
   expect(shown()).toEqual(expected)
 })
 
+it('counts each kind of waiting item on the line', () => {
+  render({ cards: [proposal, todo(1)], sessions: [childReview] })
+
+  expect(shown()).toEqual({
+    line: '|3 waiting for you|1 proposal · 1 to-do · 1 review|▾',
+    rows: ['Sample proposal', 'Sample to-do 1', 'crit のレビュー'],
+    opened: 0,
+  })
+})
+
+it('opens and closes from the line when only later items wait', async () => {
+  render({ cards: [todo(1, { folded: true })] })
+  const states = []
+  for (let press = 0; press < 2; press++) {
+    await click('.pending-cards-line')
+    states.push(shown())
+  }
+
+  expect(states).toEqual([
+    {
+      line: '|To-do · later|Sample to-do 1|▾',
+      rows: ['Sample to-do 1'],
+      opened: 1,
+    },
+    { line: '|To-do · later|Sample to-do 1|▴', rows: [], opened: 0 },
+  ])
+})
+
 it('names a single item on the line once folded', async () => {
   render({ cards: [todo(1)] })
   await click('.pending-cards-line')
@@ -214,12 +256,16 @@ it('moves between the rows, the folded line, and an opened row', async () => {
 
 it('returns to the rows when the phone sheet is closed', async () => {
   render({ cards: two, isMobile: true })
-  await click('.pending-card-row-trigger')
-  const whileOpen = shown()
-  await click('.pending-cards-close')
+  const states = []
+  for (const selector of [
+    '.pending-card-row-trigger',
+    '.pending-cards-close',
+  ]) {
+    await click(selector)
+    states.push(shown())
+  }
 
-  expect(whileOpen).toEqual(opened)
-  expect(shown()).toEqual(rowsOnly)
+  expect(states).toEqual([opened, rowsOnly])
 })
 
 it('keeps the focus on the row that opens', async () => {
@@ -291,8 +337,11 @@ it('leaves the focus and the typed text in the reply field when rows arrive', as
   })
   render({ cards: two })
 
-  expect(shownWithFocus(replyField())).toEqual({ ...rowsOnly, focused: true })
-  expect(replyField().value).toBe('Half a reply')
+  expect(replyState()).toEqual({
+    ...rowsOnly,
+    focused: true,
+    value: 'Half a reply',
+  })
 })
 
 it('lists no rows while a phone field is focused', () => {
@@ -300,13 +349,13 @@ it('lists no rows while a phone field is focused', () => {
   act(() => {
     replyField().focus()
   })
-  const whileTyping = shown()
+  const states = [shown()]
   act(() => {
     replyField().blur()
   })
+  states.push(shown())
 
-  expect(whileTyping).toEqual(foldedAway)
-  expect(shown()).toEqual(rowsOnly)
+  expect(states).toEqual([foldedAway, rowsOnly])
 })
 
 it.each([

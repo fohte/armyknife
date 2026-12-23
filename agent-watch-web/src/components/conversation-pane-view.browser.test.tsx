@@ -6,7 +6,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
 import { ConversationPaneView } from '#components/conversation-pane-view'
-import { sessionWaitingForCritReview } from '#components/pending-cards-fixtures.test'
+import {
+  sampleTodo,
+  sessionWaitingForCritReview,
+} from '#components/pending-cards-fixtures.test'
 import type { ChatItem, PendingCard, SessionActions } from '#types'
 
 let container: HTMLDivElement
@@ -320,23 +323,15 @@ const readingMessages: ChatItem[] = Array.from({ length: 30 }, (_, index) => ({
   text: `Sample message ${String(index)}`,
 }))
 
-function waitingTodo(seq: number): PendingCard {
+function waitingTodo(seq: number) {
+  return sampleTodo(parent, seq)
+}
+
+function readingState(scroll: HTMLDivElement, readingAt: number) {
   return {
-    sessionId: parent.id,
-    sessionTitle: parent.title,
-    own: true,
-    item: {
-      type: 'todo',
-      seq,
-      title: `Sample to-do ${String(seq)}`,
-      detail: null,
-      folded: false,
-      addedFolded: false,
-      completed: false,
-      resolution: null,
-      createdAt: '2026-01-01T00:00:00Z',
-      comment: null,
-    },
+    rows: container.querySelectorAll('.pending-card-row').length,
+    scrolledUp: readingAt < scroll.scrollHeight - scroll.clientHeight - 24,
+    scrollTop: scroll.scrollTop,
   }
 }
 
@@ -414,9 +409,11 @@ it('keeps the reading position when rows arrive during a load of older messages'
   })
   await nextFrames()
 
-  expect(container.querySelectorAll('.pending-card-row').length).toBe(1)
-  expect(readingAt).toBeLessThan(scroll.scrollHeight - scroll.clientHeight - 24)
-  expect(scroll.scrollTop).toBe(readingAt)
+  expect(readingState(scroll, readingAt)).toEqual({
+    rows: 1,
+    scrolledUp: true,
+    scrollTop: readingAt,
+  })
 })
 
 it('keeps Question shortcuts active while only the rows are listed', async () => {
