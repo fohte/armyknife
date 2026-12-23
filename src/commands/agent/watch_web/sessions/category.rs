@@ -70,10 +70,12 @@ pub(super) fn category_with_blockers(
     if category_with_failure != category {
         return category_with_failure;
     }
-    if waiting_blocker_count > 0 && !needs_action {
-        SessionCategory::Later
-    } else {
+    if waiting_blocker_count == 0 {
         category
+    } else if needs_action {
+        SessionCategory::NeedsAction
+    } else {
+        SessionCategory::Later
     }
 }
 
@@ -119,7 +121,6 @@ pub(super) fn categories_with_blockers(
 pub(super) struct TodoLaterCategoryContext<'a> {
     pub(super) turn: Option<UserTurnKind>,
     pub(super) needs_action: bool,
-    pub(super) has_unanswered_todo: bool,
     pub(super) has_folded_todo: bool,
     pub(super) has_running_background_task: bool,
     pub(super) agent_status_state: Option<AgentStatusState>,
@@ -138,19 +139,15 @@ pub(super) fn categories_for_with_todo_later(
         context.has_running_background_task,
         context.agent_status_state,
     );
-    let category = if context.has_unanswered_todo {
-        SessionCategory::NeedsAction
-    } else {
-        category_for_with_later(
-            session,
-            context.turn,
-            context.needs_action,
-            context.has_running_background_task,
-            context.agent_status_state,
-            context.state,
-            context.now,
-        )
-    };
+    let category = category_for_with_later(
+        session,
+        context.turn,
+        context.needs_action,
+        context.has_running_background_task,
+        context.agent_status_state,
+        context.state,
+        context.now,
+    );
     let has_only_folded_todos = context.has_folded_todo
         && !context.needs_action
         && context.turn.is_none()
@@ -643,44 +640,48 @@ mod tests {
     }
 
     #[rstest]
-    #[case::unanswered_todo(
-        true,
-        false,
-        (SessionCategory::NeedsAction, SessionCategory::Waiting)
-    )]
-    #[case::unanswered_proposal(
-        false,
-        true,
-        (SessionCategory::NeedsAction, SessionCategory::NeedsAction)
-    )]
-    fn waiting_status_with_unanswered_items_needs_action(
-        #[case] has_unanswered_todo: bool,
-        #[case] needs_action: bool,
-        #[case] expected: (SessionCategory, SessionCategory),
+    #[case::before_the_deadline(Some(3_000), false, 1_000, SessionCategory::Later)]
+    #[case::until_activity(None, true, 1_000, SessionCategory::Later)]
+    #[case::deadline_passed(Some(1_500), false, 1_000, SessionCategory::NeedsAction)]
+    #[case::activity_since(Some(3_000), false, 1_800, SessionCategory::NeedsAction)]
+    fn later_takes_unanswered_items_out_of_needs_action(
+        #[case] later_until: Option<i64>,
+        #[case] until_activity: bool,
+        #[case] updated_at: i64,
+        #[case] expected: SessionCategory,
     ) {
+        let at = |seconds| Utc.timestamp_opt(seconds, 0).unwrap();
         let mut session = session(SessionStatus::Stopped);
-        session.agent_status = Some(AgentStatus {
-            kind: "fixture_waiting_status".to_string(),
-            note: "Waiting for external work.".to_string(),
-            set_at: None,
-            wait: None,
-        });
+        session.updated_at = at(updated_at);
+        let state = store::WatchWebSessionState {
+            session_id: session.session_id.clone(),
+            later_until: later_until.map(at),
+            activity_snapshot: Some(at(1_000)),
+            until_activity,
+            blocker_later_disabled: false,
+            until_done_task_id: None,
+            until_done_targets: None,
+            until_done_registered_at: None,
+            is_today: false,
+            is_compacting: false,
+            restart_when_idle: false,
+            primary_task_id: None,
+        };
 
         assert_eq!(
             categories_for_with_todo_later(
                 &session,
                 TodoLaterCategoryContext {
                     turn: None,
-                    needs_action,
-                    has_unanswered_todo,
+                    needs_action: true,
                     has_folded_todo: false,
                     has_running_background_task: false,
-                    agent_status_state: Some(AgentStatusState::Waiting),
-                    state: None,
-                    now: Utc.timestamp_opt(2_000, 0).unwrap(),
+                    agent_status_state: None,
+                    state: Some(&state),
+                    now: at(2_000),
                 },
             ),
-            expected,
+            (expected, SessionCategory::NeedsAction),
         );
     }
 

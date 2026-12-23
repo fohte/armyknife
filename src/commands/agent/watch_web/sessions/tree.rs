@@ -227,7 +227,6 @@ pub(super) async fn session_tree<S: SessionSource>(
                 TodoLaterCategoryContext {
                     turn,
                     needs_action,
-                    has_unanswered_todo: todo_title.is_some(),
                     has_folded_todo,
                     has_running_background_task,
                     agent_status_state,
