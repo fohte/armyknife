@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1219](https://github.com/fohte/armyknife/compare/v0.1.1218...v0.1.1219) (2026-12-23)
+
+
+### Bug Fixes
+
+* **agent:** drop answered permissions and questions from the waiting list ([#3047](https://github.com/fohte/armyknife/issues/3047)) ([14d0c1a](https://github.com/fohte/armyknife/commit/14d0c1a9bea0902c8971bd278714a42a353672c4))
+
 ## [0.1.1218](https://github.com/fohte/armyknife/compare/v0.1.1217...v0.1.1218) (2026-12-23)
 
 
