@@ -165,6 +165,10 @@ pub(super) async fn set_later(
                     tracing::warn!(%error, session_id = %id, "failed to resolve an already-stopped AskUserQuestion");
                     LaterError::new(StatusCode::BAD_GATEWAY)
                 })?;
+            // A cached view can hold changes requested before this registration.
+            if let Some(enrichment) = &state.enrichment {
+                enrichment.seed_approvals(&task.id, approval_views);
+            }
             // Registering again moves the time changes requested are counted from.
             save_later_after_until_done(state, id, &task.id, &targets, fresh_primary.updated_at)
                 .map_err(LaterError::from)?;
