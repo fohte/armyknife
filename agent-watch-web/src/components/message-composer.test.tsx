@@ -3,6 +3,10 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { MessageComposer } from '#components/message-composer'
+import {
+  selectWebUiTab,
+  SessionTabHarness,
+} from '#components/session-view-tab-fixtures.test'
 import type { SkillSuggestion } from '#types'
 
 let container: HTMLDivElement
@@ -80,11 +84,21 @@ function ComposerHarness({
   )
 }
 
-function renderFreshComposer(props: Parameters<typeof ComposerHarness>[0]) {
+function renderFreshComposer(
+  props: Parameters<typeof ComposerHarness>[0],
+  withSessionTabs = false,
+) {
   act(() => root?.unmount())
   root = createRoot(container)
   act(() => {
-    root?.render(<ComposerHarness {...props} />)
+    const composer = <ComposerHarness {...props} />
+    root?.render(
+      withSessionTabs ? (
+        <SessionTabHarness>{composer}</SessionTabHarness>
+      ) : (
+        composer
+      ),
+    )
   })
 }
 
@@ -746,6 +760,36 @@ it('dismisses an open skill list with Escape', () => {
     forwardedKeys: onKeyDown.mock.calls.map(([event]) => event.key),
   })
   expect(snapshot()).toEqual({ visibleOptions: 0, forwardedKeys: [] })
+})
+
+it('leaves skill suggestions open when Escape is pressed on a web UI tab', async () => {
+  renderFreshComposer(
+    {
+      engine: 'claude',
+      skills: skillSuggestions,
+    },
+    true,
+  )
+  const textarea = requireElement(
+    container.querySelector<HTMLTextAreaElement>('textarea'),
+  )
+  setTextareaValue(textarea, 'Run /de')
+  await selectWebUiTab(container)
+
+  const event = new KeyboardEvent('keydown', {
+    key: 'Escape',
+    bubbles: true,
+    cancelable: true,
+  })
+  act(() => {
+    document.body.dispatchEvent(event)
+  })
+
+  const snapshot = () => ({
+    visibleOptions: container.querySelectorAll('[role="option"]').length,
+    defaultPrevented: event.defaultPrevented,
+  })
+  expect(snapshot()).toEqual({ visibleOptions: 1, defaultPrevented: false })
 })
 
 it('does not restore an old cursor after selecting an unchanged skill', () => {
