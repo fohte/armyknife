@@ -1,0 +1,102 @@
+.command-popover {
+  z-index: 50;
+}
+
+.command-frame {
+  display: flex;
+  box-sizing: border-box;
+  width: 400px;
+  min-height: 30px;
+  align-items: center;
+  border: 1px solid var(--aw-border-control);
+  background: var(--aw-bg-popover);
+  color: var(--aw-text-muted);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 45%);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.command-frame[data-ended] {
+  width: max-content;
+}
+
+.command-frame-directory {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  padding-left: 12px;
+  text-overflow: ellipsis;
+}
+
+.command-frame-status,
+.command-frame button {
+  display: inline-flex;
+  min-height: 30px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+}
+
+.command-frame button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--aw-text-body);
+  font: inherit;
+  cursor: pointer;
+}
+
+.command-frame .command-frame-run {
+  color: var(--aw-text-primary);
+}
+
+.command-frame-count {
+  padding: 0 6px;
+  color: var(--aw-text-primary);
+}
+
+.command-frame .command-frame-cancel {
+  padding: 0 12px;
+  background: var(--aw-text-primary);
+  color: var(--aw-bg-app);
+  font-weight: 700;
+}
+
+.command-frame-status {
+  color: var(--aw-color-error);
+}
+
+.command-frame[data-ended] .command-frame-status {
+  padding-left: 12px;
+}
+
+.command-frame-status[data-status='running'] {
+  color: var(--aw-color-working);
+}
+
+.command-frame-status[data-status='running'] svg {
+  animation: code-block-spin 1s linear infinite;
+}
+
+.command-frame-status[data-status='succeeded'] {
+  color: var(--aw-color-success);
+}
+
+/* The sheet draws the border and the background on a phone. */
+.mobile-sheet .command-frame {
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 0;
+  border: 0;
+  box-shadow: none;
+  font-size: 13px;
+}
+
+.mobile-sheet .command-frame-status,
+.mobile-sheet .command-frame button {
+  min-height: 44px;
+}

@@ -1,0 +1,115 @@
+import type { Meta, StoryObj } from '@storybook/react-vite'
+
+import type { CodeBlockRunState } from '#components/code-block-toolbar'
+import { CommandFrame } from '#components/command-frame'
+import { MobileSheet } from '#components/mobile-sheet'
+
+const run = (state: CodeBlockRunState) => ({
+  state,
+  onRun: () => undefined,
+  onCancel: () => undefined,
+})
+
+const meta = {
+  component: CommandFrame,
+  args: {
+    cwd: '~/src/example/service',
+    run: run({ status: 'idle' }),
+    copyStatus: 'idle',
+    onCopy: () => undefined,
+  },
+} satisfies Meta<typeof CommandFrame>
+
+export default meta
+type Story = StoryObj<typeof meta>
+
+const phone: Pick<Story, 'decorators' | 'parameters'> = {
+  parameters: { viewport: { defaultViewport: 'mobile1' } },
+  decorators: [
+    (Story) => (
+      <div
+        className="story-mobile-layout"
+        data-layout="mobile"
+        style={{ width: 390, height: 844, position: 'relative' }}
+      >
+        <MobileSheet label="Command" onClose={() => undefined}>
+          <Story />
+        </MobileSheet>
+      </div>
+    ),
+  ],
+}
+
+export const Idle: Story = {
+  name: 'The frame names the directory and offers Run and Copy',
+}
+
+export const IPhoneIdle: Story = {
+  ...phone,
+  name: 'The sheet names the directory and offers Run and Copy',
+}
+
+export const Counting: Story = {
+  name: 'The frame counts down and offers only Cancel',
+  args: {
+    run: run({ status: 'counting', seconds: 3, cwd: '~/src/example/service' }),
+  },
+}
+
+export const IPhoneCounting: Story = {
+  ...Counting,
+  ...phone,
+  name: 'The sheet counts down and offers only Cancel',
+}
+
+export const Running: Story = {
+  name: 'The frame shows the elapsed time while the command runs',
+  args: { run: run({ status: 'running', elapsedSeconds: 2 }) },
+}
+
+export const IPhoneRunning: Story = {
+  ...Running,
+  ...phone,
+  name: 'The sheet shows the elapsed time while the command runs',
+}
+
+export const Succeeded: Story = {
+  name: 'The frame of a command that ran offers its output and another run',
+  args: {
+    run: run({ status: 'succeeded', onShowOutput: () => undefined }),
+  },
+}
+
+export const IPhoneSucceeded: Story = {
+  ...Succeeded,
+  ...phone,
+  name: 'The sheet of a command that ran offers its output and another run',
+}
+
+export const Failed: Story = {
+  name: 'The frame shows the exit code of a failed run',
+  args: {
+    run: run({
+      status: 'failed',
+      exitCode: 1,
+      onShowOutput: () => undefined,
+    }),
+  },
+}
+
+export const IPhoneFailed: Story = {
+  ...Failed,
+  ...phone,
+  name: 'The sheet shows the exit code of a failed run',
+}
+
+export const TimedOut: Story = {
+  name: 'The frame shows that a run timed out',
+  args: { run: run({ status: 'timedOut', onShowOutput: () => undefined }) },
+}
+
+export const IPhoneTimedOut: Story = {
+  ...TimedOut,
+  ...phone,
+  name: 'The sheet shows that a run timed out',
+}

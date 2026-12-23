@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 
-import { codeBlockCommands } from '#components/code-block-commands'
+import {
+  codeBlockCommands,
+  inlineCommand,
+} from '#components/code-block-commands'
 
 const SHELL_COMMANDS: ReadonlySet<string> = new Set(['echo', 'make', 'ls'])
 
@@ -221,4 +224,31 @@ describe('codeBlockCommands', () => {
       expect(codeBlockCommands(code, language, null)).toEqual(commands)
     },
   )
+})
+
+describe('inlineCommand', () => {
+  const commands: ReadonlySet<string> = new Set(['git', 'make', 'ls'])
+
+  it.each([
+    ['! ls', 'ls'],
+    ['$ ls', 'ls'],
+    ['! sample-tool', 'sample-tool'],
+    ['git status', 'git status'],
+    ['FOO=1 make build', 'FOO=1 make build'],
+    ['./scripts/run.sh --all', './scripts/run.sh --all'],
+    ['git', null],
+    ['./src/a.ts:12', null],
+    ['src/a.ts', null],
+    ['useState', null],
+    ['foo bar', null],
+    ['! ', null],
+  ])('reads %j as %j', (code, expected) => {
+    expect(inlineCommand(code, commands)).toEqual(expected)
+  })
+
+  it('takes only marked code until the list of commands is read', () => {
+    expect(
+      ['! ls', '$ ls', 'git status'].map((code) => inlineCommand(code, null)),
+    ).toEqual(['ls', 'ls', null])
+  })
 })

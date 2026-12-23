@@ -28,7 +28,7 @@ stderr:
 function countControls(markup: string) {
   return {
     run: markup.split('code-block-run-button').length - 1,
-    inline: markup.split('bang-command-inline').length - 1,
+    inline: markup.split('class="command-code"').length - 1,
   }
 }
 

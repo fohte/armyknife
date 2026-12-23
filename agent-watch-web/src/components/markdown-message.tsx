@@ -4,13 +4,13 @@ import { createContext, memo, useContext, useEffect } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
-import { BangCommandActions } from '#components/bang-command'
 import type {
   CommandOutputRefresh,
   CommandOutputStart,
 } from '#components/command-result-message'
 import { FileLink } from '#components/file-link'
 import { ImageLightbox } from '#components/image-lightbox'
+import { InlineCommand } from '#components/inline-command'
 import {
   InlineMarkdownAnchor,
   MarkdownAnchor,
@@ -18,6 +18,7 @@ import {
 } from '#components/markdown-anchor'
 import { useMarkdownCommandContext } from '#components/markdown-command-context'
 import {
+  InLinkContext,
   MarkdownComponentContext,
   type MarkdownComponentContextValue,
 } from '#components/markdown-component-context'
@@ -61,7 +62,6 @@ type MarkdownMessageProps = {
   // Shows the text as the title of a card, with inline syntax only. The links
   // of a `still` title cannot be pressed, so that it can go inside a button.
   asTitle?: 'link' | 'still'
-  mobile?: boolean
   sessionId?: string
   onCommandExecuted?: CommandOutputRefresh
   onCommandStarted?: CommandOutputStart
@@ -70,14 +70,10 @@ type MarkdownMessageProps = {
   highlightedLines?: LineRange | null
 }
 
-function inlineBangCommand(code: string): string | null {
-  const command = code.startsWith('! ') ? code.slice(2).trim() : ''
-  return command.length === 0 ? null : command
-}
-
 const MarkdownCode: NonNullable<Components['code']> = ({ node, ...props }) => {
   const isCodeBlock = useContext(CodeBlockContext)
-  const { commandContext, mobile } = useContext(MarkdownComponentContext)
+  const { commandContext } = useContext(MarkdownComponentContext)
+  const isInLink = useContext(InLinkContext)
   const { linkInlineCode, linkCodeBlock } = useReferenceLinks()
   const asWritten = useContext(ReferencesAsWritten)
   if (node?.tagName !== 'code') return props.children
@@ -118,26 +114,18 @@ const MarkdownCode: NonNullable<Components['code']> = ({ node, ...props }) => {
     ) : (
       <FileLink reference={fileReference}>{inlineCode}</FileLink>
     )
-  if (commandContext === undefined || text === null || isCodeBlock) return code
-  const command = inlineBangCommand(text)
-  if (command === null) return code
+  if (
+    commandContext === undefined ||
+    text === null ||
+    isInLink ||
+    isCodeBlock
+  ) {
+    return code
+  }
   return (
-    <span className="bang-command-inline">
+    <InlineCommand code={text} context={commandContext}>
       {code}
-      <BangCommandActions
-        command={command}
-        messageText={commandContext.messageText}
-        sessionTitle={commandContext.sessionTitle}
-        {...(mobile === undefined ? {} : { mobile })}
-        {...(commandContext.onCommandExecuted === undefined
-          ? {}
-          : { onCommandExecuted: commandContext.onCommandExecuted })}
-        {...(commandContext.onCommandStarted === undefined
-          ? {}
-          : { onCommandStarted: commandContext.onCommandStarted })}
-        sessionId={commandContext.sessionId}
-      />
-    </span>
+    </InlineCommand>
   )
 }
 
@@ -211,7 +199,6 @@ export const MarkdownMessage = memo(function MarkdownMessage({
   unmappedImagePathsAreLocal,
   inline = false,
   asTitle,
-  mobile = false,
   sessionId,
   onCommandExecuted,
   onCommandStarted,
@@ -221,7 +208,7 @@ export const MarkdownMessage = memo(function MarkdownMessage({
   const { remarkReferenceLinks } = useReferenceLinks()
   const inheritedMarkdownContext = useContext(MarkdownComponentContext)
   const inheritedCommandContext = useMarkdownCommandContext()
-  // A title offers no `! command` to run.
+  // A title offers no command to run.
   const commandSessionId =
     asTitle === undefined
       ? (sessionId ?? inheritedCommandContext?.sessionId)
@@ -258,7 +245,6 @@ export const MarkdownMessage = memo(function MarkdownMessage({
       unmappedImagePathsAreLocal ??
       inheritedMarkdownContext.unmappedImagePathsAreLocal ??
       true,
-    mobile,
     ...(sessionLinks.onSelectMessage === undefined
       ? {}
       : { onSelectMessage: sessionLinks.onSelectMessage }),
