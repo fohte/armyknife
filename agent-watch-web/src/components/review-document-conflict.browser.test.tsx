@@ -849,7 +849,7 @@ it('opens the phone draft comparison from a PR conflict toast', async () => {
     comparison: {
       title: 'Compare with the latest',
       subtitle:
-        'Yours is what you have in this panel. Latest is the file the agent saved at <time>.',
+        'Yours is what you have here. Latest is the file the agent saved at <time>.',
       rows: [
         {
           field: 'title',
@@ -1038,7 +1038,7 @@ it('keeps a loaded comparison visible when a focus refresh fails', async () => {
   expect(snapshot()).toEqual({
     title: 'Compare with the latest',
     subtitle:
-      'Yours is what you have in this panel. Latest is the file the agent saved at <time>.',
+      'Yours is what you have here. Latest is the file the agent saved at <time>.',
     rows: ['title', 'unchanged', 'Body'],
     status:
       'Could not refresh the latest draft. Showing the last successfully loaded version: The latest draft request failed.',
