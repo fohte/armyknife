@@ -256,20 +256,18 @@
 }
 
 .chat-proposal-card--pending .chat-proposal-actions .aw-button--outline,
-.chat-todo-card--pending .chat-todo-reject,
-.chat-todo-card--pending .chat-todo-later {
+.chat-todo-card--pending .chat-todo-reject {
   border-color: var(--aw-border-control);
+  color: var(--aw-text-body);
+}
+
+.chat-todo-card--pending .chat-todo-later {
   color: var(--aw-text-body);
 }
 
 .chat-proposal-card--pending .chat-proposal-hint {
   color: var(--aw-text-secondary);
   font-size: 11.5px;
-}
-
-.chat-proposal-card--pending[data-mobile='true'] .chat-proposal-comment,
-.chat-todo-card--pending[data-mobile='true'] .chat-todo-comment {
-  font-size: 16px;
 }
 
 .chat-proposal-card--pending[data-mobile='true'] .chat-proposal-footer {
