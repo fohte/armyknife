@@ -74,6 +74,10 @@ const NavSessionRow = memo(function NavSessionRow({
           onSelectSession(session.id)
         }}
       >
+        {collapsed === undefined ? (
+          // As wide as the fold button, to line up with the rows that have one.
+          <span className="nav-row-caret" aria-hidden="true" />
+        ) : null}
         <SessionStatus session={session} />
         <span className="nav-row-title" title={session.title}>
           {session.title}

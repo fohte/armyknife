@@ -118,7 +118,7 @@ it.each([
   },
 )
 
-it('hides the phone composer while editing a pending card and restores it when the sheet closes', async () => {
+it('hides the phone composer while a card comment is typed and restores it when the keyboard closes', async () => {
   const pendingTodo: PendingCard = {
     sessionId: parent.id,
     sessionTitle: parent.title,
@@ -166,10 +166,10 @@ it('hides the phone composer while editing a pending card and restores it when t
   })
   const hiddenWhileEditing =
     container.querySelector('.conversation-composer') === null
-  await act(async () => {
-    await userEvent.click(
-      requireElement(document.querySelector('.pending-cards-close')),
-    )
+  act(() => {
+    requireElement(
+      document.querySelector<HTMLTextAreaElement>('.chat-todo-comment'),
+    ).blur()
   })
 
   function getComposerState() {
@@ -312,7 +312,7 @@ it.each([
       }
     }
     expect(getRenderedPendingState()).toEqual({
-      line: '1 waiting for you1 to-do▾',
+      line: '1 waiting for you1 to-doHide ▾',
       reviewCount: 1,
     })
   },

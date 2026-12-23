@@ -401,7 +401,9 @@ it("opens a file of another session's waiting card and keeps the list on Esc", a
   ])
 })
 
-it('opens a file from the phone sheet of waiting cards without closing it', async () => {
+it('opens a file from the phone list of waiting cards without closing it', async () => {
+  // The list opens upward from the line.
+  container.style.paddingTop = 'calc(100dvh - 80px)'
   root.render(
     <ReferencedFilesProvider>
       <MarkdownSessionLinksProvider sessions={[]} isMobile>

@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 
 import type { HistoryMode, SessionHistoryState } from '#session-history'
 import type { Session } from '#types'
@@ -36,12 +42,22 @@ function subscribeToFocus(listener: () => void) {
   }
 }
 
-// Stands in for "the phone keyboard is up", which browsers do not report.
-export function useTextFieldFocused(enabled: boolean) {
+// Where the focused text field is, relative to the container. A focused field
+// stands in for "the phone keyboard is up", which browsers do not report.
+export function useFocusedTextField(
+  enabled: boolean,
+  containerRef: RefObject<HTMLElement | null>,
+): 'inside' | 'outside' | null {
   return useSyncExternalStore(
     subscribeToFocus,
-    () => enabled && isEditableElement(document.activeElement),
-    () => false,
+    () => {
+      const focused = document.activeElement
+      if (!enabled || !isEditableElement(focused)) return null
+      return containerRef.current?.contains(focused) === true
+        ? 'inside'
+        : 'outside'
+    },
+    () => null,
   )
 }
 
