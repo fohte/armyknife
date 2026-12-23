@@ -183,6 +183,41 @@ it('hides unavailable session details', () => {
   )
 })
 
+// The pointer pauses beside the link, in the gap before the card, where Base UI
+// takes it to be heading elsewhere.
+it('keeps the card open while the pointer pauses on its way to it', async () => {
+  container.style.padding = '300px'
+  render(<SessionLink session={linkedSession}>sample-session</SessionLink>)
+  const link = renderedLink()
+  await hover(link, 250)
+  const card = document.querySelector('.reference-card')
+  if (card === null) throw new Error('Expected the session detail card')
+
+  const linkRect = link.getBoundingClientRect()
+  const containerRect = container.getBoundingClientRect()
+  const gapY =
+    card.getBoundingClientRect().bottom <= linkRect.top
+      ? linkRect.top - 4
+      : linkRect.bottom + 4
+  await act(async () => {
+    await userEvent.hover(container, {
+      position: {
+        x: linkRect.right + 40 - containerRect.left,
+        y: gapY - containerRect.top,
+      },
+    })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  })
+  const inGap = cardText()
+  await hover(document.querySelector('.reference-card') ?? container, 400)
+
+  const getActual = () => ({ inGap, onCard: cardText() })
+  expect(getActual()).toEqual({
+    inGap: expectedCardText,
+    onCard: expectedCardText,
+  })
+})
+
 it('shortens a long repository owner while keeping its name visible', async () => {
   render(
     <SessionLink
