@@ -143,7 +143,8 @@ export function PendingCards({
     onRequestedKeyHandled,
     onRequested: (key) => {
       if (isOnlyLater) setLaterShown(true)
-      else unfold()
+      // Also for later rows: a stale fold would hide one taken back from later.
+      unfold()
       setOpen(true)
       setSelectionKey(key)
     },
@@ -185,7 +186,8 @@ export function PendingCards({
   // Answering the last waiting item folds the later ones. This reads every
   // card, so that a failed answer finds its row still open.
   useEffect(() => {
-    if (!hasWaiting && (!laterShown || isEmpty)) setOpen(false)
+    // `open &&` keeps a row requested in this same commit from being closed again.
+    if (open && !hasWaiting && (!laterShown || isEmpty)) setOpen(false)
   }, [hasWaiting, isEmpty, laterShown, open])
 
   useEffect(() => {
@@ -328,7 +330,7 @@ export function PendingCards({
             document.activeElement.blur()
           }
           if (isOnlyLater) setLaterShown(true)
-          else unfold()
+          unfold()
         }}
       >
         <span className="pending-cards-dot" aria-hidden="true" />

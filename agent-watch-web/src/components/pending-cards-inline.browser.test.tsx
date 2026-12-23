@@ -529,3 +529,51 @@ it('scrolls inside the rows past four tenths of the screen', () => {
     scrolls: true,
   })
 })
+
+it.each([
+  {
+    name: 'from the line',
+    showLater: () => click('.pending-cards-line'),
+    opened: 0,
+  },
+  {
+    name: 'by a request',
+    showLater: () => {
+      render({
+        cards: [todo(1, { folded: true })],
+        requestedKey: pendingCardKey(session.id, 'todo', 1),
+      })
+      return Promise.resolve()
+    },
+    opened: 1,
+  },
+])(
+  'keeps an item listed that is taken back from later shown $name',
+  async ({ showLater, opened }) => {
+    render({ cards: [todo(1)] })
+    await click('.pending-cards-line')
+    render({ cards: [todo(1, { folded: true })] })
+    await showLater()
+    render({ cards: [todo(1)] })
+
+    expect(shown()).toEqual({
+      line: '|1 waiting for you|1 to-do|Hide ▾',
+      rows: ['Sample to-do 1'],
+      opened,
+    })
+  },
+)
+
+it('folds once Later is pressed on the one waiting item', async () => {
+  render({
+    cards: [todo(1)],
+    onAction: () => {
+      render({ cards: [todo(1, { folded: true })] })
+      return Promise.resolve(true)
+    },
+  })
+  await click('.pending-card-row-trigger')
+  await click('.chat-todo-later')
+
+  expect(shown()).toEqual(laterFolded)
+})
