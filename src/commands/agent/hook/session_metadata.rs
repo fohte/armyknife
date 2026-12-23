@@ -1,13 +1,10 @@
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use serde_json::Value;
 
-use super::super::transcript::claude_assistant_model;
+use super::super::transcript::{last_record, latest_claude_model};
 use super::super::types::{Engine, HookEvent, HookInput};
 
-const TRANSCRIPT_CHUNK_SIZE: usize = 16 * 1024;
 const MAX_CODEX_EFFORT_SCAN_BYTES: u64 = 1024 * 1024;
 
 #[derive(Debug, Default)]
@@ -88,70 +85,15 @@ pub(super) fn collect(
     }
 }
 
-fn latest_claude_model(path: &Path) -> Option<String> {
-    claude_assistant_model(&last_record(path, "assistant")?).map(str::to_owned)
-}
-
 fn latest_codex_effort(path: &Path) -> Option<String> {
-    last_record_with_limit(path, "turn_context", Some(MAX_CODEX_EFFORT_SCAN_BYTES))?
-        .get("payload")?
-        .get("effort")
-        .and_then(Value::as_str)
-        .filter(|effort| !effort.is_empty())
-        .map(str::to_owned)
-}
-
-fn last_record(path: &Path, expected_type: &str) -> Option<Value> {
-    last_record_with_limit(path, expected_type, None)
-}
-
-fn last_record_with_limit(
-    path: &Path,
-    expected_type: &str,
-    max_scan_bytes: Option<u64>,
-) -> Option<Value> {
-    let mut file = File::open(path).ok()?;
-    let mut remaining = file.seek(SeekFrom::End(0)).ok()?;
-    let scan_start = max_scan_bytes.map_or(0, |limit| remaining.saturating_sub(limit));
-    let mut carry = Vec::new();
-
-    while remaining > scan_start {
-        let start = remaining
-            .saturating_sub(TRANSCRIPT_CHUNK_SIZE as u64)
-            .max(scan_start);
-        let mut chunk = vec![0; usize::try_from(remaining - start).ok()?];
-        file.seek(SeekFrom::Start(start)).ok()?;
-        file.read_exact(&mut chunk).ok()?;
-        chunk.extend_from_slice(&carry);
-
-        let mut lines = chunk.split(|byte| *byte == b'\n').collect::<Vec<_>>();
-        if start > 0 {
-            if start > scan_start {
-                carry = lines.first()?.to_vec();
-                lines.remove(0);
-            } else {
-                carry.clear();
-                if scan_start > 0 {
-                    lines.remove(0);
-                }
-            }
-        } else {
-            carry.clear();
-        }
-
-        for line in lines.into_iter().rev().filter(|line| !line.is_empty()) {
-            let Ok(value) = serde_json::from_slice::<Value>(line) else {
-                continue;
-            };
-            if value.get("type").and_then(Value::as_str) == Some(expected_type) {
-                return Some(value);
-            }
-        }
-
-        remaining = start;
-    }
-
-    None
+    last_record(path, Some(MAX_CODEX_EFFORT_SCAN_BYTES), |record| {
+        record.get("type").and_then(Value::as_str) == Some("turn_context")
+    })?
+    .get("payload")?
+    .get("effort")
+    .and_then(Value::as_str)
+    .filter(|effort| !effort.is_empty())
+    .map(str::to_owned)
 }
 
 #[cfg(test)]

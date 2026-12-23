@@ -1,7 +1,5 @@
 import '#components/review-document-panel.css'
 
-import { Maximize2 } from 'lucide-react'
-
 import type { ReviewDocumentResponse } from '#components/conversation-pane-response'
 import { MarkdownEditor } from '#components/markdown-editor'
 import {
@@ -36,7 +34,6 @@ type ReviewDocumentPanelProps = {
   isMobile?: boolean
   canSave?: boolean
   canFinish?: boolean
-  onOpenFocus?: () => void
   baseDocument?: ReviewDocumentResponse | null
   frontmatter: JsonValue
   body: string
@@ -77,7 +74,6 @@ export function ReviewDocumentPanel({
   isMobile = false,
   canSave = true,
   canFinish = true,
-  onOpenFocus = () => undefined,
   baseDocument = null,
   frontmatter,
   body,
@@ -290,41 +286,28 @@ export function ReviewDocumentPanel({
             >
               <div className="review-document-body-heading">
                 <h2>BODY</h2>
-                <div className="review-document-body-toolbar">
-                  {isMobile ? null : (
-                    <button
-                      aria-label="Open draft full width"
-                      className="review-document-full-width"
-                      type="button"
-                      onClick={onOpenFocus}
-                    >
-                      <Maximize2 aria-hidden="true" size={13} />
-                      <span>Full width</span>
-                    </button>
-                  )}
-                  <div
-                    className="review-document-view-toggle"
-                    aria-label="Body view"
+                <div
+                  className="review-document-view-toggle"
+                  aria-label="Body view"
+                >
+                  <button
+                    aria-pressed={view === 'preview'}
+                    type="button"
+                    onClick={() => {
+                      onViewChange('preview')
+                    }}
                   >
-                    <button
-                      aria-pressed={view === 'preview'}
-                      type="button"
-                      onClick={() => {
-                        onViewChange('preview')
-                      }}
-                    >
-                      Preview
-                    </button>
-                    <button
-                      aria-pressed={view === 'edit'}
-                      type="button"
-                      onClick={() => {
-                        onViewChange('edit')
-                      }}
-                    >
-                      Edit
-                    </button>
-                  </div>
+                    Preview
+                  </button>
+                  <button
+                    aria-pressed={view === 'edit'}
+                    type="button"
+                    onClick={() => {
+                      onViewChange('edit')
+                    }}
+                  >
+                    Edit
+                  </button>
                 </div>
               </div>
               <div className="review-document-body-columns">

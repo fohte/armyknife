@@ -12,6 +12,13 @@ export type NavRow =
     }
   | { type: 'more'; key: string; depth: number; count: number }
   | { type: 'less'; key: string; depth: number }
+  | {
+      type: 'delegates'
+      parentId: string
+      depth: number
+      count: number
+      expanded: boolean
+    }
 
 export type NavRepository = {
   key: string
@@ -28,6 +35,8 @@ export type NavSessionTreeOptions = {
   collapsedRepositories: ReadonlySet<string>
   collapsedParents: ReadonlySet<string>
   expandedMores: ReadonlySet<string>
+  // Parents whose "N delegates" row is expanded.
+  expandedDelegates: ReadonlySet<string>
 }
 
 type NavNode = {
@@ -164,21 +173,56 @@ function openRow(node: NavNode, depth: number): NavRow {
   }
 }
 
+function foldsAsDelegate(node: NavNode, options: NavSessionTreeOptions) {
+  return (
+    node.session.isDelegate === true &&
+    // The rank covers descendants too.
+    node.rank !== CATEGORY_RANK.needs_action &&
+    findNode([node], options.openSession?.id) === undefined
+  )
+}
+
 function siblingRows(
   nodes: readonly NavNode[],
   depth: number,
   moreKey: string,
   showAll: boolean,
   options: NavSessionTreeOptions,
+  // Undefined for the rows of a repository, where delegates do not fold.
+  parentId?: string,
 ): NavRow[] {
   const hidden = showAll ? [] : nodes.filter((node) => !node.fresh)
   const hiddenSize = hidden.reduce((size, node) => size + node.size, 0)
   const expanded = options.expandedMores.has(moreKey)
+  const delegates =
+    showAll || parentId === undefined
+      ? []
+      : nodes.filter((node) => node.fresh && foldsAsDelegate(node, options))
   const rows = nodes
-    .filter((node) => expanded || !hidden.includes(node))
+    .filter(
+      (node) =>
+        !delegates.includes(node) && (expanded || !hidden.includes(node)),
+    )
     .flatMap((node) =>
       nodeRows(node, depth, showAll || hidden.includes(node), options),
     )
+  if (parentId !== undefined && delegates.length > 0) {
+    const listed = options.expandedDelegates.has(parentId)
+    rows.push({
+      type: 'delegates',
+      parentId,
+      depth,
+      count: delegates.length,
+      expanded: listed,
+    })
+    if (listed) {
+      rows.push(
+        ...delegates.flatMap((node) =>
+          nodeRows(node, depth + 1, false, options),
+        ),
+      )
+    }
+  }
   if (expanded) {
     if (hiddenSize > 0) rows.push({ type: 'less', key: moreKey, depth })
     return rows
@@ -203,6 +247,7 @@ function childRows(
     `parent:${parent.session.id}`,
     showAll,
     options,
+    parent.session.id,
   )
 }
 

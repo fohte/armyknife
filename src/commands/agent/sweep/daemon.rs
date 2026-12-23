@@ -6,10 +6,12 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::thread;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use tokio::sync::mpsc;
+use tokio::time::Instant;
 use tracing::Instrument;
 
 use super::super::bg_tasks;
@@ -33,6 +35,10 @@ mod followups;
 mod jobs;
 mod subscriptions;
 
+/// The hooks write the session store several times a second, and each wake has
+/// a cost of its own, however few changes it takes in.
+const STORE_CHANGE_WINDOW: Duration = Duration::from_secs(5);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Event {
     StoreChanged,
@@ -51,7 +57,7 @@ struct Daemon {
     config: Config,
     dry_run: bool,
     /// `None` when auto-pause is off.
-    pause_timeout: Option<std::time::Duration>,
+    pause_timeout: Option<Duration>,
     /// Session store revision that `schedule` is up to date with.
     revision: i64,
     /// Set while the store may hold changes that `schedule` has not taken in.
@@ -167,22 +173,7 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
                 after(Utc::now(), RETRY_AFTER)
             }
         };
-        // The daemon holds a sender, so the channel never closes.
-        let first = match wake_at {
-            // shortcut: this timer stops while the machine sleeps, so a
-            // deadline can be acted on late; wait on a wall-clock timer if
-            // that starts to matter.
-            Some(wake_at) => tokio::time::timeout(
-                (wake_at - Utc::now()).to_std().unwrap_or_default(),
-                received.recv(),
-            )
-            .await
-            .ok()
-            .flatten(),
-            None => received.recv().await,
-        };
-        woken_by.extend(first);
-        woken_by.extend(std::iter::from_fn(|| received.try_recv().ok()));
+        woken_by.extend(next_events(&mut received, wake_at).await);
         // Here, between passes, so that none is cut off.
         if woken_by.contains(&Event::ExecutableReplaced) {
             let span = tracing::info_span!("agent.sweep", run_id = %short_run_id());
@@ -196,6 +187,44 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
             return Err(error).context("restarting as the replaced executable");
         }
     }
+}
+
+/// Waits until there is a reason to wake, and returns the events received by
+/// then, which are none when `wake_at` came first. Store changes are gathered
+/// for up to `STORE_CHANGE_WINDOW`; `wake_at` or any other event ends the wait
+/// at once.
+async fn next_events(
+    received: &mut mpsc::UnboundedReceiver<Event>,
+    wake_at: Option<DateTime<Utc>>,
+) -> Vec<Event> {
+    // shortcut: this timer stops while the machine sleeps, so a deadline can be
+    // acted on late; wait on a wall-clock timer if that starts to matter.
+    let deadline =
+        wake_at.map(|at| Instant::now() + (at - Utc::now()).to_std().unwrap_or_default());
+    let mut until = deadline;
+    let mut events = Vec::new();
+    loop {
+        let event = match until {
+            Some(until) => tokio::time::timeout_at(until, received.recv())
+                .await
+                .ok()
+                .flatten(),
+            // The daemon holds a sender, so the channel never closes.
+            None => received.recv().await,
+        };
+        let Some(event) = event else { break };
+        let store_changed = event == Event::StoreChanged;
+        events.push(event);
+        if !store_changed {
+            break;
+        }
+        if events.len() == 1 {
+            let window_end = Instant::now() + STORE_CHANGE_WINDOW;
+            until = Some(deadline.map_or(window_end, |deadline| deadline.min(window_end)));
+        }
+    }
+    events.extend(std::iter::from_fn(|| received.try_recv().ok()));
+    events
 }
 
 /// Sends `Event::ExecutableReplaced` once the file at `executable` is replaced,
@@ -469,7 +498,6 @@ impl Daemon {
 mod tests {
     use std::fs;
     use std::path::Path;
-    use std::time::Duration;
 
     use chrono::TimeZone;
     use rstest::rstest;
@@ -556,6 +584,66 @@ mod tests {
         let event = tokio::time::timeout(Duration::from_secs(10), received.recv()).await;
 
         assert_eq!(event.ok().flatten(), Some(Event::ExecutableReplaced));
+    }
+
+    #[rstest]
+    #[case::only_store_changes(None, None, vec![Event::StoreChanged; 4], 5)]
+    #[case::deadline_during_the_window(Some(2), None, vec![Event::StoreChanged; 2], 2)]
+    #[case::deadline_after_the_window(Some(60), None, vec![Event::StoreChanged; 4], 5)]
+    #[case::other_event_during_the_window(
+        None,
+        Some(Event::Exited(4242)),
+        vec![Event::StoreChanged, Event::Exited(4242)],
+        1
+    )]
+    #[tokio::test(start_paused = true)]
+    async fn gathers_a_burst_of_store_changes_into_one_wake(
+        #[case] deadline_secs: Option<i64>,
+        #[case] other: Option<Event>,
+        #[case] expected: Vec<Event>,
+        #[case] expected_secs: u64,
+    ) {
+        let (events, mut received) = mpsc::unbounded_channel();
+        let start = Instant::now();
+        let wake_at = deadline_secs.map(|secs| Utc::now() + chrono::Duration::seconds(secs));
+        // The sender is returned to keep the channel open, as the daemon does.
+        let _sender = tokio::spawn(async move {
+            let _ = events.send(Event::StoreChanged);
+            if let Some(other) = other {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                let _ = events.send(other);
+            } else {
+                for _ in 0..3 {
+                    tokio::time::sleep(Duration::from_millis(1500)).await;
+                    let _ = events.send(Event::StoreChanged);
+                }
+            }
+            events
+        });
+
+        let woken_by = next_events(&mut received, wake_at).await;
+
+        // Rounded, as the deadline is taken from the wall clock, which is not
+        // paused.
+        let secs = start.elapsed().as_secs_f64().round() as u64;
+        assert_eq!((woken_by, secs), (expected, expected_secs));
+    }
+
+    #[rstest]
+    #[case::exit(Event::Exited(4242))]
+    #[case::exit_watch_failure(Event::ExitWatchFailed(4242))]
+    #[case::pull_request(Event::CheckPullRequest("https://example.com/pr/1".to_string()))]
+    #[case::subscription_end(Event::SubscriptionEnded("https://example.com/pr/1".to_string(), 1))]
+    #[case::replacement(Event::ExecutableReplaced)]
+    #[tokio::test(start_paused = true)]
+    async fn does_not_hold_back_an_event_that_is_not_a_store_change(#[case] event: Event) {
+        let (events, mut received) = mpsc::unbounded_channel();
+        events.send(event.clone()).expect("send event");
+        let start = Instant::now();
+
+        let woken_by = next_events(&mut received, None).await;
+
+        assert_eq!((woken_by, start.elapsed()), (vec![event], Duration::ZERO));
     }
 
     #[rstest]

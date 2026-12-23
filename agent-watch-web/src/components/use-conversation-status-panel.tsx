@@ -3,7 +3,6 @@ import { useEffect, useState } from 'react'
 import { useOptionalAsyncActionFeedback } from '#async-action-feedback'
 import { getPendingCritReviewUrl } from '#components/conversation-crit-url'
 import { ReferencesAsWritten } from '#components/markdown-reference-links'
-import { reviewDocumentBodyForSession } from '#components/review-document-operation'
 import { ReviewDocumentPanelContainer } from '#components/review-document-panel-container'
 import {
   isNewIssueDraft,
@@ -89,7 +88,6 @@ export function useConversationStatusPanel({
   const [selectedReviewDocumentId, setSelectedReviewDocumentId] = useState<
     string | null
   >(null)
-  const [isReviewFocusOpen, setReviewFocusOpen] = useState(false)
   const reviewDocuments =
     reviewDocumentSummaries?.status === 'ready'
       ? reviewDocumentSummaries.summaries
@@ -202,11 +200,6 @@ export function useConversationStatusPanel({
       current.has(id) ? current : new Set([...current, id]),
     )
   }
-  useEffect(() => {
-    if (selectedSessionTabId !== 'review-document' || isMobile) {
-      setReviewFocusOpen(false)
-    }
-  }, [isMobile, selectedSessionTabId])
   const statusPanelTabs: readonly SessionStatusPanelTab[] = [
     ...(availableTabIds.includes('running')
       ? [
@@ -369,9 +362,6 @@ export function useConversationStatusPanel({
                           selectSessionTab('review-document')
                           if (isMobile && statusPanelOpen) onCloseStatusPanel()
                         }}
-                        onOpenFocus={() => {
-                          if (!isMobile) setReviewFocusOpen(true)
-                        }}
                       />
                     </ReferencesAsWritten>
                   )}
@@ -446,14 +436,6 @@ export function useConversationStatusPanel({
         },
       }))
       selectSessionTab(id)
-    },
-    isReviewFocusOpen,
-    reviewFocusBody: reviewDocumentBodyForSession(
-      reviewDocumentState,
-      session.id,
-    ),
-    onCloseReviewFocus: () => {
-      setReviewFocusOpen(false)
     },
     onTabChange: setActivePanelTabId,
     tabs: statusPanelTabs,

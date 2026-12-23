@@ -1,5 +1,6 @@
 import '#index.css'
 
+import { EditorView } from '@codemirror/view'
 import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -100,12 +101,10 @@ function IssueMetadataHarness({
   initialFrontmatter,
   initialView = 'edit',
   body = 'Sample issue body.',
-  onOpenFocus = () => undefined,
 }: {
   initialFrontmatter: JsonValue
   initialView?: 'edit' | 'preview'
   body?: string
-  onOpenFocus?: () => void
 }) {
   const [frontmatter, setFrontmatter] = useState(initialFrontmatter)
   const [view, setView] = useState(initialView)
@@ -128,7 +127,6 @@ function IssueMetadataHarness({
         body={body}
         labelSuggestions={['sample-ops']}
         view={view}
-        onOpenFocus={onOpenFocus}
         onFrontmatterChange={setFrontmatter}
         onViewChange={setView}
       />
@@ -915,6 +913,168 @@ afterEach(() => {
   restoreClipboard = null
   vi.useRealTimers()
   vi.unstubAllGlobals()
+})
+
+function EditViewHarness({
+  size,
+  initialBody,
+  summary,
+}: {
+  size: 'desktop' | 'phone'
+  initialBody: string
+  summary?: ReviewDocumentSummary
+}) {
+  const [body, setBody] = useState(initialBody)
+
+  return (
+    <div
+      className="session-review-panel"
+      data-size={size}
+      style={{ width: '800px', height: '400px', display: 'flex' }}
+    >
+      <ReviewDocumentPanel
+        {...(summary === undefined ? {} : { summary })}
+        frontmatter={null}
+        body={body}
+        view="edit"
+        isMobile={size === 'phone'}
+        onBodyChange={setBody}
+      />
+    </div>
+  )
+}
+
+it.each([
+  {
+    size: 'desktop' as const,
+    columns: [
+      { display: 'flex', width: 364 },
+      { display: 'block', width: 364 },
+    ],
+  },
+  {
+    size: 'phone' as const,
+    columns: [
+      { display: 'flex', width: 768 },
+      { display: 'none', width: 0 },
+    ],
+  },
+])(
+  'lays out the $size editor and preview, reflecting typed text',
+  async ({ size, columns }) => {
+    await page.viewport(1280, 800)
+    root = createRoot(container)
+    act(() =>
+      root?.render(<EditViewHarness size={size} initialBody="Fixture body." />),
+    )
+    act(() => {
+      replaceDraftBody(container, 'Typed body.')
+    })
+
+    const snapshot = () => ({
+      columns: [
+        queryRequiredElement('.review-document-edit-column'),
+        queryRequiredElement('.review-document-preview-column'),
+      ].map((column) => ({
+        display: getComputedStyle(column).display,
+        width: column.getBoundingClientRect().width,
+      })),
+      preview: queryRequiredElement('.review-document-preview-column')
+        .textContent,
+    })
+
+    expect(snapshot()).toEqual({ columns, preview: 'Typed body.' })
+  },
+)
+
+it('keeps the editor scroll position when the preview beside it changes the body', async () => {
+  await page.viewport(1280, 800)
+  const reply = Array.from(
+    { length: 60 },
+    (_, index) => `Fixture paragraph ${String(index + 1)}`,
+  ).join('\n\n')
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <EditViewHarness
+        size="desktop"
+        summary={{
+          id: 'fixture-review-replies',
+          kind: 'review_replies',
+          target: { repository: 'example/web-app', pullRequestNumber: 2049 },
+          canSave: true,
+          canFinish: true,
+        }}
+        initialBody={`<!-- thread: THREAD_sample_1 path: src/sample.rs:15 author: @sample-reviewer -->
+- [ ] resolve
+<!-- diff -->
+\`\`\`diff
+@@ -15 +15 @@
+ fn sample() {}
+\`\`\`
+<!-- /diff -->
+${reply}`}
+      />,
+    ),
+  )
+  const nextFrame = () =>
+    new Promise((resolve) => window.requestAnimationFrame(resolve))
+  const scroller = queryRequiredElement('.review-document-editor .cm-scroller')
+  const preview = queryRequiredElement('.review-document-preview-column')
+  // CodeMirror shifts scrollTop when its first measure replaces estimated line
+  // heights, so scroll only after that frame
+  await act(async () => {
+    await nextFrame()
+    await nextFrame()
+  })
+  await act(async () => {
+    scroller.scrollTop = 200
+    await nextFrame()
+    await nextFrame()
+  })
+  const previewScrollTop = preview.scrollTop
+  const scrollTopBeforeClick = Math.round(scroller.scrollTop)
+  await act(async () => {
+    await userEvent.click(
+      queryRequiredElement(
+        '.review-document-preview-column input[type="checkbox"]',
+      ),
+    )
+    await nextFrame()
+    await nextFrame()
+  })
+
+  const snapshot = () => ({
+    previewScrollTop,
+    editorWasScrolled: scrollTopBeforeClick > 0,
+    editorScrollTop: Math.round(scroller.scrollTop),
+    resolveLine: EditorView.findFromDOM(
+      queryRequiredElement('.review-document-editor .cm-content'),
+    )?.state.doc.line(2).text,
+  })
+
+  expect(snapshot()).toEqual({
+    previewScrollTop: 0,
+    editorWasScrolled: true,
+    editorScrollTop: scrollTopBeforeClick,
+    resolveLine: '- [x] resolve',
+  })
+})
+
+it('reports a body with CRLF line endings back with LF line endings', () => {
+  const onBodyChange = vi.fn()
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        frontmatter={null}
+        body={'First line.\r\nSecond line.'}
+        onBodyChange={onBodyChange}
+      />,
+    ),
+  )
+
+  expect(onBodyChange.mock.calls).toEqual([['First line.\nSecond line.']])
 })
 
 it('edits typed fields and the mobile Markdown editor before saving or finishing', async () => {
@@ -2568,8 +2728,7 @@ it('opens a body web UI link and commits a label', async () => {
   })
 })
 
-it('opens the draft full width and commits a parent issue value', async () => {
-  const focusCalls: (string | undefined)[] = []
+it('commits a parent issue value when another control is clicked', async () => {
   root = createRoot(container)
   act(() =>
     root?.render(
@@ -2580,12 +2739,6 @@ it('opens the draft full width and commits a parent issue value', async () => {
           assignees: [],
           parentIssue: 'sample-owner/sample-repo#41',
           subIssues: [],
-        }}
-        onOpenFocus={() => {
-          focusCalls.push(
-            container.querySelector('.review-document-issue-parent a')
-              ?.textContent,
-          )
         }}
       />,
     ),
@@ -2599,9 +2752,7 @@ it('opens the draft full width and commits a parent issue value', async () => {
       queryRequiredElement('input[aria-label="Set parent issue"]'),
       'sample-owner/sample-repo#42',
     )
-    await userEvent.click(
-      queryRequiredElement('button[aria-label="Open draft full width"]'),
-    )
+    await page.getByRole('button', { name: 'Preview' }).click()
   })
 
   const parentReference = container.querySelector(
@@ -2609,9 +2760,8 @@ it('opens the draft full width and commits a parent issue value', async () => {
   )?.textContent
   const parentInputOpen =
     container.querySelector('input[aria-label="Set parent issue"]') !== null
-  const snapshot = () => ({ focusCalls, parentReference, parentInputOpen })
+  const snapshot = () => ({ parentReference, parentInputOpen })
   expect(snapshot()).toEqual({
-    focusCalls: ['sample-owner/sample-repo#42'],
     parentReference: 'sample-owner/sample-repo#42',
     parentInputOpen: false,
   })
@@ -3059,7 +3209,7 @@ This reply remains readable when its lines wrap on a phone.`
   }
 })
 
-it('places the Full width action before Preview and Edit without framing the preview', () => {
+it('offers Preview and Edit without framing the preview', () => {
   root = createRoot(container)
   act(() =>
     root?.render(
@@ -3080,21 +3230,13 @@ it('places the Full width action before Preview and Edit without framing the pre
   const preview = container.querySelector<HTMLElement>(
     '.review-document-preview-column',
   )
-  const fullWidthButton = container.querySelector<HTMLButtonElement>(
-    '.review-document-full-width',
-  )
-  if (preview === null || fullWidthButton === null) {
-    throw new Error('The draft body toolbar was not rendered.')
+  if (preview === null) {
+    throw new Error('The draft preview was not rendered.')
   }
   const snapshot = () => ({
     buttons: Array.from(
-      container.querySelectorAll<HTMLButtonElement>(
-        '.review-document-body-toolbar button',
-      ),
-      (button) => ({
-        label: button.getAttribute('aria-label'),
-        text: button.textContent,
-      }),
+      container.querySelectorAll('.review-document-body-heading button'),
+      (button) => button.textContent,
     ),
     previewPadding: getComputedStyle(preview).padding,
     previewBorderWidth: getComputedStyle(preview).borderWidth,
@@ -3103,11 +3245,7 @@ it('places the Full width action before Preview and Edit without framing the pre
       ?.getAttribute('aria-pressed'),
   })
   expect(snapshot()).toEqual({
-    buttons: [
-      { label: 'Open draft full width', text: 'Full width' },
-      { label: null, text: 'Preview' },
-      { label: null, text: 'Edit' },
-    ],
+    buttons: ['Preview', 'Edit'],
     previewPadding: '0px',
     previewBorderWidth: '0px',
     previewSelected: 'true',
@@ -4035,7 +4173,7 @@ it('keeps new issue draft controls reachable in a short desktop panel', async ()
     '.review-document-issue-sub-items > button',
   )
   const bodyToolbar = container.querySelector<HTMLElement>(
-    '.review-document-body-toolbar',
+    '.review-document-view-toggle',
   )
   if (content === null || lastField === null || bodyToolbar === null) {
     throw new Error('The short desktop issue draft layout was not rendered.')
