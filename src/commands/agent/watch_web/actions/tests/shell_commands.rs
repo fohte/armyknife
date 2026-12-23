@@ -92,7 +92,7 @@ async fn reports_an_error_when_path_is_unavailable(
     assert_eq!(
         body,
         json!({
-            "status": StatusCode::INTERNAL_SERVER_ERROR.as_u16(),
+            "status": StatusCode::BAD_GATEWAY.as_u16(),
             "body": {
                 "error": "failed to read PATH from the login shell (exit code 0, timed out: false): profile error",
             },
