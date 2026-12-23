@@ -1,0 +1,172 @@
+import { act, type ReactNode } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+
+import {
+  AsyncActionFeedbackProvider,
+  useAsyncActionStarter,
+} from '#async-action-feedback'
+import { SessionInfoSheet } from '#components/session-info-sheet'
+
+let container: HTMLDivElement
+let root: Root
+
+function render(node: ReactNode) {
+  act(() => {
+    root.render(node)
+  })
+}
+
+function element(selector: string) {
+  const found = container.querySelector<HTMLElement>(selector)
+  if (found === null) throw new Error(`Expected ${selector}`)
+  return found
+}
+
+function pointer(target: Element, type: string, clientY: number) {
+  act(() => {
+    target.dispatchEvent(
+      new PointerEvent(type, { bubbles: true, pointerId: 1, clientY }),
+    )
+  })
+}
+
+function sheet(onClose: () => void) {
+  return (
+    <SessionInfoSheet title="Fixture session" onClose={onClose}>
+      <p>Fixture info</p>
+    </SessionInfoSheet>
+  )
+}
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  // Synthetic events have no active pointer to capture.
+  vi.spyOn(Element.prototype, 'setPointerCapture').mockImplementation(
+    () => undefined,
+  )
+  container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+})
+
+afterEach(() => {
+  act(() => {
+    root.unmount()
+  })
+  container.remove()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+it('closes from the close button', () => {
+  const onClose = vi.fn()
+  render(sheet(onClose))
+
+  act(() => {
+    element('[aria-label="Close session info"]').click()
+  })
+
+  expect(onClose.mock.calls).toEqual([[]])
+})
+
+it.each([
+  {
+    description: 'closes after an 80px downward swipe on the handle',
+    target: '.session-info-sheet-handle h2',
+    distance: 80,
+    expected: { closes: 1, whileDragging: 'translateY(80px)' },
+  },
+  {
+    description: 'snaps back after a 79px downward swipe on the handle',
+    target: '.session-info-sheet-handle h2',
+    distance: 79,
+    expected: { closes: 0, whileDragging: 'translateY(79px)' },
+  },
+  {
+    description: 'does not move for an upward swipe on the handle',
+    target: '.session-info-sheet-handle h2',
+    distance: -120,
+    expected: { closes: 0, whileDragging: '' },
+  },
+  {
+    description: 'leaves a downward swipe on the content to scrolling',
+    target: '.session-info-sheet-content p',
+    distance: 120,
+    expected: { closes: 0, whileDragging: '' },
+  },
+])('$description', ({ target, distance, expected }) => {
+  const onClose = vi.fn()
+  render(sheet(onClose))
+  const start = element(target)
+  const dialog = element('[role="dialog"]')
+
+  pointer(start, 'pointerdown', 200)
+  pointer(start, 'pointermove', 200 + distance)
+  const whileDragging = dialog.style.transform
+  pointer(start, 'pointerup', 200 + distance)
+
+  const snapshot = () => ({ closes: onClose.mock.calls.length, whileDragging })
+  expect(snapshot()).toEqual(expected)
+  // A sheet that stays open returns to its place.
+  expect(expected.closes === 1 ? '' : dialog.style.transform).toBe('')
+})
+
+function FailedActionStarter() {
+  const start = useAsyncActionStarter(() => undefined)
+  return (
+    <button
+      className="start-failed-merge"
+      type="button"
+      onClick={() => {
+        start({
+          kind: 'merge',
+          sessionId: 'fixture-session',
+          sessionTitle: 'Fixture session',
+          pullRequestNumber: 42,
+          run: () =>
+            Promise.resolve({
+              status: 'mergeFailed',
+              error: 'The pull request head changed.',
+            }),
+        })
+      }}
+    >
+      Start failed merge
+    </button>
+  )
+}
+
+it('keeps the toasts above the open sheet and stays open when one is pressed', async () => {
+  const onClose = vi.fn()
+  const view = (open: boolean) => (
+    <AsyncActionFeedbackProvider>
+      <FailedActionStarter />
+      {open ? sheet(onClose) : null}
+    </AsyncActionFeedbackProvider>
+  )
+  render(view(true))
+  await act(async () => {
+    element('.start-failed-merge').click()
+    await Promise.resolve()
+  })
+
+  pointer(
+    element('.async-action-toast-stack .async-action-item'),
+    'pointerdown',
+    0,
+  )
+  const offsetWhileOpen = element('.async-action-toast-stack').style.bottom
+  render(view(false))
+
+  const snapshot = () => ({
+    closes: onClose.mock.calls.length,
+    offsetWhileOpen,
+    offsetAfterClose: element('.async-action-toast-stack').style.bottom,
+  })
+  expect(snapshot()).toEqual({
+    closes: 0,
+    offsetWhileOpen: '30px',
+    offsetAfterClose: '',
+  })
+})

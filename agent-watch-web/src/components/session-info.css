@@ -1,0 +1,106 @@
+.session-info {
+  --info-row: 30px;
+  --info-font: 13px;
+  --info-small: 12px;
+  --info-inset: 0px;
+  --info-indent: 17px;
+  --info-button: 28px;
+
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 12px 24px 24px 0;
+  color: var(--aw-text-primary);
+  font-size: var(--info-font);
+  line-height: 1.5;
+}
+
+.session-info[data-size='phone'] {
+  --info-row: 44px;
+  --info-font: 15px;
+  --info-small: 13px;
+  --info-inset: 16px;
+  --info-indent: 33px;
+  --info-button: 44px;
+
+  padding: 0 0 24px;
+}
+
+.session-info-section {
+  padding: 12px 0;
+}
+
+.session-info-section + .session-info-section {
+  border-top: 1px solid var(--aw-border);
+}
+
+.session-info-section > h2 {
+  margin: 0;
+  padding: 0 var(--info-inset) 4px;
+  color: var(--aw-text-muted);
+  font-size: var(--info-small);
+  font-weight: 700;
+}
+
+.session-info-section > h2 > span {
+  font-family: var(--font-mono);
+  font-weight: 400;
+}
+
+.session-info-section > h2 > span[data-tone='working'] {
+  color: var(--aw-color-working);
+}
+
+.session-info-empty {
+  margin: 0;
+  padding: 12px var(--info-inset);
+  color: var(--aw-text-muted);
+  font-size: var(--info-small);
+}
+
+/* A row's leading square, such as a task's state. */
+.session-info-mark {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  background: var(--aw-color-working);
+}
+
+.session-info-row {
+  display: flex;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: var(--info-row);
+  align-items: center;
+  gap: 10px;
+  padding: 0 var(--info-inset);
+}
+
+.session-info-row-title {
+  overflow: hidden;
+  min-width: 0;
+  flex: 1;
+  color: inherit;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-info-row-meta {
+  flex: none;
+  color: var(--aw-text-muted);
+  font-size: var(--info-small);
+}
+
+button.session-info-row {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}

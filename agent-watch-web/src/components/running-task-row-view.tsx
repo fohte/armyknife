@@ -1,4 +1,5 @@
 import '#components/running-tasks-panel.css'
+import '#components/session-info.css'
 
 import { useId } from 'react'
 
@@ -25,37 +26,25 @@ export function BackgroundTaskRowView({
   const outputId = useId()
 
   return (
-    <li className="running-task">
-      <span className="running-task-icon" aria-hidden="true">
-        ▶
-      </span>
-      <div className="running-task-content running-task-content--background">
-        <div className="running-task-heading">
-          <span
-            className="running-task-description running-task-description--command"
-            title={task.description}
-          >
-            {task.description}
-          </span>
-        </div>
-        <div className="running-task-controls">
-          <span className="running-task-elapsed">
-            <BackgroundTaskElapsedTime elapsedSeconds={task.elapsedSeconds} />
-          </span>
-          <button
-            aria-controls={outputId}
-            aria-expanded={isOpen}
-            className="running-task-output-button"
-            onClick={onToggle}
-            type="button"
-          >
-            Output
-          </button>
-        </div>
-        {isOpen ? (
-          <BackgroundTaskOutput id={outputId} output={output} error={error} />
-        ) : null}
-      </div>
+    <li>
+      <button
+        aria-controls={outputId}
+        aria-expanded={isOpen}
+        className="session-info-row"
+        onClick={onToggle}
+        type="button"
+      >
+        <span className="session-info-mark" aria-hidden="true" />
+        <span className="session-info-row-title" title={task.description}>
+          {task.description}
+        </span>
+        <span className="session-info-row-meta">
+          <BackgroundTaskElapsedTime elapsedSeconds={task.elapsedSeconds} />
+        </span>
+      </button>
+      {isOpen ? (
+        <BackgroundTaskOutput id={outputId} output={output} error={error} />
+      ) : null}
     </li>
   )
 }

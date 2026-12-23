@@ -1,3 +1,5 @@
+import '#components/session-info.css'
+
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { SessionTreePanel } from '#components/session-tree-panel'
@@ -70,15 +72,15 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const SelectedSessionWithPendingChild: Story = {
-  name: 'The selected session shows its pending child.',
+  name: 'The selected session is bold above its pending child',
 }
 
-export const PhoneStatusTreePresentation: Story = {
-  name: 'The phone status tree shows the selected session and its descendants.',
+export const PhoneTree: Story = {
+  name: 'The iPhone tree fills the current session row and uses taller rows',
   args: { size: 'phone' },
   decorators: [
     (Story) => (
-      <div style={{ width: '390px', height: '844px', display: 'flex' }}>
+      <div className="session-info" data-size="phone" style={{ width: 390 }}>
         <Story />
       </div>
     ),

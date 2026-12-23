@@ -12,6 +12,7 @@ type SessionViewPanelStackProps = {
   visitedTabIds: ReadonlySet<string>
   panels: readonly { id: string; content: ReactNode }[]
   onSelect: (id: string) => void
+  aside?: ReactNode
   children: ReactNode
 }
 
@@ -21,6 +22,7 @@ export function SessionViewPanelStack({
   visitedTabIds,
   panels,
   onSelect,
+  aside = null,
   children,
 }: SessionViewPanelStackProps) {
   return (
@@ -32,42 +34,47 @@ export function SessionViewPanelStack({
           onSelect={onSelect}
         />
       )}
-      <div className="session-view-panel-stack-body">
-        <SessionConversationKeyboardActiveProvider
-          value={activeTabId === 'conversation'}
-        >
-          <div
-            id="session-view-panel-conversation"
-            className="conversation-pane-body"
-            data-active={activeTabId === 'conversation'}
-            role={tabs.length < 2 ? undefined : 'tabpanel'}
-            aria-labelledby={
-              tabs.length < 2 ? undefined : 'session-view-tab-conversation'
-            }
-            aria-hidden={activeTabId !== 'conversation'}
-            inert={activeTabId !== 'conversation'}
+      <div className="session-view-panel-stack-row">
+        <div className="session-view-panel-stack-body">
+          <SessionConversationKeyboardActiveProvider
+            value={activeTabId === 'conversation'}
           >
-            {children}
-          </div>
-        </SessionConversationKeyboardActiveProvider>
-        {panels.map(({ id, content }) => {
-          const visited = visitedTabIds.has(id)
-          const active = visited && activeTabId === id
-          return (
             <div
-              key={id}
-              id={`session-view-panel-${id}`}
-              className="session-view-panel-content"
-              data-active={active}
-              role="tabpanel"
-              aria-labelledby={`session-view-tab-${id}`}
-              aria-hidden={!active}
-              inert={!active}
+              id="session-view-panel-conversation"
+              className="conversation-pane-body"
+              data-active={activeTabId === 'conversation'}
+              role={tabs.length < 2 ? undefined : 'tabpanel'}
+              aria-labelledby={
+                tabs.length < 2 ? undefined : 'session-view-tab-conversation'
+              }
+              aria-hidden={activeTabId !== 'conversation'}
+              inert={activeTabId !== 'conversation'}
             >
-              {visited ? content : null}
+              {children}
             </div>
-          )
-        })}
+          </SessionConversationKeyboardActiveProvider>
+          {panels.map(({ id, content }) => {
+            const visited = visitedTabIds.has(id)
+            const active = visited && activeTabId === id
+            return (
+              <div
+                key={id}
+                id={`session-view-panel-${id}`}
+                className="session-view-panel-content"
+                data-active={active}
+                role="tabpanel"
+                aria-labelledby={`session-view-tab-${id}`}
+                aria-hidden={!active}
+                inert={!active}
+              >
+                {visited ? content : null}
+              </div>
+            )
+          })}
+        </div>
+        {aside === null ? null : (
+          <div className="session-view-panel-stack-aside">{aside}</div>
+        )}
       </div>
     </div>
   )

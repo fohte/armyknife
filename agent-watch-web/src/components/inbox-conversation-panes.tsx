@@ -84,9 +84,9 @@ type InboxConversationPanesProps = {
   isMobile: boolean
   showMobileConversation: boolean
   inboxCollapsed?: boolean
-  statusPanelOpen?: boolean
-  onToggleStatusPanel?: () => void
-  onCloseStatusPanel?: () => void
+  sessionInfoOpen?: boolean
+  onToggleSessionInfo?: () => void
+  onCloseSessionInfo?: () => void
   sessionTabRequest?: SessionTabReference | null
   onSessionViewChange?: (sessionId: string, tabId: string) => void
   onSessionTabRequestHandled?: () => void
@@ -121,9 +121,9 @@ export function InboxConversationPanes({
   isMobile,
   showMobileConversation,
   inboxCollapsed = false,
-  statusPanelOpen = false,
-  onToggleStatusPanel = () => undefined,
-  onCloseStatusPanel = () => undefined,
+  sessionInfoOpen = false,
+  onToggleSessionInfo = () => undefined,
+  onCloseSessionInfo = () => undefined,
   sessionTabRequest = null,
   onSessionViewChange,
   onSessionTabRequestHandled,
@@ -382,9 +382,9 @@ export function InboxConversationPanes({
         refreshKey={sessionRefreshRevisions.get(selectedSession.id) ?? 0}
         isMobile={isMobile}
         mobileUpdateNotice={isMobile ? mobileUpdateNotice : undefined}
-        statusPanelOpen={statusPanelOpen}
-        onToggleStatusPanel={onToggleStatusPanel}
-        onCloseStatusPanel={onCloseStatusPanel}
+        sessionInfoOpen={sessionInfoOpen}
+        onToggleSessionInfo={onToggleSessionInfo}
+        onCloseSessionInfo={onCloseSessionInfo}
         sessionTabRequest={sessionTabRequest}
         {...(onSessionViewChange === undefined ? {} : { onSessionViewChange })}
         {...(onSessionTabRequestHandled === undefined

@@ -1,0 +1,142 @@
+import '#components/session-info.css'
+
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
+
+import { RunningTasksPanel } from '#components/running-tasks-panel'
+import { SessionTasksPanel } from '#components/session-tasks-panel'
+import type { BackgroundTask, SessionTask } from '#types'
+
+// The one row open in the whole column: the completed tasks, or the output of a
+// background task.
+const COMPLETED_TASKS_ROW = 'completed-tasks'
+
+type SessionInfoProps = {
+  isMobile: boolean
+  sessionId: string
+  pullRequestCount: number
+  // The header renders the pull request rows here, as it owns the merge state.
+  onPullRequestListTarget: (target: HTMLDivElement | null) => void
+  backgroundTasks: readonly BackgroundTask[]
+  tasks: readonly SessionTask[]
+  primaryTaskId: string | null
+  onMakePrimary?: (taskId: string) => Promise<boolean>
+  tree: { count: number | null; content: ReactNode } | null
+  revealTasks?: boolean
+  onTasksRevealed?: () => void
+}
+
+export function SessionInfo({
+  isMobile,
+  sessionId,
+  pullRequestCount,
+  onPullRequestListTarget,
+  backgroundTasks,
+  tasks,
+  primaryTaskId,
+  onMakePrimary,
+  tree,
+  revealTasks = false,
+  onTasksRevealed,
+}: SessionInfoProps) {
+  const [openRow, setOpenRow] = useState<string | null>(null)
+  const tasksRef = useRef<HTMLElement>(null)
+  const toggleRow = (row: string) => {
+    setOpenRow((current) => (current === row ? null : row))
+  }
+  const isEmpty =
+    pullRequestCount === 0 &&
+    backgroundTasks.length === 0 &&
+    tasks.length === 0 &&
+    tree === null
+
+  useEffect(() => {
+    if (!revealTasks || tasksRef.current === null) return
+    tasksRef.current.scrollIntoView({ block: 'start' })
+    onTasksRevealed?.()
+  }, [onTasksRevealed, revealTasks, tasks.length])
+
+  return (
+    <aside
+      aria-label="Session info"
+      className="session-info"
+      data-size={isMobile ? 'phone' : 'desktop'}
+      id="session-info"
+    >
+      {isEmpty ? (
+        <p className="session-info-empty">No session status items.</p>
+      ) : null}
+      {pullRequestCount > 0 ? (
+        <SessionInfoSection title="Pull requests" count={pullRequestCount}>
+          <div ref={onPullRequestListTarget} />
+        </SessionInfoSection>
+      ) : null}
+      {backgroundTasks.length > 0 ? (
+        <SessionInfoSection
+          title="Running"
+          count={backgroundTasks.length}
+          countTone="working"
+        >
+          <RunningTasksPanel
+            sessionId={sessionId}
+            tasks={backgroundTasks}
+            openTaskId={openRow}
+            onToggleTask={toggleRow}
+          />
+        </SessionInfoSection>
+      ) : null}
+      {tasks.length > 0 ? (
+        <SessionInfoSection
+          title="Tasks"
+          count={tasks.length}
+          sectionRef={tasksRef}
+        >
+          <SessionTasksPanel
+            tasks={tasks}
+            primaryTaskId={primaryTaskId}
+            completedOpen={openRow === COMPLETED_TASKS_ROW}
+            onOpenCompleted={() => {
+              setOpenRow(COMPLETED_TASKS_ROW)
+            }}
+            {...(onMakePrimary === undefined ? {} : { onMakePrimary })}
+          />
+        </SessionInfoSection>
+      ) : null}
+      {tree === null ? null : (
+        <SessionInfoSection title="Tree" count={tree.count}>
+          {tree.content}
+        </SessionInfoSection>
+      )}
+    </aside>
+  )
+}
+
+function SessionInfoSection({
+  title,
+  count,
+  countTone,
+  sectionRef,
+  children,
+}: {
+  title: string
+  count: number | null
+  countTone?: 'working'
+  sectionRef?: React.Ref<HTMLElement>
+  children: ReactNode
+}) {
+  const headingId = useId()
+  return (
+    <section
+      aria-labelledby={headingId}
+      className="session-info-section"
+      ref={sectionRef}
+    >
+      <h2 id={headingId}>
+        {title}{' '}
+        {count === null ? null : (
+          <span data-tone={countTone}>{String(count)}</span>
+        )}
+      </h2>
+      {children}
+    </section>
+  )
+}

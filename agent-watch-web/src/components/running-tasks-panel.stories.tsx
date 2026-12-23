@@ -6,6 +6,8 @@ const meta = {
   component: RunningTasksPanel,
   args: {
     sessionId: 'fixture-session',
+    openTaskId: null,
+    onToggleTask: () => undefined,
     tasks: [
       {
         id: 'fixture-agent-task',
@@ -35,11 +37,11 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const SubagentsAndBackgroundTasks: Story = {
-  name: 'The panel groups running subagents and background tasks',
+  name: 'The list shows running subagents before background tasks',
 }
 
 export const OnlyBackgroundTasks: Story = {
-  name: 'The panel shows the background tasks section on its own',
+  name: 'The list shows background tasks on their own',
   args: {
     tasks: [
       {

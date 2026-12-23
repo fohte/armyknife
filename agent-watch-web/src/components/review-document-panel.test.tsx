@@ -9,7 +9,6 @@ import { MarkdownSessionLinksProvider } from '#components/markdown-session-links
 import { replaceDraftBody } from '#components/replace-draft-body.test'
 import { ReviewDocumentPanel } from '#components/review-document-panel'
 import type { ReviewDocumentSummary } from '#components/review-document-summary'
-import { SessionStatusPanel } from '#components/session-status-panel'
 import type { JsonValue } from '#types'
 
 let container: HTMLDivElement
@@ -112,9 +111,12 @@ function IssueMetadataHarness({
 
   return (
     <div
-      className="session-status-panel"
-      data-size="desktop"
-      style={{ width: '640px', height: '900px', display: 'flex' }}
+      style={{
+        width: '640px',
+        height: '900px',
+        display: 'flex',
+        flexDirection: 'column',
+      }}
     >
       <ReviewDocumentPanel
         summary={{
@@ -3583,32 +3585,24 @@ it('keeps the mobile preview usable when metadata fills the viewport', async () 
   root = createRoot(container)
   act(() =>
     root?.render(
-      <SessionStatusPanel
-        tabs={[
-          {
-            id: 'review-document',
-            label: 'Review',
-            count: 0,
-            visible: true,
-            showCount: false,
-            content: (
-              <ReviewDocumentPanel
-                frontmatter={Object.fromEntries(
-                  Array.from({ length: 20 }, (_, index) => [
-                    `field-${String(index + 1)}`,
-                    `value-${String(index + 1)}`,
-                  ]),
-                )}
-                body="A review document with a long body."
-              />
-            ),
-          },
-        ]}
-        activeTabId="review-document"
-        onTabChange={() => undefined}
-        onClose={() => undefined}
-        size="phone"
-      />,
+      <div
+        style={{
+          width: '390px',
+          height: '844px',
+          display: 'flex',
+          flexDirection: 'column',
+        }}
+      >
+        <ReviewDocumentPanel
+          frontmatter={Object.fromEntries(
+            Array.from({ length: 20 }, (_, index) => [
+              `field-${String(index + 1)}`,
+              `value-${String(index + 1)}`,
+            ]),
+          )}
+          body="A review document with a long body."
+        />
+      </div>,
     ),
   )
 

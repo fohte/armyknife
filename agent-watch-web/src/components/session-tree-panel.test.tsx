@@ -153,126 +153,72 @@ it('clears the shared interval when the tree releases its clock subscription', (
   })
 })
 
-it('shows every tree session with the shared row and keeps ended sessions visible', () => {
+function treeRows() {
+  return Array.from(container.querySelectorAll('[role="treeitem"]'), (row) => ({
+    title: row.querySelector('.session-tree-title')?.textContent,
+    status: row.querySelector('[role="img"]')?.getAttribute('aria-label'),
+    age: row.querySelector('.session-age')?.textContent,
+    level: row.getAttribute('aria-level'),
+    selected: row.getAttribute('aria-selected'),
+    ended: row.classList.contains('is-ended'),
+  }))
+}
+
+it('shows the status, title and age of every session, including ended ones', () => {
   renderTree()
 
-  expect(
-    Array.from(container.querySelectorAll('[role="treeitem"]'), (row) => ({
-      title: row.querySelector('.session-title')?.textContent,
-      role: row.querySelector('.session-role-icon')?.getAttribute('aria-label'),
-      engine: row.querySelector('.session-engine')?.textContent ?? null,
-      selected: row.getAttribute('aria-selected'),
-      task: row.querySelector('.session-task')?.textContent ?? null,
-      repo: row.querySelector('.session-repo-label')?.textContent ?? null,
-      vibeMode:
-        row.querySelector('.vibe-indicator')?.getAttribute('aria-label') ??
-        null,
-      ended: row.classList.contains('is-ended'),
-    })),
-  ).toEqual([
+  expect(treeRows()).toEqual([
     {
       title: 'Root session',
-      role: 'No role',
-      engine: 'claude',
+      status: 'Done',
+      age: '5m',
+      level: '1',
       selected: 'true',
-      task: '— No task',
-      repo: 'sample/repo',
-      vibeMode: 'Vibe on',
       ended: false,
     },
     {
       title: 'Active child',
-      role: 'development',
-      engine: 'codex',
+      status: 'Question',
+      age: '8s',
+      level: '2',
       selected: 'false',
-      task: '— #17 Sample task',
-      repo: 'sample/other-repo',
-      vibeMode: 'Vibe on · inherited',
       ended: false,
     },
     {
       title: 'Ended child',
-      role: 'PM',
-      engine: 'claude',
+      status: 'Done',
+      age: '1h',
+      level: '3',
       selected: 'false',
-      task: '— No task',
-      repo: 'sample/other-repo',
-      vibeMode: null,
       ended: true,
     },
   ])
 })
 
-it.each([
-  { size: 'desktop', density: 'density-compact' },
-  { size: 'phone', density: 'density-compact-phone' },
-] as const)(
-  'keeps each tree row on three lines at $size size',
-  ({ size, density }) => {
-    renderTree(vi.fn(), size)
-
-    expect(
-      Array.from(
-        container.querySelectorAll<HTMLElement>('[role="treeitem"]'),
-        (row) => ({
-          density: Array.from(
-            row.querySelector('.session-row-content')?.classList ?? [],
-          ).find((className) => className.startsWith('density-')),
-          detailLines: Array.from(
-            row.querySelector('.session-content')?.children ?? [],
-            (line) => line.className,
-          ),
-        }),
-      ),
-    ).toEqual([
-      {
-        density,
-        detailLines: [
-          'session-title-line',
-          'session-meta-line',
-          'session-repo-line',
-        ],
-      },
-      {
-        density,
-        detailLines: [
-          'session-title-line',
-          'session-meta-line',
-          'session-repo-line',
-        ],
-      },
-      {
-        density,
-        detailLines: [
-          'session-title-line',
-          'session-meta-line',
-          'session-repo-line',
-        ],
-      },
-    ])
-  },
-)
-
-it.each([
-  { size: 'desktop', expectedMarginTop: '5px' },
-  { size: 'phone', expectedMarginTop: '10px' },
-] as const)(
-  'aligns the tree caret with the title row at $size size',
-  ({ size, expectedMarginTop }) => {
-    renderTree(vi.fn(), size)
-
-    const row = container.querySelector('.session-tree-main-line')
-    const caret = container.querySelector('.session-tree-caret')
-    const snapshot = () => ({
-      rowAlignment: row === null ? null : getComputedStyle(row).alignItems,
-      caretMarginTop: caret === null ? null : getComputedStyle(caret).marginTop,
+it('collapses and expands a session by its caret without opening it', () => {
+  const onSelectSession = renderTree()
+  const titles = () => treeRows().map((row) => row.title)
+  const pressCaret = () => {
+    act(() => {
+      container.querySelector<HTMLButtonElement>('.session-tree-caret')?.click()
     })
-    expect(snapshot()).toEqual({
-      rowAlignment: 'flow-start',
-      caretMarginTop: expectedMarginTop,
-    })
-  },
-)
+  }
+
+  pressCaret()
+  const collapsed = titles()
+  pressCaret()
+
+  const snapshot = () => ({
+    collapsed,
+    expanded: titles(),
+    opened: onSelectSession.mock.calls,
+  })
+  expect(snapshot()).toEqual({
+    collapsed: ['Root session'],
+    expanded: ['Root session', 'Active child', 'Ended child'],
+    opened: [],
+  })
+})
 
 it('opens an active row with Enter and does not open an ended row by click', () => {
   const onSelectSession = renderTree()

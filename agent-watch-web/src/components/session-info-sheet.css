@@ -1,0 +1,59 @@
+.mobile-sheet-overlay:has(> .session-info-sheet) {
+  background: rgb(0 0 0 / 60%);
+}
+
+.mobile-sheet.session-info-sheet {
+  display: flex;
+  height: 690px;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: env(safe-area-inset-bottom);
+  background: var(--aw-bg-surface);
+}
+
+.session-info-sheet-handle {
+  flex: none;
+  touch-action: none;
+}
+
+.session-info-sheet-grabber {
+  display: block;
+  width: 36px;
+  height: 4px;
+  margin: 8px auto 0;
+  background: var(--aw-text-crit-line);
+}
+
+.session-info-sheet-handle > header {
+  display: flex;
+  align-items: center;
+  padding: 0 4px 0 16px;
+}
+
+.session-info-sheet-handle h2 {
+  overflow: hidden;
+  min-width: 0;
+  flex: 1;
+  margin: 0;
+  font-size: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-info-sheet-handle button {
+  display: grid;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--aw-text-muted);
+  cursor: pointer;
+}
+
+.session-info-sheet-content {
+  min-height: 0;
+  flex: 1;
+}

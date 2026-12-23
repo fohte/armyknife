@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 
 import { useOptionalAsyncActionFeedback } from '#async-action-feedback'
 import { getPendingCritReviewUrl } from '#components/conversation-crit-url'
@@ -11,10 +11,8 @@ import {
   type ReviewDocumentSummariesState,
 } from '#components/review-document-summary'
 import { ReviewDraftSwitcher } from '#components/review-draft-switcher'
-import { RunningTasksPanel } from '#components/running-tasks-panel'
+import { SessionInfo } from '#components/session-info'
 import { getSessionPullRequests } from '#components/session-pull-request-utils'
-import type { SessionStatusPanelTab } from '#components/session-status-panel'
-import { SessionTasksPanel } from '#components/session-tasks-panel'
 import { SessionTreePanel } from '#components/session-tree-panel'
 import { useReviewDocumentLoader } from '#components/use-review-document-loader'
 import { webUiLinkTargetUrl } from '#components/web-ui-link-target'
@@ -22,13 +20,10 @@ import { WebUiPane } from '#components/web-ui-pane'
 import { webUiTabId } from '#components/web-ui-tab-id'
 import { useSessionOperations } from '#session-operation-context'
 import { getSessionTasks } from '#session-task-utils'
-import {
-  needsActionDescendantCount,
-  type SessionTreeViewState,
-} from '#session-tree-model'
+import type { SessionTreeViewState } from '#session-tree-model'
 import type { BackgroundTask, Session, SessionTreeNode } from '#types'
 
-type UseConversationStatusPanelOptions = {
+type UseConversationPanelsOptions = {
   session: Session
   sessionRefreshRevision?: number
   reviewDocumentSummaries?: ReviewDocumentSummariesState | null
@@ -40,8 +35,8 @@ type UseConversationStatusPanelOptions = {
   onSessionTreeViewStateChange?: (state: SessionTreeViewState) => void
   onSelectSession?: (id: string) => void
   isMobile?: boolean
-  statusPanelOpen?: boolean
-  onCloseStatusPanel?: () => void
+  sessionInfoOpen?: boolean
+  onCloseSessionInfo?: () => void
   hostname?: string
   onAction: (
     action: string,
@@ -49,7 +44,7 @@ type UseConversationStatusPanelOptions = {
   ) => Promise<boolean>
 }
 
-export function useConversationStatusPanel({
+export function useConversationPanels({
   session,
   sessionRefreshRevision = 0,
   backgroundTasks,
@@ -59,16 +54,19 @@ export function useConversationStatusPanel({
   onSessionTreeViewStateChange,
   onSelectSession = () => undefined,
   isMobile = false,
-  statusPanelOpen = false,
-  onCloseStatusPanel = () => undefined,
+  sessionInfoOpen = false,
+  onCloseSessionInfo = () => undefined,
   hostname,
   onAction,
   reviewDocumentSummaries = null,
   onRetryReviewDocumentSummaries,
-}: UseConversationStatusPanelOptions) {
+}: UseConversationPanelsOptions) {
   const { run } = useSessionOperations()
   const actionFeedback = useOptionalAsyncActionFeedback()
-  const [activePanelTabId, setActivePanelTabId] = useState<string | null>(null)
+  const [revealTasks, setRevealTasks] = useState(false)
+  const onTasksRevealed = useCallback(() => {
+    setRevealTasks(false)
+  }, [])
   const [activeSessionTabId, setActiveSessionTabId] = useState('conversation')
   const [visitedSessionTabIds, setVisitedSessionTabIds] = useState(
     () => new Set(['conversation']),
@@ -115,10 +113,6 @@ export function useConversationStatusPanel({
       ? [...registeredWebUis, { name: 'crit', url: pendingCritReviewUrl }]
       : registeredWebUis
   const webUiTabIds = webUis.map(webUiTabId)
-  const treeCount =
-    sessionTree === null
-      ? 0
-      : needsActionDescendantCount(sessionTree, session.id)
   const treeAvailable =
     session.hasSessionTree === true &&
     (sessionTreeError !== null ||
@@ -126,21 +120,6 @@ export function useConversationStatusPanel({
       sessionTree.length > 1)
   const sessionTasks = getSessionTasks(session)
   const pullRequests = getSessionPullRequests(session)
-  const availableTabIds = [
-    ...(backgroundTasks.length === 0 ? [] : ['running']),
-    ...(isMobile && pullRequests.length > 0 ? ['pull-requests'] : []),
-    ...(sessionTasks.length === 0 ? [] : ['tasks']),
-    ...(treeAvailable ? ['tree'] : []),
-  ]
-  const defaultPanelTabId = availableTabIds.includes('running')
-    ? 'running'
-    : (availableTabIds.find((id) => id !== 'pull-requests') ??
-      availableTabIds[0] ??
-      null)
-  const activeTabId =
-    activePanelTabId !== null && availableTabIds.includes(activePanelTabId)
-      ? activePanelTabId
-      : defaultPanelTabId
   const {
     state: reviewDocumentState,
     setStates: setReviewDocumentStates,
@@ -207,94 +186,6 @@ export function useConversationStatusPanel({
       setReviewFocusOpen(false)
     }
   }, [isMobile, selectedSessionTabId])
-  const statusPanelTabs: readonly SessionStatusPanelTab[] = [
-    ...(availableTabIds.includes('running')
-      ? [
-          {
-            id: 'running',
-            label: 'Running',
-            count: backgroundTasks.length,
-            content: (
-              <RunningTasksPanel
-                sessionId={session.id}
-                tasks={backgroundTasks}
-              />
-            ),
-          },
-        ]
-      : []),
-    ...(availableTabIds.includes('pull-requests')
-      ? [
-          {
-            id: 'pull-requests',
-            label: 'PRs',
-            count: pullRequests.length,
-            showCount: true,
-            content: <div ref={setPullRequestListTarget} />,
-          },
-        ]
-      : []),
-    ...(availableTabIds.includes('tasks')
-      ? [
-          {
-            id: 'tasks',
-            label: 'Tasks',
-            count: sessionTasks.length,
-            showCount: true,
-            content: (
-              <SessionTasksPanel
-                tasks={sessionTasks}
-                repo={session.repo}
-                primaryTaskId={session.task?.id ?? null}
-                onMakePrimary={(taskId) => onAction('primary-task', { taskId })}
-              />
-            ),
-          },
-        ]
-      : []),
-    ...(availableTabIds.includes('tree')
-      ? [
-          {
-            id: 'tree',
-            label: 'Tree',
-            count: treeCount,
-            visible: true,
-            showCount: treeCount > 0,
-            countTone: 'warning' as const,
-            content:
-              sessionTree === null ? (
-                sessionTreeError !== null ? (
-                  <div className="session-tree-feedback" role="alert">
-                    Could not load the session tree: {sessionTreeError}
-                  </div>
-                ) : (
-                  <div className="session-tree-feedback" role="status">
-                    Loading session tree…
-                  </div>
-                )
-              ) : (
-                <>
-                  {sessionTreeError === null ? null : (
-                    <div className="session-tree-feedback" role="alert">
-                      Could not refresh the session tree: {sessionTreeError}
-                    </div>
-                  )}
-                  <SessionTreePanel
-                    sessions={sessionTree}
-                    selectedSessionId={session.id}
-                    onSelectSession={onSelectSession}
-                    size={isMobile ? 'phone' : 'desktop'}
-                    viewState={sessionTreeViewState}
-                    {...(onSessionTreeViewStateChange === undefined
-                      ? {}
-                      : { onViewStateChange: onSessionTreeViewStateChange })}
-                  />
-                </>
-              ),
-          },
-        ]
-      : []),
-  ]
   const sessionTabPanels = [
     ...(reviewTabCount === 0
       ? []
@@ -367,7 +258,7 @@ export function useConversationStatusPanel({
                         onSelectDocument={setSelectedReviewDocumentId}
                         onOpenConflict={() => {
                           selectSessionTab('review-document')
-                          if (isMobile && statusPanelOpen) onCloseStatusPanel()
+                          if (isMobile && sessionInfoOpen) onCloseSessionInfo()
                         }}
                         onOpenFocus={() => {
                           if (!isMobile) setReviewFocusOpen(true)
@@ -411,16 +302,66 @@ export function useConversationStatusPanel({
       setActiveSessionTabId(selectedSessionTabId)
     }
   }, [activeSessionTabId, selectedSessionTabId])
-  useEffect(() => {
-    if (
-      activePanelTabId !== activeTabId &&
-      (activePanelTabId !== null || activeTabId !== 'pull-requests')
-    ) {
-      setActivePanelTabId(activeTabId === 'pull-requests' ? null : activeTabId)
-    }
-  }, [activePanelTabId, activeTabId])
+  const selectTreeSession = (id: string) => {
+    if (isMobile) onCloseSessionInfo()
+    onSelectSession(id)
+  }
+  const treeContent =
+    sessionTree === null ? (
+      sessionTreeError !== null ? (
+        <div className="session-tree-feedback" role="alert">
+          Could not load the session tree: {sessionTreeError}
+        </div>
+      ) : (
+        <div className="session-tree-feedback" role="status">
+          Loading session tree…
+        </div>
+      )
+    ) : (
+      <>
+        {sessionTreeError === null ? null : (
+          <div className="session-tree-feedback" role="alert">
+            Could not refresh the session tree: {sessionTreeError}
+          </div>
+        )}
+        <SessionTreePanel
+          sessions={sessionTree}
+          selectedSessionId={session.id}
+          onSelectSession={selectTreeSession}
+          size={isMobile ? 'phone' : 'desktop'}
+          viewState={sessionTreeViewState}
+          {...(onSessionTreeViewStateChange === undefined
+            ? {}
+            : { onViewStateChange: onSessionTreeViewStateChange })}
+        />
+      </>
+    )
+  const sessionInfo = sessionInfoOpen ? (
+    <SessionInfo
+      // Keeps the opened row from carrying over to another session.
+      key={session.id}
+      isMobile={isMobile}
+      sessionId={session.id}
+      pullRequestCount={pullRequests.length}
+      onPullRequestListTarget={setPullRequestListTarget}
+      backgroundTasks={backgroundTasks}
+      tasks={sessionTasks}
+      primaryTaskId={session.task?.id ?? null}
+      onMakePrimary={(taskId) => onAction('primary-task', { taskId })}
+      tree={
+        treeAvailable
+          ? { count: sessionTree?.length ?? null, content: treeContent }
+          : null
+      }
+      revealTasks={revealTasks}
+      onTasksRevealed={onTasksRevealed}
+    />
+  ) : null
   return {
-    activeTabId,
+    sessionInfo,
+    onRevealTasks: () => {
+      setRevealTasks(true)
+    },
     pullRequestListTarget,
     sessionTabs,
     sessionTabPanels,
@@ -455,7 +396,5 @@ export function useConversationStatusPanel({
     onCloseReviewFocus: () => {
       setReviewFocusOpen(false)
     },
-    onTabChange: setActivePanelTabId,
-    tabs: statusPanelTabs,
   }
 }
