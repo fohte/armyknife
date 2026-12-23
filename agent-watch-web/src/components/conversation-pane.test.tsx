@@ -853,13 +853,13 @@ async function waitForState(condition: () => boolean) {
 }
 
 async function openPendingCards() {
-  const lineReady = await waitForState(
-    () => container.querySelector('.pending-cards-line') !== null,
+  const rowReady = await waitForState(
+    () => container.querySelector('.pending-card-row-trigger') !== null,
   )
-  if (!lineReady) throw new Error('Expected the pending cards line')
+  if (!rowReady) throw new Error('Expected a pending card row')
   await userEvent.click(
     requireElement(
-      container.querySelector<HTMLButtonElement>('.pending-cards-line'),
+      container.querySelector<HTMLButtonElement>('.pending-card-row-trigger'),
     ),
   )
 }
