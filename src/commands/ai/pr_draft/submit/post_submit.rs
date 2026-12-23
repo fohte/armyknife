@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::PrTarget;
 use crate::commands::agent;
@@ -176,22 +176,36 @@ fn warn_plan_lookup_failure(metadata: &TqBranchMetadata, error: &anyhow::Error) 
     );
 }
 
-pub(super) fn record_created_pr_url(pr_url: &str) {
-    let Some(session_id) = EnvVars::load().own_session_id() else {
+pub(super) fn record_created_pr_url(review_session_id: Option<&str>, pr_url: &str) {
+    record_created_pr_url_with(
+        agent::store::sessions_dir,
+        || EnvVars::load().own_session_id(),
+        review_session_id,
+        pr_url,
+    );
+}
+
+fn record_created_pr_url_with(
+    sessions_dir: impl FnOnce() -> anyhow::Result<PathBuf>,
+    own_session_id: impl FnOnce() -> Option<String>,
+    review_session_id: Option<&str>,
+    pr_url: &str,
+) {
+    let Some(session_id) = review_session_id.map(str::to_owned).or_else(own_session_id) else {
         tracing::warn!(
             event = "pr_draft.submit.session_pr_record_failed",
-            "calling agent session is unavailable"
+            "agent session to record on is unavailable"
         );
         return;
     };
-    let result = agent::store::sessions_dir()
+    let result = sessions_dir()
         .and_then(|sessions_dir| record_created_pr_url_in(&sessions_dir, &session_id, pr_url));
     if let Err(error) = result {
         tracing::warn!(
             event = "pr_draft.submit.session_pr_record_failed",
             session = %session_id,
             error = %error,
-            "failed to record pull request on the calling session"
+            "failed to record pull request on the session"
         );
     }
 }
@@ -323,12 +337,12 @@ mod tests {
     use indoc::indoc;
     use rstest::{fixture, rstest};
 
-    #[fixture]
-    fn sessions_dir_with_cwd_pr_context() -> tempfile::TempDir {
-        let sessions_dir = tempfile::tempdir().expect("temporary session directory should exist");
+    const PR_URL: &str = "https://github.com/sample-owner/sample-repository/pull/17";
+
+    fn save_session(sessions_dir: &Path, session_id: &str) {
         let session: crate::commands::agent::types::Session =
             serde_json::from_value(serde_json::json!({
-                "session_id": "sample-session",
+                "session_id": session_id,
                 "pr_context": {
                     "owner": "sample-owner",
                     "repo": "sample-repository",
@@ -343,9 +357,48 @@ mod tests {
                 "last_message": null,
             }))
             .expect("fixture session should deserialize");
-        crate::commands::agent::store::save_session_to(sessions_dir.path(), &session)
+        crate::commands::agent::store::save_session_to(sessions_dir, &session)
             .expect("fixture session should save");
+    }
+
+    #[fixture]
+    fn sessions_dir_with_cwd_pr_context() -> tempfile::TempDir {
+        let sessions_dir = tempfile::tempdir().expect("temporary session directory should exist");
+        save_session(sessions_dir.path(), "sample-session");
         sessions_dir
+    }
+
+    #[rstest]
+    #[case::review_session_over_environment(
+        Some("review-session"),
+        (vec![PR_URL.to_string()], Vec::new())
+    )]
+    #[case::environment_without_review_session(None, (Vec::new(), vec![PR_URL.to_string()]))]
+    fn created_pr_url_is_recorded_on_the_review_session_before_the_environment(
+        #[case] review_session_id: Option<&str>,
+        #[case] expected: (Vec<String>, Vec<String>),
+    ) {
+        let sessions_dir = tempfile::tempdir().expect("temporary session directory should exist");
+        save_session(sessions_dir.path(), "review-session");
+        save_session(sessions_dir.path(), "environment-session");
+
+        record_created_pr_url_with(
+            || Ok(sessions_dir.path().to_path_buf()),
+            || Some("environment-session".to_string()),
+            review_session_id,
+            PR_URL,
+        );
+
+        let recorded = |session_id: &str| {
+            crate::commands::agent::store::load_session_from(sessions_dir.path(), session_id)
+                .expect("session store should be readable")
+                .expect("session should remain stored")
+                .created_pr_urls
+        };
+        assert_eq!(
+            (recorded("review-session"), recorded("environment-session")),
+            expected,
+        );
     }
 
     #[rstest]

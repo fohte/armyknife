@@ -121,7 +121,9 @@ fn router_with_dependencies(
     router_with_action_executor(
         load_session,
         roots,
-        Arc::new(|record| Box::pin(async move { execute::run_action(&record).await })),
+        Arc::new(|session_id, record| {
+            Box::pin(async move { execute::run_action(&session_id, &record).await })
+        }),
         issue_title_lookup,
         pull_request_number_lookup,
         Arc::new(editor_has_unsaved_input),
@@ -1799,7 +1801,7 @@ mod tests {
         let app = router_with_injected_action_executor(
             move |_| Ok(Some(session.clone())),
             roots,
-            Arc::new(move |_| {
+            Arc::new(move |_, _| {
                 let calls = executor_calls.clone();
                 let started = executor_started.clone();
                 let release = executor_release.clone();
@@ -2070,7 +2072,7 @@ mod tests {
         let app = router_with_injected_action_executor(
             move |_| Ok(Some(session.clone())),
             roots,
-            Arc::new(move |_| {
+            Arc::new(move |_, _| {
                 let result_message = executor_result_message.clone();
                 Box::pin(async move { Ok(result_message) })
             }),
@@ -2318,7 +2320,7 @@ mod tests {
         router_with_injected_action_executor(
             move |_| Ok(Some(session.clone())),
             roots,
-            Arc::new(move |_| {
+            Arc::new(move |_, _| {
                 let execution = executions.fetch_add(1, Ordering::SeqCst);
                 let result = ApprovalManager::new(&document_path)
                     .verify()
@@ -2447,6 +2449,47 @@ mod tests {
     #[cfg(unix)]
     #[rstest]
     #[tokio::test]
+    async fn passes_the_draft_session_to_the_action(
+        running_pr_draft: (TempDir, ReviewDocumentRoots, PathBuf, Session, LockGuard),
+    ) {
+        let (_temp_dir, roots, document_path, session, review_lock) = running_pr_draft;
+        let session_ids = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let executor_session_ids = Arc::clone(&session_ids);
+        let app = router_with_injected_action_executor(
+            move |_| Ok(Some(session.clone())),
+            roots,
+            Arc::new(move |session_id, _| {
+                executor_session_ids
+                    .lock()
+                    .expect("session ID spy mutex")
+                    .push(session_id);
+                Box::pin(async { Ok("https://example.invalid/pull/42".to_owned()) })
+            }),
+        );
+
+        let response = create_pr_on_running_review(app, &document_path, review_lock).await;
+
+        assert_eq!(
+            (
+                response,
+                session_ids.lock().expect("session ID spy mutex").clone(),
+            ),
+            (
+                (
+                    StatusCode::OK,
+                    serde_json::json!({
+                        "success": true,
+                        "revision": current_revision(&document_path),
+                    }),
+                ),
+                vec!["fixture-session".to_owned()],
+            ),
+        );
+    }
+
+    #[cfg(unix)]
+    #[rstest]
+    #[tokio::test]
     async fn reruns_an_action_that_needed_review(
         running_pr_draft: (TempDir, ReviewDocumentRoots, PathBuf, Session, LockGuard),
     ) {
@@ -2456,7 +2499,7 @@ mod tests {
         let app = router_with_injected_action_executor(
             move |_| Ok(Some(session.clone())),
             roots,
-            Arc::new(move |_| {
+            Arc::new(move |_, _| {
                 let execution = executor_executions.fetch_add(1, Ordering::SeqCst);
                 Box::pin(async move {
                     if execution == 0 {
@@ -2514,7 +2557,7 @@ mod tests {
         let app = router_with_injected_action_executor(
             move |_| Ok(Some(session.clone())),
             roots,
-            Arc::new(|_| Box::pin(async { Err(anyhow::anyhow!("Fixture failure.")) })),
+            Arc::new(|_, _| Box::pin(async { Err(anyhow::anyhow!("Fixture failure.")) })),
         );
 
         let failed = create_pr_on_running_review(app.clone(), &document_path, review_lock).await;
@@ -2641,7 +2684,7 @@ mod tests {
         let app = router_with_injected_action_executor(
             move |_| Ok(Some(session.clone())),
             roots,
-            Arc::new(move |_| {
+            Arc::new(move |_, _| {
                 executor_action_started.store(true, std::sync::atomic::Ordering::SeqCst);
                 let competing_lock = LockGuard::acquire(&executor_path);
                 let lock_state = (
@@ -3233,7 +3276,7 @@ mod tests {
         router_with_action_executor(
             move |_| Ok(Some(session.clone())),
             roots,
-            Arc::new(|_| Box::pin(async { anyhow::bail!("no action should run") })),
+            Arc::new(|_, _| Box::pin(async { anyhow::bail!("no action should run") })),
             no_issue_title_lookup(),
             no_pull_request_number_lookup(),
             Arc::new(|_: &Path| true),
@@ -3334,7 +3377,7 @@ mod tests {
         let app = router_with_action_executor(
             move |_| Ok(Some(session.clone())),
             roots,
-            Arc::new(|_| Box::pin(async { anyhow::bail!("no action should run") })),
+            Arc::new(|_, _| Box::pin(async { anyhow::bail!("no action should run") })),
             no_issue_title_lookup(),
             no_pull_request_number_lookup(),
             Arc::new(|_: &Path| false),

@@ -25,6 +25,7 @@ use clap::Subcommand;
 pub(crate) async fn submit_draft_for_review(
     filepath: std::path::PathBuf,
     session_cwd: &std::path::Path,
+    session_id: &str,
     target_repo_id: &str,
     expected_pr_target: Option<ExpectedPullRequestTarget>,
 ) -> anyhow::Result<String> {
@@ -36,6 +37,7 @@ pub(crate) async fn submit_draft_for_review(
             no_review: false,
         },
         session_cwd,
+        session_id,
         target_repo_id,
         expected_pr_target,
     )
