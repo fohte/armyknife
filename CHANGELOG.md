@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1193](https://github.com/fohte/armyknife/compare/v0.1.1192...v0.1.1193) (2026-12-23)
+
+
+### Features
+
+* **agent-watch-web:** group pending by session ([#2959](https://github.com/fohte/armyknife/issues/2959)) ([4989609](https://github.com/fohte/armyknife/commit/4989609fbadf1f2e276f4ae57ab367af74193708))
+
 ## [0.1.1192](https://github.com/fohte/armyknife/compare/v0.1.1191...v0.1.1192) (2026-12-23)
 
 
