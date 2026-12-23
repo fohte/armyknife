@@ -18,6 +18,7 @@ const meta = {
     restartAvailable: true,
     restartWhenIdlePending: false,
     onLater: () => undefined,
+    onToggleStarred: () => undefined,
     onEditTitle: () => undefined,
     onRestartSession: () => undefined,
   },
@@ -42,6 +43,17 @@ export const MobileWithPendingRestart: Story = {
     isMobile: true,
     restartWhenIdlePending: true,
     onClose: () => undefined,
+  },
+}
+
+export const DesktopWithoutListedActions: Story = {
+  name: 'The desktop menu of an unlisted session separates Work type from restart',
+  args: { onSelectWorkType: () => undefined },
+  // Without Later and Close handlers, as for a session the list does not have.
+  render: (args) => {
+    const props = { ...args }
+    delete props.onLater
+    return <ConversationHeaderActionsMenu {...props} />
   },
 }
 

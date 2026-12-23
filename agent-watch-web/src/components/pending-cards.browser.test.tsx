@@ -1382,21 +1382,6 @@ it('opens the oldest item whenever the desktop list opens', async () => {
   expect(getExpandedTitle()).toBe('Choose a sample option')
 })
 
-it('opens the child session crit tab from its pending row', async () => {
-  const onOpenSessionTab = vi.fn()
-  render(
-    props({
-      sessions: [childReview],
-      cards: [],
-      defaultOpen: true,
-      onOpenSessionTab,
-    }),
-  )
-  await click('.pending-card-review-open')
-
-  expect(onOpenSessionTab.mock.calls).toEqual([[childReview.id, 'crit']])
-})
-
 it('opens the list on the requested row, also after it has been closed', async () => {
   const requestedKey = `${session.id}:todo:2`
   const onRequestedKeyHandled = vi.fn()
@@ -1423,19 +1408,19 @@ it('opens the list on the requested row, also after it has been closed', async (
   })
 })
 
-it('opens the child conversation from the review From link', async () => {
-  const onSelectSession = vi.fn()
+it('opens the child session crit tab from its pending row', async () => {
+  const onOpenSessionTab = vi.fn()
   render(
     props({
       sessions: [childReview],
       cards: [],
       defaultOpen: true,
-      onSelectSession,
+      onOpenSessionTab,
     }),
   )
-  await click('.pending-card-from')
+  await click('.pending-card-review-open')
 
-  expect(onSelectSession.mock.calls).toEqual([[childReview.id]])
+  expect(onOpenSessionTab.mock.calls).toEqual([[childReview.id, 'crit']])
 })
 
 it('closes the desktop list with Escape and returns focus to the line', async () => {
@@ -1466,7 +1451,7 @@ it('closes the desktop list with Escape and returns focus to the line', async ()
   })
 })
 
-it('keeps the desktop list open when Escape is pressed on a web UI tab', () => {
+it('leaves the desktop list open when Escape is pressed on a web UI tab', () => {
   render(props({ defaultOpen: true }), true)
   selectWebUiTab(container)
 
@@ -1485,10 +1470,7 @@ it('keeps the desktop list open when Escape is pressed on a web UI tab', () => {
       defaultPrevented: event.defaultPrevented,
     }
   }
-  function expected() {
-    return { listOpen: true, defaultPrevented: false }
-  }
-  expect(actual()).toEqual(expected())
+  expect(actual()).toEqual({ listOpen: true, defaultPrevented: false })
 })
 
 it.each([

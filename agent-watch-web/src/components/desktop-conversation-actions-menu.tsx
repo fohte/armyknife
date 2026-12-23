@@ -162,23 +162,28 @@ export function DesktopConversationActionsMenu({
                 </Menu.Portal>
               </Menu.SubmenuRoot>
             )}
-            {onSelectWorkType === undefined ? null : (
-              <Menu.Separator className="conversation-actions-menu-separator" />
-            )}
             {onLater === undefined ? null : (
-              <Menu.Item
-                className="conversation-actions-menu-item"
-                onClick={() => {
-                  onLater()
-                }}
-              >
-                <Clock3 aria-hidden="true" size={15} />
-                <span>Later</span>
-              </Menu.Item>
+              <>
+                {onSelectWorkType === undefined ? null : (
+                  <Menu.Separator className="conversation-actions-menu-separator" />
+                )}
+                <Menu.Item
+                  className="conversation-actions-menu-item"
+                  onClick={() => {
+                    onLater()
+                  }}
+                >
+                  <Clock3 aria-hidden="true" size={15} />
+                  <span>Later</span>
+                </Menu.Item>
+              </>
             )}
             {canRestart && onRestart !== undefined ? (
               <>
-                <Menu.Separator className="conversation-actions-menu-separator" />
+                {onSelectWorkType === undefined &&
+                onLater === undefined ? null : (
+                  <Menu.Separator className="conversation-actions-menu-separator" />
+                )}
                 <Menu.Item
                   className="conversation-actions-menu-item"
                   onClick={onRestart}
@@ -198,7 +203,10 @@ export function DesktopConversationActionsMenu({
                 )}
               </>
             ) : null}
-            {onClose !== undefined && (canRestart || onLater !== undefined) ? (
+            {onClose !== undefined &&
+            (onSelectWorkType !== undefined ||
+              canRestart ||
+              onLater !== undefined) ? (
               <Menu.Separator className="conversation-actions-menu-separator" />
             ) : null}
             {onClose === undefined ? null : (

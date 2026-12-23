@@ -9,7 +9,7 @@ import {
   Pencil,
   Star,
 } from 'lucide-react'
-import { type SubmitEvent, useState } from 'react'
+import { useState } from 'react'
 import { createPortal } from 'react-dom'
 
 import { ConversationHeaderActionsMenu } from '#components/conversation-header-actions-menu'
@@ -28,19 +28,20 @@ import {
 } from '#components/session-pull-requests'
 import { StarredSessionToggle } from '#components/starred-session-toggle'
 import { useConversationPaneHeaderMerge } from '#components/use-conversation-pane-header-merge'
+import { useSessionTitleEditor } from '#components/use-session-title-editor'
 import { VibeIndicator } from '#components/vibe-indicator'
 import { VibeModeControl } from '#components/vibe-mode-control'
 
 export function ConversationPaneHeader({
   session,
-  vibeMode = session.vibeMode,
+  vibeMode: requestedVibeMode = session.vibeMode,
   actions,
   isMobile,
   statusPanelOpen,
   backgroundTasks,
   openInTerminalStatus,
-  isToday,
-  titleEditing = false,
+  isToday: isStarred,
+  titleEditing,
   mobileActionsMenuOpen,
   pullRequestsOpen,
   pullRequestListTarget = null,
@@ -53,11 +54,11 @@ export function ConversationPaneHeader({
   onSelectSession,
   onToggleStatusPanel,
   onOpenTasks = () => undefined,
-  onToggleToday,
+  onToggleToday: toggleToday,
   onBack,
   onOpenNavigation,
-  onLater,
-  onClose,
+  onLater: later,
+  onClose: close,
   onRestartSession,
   workTypes = [],
   workTypeStatus = null,
@@ -65,9 +66,19 @@ export function ConversationPaneHeader({
   workTypePending = false,
   onSelectWorkType,
 }: ConversationPaneHeaderProps) {
-  const [isEditingTitle, setIsEditingTitle] = useState(titleEditing)
-  const [titleDraft, setTitleDraft] = useState(session.title)
-  const [isSavingTitle, setIsSavingTitle] = useState(false)
+  // Later, Close and Star act only on listed sessions, and the server refuses
+  // Vibe mode for an ended one.
+  const unlisted = session.isUnlisted === true
+  const vibeMode = unlisted ? undefined : requestedVibeMode
+  const isToday = !unlisted && isStarred
+  const onToggleToday = unlisted ? undefined : toggleToday
+  const onLater = unlisted ? undefined : later
+  const onClose = unlisted ? undefined : close
+  const { titleEditor, editTitle } = useSessionTitleEditor({
+    session,
+    titleEditing,
+    onAction,
+  })
   const [internalPullRequestListOpen, setInternalPullRequestListOpen] =
     useState(false)
   const pullRequestListOpen = pullRequestsOpen ?? internalPullRequestListOpen
@@ -121,56 +132,7 @@ export function ConversationPaneHeader({
           />,
           mergeBandTarget,
         )
-  const saveTitle = async (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    setIsSavingTitle(true)
-    const saved = await onAction('title', { title: titleDraft })
-    setIsSavingTitle(false)
-    if (saved) setIsEditingTitle(false)
-  }
-
-  const editTitle = () => {
-    setTitleDraft(session.title)
-    setIsEditingTitle(true)
-  }
-
-  const handleTitleSubmit = (event: SubmitEvent<HTMLFormElement>) => {
-    void saveTitle(event)
-  }
-
-  const titleHeading = isEditingTitle ? (
-    <form className="session-title-editor" onSubmit={handleTitleSubmit}>
-      <input
-        aria-label="Session title"
-        autoFocus
-        value={titleDraft}
-        disabled={isSavingTitle}
-        onChange={(event) => {
-          setTitleDraft(event.currentTarget.value)
-        }}
-      />
-      <Button
-        className="cursor-pointer"
-        type="submit"
-        variant="plain"
-        disabled={isSavingTitle}
-      >
-        {isSavingTitle ? 'Saving…' : 'Save'}
-      </Button>
-      <Button
-        className="cursor-pointer"
-        type="button"
-        variant="plain"
-        disabled={isSavingTitle}
-        onClick={() => {
-          setTitleDraft(session.title)
-          setIsEditingTitle(false)
-        }}
-      >
-        Cancel
-      </Button>
-    </form>
-  ) : (
+  const titleHeading = titleEditor ?? (
     <div className="session-title-heading">
       <SessionHeading
         title={session.title}
@@ -387,12 +349,14 @@ export function ConversationPaneHeader({
                       </span>
                     ) : null}
                   </Button>
-                  <StarredSessionToggle
-                    className="conversation-today-toggle"
-                    size="desktop"
-                    isStarred={isToday}
-                    onToggleToday={onToggleToday}
-                  />
+                  {unlisted ? null : (
+                    <StarredSessionToggle
+                      className="conversation-today-toggle"
+                      size="desktop"
+                      isStarred={isToday}
+                      onToggleToday={onToggleToday}
+                    />
+                  )}
                   <SessionPullRequests
                     pullRequests={pullRequests}
                     repo={session.repo}

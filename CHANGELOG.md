@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1192](https://github.com/fohte/armyknife/compare/v0.1.1191...v0.1.1192) (2026-12-23)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** hide no-op session actions ([#2955](https://github.com/fohte/armyknife/issues/2955)) ([986d817](https://github.com/fohte/armyknife/commit/986d817f5d26cee41243eb802d8905e8141d839c))
+
 ## [0.1.1191](https://github.com/fohte/armyknife/compare/v0.1.1190...v0.1.1191) (2026-12-23)
 
 

@@ -11744,3 +11744,97 @@ it.each([
 
   expect(readPhoneScreen()).toEqual(expected)
 })
+
+it('offers no listed-only action for a closed session until it is listed again', async () => {
+  window.history.replaceState(null, '', `?session=${closedSessionId}`)
+  mockReferencedSessionFetch([
+    { ...closedSession(), vibeMode: { mode: 'disabled' } },
+  ])
+  const fetcher = vi.fn(window.fetch.bind(window))
+  vi.stubGlobal('fetch', fetcher)
+  renderApp()
+  publishSessions(currentSessions())
+  await settleReferencedSession()
+  act(() => {
+    dispatchKey(window, 'l')
+    dispatchKey(window, 'e')
+  })
+  await settleReferencedSession()
+
+  const readHeader = () => ({
+    star: container.querySelector('.conversation-today-toggle') !== null,
+    vibe: container.querySelector('.vibe-control-trigger') !== null,
+    close: container.querySelector('.conversation-close') !== null,
+  })
+  const unlisted = {
+    header: readHeader(),
+    laterMenu: document.querySelector('.later-menu') !== null,
+    requests: fetcher.mock.calls
+      .map(([input]) => requestPath(input))
+      .filter(
+        (path) =>
+          path === '/api/sessions/later-options' || path.endsWith('/close'),
+      ),
+  }
+  publishSessions({
+    revision: 2,
+    sessions: [
+      ...currentSessions().sessions,
+      {
+        ...session(closedSessionId, 'Resumed session', 'done'),
+        vibeMode: { mode: 'disabled' },
+      },
+    ],
+  })
+  await settleReferencedSession()
+
+  const getActual = () => ({ unlisted, listed: readHeader() })
+  expect(getActual()).toEqual({
+    unlisted: {
+      header: { star: false, vibe: false, close: false },
+      laterMenu: false,
+      requests: [],
+    },
+    listed: { star: true, vibe: true, close: true },
+  })
+})
+
+it('shows the saved title of a closed session in its heading and links', async () => {
+  const referenced = [closedSession()]
+  mockReferencedSessionFetch(referenced)
+  const fetchReferenced = window.fetch.bind(window)
+  vi.stubGlobal('fetch', (input: RequestInfo | URL) => {
+    if (requestPath(input) !== `/api/sessions/${closedSessionId}/title`) {
+      return fetchReferenced(input)
+    }
+    referenced[0] = { ...closedSession(), title: 'Renamed session' }
+    return Promise.resolve(mockJsonResponse({ ok: true }))
+  })
+  renderApp()
+  publishSessions(currentSessions())
+  await settleReferencedSession()
+  clickClosedSessionLink()
+  await settleReferencedSession()
+
+  clickButton('[aria-label="Edit session title"]')
+  act(() => {
+    container
+      .querySelector<HTMLFormElement>('.session-title-editor')
+      ?.requestSubmit()
+  })
+  await settleReferencedSession()
+  const heading = readOpenConversation().title
+  clickButton('[data-session-row]')
+  await settleReferencedSession()
+
+  const getActual = () => ({
+    heading,
+    link: container.querySelector(
+      '.chat-assistant-message .reference-link-title',
+    )?.textContent,
+  })
+  expect(getActual()).toEqual({
+    heading: 'Renamed session',
+    link: 'Renamed session',
+  })
+})

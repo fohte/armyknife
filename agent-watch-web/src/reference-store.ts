@@ -20,6 +20,7 @@ export type ReferenceStore<T> = ReturnType<typeof createReferenceStore<T>>
 export function createReferenceStore<T>({
   lookUp,
   complete,
+  carryOver,
   keyOf = (reference) => reference,
   staleAfterMs = Number.POSITIVE_INFINITY,
 }: {
@@ -27,6 +28,9 @@ export function createReferenceStore<T>({
   lookUp: (keys: string[]) => ReferenceAnswer<T | typeof lookupFailed>
   // Answers again for the found keys, with what `lookUp` did not wait for.
   complete?: (keys: string[]) => ReferenceAnswer<T>
+  // Adds to a new `lookUp` answer what it lacks of the shown one, to keep that
+  // until `complete` answers.
+  carryOver?: (shown: T, next: T) => T
   // Gives references written differently the same key.
   keyOf?: (reference: string) => string
   // An answer this old is looked up again when asked for, and stays shown until
@@ -65,7 +69,8 @@ export function createReferenceStore<T>({
     const found = new Map<string, ReferenceEntry<T>>()
     for (const key of keys) {
       const refreshed = refreshing.delete(key)
-      const status = entries.get(key)?.status
+      const shown = entries.get(key)
+      const status = shown?.status
       // A key that has been forgotten meanwhile stays forgotten.
       if (status === undefined || (status !== 'loading' && !refreshed)) continue
       const value = answer === null ? lookupFailed : answer.get(key)
@@ -75,7 +80,15 @@ export function createReferenceStore<T>({
         continue
       }
       const entry: ReferenceEntry<T> =
-        value === undefined ? { status: 'missing' } : { status: 'found', value }
+        value === undefined
+          ? { status: 'missing' }
+          : {
+              status: 'found',
+              value:
+                shown?.status === 'found' && carryOver !== undefined
+                  ? carryOver(shown.value, value)
+                  : value,
+            }
       entries.set(key, entry)
       answeredAt.set(key, Date.now())
       if (entry.status === 'found') found.set(key, entry)

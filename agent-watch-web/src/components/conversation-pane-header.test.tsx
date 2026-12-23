@@ -115,6 +115,7 @@ function renderHeader(
       sessionId: string,
       mode?: 'immediate' | 'whenIdle',
     ) => undefined | Promise<string | null>
+    onSelectWorkType?: (workType: string | null) => void
   } = {},
 ) {
   act(() => {
@@ -154,6 +155,9 @@ function renderHeader(
           {...(options.onOpenNavigation === undefined
             ? {}
             : { onOpenNavigation: options.onOpenNavigation })}
+          {...(options.onSelectWorkType === undefined
+            ? {}
+            : { onSelectWorkType: options.onSelectWorkType })}
         />
       </AsyncActionFeedbackProvider>,
     )
@@ -584,6 +588,8 @@ it('shows Close session as the final mobile action for an active session', () =>
     session,
     {
       mobileActionsMenuOpen: true,
+      onLater: vi.fn(),
+      onToggleToday: vi.fn(),
       onClose: vi.fn(),
     },
   )
@@ -608,6 +614,8 @@ it('shows restart actions in the mobile menu and disables a pending idle restart
       restartWhenIdlePending: true,
       mobileActionsMenuOpen: true,
       onRestartSession: vi.fn(),
+      onLater: vi.fn(),
+      onToggleToday: vi.fn(),
       onClose: vi.fn(),
     },
   )
@@ -682,6 +690,7 @@ it.each([
       {
         canRestart: false,
         mobileActionsMenuOpen: isMobile,
+        ...(isMobile ? { onLater: vi.fn(), onToggleToday: vi.fn() } : {}),
         onClose: vi.fn(),
       },
     )
@@ -711,6 +720,89 @@ it.each([
           ]
         : ['Close session…'],
     )
+  },
+)
+
+it.each([
+  {
+    description: 'desktop, restartable',
+    isMobile: false,
+    canRestart: true,
+    items: ['Work type', '---', 'Restart session…', 'Restart when idle'],
+  },
+  {
+    description: 'desktop, ended',
+    isMobile: false,
+    canRestart: false,
+    items: ['Work type'],
+  },
+  {
+    description: 'phone, restartable',
+    isMobile: true,
+    canRestart: true,
+    items: [
+      'Work typeNone',
+      'Copy session ID',
+      'Edit title',
+      'Restart session…',
+      'Restart when idle',
+    ],
+  },
+  {
+    description: 'phone, ended',
+    isMobile: true,
+    canRestart: false,
+    items: ['Work typeNone', 'Copy session ID', 'Edit title'],
+  },
+])(
+  '$description offers no listed-only action for an unlisted session',
+  async ({ isMobile, canRestart, items }) => {
+    renderHeader(
+      isMobile,
+      vi.fn(() => Promise.resolve(true)),
+      {
+        ...session,
+        category: 'done',
+        isUnlisted: true,
+        vibeMode: { mode: 'enabled' },
+      },
+      {
+        canRestart,
+        isToday: true,
+        mobileActionsMenuOpen: isMobile,
+        onLater: vi.fn(),
+        onClose: vi.fn(),
+        onToggleToday: vi.fn(),
+        onRestartSession: vi.fn(),
+        onSelectWorkType: vi.fn(),
+      },
+    )
+    if (!isMobile) {
+      await act(async () => {
+        requireElement(
+          container.querySelector<HTMLButtonElement>(
+            'button[aria-label="More session actions"]',
+          ),
+        ).click()
+        await new Promise((resolve) => window.setTimeout(resolve, 0))
+      })
+    }
+
+    const getActual = () => ({
+      items: Array.from(
+        document.body.querySelectorAll<HTMLElement>(
+          '[role="menuitem"], [role="separator"].conversation-actions-menu-separator',
+        ),
+      ).map((item) =>
+        item.getAttribute('role') === 'separator' ? '---' : item.textContent,
+      ),
+      star: container.querySelector(
+        '.conversation-today-toggle, .mobile-conversation-starred',
+      ),
+      vibe: container.querySelector('.vibe-control-trigger, .vibe-indicator'),
+      close: container.querySelector('.conversation-close'),
+    })
+    expect(getActual()).toEqual({ items, star: null, vibe: null, close: null })
   },
 )
 
