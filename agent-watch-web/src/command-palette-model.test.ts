@@ -58,6 +58,41 @@ function memoryStorage(initial: Record<string, string> = {}): Storage {
   }
 }
 
+it.each([
+  {
+    query: 'tq-42',
+    expected: [
+      { heading: 'SESSIONS', ids: ['session-a', 'session-b'] },
+      { heading: 'TQ TASKS', ids: ['task:task-a'] },
+    ],
+  },
+  {
+    query: '42',
+    expected: [
+      { heading: 'SESSIONS', ids: ['session-a', 'session-b'] },
+      { heading: 'TQ TASKS', ids: ['task:task-a'] },
+    ],
+  },
+  {
+    query: '#42',
+    expected: [{ heading: 'TQ TASKS', ids: ['task:task-a'] }],
+  },
+])('finds a task by number typed as $query', ({ query, expected }) => {
+  expect(
+    buildCommandPaletteGroups(sessions, query, 'all', []).map((group) => ({
+      heading: group.heading,
+      ids: group.items.map((item) => item.id),
+    })),
+  ).toEqual(expected)
+})
+
+it.each(['tq', 'tq-', '#tq'])(
+  'does not find a task by the number prefix alone: %s',
+  (query) => {
+    expect(buildCommandPaletteGroups(sessions, query, 'all', [])).toEqual([])
+  },
+)
+
 it('builds default groups from needs-action, recent, and available commands', () => {
   expect(buildCommandPaletteGroups(sessions, '', 'all', ['session-b'])).toEqual(
     [

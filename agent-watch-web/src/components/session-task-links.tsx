@@ -12,7 +12,7 @@ function SessionTaskId({
       {priority === null || !includePriority ? null : (
         <span className="session-task-priority">P{String(priority)}</span>
       )}
-      {priority === null || !includePriority ? '' : ' '}#{String(number)}
+      {priority === null || !includePriority ? '' : ' '}tq-{String(number)}
     </span>
   )
 }
@@ -43,13 +43,16 @@ export function SessionTaskLinks({
         href={`https://tq.fohte.net/tasks/${encodeURIComponent(task.id)}`}
         target="_blank"
         rel="noreferrer"
+        title={`tq-${String(task.number)} ${task.title}`}
       >
         <SessionTaskId
           priority={task.priority}
           number={task.number}
           includePriority={showPriority}
         />{' '}
-        <span className="session-task-title">{task.title}</span>
+        <span className="session-task-title-slot">
+          <span className="session-task-title">{task.title}</span>
+        </span>
       </a>
       {additionalTaskCount > 0 ? (
         <button

@@ -22,7 +22,7 @@ function candidateReference(candidate: WaitCandidate) {
   if (candidate.number === undefined) return ''
   switch (candidate.kind) {
     case 'task':
-      return `#${String(candidate.number)}`
+      return `tq-${String(candidate.number)}`
     case 'pull-request':
       return `PR #${String(candidate.number)}`
     case 'issue':
@@ -38,7 +38,7 @@ function selectedCandidateReference(candidate: WaitCandidate) {
   }
   switch (candidate.kind) {
     case 'task':
-      return `tq #${String(candidate.number)}`
+      return `tq-${String(candidate.number)}`
     case 'pull-request':
       return `PR #${String(candidate.number)}`
     case 'issue':
@@ -110,7 +110,7 @@ function candidateDescription(candidate: WaitCandidate) {
         : `P${String(candidate.priority)}`,
       candidate.parentTaskNumber === undefined
         ? null
-        : `subtask of #${String(candidate.parentTaskNumber)}`,
+        : `subtask of tq-${String(candidate.parentTaskNumber)}`,
       'waits until it is closed',
     ]
       .filter((part): part is string => part !== null)

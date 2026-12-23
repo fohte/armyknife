@@ -6,8 +6,8 @@ use std::time::{Duration, SystemTime};
 
 use super::super::{bg_storage, store};
 use super::registry::{
-    TaskRecord, marker_path, session_tasks_dir, tasks_dir, with_registry_lock,
-    with_registry_lock_if_available,
+    TaskRecord, marker_path, remove_empty_session_dir, session_tasks_dir, tasks_dir,
+    with_registry_lock, with_registry_lock_if_available,
 };
 use crate::infra::process;
 use anyhow::{Context, Result};
@@ -17,7 +17,15 @@ use chrono::{DateTime, Utc};
 const UNREGISTERED_WORKER_GRACE: Duration = Duration::from_secs(5 * 60);
 
 pub(crate) fn has_pending_in(tasks_root: &Path, session_id: &str) -> Result<bool> {
-    let scan = scan_pending_in(tasks_root, session_id)?;
+    has_pending_in_with_cleanup(tasks_root, session_id, true)
+}
+
+pub(crate) fn has_pending_in_with_cleanup(
+    tasks_root: &Path,
+    session_id: &str,
+    remove_empty_directory: bool,
+) -> Result<bool> {
+    let scan = scan_pending_in_with_cleanup(tasks_root, session_id, remove_empty_directory)?;
     if scan.stale_cleared {
         store::touch_session(session_id)?;
     }
@@ -152,11 +160,19 @@ fn command_pid_is_alive(
 }
 
 fn pending_tasks_in(tasks_root: &Path, session_id: &str) -> Result<(Vec<PendingTask>, bool)> {
+    pending_tasks_in_with_cleanup(tasks_root, session_id, true)
+}
+
+fn pending_tasks_in_with_cleanup(
+    tasks_root: &Path,
+    session_id: &str,
+    remove_empty_directory: bool,
+) -> Result<(Vec<PendingTask>, bool)> {
     if !tasks_root.exists() {
         return Ok((Vec::new(), false));
     }
     with_registry_lock(tasks_root, || {
-        pending_tasks_locked_in(tasks_root, session_id)
+        pending_tasks_locked_in(tasks_root, session_id, remove_empty_directory)
     })
 }
 
@@ -169,12 +185,15 @@ fn try_pending_task_in(
         return Ok(Some((None, false)));
     }
     let marker = marker_path(tasks_root, session_id, task_id)?;
-    with_registry_lock_if_available(tasks_root, || pending_task_locked_in(&marker, task_id))
+    with_registry_lock_if_available(tasks_root, || {
+        pending_task_locked_in(&marker, task_id, true)
+    })
 }
 
 fn pending_tasks_locked_in(
     tasks_root: &Path,
     session_id: &str,
+    remove_empty_directory: bool,
 ) -> Result<(Vec<PendingTask>, bool)> {
     let dir = session_tasks_dir(tasks_root, session_id);
     let entries = match fs::read_dir(&dir) {
@@ -205,7 +224,7 @@ fn pending_tasks_locked_in(
             continue;
         };
         bg_storage::task_id(task_id)?;
-        let (task, cleared_stale) = pending_task_locked_in(&path, task_id)?;
+        let (task, cleared_stale) = pending_task_locked_in(&path, task_id, remove_empty_directory)?;
         if let Some(task) = task {
             tasks.push(task);
         }
@@ -215,8 +234,12 @@ fn pending_tasks_locked_in(
     Ok((tasks, stale_cleared))
 }
 
-fn pending_task_locked_in(marker: &Path, task_id: &str) -> Result<(Option<PendingTask>, bool)> {
-    let record = match marker_is_pending(marker)? {
+fn pending_task_locked_in(
+    marker: &Path,
+    task_id: &str,
+    remove_empty_directory: bool,
+) -> Result<(Option<PendingTask>, bool)> {
+    let record = match marker_is_pending(marker, remove_empty_directory)? {
         MarkerState::Pending(record) => record,
         MarkerState::ClearedStale => return Ok((None, true)),
         MarkerState::NotPending => return Ok((None, false)),
@@ -255,7 +278,16 @@ fn pending_task_locked_in(marker: &Path, task_id: &str) -> Result<(Option<Pendin
 }
 
 pub(crate) fn scan_pending_in(tasks_root: &Path, session_id: &str) -> Result<PendingScan> {
-    let (tasks, stale_cleared) = pending_tasks_in(tasks_root, session_id)?;
+    scan_pending_in_with_cleanup(tasks_root, session_id, true)
+}
+
+pub(crate) fn scan_pending_in_with_cleanup(
+    tasks_root: &Path,
+    session_id: &str,
+    remove_empty_directory: bool,
+) -> Result<PendingScan> {
+    let (tasks, stale_cleared) =
+        pending_tasks_in_with_cleanup(tasks_root, session_id, remove_empty_directory)?;
     Ok(PendingScan {
         pending: !tasks.is_empty(),
         stale_cleared,
@@ -304,7 +336,7 @@ pub(crate) fn with_pending_scan_in<T>(
     operation: impl FnOnce(PendingScan) -> Result<T>,
 ) -> Result<T> {
     with_registry_lock(tasks_root, || {
-        let (tasks, stale_cleared) = pending_tasks_locked_in(tasks_root, session_id)?;
+        let (tasks, stale_cleared) = pending_tasks_locked_in(tasks_root, session_id, true)?;
         operation(PendingScan {
             pending: !tasks.is_empty(),
             stale_cleared,
@@ -318,7 +350,7 @@ enum MarkerState {
     ClearedStale,
 }
 
-fn marker_is_pending(marker: &Path) -> Result<MarkerState> {
+fn marker_is_pending(marker: &Path, remove_empty_directory: bool) -> Result<MarkerState> {
     let metadata = match fs::metadata(marker) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -346,6 +378,11 @@ fn marker_is_pending(marker: &Path) -> Result<MarkerState> {
                 error = %error,
             );
             fs::remove_file(marker)?;
+            if let Some(parent) = marker.parent()
+                && remove_empty_directory
+            {
+                remove_empty_session_dir(parent);
+            }
             return Ok(MarkerState::ClearedStale);
         }
     };
@@ -359,6 +396,11 @@ fn marker_is_pending(marker: &Path) -> Result<MarkerState> {
                 error = %error,
             );
             fs::remove_file(marker)?;
+            if let Some(parent) = marker.parent()
+                && remove_empty_directory
+            {
+                remove_empty_session_dir(parent);
+            }
             return Ok(MarkerState::ClearedStale);
         }
     };
@@ -376,14 +418,20 @@ fn marker_is_pending(marker: &Path) -> Result<MarkerState> {
         marker = %marker.display(),
     );
     fs::remove_file(marker)?;
+    if let Some(parent) = marker.parent()
+        && remove_empty_directory
+    {
+        remove_empty_session_dir(parent);
+    }
     Ok(MarkerState::ClearedStale)
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
-    use std::fs::{self, OpenOptions};
+    use std::fs::{self, File, FileTimes, OpenOptions};
     use std::path::PathBuf;
+    use std::time::{Duration, SystemTime};
 
     use chrono::{DateTime, Utc};
     use rstest::rstest;
@@ -632,6 +680,49 @@ mod tests {
                 }],
                 false,
             ),
+        );
+    }
+
+    #[rstest]
+    #[case::empty_directory_is_removed(false, true, false)]
+    #[case::directory_with_other_data_is_preserved(true, true, true)]
+    #[case::dry_run_keeps_empty_directory(false, false, true)]
+    fn clearing_a_stale_marker_removes_its_session_directory_only_if_empty_and_cleanup_is_enabled(
+        #[case] has_other_file: bool,
+        #[case] remove_empty_directory: bool,
+        #[case] expected_directory_exists: bool,
+    ) {
+        let tasks_root = TempDir::new().expect("task registry directory should be created");
+        let session_id = "fixture-session";
+        let task_id = "00000000-0000-4000-8000-000000000001";
+        let marker = marker_path(tasks_root.path(), session_id, task_id)
+            .expect("task marker path should be valid");
+        let session_dir = marker.parent().expect("marker should have a parent");
+        fs::create_dir_all(session_dir).expect("session task directory should be created");
+        fs::write(&marker, "invalid marker").expect("stale marker should be written");
+        if has_other_file {
+            fs::write(session_dir.join("other-data"), "kept")
+                .expect("other session data should be written");
+        }
+        File::open(&marker)
+            .expect("stale marker should be opened")
+            .set_times(
+                FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(10 * 60)),
+            )
+            .expect("stale marker time should be set");
+
+        assert_eq!(
+            (
+                super::scan_pending_in_with_cleanup(
+                    tasks_root.path(),
+                    session_id,
+                    remove_empty_directory,
+                )
+                .map(|scan| (scan.pending, scan.stale_cleared))
+                .map_err(|error| error.to_string()),
+                session_dir.exists(),
+            ),
+            (Ok((false, true)), expected_directory_exists),
         );
     }
 

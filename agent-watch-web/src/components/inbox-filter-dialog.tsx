@@ -256,7 +256,9 @@ export function InboxFilterDialog({
                           : undefined
                       }
                     >
-                      {option.value}
+                      {selectedField.key === 'task'
+                        ? `tq-${option.value}`
+                        : option.value}
                     </span>
                     <span className="inbox-filter-option-count">
                       {option.count}

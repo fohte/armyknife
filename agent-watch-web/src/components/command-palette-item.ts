@@ -18,7 +18,7 @@ export function itemTitle(item: PaletteItem) {
 
 export function itemResultTitle(item: PaletteItem) {
   if (item.type === 'task') {
-    return `#${String(item.task.number)} ${item.task.title}`
+    return `tq-${String(item.task.number)} ${item.task.title}`
   }
   return itemTitle(item)
 }
@@ -28,7 +28,7 @@ export function itemSubtitle(item: PaletteItem) {
     case 'session': {
       const linkedTaskCount = formatLinkedTaskCount(item.session.tasks)
       const task = item.session.task
-        ? `P${String(item.session.task.priority ?? '—')} #${String(item.session.task.number)} ${item.session.task.title}${linkedTaskCount}`
+        ? `P${String(item.session.task.priority ?? '—')} tq-${String(item.session.task.number)} ${item.session.task.title}${linkedTaskCount}`
         : ''
       const repo = item.session.repo.trim()
       const branch = item.session.branch?.trim()

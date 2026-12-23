@@ -15,6 +15,39 @@
   font-size: 12px;
 }
 
+/* Lets a content-sized link fit a short title unwrapped: content sizing
+   ignores the percentage max-width, which clamps the sizer only at layout. */
+.session-task-line .conversation-task-link::after {
+  width: 2.5em;
+  max-width: 100%;
+  align-self: start;
+  content: '';
+  grid-area: 1 / 2;
+}
+
+/* Auto placement would move the slot below the sizer that shares its cell. */
+.session-task-line .session-task-title-slot {
+  grid-area: 1 / 2;
+}
+
+/* A title with less room than its flex-basis wraps below the clipped line. */
+.session-task-title-slot {
+  display: flex;
+  overflow: hidden;
+  height: 1.5em;
+  flex-wrap: wrap;
+  line-height: 1.5;
+}
+
+/* The title can only wrap if another item precedes it on the first line. */
+.session-task-title-slot::before {
+  content: '\200B';
+}
+
+.session-task-title-slot .session-task-title {
+  flex: 1 1 2.5em;
+}
+
 .conversation-task-link .session-task-link-id {
   min-width: max-content;
   flex: 0 0 auto;

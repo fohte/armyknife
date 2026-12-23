@@ -17,9 +17,16 @@ pub(crate) fn load_session_with_bg_run_status(session_id: &str) -> Result<Option
 /// Lists active sessions with `a agent bg run` registry state included for
 /// presentation and background-task decisions.
 pub(crate) fn list_sessions_with_bg_run_status() -> Result<Vec<Session>> {
+    list_sessions_with_bg_run_status_with_cleanup(true)
+}
+
+/// Lists active sessions without removing empty task directories when cleanup is disabled.
+pub(crate) fn list_sessions_with_bg_run_status_with_cleanup(
+    remove_empty_directory: bool,
+) -> Result<Vec<Session>> {
     let mut sessions = store::list_sessions()?;
     for session in &mut sessions {
-        include_pending_status(session);
+        include_pending_status_with_cleanup(session, remove_empty_directory);
     }
     Ok(sessions)
 }
@@ -27,16 +34,35 @@ pub(crate) fn list_sessions_with_bg_run_status() -> Result<Vec<Session>> {
 /// Includes registry state in the in-memory task set consumed by status and
 /// background-task decisions.
 pub(crate) fn include_pending_status(session: &mut Session) {
+    include_pending_status_with_cleanup(session, true);
+}
+
+pub(crate) fn include_pending_status_with_cleanup(
+    session: &mut Session,
+    remove_empty_directory: bool,
+) {
     match bg_tasks::tasks_dir() {
-        Ok(root) => include_pending_status_in(session, &root),
+        Ok(root) => include_pending_status_in_with_cleanup(session, &root, remove_empty_directory),
         Err(error) => apply_pending_status(session, Err(error)),
     }
 }
 
 pub(crate) fn include_pending_status_in(session: &mut Session, tasks_root: &std::path::Path) {
+    include_pending_status_in_with_cleanup(session, tasks_root, true);
+}
+
+pub(crate) fn include_pending_status_in_with_cleanup(
+    session: &mut Session,
+    tasks_root: &std::path::Path,
+    remove_empty_directory: bool,
+) {
     apply_pending_status(
         session,
-        bg_tasks::has_pending_in(tasks_root, &session.session_id),
+        bg_tasks::has_pending_in_with_cleanup(
+            tasks_root,
+            &session.session_id,
+            remove_empty_directory,
+        ),
     );
 }
 
