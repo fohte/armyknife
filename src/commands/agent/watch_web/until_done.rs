@@ -819,16 +819,25 @@ mod tests {
     }
 
     #[rstest]
-    #[case::requested_after_registration(1, true)]
-    #[case::requested_before_registration(-1, false)]
+    #[case::requested_after_registration(1, None, true)]
+    #[case::requested_before_registration(-1, None, false)]
+    #[case::requested_between_the_registrations_of_two_creators(1, Some(2), true)]
     #[tokio::test]
-    async fn changes_requested_ends_only_the_merge_wait_of_the_session_which_created_it(
+    async fn changes_requested_ends_only_a_creators_merge_wait_registered_before_it(
         temp_sessions_dir: TempDir,
         #[case] seconds: i64,
+        // `None` if the other session did not create the pull request.
+        #[case] other_creator_registered_after: Option<i64>,
         #[case] ends: bool,
     ) {
         let creating = creator("creating-session", SessionStatus::Ended);
-        let other = session("other-session", SessionStatus::Stopped, false);
+        let other = match other_creator_registered_after {
+            Some(after) => Session {
+                updated_at: creating.updated_at + chrono::Duration::seconds(after),
+                ..creator("other-session", SessionStatus::Stopped)
+            },
+            None => session("other-session", SessionStatus::Stopped, false),
+        };
         for session in [&creating, &other] {
             save_wait(
                 temp_sessions_dir.path(),
