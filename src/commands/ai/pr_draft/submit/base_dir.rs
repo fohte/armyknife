@@ -201,18 +201,19 @@ mod tests {
             no_review: false,
         };
         let session_cwd = Path::new("/workspace/sample-session");
+        let language_context = ReviewRepositoryLanguageContext {
+            expected_repo_id: format!("sample-owner/{repo}"),
+            copier_answers_path: None,
+        };
         let (request, base_dir) = match origin {
-            Origin::Cli => (SubmitRequest::for_cli(&args), Path::new(".")),
+            Origin::Cli => {
+                let mut request = SubmitRequest::for_cli(&args);
+                // Without a context, the language check runs git in the process cwd.
+                request.review_language_context = Some(language_context);
+                (request, Path::new("."))
+            }
             Origin::WatchWeb => (
-                SubmitRequest::for_review(
-                    &args,
-                    session_cwd,
-                    ReviewRepositoryLanguageContext {
-                        expected_repo_id: format!("sample-owner/{repo}"),
-                        copier_answers_path: None,
-                    },
-                    None,
-                ),
+                SubmitRequest::for_review(&args, session_cwd, language_context, None),
                 session_cwd,
             ),
         };
