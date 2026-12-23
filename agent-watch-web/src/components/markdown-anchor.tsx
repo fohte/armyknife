@@ -160,6 +160,18 @@ export const MarkdownAnchor: NonNullable<Components['a']> = ({
   )
 }
 
+// An ordinary link that cannot be pressed is only its label.
+export const StillMarkdownAnchor: NonNullable<Components['a']> = ({
+  node,
+  href,
+  children: written,
+}) => {
+  const { renderAnchor } = useReferenceLinks()
+  if (node?.tagName !== 'a') return null
+  const children = withoutFileLinks(written)
+  return renderAnchor(href, children) ?? children
+}
+
 export const InlineMarkdownAnchor: NonNullable<Components['a']> = ({
   node,
   href,

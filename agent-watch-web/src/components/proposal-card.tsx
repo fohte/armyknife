@@ -289,7 +289,9 @@ export function ProposalCard({
               </>
             )}
           </h2>
-          <h3>{title}</h3>
+          <h3>
+            <MarkdownMessage asTitle="link">{title}</MarkdownMessage>
+          </h3>
         </>
       )}
       {summary !== null ? (

@@ -61,6 +61,12 @@
   white-space: nowrap;
 }
 
+/* Button resizes an svg that has no size class. */
+.chat-todo-folded-title .reference-link-icon {
+  width: 13px;
+  height: 13px;
+}
+
 .chat-todo-chevron {
   width: 15px;
   height: 15px;

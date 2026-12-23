@@ -3,7 +3,6 @@ import { useCallback, useEffect, useState } from 'react'
 import { useOptionalAsyncActionFeedback } from '#async-action-feedback'
 import { getPendingCritReviewUrl } from '#components/conversation-crit-url'
 import { ReferencesAsWritten } from '#components/markdown-reference-links'
-import { reviewDocumentBodyForSession } from '#components/review-document-operation'
 import { ReviewDocumentPanelContainer } from '#components/review-document-panel-container'
 import {
   isNewIssueDraft,
@@ -87,7 +86,6 @@ export function useConversationPanels({
   const [selectedReviewDocumentId, setSelectedReviewDocumentId] = useState<
     string | null
   >(null)
-  const [isReviewFocusOpen, setReviewFocusOpen] = useState(false)
   const reviewDocuments =
     reviewDocumentSummaries?.status === 'ready'
       ? reviewDocumentSummaries.summaries
@@ -181,11 +179,6 @@ export function useConversationPanels({
       current.has(id) ? current : new Set([...current, id]),
     )
   }
-  useEffect(() => {
-    if (selectedSessionTabId !== 'review-document' || isMobile) {
-      setReviewFocusOpen(false)
-    }
-  }, [isMobile, selectedSessionTabId])
   const sessionTabPanels = [
     ...(reviewTabCount === 0
       ? []
@@ -259,9 +252,6 @@ export function useConversationPanels({
                         onOpenConflict={() => {
                           selectSessionTab('review-document')
                           if (isMobile && sessionInfoOpen) onCloseSessionInfo()
-                        }}
-                        onOpenFocus={() => {
-                          if (!isMobile) setReviewFocusOpen(true)
                         }}
                       />
                     </ReferencesAsWritten>
@@ -387,14 +377,6 @@ export function useConversationPanels({
         },
       }))
       selectSessionTab(id)
-    },
-    isReviewFocusOpen,
-    reviewFocusBody: reviewDocumentBodyForSession(
-      reviewDocumentState,
-      session.id,
-    ),
-    onCloseReviewFocus: () => {
-      setReviewFocusOpen(false)
     },
   }
 }

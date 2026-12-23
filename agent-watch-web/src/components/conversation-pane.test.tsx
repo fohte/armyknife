@@ -2908,20 +2908,10 @@ it('keeps session IDs as written in a draft under review', async () => {
   await waitForState(
     () => linkText('.review-document-issue-comment-body') !== null,
   )
-  const panel = linkText('.review-document-issue-comment-body')
-  await clickButton(
-    '.review-document-full-width[aria-label="Open draft full width"]',
-  )
-  await waitForState(() => linkText('.review-document-focus') !== null)
 
-  const getActual = () => ({
-    panel,
-    fullWidth: linkText('.review-document-focus'),
-  })
-  expect(getActual()).toEqual({
-    panel: linkedSession.id,
-    fullWidth: linkedSession.id,
-  })
+  expect(linkText('.review-document-issue-comment-body')).toEqual(
+    linkedSession.id,
+  )
 })
 
 it('posts a message when randomUUID is unavailable', async () => {
@@ -9590,7 +9580,6 @@ it.each([
       () => container.querySelector('.pending-cards-line') !== null,
     )
     if (!lineRestored) throw new Error('Expected the pending line to return')
-    await openPendingCards()
 
     function getRestoredState() {
       return {
@@ -12421,130 +12410,7 @@ it('keeps a review action result where it started after an epoch reset renumbers
   ])
 })
 
-it('returns from DraftFocus with the Back to conversation button', async () => {
-  const reviewDocuments = [
-    {
-      id: 'fixture-focus-document',
-      kind: 'issue_comment' as const,
-      target: {
-        repository: 'example/web-app',
-        issueNumber: 412,
-        title: 'Delivery checks fail on the fourth attempt',
-      },
-      canSave: true,
-      canFinish: true,
-    },
-  ]
-  const fetcher = vi.fn<typeof fetch>((input) => {
-    const url = requestUrl(input)
-    if (url.endsWith('/messages?limit=100')) {
-      return Promise.resolve(jsonResponse(messagesResponse([])))
-    }
-    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
-    if (url.endsWith('/review-documents')) {
-      return Promise.resolve(jsonResponse(reviewDocuments))
-    }
-    if (url.endsWith('/review-documents/fixture-focus-document')) {
-      return Promise.resolve(
-        jsonResponse({
-          id: 'fixture-focus-document',
-          revision: 'fixture-focus-revision',
-          frontmatter: { priority: 'normal' },
-          body: 'Readable fixture draft',
-        }),
-      )
-    }
-    return Promise.resolve(jsonResponse({}))
-  })
-  vi.stubGlobal('fetch', fetcher)
-
-  function FocusConversationHarness() {
-    const [sessionInfoOpen, setSessionInfoOpen] = useState(false)
-    return (
-      <ConversationPane
-        session={{
-          ...session,
-          kind: 'Review',
-          reviewDocumentIds: ['fixture-focus-document'],
-          webUis: [],
-        }}
-        shouldSkipSessionTreeFetch
-        initialSessionTree={[]}
-        refreshKey={0}
-        sessionTreeRefreshKey={0}
-        onSelectSession={() => undefined}
-        sessionInfoOpen={sessionInfoOpen}
-        onToggleSessionInfo={() => {
-          setSessionInfoOpen((open) => !open)
-        }}
-        onCloseSessionInfo={() => {
-          setSessionInfoOpen(false)
-        }}
-      />
-    )
-  }
-
-  root = createRoot(container)
-  act(() => root?.render(<FocusConversationHarness />))
-  const reviewActionReady = await waitForState(
-    () =>
-      container.querySelector<HTMLButtonElement>(
-        '.conversation-status-band-review',
-      ) !== null,
-  )
-  expect(reviewActionReady).toBe(true)
-  await act(async () => {
-    await userEvent.click(
-      requireElement(
-        container.querySelector<HTMLButtonElement>(
-          '.conversation-status-band-review',
-        ),
-      ),
-    )
-  })
-  const reviewLoaded = await waitForState(
-    () =>
-      container.querySelector('.review-document-issue-comment-body')
-        ?.textContent === 'Readable fixture draft',
-  )
-  expect(reviewLoaded).toBe(true)
-  await act(async () => {
-    await userEvent.click(
-      requireElement(
-        container.querySelector<HTMLButtonElement>(
-          '.review-document-full-width[aria-label="Open draft full width"]',
-        ),
-      ),
-    )
-  })
-  const fullFocusReady = await waitForState(
-    () => container.querySelector('.review-document-focus') !== null,
-  )
-  expect(fullFocusReady).toBe(true)
-  await act(async () => {
-    await userEvent.click(
-      requireElement(
-        container.querySelector<HTMLButtonElement>(
-          '.review-document-focus-back[aria-label="Back to conversation"]',
-        ),
-      ),
-    )
-  })
-
-  const snapshot = () => ({
-    focusCount: container.querySelectorAll('.review-document-focus').length,
-    reviewPanelCount: container.querySelectorAll('.review-document-panel')
-      .length,
-    sessionInfoCount: container.querySelectorAll('.session-info').length,
-  })
-  expect(snapshot()).toEqual({
-    focusCount: 0,
-    reviewPanelCount: 1,
-    sessionInfoCount: 0,
-  })
-})
-
-it('opens DraftFocus and exits Review after a draft load failure', async () => {
+it('exits Review after a draft load failure', async () => {
   const reviewDocuments = [
     {
       id: 'fixture-review-a',
@@ -12641,55 +12507,6 @@ it('opens DraftFocus and exits Review after a draft load failure', async () => {
         ?.textContent === 'Readable fixture draft',
   )
   expect(reviewLoaded).toBe(true)
-  await act(async () => {
-    await userEvent.click(
-      requireElement(
-        container.querySelector<HTMLButtonElement>(
-          '.review-document-full-width[aria-label="Open draft full width"]',
-        ),
-      ),
-    )
-  })
-  const fullFocusReady = await waitForState(
-    () => container.querySelector('.review-document-focus') !== null,
-  )
-  expect(fullFocusReady).toBe(true)
-  const focusSnapshot = () => ({
-    sessionTitle: container.querySelector('.review-document-focus-session')
-      ?.textContent,
-    draftTitle: container.querySelector('.review-document-focus-header strong')
-      ?.textContent,
-    columns: Array.from(
-      container.querySelectorAll('.review-document-focus-column h2'),
-      (heading) => heading.textContent,
-    ),
-    markdown: container.querySelector('.review-document-focus-markdown pre')
-      ?.textContent,
-    preview: container.querySelector(
-      '.review-document-focus-preview .review-document-body',
-    )?.textContent,
-    sessionInfoCount: container.querySelectorAll('.session-info').length,
-    metadataCount: container.querySelectorAll('.review-document-frontmatter')
-      .length,
-    actionCount: container.querySelectorAll('.review-document-actions').length,
-  })
-  expect(focusSnapshot()).toEqual({
-    sessionTitle: 'Choose a retry policy',
-    draftTitle: 'Draft',
-    columns: ['MARKDOWN', 'PREVIEW'],
-    markdown: 'Readable fixture draft',
-    preview: 'Readable fixture draft',
-    sessionInfoCount: 0,
-    metadataCount: 0,
-    actionCount: 0,
-  })
-  await act(async () => {
-    await userEvent.keyboard('{Escape}')
-  })
-  const reviewRestored = await waitForState(
-    () => container.querySelector('.review-document-panel') !== null,
-  )
-  expect(reviewRestored).toBe(true)
   const nextDraft = requireElement(
     container.querySelector<HTMLButtonElement>('[aria-label="Next draft"]'),
   )

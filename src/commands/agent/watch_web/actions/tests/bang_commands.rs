@@ -185,9 +185,27 @@ async fn command_from_a_todo_body_can_be_previewed_and_executed(action_context: 
 }
 
 #[rstest]
+#[case::indented_bang_line("    ! printf safe", "printf safe")]
+#[case::unmarked_block_in_nested_list(
+    indoc! {"
+        - step
+
+              ```
+              printf first
+              printf second
+              ```
+    "}.trim_end(),
+    indoc! {"
+        printf first
+        printf second
+    "}
+)]
 #[tokio::test]
-async fn command_preview_accepts_indented_code_commands(action_context: ActionContext) {
-    let message = "    ! printf safe";
+async fn command_preview_accepts_commands_in_code(
+    #[case] message: &str,
+    #[case] command: &str,
+    action_context: ActionContext,
+) {
     let session = save_command_session(&action_context, message);
 
     let response = action_context
@@ -196,7 +214,7 @@ async fn command_preview_accepts_indented_code_commands(action_context: ActionCo
             "/sessions/sample-session/commands/preview",
             json!({
                 "messageText": message,
-                "commands": ["printf safe"],
+                "commands": [command],
             }),
         ))
         .await
@@ -214,8 +232,11 @@ async fn command_preview_accepts_indented_code_commands(action_context: ActionCo
 }
 
 #[rstest]
+#[case::message_absent_from_the_conversation("Run `! printf unsafe` now.")]
+#[case::command_absent_from_the_message("Run `! printf safe` now.")]
 #[tokio::test]
 async fn command_execution_rejects_commands_absent_from_todos_and_transcript(
+    #[case] message_text: &str,
     action_context: ActionContext,
 ) {
     let transcript_path = action_context.temp_dir.path().join("transcript.jsonl");
@@ -235,7 +256,7 @@ async fn command_execution_rejects_commands_absent_from_todos_and_transcript(
         .oneshot(post(
             "/sessions/sample-session/commands/execute",
             json!({
-                "messageText": "Run `! printf unsafe` now.",
+                "messageText": message_text,
                 "commands": ["printf unsafe"],
             }),
         ))

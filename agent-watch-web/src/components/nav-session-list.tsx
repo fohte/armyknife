@@ -74,6 +74,10 @@ const NavSessionRow = memo(function NavSessionRow({
           onSelectSession(session.id)
         }}
       >
+        {collapsed === undefined ? (
+          // As wide as the fold button, to line up with the rows that have one.
+          <span className="nav-row-caret" aria-hidden="true" />
+        ) : null}
         <SessionStatus session={session} />
         <span className="nav-row-title" title={session.title}>
           {session.title}
@@ -119,6 +123,7 @@ export function NavSessionList({
     collapsedRepositories: folds.collapsedRepositories,
     collapsedParents: folds.collapsedParents,
     expandedMores: folds.expandedMores,
+    expandedDelegates: folds.expandedDelegates,
   })
   // The callbacks are new on each render; rows get stable ones so that they
   // stay memoized.
@@ -145,6 +150,41 @@ export function NavSessionList({
       onToggleParent={toggleParent}
     />
   )
+  // A row that shows or hides other rows.
+  const toggleItem = ({
+    itemKey,
+    depth,
+    expanded,
+    label,
+    announceState,
+    onClick,
+  }: {
+    itemKey: string
+    depth: number
+    expanded: boolean
+    label: string
+    // False where the label already says what pressing does.
+    announceState: boolean
+    onClick: () => void
+  }) => (
+    <li
+      key={itemKey}
+      className="nav-row nav-more-row"
+      style={depthStyle(depth)}
+    >
+      <button
+        type="button"
+        className="nav-row-button"
+        aria-expanded={announceState ? expanded : undefined}
+        onClick={onClick}
+      >
+        <span className="nav-row-caret" aria-hidden="true">
+          {expanded ? '▾' : '▸'}
+        </span>
+        {label}
+      </button>
+    </li>
+  )
   const rowItem = (row: NavRow) => {
     if (row.type === 'session') {
       return sessionItem(
@@ -153,27 +193,29 @@ export function NavSessionList({
         row.hasChildren ? row.collapsed : undefined,
       )
     }
-    return (
-      <li
-        // Shared by "N more" and "Show less" so that the button keeps focus.
-        key={`toggle:${row.key}`}
-        className="nav-row nav-more-row"
-        style={depthStyle(row.depth)}
-      >
-        <button
-          type="button"
-          className="nav-row-button"
-          onClick={() => {
-            folds.toggleMore(row.key)
-          }}
-        >
-          <span className="nav-row-caret" aria-hidden="true">
-            {row.type === 'more' ? '▸' : '▾'}
-          </span>
-          {row.type === 'more' ? `${String(row.count)} more` : 'Show less'}
-        </button>
-      </li>
-    )
+    if (row.type === 'delegates') {
+      return toggleItem({
+        itemKey: `delegates:${row.parentId}`,
+        depth: row.depth,
+        expanded: row.expanded,
+        label: `${String(row.count)} ${row.count === 1 ? 'delegate' : 'delegates'}`,
+        announceState: true,
+        onClick: () => {
+          folds.toggleDelegates(row.parentId)
+        },
+      })
+    }
+    return toggleItem({
+      // Shared by "N more" and "Show less" so that the button keeps focus.
+      itemKey: `toggle:${row.key}`,
+      depth: row.depth,
+      expanded: row.type === 'less',
+      label: row.type === 'more' ? `${String(row.count)} more` : 'Show less',
+      announceState: false,
+      onClick: () => {
+        folds.toggleMore(row.key)
+      },
+    })
   }
 
   return (
