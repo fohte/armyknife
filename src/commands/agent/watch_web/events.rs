@@ -330,7 +330,6 @@ mod tests {
     use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
     use std::sync::{Mutex, mpsc};
     use tokio::sync::mpsc as tokio_mpsc;
-    use tokio::time;
 
     use super::revision_monitor::{REVISION_RETRY_MAX_ATTEMPTS, WATCHER_DEBOUNCE};
 
