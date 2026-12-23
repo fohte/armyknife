@@ -21,22 +21,6 @@ pub(in crate::commands::agent::watch_web::messages) struct ToolSummary {
 }
 
 impl ToolSummary {
-    #[cfg(test)]
-    pub(super) fn record(
-        &mut self,
-        name: &str,
-        input: Option<&serde_json::Value>,
-        failed: bool,
-        started_at: Option<DateTime<Utc>>,
-    ) {
-        self.record_failure(
-            name,
-            input,
-            failed.then(|| failed_tool_result(None, None)),
-            started_at,
-        );
-    }
-
     pub(super) fn record_failure(
         &mut self,
         name: &str,
@@ -430,8 +414,8 @@ mod tests {
         #[case] expected: Option<&str>,
     ) {
         let mut summary = ToolSummary::default();
-        summary.record("Read", None, false, first.map(time));
-        summary.record("Grep", None, false, second.map(time));
+        summary.record_failure("Read", None, None, first.map(time));
+        summary.record_failure("Grep", None, None, second.map(time));
         let mut items = Vec::new();
 
         summary.flush_into(&mut items);
@@ -468,7 +452,7 @@ mod tests {
             Some(time("2026-06-01T12:00:00Z")),
         );
         summary.take_pending_thinking();
-        summary.record("Read", None, false, Some(time("2026-06-01T12:05:00Z")));
+        summary.record_failure("Read", None, None, Some(time("2026-06-01T12:05:00Z")));
         let mut items = Vec::new();
 
         summary.flush_into(&mut items);
@@ -491,7 +475,7 @@ mod tests {
     #[test]
     fn taking_trailing_thoughts_keeps_the_time_of_completed_tools() {
         let mut summary = ToolSummary::default();
-        summary.record("Read", None, false, Some(time("2026-06-01T12:00:00Z")));
+        summary.record_failure("Read", None, None, Some(time("2026-06-01T12:00:00Z")));
         summary.record_thinking(
             "Review the fixture.".to_string(),
             None,
@@ -523,7 +507,7 @@ mod tests {
     fn summary_groups_repeated_tool_calls_by_count(#[case] count: usize, #[case] expected: &str) {
         let mut summary = ToolSummary::default();
         for _ in 0..count {
-            summary.record("Read", None, false, None);
+            summary.record_failure("Read", None, None, None);
         }
         let mut items = Vec::new();
 
@@ -549,23 +533,28 @@ mod tests {
     #[test]
     fn summarizes_edited_files_tool_counts_and_failed_calls() {
         let mut summary = ToolSummary::default();
-        summary.record(
+        summary.record_failure(
             "Edit",
             Some(&json!({"file_path": "src/queue.rs"})),
-            false,
+            None,
             None,
         );
-        summary.record(
+        summary.record_failure(
             "Edit",
             Some(&json!({"file_path": "src/mod.rs"})),
-            false,
+            None,
             None,
         );
         for _ in 0..3 {
-            summary.record("Read", None, false, None);
+            summary.record_failure("Read", None, None, None);
         }
-        summary.record("Grep", None, false, None);
-        summary.record("Bash", None, true, None);
+        summary.record_failure("Grep", None, None, None);
+        summary.record_failure(
+            "Bash",
+            None,
+            Some(super::failed_tool_result(None, None)),
+            None,
+        );
         let mut items = Vec::new();
 
         summary.flush_into(&mut items);
@@ -626,10 +615,10 @@ mod tests {
     #[test]
     fn tool_failure_count_uses_operation_flags_instead_of_command_text() {
         let mut summary = ToolSummary::default();
-        summary.record(
+        summary.record_failure(
             "Bash",
             Some(&json!({"command": "printf 'failed'"})),
-            false,
+            None,
             None,
         );
         let mut items = Vec::new();
@@ -692,7 +681,7 @@ mod tests {
     fn puts_thought_count_before_grouped_tool_activity() {
         let mut summary = ToolSummary::default();
         summary.record_thinking("Review the fictional request.".to_string(), None, None);
-        summary.record("Read", None, false, None);
+        summary.record_failure("Read", None, None, None);
         let mut items = Vec::new();
 
         summary.flush_into(&mut items);
