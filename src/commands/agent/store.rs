@@ -37,6 +37,7 @@ pub(crate) use database::open_connection;
 pub(crate) use database::pending_watch_web_restart_when_idle_session_ids as pending_watch_web_restart_when_idle_session_ids_from;
 pub(crate) use database::set_watch_web_compacting;
 pub(crate) use database::set_watch_web_restart_when_idle;
+pub(crate) use database::validate_session_id;
 pub(crate) use database::watch_web_restart_when_idle as watch_web_restart_when_idle_from;
 pub(crate) use database::{
     AgentProposal, PermissionDeniedOperation, PermissionDeniedResolution, PermissionRequestData,

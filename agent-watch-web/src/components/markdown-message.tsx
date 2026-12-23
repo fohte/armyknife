@@ -17,6 +17,7 @@ import type {
   CommandOutputRefresh,
   CommandOutputStart,
 } from '#components/command-result-message'
+import { FileLink } from '#components/file-link'
 import { ImageLightbox } from '#components/image-lightbox'
 import {
   InlineMarkdownAnchor,
@@ -39,15 +40,18 @@ import type {
   MarkdownRoot,
 } from '#components/markdown-message-types'
 import {
+  ReferencesAsWritten,
   useReferenceLinks,
   useReferenceWriter,
   useWithoutLinkedTitle,
 } from '#components/markdown-reference-links'
 import { findSessionIds } from '#components/markdown-references'
 import { useMarkdownSessionLinks } from '#components/markdown-session-links'
+import { rehypeHighlightLines } from '#components/rehype-highlight-lines'
 import { remarkMarkdownDetails } from '#components/remark-markdown-details'
 import { SyntaxCodeBlock } from '#components/syntax-code-block'
 import { unwrapTaggedMessage } from '#components/unwrap-tagged-message'
+import { type LineRange, parseFileReference } from '#file-reference'
 
 export { MarkdownSessionLinksProvider } from '#components/markdown-session-links'
 
@@ -132,6 +136,9 @@ type MarkdownMessageProps = {
   sessionId?: string
   onCommandExecuted?: CommandOutputRefresh
   onCommandStarted?: CommandOutputStart
+  // Given for the content of a file, which is shown as it is, with the blocks
+  // of these lines of it marked.
+  highlightedLines?: LineRange | null
 }
 
 function textContent(value: ReactNode): string | undefined {
@@ -163,10 +170,18 @@ const MarkdownCode: NonNullable<Components['code']> = ({ node, ...props }) => {
   const isCodeBlock = useContext(CodeBlockContext)
   const { commandContext, mobile } = useContext(MarkdownComponentContext)
   const { linkInlineCode, linkCodeBlock } = useReferenceLinks()
+  const asWritten = useContext(ReferencesAsWritten)
   if (node?.tagName !== 'code') return props.children
   const { className, children, ...codeProps } = props
   const text = typeof children === 'string' ? children : null
   const language = className?.match(/(?:^|\s)language-([\w-]+)/)?.[1]
+  const fileReference =
+    isCodeBlock || asWritten || text === null ? null : parseFileReference(text)
+  const inlineCode = (
+    <code className={className} {...codeProps}>
+      {text === null ? children : linkInlineCode(text)}
+    </code>
+  )
   const code =
     isCodeBlock && text !== null ? (
       <SyntaxCodeBlock
@@ -175,10 +190,10 @@ const MarkdownCode: NonNullable<Components['code']> = ({ node, ...props }) => {
         {...linkCodeBlock(text)}
         copyable
       />
+    ) : fileReference === null ? (
+      inlineCode
     ) : (
-      <code className={className} {...codeProps}>
-        {text === null ? children : linkInlineCode(text)}
-      </code>
+      <FileLink reference={fileReference}>{inlineCode}</FileLink>
     )
   if (commandContext === undefined || text === null || isCodeBlock) return code
   const command = inlineBangCommand(text)
@@ -293,6 +308,7 @@ export const MarkdownMessage = memo(function MarkdownMessage({
   sessionId,
   onCommandExecuted,
   onCommandStarted,
+  highlightedLines,
 }: MarkdownMessageProps) {
   const sessionLinks = useMarkdownSessionLinks()
   const { remarkReferenceLinks } = useReferenceLinks()
@@ -309,7 +325,10 @@ export const MarkdownMessage = memo(function MarkdownMessage({
       ? 'markdown-message'
       : `markdown-message ${className}`
 
-  const markdownSource = inline ? children : unwrapTaggedMessage(children)
+  const markdownSource =
+    inline || highlightedLines !== undefined
+      ? children
+      : unwrapTaggedMessage(children)
   const shownSource = useWithoutLinkedTitle(markdownSource)
   const writerId = useReferenceWriter()
   const { requestReferences, requestItems } = sessionLinks
@@ -360,6 +379,11 @@ export const MarkdownMessage = memo(function MarkdownMessage({
           remarkReferenceLinks,
           remarkTrimNonAsciiAutolinks,
         ]}
+        rehypePlugins={
+          highlightedLines === undefined || highlightedLines === null
+            ? []
+            : [[rehypeHighlightLines, highlightedLines]]
+        }
       >
         {shownSource}
       </ReactMarkdown>

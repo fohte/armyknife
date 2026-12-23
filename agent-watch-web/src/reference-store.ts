@@ -231,7 +231,7 @@ const subscribeToNothing = () => () => undefined
 const noKeys: ReadonlySet<string> = new Set()
 
 export function useReference<T>(
-  store: ReferenceStore<T> | undefined,
+  store: Pick<ReferenceStore<T>, 'subscribe' | 'get'> | undefined,
   reference: string | null,
 ) {
   const getSnapshot = () =>

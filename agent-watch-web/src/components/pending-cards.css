@@ -118,12 +118,19 @@
   width: 100%;
   min-height: 36px;
   justify-content: flex-start;
-  gap: 10px;
   padding: 4px 16px;
   color: var(--aw-text-primary);
   font-size: 14px;
   line-height: 1.4;
   text-align: left;
+}
+
+.pending-card-row-content {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: baseline;
+  gap: 10px;
 }
 
 .pending-card-row-kind {
@@ -137,25 +144,34 @@
   display: flex;
   min-width: 0;
   flex: 1;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 10px;
-  white-space: nowrap;
+  gap: 0 10px;
 }
 
 .pending-card-row-heading > * {
   max-width: 100%;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .pending-card-row-heading > strong {
+  display: -webkit-box;
   flex: none;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
+.pending-card-row-trigger[aria-expanded='true'] strong {
+  -webkit-line-clamp: none;
 }
 
 .pending-card-row-heading > span {
   min-width: 0;
   color: var(--aw-text-muted);
   font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .pending-card-row-chevron {
@@ -401,6 +417,7 @@
 
 .pending-cards-sheet .pending-card-row-heading {
   flex-direction: column;
+  flex-wrap: nowrap;
   align-items: flex-start;
   gap: 0;
 }
