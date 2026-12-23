@@ -1,6 +1,10 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { PendingCards } from '#components/pending-cards'
+import {
+  TitleReferences,
+  titleWithReferences,
+} from '#components/title-reference-fixtures.test'
 import type { PendingCard, Session, SessionActions } from '#types'
 
 const parentSession = {
@@ -522,4 +526,52 @@ export const PhoneCommentTyping: Story = {
 export const PhoneReplyTyping: Story = {
   name: 'The phone leaves only the line while the reply is typed',
   args: { isMobile: true, defaultTypingIn: 'reply' },
+}
+
+const titleReferenceArgs = {
+  sessions: [],
+  cards: [
+    {
+      ...descendantTodo,
+      item: { ...descendantTodo.item, title: titleWithReferences },
+    },
+  ],
+}
+
+const withTitleReferences: Story['decorators'] = [
+  (Story) => (
+    <TitleReferences>
+      <Story />
+    </TitleReferences>
+  ),
+]
+
+export const RowTitleReferences: Story = {
+  name: 'A closed row shows the references of its title without links',
+  decorators: withTitleReferences,
+  args: titleReferenceArgs,
+}
+
+export const OpenRowTitleReferences: Story = {
+  name: 'An open row links the references of its title',
+  decorators: withTitleReferences,
+  args: { ...titleReferenceArgs, defaultOpen: true },
+}
+
+export const PhoneOpenRowTitleReferences: Story = {
+  name: 'An open phone row links the references of its title',
+  decorators: withTitleReferences,
+  args: { ...titleReferenceArgs, defaultOpen: true, isMobile: true },
+}
+
+export const LineTitleReferences: Story = {
+  name: 'The folded line cuts a title with references to one line',
+  decorators: withTitleReferences,
+  args: { ...titleReferenceArgs, defaultFolded: true },
+}
+
+export const PhoneLineTitleReferences: Story = {
+  name: 'The folded phone line cuts a title with references to one line',
+  decorators: withTitleReferences,
+  args: { ...titleReferenceArgs, defaultFolded: true, isMobile: true },
 }

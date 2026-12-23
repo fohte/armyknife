@@ -142,7 +142,7 @@ function renderedGroups() {
         group.querySelector('.pending-cards-group-link, h3')?.textContent ??
         null,
       rows: Array.from(
-        group.querySelectorAll('.pending-card-row-trigger strong'),
+        group.querySelectorAll('.pending-card-row-heading > strong'),
         (title) => title.textContent,
       ),
     }),
@@ -151,7 +151,7 @@ function renderedGroups() {
 
 function expandedTitle() {
   return document.querySelector(
-    '.pending-card-row-trigger[aria-expanded="true"] strong',
+    '.pending-card-row-trigger[aria-expanded="true"] + * strong',
   )?.textContent
 }
 
@@ -297,7 +297,11 @@ it.each([
 ])('opens $name after an answer', async ({ selected, remaining, expected }) => {
   render({ cards: [a1, a2Later, b1], defaultOpen: false })
   await act(async () => {
-    await userEvent.click(list().getByText(selected, { exact: true }).element())
+    await userEvent.click(
+      list()
+        .getByRole('button', { name: `To-do ${selected}`, exact: true })
+        .element(),
+    )
   })
   render({ cards: remaining })
 
