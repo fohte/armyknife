@@ -1024,14 +1024,25 @@ it('shows idle sessions from N more and folds them again from Show less', () => 
     ],
   })
 
+  container
+    .querySelector<HTMLButtonElement>('.repository-nav .nav-more-row button')
+    ?.focus()
   click('.repository-nav .nav-more-row button')
   const expanded = readRows('.repository-nav')
+  const expandedFocus = document.activeElement?.textContent
   click('.repository-nav .nav-more-row button')
 
-  const snapshot = () => ({ expanded, folded: readRows('.repository-nav') })
+  const snapshot = () => ({
+    expanded,
+    expandedFocus,
+    folded: readRows('.repository-nav'),
+    foldedFocus: document.activeElement?.textContent,
+  })
   expect(snapshot()).toEqual({
     expanded: ['▾repository2', 'Fresh0s', 'Idle3d', '▾Show less'],
+    expandedFocus: '▾Show less',
     folded: ['▾repository2', 'Fresh0s', '▸1 more'],
+    foldedFocus: '▸1 more',
   })
 })
 
@@ -1067,3 +1078,70 @@ it('folds a session into N more once it has been idle for three days', () => {
     after: ['▾repository1', '▸1 more'],
   })
 })
+
+it('shows the status mark on each navigation row', () => {
+  renderNav({
+    sessions: [
+      {
+        ...baseTodaySession,
+        id: 'waiting',
+        title: 'Waiting session',
+        category: 'waiting',
+        kind: null,
+        isToday: true,
+      },
+    ],
+  })
+
+  const snapshot = () =>
+    Array.from(
+      container.querySelectorAll('.nav-session-row [role="img"]'),
+      (mark) => mark.getAttribute('aria-label'),
+    )
+  expect(snapshot()).toEqual(['Waiting', 'Waiting'])
+})
+
+it('keeps unchanged rows from rendering when the callbacks change', () => {
+  let titleReads = 0
+  const session = { ...baseTodaySession }
+  Object.defineProperty(session, 'title', {
+    get() {
+      titleReads += 1
+      return 'Unchanged'
+    },
+  })
+  renderNav({ sessions: [session] })
+  const initialReads = titleReads
+  const onSelectSession = vi.fn<(id: string) => void>()
+
+  act(() => {
+    root?.render(<Nav sessions={[session]} onSelectSession={onSelectSession} />)
+  })
+  const rerenderReads = titleReads - initialReads
+  click('.nav-session-row .nav-row-button')
+
+  const snapshot = () => ({
+    rerenderReads,
+    opened: onSelectSession.mock.calls,
+  })
+  expect(snapshot()).toEqual({
+    rerenderReads: 0,
+    opened: [['today-session']],
+  })
+})
+
+it.each([
+  { layout: 'desktop', isMobile: false },
+  { layout: 'phone', isMobile: true },
+])(
+  'clears the window buttons in the desktop app at the $layout width',
+  ({ isMobile }) => {
+    document.documentElement.dataset['agentWatchDesktop'] = 'true'
+    renderNav({ isMobile })
+
+    const brandRow = container.querySelector<HTMLElement>('.brand-row')
+    if (brandRow === null) throw new Error('The brand row is missing')
+
+    expect(getComputedStyle(brandRow).paddingLeft).toEqual('72px')
+  },
+)

@@ -73,11 +73,20 @@ const meta = {
     onSelectSession: () => undefined,
   },
   decorators: [
-    (Story) => (
-      <div className="agent-watch-nav" style={{ width: 280 }}>
-        <Story />
-      </div>
-    ),
+    // One frame for both widths: a phone frame nested in the desktop one
+    // would overflow it.
+    (Story, { parameters }) => {
+      const mobile = parameters['isMobile'] === true
+      return (
+        <div
+          className="agent-watch-nav"
+          data-mobile={mobile}
+          style={{ width: mobile ? 320 : 280 }}
+        >
+          <Story />
+        </div>
+      )
+    },
   ],
 } satisfies Meta<typeof NavSessionList>
 
@@ -147,15 +156,5 @@ export const LongNames: Story = {
 
 export const Phone: Story = {
   name: 'Rows are taller in the phone navigation',
-  decorators: [
-    (Story) => (
-      <div
-        className="agent-watch-nav"
-        data-mobile="true"
-        style={{ width: 320 }}
-      >
-        <Story />
-      </div>
-    ),
-  ],
+  parameters: { isMobile: true },
 }

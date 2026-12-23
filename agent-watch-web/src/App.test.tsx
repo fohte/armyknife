@@ -945,7 +945,6 @@ it.each([
       {
         ...session('ended-session', 'Ended session'),
         isEnded: true,
-        lastPromptedAt: '2026-01-01T00:00:00Z',
       },
     ],
   })
@@ -3542,10 +3541,10 @@ it('restores the desktop navigation width after keyboard resizing', () => {
   })
 
   expect(snapshot()).toEqual({
-    resizedWidth: '250',
-    storedWidth: '250',
-    restoredWidth: '250',
-    navigationPaneWidth: '250px',
+    resizedWidth: '290',
+    storedWidth: '290',
+    restoredWidth: '290',
+    navigationPaneWidth: '290px',
   })
 })
 

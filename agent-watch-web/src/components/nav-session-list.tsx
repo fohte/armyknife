@@ -1,6 +1,12 @@
 import '#components/nav-session-list.css'
 
-import { type CSSProperties, useSyncExternalStore } from 'react'
+import {
+  type CSSProperties,
+  memo,
+  useCallback,
+  useRef,
+  useSyncExternalStore,
+} from 'react'
 
 import { useSessionElapsedStore } from '#components/session-elapsed-context'
 import { SessionAge } from '#components/session-row'
@@ -21,6 +27,65 @@ function depthStyle(depth: number) {
   }
   return style
 }
+
+type NavSessionRowProps = {
+  session: Session
+  depth: number
+  open: boolean
+  // Undefined for a row without children.
+  collapsed?: boolean | undefined
+  onSelectSession: (id: string) => void
+  onToggleParent: (id: string) => void
+}
+
+// Memoized because every unended session is listed, and most of them are
+// unchanged by a feed update.
+const NavSessionRow = memo(function NavSessionRow({
+  session,
+  depth,
+  open,
+  collapsed,
+  onSelectSession,
+  onToggleParent,
+}: NavSessionRowProps) {
+  return (
+    <li
+      className={`nav-row nav-session-row${open ? ' is-open' : ''}${session.unread ? ' is-unread' : ''}`}
+      style={depthStyle(depth)}
+    >
+      {collapsed === undefined ? null : (
+        <button
+          type="button"
+          className="nav-fold-button"
+          aria-expanded={!collapsed}
+          aria-label={`Child sessions of ${session.title}`}
+          onClick={() => {
+            onToggleParent(session.id)
+          }}
+        >
+          <span aria-hidden="true">{collapsed ? '▸' : '▾'}</span>
+        </button>
+      )}
+      <button
+        type="button"
+        className="nav-row-button"
+        aria-current={open ? 'true' : undefined}
+        onClick={() => {
+          onSelectSession(session.id)
+        }}
+      >
+        <SessionStatus session={session} />
+        <span className="nav-row-title" title={session.title}>
+          {session.title}
+        </span>
+        <SessionAge
+          elapsedSeconds={session.elapsedSeconds}
+          sessionId={session.id}
+        />
+      </button>
+    </li>
+  )
+})
 
 type NavSessionListProps = {
   sessions: readonly Session[]
@@ -55,62 +120,43 @@ export function NavSessionList({
     collapsedParents: folds.collapsedParents,
     expandedMores: folds.expandedMores,
   })
+  // The callbacks are new on each render; rows get stable ones so that they
+  // stay memoized.
+  const callbacks = useRef({ onSelectSession, folds })
+  callbacks.current = { onSelectSession, folds }
+  const selectSession = useCallback((id: string) => {
+    callbacks.current.onSelectSession(id)
+  }, [])
+  const toggleParent = useCallback((id: string) => {
+    callbacks.current.folds.toggleParent(id)
+  }, [])
   const sessionItem = (
     session: Session,
     depth: number,
-    fold: { collapsed: boolean } | null,
-  ) => {
-    const open = session.id === openSession?.id
-    return (
-      <li
-        key={session.id}
-        className={`nav-row nav-session-row${open ? ' is-open' : ''}${session.unread ? ' is-unread' : ''}`}
-        style={depthStyle(depth)}
-      >
-        {fold === null ? null : (
-          <button
-            type="button"
-            className="nav-fold-button"
-            aria-expanded={!fold.collapsed}
-            aria-label={`Child sessions of ${session.title}`}
-            onClick={() => {
-              folds.toggleParent(session.id)
-            }}
-          >
-            <span aria-hidden="true">{fold.collapsed ? '▸' : '▾'}</span>
-          </button>
-        )}
-        <button
-          type="button"
-          className="nav-row-button"
-          aria-current={open ? 'true' : undefined}
-          onClick={() => {
-            onSelectSession(session.id)
-          }}
-        >
-          <SessionStatus session={session} />
-          <span className="nav-row-title" title={session.title}>
-            {session.title}
-          </span>
-          <SessionAge
-            elapsedSeconds={session.elapsedSeconds}
-            sessionId={session.id}
-          />
-        </button>
-      </li>
-    )
-  }
+    collapsed?: boolean,
+  ) => (
+    <NavSessionRow
+      key={session.id}
+      session={session}
+      depth={depth}
+      open={session.id === openSession?.id}
+      collapsed={collapsed}
+      onSelectSession={selectSession}
+      onToggleParent={toggleParent}
+    />
+  )
   const rowItem = (row: NavRow) => {
     if (row.type === 'session') {
       return sessionItem(
         row.session,
         row.depth,
-        row.hasChildren ? { collapsed: row.collapsed } : null,
+        row.hasChildren ? row.collapsed : undefined,
       )
     }
     return (
       <li
-        key={`${row.type}:${row.key}`}
+        // Shared by "N more" and "Show less" so that the button keeps focus.
+        key={`toggle:${row.key}`}
         className="nav-row nav-more-row"
         style={depthStyle(row.depth)}
       >
@@ -138,7 +184,7 @@ export function NavSessionList({
         </h2>
         <ul>
           {navStarredSessions(sessions, openSession).map((session) =>
-            sessionItem(session, 0, null),
+            sessionItem(session, 0),
           )}
         </ul>
       </section>
