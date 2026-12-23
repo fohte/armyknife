@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1215](https://github.com/fohte/armyknife/compare/v0.1.1214...v0.1.1215) (2026-12-23)
+
+
+### Features
+
+* **agent-watch-web:** remove the PR button and list from the conversation header ([#3031](https://github.com/fohte/armyknife/issues/3031)) ([a64434d](https://github.com/fohte/armyknife/commit/a64434da57ca41584d0b069e7c9637c5f18e0f50))
+* **agent:** resume on changes requested to own PR ([#3030](https://github.com/fohte/armyknife/issues/3030)) ([bd32db6](https://github.com/fohte/armyknife/commit/bd32db6a32a665f2728a82a0abf663348fcc4998))
+
 ## [0.1.1214](https://github.com/fohte/armyknife/compare/v0.1.1213...v0.1.1214) (2026-12-23)
 
 
