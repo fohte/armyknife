@@ -9,8 +9,12 @@ const SHELL_LANGUAGES: ReadonlySet<string> = new Set([
 // An odd number of trailing backslashes continues the command on the next line.
 const CONTINUES = /(?<!\\)(?:\\\\)*\\$/
 
-// Captures the dash of `<<-` and the word that ends the body. `<<<` is not one.
-const HEREDOC = /(?<!<)<<(-?)(?!<)\s*\\?(["']?)([A-Za-z_]\w*)\2/g
+// Finds heredocs. The alternatives before the last one consume what can hold
+// `<<` without starting one: an escape, a quoted string, arithmetic, a comment
+// and `<<<`. The groups are the dash of `<<-` and the word that ends the body,
+// single-quoted, double-quoted or bare.
+const HEREDOC =
+  /\\.|\$'(?:\\.|[^'\\])*'|'[^']*'|"(?:\\.|[^"\\])*"|\(\(.*?\)\)|(?<![^\s;|&()])#.*|<<<|<<(-?)[ \t]*(?:'([^']*)'|"([^"]*)"|\\?([A-Za-z_][^\s;|&<>()'"`\\]*))/g
 
 const ASSIGNMENT = /^[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|[^\s"'])*\s*/
 
@@ -33,8 +37,10 @@ function markedCommands(lines: readonly string[]): string[] | null {
       last = lines[index] ?? ''
       command.push(last)
     }
-    const heredocs = command.flatMap((part) => [...part.matchAll(HEREDOC)])
-    for (const [, dash, , delimiter] of heredocs) {
+    for (const match of command.join('\n').matchAll(HEREDOC)) {
+      const [, dash, single, double, bare] = match
+      const delimiter = single ?? double ?? bare
+      if (delimiter === undefined) continue
       let closed = false
       while (!closed && index + 1 < lines.length) {
         index += 1

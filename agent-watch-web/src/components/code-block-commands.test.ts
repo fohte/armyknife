@@ -50,6 +50,24 @@ describe('codeBlockCommands', () => {
       commands: ['cat <<<word'],
     },
     {
+      name: 'does not take << in quotes, arithmetic or a comment for a heredoc',
+      language: undefined,
+      code: lines('! echo $((1<<n))', '! rg "<<EOF" src', "! ls # '<<EOF"),
+      commands: ['echo $((1<<n))', 'rg "<<EOF" src', "ls # '<<EOF"],
+    },
+    {
+      name: 'keeps the body up to a quoted word with hyphens',
+      language: undefined,
+      code: lines("! cat > a.conf <<'END-OF-FILE'", 'key', 'END-OF-FILE'),
+      commands: [lines("cat > a.conf <<'END-OF-FILE'", 'key', 'END-OF-FILE')],
+    },
+    {
+      name: 'keeps the bodies of two heredocs ending in quoted and bare words',
+      language: undefined,
+      code: lines('! cat <<"END OF A" <<B-2', 'a', 'END OF A', 'b', 'B-2'),
+      commands: [lines('cat <<"END OF A" <<B-2', 'a', 'END OF A', 'b', 'B-2')],
+    },
+    {
       name: 'runs a bash block with a heredoc as one script',
       language: 'bash',
       code: lines('cat <<EOF', 'first', '', 'EOF', ''),
