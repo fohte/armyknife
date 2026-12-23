@@ -166,12 +166,21 @@ function getPhoneOutputLayout(container: HTMLDivElement) {
     '.chat-tool-failure-details',
   )
   const region = container.querySelector<HTMLElement>('[aria-label="Output"]')
+  const row = details?.closest<HTMLElement>('.chat-tool-operations li')
+  const status = row?.querySelector<HTMLElement>('.chat-tool-operation-status')
   return {
-    outputFillsFailureDetails:
-      details !== null &&
+    outputFillsRow:
+      row !== undefined &&
+      row !== null &&
       region !== null &&
-      region.getBoundingClientRect().width ===
-        details.getBoundingClientRect().width,
+      Math.round(region.getBoundingClientRect().width) ===
+        Math.round(row.getBoundingClientRect().width),
+    detailsStayBeforeStatus:
+      details !== null &&
+      status !== undefined &&
+      status !== null &&
+      details.getBoundingClientRect().right <=
+        status.getBoundingClientRect().left,
     maxHeight: region === null ? null : getComputedStyle(region).maxHeight,
     toggleHeight:
       container
@@ -358,7 +367,8 @@ it('uses the phone output height and full row width', () => {
   })
 
   expect(getPhoneOutputLayout(container)).toEqual({
-    outputFillsFailureDetails: true,
+    outputFillsRow: true,
+    detailsStayBeforeStatus: true,
     maxHeight: '280px',
     toggleHeight: 44,
   })

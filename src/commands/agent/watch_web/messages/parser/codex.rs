@@ -1504,7 +1504,7 @@ mod tests {
                 } else {
                     "CommandExecution ×1".to_string()
                 },
-                operations: vec![super::super::ToolOperation {
+                operations: vec![ToolOperation {
                     tool: "CommandExecution".to_string(),
                     target: Some("echo fixture".to_string()),
                     failed,
@@ -1587,7 +1587,7 @@ mod tests {
     #[case::script_failed(
         indoc! {r#"
             {"type":"response_item","payload":{"type":"custom_tool_call","call_id":"fixture-call","name":"exec","input":"echo fixture"}}
-            {"type":"response_item","timestamp":"2030-01-02T03:04:05Z","payload":{"type":"custom_tool_call_output","call_id":"fixture-call","output":{"text":["Script failed","Wall time 1s","Script error:","SyntaxError: invalid fixture"]}}}
+            {"type":"response_item","timestamp":"2030-01-02T03:04:05Z","payload":{"type":"custom_tool_call_output","call_id":"fixture-call","output":[{"type":"text","text":"Script failed"},{"type":"text","text":"Wall time 1s"},{"type":"text","text":"Script error:"},{"type":"text","text":"SyntaxError: invalid fixture"}]}}
         "#},
         Some(ToolFailure::Failed {
             title: "Failed".to_string(),
@@ -1603,18 +1603,44 @@ mod tests {
     #[case::script_completed_keeps_inner_exit_code_successful(
         indoc! {r#"
             {"type":"response_item","payload":{"type":"custom_tool_call","call_id":"fixture-call","name":"exec","input":"echo fixture"}}
-            {"type":"response_item","timestamp":"2030-01-02T03:04:05Z","payload":{"type":"custom_tool_call_output","call_id":"fixture-call","output":{"text":["Script completed","Wall time 1s"],"exit_code":9}}}
+            {"type":"response_item","timestamp":"2030-01-02T03:04:05Z","payload":{"type":"custom_tool_call_output","call_id":"fixture-call","output":[{"type":"text","text":"Script completed"},{"type":"text","text":"Wall time 1s"}],"exit_code":9}}
         "#},
         None,
     )]
     #[case::hook_denial(
         indoc! {r#"
             {"type":"response_item","payload":{"type":"custom_tool_call","call_id":"fixture-call","name":"exec","input":"echo fixture"}}
-            {"type":"response_item","timestamp":"2030-01-02T03:04:05Z","payload":{"type":"custom_tool_call_output","call_id":"fixture-call","output":{"text":["Script failed","Script error:","Command blocked by PreToolUse hook: fixture rule denied it. Command: echo fixture"]}}}
+            {"type":"response_item","timestamp":"2030-01-02T03:04:05Z","payload":{"type":"custom_tool_call_output","call_id":"fixture-call","output":[{"type":"text","text":"Script failed"},{"type":"text","text":"Script error:"},{"type":"text","text":"Command blocked by PreToolUse hook: fixture rule denied it. Command: echo fixture"}]}}
         "#},
         Some(ToolFailure::Denied {
             title: "Denied by hook".to_string(),
             reason: Some("fixture rule denied it".to_string()),
+        }),
+    )]
+    #[case::user_rejection(
+        indoc! {r#"
+            {"type":"response_item","payload":{"type":"custom_tool_call","call_id":"fixture-call","name":"exec","input":"echo fixture"}}
+            {"type":"response_item","timestamp":"2030-01-02T03:04:05Z","payload":{"type":"custom_tool_call_output","call_id":"fixture-call","output":[{"type":"text","text":"Script failed"},{"type":"text","text":"Script error:"},{"type":"text","text":"exec command rejected by user"}]}}
+        "#},
+        Some(ToolFailure::Denied {
+            title: "Denied by you".to_string(),
+            reason: None,
+        }),
+    )]
+    #[case::script_output_before_last_error_does_not_determine_denial(
+        indoc! {r#"
+            {"type":"response_item","payload":{"type":"custom_tool_call","call_id":"fixture-call","name":"exec","input":"echo fixture"}}
+            {"type":"response_item","timestamp":"2030-01-02T03:04:05Z","payload":{"type":"custom_tool_call_output","call_id":"fixture-call","output":[{"type":"text","text":"Script failed"},{"type":"text","text":"Command blocked by PreToolUse hook: fixture output text"},{"type":"text","text":"Script error:"},{"type":"text","text":"SyntaxError: invalid fixture"}]}}
+        "#},
+        Some(ToolFailure::Failed {
+            title: "Failed".to_string(),
+            reason: Some("SyntaxError: invalid fixture".to_string()),
+            output: Some(indoc! {r#"
+                Script failed
+                Command blocked by PreToolUse hook: fixture output text
+                Script error:
+                SyntaxError: invalid fixture
+            "#}.trim_end().to_string()),
         }),
     )]
     fn interprets_custom_tool_script_results(

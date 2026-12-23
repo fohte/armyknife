@@ -269,7 +269,7 @@ fn render_timed_event(
                     tools.flush_into(items);
                     items.push(file_item);
                 } else {
-                    tools.record(
+                    tools.record_failure(
                         "SendUserFile",
                         tool_use.input.as_ref(),
                         failure.clone(),

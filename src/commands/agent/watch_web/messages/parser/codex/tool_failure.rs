@@ -40,10 +40,12 @@ pub(super) fn codex_tool_failure(result: &Value) -> Option<ToolFailure> {
     if !failed {
         return None;
     }
+    let script_error = output.as_deref().and_then(last_script_error_body);
+    let denial_output = script_error.or(output.as_deref());
     let denied = status == Some("declined")
-        || (script_failed && denial_title_from_output(output.as_deref()).is_some());
+        || (script_failed && denial_title_from_output(denial_output).is_some());
     Some(if denied {
-        denied_tool_result(None, output.as_deref())
+        denied_tool_result(None, denial_output)
     } else {
         let exit_code = values
             .into_iter()
@@ -51,6 +53,13 @@ pub(super) fn codex_tool_failure(result: &Value) -> Option<ToolFailure> {
             .find_map(|value| value.get("exit_code").and_then(Value::as_i64));
         failed_tool_result(output.as_deref(), exit_code)
     })
+}
+
+fn last_script_error_body(output: &str) -> Option<&str> {
+    let lower = output.to_ascii_lowercase();
+    let marker = "script error:";
+    let start = lower.rfind(marker)? + marker.len();
+    Some(&output[start..])
 }
 
 fn codex_tool_output(result: &Value) -> Option<String> {

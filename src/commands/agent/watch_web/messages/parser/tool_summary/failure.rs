@@ -1,23 +1,41 @@
 use crate::commands::agent::watch_web::messages::ToolFailure;
 
-pub(super) fn failed_tool_result(output: Option<&str>, exit_code: Option<i64>) -> ToolFailure {
-    let output = output.filter(|text| !text.trim().is_empty());
-    let exit_code = exit_code.or_else(|| output.and_then(output_exit_code));
-    let timed_out = output.and_then(timeout_reason);
-    let title = exit_code
-        .map(|code| format!("Exit {code}"))
-        .or_else(|| timed_out.is_some().then(|| "Timed out".to_owned()))
+pub(in crate::commands::agent::watch_web::messages::parser) fn failed_tool_result(
+    output: Option<&str>,
+    exit_code: Option<i64>,
+) -> ToolFailure {
+    let raw_output = output.filter(|text| !text.trim().is_empty());
+    let exit_code = exit_code.or_else(|| raw_output.and_then(output_exit_code));
+    let timed_out = raw_output.and_then(timeout_reason);
+    let output = raw_output.and_then(clean_failure_output);
+    let title = timed_out
+        .as_ref()
+        .map(|_| "Timed out".to_owned())
+        .or_else(|| exit_code.map(|code| format!("Exit {code}")))
         .unwrap_or_else(|| "Failed".to_owned());
     let reason = timed_out
-        .clone()
-        .or_else(|| output.and_then(tool_use_error_reason))
-        .or_else(|| output.and_then(script_error_reason).map(str::to_owned))
-        .or_else(|| output.and_then(first_error_line).map(str::to_owned))
-        .or_else(|| output.and_then(last_non_empty_line).map(str::to_owned));
+        .or_else(|| {
+            raw_output
+                .and_then(tool_use_error_reason)
+                .map(str::to_owned)
+        })
+        .or_else(|| raw_output.and_then(script_error_reason).map(str::to_owned))
+        .or_else(|| {
+            output
+                .as_deref()
+                .and_then(first_error_line)
+                .map(str::to_owned)
+        })
+        .or_else(|| {
+            output
+                .as_deref()
+                .and_then(last_non_empty_line)
+                .map(str::to_owned)
+        });
     ToolFailure::Failed {
         title,
         reason,
-        output: output.map(str::to_owned),
+        output,
     }
 }
 
@@ -26,7 +44,10 @@ fn output_exit_code(output: &str) -> Option<i64> {
     strip_prefix_ci(first_line, "Exit code ")?.parse().ok()
 }
 
-pub(super) fn denied_tool_result(kind: Option<&str>, output: Option<&str>) -> ToolFailure {
+pub(in crate::commands::agent::watch_web::messages::parser) fn denied_tool_result(
+    kind: Option<&str>,
+    output: Option<&str>,
+) -> ToolFailure {
     let output = output.filter(|text| !text.trim().is_empty());
     let title = match kind {
         Some("permission-rule")
@@ -37,14 +58,21 @@ pub(super) fn denied_tool_result(kind: Option<&str>, output: Option<&str>) -> To
         {
             "Denied by you"
         }
-        Some("permission-rule") => "Denied by hook",
-        Some("automode-blocked" | "automode-unavailable") => "Denied by auto mode",
-        Some("user-rejected") => "Denied by you",
+        Some("permission-rule")
+            if output.is_some_and(|text| after_ci(text, "hook error: ").is_some()) =>
+        {
+            "Denied by hook"
+        }
+        Some(kind) if kind.starts_with("automode-") => "Denied by auto mode",
+        Some("user-rejected") if output.is_some_and(is_explicit_user_rejection) => "Denied by you",
         None => denial_title_from_output(output).unwrap_or("Denied"),
-        _ => "Denied",
+        Some("user-rejected" | "permission-rule") | Some(_) => "Denied",
     };
     let reason = match kind {
-        Some("permission-rule") => output.and_then(|text| after_ci(text, "hook error: ")),
+        Some("permission-rule") if title == "Denied by hook" => {
+            output.and_then(|text| after_ci(text, "hook error: "))
+        }
+        Some("permission-rule") if title == "Denied by you" => None,
         Some("automode-blocked") => output.and_then(|text| {
             after_ci(text, "Reason: ").map(|reason| {
                 reason
@@ -53,10 +81,13 @@ pub(super) fn denied_tool_result(kind: Option<&str>, output: Option<&str>) -> To
                     .unwrap_or(reason)
             })
         }),
-        Some("automode-unavailable") => output.and_then(first_non_empty_line),
-        Some("user-rejected") => output.and_then(|text| after_ci(text, "the user said:")),
+        Some(kind) if kind.starts_with("automode-") => output.and_then(first_non_empty_line),
+        Some("user-rejected") if title == "Denied by you" => {
+            output.and_then(|text| after_ci(text, "the user said:"))
+        }
+        Some("user-rejected") => output.and_then(first_non_empty_line),
         None => output.and_then(denial_reason_from_output),
-        _ => output.and_then(first_non_empty_line),
+        Some("permission-rule") | Some(_) => output.and_then(first_non_empty_line),
     }
     .and_then(first_non_empty_line)
     .map(str::to_owned);
@@ -66,7 +97,9 @@ pub(super) fn denied_tool_result(kind: Option<&str>, output: Option<&str>) -> To
     }
 }
 
-pub(super) fn denial_title_from_output(output: Option<&str>) -> Option<&'static str> {
+pub(in crate::commands::agent::watch_web::messages::parser) fn denial_title_from_output(
+    output: Option<&str>,
+) -> Option<&'static str> {
     let output = output?.to_ascii_lowercase();
     if output.contains("pretooluse hook") || output.contains("hook error:") {
         Some("Denied by hook")
@@ -80,6 +113,11 @@ pub(super) fn denial_title_from_output(output: Option<&str>) -> Option<&'static 
     }
 }
 
+fn is_explicit_user_rejection(output: &str) -> bool {
+    let lower = output.to_ascii_lowercase();
+    lower.contains("the user doesn't want to proceed") || lower.contains("rejected from watch-web")
+}
+
 fn denial_reason_from_output(output: &str) -> Option<&str> {
     if let Some(reason) = after_ci(output, "hook error: ") {
         return Some(reason);
@@ -90,15 +128,21 @@ fn denial_reason_from_output(output: &str) -> Option<&str> {
     if let Some(reason) = after_ci(output, "the user said:") {
         return Some(reason);
     }
-    let first_line = first_non_empty_line(output)?;
-    if let Some(reason) = script_error_reason(output) {
-        return Some(reason);
+    let lower = output.to_ascii_lowercase();
+    if lower.contains("exec command rejected by user")
+        || lower.contains("patch rejected by user")
+        || lower.contains("rejected from watch-web")
+    {
+        return None;
     }
-    Some(first_line)
+    script_error_reason(output).or_else(|| first_non_empty_line(output))
 }
 
 fn script_error_reason(output: &str) -> Option<&str> {
-    let error = after_ci(output, "Script error:")?;
+    let lower = output.to_ascii_lowercase();
+    let marker = "script error:";
+    let start = lower.rfind(marker)? + marker.len();
+    let error = &output[start..];
     first_non_empty_line(error)
 }
 
@@ -123,23 +167,56 @@ fn tool_use_error_reason(output: &str) -> Option<&str> {
     first_non_empty_line(inner)
 }
 
-fn first_error_line(output: &str) -> Option<&str> {
-    output.lines().map(str::trim).find(|line| {
-        let lower = line.to_ascii_lowercase();
-        !line.is_empty()
-            && !has_zero_failed_count(&lower)
-            && ["error", "failed", "fatal", "panic"]
-                .iter()
-                .any(|word| lower.contains(word))
-    })
+fn clean_failure_output(output: &str) -> Option<String> {
+    let output = output.trim();
+    let (first_line, remaining) = output.split_once('\n').unwrap_or((output, ""));
+    let output = if output_exit_code(first_line).is_some() {
+        remaining
+    } else {
+        output
+    };
+    let output = output
+        .replace("<tool_use_error>", "")
+        .replace("</tool_use_error>", "");
+    let output = output.trim();
+    (!output.is_empty()).then(|| output.to_owned())
 }
 
-fn has_zero_failed_count(line: &str) -> bool {
-    line.split_whitespace()
-        .map(|word| word.trim_matches(|character: char| !character.is_ascii_alphanumeric()))
-        .collect::<Vec<_>>()
-        .windows(2)
-        .any(|words| words == ["0", "failed"])
+fn first_error_line(output: &str) -> Option<&str> {
+    output
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && has_error_term(&error_words(line)))
+}
+
+fn error_words(line: &str) -> Vec<&str> {
+    line.split(|character: char| {
+        character.is_whitespace()
+            || matches!(
+                character,
+                ':' | ',' | ';' | '(' | ')' | '[' | ']' | '{' | '}' | '!' | '?'
+            )
+    })
+    .map(|word| word.trim_matches('.'))
+    .filter(|word| !word.is_empty())
+    .collect::<Vec<_>>()
+}
+
+fn has_error_term(words: &[&str]) -> bool {
+    words.iter().enumerate().any(|(index, word)| {
+        let lower = word.to_ascii_lowercase();
+        let is_zero_count = (index > 0
+            && words[index - 1] == "0"
+            && matches!(lower.as_str(), "failed" | "error" | "errors"))
+            || (index + 1 < words.len()
+                && matches!(lower.as_str(), "error" | "errors")
+                && words[index + 1] == "0");
+        !is_zero_count
+            && (matches!(
+                lower.as_str(),
+                "error" | "errors" | "failed" | "fatal" | "panic"
+            ) || word.ends_with("Error"))
+    })
 }
 
 fn first_non_empty_line(text: &str) -> Option<&str> {
@@ -181,8 +258,16 @@ mod tests {
         ToolFailure::Failed {
             title: "Exit 3".to_string(),
             reason: Some("fixture command failed".to_string()),
-            output: Some(indoc! {r#"Exit code 3
-                fixture command failed"#}.to_string()),
+            output: Some("fixture command failed".to_string()),
+        }
+    )]
+    #[case::exit_code_only(
+        Some("Exit code 1"),
+        None,
+        ToolFailure::Failed {
+            title: "Exit 1".to_string(),
+            reason: None,
+            output: None,
         }
     )]
     #[case::timeout(
@@ -193,7 +278,16 @@ mod tests {
             title: "Timed out".to_string(),
             reason: Some("after 30 seconds".to_string()),
             output: Some(indoc! {r#"Command timed out after 30 seconds
-                waiting for fixture"#}.to_string()),
+                waiting for fixture"#}.trim_end().to_string()),
+        }
+    )]
+    #[case::timeout_precedes_exit_code(
+        Some("Command timed out after 30 seconds"),
+        Some(9),
+        ToolFailure::Failed {
+            title: "Timed out".to_string(),
+            reason: Some("after 30 seconds".to_string()),
+            output: Some("Command timed out after 30 seconds".to_string()),
         }
     )]
     #[case::tool_use_error(
@@ -203,8 +297,8 @@ mod tests {
         ToolFailure::Failed {
             title: "Failed".to_string(),
             reason: Some("fixture permission error".to_string()),
-            output: Some(indoc! {r#"<tool_use_error>fixture permission error
-                additional detail</tool_use_error>"#}.to_string()),
+            output: Some(indoc! {r#"fixture permission error
+                additional detail"#}.trim_end().to_string()),
         }
     )]
     #[case::error_line_precedes_a_later_note(
@@ -242,6 +336,57 @@ mod tests {
                 fixture summary"#}.to_string()),
         }
     )]
+    #[case::syntax_error_name_is_detected(
+        Some("SyntaxError: invalid fixture"),
+        None,
+        ToolFailure::Failed {
+            title: "Failed".to_string(),
+            reason: Some("SyntaxError: invalid fixture".to_string()),
+            output: Some("SyntaxError: invalid fixture".to_string()),
+        }
+    )]
+    #[case::error_substrings_are_ignored(
+        Some(indoc! {r#"thiserror src/error.rs no-error last_error reports_last_error
+            fixture completed"#}),
+        None,
+        ToolFailure::Failed {
+            title: "Failed".to_string(),
+            reason: Some("fixture completed".to_string()),
+            output: Some(indoc! {r#"thiserror src/error.rs no-error last_error reports_last_error
+                fixture completed"#}.trim_end().to_string()),
+        }
+    )]
+    #[case::zero_error_counts_are_ignored(
+        Some(indoc! {r#"0 errors, 0 failed, errors: 0
+            fixture completed"#}),
+        None,
+        ToolFailure::Failed {
+            title: "Failed".to_string(),
+            reason: Some("fixture completed".to_string()),
+            output: Some(indoc! {r#"0 errors, 0 failed, errors: 0
+                fixture completed"#}.trim_end().to_string()),
+        }
+    )]
+    #[case::nonzero_error_count_is_detected(
+        Some("10 errors"),
+        None,
+        ToolFailure::Failed {
+            title: "Failed".to_string(),
+            reason: Some("10 errors".to_string()),
+            output: Some("10 errors".to_string()),
+        }
+    )]
+    #[case::failed_test_status_is_detected(
+        Some(indoc! {r#"test retry::reports_last_error ... ok
+            test retry::stops_after_limit ... FAILED"#}),
+        None,
+        ToolFailure::Failed {
+            title: "Failed".to_string(),
+            reason: Some("test retry::stops_after_limit ... FAILED".to_string()),
+            output: Some(indoc! {r#"test retry::reports_last_error ... ok
+                test retry::stops_after_limit ... FAILED"#}.trim_end().to_string()),
+        }
+    )]
     fn parses_failure_title_reason_and_output(
         #[case] output: Option<&str>,
         #[case] exit_code: Option<i64>,
@@ -276,6 +421,15 @@ mod tests {
             reason: Some("The classifier gave no verdict for the fixture tool.".to_string()),
         }
     )]
+    #[case::auto_mode_parsing_error(
+        Some("automode-parsing-error"),
+        Some(indoc! {r#"The classifier could not parse the fixture request.
+            Retry the operation later."#}),
+        ToolFailure::Denied {
+            title: "Denied by auto mode".to_string(),
+            reason: Some("The classifier could not parse the fixture request.".to_string()),
+        }
+    )]
     #[case::user(
         Some("user-rejected"),
         Some(indoc! {r#"The user doesn't want to proceed. To tell you how to proceed, the user said:
@@ -301,6 +455,43 @@ mod tests {
         ToolFailure::Denied {
             title: "Denied by you".to_string(),
             reason: None,
+        }
+    )]
+    #[case::unrecognized_permission_rule_is_generic(
+        Some("permission-rule"),
+        Some(indoc! {r#"A permission rule denied the request.
+            More detail."#}),
+        ToolFailure::Denied {
+            title: "Denied".to_string(),
+            reason: Some("A permission rule denied the request.".to_string()),
+        }
+    )]
+    #[case::unrecognized_user_rejection_is_generic(
+        Some("user-rejected"),
+        Some(indoc! {r#"This request was rejected by a system policy.
+            More detail."#}),
+        ToolFailure::Denied {
+            title: "Denied".to_string(),
+            reason: Some("This request was rejected by a system policy.".to_string()),
+        }
+    )]
+    #[case::user_rejection_without_reason_has_title_only(
+        None,
+        Some("exec command rejected by user"),
+        ToolFailure::Denied {
+            title: "Denied by you".to_string(),
+            reason: None,
+        }
+    )]
+    #[case::script_error_uses_last_marker(
+        None,
+        Some(indoc! {r#"Script error:
+            first fixture detail
+            Script error:
+            last fixture detail"#}),
+        ToolFailure::Denied {
+            title: "Denied".to_string(),
+            reason: Some("last fixture detail".to_string()),
         }
     )]
     fn parses_denial_title_and_first_reason_line(

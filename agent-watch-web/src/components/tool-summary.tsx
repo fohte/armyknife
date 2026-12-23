@@ -1,6 +1,13 @@
 import '#components/tool-summary.css'
 
-import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
+import {
+  Fragment,
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react'
 
 import { SyntaxCodeBlock } from '#components/syntax-code-block'
 import type { ToolFailure, ToolGroupItem, ToolOperation } from '#types'
@@ -184,10 +191,12 @@ function ToolFailureDetails({
 
   return (
     <div className="chat-tool-failure-details">
-      <div className="chat-tool-failure-title">{failure.title}</div>
-      {failure.reason === undefined ? null : (
-        <div className="chat-tool-failure-reason">{failure.reason}</div>
-      )}
+      <div className="chat-tool-failure-message">
+        <div className="chat-tool-failure-title">{failure.title}</div>
+        {failure.reason === undefined ? null : (
+          <div className="chat-tool-failure-reason">{failure.reason}</div>
+        )}
+      </div>
       {failure.type !== 'failed' || failure.output === undefined ? null : (
         <>
           <button
@@ -210,7 +219,12 @@ function ToolFailureDetails({
             role="region"
             tabIndex={0}
           >
-            {failure.output}
+            {failure.output.split('\n').map((line, index) => (
+              <Fragment key={`${String(index)}:${line}`}>
+                {index === 0 ? null : '\n'}
+                <span className="chat-tool-output-line">{line}</span>
+              </Fragment>
+            ))}
           </pre>
         </>
       )}

@@ -176,6 +176,31 @@ export const TimedOutToolShowsItsReason: Story = {
   },
 }
 
+export const DesktopFailedToolOutputIsOpen: Story = {
+  name: 'the desktop output opens in a scrollable frame at the latest lines',
+  decorators: [conversationWidthDecorator],
+  args: {
+    summary: 'Bash ×1 · 1 failed',
+    operations: [
+      {
+        tool: 'Bash',
+        failed: true,
+        failure: {
+          type: 'failed',
+          title: 'Exit 1',
+          reason: 'fixture command reported an error',
+          output: Array.from(
+            { length: 36 },
+            (_, line) => `fixture output line ${String(line + 1)}`,
+          ).join('\n'),
+        },
+      },
+    ],
+    open: true,
+    openOutput: true,
+  },
+}
+
 export const PhoneFailedToolOutputIsOpen: Story = {
   name: 'the phone shows the full width output panel',
   decorators: [phoneWidthDecorator],

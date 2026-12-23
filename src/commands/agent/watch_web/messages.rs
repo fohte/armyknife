@@ -46,8 +46,8 @@ use self::conversation::{
 use self::items::FileAttachmentOrigin;
 pub(super) use self::items::{BackgroundTask, BackgroundTaskKind, SkillSuggestion};
 use self::items::{
-    ChatItem, ConversationResponse, EventKind, ParentSession, PeerDirection, ToolGroupItem,
-    ToolOperation, UserContentPart,
+    ChatItem, ConversationResponse, EventKind, ParentSession, PeerDirection, ToolFailure,
+    ToolGroupItem, ToolOperation, UserContentPart,
 };
 #[cfg(test)]
 #[cfg(test)]
