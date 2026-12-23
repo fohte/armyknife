@@ -8031,11 +8031,25 @@ mod tests {
         }
 
         #[rstest]
-        #[case::notified_on_stop(HookEvent::Stop, true, false, SessionStatus::Stopped)]
-        #[case::notified_on_failed_stop(HookEvent::StopFailure, true, false, SessionStatus::Failed)]
-        #[case::still_waiting(HookEvent::Stop, false, true, SessionStatus::Stopped)]
+        #[case::notified_on_stop(HookEvent::Stop, None, true, false, SessionStatus::Stopped)]
+        #[case::notified_on_failed_stop(
+            HookEvent::StopFailure,
+            None,
+            true,
+            false,
+            SessionStatus::Failed
+        )]
+        #[case::still_waiting(HookEvent::Stop, None, false, true, SessionStatus::Stopped)]
+        #[case::subagent_stop(
+            HookEvent::Stop,
+            Some("subagent"),
+            true,
+            true,
+            SessionStatus::Running
+        )]
         fn stop_drops_a_status_only_after_its_wait_was_notified(
             #[case] event: HookEvent,
+            #[case] agent_id: Option<&str>,
             #[case] notified: bool,
             #[case] kept: bool,
             #[case] session_status: SessionStatus,
@@ -8054,13 +8068,11 @@ mod tests {
             existing.agent_status = Some(status.clone());
             store::save_session_to(temp_dir.path(), &existing).expect("session should save");
 
-            process_hook_event_impl(
-                event,
-                create_test_input(None),
-                temp_dir.path(),
-                &SideEffects::none(),
-            )
-            .expect("stop hook should succeed");
+            let mut input = create_test_input(None);
+            input.agent_id = agent_id.map(str::to_string);
+
+            process_hook_event_impl(event, input, temp_dir.path(), &SideEffects::none())
+                .expect("stop hook should succeed");
 
             assert_eq!(
                 load_agent_status_state(temp_dir.path()),

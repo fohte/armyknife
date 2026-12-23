@@ -197,4 +197,37 @@ mod tests {
             )]),
         );
     }
+
+    #[tokio::test]
+    async fn reads_the_state_of_an_issue() {
+        let mock = GitHubMockServer::start().await;
+        mock.graphql_issues_or_pull_requests(json!({
+            "data": {
+                "repo0": {
+                    "item0": { "__typename": "Issue", "issueState": "CLOSED" },
+                },
+            },
+        }))
+        .await;
+        let query = PrNumberQuery {
+            owner: "example-org".to_string(),
+            repo: "sample".to_string(),
+            number: 1,
+        };
+
+        assert_eq!(
+            mock.client()
+                .get_issue_or_pr_progress_batch(std::slice::from_ref(&query))
+                .await
+                .unwrap(),
+            HashMap::from([(
+                query,
+                Some(IssueOrPrProgress {
+                    kind: IssueOrPrKind::Issue,
+                    state: IssueOrPrState::Closed,
+                    approved: false,
+                }),
+            )]),
+        );
+    }
 }

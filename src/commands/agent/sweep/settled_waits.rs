@@ -278,6 +278,11 @@ mod tests {
 
     /// Checks `seen`, while the record holds `stored`.
     async fn run(seen: &Session, stored: &Session, dry_run: bool) -> Run {
+        run_saving(seen, stored, dry_run, true).await
+    }
+
+    /// `saved` is whether the message can be saved.
+    async fn run_saving(seen: &Session, stored: &Session, dry_run: bool, saved: bool) -> Run {
         let dir = TempDir::new().expect("temporary directory should be created");
         store::save_session_to(dir.path(), stored).expect("session should be saved");
         let messages = RefCell::new(Vec::new());
@@ -287,6 +292,7 @@ mod tests {
             dry_run,
             &source(),
             |_, message| {
+                anyhow::ensure!(saved, "message cannot be saved");
                 messages.borrow_mut().push(message.to_string());
                 Ok(())
             },
@@ -380,6 +386,20 @@ mod tests {
                 checked: HashMap::new(),
                 messages: Vec::new(),
                 status: waiting.agent_status.clone(),
+            },
+        );
+    }
+
+    #[tokio::test]
+    async fn checks_again_when_the_message_cannot_be_saved() {
+        let waiting = session(SessionStatus::Stopped, status(&[1], false));
+
+        assert_eq!(
+            run_saving(&waiting, &waiting, false, false).await,
+            Run {
+                checked: outcome(Checked::Pending(Vec::new())),
+                messages: Vec::new(),
+                status: Some(status(&[1], false)),
             },
         );
     }

@@ -41,7 +41,7 @@ impl Followups {
         for (id, checked) in checked {
             let urls = match checked {
                 Checked::Pending(urls) => {
-                    // A tq task reports no change, and an event can be missed.
+                    // Only pull requests report changes, and even their events can be missed.
                     self.jobs
                         .run_at(Pass::WaitCheck, &id, after(now, RETRY_AFTER));
                     urls
@@ -68,11 +68,14 @@ impl Followups {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use rstest::rstest;
     use tempfile::TempDir;
 
-    use super::super::tests::{SESSION_ID, followups};
+    use super::super::tests::{SESSION_ID, followups, stopped, with_status};
     use super::*;
+    use crate::commands::agent::types::SessionStatus;
 
     const PR_URL: &str = "https://github.com/owner/repo/pull/1";
 
@@ -135,6 +138,34 @@ mod tests {
                 followups.jobs.take_due(Pass::Redelivery, now),
             ),
             (vec![], redelivered),
+        );
+    }
+
+    #[rstest]
+    #[case::resumed(|followups: &mut Followups, now| {
+        followups.observe(&with_status(SessionStatus::Running), true, now);
+    })]
+    #[case::removed(|followups: &mut Followups, now| followups.retain(&HashSet::new(), now))]
+    #[tokio::test]
+    async fn session_that_stops_waiting_is_no_longer_followed(
+        #[case] leave: fn(&mut Followups, DateTime<Utc>),
+    ) {
+        let root = TempDir::new().expect("temp dir");
+        let mut followups = followups(root.path());
+        let now = Utc::now();
+        followups.observe(&stopped(), true, now);
+        take_in(&mut followups, pending(), now);
+
+        leave(&mut followups, now);
+
+        assert_eq!(
+            (
+                followups.subscriptions.watchers_of(PR_URL),
+                followups
+                    .jobs
+                    .take_due(Pass::WaitCheck, now + chrono::Duration::days(1)),
+            ),
+            (vec![], vec![]),
         );
     }
 }
