@@ -342,7 +342,7 @@ export function InboxView({
           <kbd>[</kbd> Inbox
         </span>
         <span>
-          <kbd>⌘.</kbd> Panel
+          <kbd>⌘.</kbd> Session info
         </span>
       </footer>
       <InboxViewDialogLayers

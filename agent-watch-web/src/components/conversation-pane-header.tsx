@@ -2,9 +2,9 @@ import '#components/conversation-pane-view.css'
 import '#components/mobile-conversation-layout.css'
 
 import { Button } from '@fohte/ui/button'
-import { ChevronLeft, PanelRightOpen, Pencil, Star } from 'lucide-react'
-import { useState } from 'react'
-import { createPortal, flushSync } from 'react-dom'
+import { ChevronLeft, Pencil, Star } from 'lucide-react'
+import { useLayoutEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 
 import { ConversationHeaderActionsMenu } from '#components/conversation-header-actions-menu'
 import { ConversationHeaderContext } from '#components/conversation-header-context'
@@ -28,7 +28,6 @@ export function ConversationPaneHeader({
   actions,
   isMobile,
   sessionInfoOpen,
-  backgroundTasks,
   openInTerminalStatus,
   isToday: isStarred,
   titleEditing,
@@ -38,6 +37,7 @@ export function ConversationPaneHeader({
   activityFailed = false,
   mobileNavOpen = false,
   mergeBandTarget = null,
+  onMergeConfirmationOpenChange,
   onAction,
   onOpenInTerminal,
   onSelectSession,
@@ -90,6 +90,9 @@ export function ConversationPaneHeader({
     },
   })
   const { mergeRows } = merge
+  useLayoutEffect(() => {
+    onMergeConfirmationOpenChange?.(merge.mergeConfirmationOpen)
+  }, [merge.mergeConfirmationOpen, onMergeConfirmationOpenChange])
   const mergeStatusFor = (target: (typeof pullRequests)[number]) =>
     merge.mergeStatusFor(target)
   const mergeErrorFor = (target: (typeof pullRequests)[number]) =>
@@ -326,30 +329,6 @@ export function ConversationPaneHeader({
                       onClick={onOpenInTerminal}
                     />
                   ) : null}
-                  {sessionInfoOpen ? null : (
-                    <button
-                      className="conversation-session-info-open"
-                      type="button"
-                      aria-label="Open session info"
-                      aria-expanded={false}
-                      aria-controls="session-info"
-                      title="Open session info"
-                      onClick={() => {
-                        flushSync(onToggleSessionInfo)
-                        // This button is gone now, so move focus to its counterpart.
-                        document
-                          .querySelector<HTMLElement>('.session-info-close')
-                          ?.focus()
-                      }}
-                    >
-                      <PanelRightOpen aria-hidden="true" size={15} />
-                      {backgroundTasks.length > 0 ? (
-                        <span className="conversation-session-info-count">
-                          {backgroundTasks.length}
-                        </span>
-                      ) : null}
-                    </button>
-                  )}
                 </div>
               }
             />

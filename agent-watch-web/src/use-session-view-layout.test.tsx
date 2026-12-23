@@ -6,12 +6,10 @@ import { useSessionViewLayout } from '#use-session-view-layout'
 
 function LayoutHarness({
   selectedSessionId,
-  sessionInfoOpen,
 }: {
   selectedSessionId: string | null
-  sessionInfoOpen: boolean
 }) {
-  const layout = useSessionViewLayout({ selectedSessionId, sessionInfoOpen })
+  const layout = useSessionViewLayout({ selectedSessionId })
 
   return (
     <>
@@ -55,17 +53,9 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function renderLayout(
-  selectedSessionId = 'fixture-session',
-  sessionInfoOpen = false,
-) {
+function renderLayout(selectedSessionId = 'fixture-session') {
   act(() => {
-    root?.render(
-      <LayoutHarness
-        selectedSessionId={selectedSessionId}
-        sessionInfoOpen={sessionInfoOpen}
-      />,
-    )
+    root?.render(<LayoutHarness selectedSessionId={selectedSessionId} />)
   })
 }
 
@@ -92,12 +82,13 @@ it('collapses Inbox for another session view and restores it for a different ses
 })
 
 it('keeps the manual Inbox toggle ahead of the automatic state', () => {
-  renderLayout('fixture-session', true)
+  renderLayout()
+  click('Open drafts')
   expect(inboxState()).toBe('collapsed')
 
   click('Toggle Inbox')
   expect(inboxState()).toBe('expanded')
-  renderLayout('fixture-session', false)
+  renderLayout('another-fixture-session')
   expect(inboxState()).toBe('expanded')
 
   click('Toggle Inbox')

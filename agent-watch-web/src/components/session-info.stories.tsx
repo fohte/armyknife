@@ -64,7 +64,6 @@ const meta = {
   args: {
     isMobile: false,
     sessionId: 'fixture-session',
-    onClose: () => undefined,
     pullRequests,
     repo: 'example/service',
     onPullRequestListTarget: () => undefined,

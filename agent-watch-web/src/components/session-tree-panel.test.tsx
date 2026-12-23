@@ -100,6 +100,33 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it.each([
+  { name: 'takes back', restoreFocus: true, focused: true },
+  { name: 'leaves', restoreFocus: false, focused: false },
+])('$name the focus it had on mount', ({ restoreFocus, focused }) => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <SessionTreePanel
+        sessions={sessions}
+        size="desktop"
+        selectedSessionId="root"
+        onSelectSession={() => undefined}
+        restoreFocus={restoreFocus}
+        viewState={{
+          expandedSessionIds: [],
+          focusedSessionId: 'root',
+          treeHasFocus: true,
+        }}
+      />,
+    )
+  })
+
+  expect(
+    document.activeElement === container.querySelector('[role="tree"]'),
+  ).toBe(focused)
+})
+
 it('advances elapsed time without a panel interval', async () => {
   vi.useFakeTimers()
   vi.setSystemTime(new Date('2026-11-10T00:00:00.000Z'))

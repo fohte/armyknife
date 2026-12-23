@@ -8,6 +8,10 @@ import {
   useFoldedPullRequests,
 } from '#components/session-pull-request-list'
 import { SessionPullRequestRow } from '#components/session-pull-request-row'
+import {
+  ciStateClass,
+  currentBranchFirst,
+} from '#components/session-pull-request-utils'
 import type { PullRequest } from '#types'
 
 type PullRequestMergeProps = {
@@ -36,20 +40,6 @@ function ciStateLabel(ciState: PullRequest['ciState']) {
       return 'CI failed'
     default:
       return 'CI status unknown'
-  }
-}
-
-function ciStateClass(ciState: PullRequest['ciState']) {
-  switch (ciState) {
-    case 'Waiting':
-    case 'InProgress':
-      return 'is-running'
-    case 'Successful':
-      return 'is-passed'
-    case 'Failed':
-      return 'is-failed'
-    default:
-      return 'is-unknown'
   }
 }
 
@@ -158,10 +148,7 @@ export function SessionPullRequestRows({
   const { listed } = useFoldedPullRequests(pullRequests, repo)
   return (
     <ul className="session-pr-rows">
-      {[
-        ...listed.filter(({ isCurrentBranch }) => isCurrentBranch === true),
-        ...listed.filter(({ isCurrentBranch }) => isCurrentBranch !== true),
-      ].map((pullRequest) => {
+      {currentBranchFirst(listed).map((pullRequest) => {
         const canRetry = canRetryMerge?.(pullRequest) ?? true
         const status = mergeEntryStatus(
           pullRequest,

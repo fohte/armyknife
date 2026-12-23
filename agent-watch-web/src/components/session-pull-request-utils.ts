@@ -9,3 +9,26 @@ export function getSessionPullRequests(
       ? []
       : [session.pullRequest]
 }
+
+export function ciStateClass(ciState: PullRequest['ciState']) {
+  switch (ciState) {
+    case 'Waiting':
+    case 'InProgress':
+      return 'is-running'
+    case 'Successful':
+      return 'is-passed'
+    case 'Failed':
+      return 'is-failed'
+    default:
+      return 'is-unknown'
+  }
+}
+
+export function currentBranchFirst(
+  pullRequests: readonly PullRequest[],
+): readonly PullRequest[] {
+  return [
+    ...pullRequests.filter(({ isCurrentBranch }) => isCurrentBranch === true),
+    ...pullRequests.filter(({ isCurrentBranch }) => isCurrentBranch !== true),
+  ]
+}
