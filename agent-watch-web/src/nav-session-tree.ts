@@ -1,17 +1,11 @@
 import type { Session } from '#types'
 
-const STALE_AGE_SECONDS = 3 * 24 * 60 * 60
-
-export type NavRow =
-  | {
-      type: 'session'
-      session: Session
-      depth: number
-      hasChildren: boolean
-      collapsed: boolean
-    }
-  | { type: 'more'; key: string; depth: number; count: number }
-  | { type: 'less'; key: string; depth: number }
+export type NavRow = {
+  session: Session
+  depth: number
+  hasChildren: boolean
+  collapsed: boolean
+}
 
 export type NavRepository = {
   key: string
@@ -28,7 +22,6 @@ export type NavSessionTreeOptions = {
   collapsedRepositories: ReadonlySet<string>
   // Parents the user has folded (true) or unfolded (false) by hand.
   parentFolds: ReadonlyMap<string, boolean>
-  expandedMores: ReadonlySet<string>
 }
 
 type NavNode = {
@@ -36,12 +29,9 @@ type NavNode = {
   // Ended, listed only while its conversation is open.
   ghost: boolean
   children: NavNode[]
+  // The best category rank and the lowest age in the subtree, itself included.
   rank: number
   age: number
-  fresh: boolean
-  // Holds, itself included, a Needs action session that "N more" does not fold.
-  asking: boolean
-  size: number
 }
 
 const CATEGORY_RANK: Record<Session['category'], number> = {
@@ -108,9 +98,6 @@ function buildRoots(
           children: [],
           rank: CATEGORY_RANK.done,
           age: Infinity,
-          fresh: false,
-          asking: false,
-          size: 0,
         },
       ]
     }),
@@ -134,14 +121,6 @@ function buildRoots(
       ...node.children.map((child) => child.rank),
     )
     node.age = Math.min(age, ...node.children.map((child) => child.age))
-    node.fresh = node.age < STALE_AGE_SECONDS
-    node.asking =
-      (node.fresh && node.session.category === 'needs_action') ||
-      node.children.some((child) => child.asking)
-    node.size = node.children.reduce(
-      (size, child) => size + child.size,
-      node.ghost ? 0 : 1,
-    )
     node.children.sort(compareNodes)
   }
   roots.forEach(summarize)
@@ -163,7 +142,6 @@ function findNode(
 // The open session on its own, for a place that hides it.
 function openRow(node: NavNode, depth: number): NavRow {
   return {
-    type: 'session',
     session: node.session,
     depth,
     hasChildren: false,
@@ -171,47 +149,20 @@ function openRow(node: NavNode, depth: number): NavRow {
   }
 }
 
-function siblingRows(
-  nodes: readonly NavNode[],
-  depth: number,
-  moreKey: string,
-  showAll: boolean,
-  options: NavSessionTreeOptions,
-): NavRow[] {
-  const hidden = showAll ? [] : nodes.filter((node) => !node.fresh)
-  const hiddenSize = hidden.reduce((size, node) => size + node.size, 0)
-  const expanded = options.expandedMores.has(moreKey)
-  const rows = nodes
-    .filter((node) => expanded || !hidden.includes(node))
-    .flatMap((node) =>
-      nodeRows(node, depth, showAll || hidden.includes(node), options),
-    )
-  if (expanded) {
-    if (hiddenSize > 0) rows.push({ type: 'less', key: moreKey, depth })
-    return rows
-  }
-
-  const open = findNode(hidden, options.openSession?.id)
-  if (open !== undefined) rows.push(openRow(open, depth))
-  const count = hiddenSize - (open === undefined || open.ghost ? 0 : 1)
-  if (count > 0) rows.push({ type: 'more', key: moreKey, depth, count })
-  return rows
-}
-
 function nodeRows(
   node: NavNode,
   depth: number,
-  showAll: boolean,
   options: NavSessionTreeOptions,
 ): NavRow[] {
   const hasChildren = node.children.length > 0
   const collapsed =
     hasChildren &&
     (options.parentFolds.get(node.session.id) ??
-      (!node.children.some((child) => child.asking) &&
+      (node.children.every(
+        (child) => child.rank !== CATEGORY_RANK.needs_action,
+      ) &&
         findNode([node], options.openSession?.id) === undefined))
   const row: NavRow = {
-    type: 'session',
     session: node.session,
     depth,
     hasChildren,
@@ -219,10 +170,9 @@ function nodeRows(
   }
   if (!hasChildren) return [row]
   if (!collapsed) {
-    const moreKey = `parent:${node.session.id}`
     return [
       row,
-      ...siblingRows(node.children, depth + 1, moreKey, showAll, options),
+      ...node.children.flatMap((child) => nodeRows(child, depth + 1, options)),
     ]
   }
   const open = findNode(node.children, options.openSession?.id)
@@ -289,17 +239,7 @@ export function buildNavRepositories(
         ? open === undefined
           ? []
           : [openRow(open, 0)]
-        : siblingRows(group, 0, `repo:${key}`, false, options),
+        : group.flatMap((root) => nodeRows(root, 0, options)),
     }
   })
-}
-
-// Re-render snapshot: changes whenever time alone can move a session into
-// "N more".
-export function countStaleSessions(
-  sessions: readonly Session[],
-  ageSeconds: (session: Session) => number,
-) {
-  return sessions.filter((session) => ageSeconds(session) >= STALE_AGE_SECONDS)
-    .length
 }

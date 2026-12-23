@@ -1,23 +1,12 @@
 import '#components/nav-session-list.css'
 
-import {
-  type CSSProperties,
-  memo,
-  useCallback,
-  useRef,
-  useSyncExternalStore,
-} from 'react'
+import { type CSSProperties, memo, useCallback, useRef } from 'react'
 
 import { useSessionElapsedStore } from '#components/session-elapsed-context'
 import { SessionAge } from '#components/session-row'
 import { SessionStatus } from '#components/session-status'
-import {
-  buildNavRepositories,
-  countStaleSessions,
-  type NavRow,
-  navStarredSessions,
-} from '#nav-session-tree'
-import { getElapsedOffsetSeconds, subscribeToPageClock } from '#page-clock'
+import { buildNavRepositories, navStarredSessions } from '#nav-session-tree'
+import { getElapsedOffsetSeconds } from '#page-clock'
 import type { Session } from '#types'
 import type { NavFolds } from '#use-nav-folds'
 
@@ -113,8 +102,6 @@ export function NavSessionList({
       ? session.elapsedSeconds
       : session.elapsedSeconds + getElapsedOffsetSeconds(startedAt)
   }
-  const countStale = () => countStaleSessions(sessions, ageSeconds)
-  useSyncExternalStore(subscribeToPageClock, countStale, countStale)
 
   const repositories = buildNavRepositories({
     sessions,
@@ -122,7 +109,6 @@ export function NavSessionList({
     ageSeconds,
     collapsedRepositories: folds.collapsedRepositories,
     parentFolds: folds.parentFolds,
-    expandedMores: folds.expandedMores,
   })
   // The callbacks are new on each render; rows get stable ones so that they
   // stay memoized.
@@ -149,37 +135,6 @@ export function NavSessionList({
       onSetParentCollapsed={setParentCollapsed}
     />
   )
-  const rowItem = (row: NavRow) => {
-    if (row.type === 'session') {
-      return sessionItem(
-        row.session,
-        row.depth,
-        row.hasChildren ? row.collapsed : undefined,
-      )
-    }
-    return (
-      <li
-        // Shared by "N more" and "Show less" so that the button keeps focus.
-        key={`toggle:${row.key}`}
-        className="nav-row nav-more-row"
-        style={depthStyle(row.depth)}
-      >
-        <button
-          type="button"
-          className="nav-row-button"
-          onClick={() => {
-            folds.toggleMore(row.key)
-          }}
-        >
-          <span className="nav-row-caret" aria-hidden="true">
-            {row.type === 'less' ? '▾' : '▸'}
-          </span>
-          {row.type === 'more' ? `${String(row.count)} more` : 'Show less'}
-        </button>
-      </li>
-    )
-  }
-
   return (
     <>
       <section className="starred-nav" aria-labelledby="starred-nav-title">
@@ -230,7 +185,13 @@ export function NavSessionList({
                 )}
               </button>
             </li>
-            {repository.rows.map(rowItem)}
+            {repository.rows.map((row) =>
+              sessionItem(
+                row.session,
+                row.depth,
+                row.hasChildren ? row.collapsed : undefined,
+              ),
+            )}
           </ul>
         ))}
       </section>
