@@ -9,7 +9,9 @@ use super::super::messages::{RouteLoaders, permission_question_preview};
 use super::super::review_document::OpenReviewDocument;
 use super::category::{SessionCategory, SessionKind};
 use crate::commands::agent::proposal::ProposalBody;
-use crate::commands::agent::store::{IncompleteAgentTodo, PermissionRequestData};
+use crate::commands::agent::store::{
+    IncompleteAgentTodo, PermissionRequestData, UnansweredProposalRow,
+};
 use crate::commands::agent::types::{DisplayStatus, MAIN_THREAD_AGENT_KEY, Session};
 use crate::commands::agent::user_turn::UserTurnKind;
 
@@ -64,7 +66,7 @@ impl WaitingItem {
 /// Items of the unanswered proposals (session ID, seq, body, creation time) and the open to-dos,
 /// by session ID.
 pub(super) fn stored_waiting_items(
-    proposals: &[(String, i64, String, DateTime<Utc>)],
+    proposals: &[UnansweredProposalRow],
     todos: &[IncompleteAgentTodo],
 ) -> serde_json::Result<HashMap<String, Vec<WaitingItem>>> {
     let mut items = HashMap::<String, Vec<WaitingItem>>::new();

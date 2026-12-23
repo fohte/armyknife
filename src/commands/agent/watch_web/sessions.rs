@@ -832,7 +832,7 @@ fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<Sessio
 }
 
 fn build_pending_card_revisions(
-    proposals: &[(String, i64, String, DateTime<Utc>)],
+    proposals: &[store::UnansweredProposalRow],
     todos: &[store::IncompleteAgentTodo],
 ) -> HashMap<String, String> {
     let mut revisions = HashMap::<String, Sha256>::new();

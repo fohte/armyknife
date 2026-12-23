@@ -31,7 +31,7 @@ pub(crate) struct IncompleteAgentTodo {
 }
 
 /// Session ID, seq, body, and creation time.
-type UnansweredProposalRow = (String, i64, String, DateTime<Utc>);
+pub(crate) type UnansweredProposalRow = (String, i64, String, DateTime<Utc>);
 
 fn created_at_column(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(&row.get::<_, String>(index)?)
