@@ -1006,8 +1006,8 @@ it('saves the edited document and sends the same edits before finishing review',
   await waitForState(
     () =>
       container.querySelector('.review-document-body')?.textContent ===
-      'Never shown.',
-    recorder.describeTimeout('the preview text', 'Never shown.'),
+      'Edited body.',
+    recorder.describeTimeout('the preview text', 'Edited body.'),
   )
   expect(container.querySelector('.review-document-status')?.textContent).toBe(
     'Unsaved changes',
