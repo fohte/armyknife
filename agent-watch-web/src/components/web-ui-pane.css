@@ -8,6 +8,7 @@
 }
 
 .web-ui-pane-header {
+  box-sizing: content-box;
   display: flex;
   min-height: 32px;
   flex: 0 0 32px;
