@@ -1,0 +1,212 @@
+//! `waitingItems` of the session list: one entry per thing a session waits for the user on.
+
+use std::collections::HashMap;
+
+use chrono::{DateTime, Utc};
+use serde::Serialize;
+
+use super::super::messages::{RouteLoaders, permission_question_preview};
+use super::super::review_document::OpenReviewDocument;
+use super::category::{SessionCategory, SessionKind};
+use crate::commands::agent::store::PermissionRequestData;
+use crate::commands::agent::types::{MAIN_THREAD_AGENT_KEY, Session, SessionStatus};
+use crate::commands::agent::user_turn::UserTurnKind;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct WaitingItem {
+    kind: SessionKind,
+    since: DateTime<Utc>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    seq: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    request_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tool: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    document: Option<OpenReviewDocument>,
+}
+
+impl WaitingItem {
+    fn new(kind: SessionKind, since: DateTime<Utc>) -> Self {
+        Self {
+            kind,
+            since,
+            title: None,
+            seq: None,
+            request_id: None,
+            tool: None,
+            document: None,
+        }
+    }
+
+    pub(super) fn proposal(seq: i64, title: String, since: DateTime<Utc>) -> Self {
+        Self {
+            seq: Some(seq),
+            title: Some(title),
+            ..Self::new(SessionKind::Proposal, since)
+        }
+    }
+
+    pub(super) fn todo(seq: i64, title: String, since: DateTime<Utc>) -> Self {
+        Self {
+            seq: Some(seq),
+            title: Some(title),
+            ..Self::new(SessionKind::Todo, since)
+        }
+    }
+}
+
+/// Inputs of the pending permission requests, by request ID. One that cannot be read is left out.
+pub(super) fn load_permission_requests(
+    sessions: &[Session],
+    loaders: &RouteLoaders,
+) -> HashMap<String, PermissionRequestData> {
+    let mut requests = HashMap::new();
+    for session in sessions {
+        for agent_key in &session.pending_permission_agent_ids {
+            let Some(request_id) = session.pending_permission_request_ids.get(agent_key) else {
+                continue;
+            };
+            match loaders.permission_request(&session.session_id, request_id) {
+                Ok(Some(data)) => {
+                    requests.insert(request_id.clone(), data);
+                }
+                Ok(None) => {}
+                Err(error) => tracing::warn!(
+                    session = %session.session_id,
+                    %error,
+                    "failed to load session permission request",
+                ),
+            }
+        }
+    }
+    requests
+}
+
+pub(super) struct WaitingContext<'a> {
+    pub(super) session: &'a Session,
+    pub(super) turn: Option<UserTurnKind>,
+    pub(super) category_when_not_later: SessionCategory,
+    pub(super) last_activity_at: DateTime<Utc>,
+    /// Unanswered proposals and open to-dos.
+    pub(super) stored: &'a [WaitingItem],
+    pub(super) documents: &'a [OpenReviewDocument],
+    pub(super) permission_requests: &'a HashMap<String, PermissionRequestData>,
+    pub(super) question_preview: Option<&'a String>,
+}
+
+/// Oldest first.
+pub(super) fn waiting_items(context: WaitingContext<'_>) -> Vec<WaitingItem> {
+    let session = context.session;
+    let since = context.last_activity_at;
+    let mut items = context.stored.to_vec();
+    items.extend(context.documents.iter().map(|document| WaitingItem {
+        document: Some(document.clone()),
+        ..WaitingItem::new(SessionKind::Review, document.since.unwrap_or(since))
+    }));
+    // A paused or ended session has no client left to take a crit review.
+    if session.is_waiting_for_crit_review()
+        && !matches!(session.status, SessionStatus::Paused | SessionStatus::Ended)
+    {
+        items.push(WaitingItem::new(SessionKind::Review, since));
+    }
+    if context.turn == Some(UserTurnKind::Failed) {
+        items.push(WaitingItem {
+            title: session.last_message.as_deref().and_then(first_line),
+            ..WaitingItem::new(SessionKind::Error, since)
+        });
+    } else {
+        push_prompts(&mut items, &context);
+    }
+    if items.is_empty() && context.category_when_not_later == SessionCategory::NeedsAction {
+        items.push(WaitingItem::new(SessionKind::Stopped, since));
+    }
+    // Stable, so items that started together keep the order they were added in.
+    items.sort_by_key(|item| item.since);
+    items
+}
+
+/// Adds what the agent asks through a tool: permissions, questions, and plans.
+fn push_prompts(items: &mut Vec<WaitingItem>, context: &WaitingContext<'_>) {
+    let session = context.session;
+    let since = context.last_activity_at;
+    let mut asked = false;
+    let mut plan_request = None;
+    for agent_key in &session.pending_permission_agent_ids {
+        let request_id = session.pending_permission_request_ids.get(agent_key);
+        let data = request_id.and_then(|id| context.permission_requests.get(id));
+        let is_main = agent_key == MAIN_THREAD_AGENT_KEY;
+        // `current_tool_name` stays the main thread's while its request is pending.
+        let tool = data
+            .and_then(|data| data.tool_name.as_deref())
+            .or_else(|| session.current_tool_name.as_deref().filter(|_| is_main));
+        match tool {
+            Some("AskUserQuestion") => {
+                asked = true;
+                let title = request_id
+                    .zip(data)
+                    .and_then(|(id, data)| permission_question_preview(id, data))
+                    .or_else(|| context.question_preview.filter(|_| is_main).cloned());
+                items.push(WaitingItem {
+                    request_id: request_id.cloned(),
+                    title,
+                    ..WaitingItem::new(SessionKind::Question, since)
+                });
+            }
+            Some("ExitPlanMode") => {
+                plan_request.get_or_insert((request_id, data));
+            }
+            tool => items.push(WaitingItem {
+                request_id: request_id.cloned(),
+                tool: tool.map(str::to_owned),
+                ..WaitingItem::new(SessionKind::Approve, since)
+            }),
+        }
+    }
+    // A question or a plan can wait without a permission request.
+    if !asked && session.is_current_tool_named("AskUserQuestion") {
+        items.push(WaitingItem {
+            title: context.question_preview.cloned(),
+            ..WaitingItem::new(SessionKind::Question, since)
+        });
+    }
+    if plan_request.is_some() || session.is_current_tool_named("ExitPlanMode") {
+        let (request_id, data) = plan_request.unwrap_or_default();
+        items.push(WaitingItem {
+            request_id: request_id.cloned(),
+            title: data
+                .and_then(|data| data.tool_input.get("plan")?.as_str())
+                .and_then(first_heading),
+            ..WaitingItem::new(SessionKind::Plan, since)
+        });
+    }
+}
+
+fn first_line(text: &str) -> Option<String> {
+    text.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(str::to_owned)
+}
+
+fn first_heading(markdown: &str) -> Option<String> {
+    let mut in_code_block = false;
+    markdown.lines().find_map(|line| {
+        let line = line.trim();
+        if line.starts_with("```") {
+            in_code_block = !in_code_block;
+        }
+        if in_code_block {
+            return None;
+        }
+        let heading = line.strip_prefix('#')?.trim_start_matches('#');
+        let heading = heading.strip_prefix(' ')?.trim();
+        (!heading.is_empty()).then(|| heading.to_owned())
+    })
+}
+
+#[cfg(test)]
+mod tests;

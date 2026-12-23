@@ -27,6 +27,19 @@ pub(crate) struct IncompleteAgentTodo {
     pub(crate) detail: Option<String>,
     pub(crate) folded: bool,
     pub(crate) added_folded: bool,
+    pub(crate) created_at: DateTime<Utc>,
+}
+
+fn created_at_column(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(&row.get::<_, String>(index)?)
+        .map(|created_at| created_at.with_timezone(&Utc))
+        .map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                index,
+                rusqlite::types::Type::Text,
+                Box::new(error),
+            )
+        })
 }
 
 impl WatchWebReadStore {
@@ -101,14 +114,14 @@ impl WatchWebReadStore {
         Ok(self
             .unanswered_agent_proposals(session_ids)?
             .into_iter()
-            .map(|(session_id, _seq, body)| (session_id, body))
+            .map(|(session_id, _seq, body, _created_at)| (session_id, body))
             .collect())
     }
 
     pub(crate) fn unanswered_agent_proposals(
         &self,
         session_ids: &[String],
-    ) -> Result<Vec<(String, i64, String)>> {
+    ) -> Result<Vec<(String, i64, String, DateTime<Utc>)>> {
         if session_ids.is_empty() {
             return Ok(Vec::new());
         }
@@ -118,13 +131,18 @@ impl WatchWebReadStore {
                 .collect::<Vec<_>>()
                 .join(", ");
             let query = format!(
-                "SELECT session_id, seq, body FROM agent_proposal
+                "SELECT session_id, seq, body, created_at FROM agent_proposal
                  WHERE resolved_at IS NULL AND session_id IN ({placeholders})
                  ORDER BY session_id, seq"
             );
             let mut statement = connection.prepare(&query)?;
             let rows = statement.query_map(params_from_iter(session_ids.iter()), |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    created_at_column(row, 3)?,
+                ))
             })?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
         })
@@ -155,7 +173,8 @@ impl WatchWebReadStore {
                 .collect::<Vec<_>>()
                 .join(", ");
             let query = format!(
-                "SELECT session_id, seq, title, detail, folded, added_folded FROM agent_todo
+                "SELECT session_id, seq, title, detail, folded, added_folded, created_at
+                 FROM agent_todo
                  WHERE completed_at IS NULL AND session_id IN ({placeholders})
                  ORDER BY session_id, seq"
             );
@@ -168,6 +187,7 @@ impl WatchWebReadStore {
                     detail: row.get(3)?,
                     folded: row.get(4)?,
                     added_folded: row.get(5)?,
+                    created_at: created_at_column(row, 6)?,
                 })
             })?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)

@@ -158,7 +158,7 @@ fn open_requests_notice(sessions_dir: &Path, session_id: &str) -> Option<String>
             let todos = read_store.incomplete_agent_todos(&ids)?;
             Ok(proposals
                 .iter()
-                .map(|(_, seq, _)| format!("proposal {seq}"))
+                .map(|(_, seq, _, _)| format!("proposal {seq}"))
                 .chain(
                     todos
                         .iter()
