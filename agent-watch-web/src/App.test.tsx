@@ -1090,6 +1090,13 @@ it('reopens the mobile Waiting section when another session is selected', () => 
   })
 })
 
+function readSavedViewNames() {
+  return Array.from(
+    container.querySelectorAll('.inbox-filter-view-name'),
+    (element) => element.textContent,
+  )
+}
+
 function readActiveView() {
   const active = container.querySelector<HTMLButtonElement>(
     '.view-switch-button[aria-pressed="true"]',
@@ -3089,7 +3096,7 @@ it('keeps the phone page mounted when an update becomes available', () => {
   })
 })
 
-it('saves a filtered view, restores it, and opens it from navigation', async () => {
+it('saves a filtered view, restores it, and opens it from the filter dialog', async () => {
   renderApp()
   publishSessions({
     revision: 1,
@@ -3163,19 +3170,14 @@ it('saves a filtered view, restores it, and opens it from navigation', async () 
       ),
     ],
   })
-  act(() => {
-    container.querySelector<HTMLButtonElement>('.saved-view-link')?.click()
-  })
+  clickButton('.inbox-filter-open')
+  const savedViewNames = readSavedViewNames()
+  clickButton('.inbox-filter-view-select')
 
   const snapshot = () => ({
     persistedView,
-    savedViewNames: Array.from(
-      container.querySelectorAll('.saved-view-name'),
-      (element) => element.textContent,
-    ),
-    selectedView: container
-      .querySelector<HTMLButtonElement>('.saved-view-link')
-      ?.getAttribute('aria-pressed'),
+    savedViewNames,
+    dialogOpen: container.querySelector('.inbox-filter-dialog') !== null,
     activeView: readActiveView(),
     visibleTitles: readSessionTitles(),
   })
@@ -3183,13 +3185,13 @@ it('saves a filtered view, restores it, and opens it from navigation', async () 
   expect(snapshot()).toEqual({
     persistedView: [{ name: 'Worker reviews', query: 'project:worker' }],
     savedViewNames: ['Worker reviews'],
-    selectedView: 'true',
+    dialogOpen: false,
     activeView: 'Inbox',
     visibleTitles: ['Worker project session'],
   })
 })
 
-it('deletes a saved view from navigation and storage', () => {
+it('deletes a saved view from the filter dialog and storage', () => {
   window.localStorage.setItem(
     'agent-watch-web:saved-inbox-views',
     JSON.stringify([
@@ -3201,69 +3203,17 @@ it('deletes a saved view from navigation and storage', () => {
     ]),
   )
   renderApp()
-  act(() => {
-    container
-      .querySelector<HTMLButtonElement>(
-        '[aria-label="Delete Sample reviews view"]',
-      )
-      ?.click()
-  })
+  clickButton('.inbox-filter-open')
+  clickButton('[aria-label="Delete Sample reviews view"]')
 
   const snapshot = () => ({
-    savedViewItems: container.querySelectorAll('.saved-view-item').length,
+    savedViewNames: readSavedViewNames(),
     storedViews: window.localStorage.getItem(
       'agent-watch-web:saved-inbox-views',
     ),
   })
 
-  expect(snapshot()).toEqual({ savedViewItems: 0, storedViews: '[]' })
-})
-
-it('clears the saved view highlight when the inbox filter changes', () => {
-  window.localStorage.setItem(
-    'agent-watch-web:saved-inbox-views',
-    JSON.stringify([
-      {
-        name: 'Sample reviews',
-        query: 'project:sample-project',
-      },
-    ]),
-  )
-  renderApp()
-  publishSessions({
-    revision: 1,
-    sessions: [
-      session(
-        'session-sample',
-        'Sample project session',
-        'needs_action',
-        8,
-        'sample-project',
-      ),
-    ],
-  })
-  act(() => {
-    container.querySelector<HTMLButtonElement>('.saved-view-link')?.click()
-  })
-  act(() => {
-    container
-      .querySelector<HTMLButtonElement>('[aria-label="Remove Project filter"]')
-      ?.click()
-  })
-
-  const snapshot = () => ({
-    selectedView: container
-      .querySelector<HTMLButtonElement>('.saved-view-link')
-      ?.getAttribute('aria-pressed'),
-    activeView: readActiveView(),
-    filterChips: container.querySelector('.inbox-filter-chips'),
-  })
-
-  expect(snapshot()).toEqual({
-    selectedView: 'false',
-    activeView: 'Inbox',
-    filterChips: null,
-  })
+  expect(snapshot()).toEqual({ savedViewNames: [], storedViews: '[]' })
 })
 
 it('opens saved views from the mobile inbox', () => {
@@ -3294,26 +3244,19 @@ it('opens saved views from the mobile inbox', () => {
   act(() => {
     setMobileViewport(true)
   })
-  act(() => {
-    container
-      .querySelector<HTMLButtonElement>('.mobile-saved-view-link')
-      ?.click()
-  })
+  clickButton('.inbox-filter-open')
+  const viewNames = readSavedViewNames()
+  clickButton('.inbox-filter-view-select')
 
   const snapshot = () => ({
-    viewNames: Array.from(
-      container.querySelectorAll('.mobile-saved-view-name'),
-      (element) => element.textContent,
-    ),
-    selectedView: container
-      .querySelector<HTMLButtonElement>('.mobile-saved-view-link')
-      ?.getAttribute('aria-pressed'),
+    viewNames,
+    sheetOpen: container.querySelector('.inbox-filter-mobile-dialog') !== null,
     visibleTitles: readSessionTitles(),
   })
 
   expect(snapshot()).toEqual({
     viewNames: ['Worker reviews'],
-    selectedView: 'true',
+    sheetOpen: false,
     visibleTitles: ['Worker project session'],
   })
 })
@@ -3352,14 +3295,16 @@ it('reports a failed save without adding the view', async () => {
     await userEvent.keyboard('{Enter}')
   })
 
+  clickButton('.inbox-filter-add')
+
   const snapshot = () => ({
     message: container.querySelector('.load-message.is-error')?.textContent,
-    savedViews: container.querySelectorAll('.saved-view-item').length,
+    savedViewNames: readSavedViewNames(),
   })
 
   expect(snapshot()).toEqual({
     message: 'Could not save the view.',
-    savedViews: 0,
+    savedViewNames: [],
   })
 })
 
@@ -3374,20 +3319,12 @@ it('reports a failed delete and keeps the saved view visible', () => {
   vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
     throw new Error('Storage is unavailable')
   })
-  act(() => {
-    container
-      .querySelector<HTMLButtonElement>(
-        '[aria-label="Delete Sample reviews view"]',
-      )
-      ?.click()
-  })
+  clickButton('.inbox-filter-open')
+  clickButton('[aria-label="Delete Sample reviews view"]')
 
   const snapshot = () => ({
     message: container.querySelector('.load-message.is-error')?.textContent,
-    savedViewNames: Array.from(
-      container.querySelectorAll('.saved-view-name'),
-      (element) => element.textContent,
-    ),
+    savedViewNames: readSavedViewNames(),
     stored: readSavedInboxViews().views.map(({ name, query }) => ({
       name,
       query,
@@ -4717,51 +4654,6 @@ it('returns to Inbox after selecting Inbox from a mobile conversation', () => {
   })
 })
 
-it('returns to Inbox after selecting a saved view from a mobile conversation', () => {
-  window.localStorage.setItem(
-    'agent-watch-web:saved-inbox-views',
-    JSON.stringify([{ name: 'Worker reviews', query: 'project:worker' }]),
-  )
-  renderMobileApp()
-  publishSessions({
-    revision: 1,
-    sessions: [
-      session(
-        'session-sample',
-        'Sample project session',
-        'needs_action',
-        8,
-        'sample',
-      ),
-      session(
-        'session-worker',
-        'Worker project session',
-        'needs_action',
-        8,
-        'worker',
-      ),
-    ],
-  })
-  clickButton('[data-session-row]')
-  clickButton('.mobile-conversation-nav-toggle')
-  clickButton('.mobile-nav-drawer .saved-view-link')
-
-  const snapshot = () => ({
-    conversationVisible:
-      container.querySelector('.conversation-pane[data-mobile="true"]') !==
-      null,
-    selectedView: container
-      .querySelector<HTMLButtonElement>('.mobile-saved-view-link')
-      ?.getAttribute('aria-pressed'),
-    visibleTitles: readSessionTitles(),
-  })
-  expect(snapshot()).toEqual({
-    conversationVisible: false,
-    selectedView: 'true',
-    visibleTitles: ['Worker project session'],
-  })
-})
-
 it('returns focus to the navigation button after closing a mobile conversation drawer', async () => {
   renderMobileApp()
   publishSessions({
@@ -4858,54 +4750,6 @@ it('closes the mobile navigation when its backdrop is clicked', async () => {
   })
 
   expect(drawer.open).toEqual(false)
-})
-
-it('closes the mobile navigation after selecting a saved view', () => {
-  window.localStorage.setItem(
-    'agent-watch-web:saved-inbox-views',
-    JSON.stringify([{ name: 'Worker reviews', query: 'project:worker' }]),
-  )
-  renderMobileApp()
-  publishSessions({
-    revision: 1,
-    sessions: [
-      session(
-        'session-sample',
-        'Sample project session',
-        'needs_action',
-        8,
-        'sample',
-      ),
-      session(
-        'session-worker',
-        'Worker project session',
-        'needs_action',
-        8,
-        'worker',
-      ),
-    ],
-  })
-  clickButton('[aria-label="Open navigation"]')
-  act(() => {
-    container
-      .querySelector<HTMLButtonElement>('.mobile-nav-drawer .saved-view-link')
-      ?.click()
-  })
-
-  const snapshot = () => ({
-    drawerClosed:
-      container.querySelector<HTMLDialogElement>('.mobile-nav-drawer')?.open !==
-      true,
-    selectedView: container
-      .querySelector<HTMLButtonElement>('.mobile-saved-view-link')
-      ?.getAttribute('aria-pressed'),
-    visibleTitles: readSessionTitles(),
-  })
-  expect(snapshot()).toEqual({
-    drawerClosed: true,
-    selectedView: 'true',
-    visibleTitles: ['Worker project session'],
-  })
 })
 
 it('closes the mobile navigation after opening a session from a work type', () => {

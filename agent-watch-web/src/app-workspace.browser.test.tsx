@@ -21,13 +21,12 @@ const runSessionOperation: Parameters<
 type AppWorkspaceProps = Parameters<typeof AppWorkspace>[0]
 
 const savedViews: AppWorkspaceProps['savedViews'] = {
-  activeSavedViewId: null,
-  deleteView: noop,
+  deleteView: () => true,
   saveView: noop,
   saveViewName: '',
   saveViewOpen: false,
   savedViews: [],
-  savedViewsForNav: [],
+  savedViewSummaries: [],
   selectView: () => null,
   setSaveViewName: noop,
   setSaveViewOpen: noop,
@@ -191,7 +190,6 @@ function WorkspaceProbe({
     toggleStatusPanel: noop,
     toggleToday: noop,
     selectInboxSavedView: noop,
-    selectSavedViewFromNavigation: noop,
     openSessionFromNavigation: noop,
     openMessageFromNavigation: noop,
     openMobilePalette: noop,

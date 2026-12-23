@@ -61,8 +61,6 @@ const meta = {
       ariaLabel: 'Command K',
     },
     needsActionCount: 3,
-    savedViews: [],
-    selectedSavedViewId: null,
     workTypeNavGroups: [
       {
         label: 'PM',
@@ -81,8 +79,6 @@ const meta = {
       },
     ],
     onViewChange: () => undefined,
-    onSelectSavedView: () => undefined,
-    onDeleteSavedView: () => undefined,
     todaySessions: [todaySession],
     onSelectToday: () => undefined,
     onSelectSession: () => undefined,
@@ -249,44 +245,9 @@ export const NoWorkTypeIsConfigured: Story = {
   args: { workTypeNavGroups: [] },
 }
 
-export const NoSavedViews: Story = {
-  name: 'The navigation hides the views section when no views are saved',
-}
-
-export const SavedViewsShowCountsAndStatusColors: Story = {
-  name: 'Saved views show matching session counts in their status colors',
-  args: {
-    savedViews: [
-      {
-        id: 'reviews',
-        name: 'Sample reviews',
-        query: 'project:sample-project kind:review',
-        count: 3,
-        countTone: 'needs-action',
-      },
-      {
-        id: 'errors',
-        name: 'Errors',
-        query: 'kind:error',
-        count: 1,
-        countTone: 'error',
-      },
-    ],
-  },
-}
-
 export const NavigationMatchesTheScreenDesign: Story = {
-  name: 'The navigation places views, recent sessions, and PM below the brand row',
+  name: 'The navigation places recent sessions and PM below the brand row',
   args: {
-    savedViews: [
-      {
-        id: 'reviews',
-        name: 'Example reviews',
-        query: 'kind:review',
-        count: 2,
-        countTone: 'needs-action',
-      },
-    ],
     sessions: [
       {
         ...todaySessionInProgress,
@@ -303,20 +264,4 @@ export const NavigationMatchesTheScreenDesign: Story = {
       </div>
     ),
   ],
-}
-
-export const AViewIsSelected: Story = {
-  name: 'The selected saved view is highlighted in the navigation',
-  args: {
-    savedViews: [
-      {
-        id: 'reviews',
-        name: 'Sample reviews',
-        query: 'project:sample-project kind:review',
-        count: 3,
-        countTone: 'needs-action',
-      },
-    ],
-    selectedSavedViewId: 'reviews',
-  },
 }

@@ -6,6 +6,11 @@ export type SavedInboxView = {
   query: string
 }
 
+export type SavedInboxViewSummary = SavedInboxView & {
+  count: number
+  countTone: 'needs-action' | 'error' | null
+}
+
 export const SAVED_INBOX_VIEWS_STORAGE_KEY = 'agent-watch-web:saved-inbox-views'
 
 export type SavedInboxViewsRead = {

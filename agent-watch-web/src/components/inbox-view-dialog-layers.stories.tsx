@@ -24,6 +24,8 @@ const meta = {
   component: InboxViewDialogLayers,
   args: {
     sessions: [session],
+    savedViews: [],
+    onSelectSavedView: () => undefined,
     mobile: true,
     filterDialogOpen: false,
     draftQuery: 'kind:review',
