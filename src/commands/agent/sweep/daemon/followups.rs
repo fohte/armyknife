@@ -218,7 +218,7 @@ impl Followups {
         }
         // Before the pause, so that a failed turn still reaches its parent.
         check_codex_turns(&self.dirs.sessions, self.dry_run, config, &due);
-        let checked = with_live_probe(|probe| {
+        let checked = with_live_probe(self.dry_run, |probe| {
             for id in &due {
                 let found =
                     dead_sessions::check_session(&self.dirs.sessions, id, now, probe, self.dry_run);
@@ -471,6 +471,10 @@ mod tests {
     }
 
     pub(super) fn followups(root: &Path) -> Followups {
+        followups_with_dry_run(root, false)
+    }
+
+    pub(super) fn followups_with_dry_run(root: &Path, dry_run: bool) -> Followups {
         Followups::new(
             Dirs {
                 sessions: root.join("sessions"),
@@ -478,7 +482,7 @@ mod tests {
                 crit_sessions: root.join("crit-sessions"),
                 tmp: root.join("tmp"),
             },
-            false,
+            dry_run,
             mpsc::unbounded_channel().0,
         )
     }

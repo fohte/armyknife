@@ -34,7 +34,7 @@ pub(super) fn pause_dead_sessions(sessions_dir: &Path, dry_run: bool) -> Result<
     // Read before the processes are listed, so that a session started during
     // the listing is still within its startup grace.
     let listed_at = Utc::now();
-    with_live_probe(|probe| {
+    with_live_probe(dry_run, |probe| {
         pause_dead_sessions_with(
             sessions_dir,
             listed_at,
