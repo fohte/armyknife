@@ -358,11 +358,11 @@ describe('delegates', () => {
       expected: [
         '▾ garden 2',
         '  ▾ parent',
+        '    ▾ asked-for',
+        '      asking-grandchild',
         '    asking',
         '    ▾ working',
         '      hidden-child',
-        '    ▾ asked-for',
-        '      asking-grandchild',
         '    handover',
         '    ▸ 3 delegates',
         '    1 more',

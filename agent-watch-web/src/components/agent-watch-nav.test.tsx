@@ -818,18 +818,44 @@ it('expands the delegates row and keeps it expanded across a remount', () => {
   act(() => root?.unmount())
 
   renderNav({ sessions: delegateSessions() })
+  const after = delegates()
+  click('.nav-more-row button')
 
-  const snapshot = () => ({ before, after: delegates() })
+  const snapshot = () => ({ before, after, pressedAgain: delegates() })
+  const folded = {
+    rows: ['▾repository1', '▾Parent0s', '▸1 delegate'],
+    expanded: 'false',
+  }
   expect(snapshot()).toEqual({
-    before: {
-      rows: ['▾repository1', '▾Parent0s', '▸1 delegate'],
-      expanded: 'false',
-    },
+    before: folded,
     after: {
       rows: ['▾repository1', '▾Parent0s', '▾1 delegate', 'Child0s'],
       expanded: 'true',
     },
+    pressedAgain: folded,
   })
+})
+
+it('counts several delegates in the plural', () => {
+  renderNav({
+    sessions: [
+      ...delegateSessions(),
+      {
+        ...baseTodaySession,
+        id: 'other-child',
+        title: 'Other child',
+        category: 'in_progress',
+        ancestorSessionIds: ['parent'],
+        isDelegate: true,
+      },
+    ],
+  })
+
+  expect(readRows('.repository-nav')).toEqual([
+    '▾repository1',
+    '▾Parent0s',
+    '▸2 delegates',
+  ])
 })
 
 it('forgets the expanded delegates of a session that left the list', () => {
