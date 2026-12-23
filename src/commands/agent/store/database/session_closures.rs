@@ -143,6 +143,7 @@ mod tests {
             "sample-task",
             &targets,
             session.updated_at,
+            session.updated_at,
         )
         .expect("until-done wait should save");
         set_watch_web_until_done_needs_action(

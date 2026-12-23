@@ -938,6 +938,7 @@ mod tests {
                     blocker_later_disabled: false,
                     until_done_task_id: Some("a625b3dc-0daa-4846-931a-3b531caa6c91".to_string()),
                     until_done_targets: Some(expected_targets.clone()),
+                    until_done_registered_at: Some(configured_at),
                     is_today: false,
                     is_compacting: false,
                     restart_when_idle: false,
@@ -2088,6 +2089,7 @@ mod tests {
                     blocker_later_disabled: false,
                     until_done_task_id: Some("a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned()),
                     until_done_targets: Some(vec![FIXTURE_TASK_42_ID.to_owned()]),
+                    until_done_registered_at: Some(configured_at),
                     is_today: false,
                     is_compacting: false,
                     restart_when_idle: false,
@@ -2792,6 +2794,7 @@ mod tests {
                     blocker_later_disabled: false,
                     until_done_task_id: Some("a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned()),
                     until_done_targets: Some(vec![FIXTURE_TASK_42_ID.to_owned()]),
+                    until_done_registered_at: Some(configured_at),
                     is_today: false,
                     is_compacting: false,
                     restart_when_idle: false,
@@ -2900,6 +2903,7 @@ mod tests {
             &session.session_id,
             "a625b3dc-0daa-4846-931a-3b531caa6c91",
             &["42".to_owned()],
+            session.updated_at,
             session.updated_at,
         )
         .unwrap();
@@ -3404,6 +3408,7 @@ mod tests {
                     blocker_later_disabled: false,
                     until_done_task_id: None,
                     until_done_targets: None,
+                    until_done_registered_at: None,
                     is_today: true,
                     is_compacting: false,
                     restart_when_idle: false,
@@ -3428,6 +3433,7 @@ mod tests {
             &session.session_id,
             "task-primary",
             &["https://github.com/example-team/sample-repo/issues/18".to_string()],
+            session.updated_at,
             session.updated_at,
         )
         .unwrap();
@@ -3471,6 +3477,7 @@ mod tests {
                     blocker_later_disabled: true,
                     until_done_task_id: None,
                     until_done_targets: None,
+                    until_done_registered_at: None,
                     is_today: true,
                     is_compacting: false,
                     restart_when_idle: false,
@@ -3499,6 +3506,7 @@ mod tests {
             &current.session_id,
             "task-primary",
             &["https://github.com/example-team/sample-repo/issues/18".to_owned()],
+            current.updated_at,
             current.updated_at,
         )
         .unwrap();
@@ -3532,6 +3540,7 @@ mod tests {
                     blocker_later_disabled: true,
                     until_done_task_id: None,
                     until_done_targets: None,
+                    until_done_registered_at: None,
                     is_today: false,
                     is_compacting: false,
                     restart_when_idle: false,
@@ -3620,6 +3629,7 @@ mod tests {
         let stopped_session_ids_for_sender = Arc::clone(&stopped_session_ids);
         let app = router_with_store(SessionStateStore {
             sessions_dir: Some(dir.to_path_buf()),
+            clock: SessionClock::Fixed(session.updated_at),
             session_action_locks: locks,
             tq_blockers: Arc::new(RecordingTqBlockers {
                 added: added_for_tq,
@@ -3687,6 +3697,7 @@ mod tests {
                         blocker_later_disabled: false,
                         until_done_task_id: Some(FIXTURE_PRIMARY_TASK_ID.to_owned()),
                         until_done_targets: Some(vec!["sample-task-prerequisite-id".to_owned()]),
+                        until_done_registered_at: Some(session.updated_at),
                         is_today: false,
                         is_compacting: false,
                         restart_when_idle: false,
@@ -3877,6 +3888,7 @@ mod tests {
                     blocker_later_disabled: false,
                     until_done_task_id: None,
                     until_done_targets: None,
+                    until_done_registered_at: None,
                     is_today: false,
                     is_compacting: false,
                     restart_when_idle: false,
@@ -3946,6 +3958,7 @@ mod tests {
             blocker_later_disabled: false,
             until_done_task_id: None,
             until_done_targets: None,
+            until_done_registered_at: None,
             is_today: false,
             is_compacting: false,
             restart_when_idle: false,
@@ -4029,6 +4042,7 @@ mod tests {
                 blocker_later_disabled: false,
                 until_done_task_id: None,
                 until_done_targets: None,
+                until_done_registered_at: None,
                 is_today: true,
                 is_compacting: false,
                 restart_when_idle: false,

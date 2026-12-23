@@ -2453,6 +2453,7 @@ mod tests {
                     blocker_later_disabled: false,
                     until_done_task_id: None,
                     until_done_targets: None,
+                    until_done_registered_at: None,
                     is_today: false,
                     is_compacting: false,
                     restart_when_idle: false,

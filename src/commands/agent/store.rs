@@ -975,6 +975,7 @@ pub(crate) fn set_watch_web_later_after_until_done(
     task_id: &str,
     targets: &[String],
     activity_snapshot: DateTime<Utc>,
+    registered_at: DateTime<Utc>,
 ) -> Result<bool> {
     database::set_watch_web_later_after_until_done(
         &sessions_dir()?,
@@ -982,6 +983,7 @@ pub(crate) fn set_watch_web_later_after_until_done(
         task_id,
         targets,
         activity_snapshot,
+        registered_at,
     )
 }
 
@@ -991,6 +993,7 @@ pub(crate) fn set_watch_web_later_after_until_done_in(
     task_id: &str,
     targets: &[String],
     activity_snapshot: DateTime<Utc>,
+    registered_at: DateTime<Utc>,
 ) -> Result<bool> {
     database::set_watch_web_later_after_until_done(
         sessions_dir,
@@ -998,6 +1001,7 @@ pub(crate) fn set_watch_web_later_after_until_done_in(
         task_id,
         targets,
         activity_snapshot,
+        registered_at,
     )
 }
 

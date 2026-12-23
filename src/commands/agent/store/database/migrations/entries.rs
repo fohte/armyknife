@@ -487,4 +487,9 @@ pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 49] = [
          ADD COLUMN latest_model_update TEXT
          CHECK (latest_model_update IN ('requested', 'resumed'));",
     ),
+    MigrationEntry::new(
+        "add_watch_web_session_until_done_registered_at",
+        "ALTER TABLE watch_web_session_state
+         ADD COLUMN until_done_registered_at TEXT;",
+    ),
 ];

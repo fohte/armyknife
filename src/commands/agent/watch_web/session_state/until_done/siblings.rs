@@ -343,6 +343,7 @@ mod tests {
             "sample-task",
             &targets,
             set_at,
+            set_at,
         )
         .expect("until-done wait should save");
         store::insert_watch_web_later_until_done_event_from(

@@ -42,6 +42,9 @@ export function useRecordUntilDoneActions({
           ...(record.untilDoneTarget === undefined
             ? {}
             : { untilDoneTarget: record.untilDoneTarget }),
+          ...(record.changesRequested === true
+            ? { changesRequested: true }
+            : {}),
           status: record.status,
           createdAt: record.createdAt,
           completedAt: record.createdAt,
