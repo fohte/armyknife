@@ -826,12 +826,19 @@ it('shades the open session in both Starred and its repository', () => {
   ])
 })
 
-it('indents repository rows by level and lines up rows without children', () => {
+it('opens the session from the space before a row without children', () => {
   const onSelectSession = vi.fn<(id: string) => void>()
+  renderNav({ sessions: [baseTodaySession], onSelectSession })
+
+  click('.repository-nav .nav-session-row .nav-row-caret[aria-hidden="true"]')
+
+  expect(onSelectSession.mock.calls).toEqual([['today-session']])
+})
+
+it('indents repository rows by level and lines up rows without children', () => {
   const idle = 3 * 24 * 60 * 60
   const child = { ancestorSessionIds: ['parent'] }
   renderNav({
-    onSelectSession,
     sessions: [
       { ...baseTodaySession, id: 'parent', title: 'Parent' },
       { ...baseTodaySession, ...child, id: 'child', title: 'Child' },
@@ -862,21 +869,16 @@ it('indents repository rows by level and lines up rows without children', () => 
     caret: offset(row.querySelector('button > span')),
     status: offset(row.querySelector('.session-row-status')),
   }))
-  click('.starred-nav .nav-row-caret[aria-hidden="true"]')
 
-  const snapshot = () => ({ rows, opened: onSelectSession.mock.calls })
-  expect(snapshot()).toEqual({
-    rows: [
-      { text: 'Solo0s', caret: 0, status: 18 },
-      { text: '▾repository5', caret: 0, status: null },
-      { text: '▾Parent0s', caret: 12, status: 30 },
-      { text: 'Child0s', caret: 26, status: 44 },
-      { text: '▸1 more', caret: 26, status: null },
-      { text: 'Solo0s', caret: 12, status: 30 },
-      { text: '▸1 more', caret: 12, status: null },
-    ],
-    opened: [['solo']],
-  })
+  expect(rows).toEqual([
+    { text: 'Solo0s', caret: 0, status: 18 },
+    { text: '▾repository5', caret: 0, status: null },
+    { text: '▾Parent0s', caret: 12, status: 30 },
+    { text: 'Child0s', caret: 26, status: 44 },
+    { text: '▸1 more', caret: 26, status: null },
+    { text: 'Solo0s', caret: 12, status: 30 },
+    { text: '▸1 more', caret: 12, status: null },
+  ])
 })
 
 it('keeps the repository heading of the rows in view at the top of the list', () => {
