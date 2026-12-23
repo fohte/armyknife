@@ -165,7 +165,7 @@ export const PullRequestMerged: Story = {
 export const PullRequestClosed: Story = {
   render: foundGithub({ ...pullRequest, state: 'closed' }),
   args: githubArgs(pullRequest),
-  name: 'A closed pull request has a violet cross',
+  name: 'A closed pull request has a red cross',
 }
 
 export const IssueOpen: Story = {
@@ -221,6 +221,12 @@ export const PullRequestCardIsOpen: Story = {
   render: foundGithub(pullRequest),
   args: { ...githubArgs(pullRequest), open: true },
   name: 'The card of a pull request says that it is one',
+}
+
+export const ClosedPullRequestCardIsOpen: Story = {
+  render: foundGithub({ ...pullRequest, state: 'closed' }),
+  args: { ...githubArgs(pullRequest), open: true },
+  name: 'The card of a closed pull request names its state in red',
 }
 
 export const IssueCardIsOpen: Story = {
