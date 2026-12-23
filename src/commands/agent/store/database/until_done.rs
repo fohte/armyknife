@@ -53,6 +53,8 @@ pub(crate) struct WatchWebUntilDoneWait {
     pub(crate) session_id: String,
     pub(crate) task_id: String,
     pub(crate) targets: Vec<String>,
+    /// `None` on a wait saved before this was recorded.
+    pub(crate) registered_at: Option<DateTime<Utc>>,
 }
 
 pub(crate) fn lock_watch_web_until_done_delivery(
@@ -145,6 +147,7 @@ pub(super) fn clear_watch_web_until_done_wait_in_transaction(
             "UPDATE watch_web_session_state
          SET later_until = NULL, activity_snapshot = NULL, until_activity = 0,
              until_done_task_id = NULL, until_done_targets = NULL,
+             until_done_registered_at = NULL,
              until_done_message_id = NULL, until_done_message_sent_at = NULL
          WHERE session_id = ?1
            AND (?2 IS NULL OR until_done_task_id = ?2)
@@ -159,7 +162,7 @@ pub(super) fn watch_web_until_done_waits_from_connection(
     connection: &Connection,
 ) -> Result<Vec<WatchWebUntilDoneWait>> {
     let mut statement = connection.prepare(
-        "SELECT session_id, until_done_task_id, until_done_targets
+        "SELECT session_id, until_done_task_id, until_done_targets, until_done_registered_at
          FROM watch_web_session_state
          WHERE until_done_task_id IS NOT NULL AND until_done_targets IS NOT NULL",
     )?;
@@ -168,14 +171,18 @@ pub(super) fn watch_web_until_done_waits_from_connection(
             row.get::<_, String>(0)?,
             row.get::<_, String>(1)?,
             row.get::<_, String>(2)?,
+            row.get::<_, Option<String>>(3)?,
         ))
     })?;
     rows.map(|row| {
-        let (session_id, task_id, targets) = row?;
+        let (session_id, task_id, targets, registered_at) = row?;
         Ok(WatchWebUntilDoneWait {
             session_id,
             task_id,
             targets: serde_json::from_str(&targets)?,
+            registered_at: registered_at
+                .map(|value| DateTime::parse_from_rfc3339(&value).map(|value| value.to_utc()))
+                .transpose()?,
         })
     })
     .collect()
@@ -304,6 +311,7 @@ mod tests {
             "task-fixture",
             &targets,
             session.updated_at,
+            session.updated_at,
         )
         .expect("until-done wait should save");
 
@@ -315,7 +323,58 @@ mod tests {
                 session_id: session.session_id,
                 task_id: "task-fixture".to_owned(),
                 targets,
+                registered_at: Some(session.updated_at),
             }],
+        );
+    }
+
+    #[rstest]
+    #[case::restored(true)]
+    #[case::cleared(false)]
+    fn registration_time_follows_the_wait(
+        saved_session_dir: TempDir,
+        session: Session,
+        #[case] restore: bool,
+    ) {
+        use crate::commands::agent::store;
+
+        let dir = saved_session_dir.path();
+        let targets = vec!["sample-blocker-reference".to_owned()];
+        let registered_at = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
+        store::set_watch_web_later_after_until_done_in(
+            dir,
+            &session.session_id,
+            "task-fixture",
+            &targets,
+            session.updated_at,
+            registered_at,
+        )
+        .expect("until-done wait should save");
+        let saved = store::watch_web_session_state_from(dir, &session.session_id)
+            .expect("state should load");
+        clear_watch_web_until_done_wait(dir, &session.session_id).expect("wait should clear");
+        if restore {
+            store::restore_watch_web_later_in(dir, &session.session_id, saved.as_ref())
+                .expect("wait should restore");
+        }
+
+        assert_eq!(
+            store::watch_web_session_state_from(dir, &session.session_id)
+                .expect("state should load"),
+            Some(store::WatchWebSessionState {
+                session_id: session.session_id,
+                later_until: None,
+                activity_snapshot: restore.then_some(session.updated_at),
+                until_activity: false,
+                blocker_later_disabled: false,
+                until_done_task_id: restore.then(|| "task-fixture".to_owned()),
+                until_done_targets: restore.then_some(targets),
+                until_done_registered_at: restore.then_some(registered_at),
+                is_today: false,
+                is_compacting: false,
+                restart_when_idle: false,
+                primary_task_id: None,
+            }),
         );
     }
 
@@ -330,6 +389,7 @@ mod tests {
             &session.session_id,
             "task-fixture",
             &targets,
+            session.updated_at,
             session.updated_at,
         )
         .expect("until-done wait should save");
@@ -438,6 +498,7 @@ mod tests {
             "task-fixture",
             &targets,
             session.updated_at,
+            session.updated_at,
         )
         .expect("first wait should save");
         finish_watch_web_until_done(
@@ -454,6 +515,7 @@ mod tests {
             &session.session_id,
             "task-fixture",
             &targets,
+            session.updated_at,
             session.updated_at,
         )
         .expect("second wait should save");
@@ -510,6 +572,7 @@ mod tests {
             &session.session_id,
             "task-fixture",
             &expected_targets,
+            session.updated_at,
             session.updated_at,
         )
         .expect("until-done wait should save");
@@ -575,6 +638,7 @@ mod tests {
                     blocker_later_disabled: false,
                     until_done_task_id: None,
                     until_done_targets: None,
+                    until_done_registered_at: None,
                     is_today: false,
                     is_compacting: false,
                     restart_when_idle: false,
@@ -595,6 +659,7 @@ mod tests {
             &session.session_id,
             "task-fixture",
             &targets,
+            session.updated_at,
             session.updated_at,
         )
         .expect("until-done wait should save");
@@ -637,6 +702,7 @@ mod tests {
                     blocker_later_disabled: false,
                     until_done_task_id: Some("task-fixture".to_owned()),
                     until_done_targets: Some(targets),
+                    until_done_registered_at: Some(session.updated_at),
                     is_today: false,
                     is_compacting: false,
                     restart_when_idle: false,

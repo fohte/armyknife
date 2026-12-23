@@ -53,7 +53,6 @@ function sessionInfo(isMobile: boolean) {
       tasks={[]}
       primaryTaskId={null}
       tree={null}
-      onClose={() => undefined}
     />
   )
 }
@@ -1069,11 +1068,20 @@ export const TheConversationShowsOperationSummaries: Story = {
   },
 }
 
-export const DesktopHeaderShowsClosedSessionInfoAndStarredControl: Story = {
-  name: 'The desktop header shows closed session info and Starred controls',
+export const DesktopShowsSessionInfoDotsAndStarredControl: Story = {
+  name: 'The desktop shows the session info dots beside the conversation and an inactive Starred control',
   args: {
     backgroundTasks: runningSubagents,
     isToday: false,
+    sessionInfo: sessionInfo(false),
+    sessionInfoDotGroups: [
+      {
+        name: 'Running',
+        dots: [
+          { key: 'sample-background-task', className: 'session-info-mark' },
+        ],
+      },
+    ],
   },
 }
 

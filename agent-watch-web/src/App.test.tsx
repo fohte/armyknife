@@ -3504,11 +3504,7 @@ it('keeps the crit tab available on mobile without changing the desktop layout',
   act(() => {
     container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
   })
-  act(() => {
-    container
-      .querySelector<HTMLButtonElement>('.conversation-session-info-open')
-      ?.click()
-  })
+  clickButton('.session-info-dots')
   clickButton('#session-view-tab-crit')
   const desktopIframeCount = container.querySelectorAll('iframe').length
   const desktopResizers = Array.from(
@@ -3564,11 +3560,7 @@ it('updates the crit frame when keyboard navigation selects another review', () 
   act(() => {
     container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
   })
-  act(() => {
-    container
-      .querySelector<HTMLButtonElement>('.conversation-session-info-open')
-      ?.click()
-  })
+  clickButton('.session-info-dots')
   clickButton('#session-view-tab-crit')
   const firstSrc = container
     .querySelector<HTMLIFrameElement>('.web-ui-pane iframe')
@@ -3585,7 +3577,7 @@ it('updates the crit frame when keyboard navigation selects another review', () 
       ?.getAttribute('src'),
     selectedTitle: readSelectedTitle(),
     panelOpen: container
-      .querySelector('.session-info-close')
+      .querySelector('.session-info-dots')
       ?.getAttribute('aria-expanded'),
   })
   expect(snapshot()).toEqual({
@@ -3596,68 +3588,78 @@ it('updates the crit frame when keyboard navigation selects another review', () 
   })
 })
 
-it('auto-collapses the Inbox for the session info unless manually overridden', () => {
+it('keeps the Inbox open while the session info is shown', () => {
   container.style.width = '1000px'
   container.style.height = '900px'
   renderApp()
   publishSessions({
     revision: 1,
-    sessions: [
-      {
-        ...session('session-review', 'Review the retry policy'),
-        kind: 'Review',
-        isWaitingForCritReview: true,
-        critUrl: 'https://example.test/review',
-      },
-    ],
+    sessions: [session('session-review', 'Review the retry policy')],
   })
   act(() => {
     container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
   })
+  const inboxCollapsed = () =>
+    container.querySelector(
+      '.resizable-columns[data-first-collapsed="true"]',
+    ) !== null
+  const dots = container.querySelector<HTMLButtonElement>('.session-info-dots')
 
   act(() => {
-    container
-      .querySelector<HTMLButtonElement>('.conversation-session-info-open')
-      ?.click()
+    dots?.focus()
+    dots?.click()
   })
-  const focusedAfterOpen = document.activeElement?.getAttribute('aria-label')
-  const autoCollapsed = container.querySelector(
-    '.resizable-columns[data-first-collapsed="true"]',
-  )
+  const open = {
+    inboxCollapsed: inboxCollapsed(),
+    focused: document.activeElement?.className,
+  }
   act(() => {
-    container
-      .querySelector<HTMLButtonElement>('[aria-label="Show Inbox"]')
-      ?.click()
-  })
-  const manuallyExpanded = container.querySelector(
-    '.resizable-columns[data-first-collapsed="true"]',
-  )
-  act(() => {
-    container
-      .querySelector<HTMLButtonElement>('[aria-label="Close session info"]')
-      ?.click()
+    dispatchKey(window, '.', { metaKey: true })
   })
 
   const snapshot = () => ({
-    autoCollapsed: autoCollapsed !== null,
-    manuallyExpanded: manuallyExpanded === null,
-    staysExpandedAfterClose:
-      container.querySelector(
-        '.resizable-columns[data-first-collapsed="true"]',
-      ) === null,
-    panelOpen: container
-      .querySelector('.conversation-session-info-open')
-      ?.getAttribute('aria-expanded'),
-    focusedAfterOpen,
-    focusedAfterClose: document.activeElement?.getAttribute('aria-label'),
+    open,
+    closed: {
+      column: container.querySelector('.session-info') !== null,
+      focusReturned: document.activeElement === dots,
+    },
   })
   expect(snapshot()).toEqual({
-    autoCollapsed: true,
-    manuallyExpanded: true,
-    staysExpandedAfterClose: true,
-    panelOpen: 'false',
-    focusedAfterOpen: 'Close session info',
-    focusedAfterClose: 'Open session info',
+    open: { inboxCollapsed: false, focused: 'session-info' },
+    closed: { column: false, focusReturned: true },
+  })
+})
+
+it('closes the session info when the view switches to the Board', () => {
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [session('session-review', 'Review the retry policy')],
+  })
+  act(() => {
+    container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
+  })
+  act(() => {
+    dispatchKey(window, '.', { metaKey: true })
+  })
+  const openBefore = container.querySelector('.session-info') !== null
+
+  act(() => {
+    dispatchKey(window, 'B', { shiftKey: true })
+  })
+  act(() => {
+    dispatchKey(window, 'B', { shiftKey: true })
+  })
+
+  const snapshot = () => ({
+    openBefore,
+    view: readActiveView(),
+    openAfter: container.querySelector('.session-info') !== null,
+  })
+  expect(snapshot()).toEqual({
+    openBefore: true,
+    view: 'Inbox',
+    openAfter: false,
   })
 })
 
@@ -3699,10 +3701,10 @@ it('toggles the Inbox and session info by keyboard while keeping j and k navigat
         '.resizable-columns[data-first-collapsed="true"]',
       ) !== null,
     panelOpen: container
-      .querySelector('.session-info-close')
+      .querySelector('.session-info-dots')
       ?.getAttribute('aria-expanded'),
-    focusMovedToClose:
-      document.activeElement === container.querySelector('.session-info-close'),
+    focusMovedToColumn:
+      document.activeElement === container.querySelector('.session-info'),
     prevented: [
       collapseEvent?.defaultPrevented,
       moveEvent?.defaultPrevented,
@@ -3713,7 +3715,7 @@ it('toggles the Inbox and session info by keyboard while keeping j and k navigat
     afterMove: 'Next session',
     inboxCollapsed: true,
     panelOpen: 'true',
-    focusMovedToClose: false,
+    focusMovedToColumn: true,
     prevented: [true, true, true],
   })
 })

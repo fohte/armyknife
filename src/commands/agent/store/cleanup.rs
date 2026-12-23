@@ -955,6 +955,7 @@ mod tests {
             "sample-task",
             &targets,
             session.updated_at,
+            session.updated_at,
         )
         .expect("until-done wait should save");
         super::super::database::set_watch_web_until_done_needs_action(
@@ -997,6 +998,7 @@ mod tests {
                     session_id: session_id.to_owned(),
                     task_id: "sample-task".to_owned(),
                     targets,
+                    registered_at: Some(session.updated_at),
                 }],
                 vec![session_id.to_owned()],
             ),

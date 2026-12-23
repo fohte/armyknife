@@ -241,6 +241,26 @@ it('accepts a compact boundary event from the conversation API', () => {
 
 it.each([
   {
+    name: 'accepts a pull request with changes requested',
+    result: {
+      outcome: 'resumed',
+      taskId: 'sample-task-id',
+      targets: [
+        {
+          id: 'sample-target-id',
+          kind: 'github_pull_request',
+          reference: 'sample-target-reference',
+          title: 'Sample change',
+          url: null,
+          state: 'resolved',
+          condition: 'changes_requested',
+        },
+      ],
+      occurredAt: '2025-01-02T12:34:56Z',
+    },
+    expected: true,
+  },
+  {
     name: 'accepts a structured until-done result',
     result: {
       outcome: 'failed',

@@ -154,6 +154,7 @@ mod tests {
                 session_id: session_id.clone(),
                 task_id: task_id.to_owned(),
                 targets: targets.clone(),
+                registered_at: None,
             })
             .collect::<Vec<_>>();
         for session_id in &session_ids {
@@ -164,6 +165,7 @@ mod tests {
                 session_id,
                 task_id,
                 &targets,
+                session.updated_at,
                 session.updated_at,
             )
             .expect("wait should save");

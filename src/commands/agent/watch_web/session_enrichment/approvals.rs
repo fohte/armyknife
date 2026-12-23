@@ -5,6 +5,7 @@ use std::sync::atomic::Ordering;
 
 use super::SessionEnrichmentCache;
 use super::cache::BlockerMetadata;
+use crate::commands::agent::store::WatchWebTargetCondition;
 use crate::commands::agent::wait::Lookup;
 use crate::commands::agent::watch_web::blockers::SessionBlockerView;
 use crate::infra::github::PrNumberQuery;
@@ -60,7 +61,9 @@ impl SessionEnrichmentCache {
 
     /// Replaces the states with those of a poll that started when
     /// `approval_seeds` returned `seeds`. Targets seeded since are unknown to
-    /// that poll, so they are kept.
+    /// that poll, so they are kept. A target seeded since may also be one
+    /// registered again, so the changes requested that the poll counted from the
+    /// earlier registration are dropped.
     pub(in crate::commands::agent::watch_web) fn replace_approvals(
         &self,
         mut next: BlockerMetadata,
@@ -72,6 +75,11 @@ impl SessionEnrichmentCache {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if self.approval_seeds() != seeds {
+                for views in next.values_mut() {
+                    views.retain(|view| {
+                        view.condition != Some(WatchWebTargetCondition::ChangesRequested)
+                    });
+                }
                 for (task_id, views) in current.iter() {
                     let polled = next.entry(task_id.clone()).or_default();
                     for view in views {

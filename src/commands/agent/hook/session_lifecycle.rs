@@ -1117,6 +1117,7 @@ mod tests {
             "sample-task-id",
             &targets,
             already_ended.updated_at,
+            already_ended.updated_at,
         )
         .expect("until-done wait should save");
         store::set_watch_web_until_done_needs_action_from(

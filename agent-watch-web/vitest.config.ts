@@ -118,6 +118,7 @@ const appTestFiles = [
   'src/components/inbox-view.browser.test.tsx',
   'src/components/inbox-sort-control.browser.test.tsx',
   'src/components/session-info.test.tsx',
+  'src/components/session-info-column.test.tsx',
   'src/components/session-info-sheet.test.tsx',
   'src/components/session-view-panel-stack.test.tsx',
   'src/components/session-view-tabs.test.tsx',

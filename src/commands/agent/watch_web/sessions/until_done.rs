@@ -4,6 +4,7 @@ use anyhow::Result;
 use serde::Serialize;
 
 use crate::commands::agent::store;
+use crate::commands::agent::store::WatchWebTargetCondition;
 use crate::commands::agent::watch_web::blockers::SessionBlockerView;
 
 use super::blocker_summary::until_done_targets_for_session;
@@ -116,8 +117,24 @@ fn until_done_view(
     UntilDoneView {
         waiting: true,
         task_id: Some(task_id.clone()),
-        targets: crate::commands::agent::watch_web::until_done::target_views(blockers, targets),
+        targets: pending_target_views(blockers, targets),
     }
+}
+
+fn pending_target_views(
+    blockers: &[SessionBlockerView],
+    targets: &[String],
+) -> Vec<store::WatchWebUntilDoneTarget> {
+    let mut views = crate::commands::agent::watch_web::until_done::target_views(blockers, targets);
+    // A wait still pending is shown by what it waits for, also when changes requested before
+    // it was registered are in the shared approval view.
+    for view in &mut views {
+        if view.condition == Some(WatchWebTargetCondition::ChangesRequested) {
+            view.condition = Some(WatchWebTargetCondition::Approved);
+            view.state = "waiting".to_owned();
+        }
+    }
+    views
 }
 
 pub(super) fn needs_action_categories(
@@ -129,5 +146,41 @@ pub(super) fn needs_action_categories(
         (SessionCategory::NeedsAction, SessionCategory::NeedsAction)
     } else {
         (category, category_when_not_later)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::*;
+    use crate::commands::agent::watch_web::blockers::{SessionBlockerKind, SessionBlockerState};
+
+    const URL: &str = "https://github.com/sample-org/demo-repo/pull/18";
+
+    #[rstest]
+    fn pending_targets_do_not_show_requested_changes() {
+        let reference = format!("approved:{URL}");
+        let blockers = [SessionBlockerView {
+            kind: SessionBlockerKind::GithubPullRequest,
+            title: "Sample change".to_owned(),
+            url: Some(URL.to_owned()),
+            state: SessionBlockerState::Resolved,
+            condition: Some(WatchWebTargetCondition::ChangesRequested),
+            references: vec![reference.clone()],
+        }];
+
+        assert_eq!(
+            pending_target_views(&blockers, std::slice::from_ref(&reference)),
+            vec![store::WatchWebUntilDoneTarget {
+                id: URL.to_owned(),
+                kind: "github_pull_request".to_owned(),
+                reference,
+                title: "Sample change".to_owned(),
+                url: Some(URL.to_owned()),
+                state: "waiting".to_owned(),
+                condition: Some(WatchWebTargetCondition::Approved),
+            }],
+        );
     }
 }

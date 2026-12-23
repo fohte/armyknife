@@ -57,7 +57,7 @@ mod vibe;
 mod work_type;
 
 pub(super) use api_error::ApiError;
-pub(super) use bang_commands::CommandRuns;
+pub(super) use bang_commands::{CommandRuns, RunningCommand, finished_runs_path};
 use interrupt_locks::InterruptLocks;
 use keyed_mutex_registry::KeyedMutexRegistry;
 pub(super) type SessionActionLocks = KeyedMutexRegistry<String>;
@@ -2453,6 +2453,7 @@ mod tests {
                     blocker_later_disabled: false,
                     until_done_task_id: None,
                     until_done_targets: None,
+                    until_done_registered_at: None,
                     is_today: false,
                     is_compacting: false,
                     restart_when_idle: false,

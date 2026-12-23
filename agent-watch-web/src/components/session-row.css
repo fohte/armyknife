@@ -151,6 +151,10 @@
   background: var(--aw-bg-pressed);
 }
 
+.session-row-content .session-preview[data-until-done-changes-requested] {
+  color: var(--aw-text-body);
+}
+
 .session-row-content .session-preview[data-until-done-outcome='failed'] {
   color: var(--aw-color-error);
 }

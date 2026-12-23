@@ -1,6 +1,6 @@
 import '#index.css'
 
-import { act, type ReactNode } from 'react'
+import { act, type ReactNode, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
@@ -9,6 +9,7 @@ import {
   AsyncActionFeedbackProvider,
   useOptionalAsyncActionFeedback,
 } from '#async-action-feedback'
+import type { RunningCommand } from '#command-runs'
 import type { CodeBlockRunState } from '#components/code-block-toolbar'
 import { CommandCode } from '#components/command-code'
 import { renderConversationMessage } from '#components/conversation-message'
@@ -17,6 +18,7 @@ import {
   MarkdownMessage,
   MarkdownSessionLinksProvider,
 } from '#components/markdown-message'
+import { useCommandActions } from '#components/use-command-actions'
 import { useConversationPaneKeyboard } from '#components/use-conversation-pane-keyboard'
 import { SessionOperationProvider } from '#session-operation-context'
 
@@ -316,6 +318,74 @@ it('counts down, runs, keeps the result after leaving, and runs again', async ()
       { url: 'commands/execute', body: request },
       { url: 'commands/runs/run-1', body: {} },
       { url: 'commands/preview', body: request },
+    ],
+  ])
+})
+
+function RunList({ runs }: { runs: RunningCommand[] }) {
+  const commandRuns = useOptionalAsyncActionFeedback()?.commandRuns
+  const { followRunningCommand } = useCommandActions()
+  useEffect(() => {
+    commandRuns?.receive(runs, followRunningCommand)
+  }, [commandRuns, followRunningCommand, runs])
+  return null
+}
+
+it('shows a command that another page started, also when retried', async () => {
+  const running: RunningCommand = {
+    runId: 'run-1',
+    sessionId: 'sample-session',
+    sessionTitle: 'Sample session',
+    messageText: MESSAGE,
+    commands: ['echo first'],
+    startedAt: Date.now() - 65_000,
+  }
+  const show = (runs: RunningCommand[]) => {
+    mount(
+      <>
+        <MarkdownSessionLinksProvider sessions={[]} isMobile={false}>
+          <MarkdownMessage sessionId="sample-session">
+            {MESSAGE}
+          </MarkdownMessage>
+        </MarkdownSessionLinksProvider>
+        <RunList runs={runs} />
+      </>,
+    )
+  }
+  const records = () =>
+    feedback?.actions.map(({ status, createdAt }) => ({ status, createdAt }))
+
+  show([running])
+  await flush()
+  const seen: unknown[] = [label(), records(), feedback?.toastIds, urls()]
+  await click('.command-code')
+  seen.push(frame())
+  show([])
+  await flush()
+  await finish({ exitCode: 1, succeeded: false, timedOut: false })
+  seen.push(label())
+  act(() => {
+    const id = feedback?.actions[0]?.id
+    if (id !== undefined) feedback?.retry(id)
+  })
+  await flush()
+  await finish({ exitCode: 0, succeeded: true, timedOut: false })
+  seen.push(label(), records(), urls())
+
+  expect(seen).toEqual([
+    '! echo first, running',
+    [{ status: 'runningCommand', createdAt: running.startedAt }],
+    [],
+    [],
+    'in ~/src/exampleRunning 1:05Copy',
+    '! echo first, exit 1',
+    '! echo first, ran',
+    [{ status: 'ranCommand', createdAt: running.startedAt }],
+    [
+      'commands/preview',
+      'commands/runs/run-1',
+      'commands/execute',
+      'commands/runs/run-1',
     ],
   ])
 })

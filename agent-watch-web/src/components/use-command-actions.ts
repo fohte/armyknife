@@ -1,6 +1,20 @@
-import { useAsyncActionStarter } from '#async-action-feedback'
-import type { AsyncAction, AsyncActionOutcome } from '#async-action-model'
-import { executeCommands } from '#command-execution'
+import { useCallback } from 'react'
+
+import {
+  useAsyncActionStarter,
+  useOptionalAsyncActionFeedback,
+} from '#async-action-feedback'
+import {
+  type AsyncAction,
+  type AsyncActionOutcome,
+  isAsyncActionRunningStatus,
+} from '#async-action-model'
+import {
+  type CommandExecution,
+  executeCommands,
+  followCommandRun,
+} from '#command-execution'
+import { createCommandRunTracker, type RunningCommand } from '#command-runs'
 import type {
   CommandOutputRefresh,
   CommandOutputStart,
@@ -32,23 +46,51 @@ function isCommandPreview(value: unknown): value is { cwd: string } {
 
 const commandLabel = (commands: readonly string[]) => commands.join('\n')
 
-// The newest record of these commands of this message.
+// The running record of these commands of this message, or else the one that
+// finished last. A refused start of this page finishes before the run that
+// caused it.
 export function findCommandAction(
   actions: readonly AsyncAction[],
   { sessionId, messageText, commands }: Omit<CommandRequest, 'sessionTitle'>,
 ) {
-  return actions.find(
+  const records = actions.filter(
     (action) =>
       action.kind === 'command' &&
       action.sessionId === sessionId &&
       action.commandMessageText === messageText &&
       action.command === commandLabel(commands),
   )
+  return (
+    records.find((action) => isAsyncActionRunningStatus(action.status)) ??
+    records.toSorted((a, b) => (b.completedAt ?? 0) - (a.completedAt ?? 0))[0]
+  )
 }
+
+function finishedOutcome(
+  response: CommandExecution,
+  outputIndex: number | null = null,
+): AsyncActionOutcome {
+  const output = outputIndex === null ? {} : { commandOutputIndex: outputIndex }
+  return response.timedOut
+    ? { status: 'commandTimedOut', ...output }
+    : response.succeeded
+      ? { status: 'ranCommand', ...output }
+      : {
+          status: 'commandFailed',
+          exitCode: response.exitCode,
+          ...output,
+        }
+}
+
+const failedOutcome = (error: Error): AsyncActionOutcome => ({
+  status: 'commandFailed',
+  error: error.message,
+})
 
 export function useCommandActions() {
   const { run } = useSessionOperations()
   const startAsyncAction = useAsyncActionStarter(() => undefined)
+  const commandRuns = useOptionalAsyncActionFeedback()?.commandRuns
 
   const preview = (
     { sessionId, messageText, commands }: CommandRequest,
@@ -81,29 +123,59 @@ export function useCommandActions() {
       command: commandLabel(commands),
       commandMessageText: messageText,
       run: async () => {
-        const outcome = await executeCommands(run, request).match(
-          async (response): Promise<AsyncActionOutcome> => {
-            const index =
-              (await onCommandExecuted?.(commands, outputStartIndex)) ?? null
-            const output = index === null ? {} : { commandOutputIndex: index }
-            return response.timedOut
-              ? { status: 'commandTimedOut', ...output }
-              : response.succeeded
-                ? { status: 'ranCommand', ...output }
-                : {
-                    status: 'commandFailed',
-                    exitCode: response.exitCode,
-                    ...output,
-                  }
-          },
-          (error): Promise<AsyncActionOutcome> =>
-            Promise.resolve({ status: 'commandFailed', error: error.message }),
+        const outcome = await executeCommands(
+          run,
+          // Without the provider no record shows the outcome, so a long run may
+          // be left unresolved.
+          commandRuns ?? createCommandRunTracker(),
+          request,
+        ).match(
+          async (response) =>
+            finishedOutcome(
+              response,
+              (await onCommandExecuted?.(commands, outputStartIndex)) ?? null,
+            ),
+          failedOutcome,
         )
         onFinished?.(outcome)
         return outcome
       },
     })
   }
+
+  // Records a run that this page did not start, without a toast.
+  const followRunningCommand = useCallback(
+    (running: RunningCommand) => {
+      if (commandRuns === undefined) return
+      const { sessionId, sessionTitle, messageText, commands } = running
+      let listedRunId: string | null = running.runId
+      startAsyncAction({
+        kind: 'command',
+        sessionId,
+        sessionTitle,
+        command: commandLabel(commands),
+        commandMessageText: messageText,
+        createdAt: running.startedAt,
+        showToast: false,
+        run: async () => {
+          const runId = listedRunId
+          listedRunId = null
+          // A retry runs the commands again.
+          if (runId === null) {
+            return await executeCommands(run, commandRuns, running).match(
+              finishedOutcome,
+              failedOutcome,
+            )
+          }
+          return await followCommandRun(commandRuns, sessionId, runId).match(
+            finishedOutcome,
+            failedOutcome,
+          )
+        },
+      })
+    },
+    [commandRuns, run, startAsyncAction],
+  )
 
   // Shows the toast of a failed run for a command that was never run.
   const reportFailure = (
@@ -125,5 +197,5 @@ export function useCommandActions() {
     })
   }
 
-  return { preview, execute, reportFailure }
+  return { preview, execute, followRunningCommand, reportFailure }
 }

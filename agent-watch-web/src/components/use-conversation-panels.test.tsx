@@ -415,18 +415,26 @@ it.each([
     expected: { column: true, headings: ['Running 1'], empty: null },
   },
   {
-    name: 'renders no column while closed',
+    name: 'leaves it to the desktop column to mount the info while closed',
     backgroundTasks: [backgroundTask],
     sessionInfoOpen: false,
+    expected: { column: true, headings: ['Running 1'], empty: null },
+  },
+  {
+    name: 'renders no phone sheet content while closed',
+    backgroundTasks: [backgroundTask],
+    sessionInfoOpen: false,
+    isMobile: true,
     expected: { column: false, headings: [], empty: null },
   },
-])('$name', ({ backgroundTasks, sessionInfoOpen, expected }) => {
+])('$name', ({ backgroundTasks, sessionInfoOpen, isMobile, expected }) => {
   act(() => {
     root?.render(
       <PanelsHarness
         currentSession={session}
         backgroundTasks={backgroundTasks}
         sessionInfoOpen={sessionInfoOpen}
+        isMobile={isMobile ?? false}
       />,
     )
   })
@@ -505,6 +513,78 @@ it.each([
     selected: [['child-session']],
     closed: closeCalls,
   })
+})
+
+it('keeps one dot per visible tree row, in its status color', () => {
+  const node: SessionTreeNode = {
+    id: 'root-session',
+    parentId: null,
+    category: 'done',
+    isActive: true,
+    kind: null,
+    title: 'Root session',
+    preview: null,
+    elapsedSeconds: 30,
+    task: null,
+    repo: session.repo,
+    vibeMode: { mode: 'disabled' },
+    pullRequest: null,
+  }
+  function DotGroups() {
+    const panel = useConversationPanels({
+      session: { ...session, hasSessionTree: true },
+      reviewDocumentSummaries: { status: 'ready', summaries: [] },
+      backgroundTasks: [],
+      sessionTree: [
+        node,
+        {
+          ...node,
+          id: session.id,
+          parentId: node.id,
+          category: 'needs_action',
+          kind: 'Question',
+        },
+        {
+          ...node,
+          id: 'sibling-session',
+          parentId: node.id,
+          category: 'in_progress',
+        },
+        // Under a collapsed sibling, so it has no row.
+        { ...node, id: 'hidden-session', parentId: 'sibling-session' },
+      ],
+      sessionInfoOpen: false,
+      isMobile: false,
+      onAction: () => Promise.resolve(true),
+    })
+    return <output>{JSON.stringify(panel.sessionInfoDotGroups)}</output>
+  }
+  act(() => {
+    root?.render(<DotGroups />)
+  })
+
+  const groups: unknown = JSON.parse(
+    container.querySelector('output')?.textContent ?? '',
+  )
+  expect(groups).toEqual([
+    {
+      name: 'Tree',
+      dots: [
+        {
+          key: 'root-session',
+          className: 'session-row-status category-done',
+        },
+        {
+          key: session.id,
+          className: 'session-row-status category-needs_action',
+        },
+        {
+          key: 'sibling-session',
+          className: 'session-row-status category-in_progress',
+        },
+      ],
+    },
+  ])
 })
 
 it.each(['Todo', 'Proposal'] as const)(

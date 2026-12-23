@@ -11,6 +11,7 @@ import {
 } from '#components/review-document-summary'
 import { ReviewDraftSwitcher } from '#components/review-draft-switcher'
 import { SessionInfo } from '#components/session-info'
+import { getSessionInfoDotGroups } from '#components/session-info-dot-groups'
 import { getSessionPullRequests } from '#components/session-pull-request-utils'
 import { SessionTreePanel } from '#components/session-tree-panel'
 import { useReviewDocumentLoader } from '#components/use-review-document-loader'
@@ -19,7 +20,11 @@ import { WebUiPane } from '#components/web-ui-pane'
 import { webUiTabId } from '#components/web-ui-tab-id'
 import { useSessionOperations } from '#session-operation-context'
 import { getSessionTasks } from '#session-task-utils'
-import type { SessionTreeViewState } from '#session-tree-model'
+import {
+  defaultExpandedSessionIds,
+  type SessionTreeViewState,
+  visibleSessionTreeRows,
+} from '#session-tree-model'
 import type { BackgroundTask, Session, SessionTreeNode } from '#types'
 
 type UseConversationPanelsOptions = {
@@ -332,37 +337,57 @@ export function useConversationPanels({
           onSelectSession={selectTreeSession}
           size={isMobile ? 'phone' : 'desktop'}
           viewState={sessionTreeViewState}
+          // A column shown by the pointer alone must leave the focus in place.
+          restoreFocus={isMobile || sessionInfoOpen}
           {...(onSessionTreeViewStateChange === undefined
             ? {}
             : { onViewStateChange: onSessionTreeViewStateChange })}
         />
       </>
     )
-  const sessionInfo = sessionInfoOpen ? (
-    <SessionInfo
-      // Keeps the opened row from carrying over to another session.
-      key={session.id}
-      isMobile={isMobile}
-      sessionId={session.id}
-      pullRequests={pullRequests}
-      repo={session.repo}
-      onPullRequestListTarget={setPullRequestListTarget}
-      backgroundTasks={backgroundTasks}
-      tasks={sessionTasks}
-      primaryTaskId={session.task?.id ?? null}
-      onMakePrimary={(taskId) => onAction('primary-task', { taskId })}
-      tree={
-        treeAvailable
-          ? { count: sessionTree?.length ?? null, content: treeContent }
-          : null
-      }
-      revealTasks={revealTasks}
-      onTasksRevealed={onTasksRevealed}
-      onClose={onCloseSessionInfo}
-    />
-  ) : null
+  const treeSessions =
+    !treeAvailable || sessionTree === null
+      ? []
+      : visibleSessionTreeRows(
+          sessionTree,
+          new Set(
+            sessionTreeViewState?.expandedSessionIds ??
+              defaultExpandedSessionIds(sessionTree, session.id),
+          ),
+        ).map((row) => row.session)
+  // The desktop column decides when to mount it. The phone mounts its sheet
+  // while open.
+  const sessionInfo =
+    isMobile && !sessionInfoOpen ? null : (
+      <SessionInfo
+        // Keeps the opened row from carrying over to another session.
+        key={session.id}
+        isMobile={isMobile}
+        sessionId={session.id}
+        pullRequests={pullRequests}
+        repo={session.repo}
+        onPullRequestListTarget={setPullRequestListTarget}
+        backgroundTasks={backgroundTasks}
+        tasks={sessionTasks}
+        primaryTaskId={session.task?.id ?? null}
+        onMakePrimary={(taskId) => onAction('primary-task', { taskId })}
+        tree={
+          treeAvailable
+            ? { count: sessionTree?.length ?? null, content: treeContent }
+            : null
+        }
+        revealTasks={revealTasks}
+        onTasksRevealed={onTasksRevealed}
+      />
+    )
   return {
     sessionInfo,
+    sessionInfoDotGroups: getSessionInfoDotGroups({
+      pullRequests,
+      backgroundTasks,
+      tasks: sessionTasks,
+      treeSessions,
+    }),
     onRevealTasks: () => {
       setRevealTasks(true)
     },

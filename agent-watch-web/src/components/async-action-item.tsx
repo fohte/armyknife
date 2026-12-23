@@ -4,6 +4,7 @@ import {
   AlertCircle,
   Check,
   Clock3,
+  Diff,
   LoaderCircle,
   Trash2,
   X,
@@ -54,8 +55,10 @@ export function AsyncActionItem({
   onCompareDraftConflict,
 }: AsyncActionItemProps) {
   const text = copyAsyncAction(action)
-  const Icon =
-    action.status === 'commandTimedOut'
+  const changesRequested = action.changesRequested === true
+  const Icon = changesRequested
+    ? Diff
+    : action.status === 'commandTimedOut'
       ? Clock3
       : text.icon === 'running'
         ? LoaderCircle
@@ -116,7 +119,13 @@ export function AsyncActionItem({
       }
     >
       <Icon
-        className={isRunning ? 'async-action-spinner' : undefined}
+        className={
+          isRunning
+            ? 'async-action-spinner'
+            : changesRequested
+              ? 'async-action-changes-requested'
+              : undefined
+        }
         aria-hidden="true"
         size={form === 'line' ? 13 : form === 'row' ? 14 : 15}
       />

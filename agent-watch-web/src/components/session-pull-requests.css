@@ -23,6 +23,7 @@
   list-style: none;
 }
 
+.session-info-dots .session-pr-ci-dot.is-unknown,
 .session-pr-rows .session-pr-ci-dot.is-unknown,
 .session-pr-rows .session-pr-ci-dot.is-merged {
   background: var(--aw-text-crit-line);

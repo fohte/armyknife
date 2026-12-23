@@ -14,10 +14,6 @@
   flex: 1 1 auto;
 }
 
-.conversation-pane:not([data-mobile='true']) .session-view-panel-stack-row {
-  container-type: inline-size;
-}
-
 .session-view-panel-stack-body {
   position: relative;
   display: flex;
@@ -28,29 +24,14 @@
 
 .session-view-panel-stack-aside {
   display: flex;
-  box-sizing: border-box;
-  width: 324px;
+  width: 44px;
   min-height: 0;
   flex: none;
-  padding-left: 24px;
 }
 
 .session-view-panel-stack-aside > * {
   width: 100%;
   min-height: 0;
-}
-
-@container (max-width: 547px) {
-  .session-view-panel-stack-aside {
-    position: absolute;
-    z-index: 2;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    width: min(324px, 100%);
-    background: var(--aw-bg-app);
-    box-shadow: var(--aw-shadow);
-  }
 }
 
 .conversation-pane-body,

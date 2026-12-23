@@ -319,6 +319,35 @@ export const NeedsActionShowsAWaitFailure: Story = {
   },
 }
 
+export const ResumedForChangesRequested: Story = {
+  name: 'A resumed row says which pull request got changes requested',
+  args: {
+    density: 'full',
+    session: {
+      ...session,
+      category: 'in_progress',
+      kind: null,
+      untilDoneResult: {
+        outcome: 'resumed',
+        taskId: 'fixture-wait-6817',
+        targets: [
+          {
+            id: 'https://example.test/org/service/pull/6817',
+            kind: 'github_pull_request',
+            reference: 'https://example.test/org/service/pull/6817',
+            title: 'Retry uploads after a rate limit',
+            url: 'https://example.test/org/service/pull/6817',
+            state: 'resolved',
+            condition: 'changes_requested',
+          },
+        ],
+        // A future timestamp keeps the resumed preview from expiring.
+        occurredAt: '2030-05-02T10:00:00.000Z',
+      },
+    },
+  },
+}
+
 export const NeedsActionShowsAStoppedSession: Story = {
   name: 'A stopped session uses the muted status color',
   args: {

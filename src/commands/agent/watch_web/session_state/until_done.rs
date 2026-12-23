@@ -165,6 +165,13 @@ pub(super) async fn set_later(
                     tracing::warn!(%error, session_id = %id, "failed to resolve an already-stopped AskUserQuestion");
                     LaterError::new(StatusCode::BAD_GATEWAY)
                 })?;
+            // A cached view can hold changes requested before this registration.
+            if let Some(enrichment) = &state.enrichment {
+                enrichment.seed_approvals(&task.id, approval_views);
+            }
+            // Registering again moves the time changes requested are counted from.
+            save_later_after_until_done(state, id, &task.id, &targets, fresh_primary.updated_at)
+                .map_err(LaterError::from)?;
             super::clear_until_done_needs_action(state, id).map_err(LaterError::from)?;
             return Ok(StatusCode::NO_CONTENT);
         }
@@ -431,12 +438,26 @@ pub(super) fn save_later_after_until_done(
     targets: &[String],
     activity_snapshot: DateTime<chrono::Utc>,
 ) -> Result<(), StatusCode> {
+    let registered_at = state.clock.now();
     let updated = if let Some(dir) = &state.sessions_dir {
-        store::set_watch_web_later_after_until_done_in(dir, id, task_id, targets, activity_snapshot)
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        store::set_watch_web_later_after_until_done_in(
+            dir,
+            id,
+            task_id,
+            targets,
+            activity_snapshot,
+            registered_at,
+        )
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
     } else {
-        store::set_watch_web_later_after_until_done(id, task_id, targets, activity_snapshot)
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        store::set_watch_web_later_after_until_done(
+            id,
+            task_id,
+            targets,
+            activity_snapshot,
+            registered_at,
+        )
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
     };
     updated.then_some(()).ok_or(StatusCode::NOT_FOUND)
 }

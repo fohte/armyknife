@@ -14,7 +14,7 @@ mod group_updates;
 mod resolution;
 pub(super) use resolution::sessions_for_task;
 pub(super) use resolution::target_views;
-use resolution::{failure_reason, wait_resolution};
+use resolution::{continue_message, failure_reason, wait_resolution};
 
 pub(super) const CONTINUE_MESSAGE: &str = "The blockers are done. Continue with the task.";
 
@@ -197,7 +197,9 @@ async fn handle_waits_from(
             .get(&wait.task_id)
             .map(Vec::as_slice)
             .unwrap_or_default();
-        let Some(resolution) = wait_resolution(blockers, &wait.targets) else {
+        let Some(resolution) =
+            wait_resolution(blockers, &wait.targets, wait.registered_at.is_some())
+        else {
             continue;
         };
         if resolution == WaitResolution::Waiting {
@@ -241,6 +243,7 @@ async fn handle_waits_from(
         let resume_pending = resume_pending.clone();
         let runtime = std::sync::Arc::clone(&runtime);
         let continuation_session_action_locks = session_action_locks.clone();
+        let message = continue_message(&target_views);
         let continue_session = move || async move {
             let Some((occurred_at, action_guard, delivery_lock)) =
                 super::actions::continue_until_done(super::actions::UntilDoneContinuation {
@@ -249,7 +252,7 @@ async fn handle_waits_from(
                     session: (**session).clone(),
                     task_id: &continuation_task_id,
                     targets: &expected_targets,
-                    message: CONTINUE_MESSAGE,
+                    message: &message,
                     session_store_events,
                     resume_pending,
                     runtime,
@@ -412,6 +415,7 @@ mod tests {
     use crate::commands::agent::watch_web::blockers::{
         SessionBlockerKind, SessionBlockerState, SessionBlockerView,
     };
+    use crate::commands::agent::watch_web::messages::queued_prompt;
     use crate::commands::agent::watch_web::session_enrichment::SessionTaskMetadata;
 
     fn blocker(state: SessionBlockerState) -> SessionBlockerView {
@@ -428,7 +432,7 @@ mod tests {
     #[derive(Clone)]
     struct StaticMetadataSource {
         task_id: String,
-        blocker_state: SessionBlockerState,
+        blockers: Vec<SessionBlockerView>,
     }
 
     impl StaticMetadataSource {
@@ -450,10 +454,7 @@ mod tests {
                 .collect();
             SessionTaskMetadata {
                 links,
-                blockers: HashMap::from([(
-                    self.task_id.clone(),
-                    vec![blocker(self.blocker_state)],
-                )]),
+                blockers: HashMap::from([(self.task_id.clone(), self.blockers.clone())]),
                 ..SessionTaskMetadata::default()
             }
         }
@@ -478,6 +479,7 @@ mod tests {
     struct TestRuntime {
         sessions_dir: PathBuf,
         calls: Arc<Mutex<Vec<&'static str>>>,
+        sent: Mutex<Vec<String>>,
         resume_fails: bool,
         send_fails: bool,
         store_events: tokio::sync::broadcast::Sender<()>,
@@ -517,8 +519,9 @@ mod tests {
             Ok(RetryResumeOutcome::Retried)
         }
 
-        fn send_message(&self, _session: &Session, _content: &str) -> anyhow::Result<Option<u32>> {
+        fn send_message(&self, _session: &Session, content: &str) -> anyhow::Result<Option<u32>> {
             self.calls.lock().unwrap().push("send");
+            self.sent.lock().unwrap().push(content.to_owned());
             if self.send_fails {
                 anyhow::bail!("synthetic send failure");
             }
@@ -690,6 +693,7 @@ mod tests {
             task_id,
             &[target.to_owned()],
             session.updated_at,
+            session.updated_at,
         )
         .expect("until-done wait should save");
     }
@@ -719,6 +723,7 @@ mod tests {
         let runtime = Arc::new(TestRuntime {
             sessions_dir: sessions_dir.to_owned(),
             calls: Arc::new(Mutex::new(Vec::new())),
+            sent: Mutex::new(Vec::new()),
             resume_fails,
             send_fails,
             store_events,
@@ -771,8 +776,161 @@ mod tests {
     fn metadata_source(state: SessionBlockerState) -> StaticMetadataSource {
         StaticMetadataSource {
             task_id: "sample-task".to_owned(),
-            blocker_state: state,
+            blockers: vec![blocker(state)],
         }
+    }
+
+    fn approval_blocker(
+        number: u64,
+        state: SessionBlockerState,
+        condition: store::WatchWebTargetCondition,
+    ) -> SessionBlockerView {
+        let url = format!("https://github.com/sample/project/pull/{number}");
+        SessionBlockerView {
+            url: Some(url.clone()),
+            condition: Some(condition),
+            references: vec![format!("approved:{url}")],
+            ..blocker(state)
+        }
+    }
+
+    fn approval_result_target(
+        number: u64,
+        state: &str,
+        condition: store::WatchWebTargetCondition,
+    ) -> store::WatchWebUntilDoneTarget {
+        let url = format!("https://github.com/sample/project/pull/{number}");
+        store::WatchWebUntilDoneTarget {
+            id: url.clone(),
+            kind: "github_pull_request".to_owned(),
+            reference: format!("approved:{url}"),
+            title: "Sample pull request".to_owned(),
+            url: Some(url),
+            state: state.to_owned(),
+            condition: Some(condition),
+        }
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn changes_requested_resumes_an_approval_wait_while_another_target_waits(
+        temp_sessions_dir: TempDir,
+    ) {
+        use store::WatchWebTargetCondition::{Approved, ChangesRequested};
+
+        let (runtime, mut source) = setup_waiter(
+            temp_sessions_dir.path(),
+            "sample-session",
+            SessionStatus::Ended,
+            false,
+            SessionBlockerState::Waiting,
+            false,
+            false,
+        );
+        let targets = [
+            "approved:https://github.com/sample/project/pull/3".to_owned(),
+            "approved:https://github.com/sample/project/pull/4".to_owned(),
+        ];
+        let registered_at = Utc.timestamp_opt(1_234_567, 0).unwrap();
+        store::set_watch_web_later_after_until_done_in(
+            temp_sessions_dir.path(),
+            "sample-session",
+            "sample-task",
+            &targets,
+            registered_at,
+            registered_at,
+        )
+        .expect("until-done wait should save");
+        source.blockers = vec![
+            approval_blocker(3, SessionBlockerState::Resolved, ChangesRequested),
+            approval_blocker(4, SessionBlockerState::Waiting, Approved),
+        ];
+
+        run_wait_handler(temp_sessions_dir.path(), Arc::clone(&runtime), &source).await;
+
+        let sent = runtime.sent.lock().unwrap().clone();
+        let message_id = sent
+            .first()
+            .and_then(|content| queued_prompt::id_from_content(content))
+            .expect("sent message should carry its id")
+            .to_owned();
+        let message = "The wait is over because changes were requested on https://github.com/sample/project/pull/3. Address the review, or decide how to proceed.";
+
+        assert_eq!(
+            (
+                normalize_result_time(latest_result(temp_sessions_dir.path(), "sample-session")),
+                runtime.calls.lock().unwrap().clone(),
+                sent,
+            ),
+            (
+                Some(store::WatchWebUntilDoneResult {
+                    outcome: store::WatchWebUntilDoneOutcome::Resumed,
+                    task_id: "sample-task".to_owned(),
+                    targets: vec![
+                        approval_result_target(3, "resolved", ChangesRequested),
+                        approval_result_target(4, "waiting", Approved),
+                    ],
+                    occurred_at: Utc.timestamp_opt(1_700_000_000, 0).unwrap(),
+                    reason: None,
+                }),
+                vec!["resume", "send"],
+                vec![queued_prompt::add_id_marker(message, &message_id)],
+            ),
+        );
+    }
+
+    #[rstest]
+    #[case::ends_the_wait(SessionBlockerState::Waiting, true, WaitResolution::Resolved)]
+    #[case::failure_wins(SessionBlockerState::Failed, true, WaitResolution::Failed)]
+    #[case::wait_without_registration_time(
+        SessionBlockerState::Resolved,
+        false,
+        WaitResolution::Waiting
+    )]
+    fn wait_resolution_with_changes_requested(
+        #[case] other_state: SessionBlockerState,
+        #[case] counts_changes_requested: bool,
+        #[case] expected: WaitResolution,
+    ) {
+        use store::WatchWebTargetCondition::{Approved, ChangesRequested};
+
+        let blockers = [
+            approval_blocker(3, SessionBlockerState::Resolved, ChangesRequested),
+            approval_blocker(4, other_state, Approved),
+        ];
+        let targets = blockers
+            .iter()
+            .flat_map(|blocker| blocker.references.clone())
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            wait_resolution(&blockers, &targets, counts_changes_requested),
+            Some(expected),
+        );
+    }
+
+    #[rstest]
+    #[case::blockers_done(
+        &[store::WatchWebTargetCondition::Approved],
+        "The blockers are done. Continue with the task."
+    )]
+    #[case::changes_requested(
+        &[
+            store::WatchWebTargetCondition::ChangesRequested,
+            store::WatchWebTargetCondition::Approved,
+        ],
+        "The wait is over because changes were requested on https://github.com/sample/project/pull/1. Address the review, or decide how to proceed."
+    )]
+    fn continue_message_says_why_the_wait_ended(
+        #[case] conditions: &[store::WatchWebTargetCondition],
+        #[case] expected: &str,
+    ) {
+        let targets = (1..)
+            .zip(conditions)
+            .map(|(number, condition)| approval_result_target(number, "resolved", *condition))
+            .collect::<Vec<_>>();
+
+        assert_eq!(continue_message(&targets), expected);
     }
 
     #[rstest]
@@ -910,6 +1068,7 @@ mod tests {
             wait_resolution(
                 &blockers,
                 &["https://github.com/sample/project/pull/3".to_owned()],
+                true,
             ),
             expected,
         );

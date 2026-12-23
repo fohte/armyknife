@@ -161,6 +161,31 @@ export const MergeSucceededInActivity: Story = {
   },
 }
 
+const changesRequestedAction: AsyncAction = {
+  id: 7,
+  kind: 'until_done',
+  sessionId: 'example-wait-session',
+  sessionTitle: 'Review the example rollout',
+  untilDoneTarget: 'PR #42 was not approved',
+  changesRequested: true,
+  status: 'untilDoneResumed',
+  createdAt: 1_800_000_000_000,
+}
+
+export const WaitResumedForChangesRequested: Story = {
+  name: 'The toast marks a resume for changes requested with a red ±.',
+  args: { action: changesRequestedAction, onOpenSession: () => undefined },
+}
+
+export const WaitResumedForChangesRequestedInActivity: Story = {
+  name: 'Activity marks a resume for changes requested with a red ±.',
+  args: {
+    form: 'row',
+    action: changesRequestedAction,
+    onOpenSession: () => undefined,
+  },
+}
+
 const launchAction: AsyncAction = {
   id: 6,
   kind: 'launch',

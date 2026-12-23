@@ -9,6 +9,7 @@ import type {
   PermissionRequestIdentity,
 } from '#components/permission-card'
 import type { ReviewDocumentSummariesState } from '#components/review-document-summary'
+import type { SessionInfoDotGroup } from '#components/session-info-dot-groups'
 import type { SessionViewTab } from '#components/session-view-tabs'
 import type { LinkedConversationMessage } from '#components/use-conversation-message-highlight'
 import type {
@@ -97,6 +98,7 @@ export type ConversationPaneViewProps = {
   reviewDocumentSummaries?: ReviewDocumentSummariesState | null
   isMobile?: boolean
   sessionInfoOpen?: boolean
+  sessionInfoDotGroups?: readonly SessionInfoDotGroup[]
   sessionInfo?: ReactNode
   pullRequestListTarget?: HTMLElement | null
   sessionTabs?: readonly SessionViewTab[]

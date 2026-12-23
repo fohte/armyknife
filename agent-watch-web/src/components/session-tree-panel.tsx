@@ -20,6 +20,8 @@ type SessionTreePanelProps = {
   onSelectSession: (id: string) => void
   size?: 'desktop' | 'phone'
   viewState?: SessionTreeViewState | null
+  // Whether mounting returns the focus the tree had.
+  restoreFocus?: boolean
   onViewStateChange?: (state: SessionTreeViewState) => void
 }
 
@@ -29,6 +31,7 @@ export function SessionTreePanel({
   onSelectSession,
   size = 'desktop',
   viewState: controlledViewState,
+  restoreFocus = true,
   onViewStateChange,
 }: SessionTreePanelProps) {
   const treeRef = useRef<HTMLDivElement>(null)
@@ -58,9 +61,12 @@ export function SessionTreePanel({
     setTreeReceivedAt(Date.now())
   }, [sessions])
 
+  const restoreFocusRef = useRef(restoreFocus)
   useEffect(() => {
     // The tree is part of a scrolling column, which focusing must not move.
-    if (viewState.treeHasFocus) treeRef.current?.focus({ preventScroll: true })
+    if (restoreFocusRef.current && viewState.treeHasFocus) {
+      treeRef.current?.focus({ preventScroll: true })
+    }
   }, [viewState.treeHasFocus])
 
   const updateViewState = (

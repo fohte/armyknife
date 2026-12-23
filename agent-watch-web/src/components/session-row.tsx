@@ -11,6 +11,7 @@ import { getPageClockTime } from '#page-clock'
 import { formatLinkedTaskCount } from '#session-task-count'
 import type { Session, SessionTask } from '#types'
 import {
+  isUntilDoneChangesRequested,
   shouldShowUntilDoneResultPreview,
   untilDoneResultPreview,
 } from '#until-done-presentation'
@@ -176,6 +177,10 @@ export const SessionRow = memo(function SessionRow({
     critReviewReason ?? waitingReasonPreview ?? session.preview ?? null
   const primaryPreview = untilDonePreview ?? livePreview
   const showsUntilDonePreview = untilDonePreview !== null
+  const showsChangesRequested =
+    showsUntilDonePreview &&
+    untilDoneResult !== undefined &&
+    isUntilDoneChangesRequested(untilDoneResult)
   const rowPreview = [primaryPreview, todoLaterPreview]
     .filter((part): part is string => part !== null && part.length > 0)
     .join(' · ')
@@ -221,6 +226,9 @@ export const SessionRow = memo(function SessionRow({
               showsUntilDonePreview
                 ? session.untilDoneResult?.outcome
                 : undefined
+            }
+            data-until-done-changes-requested={
+              showsChangesRequested ? 'true' : undefined
             }
           >
             {rowPreview}

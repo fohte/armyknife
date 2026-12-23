@@ -203,6 +203,28 @@ export const UntilDoneWaitResumed: Story = {
   },
 }
 
+export const UntilDoneWaitChangesRequested: Story = {
+  name: 'The neutral divider links the pull request that got changes requested',
+  args: {
+    now: new Date('2030-05-02T10:05:00.000Z'),
+    message: {
+      type: 'event',
+      kind: 'armyknife',
+      text: 'Retry uploads after a rate limit was not approved · changes requested · resumed',
+      failed: false,
+      timestamp: '2030-05-02T10:00:00.000Z',
+      untilDoneResult: {
+        outcome: 'resumed',
+        ...pullRequestWaitResult,
+        targets: pullRequestWaitResult.targets.map((target) => ({
+          ...target,
+          condition: 'changes_requested' as const,
+        })),
+      },
+    },
+  },
+}
+
 export const UntilDoneWaitNeedsAction: Story = {
   name: 'The divider links a pull request that returned the session to action',
   args: {

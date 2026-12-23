@@ -19,6 +19,7 @@ import { FileDropIndicator } from '#components/file-drop-indicator'
 import { MessageComposer } from '#components/message-composer'
 import { PendingCards } from '#components/pending-cards'
 import { scrollToConversationStatusCard } from '#components/scroll-to-conversation-status-card'
+import { SessionInfoColumn } from '#components/session-info-column'
 import { SessionInfoSheet } from '#components/session-info-sheet'
 import { SessionLinkElapsedSecondsContext } from '#components/session-link-elapsed-seconds'
 import { SessionUsageRow } from '#components/session-usage-row'
@@ -75,6 +76,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     isMobile = false,
     sessionInfoOpen = false,
     sessionInfo = null,
+    sessionInfoDotGroups = [],
     pullRequestListTarget = null,
     sessionTabs = [],
     activeSessionTabId = 'conversation',
@@ -109,6 +111,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
   const [mergeBandTarget, setMergeBandTarget] = useState<HTMLDivElement | null>(
     null,
   )
+  const [mergeConfirmationOpen, setMergeConfirmationOpen] = useState(false)
   const [pendingCardEditing, setPendingCardEditing] = useState(false)
   const [pendingCardsOpen, setPendingCardsOpen] = useState(false)
   const {
@@ -304,7 +307,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
         actions={actions}
         isMobile={isMobile}
         sessionInfoOpen={sessionInfoOpen}
-        backgroundTasks={backgroundTasks}
+        onMergeConfirmationOpenChange={setMergeConfirmationOpen}
         openInTerminalStatus={openInTerminalStatus}
         isToday={isToday}
         onAction={onAction}
@@ -331,7 +334,18 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
         visitedTabIds={visitedSessionTabIds}
         panels={sessionTabPanels}
         onSelect={onSessionTabChange}
-        aside={isMobile ? null : sessionInfo}
+        aside={
+          isMobile ? null : (
+            <SessionInfoColumn
+              groups={sessionInfoDotGroups}
+              open={sessionInfoOpen}
+              confirming={mergeConfirmationOpen}
+              onToggle={onToggleSessionInfo}
+            >
+              {sessionInfo}
+            </SessionInfoColumn>
+          )
+        }
       >
         <div
           className="conversation-timeline-area"

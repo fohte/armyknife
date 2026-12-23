@@ -1,5 +1,4 @@
 import type {
-  BackgroundTask,
   OpenInTerminalStatus,
   Session,
   SessionActions,
@@ -13,7 +12,6 @@ export type ConversationPaneHeaderProps = {
   actions: SessionActions | null
   isMobile: boolean
   sessionInfoOpen: boolean
-  backgroundTasks: readonly BackgroundTask[]
   openInTerminalStatus: OpenInTerminalStatus
   isToday: boolean
   titleEditing?: boolean
@@ -31,6 +29,7 @@ export type ConversationPaneHeaderProps = {
   onSelectSession: (id: string) => void
   onToggleSessionInfo: () => void
   onOpenTasks?: () => void
+  onMergeConfirmationOpenChange?: (open: boolean) => void
   onToggleToday?: (isToday: boolean) => void
   onBack?: () => void
   onOpenNavigation?: () => void
