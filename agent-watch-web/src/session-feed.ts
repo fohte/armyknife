@@ -1,23 +1,22 @@
 import { err, errAsync, ok, Result, ResultAsync } from 'neverthrow'
 
 import { type AgentUsage, isAgentUsage } from '#agent-usage'
-import {
-  isUntilDone,
-  isUntilDoneResult,
-} from '#components/conversation-pane-response'
+import { isRunningCommands, type RunningCommand } from '#command-runs'
 import { createEventSourceReconnectScheduler } from '#session-feed/reconnect'
 import {
-  isPullRequest,
-  isSessionTask,
-  isWorkTypeDisplay,
-} from '#session-record-validation'
+  applySessionsFeedResponse,
+  type CurrentSessions,
+  isSessionsFeedResponse,
+  type SessionsFeedResponse,
+} from '#session-feed/sessions-response'
 import {
   isPageVisible,
   type PageVisibilityTarget,
   subscribeToPageVisibility,
 } from '#session-visibility'
 import type { Session, SessionsResponse } from '#types'
-import { isVibeMode } from '#vibe-mode'
+
+export { isSession } from '#session-feed/sessions-response'
 
 type SessionEventSource = {
   readyState: number
@@ -37,6 +36,7 @@ type SessionFeedDependencies = {
   onUsage?: (usage: AgentUsage) => void
   onUsageError?: () => void
   onReviewDocumentsChange?: () => void
+  onCommandRuns?: (runs: RunningCommand[]) => void
   visibilityTarget?: PageVisibilityTarget
 }
 
@@ -50,140 +50,6 @@ function readInitialServerVersion() {
     'meta[name="server-version"]',
   )?.content
   return version === SERVER_VERSION_PLACEHOLDER ? null : (version ?? null)
-}
-
-type SessionsFeedResponse =
-  | {
-      mode: 'full'
-      token: string
-      revision: number
-      sessions: Session[]
-    }
-  | {
-      mode: 'delta'
-      token: string
-      revision: number
-      updatedSessions: Session[]
-      removedSessionIds: string[]
-      sessionOrder: string[]
-    }
-
-type CurrentSessions = {
-  token: string
-  response: SessionsResponse
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
-}
-
-export function isSession(value: unknown): value is Session {
-  if (!isRecord(value)) {
-    return false
-  }
-
-  const category = value['category']
-  const kind = value['kind']
-  const task = value['task']
-  const pullRequest = value['pullRequest']
-  const pullRequests = value['pullRequests']
-  const validTask = task === null || isSessionTask(task)
-  const validPullRequest = pullRequest === null || isPullRequest(pullRequest)
-  const validPullRequests =
-    pullRequests === undefined ||
-    (Array.isArray(pullRequests) && pullRequests.every(isPullRequest))
-
-  return (
-    typeof value['id'] === 'string' &&
-    (value['isEnded'] === undefined || typeof value['isEnded'] === 'boolean') &&
-    (value['isArchived'] === undefined ||
-      typeof value['isArchived'] === 'boolean') &&
-    (value['isClosed'] === undefined ||
-      typeof value['isClosed'] === 'boolean') &&
-    (value['isSweepSignaled'] === undefined ||
-      typeof value['isSweepSignaled'] === 'boolean') &&
-    (value['launchId'] === undefined ||
-      value['launchId'] === null ||
-      typeof value['launchId'] === 'string') &&
-    typeof value['isPaused'] === 'boolean' &&
-    (value['restartWhenIdle'] === undefined ||
-      typeof value['restartWhenIdle'] === 'boolean') &&
-    (value['activityStatus'] === undefined ||
-      value['activityStatus'] === 'working' ||
-      value['activityStatus'] === 'waiting' ||
-      value['activityStatus'] === 'stopped') &&
-    (value['waitingReason'] === undefined ||
-      value['waitingReason'] === null ||
-      typeof value['waitingReason'] === 'string') &&
-    (value['waitingForBackgroundTasks'] === undefined ||
-      typeof value['waitingForBackgroundTasks'] === 'boolean') &&
-    (value['hasSessionTree'] === undefined ||
-      typeof value['hasSessionTree'] === 'boolean') &&
-    (value['reviewDocumentIds'] === undefined ||
-      (Array.isArray(value['reviewDocumentIds']) &&
-        value['reviewDocumentIds'].every((id) => typeof id === 'string'))) &&
-    (value['pendingCardRevision'] === undefined ||
-      typeof value['pendingCardRevision'] === 'string') &&
-    (value['untilDone'] === undefined || isUntilDone(value['untilDone'])) &&
-    (value['untilDoneResult'] === undefined ||
-      isUntilDoneResult(value['untilDoneResult'])) &&
-    (value['untilDoneNeedsAction'] === undefined ||
-      typeof value['untilDoneNeedsAction'] === 'boolean') &&
-    (value['workType'] === undefined ||
-      value['workType'] === null ||
-      typeof value['workType'] === 'string') &&
-    (value['workTypeNavLabel'] === undefined ||
-      value['workTypeNavLabel'] === null ||
-      typeof value['workTypeNavLabel'] === 'string') &&
-    (value['workTypeDisplay'] === undefined ||
-      value['workTypeDisplay'] === null ||
-      isWorkTypeDisplay(value['workTypeDisplay'])) &&
-    typeof category === 'string' &&
-    (kind === null || typeof kind === 'string') &&
-    typeof value['title'] === 'string' &&
-    (value['preview'] === null || typeof value['preview'] === 'string') &&
-    (value['updatedAt'] === undefined ||
-      typeof value['updatedAt'] === 'string') &&
-    typeof value['elapsedSeconds'] === 'number' &&
-    typeof value['unread'] === 'boolean' &&
-    validTask &&
-    typeof value['repo'] === 'string' &&
-    (value['vibeMode'] === undefined || isVibeMode(value['vibeMode'])) &&
-    validPullRequest &&
-    validPullRequests
-  )
-}
-
-function isSessionArray(value: unknown): value is Session[] {
-  return Array.isArray(value) && value.every(isSession)
-}
-
-function isStringArray(value: unknown): value is string[] {
-  return (
-    Array.isArray(value) && value.every((entry) => typeof entry === 'string')
-  )
-}
-
-function isSessionsFeedResponse(value: unknown): value is SessionsFeedResponse {
-  if (
-    !isRecord(value) ||
-    typeof value['token'] !== 'string' ||
-    value['token'].length === 0 ||
-    typeof value['revision'] !== 'number'
-  ) {
-    return false
-  }
-
-  if (value['mode'] === 'full') {
-    return isSessionArray(value['sessions'])
-  }
-
-  return (
-    value['mode'] === 'delta' &&
-    isSessionArray(value['updatedSessions']) &&
-    isStringArray(value['removedSessionIds']) &&
-    isStringArray(value['sessionOrder'])
-  )
 }
 
 function toSessionFeedError(error: unknown) {
@@ -214,55 +80,6 @@ function fetchSessions(
     )
 }
 
-function applySessionsFeedResponse(
-  body: SessionsFeedResponse,
-  current: CurrentSessions | null,
-): Result<CurrentSessions, Error> {
-  if (body.mode === 'full') {
-    const response: SessionsResponse = {
-      revision: body.revision,
-      sessions: body.sessions,
-    }
-    return ok({ token: body.token, response })
-  }
-
-  if (current === null) {
-    return err(new Error('Session delta arrived before a full response'))
-  }
-
-  const sessionsById = new Map<string, Session>()
-  for (const session of current.response.sessions) {
-    sessionsById.set(session.id, session)
-  }
-  for (const id of body.removedSessionIds) {
-    sessionsById.delete(id)
-  }
-  for (const session of body.updatedSessions) {
-    sessionsById.set(session.id, session)
-  }
-
-  const sessions: Session[] = []
-  for (const id of body.sessionOrder) {
-    const session = sessionsById.get(id)
-    if (session === undefined) {
-      return err(new Error('Session delta is invalid'))
-    }
-    sessions.push(session)
-  }
-  if (
-    new Set(body.sessionOrder).size !== body.sessionOrder.length ||
-    sessions.length !== sessionsById.size
-  ) {
-    return err(new Error('Session delta is invalid'))
-  }
-
-  const response: SessionsResponse = {
-    revision: body.revision,
-    sessions,
-  }
-  return ok({ token: body.token, response })
-}
-
 export function startSessionFeed(
   onSessions: (
     response: SessionsResponse,
@@ -280,6 +97,7 @@ export function startSessionFeed(
     onUsage,
     onUsageError,
     onReviewDocumentsChange,
+    onCommandRuns,
     visibilityTarget = typeof document === 'undefined' ? undefined : document,
   }: SessionFeedDependencies = {},
 ) {
@@ -449,6 +267,21 @@ export function startSessionFeed(
   const onReviewDocumentsEvent: EventListener = () => {
     if (active && visible) onReviewDocumentsChange?.()
   }
+  const onCommandRunsEvent: EventListener = (event) => {
+    if (!active || !visible) return
+    const data = 'data' in event ? event.data : null
+    if (typeof data !== 'string') return
+    Result.fromThrowable(
+      () => JSON.parse(data) as unknown,
+      toSessionFeedError,
+    )().match(
+      (runs) => {
+        if (isRunningCommands(runs)) onCommandRuns?.(runs)
+      },
+      // An invalid list is dropped; the next one replaces it anyway.
+      () => undefined,
+    )
+  }
   const onConnectionOpen: EventListener = () => {
     if (!active || !visible) {
       return
@@ -469,6 +302,7 @@ export function startSessionFeed(
     eventSource.addEventListener('usage', onUsageEvent)
     eventSource.addEventListener('usage-error', onUsageErrorEvent)
     eventSource.addEventListener('review-documents', onReviewDocumentsEvent)
+    eventSource.addEventListener('command-runs', onCommandRunsEvent)
     eventSource.addEventListener('error', onConnectionError)
     eventSource.addEventListener('open', onConnectionOpen)
   }
@@ -487,6 +321,7 @@ export function startSessionFeed(
     eventSource.removeEventListener('usage', onUsageEvent)
     eventSource.removeEventListener('usage-error', onUsageErrorEvent)
     eventSource.removeEventListener('review-documents', onReviewDocumentsEvent)
+    eventSource.removeEventListener('command-runs', onCommandRunsEvent)
     eventSource.removeEventListener('error', onConnectionError)
     eventSource.removeEventListener('open', onConnectionOpen)
     eventSource.close()

@@ -91,6 +91,43 @@ it('forwards review document SSE events to the active panels', () => {
   expect(changes).toEqual(['changed'])
 })
 
+it('forwards the list of running commands', () => {
+  const source = new FakeEventSource()
+  const lists: unknown[] = []
+  const stop = startSessionFeed(
+    () => {},
+    () => {},
+    {
+      fetcher: vi.fn<typeof fetch>().mockResolvedValue(
+        jsonResponse({
+          mode: 'full',
+          token: 'fixture-snapshot',
+          revision: 1,
+          sessions: [],
+        }),
+      ),
+      createEventSource: () => source,
+      onCommandRuns: (runs) => lists.push(runs),
+    },
+  )
+  const running = {
+    runId: 'run-1',
+    sessionId: 'sample-session',
+    sessionTitle: 'Sample session',
+    messageText: 'Run `! echo first` now.',
+    commands: ['echo first'],
+    startedAt: 1_000,
+  }
+  source.emit('command-runs', JSON.stringify([running]))
+  source.emit('command-runs', 'not JSON')
+  source.emit('command-runs', JSON.stringify([{ runId: 'run-2' }]))
+  source.emit('command-runs', '[]')
+  stop()
+  source.emit('command-runs', '[]')
+
+  expect(lists).toEqual([[running], []])
+})
+
 function deferred<T>() {
   let resolve: (value: T) => void = () => {}
   const promise = new Promise<T>((promiseResolve) => {

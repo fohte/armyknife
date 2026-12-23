@@ -2,6 +2,7 @@ import { ok } from 'neverthrow'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { executeCommands } from '#command-execution'
+import { createCommandRunTracker } from '#command-runs'
 import type { SessionOperation } from '#session-operations'
 
 afterEach(() => {
@@ -29,7 +30,7 @@ it.each<{
   retryCount: number
 }>([
   {
-    name: 'asks again at once while the command is running',
+    name: 'asks again once the run is off the list',
     replies: [running, running, finished],
     result: { execution },
     requestCount: 3,
@@ -48,6 +49,13 @@ it.each<{
     result: { error: 'offline' },
     requestCount: 30,
     retryCount: 29,
+  },
+  {
+    name: 'asks again while a proxy cannot reach watch-web',
+    replies: [{ status: 502, body: {} }, finished],
+    result: { execution },
+    requestCount: 2,
+    retryCount: 1,
   },
   {
     name: 'reports the server error without retrying',
@@ -84,9 +92,12 @@ it.each<{
     return realSetTimeout(callback, 0)
   })
   const urls: string[] = []
+  const tracker = createCommandRunTracker()
   vi.stubGlobal('fetch', (url: string) => {
     const reply = replies[urls.length] ?? 'offline'
     urls.push(url)
+    // Every list here comes without the run, so the next request follows.
+    if (reply !== 'offline') tracker.receive([], () => undefined)
     return reply === 'offline'
       ? Promise.reject(new Error('offline'))
       : Promise.resolve(Response.json(reply.body, { status: reply.status }))
@@ -98,6 +109,7 @@ it.each<{
       operations.push(operation)
       return Promise.resolve(ok({ runId: 'run-1' }))
     },
+    tracker,
     {
       sessionId: 'sample-session',
       messageText: 'Run `! printf safe`.',
