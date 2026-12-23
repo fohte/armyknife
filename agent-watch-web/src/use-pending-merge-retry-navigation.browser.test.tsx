@@ -181,7 +181,6 @@ function RetryNavigationHarness({
           isMobile
           mergeBandTarget={mergeBandTarget}
           sessionInfoOpen={false}
-          backgroundTasks={[]}
           openInTerminalStatus={null}
           isToday={false}
           onAction={onAction}

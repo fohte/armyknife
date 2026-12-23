@@ -87,17 +87,15 @@ function HeaderWithMergeBandTarget(
         pullRequestListTarget={pullRequestTarget}
       />
       <div ref={setTarget} />
-      {sessionInfoOpen ? (
-        <>
-          <div ref={setPullRequestTarget} />
-          {/* Stands in for the info column, which owns the close button. */}
-          <button
-            type="button"
-            aria-label="Close session info"
-            onClick={toggleSessionInfo}
-          />
-        </>
-      ) : null}
+      {sessionInfoOpen ? <div ref={setPullRequestTarget} /> : null}
+      {/* Stands in for the desktop info column, which opens it. */}
+      {props.isMobile ? null : (
+        <button
+          type="button"
+          aria-label="Session info"
+          onClick={toggleSessionInfo}
+        />
+      )}
     </>
   )
 }
@@ -138,7 +136,6 @@ function renderHeader(
           }}
           isMobile={isMobile}
           sessionInfoOpen={false}
-          backgroundTasks={[]}
           openInTerminalStatus={null}
           isToday={options.isToday ?? false}
           {...(options.mobileActionsMenuOpen === undefined
@@ -1220,9 +1217,7 @@ it('lists the desktop pull requests only in the open session info', () => {
 
   act(() => {
     requireElement(
-      container.querySelector<HTMLButtonElement>(
-        '[aria-label="Open session info"]',
-      ),
+      container.querySelector<HTMLButtonElement>('[aria-label="Session info"]'),
     ).click()
   })
 
@@ -1419,7 +1414,7 @@ it.each([
         container.querySelector<HTMLButtonElement>(
           isMobile
             ? '.session-heading-info-button'
-            : '[aria-label="Open session info"]',
+            : '[aria-label="Session info"]',
         ),
       ).click()
     })
@@ -1644,9 +1639,7 @@ it('keeps pending merge progress scoped to the PR repository identity', async ()
 
   act(() => {
     requireElement(
-      container.querySelector<HTMLButtonElement>(
-        '[aria-label="Open session info"]',
-      ),
+      container.querySelector<HTMLButtonElement>('[aria-label="Session info"]'),
     ).click()
   })
 

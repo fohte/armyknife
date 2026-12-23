@@ -124,7 +124,6 @@ function AppContent() {
     toggleInbox,
   } = useSessionViewLayout({
     selectedSessionId: selectedId,
-    sessionInfoOpen,
   })
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [showAllInProgress, setShowAllInProgress] = useState(false)
@@ -138,6 +137,10 @@ function AppContent() {
   })
   const [loaded, setLoaded] = useState(false)
   const newSession = useNewSession(newSessionMode !== null)
+  // A column left open would take the focus when the conversation comes back.
+  useEffect(() => {
+    setSessionInfoOpen(false)
+  }, [view, newSessionMode])
   const toggleSessionInfo = useCallback(() => {
     setSessionInfoOpen((open) => !open)
   }, [])

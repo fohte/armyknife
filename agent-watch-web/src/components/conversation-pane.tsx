@@ -349,6 +349,7 @@ export function ConversationPane({
     onOpenCrit,
     onOpenWebUi,
     sessionInfo,
+    sessionInfoDotGroups,
     onRevealTasks,
     pullRequestListTarget,
   } = useConversationPanels({
@@ -466,6 +467,7 @@ export function ConversationPane({
       sessionInfoOpen={sessionInfoOpen}
       onToggleSessionInfo={onToggleSessionInfo}
       sessionInfo={sessionInfo}
+      sessionInfoDotGroups={sessionInfoDotGroups}
       pullRequestListTarget={pullRequestListTarget}
       mobileNavOpen={mobileNavOpen}
       sessionTabs={sessionTabs}

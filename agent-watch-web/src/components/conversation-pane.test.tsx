@@ -10746,9 +10746,6 @@ it('accepts classified messages and the active tool from messages endpoint', asy
     backgroundTasks: container.querySelector(
       '.conversation-status-band-tasks summary',
     )?.textContent,
-    headerRunningCount: container.querySelector(
-      '.conversation-session-info-count',
-    )?.textContent,
   })
   expect(snapshot()).toEqual({
     workingStatus: 'Working · 30s',
@@ -10759,11 +10756,10 @@ it('accepts classified messages and the active tool from messages endpoint', asy
     peerFile: 'fixture-peer-layout.html',
     event: [{ text: 'A fictional event was blocked.', failed: 'true' }],
     backgroundTasks: undefined,
-    headerRunningCount: undefined,
   })
 })
 
-it('shows running tasks in the desktop session info and counts them in the header', async () => {
+it('shows running tasks in the desktop session info and keeps one dot per task', async () => {
   const jsonResponse = (body: unknown) =>
     new Response(JSON.stringify(body), {
       headers: { 'Content-Type': 'application/json' },
@@ -10842,9 +10838,10 @@ it('shows running tasks in the desktop session info and counts them in the heade
 
   const result = () => ({
     open,
-    closedHeaderCount: container.querySelector(
-      '.conversation-session-info-open',
-    )?.textContent,
+    closedDots: Array.from(
+      container.querySelectorAll('.session-info-dot-group'),
+      (group) => group.getAttribute('aria-label'),
+    ),
   })
   expect(result()).toEqual({
     open: {
@@ -10861,7 +10858,7 @@ it('shows running tasks in the desktop session info and counts them in the heade
       backgroundTaskCount: 'Background tasks (2)',
       legacyTaskList: false,
     },
-    closedHeaderCount: '2',
+    closedDots: ['Running 2'],
   })
 })
 
@@ -11149,23 +11146,7 @@ it('opens a registered deep link in the session web UI tab', async () => {
   })
 })
 
-it('leaves the session info button out of the header while the column is open', () => {
-  renderView(
-    vi.fn(() => Promise.resolve(true)),
-    session,
-    () => undefined,
-    [question],
-    actions,
-    false,
-    [],
-    [],
-    true,
-  )
-
-  expect(container.querySelector('.conversation-session-info-open')).toBeNull()
-})
-
-it('shows the open action when the session info is closed', () => {
+it('opens the session info from the dot column', () => {
   const onToggleSessionInfo = vi.fn<() => void>()
   renderView(
     vi.fn(() => Promise.resolve(true)),
@@ -11179,27 +11160,21 @@ it('shows the open action when the session info is closed', () => {
     false,
     onToggleSessionInfo,
   )
-  const toggle = requireElement(
-    container.querySelector<HTMLButtonElement>(
-      '.conversation-session-info-open',
-    ),
+  const dots = requireElement(
+    container.querySelector<HTMLButtonElement>('.session-info-dots'),
   )
   act(() => {
-    toggle.click()
+    dots.click()
   })
 
   const snapshot = () => ({
-    label: toggle.getAttribute('aria-label'),
-    icon: toggle.querySelector('svg')?.getAttribute('class'),
-    expanded: toggle.getAttribute('aria-expanded'),
-    controls: toggle.getAttribute('aria-controls'),
+    label: dots.getAttribute('aria-label'),
+    shortcut: dots.getAttribute('aria-keyshortcuts'),
     calls: onToggleSessionInfo.mock.calls,
   })
   expect(snapshot()).toEqual({
-    label: 'Open session info',
-    icon: 'lucide lucide-panel-right-open',
-    expanded: 'false',
-    controls: 'session-info',
+    label: 'Session info',
+    shortcut: 'Meta+.',
     calls: [[]],
   })
 })
@@ -12114,7 +12089,7 @@ it('does not tell mobile review sessions to open crit on a Mac', () => {
   expect(snapshot()).toEqual({ mobileNotice: undefined })
 })
 
-it('keeps the session info toggle available without a waiting crit URL', () => {
+it('keeps the session info dots available without a waiting crit URL', () => {
   renderView(
     vi.fn(() => Promise.resolve(true)),
     {
@@ -12124,8 +12099,7 @@ it('keeps the session info toggle available without a waiting crit URL', () => {
       critUrl: null,
     },
   )
-  const missingUrl =
-    container.querySelector('.conversation-session-info-open') !== null
+  const missingUrl = container.querySelector('.session-info-dots') !== null
 
   renderView(
     vi.fn(() => Promise.resolve(true)),
@@ -12136,8 +12110,7 @@ it('keeps the session info toggle available without a waiting crit URL', () => {
       critUrl: 'http://127.0.0.1:5000/review/sample',
     },
   )
-  const notWaiting =
-    container.querySelector('.conversation-session-info-open') !== null
+  const notWaiting = container.querySelector('.session-info-dots') !== null
 
   const snapshot = () => ({ missingUrl, notWaiting })
   expect(snapshot()).toEqual({
@@ -16560,43 +16533,53 @@ it('reloads the selected conversation when the session feed changes', async () =
 })
 
 it.each([
+  { name: 'is 340px wide in a wide pane', paneWidth: 900, overlayWidth: 340 },
   {
-    name: 'overlays the conversation in a narrow pane',
-    paneWidth: 500,
-    position: 'absolute',
+    name: 'fills a pane narrower than 340px',
+    paneWidth: 300,
+    overlayWidth: 'row',
   },
-  {
-    name: 'sits beside the conversation in a wide pane',
-    paneWidth: 900,
-    position: 'static',
-  },
-])('the desktop session info column $name', ({ paneWidth, position }) => {
+])('the desktop session info column $name', ({ paneWidth, overlayWidth }) => {
   vi.stubGlobal(
     'fetch',
     vi.fn<typeof fetch>(() => new Promise<Response>(() => undefined)),
   )
   container.style.width = `${String(paneWidth)}px`
   root = createRoot(container)
-  act(() => {
-    root?.render(
-      <ConversationPane
-        session={session}
-        refreshKey={0}
-        sessionTreeRefreshKey={0}
-        onSelectSession={() => undefined}
-        sessionInfoOpen
-      />,
-    )
-  })
-  const column = requireElement(
-    container.querySelector('.session-view-panel-stack-aside'),
-  )
+  const renderPane = (sessionInfoOpen: boolean) => {
+    act(() => {
+      root?.render(
+        <ConversationPane
+          session={session}
+          refreshKey={0}
+          sessionTreeRefreshKey={0}
+          onSelectSession={() => undefined}
+          sessionInfoOpen={sessionInfoOpen}
+        />,
+      )
+    })
+  }
+  const rect = (selector: string) =>
+    requireElement(container.querySelector(selector)).getBoundingClientRect()
+  renderPane(false)
+  const closedWidth = rect('.session-view-panel-stack-body').width
+  renderPane(true)
+  const row = rect('.session-view-panel-stack-row')
+  const overlay = rect('.session-info-overlay')
 
   const snapshot = () => ({
-    position: window.getComputedStyle(column).position,
-    width: column.getBoundingClientRect().width,
+    dotColumnWidth: rect('.session-view-panel-stack-aside').width,
+    overlayWidth: overlay.width === row.width ? 'row' : overlay.width,
+    overlayRightGap: row.right - overlay.right,
+    conversationWidthChange:
+      rect('.session-view-panel-stack-body').width - closedWidth,
   })
-  expect(snapshot()).toEqual({ position, width: 324 })
+  expect(snapshot()).toEqual({
+    dotColumnWidth: 44,
+    overlayWidth,
+    overlayRightGap: 0,
+    conversationWidthChange: 0,
+  })
 })
 
 it('keeps conversation DOM connected while toggling the session info', async () => {

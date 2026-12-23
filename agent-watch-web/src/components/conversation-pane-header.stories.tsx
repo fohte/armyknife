@@ -98,7 +98,6 @@ const meta = {
     actions,
     isMobile: false,
     sessionInfoOpen: false,
-    backgroundTasks: [],
     openInTerminalStatus: null,
     isToday: false,
     onAction: () => Promise.resolve(true),
@@ -279,20 +278,6 @@ export const MobileHeaderShowsTaskAndRepository: Story = {
         },
       ],
     },
-    backgroundTasks: [
-      {
-        id: 'sample-background-task-a',
-        description: 'Review the request flow',
-        elapsedSeconds: 24,
-        kind: 'subagent',
-      },
-      {
-        id: 'sample-background-task-b',
-        description: 'Check delivery tests',
-        elapsedSeconds: 12,
-        kind: 'background_task',
-      },
-    ],
     onLater: () => undefined,
     onClose: () => undefined,
   },

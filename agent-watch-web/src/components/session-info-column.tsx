@@ -1,0 +1,220 @@
+import '#components/session-info-column.css'
+import '#components/session-info.css'
+import '#components/session-pull-requests.css'
+import '#components/session-row.css'
+
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
+
+import type { SessionInfoDotGroup } from '#components/session-info-dot-groups'
+
+// The desktop session info: a column of dots that lays the full column over the
+// conversation while the pointer or the focus is in it.
+export function SessionInfoColumn({
+  groups,
+  open,
+  confirming = false,
+  onToggle,
+  children,
+}: {
+  groups: readonly SessionInfoDotGroup[]
+  // Held open by the focus, from a press or ⌘.
+  open: boolean
+  // A confirmation is open, which keeps a shown column in place.
+  confirming?: boolean
+  onToggle: () => void
+  children: ReactNode
+}) {
+  const rootRef = useRef<HTMLDivElement>(null)
+  const overlayRef = useRef<HTMLDivElement>(null)
+  const returnFocusRef = useRef<HTMLElement | null>(null)
+  const pointerInsideRef = useRef(false)
+  // Set by ⌘. and Escape, so a pointer left resting here does not reopen it.
+  const dismissedRef = useRef(false)
+  const [hovered, setHovered] = useState(false)
+  // Keeps the column mounted for one commit after `open` turns off, so the
+  // focus inside it can still be read.
+  const [pinned, setPinned] = useState(open)
+  const [held, setHeld] = useState(false)
+  const nextHeld = confirming && (held || open || pinned || hovered)
+  if (nextHeld !== held) setHeld(nextHeld)
+  const visible = open || pinned || hovered || held
+
+  const latestRef = useRef({ open, confirming })
+  latestRef.current = { open, confirming }
+  const setOpen = (next: boolean) => {
+    if (latestRef.current.open === next) return
+    latestRef.current.open = next
+    onToggle()
+  }
+  const focusColumn = () => {
+    overlayRef.current
+      ?.querySelector<HTMLElement>('.session-info')
+      ?.focus({ preventScroll: true })
+  }
+  // Runs a task after the focus change, when the new focus is known.
+  const closeIfFocusLeft = (blurred: Element | null) => {
+    const overlay = overlayRef.current
+    if (
+      overlay === null ||
+      latestRef.current.confirming ||
+      overlay.contains(document.activeElement)
+    ) {
+      return
+    }
+    // A pressed button that went away or got disabled did not leave the column.
+    if (
+      blurred !== null &&
+      document.activeElement === document.body &&
+      (!blurred.isConnected || blurred.matches(':disabled'))
+    ) {
+      focusColumn()
+      return
+    }
+    setOpen(false)
+  }
+  const closeRef = useRef(closeIfFocusLeft)
+  closeRef.current = closeIfFocusLeft
+
+  useLayoutEffect(() => {
+    const overlay = overlayRef.current
+    if (open) {
+      dismissedRef.current = false
+      setPinned(true)
+      if (overlay?.contains(document.activeElement) !== true) focusColumn()
+      return
+    }
+    const focused = document.activeElement
+    // Still focused inside means ⌘. or Escape closed it.
+    if (focused instanceof HTMLElement && overlay?.contains(focused) === true) {
+      dismissedRef.current = pointerInsideRef.current
+      setHovered(false)
+      const previous = returnFocusRef.current
+      if (previous?.isConnected === true) {
+        previous.focus({ preventScroll: true })
+      } else {
+        focused.blur()
+      }
+    }
+    returnFocusRef.current = null
+    setPinned(false)
+  }, [open])
+
+  // A closing confirmation drops the focus to the body.
+  useEffect(() => {
+    if (
+      !confirming &&
+      latestRef.current.open &&
+      document.activeElement === document.body
+    ) {
+      focusColumn()
+    }
+  }, [confirming])
+
+  useEffect(() => {
+    const isOutside = (target: EventTarget | null) =>
+      target instanceof Node && rootRef.current?.contains(target) === false
+    // The column can vanish under the pointer, which then fires no leave.
+    const onPointerOver = (event: PointerEvent) => {
+      if (!isOutside(event.target)) return
+      pointerInsideRef.current = false
+      dismissedRef.current = false
+      setHovered(false)
+    }
+    // WebKit does not blur a removed element, so a press outside also closes.
+    const onPointerDown = (event: PointerEvent) => {
+      if (!isOutside(event.target)) return
+      window.setTimeout(() => {
+        closeRef.current(null)
+      })
+    }
+    document.addEventListener('pointerover', onPointerOver)
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => {
+      document.removeEventListener('pointerover', onPointerOver)
+      document.removeEventListener('pointerdown', onPointerDown)
+    }
+  }, [])
+
+  return (
+    <div
+      ref={rootRef}
+      className="session-info-column"
+      onPointerEnter={(event) => {
+        if (event.pointerType === 'touch') return
+        pointerInsideRef.current = true
+        if (!dismissedRef.current) setHovered(true)
+      }}
+      onPointerLeave={(event) => {
+        if (event.pointerType === 'touch') return
+        pointerInsideRef.current = false
+        dismissedRef.current = false
+        setHovered(false)
+      }}
+    >
+      <button
+        type="button"
+        className="session-info-dots"
+        aria-label="Session info"
+        aria-haspopup="dialog"
+        aria-expanded={visible}
+        aria-keyshortcuts="Meta+."
+        onClick={() => {
+          setOpen(true)
+        }}
+      >
+        {groups.map((group) => (
+          <span
+            key={group.name}
+            className="session-info-dot-group"
+            role="img"
+            aria-label={`${group.name} ${String(group.dots.length)}`}
+          >
+            {group.dots.map((dot) => (
+              <span
+                key={dot.key}
+                className={`session-info-dot ${dot.className}`}
+                aria-hidden="true"
+              />
+            ))}
+          </span>
+        ))}
+      </button>
+      {visible ? (
+        <div
+          ref={overlayRef}
+          className="session-info-overlay"
+          onFocus={(event) => {
+            const from = event.relatedTarget
+            if (
+              from instanceof HTMLElement &&
+              !event.currentTarget.contains(from)
+            ) {
+              returnFocusRef.current = from
+            }
+            setOpen(true)
+          }}
+          onBlur={(event) => {
+            const blurred = event.target
+            window.setTimeout(() => {
+              closeRef.current(blurred)
+            })
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape' || event.defaultPrevented) return
+            event.preventDefault()
+            event.stopPropagation()
+            setOpen(false)
+          }}
+        >
+          {children}
+        </div>
+      ) : null}
+    </div>
+  )
+}

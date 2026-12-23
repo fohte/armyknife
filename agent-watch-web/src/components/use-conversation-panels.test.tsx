@@ -415,18 +415,26 @@ it.each([
     expected: { column: true, headings: ['Running 1'], empty: null },
   },
   {
-    name: 'renders no column while closed',
+    name: 'leaves it to the desktop column to mount the info while closed',
     backgroundTasks: [backgroundTask],
     sessionInfoOpen: false,
+    expected: { column: true, headings: ['Running 1'], empty: null },
+  },
+  {
+    name: 'renders no phone sheet content while closed',
+    backgroundTasks: [backgroundTask],
+    sessionInfoOpen: false,
+    isMobile: true,
     expected: { column: false, headings: [], empty: null },
   },
-])('$name', ({ backgroundTasks, sessionInfoOpen, expected }) => {
+])('$name', ({ backgroundTasks, sessionInfoOpen, isMobile, expected }) => {
   act(() => {
     root?.render(
       <PanelsHarness
         currentSession={session}
         backgroundTasks={backgroundTasks}
         sessionInfoOpen={sessionInfoOpen}
+        isMobile={isMobile ?? false}
       />,
     )
   })

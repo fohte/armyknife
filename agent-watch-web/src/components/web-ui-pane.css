@@ -104,12 +104,6 @@
   height: var(--mobile-viewport-height, 100dvh);
 }
 
-/* A query container can become the containing block of a fixed descendant. */
-.conversation-pane
-  .session-view-panel-stack-row:has(.web-ui-pane[data-full-screen]) {
-  container-type: normal;
-}
-
 /* Hidden, not only covered, so Tab cannot reach it. */
 body:has(.web-ui-pane[data-full-screen])
   :is(
