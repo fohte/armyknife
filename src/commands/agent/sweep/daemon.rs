@@ -721,7 +721,7 @@ mod tests {
         let (mut daemon, _) = daemon(sessions_dir);
         daemon.dry_run = dry_run;
         daemon.read_changes(now).expect("read initial session");
-        super::super::paused_reap_grace::prepare(sessions_dir, &paused, now)
+        super::super::paused_reap_grace::prepare(sessions_dir, &paused, now, &[])
             .expect("arm grace marker");
 
         let mut resumed = paused;
@@ -749,7 +749,7 @@ mod tests {
         save_session_to(sessions_dir, &paused).expect("save paused session");
         let (mut daemon, _) = daemon(sessions_dir);
         daemon.read_changes(now).expect("read initial session");
-        super::super::paused_reap_grace::prepare(sessions_dir, &paused, now)
+        super::super::paused_reap_grace::prepare(sessions_dir, &paused, now, &[])
             .expect("arm grace marker");
 
         delete_session_from_with_storage(sessions_dir, &paused.session_id, None)

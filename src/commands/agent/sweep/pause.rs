@@ -252,7 +252,7 @@ mod tests {
             .expect("clear prior reap grace");
         let now = Utc::now() - TimeDelta::seconds(RETRY_AFTER.as_secs() as i64 + 10);
         assert_eq!(
-            super::super::paused_reap_grace::prepare(sessions_dir, &session, now)
+            super::super::paused_reap_grace::prepare(sessions_dir, &session, now, &[])
                 .expect("arm elapsed grace"),
             super::super::paused_reap_grace::Grace::Armed,
         );
@@ -1724,7 +1724,7 @@ mod tests {
         let deferred = has_recent_message || notification_scan_failed;
         let expected_wait = Wait {
             at: after(now, RETRY_AFTER),
-            exit: (!deferred).then_some(4242),
+            exit: (!deferred && !dry_run).then_some(4242),
         };
         let expected_report = if deferred {
             SweepReport {
@@ -1972,7 +1972,7 @@ mod tests {
         let session = store::load_session_from(&test_dir.path, session_id)
             .expect("load")
             .expect("session exists");
-        super::super::paused_reap_grace::prepare(&test_dir.path, &session, marker_started_at)
+        super::super::paused_reap_grace::prepare(&test_dir.path, &session, marker_started_at, &[])
             .expect("arm initial grace");
 
         let sender = RecordingSender::default();

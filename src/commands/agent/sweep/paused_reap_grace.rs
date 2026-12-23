@@ -26,12 +26,7 @@ struct Marker {
     started_at: DateTime<Utc>,
 }
 
-#[cfg(test)]
-pub(super) fn prepare(sessions_dir: &Path, session: &Session, now: DateTime<Utc>) -> Result<Grace> {
-    prepare_with_process_start_times(sessions_dir, session, now, &[])
-}
-
-pub(super) fn prepare_with_process_start_times(
+pub(super) fn prepare(
     sessions_dir: &Path,
     session: &Session,
     now: DateTime<Utc>,
@@ -52,12 +47,7 @@ pub(super) fn prepare_with_process_start_times(
     }
 }
 
-#[cfg(test)]
-pub(super) fn inspect(sessions_dir: &Path, session: &Session, now: DateTime<Utc>) -> Result<Grace> {
-    inspect_with_process_start_times(sessions_dir, session, now, &[])
-}
-
-pub(super) fn inspect_with_process_start_times(
+pub(super) fn inspect(
     sessions_dir: &Path,
     session: &Session,
     now: DateTime<Utc>,
@@ -188,9 +178,11 @@ mod tests {
         let session = session();
         store::save_session_to(sessions_dir.path(), &session).expect("save paused session");
 
-        let first = prepare(sessions_dir.path(), &session, at(10)).expect("arm grace");
-        let before_deadline = prepare(sessions_dir.path(), &session, at(14)).expect("wait grace");
-        let after_deadline = prepare(sessions_dir.path(), &session, at(15)).expect("finish grace");
+        let first = prepare(sessions_dir.path(), &session, at(10), &[]).expect("arm grace");
+        let before_deadline =
+            prepare(sessions_dir.path(), &session, at(14), &[]).expect("wait grace");
+        let after_deadline =
+            prepare(sessions_dir.path(), &session, at(15), &[]).expect("finish grace");
 
         assert_eq!(
             (first, before_deadline, after_deadline),
@@ -202,15 +194,16 @@ mod tests {
     fn record_changes_restart_grace_and_clear_removes_it(sessions_dir: TempDir) {
         let session = session();
         store::save_session_to(sessions_dir.path(), &session).expect("save paused session");
-        prepare(sessions_dir.path(), &session, at(10)).expect("arm grace");
+        prepare(sessions_dir.path(), &session, at(10), &[]).expect("arm grace");
         let mut changed = session.clone();
         changed.updated_at = at(11);
         store::save_session_to(sessions_dir.path(), &changed).expect("save changed session");
 
-        let changed_grace = prepare(sessions_dir.path(), &changed, at(14)).expect("restart grace");
+        let changed_grace =
+            prepare(sessions_dir.path(), &changed, at(14), &[]).expect("restart grace");
         clear(sessions_dir.path(), &changed.session_id).expect("clear grace");
         let cleared_grace =
-            prepare(sessions_dir.path(), &changed, at(14)).expect("arm after clear");
+            prepare(sessions_dir.path(), &changed, at(14), &[]).expect("arm after clear");
 
         assert_eq!((changed_grace, cleared_grace), (Grace::Armed, Grace::Armed));
     }
@@ -224,7 +217,7 @@ mod tests {
         store::save_session_to(sessions_dir.path(), &changed).expect("save resumed session");
 
         assert_eq!(
-            prepare(sessions_dir.path(), &session, at(10)).expect("check session"),
+            prepare(sessions_dir.path(), &session, at(10), &[]).expect("check session"),
             Grace::SessionChanged,
         );
     }
@@ -235,10 +228,11 @@ mod tests {
         store::save_session_to(sessions_dir.path(), &session).expect("save paused session");
 
         let before =
-            inspect(sessions_dir.path(), &session, at(10)).expect("inspect missing marker");
-        let armed = prepare(sessions_dir.path(), &session, at(10)).expect("arm grace");
-        let waiting = inspect(sessions_dir.path(), &session, at(14)).expect("inspect grace");
-        let ready = inspect(sessions_dir.path(), &session, at(15)).expect("inspect elapsed grace");
+            inspect(sessions_dir.path(), &session, at(10), &[]).expect("inspect missing marker");
+        let armed = prepare(sessions_dir.path(), &session, at(10), &[]).expect("arm grace");
+        let waiting = inspect(sessions_dir.path(), &session, at(14), &[]).expect("inspect grace");
+        let ready =
+            inspect(sessions_dir.path(), &session, at(15), &[]).expect("inspect elapsed grace");
 
         assert_eq!(
             (before, armed, waiting, ready),
@@ -260,25 +254,15 @@ mod tests {
     ) {
         let session = session();
         store::save_session_to(sessions_dir.path(), &session).expect("save paused session");
-        prepare(sessions_dir.path(), &session, at(10)).expect("arm grace");
+        prepare(sessions_dir.path(), &session, at(10), &[]).expect("arm grace");
 
         let process_started_at = at(10) + TimeDelta::seconds(process_start_offset_seconds);
-        let dry_run = inspect_with_process_start_times(
-            sessions_dir.path(),
-            &session,
-            at(15),
-            &[process_started_at],
-        )
-        .expect("inspect grace for newer process");
-        let rearmed = prepare_with_process_start_times(
-            sessions_dir.path(),
-            &session,
-            at(15),
-            &[process_started_at],
-        )
-        .expect("restart grace for newer process");
+        let dry_run = inspect(sessions_dir.path(), &session, at(15), &[process_started_at])
+            .expect("inspect grace for newer process");
+        let rearmed = prepare(sessions_dir.path(), &session, at(15), &[process_started_at])
+            .expect("restart grace for newer process");
         let waiting =
-            inspect(sessions_dir.path(), &session, at(19)).expect("inspect restarted grace");
+            inspect(sessions_dir.path(), &session, at(19), &[]).expect("inspect restarted grace");
 
         assert_eq!(
             (dry_run, rearmed, waiting),
@@ -290,7 +274,7 @@ mod tests {
     fn replaces_a_corrupt_marker_and_restarts_the_grace(sessions_dir: TempDir) {
         let session = session();
         store::save_session_to(sessions_dir.path(), &session).expect("save paused session");
-        prepare(sessions_dir.path(), &session, at(10)).expect("arm grace");
+        prepare(sessions_dir.path(), &session, at(10), &[]).expect("arm grace");
         let marker_dir = sessions_dir.path().join("paused-reap-grace");
         let marker_path = std::fs::read_dir(&marker_dir)
             .expect("read grace directory")
@@ -300,9 +284,9 @@ mod tests {
             .path();
         std::fs::write(&marker_path, "not-json").expect("corrupt grace marker");
 
-        let rearmed = prepare(sessions_dir.path(), &session, at(14)).expect("repair marker");
+        let rearmed = prepare(sessions_dir.path(), &session, at(14), &[]).expect("repair marker");
         let waiting =
-            inspect(sessions_dir.path(), &session, at(18)).expect("inspect repaired marker");
+            inspect(sessions_dir.path(), &session, at(18), &[]).expect("inspect repaired marker");
 
         assert_eq!((rearmed, waiting), (Grace::Armed, Grace::Waiting(at(19))));
     }
@@ -311,7 +295,7 @@ mod tests {
     fn stores_markers_as_regular_files_in_the_grace_directory(sessions_dir: TempDir) {
         let session = session();
         store::save_session_to(sessions_dir.path(), &session).expect("save paused session");
-        let grace = prepare(sessions_dir.path(), &session, at(10)).expect("arm grace");
+        let grace = prepare(sessions_dir.path(), &session, at(10), &[]).expect("arm grace");
         let entries = std::fs::read_dir(sessions_dir.path().join("paused-reap-grace"))
             .expect("read grace directory")
             .map(|entry| {

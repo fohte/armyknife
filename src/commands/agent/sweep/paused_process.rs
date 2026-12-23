@@ -221,7 +221,7 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                 .collect::<Vec<_>>();
 
             if dry_run {
-                match super::paused_reap_grace::inspect_with_process_start_times(
+                match super::paused_reap_grace::inspect(
                     sessions_dir,
                     session,
                     now,
@@ -256,7 +256,7 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                     }
                 }
             } else {
-                match super::paused_reap_grace::prepare_with_process_start_times(
+                match super::paused_reap_grace::prepare(
                     sessions_dir,
                     session,
                     now,
