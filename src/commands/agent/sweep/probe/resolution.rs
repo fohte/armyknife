@@ -398,12 +398,24 @@ mod tests {
     }
 
     #[rstest]
-    #[case::registry_finds_claude(false, Ok(Some(4242)), Ok(Some(4242)))]
-    #[case::missing_pane_confirms_absence(false, Ok(None), Ok(None))]
-    #[case::registry_read_failed(false, Err("registry unavailable"), Err("registry unavailable".to_string()))]
-    #[case::forked_resume_stays_unresolved(true, Ok(None), Err("Could not resolve a forked resume safely: the recorded tmux pane and a matching resume process were not found".to_string()))]
+    #[case::registry_finds_claude(
+        false,
+        "the recorded tmux pane and a matching resume process were not found",
+        Ok(Some(4242)),
+        Ok(Some(4242))
+    )]
+    #[case::missing_pane_confirms_absence(
+        false,
+        "the recorded tmux pane and a matching resume process were not found",
+        Ok(None),
+        Ok(None)
+    )]
+    #[case::registry_read_failed(false, "the recorded tmux pane and a matching resume process were not found", Err("registry unavailable"), Err("registry unavailable".to_string()))]
+    #[case::forked_resume_stays_unresolved(true, "the recorded tmux pane and a matching resume process were not found", Ok(None), Err("Could not resolve a forked resume safely: the recorded tmux pane and a matching resume process were not found".to_string()))]
+    #[case::forked_resume_without_pane_agent(true, "no agent process was found in the recorded pane", Ok(None), Err("Could not resolve a forked resume safely: no agent process was found in the recorded pane".to_string()))]
     fn resolves_a_missing_recorded_pane_after_checking_claude_registry(
         #[case] forked_resume: bool,
+        #[case] reason: &str,
         #[case] registered_pid: Result<Option<u32>, &'static str>,
         #[case] expected: Result<Option<u32>, String>,
     ) {
@@ -418,42 +430,8 @@ mod tests {
         });
 
         assert_eq!(
-            resolve_pid_without_pane_agent(
-                &session,
-                forked_resume,
-                "the recorded tmux pane and a matching resume process were not found",
-                || registered_pid.map_err(anyhow::Error::msg),
-            )
-            .map_err(|error| error.to_string()),
-            expected,
-        );
-    }
-
-    #[rstest]
-    #[case::registry_finds_agent(Ok(Some(4242)), Ok(Some(4242)))]
-    #[case::registry_has_no_agent(Ok(None), Ok(None))]
-    #[case::registry_read_failed(Err("registry unavailable"), Err("registry unavailable".to_string()))]
-    fn resolves_a_claude_session_without_an_agent_in_its_recorded_pane_from_registry(
-        #[case] registered_pid: Result<Option<u32>, &'static str>,
-        #[case] expected: Result<Option<u32>, String>,
-    ) {
-        let mut session = crate::commands::agent::test_support::deferred_stop_delegate();
-        session.engine = Engine::Claude;
-        session.tmux_info = Some(TmuxInfo {
-            session_name: "fixture".to_string(),
-            window_name: "fixture".to_string(),
-            window_index: 0,
-            pane_id: "%1".to_string(),
-            socket_path: None,
-        });
-
-        assert_eq!(
-            resolve_pid_without_pane_agent(
-                &session,
-                false,
-                "no agent process was found in the recorded pane",
-                || registered_pid.map_err(anyhow::Error::msg),
-            )
+            resolve_pid_without_pane_agent(&session, forked_resume, reason, || registered_pid
+                .map_err(anyhow::Error::msg),)
             .map_err(|error| error.to_string()),
             expected,
         );
