@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1208](https://github.com/fohte/armyknife/compare/v0.1.1207...v0.1.1208) (2026-12-23)
+
+
+### Features
+
+* **agent-watch-web:** support waiting for approval in Later ([#3011](https://github.com/fohte/armyknife/issues/3011)) ([6037f76](https://github.com/fohte/armyknife/commit/6037f7670b972d1b3d61dd1414231105d0f85656))
+
 ## [0.1.1207](https://github.com/fohte/armyknife/compare/v0.1.1206...v0.1.1207) (2026-12-23)
 
 
