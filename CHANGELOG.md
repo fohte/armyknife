@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1196](https://github.com/fohte/armyknife/compare/v0.1.1195...v0.1.1196) (2026-12-23)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** show closed pull requests in red ([#2966](https://github.com/fohte/armyknife/issues/2966)) ([2c13a63](https://github.com/fohte/armyknife/commit/2c13a633d9472f7c44a6833415ff0bdcaa87c5c9))
+
 ## [0.1.1195](https://github.com/fohte/armyknife/compare/v0.1.1194...v0.1.1195) (2026-12-23)
 
 
