@@ -111,8 +111,8 @@ const meta = {
   },
   render: (args) => <SessionInfoWithContents {...args} />,
   decorators: [
-    (Story) => (
-      <div style={{ width: 300, height: 720 }}>
+    (Story, { args }) => (
+      <div style={{ width: args.isMobile ? 390 : 300, height: 720 }}>
         <Story />
       </div>
     ),
@@ -142,13 +142,6 @@ export const PhoneContents: Story = {
       ),
     },
   },
-  decorators: [
-    (Story) => (
-      <div style={{ width: 390, height: 720 }}>
-        <Story />
-      </div>
-    ),
-  ],
 }
 
 export const EverySectionIsEmpty: Story = {
