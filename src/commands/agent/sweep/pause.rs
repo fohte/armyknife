@@ -1126,7 +1126,7 @@ mod tests {
         let probe = FakeProbe::with_multiple_pids("sess-paused-mixed", &[4242, 5252])
             .with_process_start_times(&[
                 (4242, old - TimeDelta::minutes(1)),
-                (5252, old + TimeDelta::minutes(9)),
+                (5252, old + TimeDelta::minutes(4)),
             ]);
         let first_report = sweep_impl(
             &test_dir.path,
@@ -1671,7 +1671,9 @@ mod tests {
     #[rstest]
     #[case::pending_notification(false, true, false, true, false, true)]
     #[case::dry_run_pending_notification(true, true, false, false, false, false)]
-    #[case::no_pending_notification(false, false, false, true, true, true)]
+    #[case::no_pending_notification_pid_started_before_grace_boundary(
+        false, false, false, true, true, true
+    )]
     #[case::notification_scan_failed(false, false, true, true, false, false)]
     #[case::dry_run_elapsed_grace(true, false, false, false, false, false)]
     fn paused_reaping_handles_recent_notifications(
@@ -1689,8 +1691,9 @@ mod tests {
         session.sweep_signaled = initial_sweep_signaled;
         save_session_to(&test_dir.path, &session).expect("save");
 
+        let process_started_at = now - TimeDelta::seconds(RETRY_AFTER.as_secs() as i64 + 75);
         let mut probe = FakeProbe::with_pids(&[(session_id, 4242)])
-            .with_process_start_times(&[(4242, now - TimeDelta::minutes(1))]);
+            .with_process_start_times(&[(4242, process_started_at)]);
         if has_recent_message {
             probe = probe.with_recent_notifications(&[session_id]);
         }
@@ -1865,8 +1868,10 @@ mod tests {
         make_paused_reap_grace_ready(&test_dir.path, session_id);
 
         let sender = RecordingSender::default();
-        let probe = FakeProbe::with_pids(&[(session_id, 4242)])
-            .with_process_start_times(&[(4242, now - TimeDelta::minutes(1))]);
+        let probe = FakeProbe::with_pids(&[(session_id, 4242)]).with_process_start_times(&[(
+            4242,
+            now - TimeDelta::seconds(RETRY_AFTER.as_secs() as i64 + 75),
+        )]);
         let context = PauseContext {
             sessions_dir: &test_dir.path,
             stopped_timeout: None,
@@ -1955,61 +1960,83 @@ mod tests {
     }
 
     #[rstest]
-    fn reaps_a_recently_resumed_paused_process_after_one_hook_grace(test_dir: TestDir) {
-        let now = Utc::now();
-        let updated_at = now - TimeDelta::seconds(30);
+    fn rearms_before_signaling_a_recently_resumed_paused_process(test_dir: TestDir) {
+        let marker_started_at = Utc::now();
+        let updated_at = marker_started_at - TimeDelta::minutes(1);
+        let session_id = "fixture-paused-session";
         save_session_to(
             &test_dir.path,
-            &make_session("fixture-paused-session", SessionStatus::Paused, updated_at),
+            &make_session(session_id, SessionStatus::Paused, updated_at),
         )
         .expect("save");
-
-        let sender = RecordingSender::default();
-        let probe = FakeProbe::with_pids(&[("fixture-paused-session", 4242)])
-            .with_process_start_times(&[(4242, now - TimeDelta::seconds(10))]);
-        let syncer = RecordingTmuxStatusSyncer::default();
-        let first_report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(60 * 30),
-            &sender,
-            &probe,
-            &syncer,
-            false,
-        )
-        .expect("first sweep");
-        let first_session = store::load_session_from(&test_dir.path, "fixture-paused-session")
+        let session = store::load_session_from(&test_dir.path, session_id)
             .expect("load")
             .expect("session exists");
-        make_paused_reap_grace_ready(&test_dir.path, "fixture-paused-session");
-        let second_report = sweep_impl(
-            &test_dir.path,
-            Duration::from_secs(60 * 30),
-            &sender,
-            &probe,
-            &syncer,
-            false,
-        )
-        .expect("second sweep");
+        super::super::paused_reap_grace::prepare(&test_dir.path, &session, marker_started_at)
+            .expect("arm initial grace");
+
+        let sender = RecordingSender::default();
+        let probe = FakeProbe::with_pids(&[(session_id, 4242)])
+            .with_process_start_times(&[(4242, marker_started_at + TimeDelta::seconds(1))]);
+        let syncer = RecordingTmuxStatusSyncer::default();
+        let context = PauseContext {
+            sessions_dir: &test_dir.path,
+            stopped_timeout: None,
+            sender: &sender,
+            probe: &probe,
+            syncer: &syncer,
+            dry_run: false,
+        };
+        let rearm_at = after(marker_started_at, RETRY_AFTER).expect("rearm deadline");
+        let mut rearm_report = SweepReport::default();
+        let rearm_wait = evaluate(&context, session_id, rearm_at, &mut rearm_report)
+            .expect("rearm evaluation")
+            .expect("session exists")
+            .wait;
+        let rearmed_session = store::load_session_from(&test_dir.path, session_id)
+            .expect("load")
+            .expect("session exists");
+        let signal_at = after(rearm_at, RETRY_AFTER).expect("signal deadline");
+        let mut signal_report = SweepReport::default();
+        let signal_wait = evaluate(&context, session_id, signal_at, &mut signal_report)
+            .expect("signal evaluation")
+            .expect("session exists")
+            .wait;
+        let signaled_session = store::load_session_from(&test_dir.path, session_id)
+            .expect("load")
+            .expect("session exists");
 
         assert_eq!(
             (
-                first_report,
-                first_session.sweep_signaled,
-                second_report,
+                rearm_wait,
+                rearm_report,
+                rearmed_session.sweep_signaled,
+                signal_wait,
+                signal_report,
+                signaled_session.sweep_signaled,
                 sender.calls.borrow().clone(),
             ),
             (
+                Wait {
+                    at: after(rearm_at, RETRY_AFTER),
+                    exit: None,
+                },
                 SweepReport {
                     scanned: 1,
                     active: 1,
                     ..SweepReport::default()
                 },
                 false,
+                Wait {
+                    at: after(signal_at, RETRY_AFTER),
+                    exit: Some(4242),
+                },
                 SweepReport {
                     scanned: 1,
                     signaled: 1,
                     ..SweepReport::default()
                 },
+                true,
                 vec![(4242, libc::SIGTERM)],
             ),
         );

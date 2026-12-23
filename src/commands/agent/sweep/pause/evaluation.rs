@@ -8,9 +8,7 @@ use anyhow::Result;
 use chrono::{DateTime, TimeDelta, Utc};
 
 use super::super::{SessionProbe, paused_process, pending_tasks};
-use super::{
-    RETRY_AFTER, ShutdownOutcome, SweepReport, Wait, after, confirm_paused, signal_session,
-};
+use super::{ShutdownOutcome, SweepReport, confirm_paused, signal_session};
 use crate::commands::agent::auto_pause::{self, PauseDecision};
 use crate::commands::agent::graceful_quit::GracefulQuitRequester;
 use crate::commands::agent::signal::SignalSender;

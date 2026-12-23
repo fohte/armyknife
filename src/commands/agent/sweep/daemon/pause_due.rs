@@ -233,7 +233,7 @@ mod tests {
         let appeared_at = now + TimeDelta::minutes(5);
         let appeared_process = PausedProcessProbe {
             pids: Some(vec![4242]),
-            process_started_at: HashMap::from([(4242, appeared_at)]),
+            process_started_at: HashMap::from([(4242, appeared_at - TimeDelta::minutes(2))]),
         };
         let appeared_due = daemon.schedule.take_due_pause(appeared_at);
         daemon
