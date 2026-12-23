@@ -34,7 +34,7 @@ const session: WaitCandidate = {
   reference: 'task-imaginary-plan',
   kind: 'session',
   title: 'Review an imaginary plan',
-  waitsForTask: 'waits for tq #713',
+  waitsForTask: 'waits for tq-713',
   sessionDetails: {
     title: 'Review an imaginary plan',
     category: 'in_progress',
@@ -225,7 +225,10 @@ it('groups search results by candidate type', () => {
       ),
     })),
   ).toEqual([
-    { title: 'TQ TASKS', candidateNames: ['#713 Outline a fictional feature'] },
+    {
+      title: 'TQ TASKS',
+      candidateNames: ['tq-713 Outline a fictional feature'],
+    },
     {
       title: 'ISSUES AND PRS',
       candidateNames: [
@@ -270,7 +273,7 @@ it('announces selected and unselected candidate options after a selection', asyn
       selected: row.getAttribute('aria-selected'),
     })),
   ).toEqual([
-    { name: '#713 Outline a fictional feature', selected: 'true' },
+    { name: 'tq-713 Outline a fictional feature', selected: 'true' },
     { name: 'Review an imaginary plan', selected: 'false' },
   ])
 })
@@ -316,7 +319,7 @@ it.each([
   {
     label: 'tq tasks #',
     groupName: 'TQ TASKS',
-    candidateNames: ['#713 Outline a fictional feature'],
+    candidateNames: ['tq-713 Outline a fictional feature'],
   },
   {
     label: 'Issues and PRs',
@@ -443,8 +446,8 @@ it('shows the selected conditions and the tq task receiving the blockers', () =>
   })
   expect(snapshot()).toEqual({
     summary: [
-      'Waits until PR #821 is merged and tq #713 is closed',
-      'Saved on tq #713, so both of its sessions go to Later.',
+      'Waits until PR #821 is merged and tq-713 is closed',
+      'Saved on tq-713, so both of its sessions go to Later.',
     ],
     label: 'Wait for 2⌘ ↵',
     disabled: false,
@@ -454,11 +457,11 @@ it('shows the selected conditions and the tq task receiving the blockers', () =>
 it.each([
   {
     linkedSessionCount: 1,
-    expectedLine: 'Saved on tq #713, so its session goes to Later.',
+    expectedLine: 'Saved on tq-713, so its session goes to Later.',
   },
   {
     linkedSessionCount: 3,
-    expectedLine: 'Saved on tq #713, so all 3 of its sessions go to Later.',
+    expectedLine: 'Saved on tq-713, so all 3 of its sessions go to Later.',
   },
 ])(
   'describes $linkedSessionCount linked sessions in the Later summary',
@@ -469,7 +472,7 @@ it.each([
       container.querySelectorAll('.wait-palette-summary p'),
       (line) => line.textContent,
     )
-    expect(summary).toEqual(['Waits until tq #713 is closed', expectedLine])
+    expect(summary).toEqual(['Waits until tq-713 is closed', expectedLine])
   },
 )
 
@@ -482,8 +485,8 @@ it('describes a selected session by its linked task', () => {
       (line) => line.textContent,
     )
   expect(snapshot()).toEqual([
-    'Waits until tq #713 is closed',
-    'Saved on tq #713, so both of its sessions go to Later.',
+    'Waits until tq-713 is closed',
+    'Saved on tq-713, so both of its sessions go to Later.',
   ])
 })
 
@@ -520,8 +523,8 @@ it('summarizes the same blocker reference only once', () => {
   })
   expect(snapshot()).toEqual({
     summary: [
-      'Waits until tq #713 is closed',
-      'Saved on tq #713, so both of its sessions go to Later.',
+      'Waits until tq-713 is closed',
+      'Saved on tq-713, so both of its sessions go to Later.',
     ],
     waitLabel: 'Wait for 2⌘ ↵',
   })
@@ -580,7 +583,7 @@ it('moves with arrow keys and toggles the active candidate with Space', () => {
     ],
   })
   expect(snapshot()).toEqual({
-    activeCandidateNames: ['#713 Outline a fictional feature'],
+    activeCandidateNames: ['tq-713 Outline a fictional feature'],
     inputRemainsFocused: true,
     inputActiveDescendant: activeRow.id,
     toggledCandidates: [
@@ -632,7 +635,7 @@ it('adds a search result with Space after keyboard navigation', () => {
     ],
   })
   expect(snapshot()).toEqual({
-    activeName: '#713 Outline a fictional feature',
+    activeName: 'tq-713 Outline a fictional feature',
     inputRemainsFocused: true,
     toggledCandidates: [
       { id: 'task-imaginary-plan', title: 'Outline a fictional feature' },

@@ -15,6 +15,25 @@
   font-size: 12px;
 }
 
+/* A title narrower than its minimum wraps below the clipped line. */
+.session-task-title-slot {
+  display: flex;
+  overflow: hidden;
+  height: 1.5em;
+  flex-wrap: wrap;
+  line-height: 1.5;
+}
+
+/* The title can only wrap if another item precedes it on the first line. */
+.session-task-title-slot::before {
+  content: '\200B';
+}
+
+.session-task-title-slot .session-task-title {
+  min-width: 2.5em;
+  flex: 1 1 2.5em;
+}
+
 .conversation-task-link .session-task-link-id {
   min-width: max-content;
   flex: 0 0 auto;

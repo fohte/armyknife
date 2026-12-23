@@ -7998,8 +7998,8 @@ it('renders candidate metadata and saves selected wait references', async () => 
   )
   expect(candidateRows).toEqual([
     {
-      title: '#43 Complete a sample dependency',
-      detail: 'tq task · P1 · subtask of #48 · waits until it is closed',
+      title: 'tq-43 Complete a sample dependency',
+      detail: 'tq task · P1 · subtask of tq-48 · waits until it is closed',
     },
     {
       title: 'issue #29 Track a sample concern',
@@ -8202,8 +8202,8 @@ it('omits same-task sessions from search and counts task-wide Later sessions', a
     (line) => line.textContent,
   )
   expect(summary).toEqual([
-    'Waits until tq #43 is closed',
-    'Saved on tq #41, so all 3 of its sessions go to Later.',
+    'Waits until tq-43 is closed',
+    'Saved on tq-41, so all 3 of its sessions go to Later.',
   ])
 })
 
@@ -8365,7 +8365,10 @@ it('omits resolved work and done sessions from WaitPalette candidates', async ()
   })
 })
 
-it('shows task matches after the WaitPalette search debounce', async () => {
+it.each([
+  { name: 'a title word', typed: 'sample', requested: 'sample' },
+  { name: 'the displayed task number', typed: 'tq-44', requested: '44' },
+])('shows the WaitPalette task match for $name', async (query) => {
   const candidates = {
     related: [],
     search: [
@@ -8375,6 +8378,7 @@ it('shows task matches after the WaitPalette search debounce', async () => {
         title: 'Find a sample task',
         state: 'todo',
         isResolved: false,
+        number: 44,
       },
     ],
   }
@@ -8427,7 +8431,7 @@ it('shows task matches after the WaitPalette search debounce', async () => {
   )?.set
   if (valueSetter === undefined) throw new Error('Input value setter not found')
   await act(async () => {
-    Reflect.apply(valueSetter, input, ['sample'])
+    Reflect.apply(valueSetter, input, [query.typed])
     input.dispatchEvent(new Event('input', { bubbles: true }))
     await new Promise<void>((resolve) => window.setTimeout(resolve, 200))
     await flushAsyncState()
@@ -8443,10 +8447,10 @@ it('shows task matches after the WaitPalette search debounce', async () => {
       .filter((url) => url.includes('/wait-candidates')),
   })
   expect(snapshot()).toEqual({
-    candidateTitles: ['Find a sample task'],
+    candidateTitles: ['tq-44 Find a sample task'],
     requests: [
       '/api/sessions/session-a/wait-candidates',
-      '/api/sessions/session-a/wait-candidates?q=sample',
+      `/api/sessions/session-a/wait-candidates?q=${query.requested}`,
     ],
   })
 })

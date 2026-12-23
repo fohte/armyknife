@@ -485,10 +485,10 @@ it('shows wait groups before timed Later sessions', () => {
   expect(snapshot()).toEqual({
     groups: [
       {
-        label: 'Waiting for tq #6818',
+        label: 'Waiting for tq-6818',
         targets: [
           {
-            reference: 'tq #6818',
+            reference: 'tq-6818',
             state: 'Waiting',
             href: 'https://tq.fohte.net/tasks/fixture-task-6818',
           },
@@ -595,9 +595,9 @@ it('counts aliases of the same waiting target once in its Later group', () => {
 
   expect(snapshot()).toEqual([
     {
-      label: 'Waiting for tq #42',
+      label: 'Waiting for tq-42',
       targetCount: 1,
-      targetReference: 'tq #42',
+      targetReference: 'tq-42',
       sessionTitles: ['Review the retry limit'],
       sessionCount: '1 session',
     },
@@ -1559,6 +1559,18 @@ it('removes only the filter chip that was cleared', () => {
     chips: 'Kind review×',
     visibleTitles: ['Review the changes'],
   })
+})
+
+it.each([
+  { name: 'a bare number', filterQuery: 'task:73' },
+  { name: 'a hash prefix', filterQuery: 'task:#73' },
+  { name: 'the displayed form', filterQuery: 'task:TQ-73' },
+])('labels a task filter typed with $name as tq-73', ({ filterQuery }) => {
+  renderInbox({ filterQuery })
+
+  expect(container.querySelector('.inbox-filter-chips')?.textContent).toBe(
+    'tq task tq-73×',
+  )
 })
 
 it('clears all active inbox filters from the mobile filter bar', () => {

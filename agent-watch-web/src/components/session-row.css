@@ -202,13 +202,19 @@
 .session-row-content .session-task {
   display: flex;
   min-width: 0;
+  height: 1.5em;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 5px;
+  column-gap: 0.3em;
   overflow: hidden;
+  line-height: 1.5;
 }
 
+/* A title narrower than its minimum wraps below the clipped line. */
 .session-row-content .session-task-title {
   overflow: hidden;
+  min-width: 2.5em;
+  flex: 1 1 2.5em;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

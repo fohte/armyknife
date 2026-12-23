@@ -91,7 +91,7 @@ it.each([
       popup: document.body.querySelector('.session-task-links-menu'),
     })
     expect(snapshot()).toEqual({
-      primary: 'P1 #2048 Improve request reliability',
+      primary: 'P1 tq-2048 Improve request reliability',
       count: expectedCount,
       countLabel:
         expectedCount === null
@@ -101,6 +101,50 @@ it.each([
     })
   },
 )
+
+it('hides the task title but not its number until there is room', () => {
+  act(() => {
+    root?.render(
+      <SessionTaskLinks
+        task={primaryTask}
+        tasks={[primaryTask]}
+        onOpenTasks={() => undefined}
+      />,
+    )
+  })
+
+  const link = container.querySelector<HTMLElement>('.conversation-task-link')
+  const reference = container.querySelector<HTMLElement>(
+    '.session-task-link-id',
+  )
+  const slot = container.querySelector<HTMLElement>('.session-task-title-slot')
+  const title = container.querySelector<HTMLElement>('.session-task-title')
+  if (link === null || reference === null || slot === null || title === null) {
+    throw new Error('Expected a task link')
+  }
+
+  const snapshot = (width: number) => {
+    container.style.width = `${String(width)}px`
+    return {
+      referenceVisible:
+        reference.getBoundingClientRect().right <=
+        link.getBoundingClientRect().right + 0.5,
+      titleVisible:
+        title.getBoundingClientRect().top <
+        slot.getBoundingClientRect().bottom - 1,
+    }
+  }
+  const referenceWidth = Math.ceil(reference.getBoundingClientRect().width)
+
+  expect(snapshot(referenceWidth + 15)).toEqual({
+    referenceVisible: true,
+    titleVisible: false,
+  })
+  expect(snapshot(600)).toEqual({
+    referenceVisible: true,
+    titleVisible: true,
+  })
+})
 
 it('asks to show the linked tasks when the count is clicked', () => {
   const onOpenTasks = vi.fn()

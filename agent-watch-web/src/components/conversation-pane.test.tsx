@@ -11777,7 +11777,7 @@ it('shows the task and repository label without shortening a fitting owner', () 
   })
 
   expect(snapshot()).toEqual({
-    taskId: '#2048',
+    taskId: 'tq-2048',
     taskTitle: 'Improve request reliability across several delivery paths',
     repo: 'example/long-running-service-name',
     disclosure: undefined,
@@ -11906,7 +11906,7 @@ it('shrinks task and branch labels while preserving task ID and session title', 
       sessionTitle.scrollWidth > sessionTitle.clientWidth,
   })
   expect(snapshot()).toEqual({
-    taskId: 'P1 #2048',
+    taskId: 'P1 tq-2048',
     taskIdIsVisible: true,
     taskIdIsInsideContext: true,
     taskTitleIsShortened: true,

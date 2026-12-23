@@ -12,7 +12,7 @@ function SessionTaskId({
       {priority === null || !includePriority ? null : (
         <span className="session-task-priority">P{String(priority)}</span>
       )}
-      {priority === null || !includePriority ? '' : ' '}#{String(number)}
+      {priority === null || !includePriority ? '' : ' '}tq-{String(number)}
     </span>
   )
 }
@@ -49,7 +49,9 @@ export function SessionTaskLinks({
           number={task.number}
           includePriority={showPriority}
         />{' '}
-        <span className="session-task-title">{task.title}</span>
+        <span className="session-task-title-slot">
+          <span className="session-task-title">{task.title}</span>
+        </span>
       </a>
       {additionalTaskCount > 0 ? (
         <button
