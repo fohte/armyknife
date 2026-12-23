@@ -57,7 +57,8 @@ export function SessionInfoColumn({
       ?.querySelector<HTMLElement>('.session-info')
       ?.focus({ preventScroll: true })
   }
-  // Runs a task after the focus change, when the new focus is known.
+  // Call in a later task than the blur or press: the new focus is unknown until
+  // then.
   const closeIfFocusLeft = (blurred: Element | null) => {
     const overlay = overlayRef.current
     if (
@@ -80,6 +81,45 @@ export function SessionInfoColumn({
   }
   const closeRef = useRef(closeIfFocusLeft)
   closeRef.current = closeIfFocusLeft
+  const setOpenRef = useRef(setOpen)
+  setOpenRef.current = setOpen
+
+  // Native listeners: the pull request rows are a portal from the header, so
+  // React would send their focus events there. Declared before the effect that
+  // focuses the column, which these have to see.
+  useLayoutEffect(() => {
+    const overlay = overlayRef.current
+    if (overlay === null) return
+    let lastFocused: Element | null = null
+    const onFocusIn = (event: FocusEvent) => {
+      if (event.target instanceof Element) lastFocused = event.target
+      const from = event.relatedTarget
+      if (from instanceof HTMLElement && !overlay.contains(from)) {
+        returnFocusRef.current = from
+      }
+      setOpenRef.current(true)
+    }
+    const onFocusOut = (event: FocusEvent) => {
+      const blurred = event.target instanceof Element ? event.target : null
+      window.setTimeout(() => {
+        closeRef.current(blurred)
+      })
+    }
+    // WebKit fires no focusout for a removed element.
+    const observer = new MutationObserver(() => {
+      if (latestRef.current.open && lastFocused?.isConnected === false) {
+        closeRef.current(lastFocused)
+      }
+    })
+    observer.observe(overlay, { childList: true, subtree: true })
+    overlay.addEventListener('focusin', onFocusIn)
+    overlay.addEventListener('focusout', onFocusOut)
+    return () => {
+      observer.disconnect()
+      overlay.removeEventListener('focusin', onFocusIn)
+      overlay.removeEventListener('focusout', onFocusOut)
+    }
+  }, [visible])
 
   useLayoutEffect(() => {
     const overlay = overlayRef.current
@@ -126,37 +166,57 @@ export function SessionInfoColumn({
       dismissedRef.current = false
       setHovered(false)
     }
-    // WebKit does not blur a removed element, so a press outside also closes.
+    // Closes even when no focusout told that the focus left.
     const onPointerDown = (event: PointerEvent) => {
       if (!isOutside(event.target)) return
       window.setTimeout(() => {
         closeRef.current(null)
       })
     }
+    // On the document, so handlers inside the column can claim Escape first.
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        !(event.target instanceof Node) ||
+        overlayRef.current?.contains(event.target) !== true
+      ) {
+        return
+      }
+      event.preventDefault()
+      event.stopPropagation()
+      setOpenRef.current(false)
+    }
+    // Native for the portal again: React counts entering a pull request row as
+    // leaving the column.
+    const onPointerEnter = (event: PointerEvent) => {
+      if (event.pointerType === 'touch') return
+      pointerInsideRef.current = true
+      if (!dismissedRef.current) setHovered(true)
+    }
+    const onPointerLeave = (event: PointerEvent) => {
+      if (event.pointerType === 'touch') return
+      pointerInsideRef.current = false
+      dismissedRef.current = false
+      setHovered(false)
+    }
+    const root = rootRef.current
+    root?.addEventListener('pointerenter', onPointerEnter)
+    root?.addEventListener('pointerleave', onPointerLeave)
     document.addEventListener('pointerover', onPointerOver)
     document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
     return () => {
+      root?.removeEventListener('pointerenter', onPointerEnter)
+      root?.removeEventListener('pointerleave', onPointerLeave)
       document.removeEventListener('pointerover', onPointerOver)
       document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
     }
   }, [])
 
   return (
-    <div
-      ref={rootRef}
-      className="session-info-column"
-      onPointerEnter={(event) => {
-        if (event.pointerType === 'touch') return
-        pointerInsideRef.current = true
-        if (!dismissedRef.current) setHovered(true)
-      }}
-      onPointerLeave={(event) => {
-        if (event.pointerType === 'touch') return
-        pointerInsideRef.current = false
-        dismissedRef.current = false
-        setHovered(false)
-      }}
-    >
+    <div ref={rootRef} className="session-info-column">
       <button
         type="button"
         className="session-info-dots"
@@ -186,32 +246,7 @@ export function SessionInfoColumn({
         ))}
       </button>
       {visible ? (
-        <div
-          ref={overlayRef}
-          className="session-info-overlay"
-          onFocus={(event) => {
-            const from = event.relatedTarget
-            if (
-              from instanceof HTMLElement &&
-              !event.currentTarget.contains(from)
-            ) {
-              returnFocusRef.current = from
-            }
-            setOpen(true)
-          }}
-          onBlur={(event) => {
-            const blurred = event.target
-            window.setTimeout(() => {
-              closeRef.current(blurred)
-            })
-          }}
-          onKeyDown={(event) => {
-            if (event.key !== 'Escape' || event.defaultPrevented) return
-            event.preventDefault()
-            event.stopPropagation()
-            setOpen(false)
-          }}
-        >
+        <div ref={overlayRef} className="session-info-overlay">
           {children}
         </div>
       ) : null}

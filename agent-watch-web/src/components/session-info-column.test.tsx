@@ -1,11 +1,19 @@
 import { act, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { SessionInfoColumn } from '#components/session-info-column'
 
-function ColumnHarness({ confirming }: { confirming: boolean }) {
+function ColumnHarness({
+  confirming,
+  withRow,
+}: {
+  confirming: boolean
+  withRow: boolean
+}) {
   const [open, setOpen] = useState(false)
+  const [portalTarget, setPortalTarget] = useState<HTMLDivElement | null>(null)
   const toggle = () => {
     setOpen((current) => !current)
   }
@@ -19,9 +27,23 @@ function ColumnHarness({ confirming }: { confirming: boolean }) {
         onToggle={toggle}
       >
         <aside className="session-info" tabIndex={-1}>
-          <button type="button">Row</button>
+          {withRow ? (
+            <button type="button" aria-label="Row">
+              Row
+            </button>
+          ) : null}
+          <div ref={setPortalTarget} />
         </aside>
       </SessionInfoColumn>
+      {/* The pull request rows come from outside the column like this. */}
+      {portalTarget === null
+        ? null
+        : createPortal(
+            <button type="button" aria-label="Portal row">
+              Portal row
+            </button>,
+            portalTarget,
+          )}
       {/* Stands in for the ⌘. shortcut. */}
       <button type="button" aria-label="Shortcut" onClick={toggle} />
     </>
@@ -48,9 +70,9 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function render(confirming = false) {
+function render({ confirming = false, withRow = true } = {}) {
   act(() => {
-    root.render(<ColumnHarness confirming={confirming} />)
+    root.render(<ColumnHarness confirming={confirming} withRow={withRow} />)
   })
 }
 
@@ -70,16 +92,19 @@ function run(action: () => void) {
   })
 }
 
-function pointer(type: 'pointerover' | 'pointerout', selector: string) {
+function pointer(type: 'pointerenter' | 'pointerleave') {
   run(() => {
-    element(selector).dispatchEvent(
-      new PointerEvent(type, {
-        bubbles: true,
-        pointerType: 'mouse',
-        relatedTarget: document.body,
-      }),
+    element('.session-info-column').dispatchEvent(
+      new PointerEvent(type, { pointerType: 'mouse' }),
     )
   })
+}
+
+const enter = () => {
+  pointer('pointerenter')
+}
+const leave = () => {
+  pointer('pointerleave')
 }
 
 const reply = () => element('[aria-label="Reply"]')
@@ -92,7 +117,7 @@ const shortcut = () => {
 
 function escape() {
   run(() => {
-    element('.session-info').dispatchEvent(
+    document.activeElement?.dispatchEvent(
       new KeyboardEvent('keydown', {
         key: 'Escape',
         bubbles: true,
@@ -120,9 +145,9 @@ it('shows the column under the pointer without taking the focus', () => {
   run(() => {
     reply().focus()
   })
-  pointer('pointerover', '.session-info-dots')
+  enter()
   const over = state()
-  pointer('pointerout', '.session-info-column')
+  leave()
 
   const snapshot = () => ({ over, left: state() })
   expect(snapshot()).toEqual({
@@ -152,13 +177,13 @@ it.each([
 
 it('stays closed under a resting pointer until the pointer comes back', () => {
   render()
-  pointer('pointerover', '.session-info-dots')
+  enter()
   shortcut()
   shortcut()
-  pointer('pointerover', '.session-info-dots')
+  enter()
   const resting = state().shown
-  pointer('pointerout', '.session-info-column')
-  pointer('pointerover', '.session-info-dots')
+  leave()
+  enter()
 
   const snapshot = () => ({ resting, returned: state().shown })
   expect(snapshot()).toEqual({
@@ -184,13 +209,95 @@ it('closes when the focus leaves the column', () => {
   })
 })
 
+it('keeps a focused portal row and closes from it with Escape', () => {
+  render()
+  run(() => {
+    reply().focus()
+  })
+  enter()
+  run(() => {
+    element('[aria-label="Portal row"]').focus()
+  })
+  leave()
+  const left = state().shown
+  escape()
+
+  const snapshot = () => ({ left, closed: state() })
+  expect(snapshot()).toEqual({
+    left: true,
+    closed: { shown: false, focused: 'reply' },
+  })
+})
+
+it('keeps the focus in the column when the focused row is removed', () => {
+  render()
+  shortcut()
+  run(() => {
+    element('[aria-label="Row"]').focus()
+  })
+  render({ withRow: false })
+  act(() => {
+    vi.runAllTimers()
+  })
+
+  expect(state()).toEqual({ shown: true, focused: 'column' })
+})
+
+function outside(type: 'pointerover' | 'pointerdown') {
+  run(() => {
+    document.body.dispatchEvent(
+      new PointerEvent(type, { bubbles: true, pointerType: 'mouse' }),
+    )
+  })
+}
+
+it('closes on a press outside when no focusout told that the focus left', () => {
+  render()
+  shortcut()
+  run(() => {
+    const column = element('.session-info')
+    column.addEventListener('focusout', (event) => {
+      event.stopPropagation()
+    })
+    column.blur()
+  })
+  const before = state().shown
+  outside('pointerdown')
+
+  const snapshot = () => ({ before, after: state().shown })
+  expect(snapshot()).toEqual({ before: true, after: false })
+})
+
+it('closes when the pointer shows up outside without having left', () => {
+  render()
+  enter()
+  const before = state().shown
+  outside('pointerover')
+
+  const snapshot = () => ({ before, after: state().shown })
+  expect(snapshot()).toEqual({ before: true, after: false })
+})
+
+it('stays open when the focused button gets disabled', () => {
+  render()
+  shortcut()
+  run(() => {
+    const row = element('[aria-label="Row"]')
+    row.focus()
+    row.setAttribute('disabled', '')
+    row.blur()
+  })
+
+  expect(state().shown).toBe(true)
+})
+
 it('stays shown while a confirmation from it is open', () => {
   render()
-  pointer('pointerover', '.session-info-dots')
-  render(true)
-  pointer('pointerout', '.session-info-column')
+  enter()
+  render({ confirming: true })
+  leave()
   const confirming = state().shown
-  render(false)
+  render()
 
   const snapshot = () => ({ confirming, closed: state().shown })
   expect(snapshot()).toEqual({
