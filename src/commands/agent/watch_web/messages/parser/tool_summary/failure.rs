@@ -82,7 +82,7 @@ pub(in crate::commands::agent::watch_web::messages::parser) fn denial_title_from
 ) -> Option<&'static str> {
     let output = output?.to_ascii_lowercase();
     let cause = output.split("the user said:").next().unwrap_or(&output);
-    if cause.contains("pretooluse hook") || cause.contains("hook error:") {
+    if cause.contains("pretooluse hook: ") || cause.contains("hook error: ") {
         Some("Denied by hook")
     } else if cause.contains("rejected by user")
         || cause.contains("the user doesn't want to proceed")
@@ -648,6 +648,14 @@ mod tests {
         ToolFailure::Denied {
             title: "Denied".to_string(),
             reason: Some("This Bash command requires approval: rg 'Script error:' src".to_string()),
+        }
+    )]
+    #[case::generic_denial_uses_first_line_even_with_hook_text(
+        Some("user-rejected"),
+        Some("This Bash command requires approval: rg 'PreToolUse hook' src"),
+        ToolFailure::Denied {
+            title: "Denied".to_string(),
+            reason: Some("This Bash command requires approval: rg 'PreToolUse hook' src".to_string()),
         }
     )]
     fn parses_denial_title_and_first_reason_line(
