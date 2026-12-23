@@ -23,6 +23,30 @@ it('renders a failed count separately from the summary text', () => {
   )
 })
 
+it('renders a denied operation and its reason without an output action', () => {
+  expect(
+    renderToStaticMarkup(
+      <ToolSummary
+        summary="Read ×1 · 1 failed"
+        operations={[
+          {
+            tool: 'Read',
+            failed: true,
+            failure: {
+              type: 'denied',
+              title: 'Denied by you',
+              reason: 'fixture request was declined',
+            },
+          },
+        ]}
+        open
+      />,
+    ),
+  ).toBe(
+    '<details class="chat-tool-summary" data-has-operations="true" open=""><summary><span class="chat-tool-summary-text">1 tool call</span><span class="chat-tool-summary-collapse">‹ Collapse</span></summary><ul class="chat-tool-operations"><li data-has-target="false" data-failed="true" data-denied="true"><span class="chat-tool-name">Read</span><span class="chat-tool-operation-status" role="img" aria-label="Denied">⊘</span><div class="chat-tool-failure-details"><div class="chat-tool-failure-title">Denied by you</div><div class="chat-tool-failure-reason">fixture request was declined</div></div></li></ul></details>',
+  )
+})
+
 it('renders grouped tool activity as the collapsed row', () => {
   expect(
     renderToStaticMarkup(

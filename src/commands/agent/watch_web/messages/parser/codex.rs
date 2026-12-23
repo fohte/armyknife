@@ -7,12 +7,14 @@ use serde_json::Value;
 use super::super::ChatItem;
 use super::super::ParentSession;
 use super::super::SkillSuggestion;
+use super::super::ToolFailure;
 use super::super::parser::cards::TimedCard;
 #[cfg(test)]
 use super::super::parser::cards::cards_from_sources;
 use super::super::parser::jsonl::JsonlLineBuffer;
 use super::super::parser::{
-    CodexToolSummaryRecord, codex_edited_file_paths, codex_tool_summary_record, record_timestamp,
+    CodexToolSummaryRecord, codex_edited_file_paths, codex_tool_summary_record, denied_tool_result,
+    failed_tool_result, record_timestamp,
 };
 use crate::commands::agent::store::PermissionRequestData;
 #[cfg(test)]
@@ -280,7 +282,7 @@ impl CodexParserState {
                             effects.push(CodexEffect::ToolAction(codex_tool_summary_record(
                                 name,
                                 input.as_ref(),
-                                false,
+                                None,
                             )));
                         }
                     }
@@ -296,7 +298,7 @@ impl CodexParserState {
                                 codex_tool_summary_record(
                                     &completed.name,
                                     completed.input.as_ref(),
-                                    codex_tool_failed(payload),
+                                    codex_tool_failure(payload),
                                 )
                                 .with_started_at(completed.started_at),
                             ));
@@ -307,7 +309,7 @@ impl CodexParserState {
                             effects.push(CodexEffect::ToolAction(codex_tool_summary_record(
                                 "edit_file",
                                 Some(payload),
-                                codex_tool_failed(payload),
+                                codex_tool_failure(payload),
                             )));
                         } else {
                             effects.push(CodexEffect::EditedFiles(codex_edited_file_paths(
@@ -347,8 +349,12 @@ impl CodexParserState {
                     || failed_task_complete;
                 for pending in self.pending_tool_calls.drain(..) {
                     effects.push(CodexEffect::ToolAction(
-                        codex_tool_summary_record(&pending.name, pending.input.as_ref(), failed)
-                            .with_started_at(pending.started_at),
+                        codex_tool_summary_record(
+                            &pending.name,
+                            pending.input.as_ref(),
+                            failed.then(|| failed_tool_result(None, None)),
+                        )
+                        .with_started_at(pending.started_at),
                     ));
                 }
                 if failed_task_complete {
@@ -377,7 +383,7 @@ impl CodexParserState {
                             effects.push(CodexEffect::ToolAction(codex_tool_summary_record(
                                 item.get("type").and_then(Value::as_str).unwrap_or_default(),
                                 Some(item),
-                                codex_tool_failed(item),
+                                codex_tool_failure(item),
                             )));
                         }
                     }
@@ -389,7 +395,7 @@ impl CodexParserState {
                             effects.push(CodexEffect::ToolAction(codex_tool_summary_record(
                                 item_type,
                                 Some(item),
-                                codex_tool_failed(item),
+                                codex_tool_failure(item),
                             )));
                         } else {
                             effects.push(CodexEffect::EditedFiles(codex_edited_file_paths(
@@ -415,21 +421,94 @@ struct PendingTool {
     started_at: Option<DateTime<Utc>>,
 }
 
-fn codex_tool_failed(result: &Value) -> bool {
+fn codex_tool_failure(result: &Value) -> Option<ToolFailure> {
+    let output = codex_tool_output(result);
+    if output
+        .as_deref()
+        .is_some_and(|output| first_output_line(output).starts_with("Script completed"))
+    {
+        return None;
+    }
     let values = [Some(result), result.get("output")];
-    values.into_iter().flatten().any(|value| {
-        ["is_error", "isError", "failed"]
+    let status = values
+        .into_iter()
+        .flatten()
+        .find_map(|value| value.get("status").and_then(Value::as_str));
+    let failed = output
+        .as_deref()
+        .is_some_and(|output| first_output_line(output).starts_with("Script failed"))
+        || values.into_iter().flatten().any(|value| {
+            ["is_error", "isError", "failed"]
+                .into_iter()
+                .any(|key| value.get(key).and_then(Value::as_bool) == Some(true))
+                || value
+                    .get("exit_code")
+                    .and_then(Value::as_i64)
+                    .is_some_and(|exit_code| exit_code != 0)
+                || value
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .is_some_and(|status| {
+                        matches!(status, "failed" | "error" | "aborted" | "declined")
+                    })
+        });
+    if !failed {
+        return None;
+    }
+    let denied = status == Some("declined")
+        || output.as_deref().is_some_and(|output| {
+            let lower = output.to_ascii_lowercase();
+            lower.contains("pretooluse hook")
+                || lower.contains("hook error:")
+                || lower.contains("rejected by user")
+                || lower.contains("rejected from watch-web")
+        });
+    Some(if denied {
+        denied_tool_result(None, output.as_deref())
+    } else {
+        let exit_code = values
             .into_iter()
-            .any(|key| value.get(key).and_then(Value::as_bool) == Some(true))
-            || value
-                .get("exit_code")
-                .and_then(Value::as_i64)
-                .is_some_and(|exit_code| exit_code != 0)
-            || value
-                .get("status")
-                .and_then(Value::as_str)
-                .is_some_and(|status| matches!(status, "failed" | "error" | "aborted"))
+            .flatten()
+            .find_map(|value| value.get("exit_code").and_then(Value::as_i64));
+        failed_tool_result(output.as_deref(), exit_code)
     })
+}
+
+fn codex_tool_output(result: &Value) -> Option<String> {
+    for candidate in [
+        result.get("output"),
+        result.get("aggregated_output"),
+        result.get("content"),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if let Some(text) = candidate.as_str() {
+            return Some(text.to_owned());
+        }
+        let text_value = candidate.get("text").unwrap_or(candidate);
+        if let Some(text) = text_value.as_str() {
+            return Some(text.to_owned());
+        }
+        if let Some(items) = text_value.as_array() {
+            let text = items
+                .iter()
+                .filter_map(|item| {
+                    item.as_str()
+                        .or_else(|| item.get("text").and_then(Value::as_str))
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            if !text.is_empty() {
+                return Some(text);
+            }
+        }
+    }
+    None
+}
+
+fn first_output_line(output: &str) -> &str {
+    output.lines().next().unwrap_or_default().trim()
 }
 
 fn reasoning_summary_text(item: &Value) -> Option<String> {
@@ -503,8 +582,8 @@ mod tests {
         WatchWebQueuedAttachment, WatchWebQueuedPrompt,
     };
     use crate::commands::agent::watch_web::messages::{
-        ChatItem, EventKind, ParentSession, PeerDirection, SkillSuggestion, ToolGroupItem,
-        ToolOperation, UserContentPart, queued_prompt,
+        ChatItem, EventKind, ParentSession, PeerDirection, SkillSuggestion, ToolFailure,
+        ToolGroupItem, ToolOperation, UserContentPart, queued_prompt,
     };
 
     #[rstest]
@@ -556,6 +635,7 @@ mod tests {
                     tool: "Read".to_string(),
                     target: Some("src/fixture.rs".to_string()),
                     failed: false,
+                    failure: None,
                 }],
                 items: vec![
                     ToolGroupItem::Thinking {
@@ -566,6 +646,7 @@ mod tests {
                         tool: "Read".to_string(),
                         target: Some("src/fixture.rs".to_string()),
                         failed: false,
+                        failure: None,
                     },
                 ],
                 timestamp: Some("2026-06-01T12:00:00+00:00".to_string()),
@@ -1550,7 +1631,7 @@ mod tests {
     fn marks_failed_custom_tool_call_outputs() {
         let transcript = indoc! {r#"
             {"type":"response_item","timestamp":"2026-06-01T12:00:00Z","payload":{"type":"custom_tool_call","call_id":"fixture-call-id","name":"exec","input":"false"}}
-            {"type":"response_item","timestamp":"2026-06-01T12:00:30Z","payload":{"type":"custom_tool_call_output","call_id":"fixture-call-id","output":"fixture failure","is_error":true}}
+            {"type":"response_item","timestamp":"2026-06-01T12:00:30Z","payload":{"type":"custom_tool_call_output","call_id":"fixture-call-id","is_error":true}}
         "#};
 
         assert_eq!(
@@ -1560,6 +1641,88 @@ mod tests {
                 operations: vec![operation_with_failure("exec", Some("false"), true)],
                 timestamp: Some("2026-06-01T12:00:00+00:00".to_string()),
             }]
+        );
+    }
+
+    #[rstest]
+    #[case::script_failed(
+        indoc! {r#"
+            {"type":"response_item","payload":{"type":"custom_tool_call","call_id":"fixture-call","name":"exec","input":"echo fixture"}}
+            {"type":"response_item","timestamp":"2030-01-02T03:04:05Z","payload":{"type":"custom_tool_call_output","call_id":"fixture-call","output":{"text":["Script failed","Wall time 1s","Script error:","SyntaxError: invalid fixture"]}}}
+        "#},
+        Some(ToolFailure::Failed {
+            title: "Failed".to_string(),
+            reason: Some("SyntaxError: invalid fixture".to_string()),
+            output: Some(indoc! {r#"
+                Script failed
+                Wall time 1s
+                Script error:
+                SyntaxError: invalid fixture
+            "#}.trim_end().to_string()),
+        }),
+    )]
+    #[case::script_completed_keeps_inner_exit_code_successful(
+        indoc! {r#"
+            {"type":"response_item","payload":{"type":"custom_tool_call","call_id":"fixture-call","name":"exec","input":"echo fixture"}}
+            {"type":"response_item","timestamp":"2030-01-02T03:04:05Z","payload":{"type":"custom_tool_call_output","call_id":"fixture-call","output":{"text":["Script completed","Wall time 1s"],"exit_code":9}}}
+        "#},
+        None,
+    )]
+    #[case::hook_denial(
+        indoc! {r#"
+            {"type":"response_item","payload":{"type":"custom_tool_call","call_id":"fixture-call","name":"exec","input":"echo fixture"}}
+            {"type":"response_item","timestamp":"2030-01-02T03:04:05Z","payload":{"type":"custom_tool_call_output","call_id":"fixture-call","output":{"text":["Script failed","Script error:","Command blocked by PreToolUse hook: fixture rule denied it. Command: echo fixture"]}}}
+        "#},
+        Some(ToolFailure::Denied {
+            title: "Denied by hook".to_string(),
+            reason: Some("fixture rule denied it".to_string()),
+        }),
+    )]
+    fn interprets_custom_tool_script_results(
+        #[case] transcript: &str,
+        #[case] failure: Option<ToolFailure>,
+    ) {
+        let failed = failure.is_some();
+        let expected_summary = if failed {
+            "exec ×1 · 1 failed"
+        } else {
+            "exec ×1"
+        };
+        let expected = vec![ChatItem::ToolSummary {
+            summary: expected_summary.to_string(),
+            operations: vec![ToolOperation {
+                tool: "exec".to_string(),
+                target: Some("echo fixture".to_string()),
+                failed,
+                failure,
+            }],
+            timestamp: Some("2030-01-02T03:04:05+00:00".to_string()),
+        }];
+
+        assert_eq!(parse(Cursor::new(transcript), None).unwrap(), expected);
+    }
+
+    #[test]
+    fn marks_declined_command_execution_as_denied() {
+        let transcript = indoc! {r#"
+            {"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","command":"echo fixture","status":"declined"}}}
+        "#};
+
+        assert_eq!(
+            parse(Cursor::new(transcript), None).unwrap(),
+            vec![ChatItem::ToolSummary {
+                summary: "CommandExecution ×1 · 1 failed".to_string(),
+                operations: vec![ToolOperation {
+                    tool: "CommandExecution".to_string(),
+                    target: Some("echo fixture".to_string()),
+                    failed: true,
+                    failure: Some(ToolFailure::Denied {
+                        title: "Denied".to_string(),
+                        reason: None,
+                    }),
+                }],
+                timestamp: None,
+            }],
         );
     }
 
@@ -1886,6 +2049,11 @@ mod tests {
             tool: tool.to_string(),
             target: target.map(str::to_owned),
             failed,
+            failure: failed.then(|| ToolFailure::Failed {
+                title: "Failed".to_string(),
+                reason: None,
+                output: None,
+            }),
         }
     }
 }

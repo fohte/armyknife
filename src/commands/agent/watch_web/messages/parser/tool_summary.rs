@@ -2,7 +2,7 @@ use std::path::Path;
 
 use chrono::{DateTime, Utc};
 
-use super::super::{ChatItem, ToolGroupItem, ToolOperation};
+use super::super::{ChatItem, ToolFailure, ToolGroupItem, ToolOperation};
 
 #[derive(Clone, Default)]
 pub(in crate::commands::agent::watch_web::messages) struct ToolSummary {
@@ -23,17 +23,34 @@ impl ToolSummary {
         failed: bool,
         started_at: Option<DateTime<Utc>>,
     ) {
+        self.record_failure(
+            name,
+            input,
+            failed.then(|| failed_tool_result(None, None)),
+            started_at,
+        );
+    }
+
+    pub(super) fn record_failure(
+        &mut self,
+        name: &str,
+        input: Option<&serde_json::Value>,
+        failure: Option<ToolFailure>,
+        started_at: Option<DateTime<Utc>>,
+    ) {
         self.actions += 1;
         let operation = ToolOperation {
             tool: name.to_owned(),
             target: operation_target(name, input),
-            failed,
+            failed: failure.is_some(),
+            failure: failure.clone(),
         };
         self.push_group_item(
             ToolGroupItem::ToolUse {
                 tool: operation.tool.clone(),
                 target: operation.target.clone(),
                 failed: operation.failed,
+                failure: operation.failure.clone(),
             },
             started_at,
         );
@@ -59,6 +76,7 @@ impl ToolSummary {
                 tool: action.operation.tool.clone(),
                 target: action.operation.target.clone(),
                 failed: action.operation.failed,
+                failure: action.operation.failure.clone(),
             },
             action.started_at.or(record_timestamp),
         );
@@ -180,12 +198,17 @@ impl ToolSummary {
         } else {
             format!("{} · {failed_count} failed", summary_parts.join(separator))
         };
-        let operations = std::mem::take(&mut self.operations);
+        let mut operations = std::mem::take(&mut self.operations);
         let group_items = std::mem::take(&mut self.group_items);
-        if group_items
+        let has_thoughts = group_items
             .iter()
-            .any(|item| matches!(item, ToolGroupItem::Thinking { .. }))
-        {
+            .any(|item| matches!(item, ToolGroupItem::Thinking { .. }));
+        if has_thoughts {
+            // The same calls are represented in both arrays for thought groups.
+            // Keep result text in the rendered items only.
+            for operation in &mut operations {
+                operation.failure = None;
+            }
             items.push(ChatItem::ToolSummaryWithThinking {
                 summary,
                 operations,
@@ -221,7 +244,7 @@ impl CodexToolSummaryRecord {
 pub(super) fn codex_tool_summary_record(
     name: &str,
     detail: Option<&serde_json::Value>,
-    failed: bool,
+    failure: Option<ToolFailure>,
 ) -> CodexToolSummaryRecord {
     let tool = if matches!(name, "McpToolCall" | "mcpToolCall") {
         detail
@@ -235,11 +258,169 @@ pub(super) fn codex_tool_summary_record(
         operation: ToolOperation {
             tool: tool.to_owned(),
             target: operation_target(tool, detail),
-            failed,
+            failed: failure.is_some(),
+            failure,
         },
         edited_files: codex_edited_file_paths(name, detail),
         started_at: None,
     }
+}
+
+pub(super) fn failed_tool_result(output: Option<&str>, exit_code: Option<i64>) -> ToolFailure {
+    let output = output.filter(|text| !text.trim().is_empty());
+    let exit_code = exit_code.or_else(|| output.and_then(output_exit_code));
+    let timed_out = output.and_then(timeout_reason);
+    let title = exit_code
+        .map(|code| format!("Exit {code}"))
+        .or_else(|| timed_out.is_some().then(|| "Timed out".to_owned()))
+        .unwrap_or_else(|| "Failed".to_owned());
+    let reason = timed_out
+        .clone()
+        .or_else(|| output.and_then(tool_use_error_reason))
+        .or_else(|| output.and_then(script_error_reason).map(str::to_owned))
+        .or_else(|| output.and_then(first_error_line).map(str::to_owned))
+        .or_else(|| output.and_then(last_non_empty_line).map(str::to_owned));
+    ToolFailure::Failed {
+        title,
+        reason,
+        output: output.map(str::to_owned),
+    }
+}
+
+fn output_exit_code(output: &str) -> Option<i64> {
+    let first_line = first_non_empty_line(output)?;
+    strip_prefix_ci(first_line, "Exit code ")?.parse().ok()
+}
+
+pub(super) fn denied_tool_result(kind: Option<&str>, output: Option<&str>) -> ToolFailure {
+    let output = output.filter(|text| !text.trim().is_empty());
+    let title = match kind {
+        Some("permission-rule")
+            if output.is_some_and(|text| {
+                text.to_ascii_lowercase()
+                    .contains("rejected from watch-web")
+            }) =>
+        {
+            "Denied by you"
+        }
+        Some("permission-rule") => "Denied by hook",
+        Some("automode-blocked" | "automode-unavailable") => "Denied by auto mode",
+        Some("user-rejected") => "Denied by you",
+        None => denial_title_from_output(output).unwrap_or("Denied"),
+        _ => "Denied",
+    };
+    let reason = match kind {
+        Some("permission-rule") => output.and_then(|text| after_ci(text, "hook error: ")),
+        Some("automode-blocked") => output.and_then(|text| {
+            after_ci(text, "Reason: ").map(|reason| {
+                reason
+                    .split(" If you have other tasks")
+                    .next()
+                    .unwrap_or(reason)
+            })
+        }),
+        Some("automode-unavailable") => output.and_then(first_non_empty_line),
+        Some("user-rejected") => output.and_then(|text| after_ci(text, "the user said:")),
+        None => output.and_then(denial_reason_from_output),
+        _ => output.and_then(first_non_empty_line),
+    }
+    .and_then(first_non_empty_line)
+    .map(str::to_owned);
+    ToolFailure::Denied {
+        title: title.to_owned(),
+        reason,
+    }
+}
+
+fn denial_title_from_output(output: Option<&str>) -> Option<&'static str> {
+    let output = output?.to_ascii_lowercase();
+    if output.contains("pretooluse hook") || output.contains("hook error:") {
+        Some("Denied by hook")
+    } else if output.contains("rejected by user")
+        || output.contains("the user doesn't want to proceed")
+        || output.contains("rejected from watch-web")
+    {
+        Some("Denied by you")
+    } else {
+        None
+    }
+}
+
+fn denial_reason_from_output(output: &str) -> Option<&str> {
+    if let Some(reason) = after_ci(output, "hook error: ") {
+        return Some(reason);
+    }
+    if let Some(reason) = after_ci(output, "PreToolUse hook: ") {
+        return Some(trim_codex_denial_suffix(reason));
+    }
+    if let Some(reason) = after_ci(output, "the user said:") {
+        return Some(reason);
+    }
+    let first_line = first_non_empty_line(output)?;
+    if let Some(reason) = script_error_reason(output) {
+        return Some(reason);
+    }
+    Some(first_line)
+}
+
+fn script_error_reason(output: &str) -> Option<&str> {
+    let error = after_ci(output, "Script error:")?;
+    first_non_empty_line(error)
+}
+
+fn trim_codex_denial_suffix(reason: &str) -> &str {
+    [". Command: ", ". Tool: "]
+        .into_iter()
+        .filter_map(|separator| reason.find(separator))
+        .min()
+        .map_or(reason, |index| &reason[..index])
+}
+
+fn timeout_reason(output: &str) -> Option<String> {
+    let line = first_non_empty_line(output)?;
+    let reason = strip_prefix_ci(line, "Command timed out after ")?;
+    Some(format!("after {reason}"))
+}
+
+fn tool_use_error_reason(output: &str) -> Option<&str> {
+    let start = output.find("<tool_use_error>")? + "<tool_use_error>".len();
+    let end = output[start..].find("</tool_use_error>")? + start;
+    let inner = &output[start..end];
+    first_non_empty_line(inner)
+}
+
+fn first_error_line(output: &str) -> Option<&str> {
+    output.lines().map(str::trim).find(|line| {
+        let lower = line.to_ascii_lowercase();
+        !line.is_empty()
+            && !lower.contains("0 failed")
+            && ["error", "failed", "fatal", "panic"]
+                .iter()
+                .any(|word| lower.contains(word))
+    })
+}
+
+fn first_non_empty_line(text: &str) -> Option<&str> {
+    text.lines().map(str::trim).find(|line| !line.is_empty())
+}
+
+fn last_non_empty_line(text: &str) -> Option<&str> {
+    text.lines()
+        .map(str::trim)
+        .rev()
+        .find(|line| !line.is_empty())
+}
+
+fn strip_prefix_ci<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    text.get(..prefix.len())
+        .filter(|start| start.eq_ignore_ascii_case(prefix))
+        .map(|_| text[prefix.len()..].trim_start())
+}
+
+fn after_ci<'a>(text: &'a str, marker: &str) -> Option<&'a str> {
+    let lower = text.to_ascii_lowercase();
+    let start = lower.find(&marker.to_ascii_lowercase())? + marker.len();
+    Some(text[start..].trim())
 }
 
 pub(super) fn codex_edited_file_paths(
@@ -364,11 +545,14 @@ pub(super) fn tool_target(name: &str, input: Option<&serde_json::Value>) -> Opti
 #[cfg(test)]
 mod tests {
     use chrono::{DateTime, Utc};
+    use indoc::indoc;
     use rstest::rstest;
     use serde_json::json;
 
-    use super::{ToolSummary, operation_target};
-    use crate::commands::agent::watch_web::messages::{ChatItem, ToolGroupItem, ToolOperation};
+    use super::{ToolSummary, denied_tool_result, failed_tool_result, operation_target};
+    use crate::commands::agent::watch_web::messages::{
+        ChatItem, ToolFailure, ToolGroupItem, ToolOperation,
+    };
 
     fn time(value: &str) -> DateTime<Utc> {
         value.parse().unwrap()
@@ -412,11 +596,13 @@ mod tests {
                         tool: "Read".to_string(),
                         target: None,
                         failed: false,
+                        failure: None,
                     },
                     ToolOperation {
                         tool: "Grep".to_string(),
                         target: None,
                         failed: false,
+                        failure: None,
                     },
                 ],
                 timestamp: expected.map(str::to_string),
@@ -446,6 +632,7 @@ mod tests {
                     tool: "Read".to_string(),
                     target: None,
                     failed: false,
+                    failure: None,
                 }],
                 timestamp: Some("2026-06-01T12:05:00+00:00".to_string()),
             }]
@@ -474,6 +661,7 @@ mod tests {
                     tool: "Read".to_string(),
                     target: None,
                     failed: false,
+                    failure: None,
                 }],
                 timestamp: Some("2026-06-01T12:00:00+00:00".to_string()),
             }]
@@ -501,6 +689,7 @@ mod tests {
                         tool: "Read".to_string(),
                         target: None,
                         failed: false,
+                        failure: None,
                     })
                     .collect(),
                 timestamp: None,
@@ -541,36 +730,43 @@ mod tests {
                         tool: "Edit".to_string(),
                         target: Some("src/queue.rs".to_string()),
                         failed: false,
+                        failure: None,
                     },
                     ToolOperation {
                         tool: "Edit".to_string(),
                         target: Some("src/mod.rs".to_string()),
                         failed: false,
+                        failure: None,
                     },
                     ToolOperation {
                         tool: "Read".to_string(),
                         target: None,
                         failed: false,
+                        failure: None,
                     },
                     ToolOperation {
                         tool: "Read".to_string(),
                         target: None,
                         failed: false,
+                        failure: None,
                     },
                     ToolOperation {
                         tool: "Read".to_string(),
                         target: None,
                         failed: false,
+                        failure: None,
                     },
                     ToolOperation {
                         tool: "Grep".to_string(),
                         target: None,
                         failed: false,
+                        failure: None,
                     },
                     ToolOperation {
                         tool: "Bash".to_string(),
                         target: None,
                         failed: true,
+                        failure: Some(super::failed_tool_result(None, None)),
                     },
                 ],
                 timestamp: None,
@@ -599,10 +795,116 @@ mod tests {
                     tool: "Bash".to_string(),
                     target: Some("printf 'failed'".to_string()),
                     failed: false,
+                    failure: None,
                 }],
                 timestamp: None,
             }],
         );
+    }
+
+    #[rstest]
+    #[case::exit_code(
+        Some("Exit code 3\nfixture command failed"),
+        None,
+        ToolFailure::Failed {
+            title: "Exit 3".to_string(),
+            reason: Some("fixture command failed".to_string()),
+            output: Some("Exit code 3\nfixture command failed".to_string()),
+        }
+    )]
+    #[case::timeout(
+        Some("Command timed out after 30 seconds\nwaiting for fixture"),
+        None,
+        ToolFailure::Failed {
+            title: "Timed out".to_string(),
+            reason: Some("after 30 seconds".to_string()),
+            output: Some("Command timed out after 30 seconds\nwaiting for fixture".to_string()),
+        }
+    )]
+    #[case::tool_use_error(
+        Some(indoc! {r#"
+            <tool_use_error>fixture permission error
+            additional detail</tool_use_error>
+        "#}),
+        None,
+        ToolFailure::Failed {
+            title: "Failed".to_string(),
+            reason: Some("fixture permission error".to_string()),
+            output: Some(indoc! {r#"
+                <tool_use_error>fixture permission error
+                additional detail</tool_use_error>
+            "#}.to_string()),
+        }
+    )]
+    #[case::skip_zero_failure_count_and_use_last_line(
+        Some(indoc!("\
+            0 failed, 2 passed
+            fixture completed with notes
+        ")),
+        None,
+        ToolFailure::Failed {
+            title: "Failed".to_string(),
+            reason: Some("fixture completed with notes".to_string()),
+            output: Some(indoc! {r#"
+                0 failed, 2 passed
+                fixture completed with notes
+            "#}.to_string()),
+        }
+    )]
+    fn parses_failure_title_reason_and_output(
+        #[case] output: Option<&str>,
+        #[case] exit_code: Option<i64>,
+        #[case] expected: ToolFailure,
+    ) {
+        assert_eq!(failed_tool_result(output, exit_code), expected);
+    }
+
+    #[rstest]
+    #[case::hook(
+        Some("permission-rule"),
+        Some("PreToolUse:Bash hook error: fixture rule denied the command"),
+        ToolFailure::Denied {
+            title: "Denied by hook".to_string(),
+            reason: Some("fixture rule denied the command".to_string()),
+        }
+    )]
+    #[case::auto_mode(
+        Some("automode-blocked"),
+        Some("Permission was denied. Reason: fixture policy blocked the command. If you have other tasks, continue."),
+        ToolFailure::Denied {
+            title: "Denied by auto mode".to_string(),
+            reason: Some("fixture policy blocked the command.".to_string()),
+        }
+    )]
+    #[case::user(
+        Some("user-rejected"),
+        Some(indoc! {r#"
+            The user doesn't want to proceed. To tell you how to proceed, the user said:
+            Please inspect the fixture first.
+        "#}),
+        ToolFailure::Denied {
+            title: "Denied by you".to_string(),
+            reason: Some("Please inspect the fixture first.".to_string()),
+        }
+    )]
+    #[case::codex_hook(
+        None,
+        Some(indoc! {r#"
+            Script failed
+            Script error:
+            Command blocked by PreToolUse hook: fixture policy denied it. Command: echo fixture
+        "#}),
+        ToolFailure::Denied {
+            title: "Denied by hook".to_string(),
+            reason: Some("fixture policy denied it".to_string()),
+        }
+    )]
+    fn parses_denial_title_and_first_reason_line(
+        #[case] kind: Option<&str>,
+        #[case] output: Option<&str>,
+        #[case] expected: ToolFailure,
+    ) {
+        assert_eq!(denied_tool_result(kind, output), expected);
     }
 
     #[test]
@@ -659,6 +961,7 @@ mod tests {
                     tool: "Read".to_string(),
                     target: None,
                     failed: false,
+                    failure: None,
                 }],
                 items: vec![
                     ToolGroupItem::Thinking {
@@ -669,6 +972,53 @@ mod tests {
                         tool: "Read".to_string(),
                         target: None,
                         failed: false,
+                        failure: None,
+                    },
+                ],
+                timestamp: None,
+            }],
+        );
+    }
+
+    #[test]
+    fn keeps_failure_output_once_in_thought_group_items() {
+        let failure = ToolFailure::Failed {
+            title: "Exit 3".to_string(),
+            reason: Some("fixture command failed".to_string()),
+            output: Some("Exit code 3\nfixture command failed".to_string()),
+        };
+        let mut summary = ToolSummary::default();
+        summary.record_thinking("Review the fixture.".to_string(), None, None);
+        summary.record_failure(
+            "Bash",
+            Some(&json!({"command": "echo fixture"})),
+            Some(failure.clone()),
+            None,
+        );
+        let mut items = Vec::new();
+
+        summary.flush_into(&mut items);
+
+        assert_eq!(
+            items,
+            vec![ChatItem::ToolSummaryWithThinking {
+                summary: "Thought ×1 · Bash ×1 · 1 failed".to_string(),
+                operations: vec![ToolOperation {
+                    tool: "Bash".to_string(),
+                    target: Some("echo fixture".to_string()),
+                    failed: true,
+                    failure: None,
+                }],
+                items: vec![
+                    ToolGroupItem::Thinking {
+                        text: "Review the fixture.".to_string(),
+                        thinking_duration_ms: None,
+                    },
+                    ToolGroupItem::ToolUse {
+                        tool: "Bash".to_string(),
+                        target: Some("echo fixture".to_string()),
+                        failed: true,
+                        failure: Some(failure),
                     },
                 ],
                 timestamp: None,

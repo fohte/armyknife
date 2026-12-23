@@ -130,6 +130,56 @@ function getPhoneExpansionButtonState(container: HTMLDivElement) {
   }
 }
 
+function getOutputOpenState(
+  container: HTMLDivElement,
+  button: HTMLButtonElement,
+) {
+  const region = container.querySelector<HTMLPreElement>(
+    '[role="region"][aria-label="Output"]',
+  )
+  return {
+    buttonText: button.textContent,
+    expanded: button.getAttribute('aria-expanded'),
+    output: region?.textContent ?? null,
+    atEnd:
+      region !== null &&
+      region.scrollTop + region.clientHeight >= region.scrollHeight - 1,
+    maxHeight: region === null ? null : getComputedStyle(region).maxHeight,
+  }
+}
+
+function getOutputClosedState(
+  container: HTMLDivElement,
+  button: HTMLButtonElement,
+) {
+  return {
+    buttonText: button.textContent,
+    expanded: button.getAttribute('aria-expanded'),
+    outputHidden:
+      container.querySelector<HTMLPreElement>('[aria-label="Output"]')
+        ?.hidden ?? null,
+  }
+}
+
+function getPhoneOutputLayout(container: HTMLDivElement) {
+  const details = container.querySelector<HTMLElement>(
+    '.chat-tool-failure-details',
+  )
+  const region = container.querySelector<HTMLElement>('[aria-label="Output"]')
+  return {
+    outputFillsFailureDetails:
+      details !== null &&
+      region !== null &&
+      region.getBoundingClientRect().width ===
+        details.getBoundingClientRect().width,
+    maxHeight: region === null ? null : getComputedStyle(region).maxHeight,
+    toggleHeight:
+      container
+        .querySelector<HTMLElement>('.chat-tool-output-toggle')
+        ?.getBoundingClientRect().height ?? null,
+  }
+}
+
 function getToolNameColumnWidths(container: HTMLDivElement) {
   return [
     ...container.querySelectorAll('.chat-tool-operations .chat-tool-name'),
@@ -228,6 +278,90 @@ it('recognizes the supported shell command tool names', () => {
     { tool: 'commandExecution', codeCommand: 'true' },
     { tool: 'Read', codeCommand: null },
   ])
+})
+
+it('opens the failed output at its end and closes it from the same button', async () => {
+  const output = Array.from(
+    { length: 40 },
+    (_, index) => `fixture line ${String(index + 1)}`,
+  ).join('\n')
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ToolSummary
+        summary="Bash ×1 · 1 failed"
+        operations={[
+          {
+            tool: 'Bash',
+            failed: true,
+            failure: {
+              type: 'failed',
+              title: 'Failed',
+              reason: 'fixture command reported an error',
+              output,
+            },
+          },
+        ]}
+        open
+      />,
+    )
+  })
+
+  const button = container.querySelector<HTMLButtonElement>(
+    '.chat-tool-output-toggle',
+  )
+  if (button === null) throw new Error('Expected an output toggle')
+
+  await act(async () => userEvent.click(button))
+
+  expect(getOutputOpenState(container, button)).toEqual({
+    buttonText: 'Hide output',
+    expanded: 'true',
+    output,
+    atEnd: true,
+    maxHeight: '320px',
+  })
+
+  await act(async () => userEvent.click(button))
+
+  expect(getOutputClosedState(container, button)).toEqual({
+    buttonText: 'Show output',
+    expanded: 'false',
+    outputHidden: true,
+  })
+})
+
+it('uses the phone output height and full row width', () => {
+  container.className = 'conversation-pane'
+  container.dataset.mobile = 'true'
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ToolSummary
+        summary="Read ×1 · 1 failed"
+        operations={[
+          {
+            tool: 'Read',
+            failed: true,
+            failure: {
+              type: 'failed',
+              title: 'Timed out',
+              reason: 'after 30 seconds',
+              output: 'Command timed out after 30 seconds',
+            },
+          },
+        ]}
+        open
+        openOutput
+      />,
+    )
+  })
+
+  expect(getPhoneOutputLayout(container)).toEqual({
+    outputFillsFailureDetails: true,
+    maxHeight: '280px',
+    toggleHeight: 44,
+  })
 })
 
 it('keeps exec input intact and uses JavaScript highlighting for it', () => {

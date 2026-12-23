@@ -1,9 +1,16 @@
 import '#components/tool-summary.css'
 
-import { type ReactNode, useState } from 'react'
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react'
 
 import { SyntaxCodeBlock } from '#components/syntax-code-block'
-import type { ToolGroupItem, ToolOperation } from '#types'
+import type { ToolFailure, ToolGroupItem, ToolOperation } from '#types'
 
 type ToolSummaryOperation = Omit<ToolOperation, 'target'> & {
   target?: string | null
@@ -40,6 +47,7 @@ type ToolSummaryProps = {
   openThoughts?: boolean
   showOperationStatus?: boolean
   showAllCommandLines?: boolean
+  openOutput?: boolean
 }
 
 type ToolOperationRowProps = {
@@ -48,6 +56,7 @@ type ToolOperationRowProps = {
   showOperationStatus: boolean
   isOpen: boolean
   showAllCommandLines: boolean
+  openOutput: boolean
 }
 
 function CodeTarget({
@@ -101,6 +110,7 @@ function ToolOperationRow({
   showOperationStatus,
   isOpen,
   showAllCommandLines,
+  openOutput,
 }: ToolOperationRowProps) {
   const target =
     typeof operation.target === 'string' && operation.target.length > 0
@@ -108,10 +118,23 @@ function ToolOperationRow({
       : undefined
   const hasTarget = target !== undefined
   const codeLanguage = codeToolLanguages.get(operation.tool)
+  const failure = operation.failure
+  const isDenied = failure?.type === 'denied'
+  const [outputOpen, setOutputOpen] = useState(openOutput)
+  const outputId = useId()
+  const outputRef = useRef<HTMLPreElement>(null)
+
+  useEffect(() => {
+    if (outputOpen && outputRef.current !== null) {
+      outputRef.current.scrollTop = outputRef.current.scrollHeight
+    }
+  }, [outputOpen])
+
   return (
     <li
       data-has-target={hasTarget ? 'true' : 'false'}
       data-failed={operation.failed === true ? 'true' : 'false'}
+      data-denied={isDenied ? 'true' : undefined}
       data-code-command={
         codeLanguage !== undefined && hasTarget ? 'true' : undefined
       }
@@ -140,12 +163,76 @@ function ToolOperationRow({
         <span
           className="chat-tool-operation-status"
           role="img"
-          aria-label={operation.failed === true ? 'Failed' : 'Succeeded'}
+          aria-label={
+            isDenied
+              ? 'Denied'
+              : operation.failed === true
+                ? 'Failed'
+                : 'Succeeded'
+          }
         >
-          {operation.failed === true ? '✕' : '✓'}
+          {isDenied ? '⊘' : operation.failed === true ? '✕' : '✓'}
         </span>
       ) : null}
+      {failure === undefined ? null : (
+        <ToolFailureDetails
+          failure={failure}
+          outputId={outputId}
+          outputOpen={outputOpen}
+          outputRef={outputRef}
+          setOutputOpen={setOutputOpen}
+        />
+      )}
     </li>
+  )
+}
+
+function ToolFailureDetails({
+  failure,
+  outputId,
+  outputOpen,
+  outputRef,
+  setOutputOpen,
+}: {
+  failure: ToolFailure
+  outputId: string
+  outputOpen: boolean
+  outputRef: RefObject<HTMLPreElement | null>
+  setOutputOpen: (open: boolean) => void
+}) {
+  return (
+    <div className="chat-tool-failure-details">
+      <div className="chat-tool-failure-title">{failure.title}</div>
+      {failure.reason === undefined ? null : (
+        <div className="chat-tool-failure-reason">{failure.reason}</div>
+      )}
+      {failure.type !== 'failed' || failure.output === undefined ? null : (
+        <>
+          <button
+            aria-controls={outputId}
+            aria-expanded={outputOpen}
+            className="chat-tool-output-toggle"
+            onClick={() => {
+              setOutputOpen(!outputOpen)
+            }}
+            type="button"
+          >
+            {outputOpen ? 'Hide output' : 'Show output'}
+          </button>
+          <pre
+            aria-label="Output"
+            className="chat-tool-output"
+            hidden={!outputOpen}
+            id={outputId}
+            ref={outputRef}
+            role="region"
+            tabIndex={0}
+          >
+            {failure.output}
+          </pre>
+        </>
+      )}
+    </div>
   )
 }
 
@@ -202,6 +289,7 @@ export function ToolSummary({
   openThoughts = false,
   showOperationStatus = true,
   showAllCommandLines = false,
+  openOutput = false,
 }: ToolSummaryProps) {
   const [isOpen, setIsOpen] = useState(open)
   const failedSuffix = summary.match(/· \d+ failed$/)?.[0]
@@ -286,6 +374,7 @@ export function ToolSummary({
                 showOperationStatus={showOperationStatus}
                 isOpen={isOpen}
                 showAllCommandLines={showAllCommandLines}
+                openOutput={openOutput}
               />
             ),
           )}
@@ -300,6 +389,7 @@ export function ToolSummary({
               showOperationStatus={showOperationStatus}
               isOpen={isOpen}
               showAllCommandLines={showAllCommandLines}
+              openOutput={openOutput}
             />
           ))}
         </ul>

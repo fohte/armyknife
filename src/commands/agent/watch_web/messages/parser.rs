@@ -9,7 +9,7 @@ pub(super) mod tool_summary;
 
 use tool_summary::{
     CodexToolSummaryRecord, ToolSummary, codex_edited_file_paths, codex_tool_summary_record,
-    operation_target, tool_target,
+    denied_tool_result, failed_tool_result, operation_target, tool_target,
 };
 
 use std::path::Path;

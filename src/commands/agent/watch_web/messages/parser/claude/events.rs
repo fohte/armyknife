@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
-use super::super::super::{ChatItem, UserContentPart};
+use super::super::super::{ChatItem, ToolFailure, UserContentPart};
 use super::state::ToolUse;
 
 #[derive(Clone)]
@@ -39,7 +39,7 @@ pub(super) enum ClaudeEffect {
         tool_assistant_uuid_id: Option<usize>,
         name: String,
         input: Option<Value>,
-        failed: bool,
+        failure: Option<ToolFailure>,
         started_at: Option<DateTime<Utc>>,
     },
     SendUserFile {

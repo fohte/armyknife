@@ -3,7 +3,10 @@ use serde_json::{Map, Value};
 
 use crate::commands::agent::peer_message::task_notification_envelope;
 
-use super::super::super::record_timestamp;
+use super::super::super::{
+    record_timestamp,
+    tool_summary::{denied_tool_result, failed_tool_result},
+};
 use super::super::events::ClaudeEffect;
 use super::super::questions::{append_questions, parse_question_answers, tool_use_result_answers};
 use super::super::thinking;
@@ -85,7 +88,23 @@ impl ClaudeParserState {
                             self.tool_uses.iter().position(|tool_use| tool_use.id == id)
                         {
                             let tool_use = self.tool_uses.remove(index);
-                            let failed = tool_result_failed(record, block);
+                            let output = block
+                                .get("content")
+                                .and_then(tool_result_text)
+                                .or_else(|| tool_use_result.and_then(tool_result_text));
+                            let denial_kind = record.get("toolDenialKind");
+                            let denied = denial_kind.is_some();
+                            let failed = denied || tool_result_failed(record, block);
+                            let failure = if denied {
+                                Some(denied_tool_result(
+                                    denial_kind.and_then(Value::as_str),
+                                    output.as_deref(),
+                                ))
+                            } else if failed {
+                                Some(failed_tool_result(output.as_deref(), None))
+                            } else {
+                                None
+                            };
                             if tool_use.name == "SendUserFile" {
                                 effects.push(ClaudeEffect::SendUserFile { tool_use, failed });
                             } else {
@@ -93,7 +112,7 @@ impl ClaudeParserState {
                                     tool_assistant_uuid_id: tool_use.assistant_uuid_id,
                                     name: tool_use.name.clone(),
                                     input: tool_use.input.clone(),
-                                    failed,
+                                    failure,
                                     started_at: tool_use.started_at,
                                 });
                                 self.background_tasks

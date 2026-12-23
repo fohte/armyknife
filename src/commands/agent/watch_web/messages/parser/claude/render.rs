@@ -144,6 +144,7 @@ fn active_tool_with_thinking(
                 tool: tool.clone(),
                 target: target.clone(),
                 failed: false,
+                failure: None,
             });
             ChatItem::ToolInProgressWithThinking {
                 tool,
@@ -161,6 +162,7 @@ fn active_tool_with_thinking(
                 tool: tool.clone(),
                 target: None,
                 failed: false,
+                failure: None,
             });
             ChatItem::PermissionWithThinking {
                 request_id,
@@ -242,13 +244,13 @@ fn render_timed_event(
                 tool_assistant_uuid_id,
                 name,
                 input,
-                failed,
+                failure,
                 started_at,
             } if is_on_active_branch(*tool_assistant_uuid_id, context.active_record_ids) => tools
-                .record(
+                .record_failure(
                     name,
                     input.as_ref(),
-                    *failed,
+                    failure.clone(),
                     started_at.or(event.timestamp),
                 ),
             ClaudeEffect::ToolAction { .. } => {}
@@ -269,7 +271,8 @@ fn render_timed_event(
                     tools.record(
                         "SendUserFile",
                         tool_use.input.as_ref(),
-                        *failed,
+                        (*failed)
+                            .then(|| super::super::tool_summary::failed_tool_result(None, None)),
                         tool_use.started_at.or(event.timestamp),
                     );
                 }
