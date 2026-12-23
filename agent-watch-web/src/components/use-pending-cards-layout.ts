@@ -1,63 +1,72 @@
-import { type RefObject, useLayoutEffect, useRef } from 'react'
+import { type RefObject, useEffect, useLayoutEffect, useRef } from 'react'
 
-export const OPENED_TRIGGER = '.pending-card-row-trigger[aria-expanded="true"]'
-
-// The open list may grow to the top of the conversation column, which CSS
-// cannot tell from where the list ends.
-export function useRoomAboveLine(
-  slotRef: RefObject<HTMLElement | null>,
+// Puts the comment field and its buttons right above the phone keyboard.
+export function useRevealedField(
+  rootRef: RefObject<HTMLElement | null>,
   active: boolean,
-  revealField: boolean,
 ) {
-  const revealedRoomRef = useRef<number | null>(null)
-  // Without dependencies, since bands come and go around the list.
-  useLayoutEffect(() => {
-    if (!revealField) revealedRoomRef.current = null
-    const slot = slotRef.current
-    const root = slot?.parentElement
-    const column = root?.parentElement
-    if (!active || slot == null || column == null) return
-    const update = () => {
-      const room =
-        slot.getBoundingClientRect().bottom - column.getBoundingClientRect().top
-      slot.style.setProperty('--pending-cards-room', `${String(room)}px`)
-      // Only on a change of room, so that other renders leave the list where
-      // the user scrolled it.
-      if (revealField && revealedRoomRef.current !== room) {
-        revealedRoomRef.current = room
-        // Puts the comment field and its buttons right above the keyboard.
-        document.activeElement
-          ?.closest('.pending-card-body')
-          ?.scrollIntoView({ block: 'end' })
-      }
-    }
-    // A frame later, as resizing the list from the callback itself would make
-    // the observer report a loop.
-    let frame = 0
+  useEffect(() => {
+    const root = rootRef.current
+    if (!active || root === null) return
+    // Only on a change of size, so that other renders leave the card where the
+    // user scrolled it.
     const observer = new ResizeObserver(() => {
-      window.cancelAnimationFrame(frame)
-      frame = window.requestAnimationFrame(update)
+      document.activeElement
+        ?.closest('.pending-card-body')
+        ?.scrollIntoView({ block: 'end' })
     })
-    for (const element of [column, ...column.children]) {
-      if (element !== root) observer.observe(element)
-    }
-    update()
+    observer.observe(root)
     return () => {
-      window.cancelAnimationFrame(frame)
       observer.disconnect()
     }
-  })
+  }, [active, rootRef])
 }
 
-export function useOpenedRowInView(
-  listRef: RefObject<HTMLElement | null>,
-  openedKey: string | null | undefined,
+// Opening, going back and closing remove the element that had the focus.
+export function useKeptFocus(
+  rootRef: RefObject<HTMLElement | null>,
+  shown: boolean,
+  itemKey: string | null,
 ) {
+  // Stays true when the focused element is removed, which fires no event.
+  const heldRef = useRef(false)
+  const lastItemKeyRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    const track = (event: Event) => {
+      heldRef.current =
+        event.target instanceof Node &&
+        rootRef.current?.contains(event.target) === true
+    }
+    document.addEventListener('focusin', track, true)
+    document.addEventListener('pointerdown', track, true)
+    return () => {
+      document.removeEventListener('focusin', track, true)
+      document.removeEventListener('pointerdown', track, true)
+    }
+  }, [rootRef])
+
   useLayoutEffect(() => {
-    if (openedKey == null) return
-    listRef.current
-      ?.querySelector(OPENED_TRIGGER)
-      ?.closest('.pending-card-row')
-      ?.scrollIntoView({ block: 'nearest' })
-  }, [listRef, openedKey])
+    const previousKey = lastItemKeyRef.current
+    if (itemKey !== null) lastItemKeyRef.current = itemKey
+    const root = rootRef.current
+    const focused = document.activeElement
+    if (
+      !heldRef.current ||
+      root === null ||
+      (focused !== null && focused !== document.body)
+    ) {
+      return
+    }
+    const rows = Array.from(
+      root.querySelectorAll<HTMLElement>('.pending-card-row-trigger'),
+    )
+    const target = !shown
+      ? null
+      : itemKey !== null
+        ? root.querySelector<HTMLElement>('.pending-cards-back')
+        : (rows.find((row) => row.dataset['pendingKey'] === previousKey) ??
+          rows[0])
+    ;(target ?? root.querySelector<HTMLElement>('.pending-cards-line'))?.focus()
+  }, [itemKey, rootRef, shown])
 }

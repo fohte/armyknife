@@ -398,6 +398,8 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
         />
         {lifecycleBand}
         <PendingCards
+          // Each conversation opens with the line closed.
+          key={session.id}
           session={session}
           sessions={sessions}
           cards={props.pendingDescendantCards ?? []}

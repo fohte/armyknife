@@ -29,7 +29,8 @@ type MarkdownSessionLinksValue = {
   requestItems?: (markdown: string, writerId: string | null) => void
   onSelectSession?: (id: string) => void
   onSelectMessage?: (sessionId: string, messageId: string) => void
-  // Goes to a proposal or to-do: to its row in the pending list, or its card.
+  // Goes to a proposal or to-do: opens it above the reply field if it waits, or
+  // scrolls to its card.
   onSelectCard?: (sessionId: string, type: CardType, seq: number) => void
   webUis?: readonly WebUiLinkTarget[]
   onOpenWebUi?: (webUi: WebUiLinkTarget, url: string) => void

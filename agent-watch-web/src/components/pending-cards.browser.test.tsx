@@ -207,11 +207,7 @@ function cardWithImage(card: PendingCard): PendingCard {
 
 function getImageLightboxState() {
   return {
-    listOpen: document.querySelector('.pending-cards-list') !== null,
-    cardOpen:
-      document.querySelector(
-        '.pending-card-row-trigger[aria-expanded="true"]',
-      ) !== null,
+    cardOpen: document.querySelector('.pending-card-body') !== null,
     lightboxOpen: document.querySelector('dialog') !== null,
   }
 }
@@ -255,6 +251,7 @@ function props(
     session,
     sessions: [],
     cards: [todo, proposal],
+    defaultOpen: true,
     isMobile: false,
     actions,
     actionsReady: true,
@@ -353,7 +350,7 @@ it('renders pending proposal details without conversation headings', () => {
         ?.textContent,
       repeatedTitle: document.querySelector('.chat-proposal-card h3')
         ?.textContent,
-      rowTitle: document.querySelector('.pending-card-row-heading > strong')
+      title: document.querySelector('.pending-card-item-heading > strong')
         ?.textContent,
       commentPlaceholder: document.querySelector<HTMLTextAreaElement>(
         '.chat-proposal-comment',
@@ -371,7 +368,7 @@ it('renders pending proposal details without conversation headings', () => {
   expect(getRenderedProposal()).toEqual({
     cardHeading: undefined,
     repeatedTitle: undefined,
-    rowTitle: 'Choose a sample option',
+    title: 'Choose a sample option',
     commentPlaceholder: 'Comment (optional)',
     commentLabelClass: 'chat-proposal-comment-label pending-card-comment-label',
     commentFontSize: '13px',
@@ -393,26 +390,26 @@ it('uses a 16px comment field on a phone', () => {
   expect(getCommentFontSize()).toBe('16px')
 })
 
-it('keeps a long option code block inside the phone list width', () => {
+it('keeps a long option code block inside the phone item width', () => {
   render(
     props({ cards: [longCodeProposal], isMobile: true, defaultOpen: true }),
   )
 
   function getOverflowState() {
-    const list = requireElement(document.querySelector('.pending-cards-list'))
+    const list = requireElement(document.querySelector('.pending-card-item'))
     const codeBlock = requireElement(
       list.querySelector(
         '.chat-proposal-option-description .syntax-code-block',
       ),
     )
     return {
-      listFits: list.scrollWidth === list.clientWidth,
+      itemFits: list.scrollWidth === list.clientWidth,
       codeBlockOverflows: codeBlock.scrollWidth > codeBlock.clientWidth,
     }
   }
 
   expect(getOverflowState()).toEqual({
-    listFits: true,
+    itemFits: true,
     codeBlockOverflows: true,
   })
 })
@@ -837,12 +834,11 @@ it('routes number shortcuts to the proposal that is open in the list', async () 
   ).toEqual([false, true])
 })
 
-it('sends the selected proposal with Command+Enter in the open list', async () => {
+it('sends the selected proposal with Command+Enter in the open card', async () => {
   const onAction = vi.fn<ComponentProps<typeof PendingCards>['onAction']>(() =>
     Promise.resolve(true),
   )
   render(props({ cards: [proposal], onAction }))
-  await clickRow(0)
   await click('.chat-proposal-option input')
   await act(async () => {
     await userEvent.keyboard('{Meta>}{Enter}{/Meta}')
@@ -881,9 +877,8 @@ it('removes an answered proposal and opens the next waiting card', async () => {
     return {
       proposal: document.querySelector('.chat-proposal-card') !== null,
       todo: document.querySelector('.chat-todo-card') !== null,
-      openedTitle: document.querySelector(
-        '.pending-card-row-trigger[aria-expanded="true"] + * strong',
-      )?.textContent,
+      openedTitle: document.querySelector('.pending-card-item-heading > strong')
+        ?.textContent,
     }
   }
 
@@ -921,13 +916,10 @@ it('keeps proposal drafts when another row opens and the list closes', async () 
       'Keep this note for later.',
     )
   })
-  await act(async () => {
-    const secondRow = document.querySelectorAll<HTMLButtonElement>(
-      '.pending-card-row-trigger',
-    )[1]
-    await userEvent.click(requireElement(secondRow))
-  })
-  await click('.pending-card-row-trigger')
+  await click('.pending-cards-back')
+  await clickRow(1)
+  await click('.pending-cards-back')
+  await clickRow(0)
 
   function getProposalDraft() {
     return {
@@ -977,6 +969,7 @@ it('keeps a pasted attachment when another row opens and the list closes', async
       type: 'text/plain',
     }),
   )
+  await click('.pending-cards-back')
   await clickRow(1)
   await click('.pending-cards-line')
   await click('.pending-cards-line')
@@ -1007,19 +1000,17 @@ it('keeps the selected row through new older items and opens its next row when r
       comment: null,
     },
   }
-  render(props({ cards: [proposal, todo], defaultOpen: true }))
-  render(
-    props({ cards: [earlierChildTodo, proposal, todo], defaultOpen: true }),
-  )
+  const defaultItemKey = `${session.id}:proposal:1`
+  render(props({ cards: [proposal, todo], defaultItemKey }))
+  render(props({ cards: [earlierChildTodo, proposal, todo], defaultItemKey }))
 
   function expandedTitle() {
-    return document.querySelector(
-      '.pending-card-row-trigger[aria-expanded="true"] + * strong',
-    )?.textContent
+    return document.querySelector('.pending-card-item-heading > strong')
+      ?.textContent
   }
 
   expect(expandedTitle()).toBe('Choose a sample option')
-  render(props({ cards: [earlierChildTodo, todo], defaultOpen: true }))
+  render(props({ cards: [earlierChildTodo, todo], defaultItemKey }))
 
   expect(expandedTitle()).toBe('Check the sample result')
 })
@@ -1066,7 +1057,7 @@ it('marks the line and a session-deferred to-do as later', () => {
     return {
       laterOnly: line.parentElement?.getAttribute('data-later-only'),
       lineParts: Array.from(line.children, (part) => part.textContent),
-      rowHeading: document.querySelector('.pending-card-row-heading')
+      heading: document.querySelector('.pending-card-item-heading')
         ?.textContent,
       detail: document.querySelector('.chat-todo-detail')?.textContent,
       commentPlaceholder:
@@ -1084,8 +1075,8 @@ it('marks the line and a session-deferred to-do as later', () => {
 
   expect(getRenderedPendingState()).toEqual({
     laterOnly: 'true',
-    lineParts: ['', '1 for later', '', 'Hide ▾'],
-    rowHeading: 'Check the sample resultlater · set by the session',
+    lineParts: ['', '1 for later', 'Hide ▾'],
+    heading: 'Check the sample resultlater · set by the session',
     detail: 'Open the sample result and review it.',
     commentPlaceholder: 'Comment (optional)',
     availableActions: [
@@ -1127,7 +1118,7 @@ it('outlines the Later control and places it at the right of the desktop row', (
 })
 
 it('uses the count in the line when every to-do is later', () => {
-  render(props({ cards: [laterTodo, laterTodoFromChild] }))
+  render(props({ cards: [laterTodo, laterTodoFromChild], defaultOpen: false }))
 
   function getLaterLine() {
     const line = requireElement(document.querySelector('.pending-cards-line'))
@@ -1139,35 +1130,31 @@ it('uses the count in the line when every to-do is later', () => {
 
   expect(getLaterLine()).toEqual({
     label: '2 for later',
-    detail: '',
+    detail: 'Check the sample result',
   })
 })
 
 it.each([
-  { name: 'the folded desktop line', isMobile: false, defaultOpen: false },
-  { name: 'the open desktop list', isMobile: false, defaultOpen: true },
-  { name: 'the open phone list', isMobile: true, defaultOpen: true },
+  { name: 'the closed desktop line', isMobile: false, defaultOpen: false },
+  { name: 'the open desktop item', isMobile: false, defaultOpen: true },
+  { name: 'the open phone item', isMobile: true, defaultOpen: true },
 ])(
-  'uses control gray for later-only borders and dot in $name',
+  'uses control gray for the later-only border and dot in $name',
   ({ isMobile, defaultOpen }) => {
     render(props({ cards: [laterTodo], isMobile, defaultOpen }))
 
     function getColors() {
-      const line = requireElement(document.querySelector('.pending-cards-line'))
+      const region = requireElement(document.querySelector('.pending-cards'))
       const dot = requireElement(document.querySelector('.pending-cards-dot'))
-      const list = document.querySelector('.pending-cards-list')
       return {
-        lineBorder: getComputedStyle(line).borderTopColor,
+        border: getComputedStyle(region).borderTopColor,
         dot: getComputedStyle(dot).backgroundColor,
-        listBorder:
-          list === null ? null : getComputedStyle(list).borderTopColor,
       }
     }
 
     expect(getColors()).toEqual({
-      lineBorder: 'rgb(63, 63, 70)',
+      border: 'rgb(63, 63, 70)',
       dot: 'rgb(113, 113, 122)',
-      listBorder: defaultOpen ? 'rgb(63, 63, 70)' : null,
     })
   },
 )
@@ -1226,35 +1213,26 @@ it('keeps the selected to-do open while Later moves it and toggles back', async 
   const onAction = vi.fn<ComponentProps<typeof PendingCards>['onAction']>(() =>
     Promise.resolve(true),
   )
-  render(props({ cards: [activeProposal, todo], onAction, defaultOpen: true }))
+  render(props({ cards: [activeProposal, todo], onAction }))
   await clickRow(1)
   await click('.chat-todo-footer .chat-todo-later')
   render(
     props({
       cards: [activeProposal, { ...todo, item: { ...todoItem, folded: true } }],
       onAction,
-      defaultOpen: true,
     }),
   )
 
   function getLaterSelection() {
     return {
-      order: Array.from(
-        document.querySelectorAll(
-          '.pending-cards-list .pending-card-row-heading > strong',
-        ),
-        (item) => item.textContent,
-      ),
-      expanded: document.querySelector(
-        '.pending-card-row-trigger[aria-expanded="true"] + * strong',
-      )?.textContent,
+      expanded: document.querySelector('.pending-card-item-heading > strong')
+        ?.textContent,
       laterCount: document.querySelector('.pending-cards-later-count')
         ?.textContent,
     }
   }
 
   expect(getLaterSelection()).toEqual({
-    order: ['Choose the sample schedule', 'Check the sample result'],
     expanded: 'Check the sample result',
     laterCount: '· 1 later',
   })
@@ -1263,9 +1241,8 @@ it('keeps the selected to-do open while Later moves it and toggles back', async 
 
   function getWaitingSelection() {
     return {
-      expanded: document.querySelector(
-        '.pending-card-row-trigger[aria-expanded="true"] + * strong',
-      )?.textContent,
+      expanded: document.querySelector('.pending-card-item-heading > strong')
+        ?.textContent,
       laterCount: document.querySelector('.pending-cards-later-count')
         ?.textContent,
     }
@@ -1303,9 +1280,7 @@ it('opens the list on the requested row, also after it has been closed', async (
   const requestedKey = `${session.id}:todo:2`
   const onRequestedKeyHandled = vi.fn()
   const expandedTitle = () =>
-    document.querySelector(
-      '.pending-card-row-trigger[aria-expanded="true"] + * strong',
-    )?.textContent
+    document.querySelector('.pending-card-item-heading > strong')?.textContent
   render(props())
   render(props({ requestedKey, onRequestedKeyHandled }))
   const first = {
@@ -1314,7 +1289,6 @@ it('opens the list on the requested row, also after it has been closed', async (
   }
 
   render(props())
-  await clickRow(0)
   await click('.pending-cards-line')
   render(props({ requestedKey, onRequestedKeyHandled }))
   const snapshot = () => ({ first, again: expandedTitle() })
@@ -1340,8 +1314,9 @@ it('opens the child session crit tab from its pending row', async () => {
   expect(onOpenSessionTab.mock.calls).toEqual([[childReview.id, 'crit']])
 })
 
-it('closes the opened card with Escape and moves the focus to its row', async () => {
-  render(props({ defaultOpen: true }))
+it('closes the opened card with Escape and moves the focus to the line', async () => {
+  render(props())
+  await clickRow(0)
   await act(async () => {
     await userEvent.click(
       requireElement(document.querySelector('.chat-proposal-comment')),
@@ -1355,19 +1330,19 @@ it('closes the opened card with Escape and moves the focus to its row', async ()
     return {
       openedCard: document.querySelector('.pending-card-body') !== null,
       listed: document.querySelector('.pending-cards-list') !== null,
-      rowFocused: document.activeElement?.matches('.pending-card-row-trigger'),
+      lineFocused: document.activeElement?.matches('.pending-cards-line'),
     }
   }
 
   expect(getEscapeState()).toEqual({
     openedCard: false,
-    listed: true,
-    rowFocused: true,
+    listed: false,
+    lineFocused: true,
   })
 })
 
 it('leaves the card open when Escape is pressed on a web UI tab', () => {
-  render(props({ defaultOpen: true }), true)
+  render(props({ cards: [proposal] }), true)
   selectWebUiTab(container)
 
   const event = new KeyboardEvent('keydown', {
@@ -1395,7 +1370,6 @@ it.each([
   'keeps the phone $name open after closing its image lightbox',
   async ({ card }) => {
     render(props({ cards: [card], isMobile: true }))
-    await clickRow(0)
     await click('.image-lightbox-trigger')
     await act(async () =>
       userEvent.click(requireElement(document.querySelector('dialog')), {
@@ -1404,33 +1378,29 @@ it.each([
     )
 
     expect(getImageLightboxState()).toEqual({
-      listOpen: true,
       cardOpen: true,
       lightboxOpen: false,
     })
   },
 )
 
-it('keeps the phone list open when Escape closes an image lightbox', async () => {
+it('keeps the phone card open when Escape closes an image lightbox', async () => {
   render(props({ cards: [cardWithImage(proposal)], isMobile: true }))
-  await clickRow(0)
   await click('.image-lightbox-trigger')
   await act(async () => userEvent.keyboard('{Escape}'))
 
   expect(getImageLightboxState()).toEqual({
-    listOpen: true,
     cardOpen: true,
     lightboxOpen: false,
   })
 })
 
-it('keeps the desktop list open when Escape closes an image lightbox', async () => {
-  render(props({ cards: [cardWithImage(proposal)], defaultOpen: true }))
+it('keeps the desktop card open when Escape closes an image lightbox', async () => {
+  render(props({ cards: [cardWithImage(proposal)] }))
   await click('.image-lightbox-trigger')
   await act(async () => userEvent.keyboard('{Escape}'))
 
   expect(getImageLightboxState()).toEqual({
-    listOpen: true,
     cardOpen: true,
     lightboxOpen: false,
   })
@@ -1442,7 +1412,7 @@ it.each([
 ])(
   'leaves the card open while Escape belongs to $name',
   ({ isComposing, role }) => {
-    render(props({ defaultOpen: true }))
+    render(props({ cards: [proposal] }))
     const boundary = document.createElement('div')
     if (role !== null) boundary.setAttribute('role', role)
     document.body.append(boundary)
@@ -1499,7 +1469,7 @@ it('opens a tq link from a phone card that stays open', async () => {
     await new Promise((resolve) => window.setTimeout(resolve, 50))
   })
 
-  await click('.pending-cards-list .reference-link')
+  await click('.pending-card-item .reference-link')
   const button = requireElement(
     document.querySelector<HTMLAnchorElement>('.reference-card-action > a'),
   )
@@ -1572,28 +1542,38 @@ it.each([
   { name: 'words', title: longTitle, ...phoneList },
   { name: 'a URL', title: unbrokenTitle, ...phoneList },
 ])(
-  'shows the open title in full and two lines of a closed one for $name in $list',
+  'shows two lines of a listed title and all of an open one for $name in $list',
   async ({ title, width, isMobile }) => {
     const rows = await renderLongTitleRows(title, width, isMobile)
+    const measure = (element: Element) => {
+      const lines = Math.round(
+        element.clientHeight / parseFloat(getComputedStyle(element).lineHeight),
+      )
+      return {
+        cut:
+          element.scrollHeight > element.clientHeight ||
+          element.scrollWidth > element.clientWidth,
+        lines: lines > 2 ? 'more than 2' : lines,
+      }
+    }
+    const listed = rows.map((row) =>
+      measure(requireElement(row.querySelector('strong'))),
+    )
+    await clickRow(0)
+    const opened = measure(
+      requireElement(
+        document.querySelector('.pending-card-item-heading > strong'),
+      ),
+    )
 
-    expect(
-      rows.map((row) => {
-        const element = requireElement(row.querySelector('strong'))
-        const lines = Math.round(
-          element.clientHeight /
-            parseFloat(getComputedStyle(element).lineHeight),
-        )
-        return {
-          cut:
-            element.scrollHeight > element.clientHeight ||
-            element.scrollWidth > element.clientWidth,
-          lines: lines > 2 ? 'more than 2' : lines,
-        }
-      }),
-    ).toEqual([
-      { cut: false, lines: 'more than 2' },
-      { cut: true, lines: 2 },
-    ])
+    const actual = () => ({ listed, opened })
+    expect(actual()).toEqual({
+      listed: [
+        { cut: true, lines: 2 },
+        { cut: true, lines: 2 },
+      ],
+      opened: { cut: false, lines: 'more than 2' },
+    })
   },
 )
 
@@ -1624,31 +1604,3 @@ it.each([narrowList, phoneList])(
     ).toEqual([1, 1])
   },
 )
-
-it.each([
-  { name: 'beside a short title', title: 'Check it', placement: 'beside' },
-  { name: 'below a long title', title: longTitle, placement: 'below' },
-])('puts the desktop row note $name', ({ title, placement }) => {
-  render(
-    props({
-      cards: [
-        {
-          ...todo,
-          item: { ...todoItem, folded: true, addedFolded: true, title },
-        },
-      ],
-      defaultOpen: true,
-    }),
-  )
-  const heading = requireElement(
-    document.querySelector('.pending-card-row-heading'),
-  )
-  const titleBox = requireElement(
-    heading.querySelector('strong'),
-  ).getBoundingClientRect()
-  const noteBox = requireElement(
-    heading.querySelector(':scope > span'),
-  ).getBoundingClientRect()
-
-  expect(noteBox.top >= titleBox.bottom ? 'below' : 'beside').toBe(placement)
-})
