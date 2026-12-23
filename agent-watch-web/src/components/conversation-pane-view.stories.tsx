@@ -52,6 +52,7 @@ function sessionInfo(isMobile: boolean) {
       tasks={[]}
       primaryTaskId={null}
       tree={null}
+      onClose={() => undefined}
     />
   )
 }

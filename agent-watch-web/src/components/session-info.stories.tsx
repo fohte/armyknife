@@ -64,6 +64,7 @@ const meta = {
   args: {
     isMobile: false,
     sessionId: 'fixture-session',
+    onClose: () => undefined,
     pullRequestCount: pullRequests.length,
     onPullRequestListTarget: () => undefined,
     backgroundTasks: [

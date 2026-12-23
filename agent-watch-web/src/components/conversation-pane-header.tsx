@@ -2,15 +2,9 @@ import '#components/conversation-pane-view.css'
 import '#components/mobile-conversation-layout.css'
 
 import { Button } from '@fohte/ui/button'
-import {
-  ChevronLeft,
-  PanelRightClose,
-  PanelRightOpen,
-  Pencil,
-  Star,
-} from 'lucide-react'
+import { ChevronLeft, PanelRightOpen, Pencil, Star } from 'lucide-react'
 import { useState } from 'react'
-import { createPortal } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 
 import { ConversationHeaderActionsMenu } from '#components/conversation-header-actions-menu'
 import { ConversationHeaderContext } from '#components/conversation-header-context'
@@ -293,37 +287,6 @@ export function ConversationPaneHeader({
               {...contextProps}
               desktopActions={
                 <div className="conversation-header-actions">
-                  <Button
-                    className="conversation-session-info-toggle"
-                    type="button"
-                    variant="plain"
-                    aria-label={
-                      sessionInfoOpen
-                        ? 'Close session info'
-                        : 'Open session info'
-                    }
-                    aria-expanded={sessionInfoOpen}
-                    aria-controls="session-info"
-                    title={
-                      sessionInfoOpen
-                        ? 'Close session info'
-                        : 'Open session info'
-                    }
-                    onClick={() => {
-                      onToggleSessionInfo()
-                    }}
-                  >
-                    {sessionInfoOpen ? (
-                      <PanelRightClose aria-hidden="true" size={15} />
-                    ) : (
-                      <PanelRightOpen aria-hidden="true" size={15} />
-                    )}
-                    {backgroundTasks.length > 0 ? (
-                      <span className="conversation-session-info-count">
-                        {backgroundTasks.length}
-                      </span>
-                    ) : null}
-                  </Button>
                   {unlisted ? null : (
                     <StarredSessionToggle
                       className="conversation-today-toggle"
@@ -391,6 +354,30 @@ export function ConversationPaneHeader({
                       onClick={onOpenInTerminal}
                     />
                   ) : null}
+                  {sessionInfoOpen ? null : (
+                    <button
+                      className="conversation-session-info-open"
+                      type="button"
+                      aria-label="Open session info"
+                      aria-expanded={false}
+                      aria-controls="session-info"
+                      title="Open session info"
+                      onClick={() => {
+                        flushSync(onToggleSessionInfo)
+                        // This button is gone now, so move focus to its counterpart.
+                        document
+                          .querySelector<HTMLElement>('.session-info-close')
+                          ?.focus()
+                      }}
+                    >
+                      <PanelRightOpen aria-hidden="true" size={15} />
+                      {backgroundTasks.length > 0 ? (
+                        <span className="conversation-session-info-count">
+                          {backgroundTasks.length}
+                        </span>
+                      ) : null}
+                    </button>
+                  )}
                 </div>
               }
             />

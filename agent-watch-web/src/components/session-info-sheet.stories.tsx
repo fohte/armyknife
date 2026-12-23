@@ -33,6 +33,7 @@ const meta = {
         ]}
         primaryTaskId="example-open-task"
         tree={null}
+        onClose={() => undefined}
       />
     ),
   },

@@ -6,6 +6,7 @@
   --info-indent: 17px;
   --info-button: 28px;
 
+  position: relative;
   box-sizing: border-box;
   width: 100%;
   height: 100%;
@@ -27,6 +28,23 @@
   --info-button: 44px;
 
   padding: 0 0 24px;
+}
+
+.session-info-close {
+  position: absolute;
+  z-index: 1;
+  top: 18px;
+  right: 18px;
+  display: grid;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: var(--aw-radius);
+  background: transparent;
+  color: var(--aw-text-muted);
+  cursor: pointer;
 }
 
 .session-info-section {

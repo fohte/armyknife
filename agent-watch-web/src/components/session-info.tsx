@@ -1,5 +1,6 @@
 import '#components/session-info.css'
 
+import { PanelRightClose } from 'lucide-react'
 import {
   type ReactNode,
   useCallback,
@@ -8,6 +9,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { flushSync } from 'react-dom'
 
 import { RunningTasksPanel } from '#components/running-tasks-panel'
 import { SessionTasksPanel } from '#components/session-tasks-panel'
@@ -28,6 +30,8 @@ type SessionInfoProps = {
   tree: { count: number | null; content: ReactNode } | null
   revealTasks?: boolean
   onTasksRevealed?: () => void
+  // Unused on the phone, whose sheet has its own close button.
+  onClose: () => void
 }
 
 export function SessionInfo({
@@ -42,6 +46,7 @@ export function SessionInfo({
   tree,
   revealTasks = false,
   onTasksRevealed,
+  onClose,
 }: SessionInfoProps) {
   // Only one row is open in the column: the completed tasks or one task output.
   const [openRow, setOpenRow] = useState<string | null>(null)
@@ -83,6 +88,25 @@ export function SessionInfo({
       data-size={isMobile ? 'phone' : 'desktop'}
       id="session-info"
     >
+      {isMobile ? null : (
+        <button
+          className="session-info-close"
+          type="button"
+          aria-label="Close session info"
+          aria-expanded={true}
+          aria-controls="session-info"
+          title="Close session info"
+          onClick={() => {
+            flushSync(onClose)
+            // This button is gone now, so move focus to its counterpart.
+            document
+              .querySelector<HTMLElement>('.conversation-session-info-open')
+              ?.focus()
+          }}
+        >
+          <PanelRightClose aria-hidden="true" size={15} />
+        </button>
+      )}
       {isEmpty ? (
         <p className="session-info-empty">No session status items.</p>
       ) : null}

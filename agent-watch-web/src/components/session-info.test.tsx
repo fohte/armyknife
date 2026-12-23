@@ -52,6 +52,7 @@ function render(props: Partial<ComponentProps<typeof SessionInfo>> = {}) {
         tasks={[]}
         primaryTaskId={null}
         tree={null}
+        onClose={() => undefined}
         {...props}
       />,
     )
@@ -114,6 +115,25 @@ it('shows only the empty message when every section is empty', () => {
   })
   expect(snapshot()).toEqual({ text: 'No session status items.', headings: [] })
 })
+
+it.each([
+  { description: 'the desktop column', isMobile: false, calls: [[]] },
+  { description: 'the phone sheet', isMobile: true, calls: [] },
+])(
+  'offers its own close button only in $description',
+  ({ isMobile, calls }) => {
+    const onClose = vi.fn<() => void>()
+    render({ isMobile, onClose })
+
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>('[aria-label="Close session info"]')
+        ?.click()
+    })
+
+    expect(onClose.mock.calls).toEqual(calls)
+  },
+)
 
 it.each([
   {
