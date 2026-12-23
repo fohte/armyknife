@@ -121,15 +121,12 @@ pub(super) async fn handle_waits(
     .await;
 }
 
-async fn handle_waits_from(
+/// All saved waits, and the sessions among their waiters that can still be
+/// resumed.
+pub(super) async fn load_waits(
     sessions_dir: &std::path::Path,
-    metadata_source: &impl WaitMetadataSource,
-    session_store_events: broadcast::Receiver<()>,
-    resume_pending: super::actions::PendingSessionResumes,
-    runtime: std::sync::Arc<dyn super::actions::ActionRuntime>,
-    session_action_locks: super::actions::SessionActionLocks,
-) {
-    let (waits, waiting_sessions) = match tokio::task::spawn_blocking({
+) -> Option<(Vec<store::WatchWebUntilDoneWait>, Vec<Session>)> {
+    match tokio::task::spawn_blocking({
         let sessions_dir = sessions_dir.to_owned();
         move || -> Result<_> {
             let read_store = store::WatchWebReadStore::open(&sessions_dir);
@@ -154,19 +151,29 @@ async fn handle_waits_from(
     })
     .await
     {
-        Ok(Ok(data)) => data,
+        Ok(Ok(data)) => Some(data),
         Ok(Err(error)) => {
             tracing::warn!(%error, "failed to load until-done waits and sessions");
-            return;
+            None
         }
         Err(error) => {
             tracing::warn!(%error, "failed to join until-done wait load");
-            return;
+            None
         }
-    };
-    if waits.is_empty() {
-        return;
     }
+}
+
+async fn handle_waits_from(
+    sessions_dir: &std::path::Path,
+    metadata_source: &impl WaitMetadataSource,
+    session_store_events: broadcast::Receiver<()>,
+    resume_pending: super::actions::PendingSessionResumes,
+    runtime: std::sync::Arc<dyn super::actions::ActionRuntime>,
+    session_action_locks: super::actions::SessionActionLocks,
+) {
+    let Some((waits, waiting_sessions)) = load_waits(sessions_dir).await else {
+        return;
+    };
     if waiting_sessions.is_empty() {
         return;
     }
@@ -413,6 +420,7 @@ mod tests {
             title: "Sample pull request".to_owned(),
             url: Some("https://github.com/sample/project/pull/3".to_owned()),
             state,
+            condition: None,
             references: vec!["https://github.com/sample/project/pull/3".to_owned()],
         }
     }
@@ -753,6 +761,7 @@ mod tests {
                 title: "Sample pull request".to_owned(),
                 url: Some("https://github.com/sample/project/pull/3".to_owned()),
                 state: "resolved".to_owned(),
+                condition: None,
             }],
             occurred_at,
             reason: reason.map(str::to_owned),
@@ -918,6 +927,7 @@ mod tests {
             title: "Sample pull request".to_owned(),
             url: Some("https://github.com/sample/project/pull/3".to_owned()),
             state: "resolved".to_owned(),
+            condition: None,
         };
 
         let completion = apply_wait_resolution(
@@ -958,6 +968,7 @@ mod tests {
             title: "Sample pull request".to_owned(),
             url: Some("https://github.com/sample/project/pull/3".to_owned()),
             state: "failed".to_owned(),
+            condition: None,
         };
 
         let completion = apply_wait_resolution(
@@ -1005,6 +1016,7 @@ mod tests {
                 title: "Sample pull request".to_owned(),
                 url: Some("https://github.com/sample/project/pull/3".to_owned()),
                 state: "failed".to_owned(),
+                condition: None,
             }]),
             "Waiting target failure: Sample pull request was closed without merging",
         );
@@ -1019,6 +1031,7 @@ mod tests {
                     title: "Sample prerequisite".to_owned(),
                     url: None,
                     state: SessionBlockerState::Waiting,
+                    condition: None,
                     references: vec!["canonical-task-id".to_owned(), "17".to_owned()],
                 }],
                 &["17".to_owned()],
@@ -1030,6 +1043,7 @@ mod tests {
                 title: "Sample prerequisite".to_owned(),
                 url: None,
                 state: "waiting".to_owned(),
+                condition: None,
             }],
         );
     }

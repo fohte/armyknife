@@ -3,11 +3,14 @@ use std::collections::HashSet;
 use axum::http::StatusCode;
 use chrono::DateTime;
 
-use super::blockers::{is_until_done_target, load_primary_task_id, targets_contain_task};
+use super::blockers::{
+    BlockerAddition, is_until_done_target, load_primary_task_id, targets_contain_task,
+};
 use super::{LaterError, SessionStateStore, load_session};
 use crate::commands::agent::store;
 use crate::commands::agent::types::{Engine, Session, SessionStatus};
 use crate::commands::agent::watch_web::actions::later_until_done;
+use crate::commands::agent::watch_web::approvals::{self, CheckError};
 
 mod siblings;
 
@@ -37,6 +40,18 @@ pub(super) async fn set_later(
         ));
     }
     let targets = normalize_targets(request_targets)?;
+    let approval_views = approvals::check(state.enrichment.as_ref(), &targets)
+        .await
+        .map_err(|error| match error {
+            CheckError::NotAPullRequest => LaterError::with_message(
+                StatusCode::BAD_REQUEST,
+                "An approval target must name an existing pull request.",
+            ),
+            CheckError::Unavailable => LaterError::with_message(
+                StatusCode::BAD_GATEWAY,
+                "Could not get the pull request's state from GitHub.",
+            ),
+        })?;
     let primary_task_id = load_primary_task_id(state, id).map_err(LaterError::from)?;
     let task = state
         .tq_blockers
@@ -156,28 +171,51 @@ pub(super) async fn set_later(
         primary_stop_already_sent = primary_question_already_sent;
     }
 
-    let blocker_addition = state
-        .tq_blockers
-        .add_blockers(task.id.clone(), targets)
-        .await
-        .map_err(|error| {
-            tracing::warn!(%error, session_id = %id, "failed to add until-done blockers");
-            LaterError::new(StatusCode::BAD_GATEWAY)
-        })?;
+    // tq clears a blocker on merge or close only, so an approval target added
+    // as one would keep the task blocked after the approval.
+    let (approval_targets, blocker_targets): (Vec<_>, Vec<_>) = targets
+        .iter()
+        .cloned()
+        .partition(|target| approvals::parse(target).is_some());
+    let blocker_addition = if blocker_targets.is_empty() {
+        BlockerAddition {
+            targets: Vec::new(),
+            newly_added_targets: Vec::new(),
+        }
+    } else {
+        state
+            .tq_blockers
+            .add_blockers(task.id.clone(), blocker_targets)
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, session_id = %id, "failed to add until-done blockers");
+                LaterError::new(StatusCode::BAD_GATEWAY)
+            })?
+    };
     let newly_added_targets = blocker_addition.newly_added_targets;
-    let targets = blocker_addition.targets;
-    let event_targets = match state
-        .tq_blockers
-        .resolve_targets(task.id.clone(), targets.clone())
-        .await
-    {
-        Ok(targets) => targets,
-        Err(error) => {
-            tracing::warn!(%error, session_id = %id, "failed to resolve until-done target metadata");
-            rollback_until_done_blockers(state, &task.id, &newly_added_targets).await;
-            return Err(LaterError::new(StatusCode::BAD_GATEWAY));
+    let blocker_targets = blocker_addition.targets;
+    let blocker_event_targets = if blocker_targets.is_empty() {
+        Vec::new()
+    } else {
+        match state
+            .tq_blockers
+            .resolve_targets(task.id.clone(), blocker_targets.clone())
+            .await
+        {
+            Ok(targets) => targets,
+            Err(error) => {
+                tracing::warn!(%error, session_id = %id, "failed to resolve until-done target metadata");
+                rollback_until_done_blockers(state, &task.id, &newly_added_targets).await;
+                return Err(LaterError::new(StatusCode::BAD_GATEWAY));
+            }
         }
     };
+    let event_targets = approvals::in_request_order(
+        &targets,
+        approvals::wait_targets(&approval_views, &approval_targets),
+        blocker_event_targets,
+    );
+    let targets = approvals::in_request_order(&targets, approval_targets, blocker_targets);
     let fresh_session = match load_session(state, id) {
         Ok(session) => session,
         Err(status) => {
@@ -262,6 +300,10 @@ pub(super) async fn set_later(
             }
         }
     }
+    // Before the wait is saved, so that whoever sees it finds these states.
+    if let Some(enrichment) = &state.enrichment {
+        enrichment.seed_approvals(&task.id, approval_views);
+    }
     if let Err(status) =
         save_later_after_until_done(state, id, &task.id, &targets, fresh_session.updated_at)
     {
@@ -327,10 +369,10 @@ fn normalize_targets(targets: &[String]) -> Result<Vec<String>, LaterError> {
     let mut seen = HashSet::with_capacity(targets.len());
     for target in targets {
         let target = target.trim();
-        if !is_until_done_target(target) {
+        if !is_until_done_target(target) && approvals::parse(target).is_none() {
             return Err(LaterError::with_message(
                 StatusCode::BAD_REQUEST,
-                "Each target must be a tq task ID or number, or a canonical GitHub issue or pull request URL.",
+                "Each target must be a tq task ID or number, a canonical GitHub issue or pull request URL, or `approved:` followed by a pull request URL.",
             ));
         }
         if seen.insert(target) {

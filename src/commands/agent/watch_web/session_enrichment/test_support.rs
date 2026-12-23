@@ -455,6 +455,7 @@ pub(super) fn blocker(state: SessionBlockerState) -> SessionBlockerView {
         title: "Complete a prerequisite".to_string(),
         url: None,
         state,
+        condition: None,
         references: Vec::new(),
     }
 }

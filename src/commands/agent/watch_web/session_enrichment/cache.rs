@@ -8,6 +8,7 @@ use super::{
     SessionTaskMetadata,
 };
 use crate::commands::agent::tq_session_tasks::order_tasks_by_priority;
+use crate::commands::agent::watch_web::approvals;
 use crate::commands::agent::watch_web::blockers::{
     SessionBlockerView, blocker_from_target, blockers_from_task_details,
 };
@@ -55,6 +56,14 @@ impl SessionEnrichmentCache {
         task_id: &str,
         targets: &[String],
     ) {
+        // Approval targets are not tq blockers, so refetching tq cannot confirm them.
+        let targets = targets
+            .iter()
+            .filter(|target| approvals::parse(target).is_none())
+            .collect::<Vec<_>>();
+        if targets.is_empty() {
+            return;
+        }
         let mut state = self.blockers.state.lock().await;
         let cached = state.value.entry(task_id.to_string()).or_default();
         for target in targets {
@@ -479,6 +488,7 @@ mod tests {
                 title: "Sample prerequisite".to_owned(),
                 url: None,
                 state: SessionBlockerState::Waiting,
+                condition: None,
                 references: vec!["task-target".to_owned()],
             }],
         );
@@ -511,6 +521,7 @@ mod tests {
                     title: "Sample prerequisite".to_owned(),
                     url: None,
                     state: SessionBlockerState::Waiting,
+                    condition: None,
                     references: vec!["task-target".to_owned()],
                 }]),
                 Some(&Vec::new()),

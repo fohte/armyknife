@@ -1,7 +1,10 @@
 use std::collections::HashMap;
 
 use crate::commands::agent::store::WatchWebSessionState;
-use crate::commands::agent::watch_web::blockers::{SessionBlockerState, SessionBlockerView};
+use crate::commands::agent::watch_web::approvals;
+use crate::commands::agent::watch_web::blockers::{
+    SessionBlockerState, SessionBlockerView, blocker_from_target,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct SessionBlockerSummary {
@@ -25,7 +28,7 @@ pub(super) fn summarize_target_blockers(
     blockers: &[SessionBlockerView],
     targets: &[String],
 ) -> SessionBlockerSummary {
-    let blockers = blockers
+    let mut matched = blockers
         .iter()
         .filter(|blocker| {
             blocker
@@ -34,8 +37,21 @@ pub(super) fn summarize_target_blockers(
                 .any(|reference| targets.iter().any(|target| target == reference))
         })
         .cloned()
-        .collect();
-    summarize_blocker_views(blockers)
+        .collect::<Vec<_>>();
+    // Until GitHub has been asked about an approval target, it is still
+    // waited for, even when every other target is done.
+    let unknown = targets
+        .iter()
+        .filter(|target| approvals::parse(target).is_some())
+        .filter(|target| {
+            !blockers
+                .iter()
+                .any(|blocker| blocker.references.contains(target))
+        })
+        .map(|target| blocker_from_target(target))
+        .collect::<Vec<_>>();
+    matched.extend(unknown);
+    summarize_blocker_views(matched)
 }
 
 fn summarize_blocker_views(blockers: Vec<SessionBlockerView>) -> SessionBlockerSummary {
@@ -83,6 +99,7 @@ mod tests {
                 title: "Complete a prerequisite".to_string(),
                 url: None,
                 state: SessionBlockerState::Waiting,
+                condition: None,
                 references: vec!["sample-task-id".to_string()],
             },
             SessionBlockerView {
@@ -90,6 +107,7 @@ mod tests {
                 title: "https://github.com/sample-org/sample-repo/pull/12".to_string(),
                 url: Some("https://github.com/sample-org/sample-repo/pull/12".to_string()),
                 state: SessionBlockerState::Failed,
+                condition: None,
                 references: vec!["https://github.com/sample-org/sample-repo/pull/12".to_string()],
             },
         ],
@@ -102,6 +120,7 @@ mod tests {
             title: "A sample issue".to_string(),
             url: Some("https://github.com/sample-org/sample-repo/issues/17".to_string()),
             state: SessionBlockerState::Resolved,
+            condition: None,
             references: vec!["https://github.com/sample-org/sample-repo/issues/17".to_string()],
         }],
         Some(0),
@@ -135,6 +154,7 @@ mod tests {
                 title: "Selected task prerequisite".to_string(),
                 url: None,
                 state: SessionBlockerState::Waiting,
+                condition: None,
                 references: vec!["selected-task-id".to_string(), "51".to_string()],
             },
             SessionBlockerView {
@@ -142,6 +162,7 @@ mod tests {
                 title: "Unrelated task prerequisite".to_string(),
                 url: None,
                 state: SessionBlockerState::Failed,
+                condition: None,
                 references: vec!["other-task-id".to_string(), "52".to_string()],
             },
             SessionBlockerView {
@@ -149,6 +170,7 @@ mod tests {
                 title: "Selected change".to_string(),
                 url: Some("https://github.com/sample-org/sample-repo/pull/12".to_string()),
                 state: SessionBlockerState::Resolved,
+                condition: None,
                 references: vec!["https://github.com/sample-org/sample-repo/pull/12".to_string()],
             },
         ]
@@ -163,6 +185,7 @@ mod tests {
                 title: "Selected task prerequisite".to_string(),
                 url: None,
                 state: SessionBlockerState::Waiting,
+                condition: None,
                 references: vec!["selected-task-id".to_string(), "51".to_string()],
             }],
             waiting_count: Some(1),
@@ -177,6 +200,7 @@ mod tests {
                 title: "Selected task prerequisite".to_string(),
                 url: None,
                 state: SessionBlockerState::Waiting,
+                condition: None,
                 references: vec!["selected-task-id".to_string(), "51".to_string()],
             }],
             waiting_count: Some(1),
@@ -191,9 +215,27 @@ mod tests {
                 title: "Selected change".to_string(),
                 url: Some("https://github.com/sample-org/sample-repo/pull/12".to_string()),
                 state: SessionBlockerState::Resolved,
+                condition: None,
                 references: vec!["https://github.com/sample-org/sample-repo/pull/12".to_string()],
             }],
             waiting_count: Some(0),
+            failed_count: 0,
+        },
+    )]
+    #[case::approval_without_a_known_state(
+        vec!["approved:https://github.com/sample-org/sample-repo/pull/12".to_string()],
+        SessionBlockerSummary {
+            blockers: vec![SessionBlockerView {
+                kind: SessionBlockerKind::GithubPullRequest,
+                title: "https://github.com/sample-org/sample-repo/pull/12".to_string(),
+                url: Some("https://github.com/sample-org/sample-repo/pull/12".to_string()),
+                state: SessionBlockerState::Waiting,
+                condition: Some(crate::commands::agent::store::WatchWebTargetCondition::Approved),
+                references: vec![
+                    "approved:https://github.com/sample-org/sample-repo/pull/12".to_string(),
+                ],
+            }],
+            waiting_count: Some(1),
             failed_count: 0,
         },
     )]

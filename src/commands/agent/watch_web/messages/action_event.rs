@@ -1,4 +1,4 @@
-use crate::commands::agent::store::WatchWebActionEventKind;
+use crate::commands::agent::store::{WatchWebActionEventKind, WatchWebTargetCondition};
 
 pub(in crate::commands::agent::watch_web) const VIBE_MODE_ON_TAG: &str = "armyknife-vibe-mode-on";
 pub(in crate::commands::agent::watch_web) const VIBE_MODE_OFF_TAG: &str = "armyknife-vibe-mode-off";
@@ -56,10 +56,15 @@ pub(in crate::commands::agent::watch_web) fn later_until_done_event_text(
         .targets
         .iter()
         .map(|target| {
-            if target.title.is_empty() {
-                target.reference.as_str()
+            let title = if target.title.is_empty() {
+                &target.reference
             } else {
-                target.title.as_str()
+                &target.title
+            };
+            if target.condition == Some(WatchWebTargetCondition::Approved) {
+                format!("{title} is approved")
+            } else {
+                title.clone()
             }
         })
         .collect::<Vec<_>>()
@@ -91,7 +96,43 @@ fn one_line(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use chrono::{TimeZone, Utc};
+    use rstest::rstest;
+    use serde_json::json;
+
     use super::*;
+    use crate::commands::agent::store::WatchWebActionEventData;
+
+    #[rstest]
+    #[case::approval(Some("approved"), "Later until Retry failed deliveries is approved")]
+    #[case::merge(Some("merged"), "Later until Retry failed deliveries")]
+    #[case::saved_without_condition(None, "Later until Retry failed deliveries")]
+    fn until_done_event_text_names_what_is_waited_for(
+        #[case] condition: Option<&str>,
+        #[case] expected: &str,
+    ) {
+        let url = "https://github.com/example/app/pull/12";
+        let mut target = json!({
+            "id": url,
+            "kind": "github_pull_request",
+            "reference": url,
+            "title": "Retry failed deliveries",
+            "url": url,
+            "state": "waiting",
+        });
+        if let Some(condition) = condition {
+            target["condition"] = json!(condition);
+        }
+        let event_data = WatchWebActionEventData {
+            targets: vec![serde_json::from_value(target).expect("target should deserialize")],
+            set_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
+            attempted_question_request_ids: Vec::new(),
+            sent_question_request_ids: Vec::new(),
+            recorded_without_delivery: false,
+        };
+
+        assert_eq!(later_until_done_event_text(&event_data), expected);
+    }
 
     #[test]
     fn until_done_continue_messages_are_hidden_from_the_conversation() {

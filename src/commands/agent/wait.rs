@@ -167,7 +167,7 @@ pub(super) mod testing {
         ) -> Result<HashMap<PrNumberQuery, Option<IssueOrPrProgress>>> {
             Ok(queries
                 .iter()
-                .filter_map(|query| Some((query.clone(), *self.0.github.get(query)?)))
+                .filter_map(|query| Some((query.clone(), self.0.github.get(query)?.clone())))
                 .collect())
         }
 
@@ -191,6 +191,7 @@ pub(super) mod testing {
     pub(in super::super) fn pull_request(state: IssueOrPrState) -> Option<IssueOrPrProgress> {
         Some(IssueOrPrProgress {
             kind: IssueOrPrKind::PullRequest,
+            title: "Sample change".to_string(),
             state,
             approved: false,
         })
@@ -199,6 +200,7 @@ pub(super) mod testing {
     pub(in super::super) fn approved_pull_request() -> Option<IssueOrPrProgress> {
         Some(IssueOrPrProgress {
             kind: IssueOrPrKind::PullRequest,
+            title: "Sample change".to_string(),
             state: IssueOrPrState::Open,
             approved: true,
         })
@@ -207,6 +209,7 @@ pub(super) mod testing {
     pub(in super::super) fn issue(state: IssueOrPrState) -> Option<IssueOrPrProgress> {
         Some(IssueOrPrProgress {
             kind: IssueOrPrKind::Issue,
+            title: "Sample issue".to_string(),
             state,
             approved: false,
         })
