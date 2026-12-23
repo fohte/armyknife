@@ -263,11 +263,12 @@ const childItems = items()
 
 function shownExcerpt() {
   const excerpt = document.querySelector(
-    '.pending-cards-list .pending-card-body + .pending-card-row-excerpt',
+    '.pending-cards-list .pending-card-row-excerpt',
   )
   return excerpt === null
     ? null
     : {
+        after: excerpt.previousElementSibling?.className,
         file: excerpt.querySelector('.file-view') !== null,
         padding: getComputedStyle(excerpt).paddingInline,
       }
@@ -306,7 +307,9 @@ it('resolves what a title names as the session that wrote the card', async () =>
     .toEqual([`?session=${child.id}&message=proposal-3`, '#'])
 
   await press(find(`${rowTitle} a[href="#"]`))
-  await expect.poll(shownExcerpt).toEqual({ file: true, padding: '16px' })
+  await expect
+    .poll(shownExcerpt)
+    .toEqual({ after: 'pending-card-body', file: true, padding: '16px' })
 
   // Closing the row and opening it again leaves no excerpt.
   await pressRowAt(find('.pending-cards-list .pending-card-row-kind'))
