@@ -46,6 +46,19 @@ function requestSessions(ids: string[], options?: { wait: true }) {
   )
 }
 
+// The server does not cache what tq and GitHub say about an unlisted session, so
+// the first answer of a lookup can lack tasks and pull requests already shown.
+function keepTasksAndPullRequests(shown: Session, next: Session): Session {
+  const { task, tasks, pullRequest, pullRequests } = shown
+  return {
+    ...next,
+    task,
+    pullRequest,
+    ...(tasks === undefined ? {} : { tasks }),
+    ...(pullRequests === undefined ? {} : { pullRequests }),
+  }
+}
+
 export function createReferencedSessionStore() {
   // shortcut: a found session stays cached until the list shows it or the page
   // reloads, so a rename from outside this page is not reflected until then.
@@ -53,6 +66,7 @@ export function createReferencedSessionStore() {
     lookUp: (ids) => requestSessions(ids),
     // The first answer does not wait for tq and GitHub.
     complete: (ids) => requestSessions(ids, { wait: true }),
+    carryOver: keepTasksAndPullRequests,
     keyOf: (id) => id.toLowerCase(),
   })
 }
