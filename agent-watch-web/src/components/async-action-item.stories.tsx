@@ -838,7 +838,7 @@ function RunCommandFeedbackScene({
       : {
           type: 'user',
           timestamp: '2030-09-12T03:03:00.000Z',
-          text: `${state === 'timedOut' ? 'Command timed out after 30 seconds' : `Command exited with code ${state === 'succeeded' ? '0' : '1'}`} in /workspace/example.
+          text: `${state === 'timedOut' ? 'Command timed out after 10 minutes' : `Command exited with code ${state === 'succeeded' ? '0' : '1'}`} in /workspace/example.
 
 Command:
 \`\`\`text

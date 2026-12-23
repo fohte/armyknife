@@ -5785,7 +5785,7 @@ it.each([
     name: 'timeout',
     response: { exitCode: 124, succeeded: false, timedOut: true },
     buttonLabel: 'Failed',
-    toast: 'Command timed outprintf safeStopped after 30 s.Show output',
+    toast: 'Command timed outprintf safeStopped after 10 min.Show output',
     conversationLine: 'Command timed out · <time>',
   },
 ])(
@@ -5808,14 +5808,14 @@ it.each([
       resolution: null,
       comment: null,
     }
-    const commandRequests: Array<{ url: string; body: unknown }> = []
+    const commandRequests: Array<{ url: string; body?: unknown }> = []
     let messageFetchCount = 0
     let commandOutputAvailable = false
     const commandResult: ChatItem = {
       type: 'user',
       // Recorded after the command starts, so it has to be later than the click.
       timestamp: '2099-01-01T00:00:00Z',
-      text: `${response.timedOut ? 'Command timed out after 30 seconds' : `Command exited with code ${String(response.exitCode)}`} in /workspace/example.
+      text: `${response.timedOut ? 'Command timed out after 10 minutes' : `Command exited with code ${String(response.exitCode)}`} in /workspace/example.
 
 Command:
 \`\`\`text
@@ -5866,6 +5866,10 @@ stderr:
           url,
           body: JSON.parse(body),
         })
+        return Promise.resolve(jsonResponse({ runId: 'run-1' }))
+      }
+      if (url.includes('/commands/runs/')) {
+        commandRequests.push({ url })
         return new Promise((resolve) => {
           finishExecute = resolve
         })
@@ -5925,7 +5929,8 @@ stderr:
     const commandStarted = await waitForState(
       () =>
         document.body.querySelector('[role="dialog"]') === null &&
-        Boolean(document.body.querySelector('.async-action-item--running')),
+        Boolean(document.body.querySelector('.async-action-item--running')) &&
+        commandRequests.some(({ url }) => url.includes('/commands/runs/')),
     )
     const runningState = {
       dialogOpen: document.body.querySelector('[role="dialog"]') !== null,
@@ -5938,7 +5943,7 @@ stderr:
     }
     await act(async () => {
       commandOutputAvailable = true
-      finishExecute(jsonResponse(response))
+      finishExecute(jsonResponse({ status: 'finished', ...response }))
       await Promise.resolve()
     })
     const completed = await waitForState(
@@ -6022,6 +6027,7 @@ stderr:
           url: '/api/sessions/sample-session/commands/execute',
           body: { messageText: markdown, commands: ['printf safe'] },
         },
+        { url: '/api/sessions/sample-session/commands/runs/run-1' },
       ],
     })
   },
@@ -9637,8 +9643,15 @@ it('runs a descendant to-do command in its owning session', async () => {
     if (url.endsWith('/commands/preview'))
       return Promise.resolve(jsonResponse({ cwd: '/workspace/child' }))
     if (url.endsWith('/commands/execute'))
+      return Promise.resolve(jsonResponse({ runId: 'run-1' }))
+    if (url.includes('/commands/runs/'))
       return Promise.resolve(
-        jsonResponse({ exitCode: 0, succeeded: true, timedOut: false }),
+        jsonResponse({
+          status: 'finished',
+          exitCode: 0,
+          succeeded: true,
+          timedOut: false,
+        }),
       )
     if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
     return Promise.resolve(
@@ -9690,10 +9703,10 @@ it('runs a descendant to-do command in its owning session', async () => {
   }
   await userEvent.click(confirmButton)
   const commandRequestsSent = await waitForState(
-    () => requests.filter(({ url }) => url.includes('/commands/')).length === 2,
+    () => requests.filter(({ url }) => url.includes('/commands/')).length === 3,
   )
   if (!commandRequestsSent)
-    throw new Error('Expected preview and execution requests')
+    throw new Error('Expected preview, execution, and result requests')
 
   expect(requests.filter(({ url }) => url.includes('/commands/'))).toEqual([
     {
@@ -9705,6 +9718,10 @@ it('runs a descendant to-do command in its owning session', async () => {
       url: '/api/sessions/child-session/commands/execute',
       method: 'POST',
       body: { messageText: markdown, commands: ['printf child-only'] },
+    },
+    {
+      url: '/api/sessions/child-session/commands/runs/run-1',
+      method: 'GET',
     },
   ])
 })
