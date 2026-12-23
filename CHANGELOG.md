@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1210](https://github.com/fohte/armyknife/compare/v0.1.1209...v0.1.1210) (2026-12-23)
+
+
+### Features
+
+* **agent-watch-web:** list delegates one by one in the navigation ([#3017](https://github.com/fohte/armyknife/issues/3017)) ([7dcabbc](https://github.com/fohte/armyknife/commit/7dcabbcf5bf284b57b188b3ced965cae964bf865))
+
 ## [0.1.1209](https://github.com/fohte/armyknife/compare/v0.1.1208...v0.1.1209) (2026-12-23)
 
 
