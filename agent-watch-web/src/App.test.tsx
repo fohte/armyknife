@@ -1558,7 +1558,10 @@ it('persists the selected Inbox sort and moves with the visible project order', 
     container.querySelectorAll<HTMLButtonElement>('[data-session-row]'),
   ).find((row) => row.innerText.includes('Alpha session'))
   if (alphaRow === undefined) throw new Error('Expected Alpha session row')
-  await act(async () => userEvent.click(alphaRow))
+  // userEvent re-queries by accessible name, which includes the ticking session age
+  act(() => {
+    alphaRow.click()
+  })
   act(() => {
     dispatchKey(window, 'j')
   })
