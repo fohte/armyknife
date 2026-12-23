@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { AgentWatchNav } from '#components/agent-watch-nav'
 import { MobileNavDrawer } from '#components/mobile-nav-drawer'
+import { noNavFolds } from '#components/nav-folds-fixtures.test'
 import type { Session } from '#types'
 
 function createNavigation(sessionCount: number, waiting = false) {
@@ -38,27 +39,9 @@ function createNavigation(sessionCount: number, waiting = false) {
         ariaLabel: 'Command K',
       }}
       needsActionCount={2}
-      savedViews={[
-        {
-          id: 'reviews',
-          name: 'Sample reviews',
-          query: 'project:sample kind:review',
-          count: 2,
-          countTone: 'needs-action',
-        },
-      ]}
-      selectedSavedViewId={null}
-      workTypeNavGroups={[
-        {
-          label: 'PM',
-          sessions,
-        },
-      ]}
+      sessions={sessions}
+      folds={noNavFolds}
       onViewChange={() => undefined}
-      onSelectSavedView={() => undefined}
-      onDeleteSavedView={() => undefined}
-      todaySessions={[]}
-      onSelectToday={() => undefined}
       onSelectSession={() => undefined}
       onOpenPalette={() => undefined}
     />

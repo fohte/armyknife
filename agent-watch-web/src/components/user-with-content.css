@@ -41,7 +41,8 @@
 }
 
 .chat-user-group[data-conversation-message-highlighted='true'],
-.chat-assistant-message[data-conversation-message-highlighted='true'] {
+.chat-assistant-message[data-conversation-message-highlighted='true'],
+[data-conversation-card-id][data-conversation-message-highlighted='true'] {
   outline: 1px solid #3b82f6;
   outline-offset: 4px;
   border-radius: var(--aw-radius);

@@ -9,7 +9,7 @@ import {
   Pencil,
   Star,
 } from 'lucide-react'
-import { type SubmitEvent, useState } from 'react'
+import { useState } from 'react'
 import { createPortal } from 'react-dom'
 
 import { ConversationHeaderActionsMenu } from '#components/conversation-header-actions-menu'
@@ -22,25 +22,25 @@ import { PullRequestMergeConfirmation } from '#components/pull-request-merge-con
 import { SessionHeading } from '#components/session-heading'
 import { getSessionPullRequests } from '#components/session-pull-request-utils'
 import {
+  SessionPullRequestRows,
   SessionPullRequests,
-  SessionPullRequestStatusBadge,
-  sessionPullRequestStatusLabel,
 } from '#components/session-pull-requests'
 import { StarredSessionToggle } from '#components/starred-session-toggle'
 import { useConversationPaneHeaderMerge } from '#components/use-conversation-pane-header-merge'
+import { useSessionTitleEditor } from '#components/use-session-title-editor'
 import { VibeIndicator } from '#components/vibe-indicator'
 import { VibeModeControl } from '#components/vibe-mode-control'
 
 export function ConversationPaneHeader({
   session,
-  vibeMode = session.vibeMode,
+  vibeMode: requestedVibeMode = session.vibeMode,
   actions,
   isMobile,
-  statusPanelOpen,
+  sessionInfoOpen,
   backgroundTasks,
   openInTerminalStatus,
-  isToday,
-  titleEditing = false,
+  isToday: isStarred,
+  titleEditing,
   mobileActionsMenuOpen,
   pullRequestsOpen,
   pullRequestListTarget = null,
@@ -51,13 +51,13 @@ export function ConversationPaneHeader({
   onAction,
   onOpenInTerminal,
   onSelectSession,
-  onToggleStatusPanel,
+  onToggleSessionInfo,
   onOpenTasks = () => undefined,
-  onToggleToday,
+  onToggleToday: toggleToday,
   onBack,
   onOpenNavigation,
-  onLater,
-  onClose,
+  onLater: later,
+  onClose: close,
   onRestartSession,
   workTypes = [],
   workTypeStatus = null,
@@ -65,15 +65,31 @@ export function ConversationPaneHeader({
   workTypePending = false,
   onSelectWorkType,
 }: ConversationPaneHeaderProps) {
-  const [isEditingTitle, setIsEditingTitle] = useState(titleEditing)
-  const [titleDraft, setTitleDraft] = useState(session.title)
-  const [isSavingTitle, setIsSavingTitle] = useState(false)
+  // Later, Close and Star act only on listed sessions, and the server refuses
+  // Vibe mode for an ended one.
+  const unlisted = session.isUnlisted === true
+  const vibeMode = unlisted ? undefined : requestedVibeMode
+  const isToday = !unlisted && isStarred
+  const onToggleToday = unlisted ? undefined : toggleToday
+  const onLater = unlisted ? undefined : later
+  const onClose = unlisted ? undefined : close
+  const { titleEditor, editTitle } = useSessionTitleEditor({
+    session,
+    titleEditing,
+    onAction,
+  })
   const [internalPullRequestListOpen, setInternalPullRequestListOpen] =
     useState(false)
+  // The open info column removes the popover, which must not come back with it.
+  if (sessionInfoOpen && internalPullRequestListOpen) {
+    setInternalPullRequestListOpen(false)
+  }
   const pullRequestListOpen = pullRequestsOpen ?? internalPullRequestListOpen
   const setPullRequestListOpen = (open: boolean) => {
     setInternalPullRequestListOpen(open)
-    if (isMobile && !open && statusPanelOpen) onToggleStatusPanel()
+    // Closing the list means a merge confirmation is opening, which the phone's
+    // info sheet would cover.
+    if (isMobile && !open && sessionInfoOpen) onToggleSessionInfo()
   }
   const [mobileVibeOpen, setMobileVibeOpen] = useState(false)
   const currentWorkType =
@@ -93,14 +109,9 @@ export function ConversationPaneHeader({
     pullRequests,
     setPullRequestListOpen,
   })
-  const { mergeRows, hasMergeFailure } = merge
+  const { mergeRows } = merge
   const mergeStatusFor = (target: (typeof pullRequests)[number]) =>
     merge.mergeStatusFor(target)
-  const pullRequestStatusLabel = sessionPullRequestStatusLabel(
-    pullRequests,
-    mergeStatusFor,
-  )
-  const mobileStatusPanelLabel = `${statusPanelOpen ? 'Close' : 'Open'} session status panel${pullRequestStatusLabel === null ? '' : `. ${pullRequestStatusLabel}`}`
   const mergeErrorFor = (target: (typeof pullRequests)[number]) =>
     merge.mergeActionFor(target)?.error
   const canRetryMerge = (target: (typeof pullRequests)[number]) =>
@@ -121,60 +132,18 @@ export function ConversationPaneHeader({
           />,
           mergeBandTarget,
         )
-  const saveTitle = async (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    setIsSavingTitle(true)
-    const saved = await onAction('title', { title: titleDraft })
-    setIsSavingTitle(false)
-    if (saved) setIsEditingTitle(false)
-  }
-
-  const editTitle = () => {
-    setTitleDraft(session.title)
-    setIsEditingTitle(true)
-  }
-
-  const handleTitleSubmit = (event: SubmitEvent<HTMLFormElement>) => {
-    void saveTitle(event)
-  }
-
-  const titleHeading = isEditingTitle ? (
-    <form className="session-title-editor" onSubmit={handleTitleSubmit}>
-      <input
-        aria-label="Session title"
-        autoFocus
-        value={titleDraft}
-        disabled={isSavingTitle}
-        onChange={(event) => {
-          setTitleDraft(event.currentTarget.value)
-        }}
-      />
-      <Button
-        className="cursor-pointer"
-        type="submit"
-        variant="plain"
-        disabled={isSavingTitle}
-      >
-        {isSavingTitle ? 'Saving…' : 'Save'}
-      </Button>
-      <Button
-        className="cursor-pointer"
-        type="button"
-        variant="plain"
-        disabled={isSavingTitle}
-        onClick={() => {
-          setTitleDraft(session.title)
-          setIsEditingTitle(false)
-        }}
-      >
-        Cancel
-      </Button>
-    </form>
-  ) : (
+  const titleHeading = titleEditor ?? (
     <div className="session-title-heading">
       <SessionHeading
         title={session.title}
-        {...(isMobile ? {} : { sessionId: session.id })}
+        {...(isMobile
+          ? {
+              info: {
+                open: sessionInfoOpen,
+                onToggle: onToggleSessionInfo,
+              },
+            }
+          : { sessionId: session.id })}
       />
       {isMobile || vibeMode === undefined ? null : (
         <VibeModeControl
@@ -274,38 +243,6 @@ export function ConversationPaneHeader({
             </div>
           </div>
           <div className="mobile-conversation-header-actions">
-            <Button
-              className={`mobile-conversation-status-toggle${hasMergeFailure ? ' is-merge-failed' : ''}`}
-              type="button"
-              variant="plain"
-              aria-label={mobileStatusPanelLabel}
-              aria-expanded={statusPanelOpen}
-              aria-controls="session-status-panel"
-              title={mobileStatusPanelLabel}
-              onClick={() => {
-                onToggleStatusPanel()
-              }}
-            >
-              {statusPanelOpen ? (
-                <PanelRightClose
-                  aria-hidden="true"
-                  size={18}
-                  style={{ width: '18px', height: '18px' }}
-                />
-              ) : (
-                <PanelRightOpen
-                  aria-hidden="true"
-                  size={18}
-                  style={{ width: '18px', height: '18px' }}
-                />
-              )}
-              {pullRequests.length > 0 ? (
-                <SessionPullRequestStatusBadge
-                  pullRequests={pullRequests}
-                  mergeStatus={mergeStatusFor}
-                />
-              ) : null}
-            </Button>
             <ConversationHeaderActionsMenu
               isMobile
               sessionId={session.id}
@@ -357,54 +294,58 @@ export function ConversationPaneHeader({
               desktopActions={
                 <div className="conversation-header-actions">
                   <Button
-                    className="conversation-status-panel-toggle"
+                    className="conversation-session-info-toggle"
                     type="button"
                     variant="plain"
                     aria-label={
-                      statusPanelOpen
-                        ? 'Close session status panel'
-                        : 'Open session status panel'
+                      sessionInfoOpen
+                        ? 'Close session info'
+                        : 'Open session info'
                     }
-                    aria-expanded={statusPanelOpen}
-                    aria-controls="session-status-panel"
+                    aria-expanded={sessionInfoOpen}
+                    aria-controls="session-info"
                     title={
-                      statusPanelOpen
-                        ? 'Close session status panel'
-                        : 'Open session status panel'
+                      sessionInfoOpen
+                        ? 'Close session info'
+                        : 'Open session info'
                     }
                     onClick={() => {
-                      onToggleStatusPanel()
+                      onToggleSessionInfo()
                     }}
                   >
-                    {statusPanelOpen ? (
+                    {sessionInfoOpen ? (
                       <PanelRightClose aria-hidden="true" size={15} />
                     ) : (
                       <PanelRightOpen aria-hidden="true" size={15} />
                     )}
                     {backgroundTasks.length > 0 ? (
-                      <span className="conversation-status-panel-count">
+                      <span className="conversation-session-info-count">
                         {backgroundTasks.length}
                       </span>
                     ) : null}
                   </Button>
-                  <StarredSessionToggle
-                    className="conversation-today-toggle"
-                    size="desktop"
-                    isStarred={isToday}
-                    onToggleToday={onToggleToday}
-                  />
-                  <SessionPullRequests
-                    pullRequests={pullRequests}
-                    repo={session.repo}
-                    isMobile={false}
-                    open={pullRequestListOpen}
-                    mergeStatus={mergeStatusFor}
-                    canRetryMerge={canRetryMerge}
-                    mergeError={mergeErrorFor}
-                    onMerge={merge.openMergeConfirmation}
-                    onRetryMerge={retryMerge}
-                    onOpenChange={setPullRequestListOpen}
-                  />
+                  {unlisted ? null : (
+                    <StarredSessionToggle
+                      className="conversation-today-toggle"
+                      size="desktop"
+                      isStarred={isToday}
+                      onToggleToday={onToggleToday}
+                    />
+                  )}
+                  {/* The open info column lists the pull requests itself. */}
+                  {sessionInfoOpen ? null : (
+                    <SessionPullRequests
+                      pullRequests={pullRequests}
+                      repo={session.repo}
+                      open={pullRequestListOpen}
+                      mergeStatus={mergeStatusFor}
+                      canRetryMerge={canRetryMerge}
+                      mergeError={mergeErrorFor}
+                      onMerge={merge.openMergeConfirmation}
+                      onRetryMerge={retryMerge}
+                      onOpenChange={setPullRequestListOpen}
+                    />
+                  )}
                   {session.category === 'done' && onClose !== undefined ? (
                     <Button
                       className="conversation-close cursor-pointer"
@@ -463,20 +404,17 @@ export function ConversationPaneHeader({
           </div>
         </>
       )}
-      {isMobile && pullRequestListTarget !== null && pullRequests.length > 0
+      {pullRequestListTarget !== null && pullRequests.length > 0
         ? createPortal(
-            <SessionPullRequests
+            <SessionPullRequestRows
               pullRequests={pullRequests}
               repo={session.repo}
-              isMobile
-              presentation="list"
-              open={false}
+              isMobile={isMobile}
               mergeStatus={mergeStatusFor}
               canRetryMerge={canRetryMerge}
               mergeError={mergeErrorFor}
               onMerge={merge.openMergeConfirmation}
               onRetryMerge={retryMerge}
-              onOpenChange={setPullRequestListOpen}
             />,
             pullRequestListTarget,
           )

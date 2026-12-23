@@ -481,10 +481,10 @@ pub struct AiReviewConfig {
 /// Configuration for automatically pausing sessions that stay in the Stopped
 /// state for longer than `timeout`.
 ///
-/// A periodic `a agent sweep` run (typically driven by launchd) scans all sessions,
-/// requests shutdown of any agent process whose session has been Stopped for
-/// longer than `timeout`, and flips the session status to Paused so that
-/// `a agent resume` can restore it later.
+/// `a agent sweep` (typically kept resident by launchd) requests shutdown of
+/// any agent process whose session has been Stopped for longer than `timeout`,
+/// and flips the session status to Paused so that `a agent resume` can restore
+/// it later.
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema-gen", schemars(extend("additionalProperties" = false)))]
 #[derive(Debug, Deserialize, Serialize, PartialEq)]

@@ -1,0 +1,62 @@
+.pending-cards[data-mobile='true'] {
+  --pending-cards-inset: 14px;
+  --pending-cards-indent: 14px;
+}
+
+.pending-cards[data-mobile='true'] .pending-cards-line {
+  min-height: 44px;
+  font-size: 14px;
+}
+
+.pending-cards[data-mobile='true'] .pending-cards-list {
+  max-height: 286px;
+}
+
+.pending-cards[data-mobile='true'] .pending-card-item {
+  max-height: none;
+}
+
+/* With the keyboard up for a comment, only the title and the card stay. */
+.pending-cards[data-typing='card']
+  :is(.pending-cards-line, .pending-cards-back) {
+  display: none;
+}
+
+.pending-cards[data-mobile='true'] .pending-card-row-head {
+  min-height: 52px;
+  font-size: 15px;
+}
+
+.pending-cards[data-mobile='true'] .pending-card-row-heading {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.pending-cards[data-mobile='true'] .pending-card-row-heading > * {
+  flex: none;
+}
+
+.pending-cards[data-mobile='true'] .pending-cards-back {
+  min-height: 44px;
+}
+
+.pending-cards[data-mobile='true'] .pending-card-item-head {
+  font-size: 15px;
+}
+
+.pending-cards[data-mobile='true'] .pending-card-item-from {
+  min-height: 44px;
+}
+
+.pending-cards[data-mobile='true'] .pending-card-body {
+  margin: 0;
+  padding: 2px 14px 14px;
+  font-size: 15px;
+}
+
+.pending-cards[data-mobile='true']
+  .pending-card-review-open[data-slot='button'] {
+  min-height: 44px;
+  align-self: stretch;
+  font-size: 13.5px;
+}

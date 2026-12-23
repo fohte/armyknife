@@ -1,0 +1,325 @@
+//! Whether what a session waits on has settled.
+
+use std::collections::HashMap;
+
+use anyhow::{Context, Result};
+
+use super::types::WaitTarget;
+use crate::infra::github::{GitHubClient, IssueOrPrProgress, IssueOrPrState, PrNumberQuery};
+use crate::infra::tq::TqClient;
+
+/// Where the states of waited-on targets come from.
+pub(super) trait StateSource {
+    /// As `GitHubClient::get_issue_or_pr_progress_batch`.
+    async fn github(
+        &self,
+        queries: &[PrNumberQuery],
+    ) -> Result<HashMap<PrNumberQuery, Option<IssueOrPrProgress>>>;
+
+    /// The status of a tq task, or `None` when there is no such task.
+    async fn tq_task_status(&self, number: u64) -> Result<Option<String>>;
+}
+
+pub(super) struct LiveSource;
+
+impl StateSource for LiveSource {
+    async fn github(
+        &self,
+        queries: &[PrNumberQuery],
+    ) -> Result<HashMap<PrNumberQuery, Option<IssueOrPrProgress>>> {
+        GitHubClient::get()?
+            .get_issue_or_pr_progress_batch(queries)
+            .await
+    }
+
+    async fn tq_task_status(&self, number: u64) -> Result<Option<String>> {
+        let client = TqClient::detect().context("`tq` is not installed")?;
+        Ok(client.task_status(number).await?)
+    }
+}
+
+/// How far one target is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Progress {
+    Pending,
+    /// Its state could not be fetched.
+    Unknown,
+    Merged,
+    Approved,
+    Closed,
+    Completed,
+    ClosedWithoutMerging,
+    NotFound,
+}
+
+impl Progress {
+    fn is_settled(self) -> bool {
+        matches!(
+            self,
+            Self::Merged | Self::Approved | Self::Closed | Self::Completed
+        )
+    }
+
+    /// Whether the target can no longer settle.
+    pub(super) fn is_failed(self) -> bool {
+        matches!(self, Self::ClosedWithoutMerging | Self::NotFound)
+    }
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Pending | Self::Unknown => "still pending",
+            Self::Merged => "merged",
+            Self::Approved => "approved",
+            Self::Closed => "closed",
+            Self::Completed => "completed",
+            Self::ClosedWithoutMerging => "closed without merging",
+            Self::NotFound => "not found",
+        }
+    }
+}
+
+/// Whether a wait with targets this far is over: all have settled, or one
+/// never will.
+pub(super) fn is_over(progress: &[Progress]) -> bool {
+    progress.iter().any(|one| one.is_failed()) || progress.iter().all(|one| one.is_settled())
+}
+
+/// The states fetched for some targets. A target whose lookup failed has no
+/// entry.
+#[derive(Default)]
+pub(super) struct Lookup {
+    pub(super) github: HashMap<PrNumberQuery, Option<IssueOrPrProgress>>,
+    pub(super) tasks: HashMap<u64, Option<String>>,
+}
+
+impl Lookup {
+    pub(super) async fn fetch(
+        source: &impl StateSource,
+        queries: &[PrNumberQuery],
+        tasks: &[u64],
+    ) -> Self {
+        let mut lookup = Self::default();
+        if !queries.is_empty() {
+            match source.github(queries).await {
+                Ok(found) => lookup.github = found,
+                Err(error) => tracing::warn!(
+                    event = "agent.wait.github_lookup_failed",
+                    error = %format!("{error:#}"),
+                ),
+            }
+        }
+        for &number in tasks {
+            match source.tq_task_status(number).await {
+                Ok(status) => {
+                    lookup.tasks.insert(number, status);
+                }
+                Err(error) => tracing::warn!(
+                    event = "agent.wait.tq_lookup_failed",
+                    task = number,
+                    error = %format!("{error:#}"),
+                ),
+            }
+        }
+        lookup
+    }
+
+    pub(super) fn progress(&self, target: &WaitTarget) -> Progress {
+        if let WaitTarget::TqTask { number } = target {
+            return match self.tasks.get(number) {
+                None => Progress::Unknown,
+                Some(None) => Progress::NotFound,
+                Some(Some(status)) if status == "completed" => Progress::Completed,
+                Some(Some(_)) => Progress::Pending,
+            };
+        }
+        let item = match target
+            .github_query()
+            .and_then(|query| self.github.get(&query))
+        {
+            None => return Progress::Unknown,
+            Some(None) => return Progress::NotFound,
+            Some(Some(item)) => item,
+        };
+        match (target, item.state) {
+            (WaitTarget::Issue { .. }, IssueOrPrState::Closed) => Progress::Closed,
+            (WaitTarget::Issue { .. }, _) => Progress::Pending,
+            (_, IssueOrPrState::Merged) => Progress::Merged,
+            (_, IssueOrPrState::Closed) => Progress::ClosedWithoutMerging,
+            (WaitTarget::PullRequestApproval { .. }, _) if item.approved => Progress::Approved,
+            _ => Progress::Pending,
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) mod testing {
+    use super::*;
+    use crate::infra::github::IssueOrPrKind;
+
+    /// Answers from a fixed lookup. A target with no entry fails to be fetched.
+    #[derive(Default)]
+    pub(in super::super) struct FakeSource(pub(in super::super) Lookup);
+
+    impl StateSource for FakeSource {
+        async fn github(
+            &self,
+            queries: &[PrNumberQuery],
+        ) -> Result<HashMap<PrNumberQuery, Option<IssueOrPrProgress>>> {
+            Ok(queries
+                .iter()
+                .filter_map(|query| Some((query.clone(), self.0.github.get(query)?.clone())))
+                .collect())
+        }
+
+        async fn tq_task_status(&self, number: u64) -> Result<Option<String>> {
+            self.0
+                .tasks
+                .get(&number)
+                .cloned()
+                .context("synthetic lookup failure")
+        }
+    }
+
+    pub(in super::super) fn query(number: u64) -> PrNumberQuery {
+        PrNumberQuery {
+            owner: "example-org".to_string(),
+            repo: "sample".to_string(),
+            number,
+        }
+    }
+
+    pub(in super::super) fn pull_request(state: IssueOrPrState) -> Option<IssueOrPrProgress> {
+        Some(IssueOrPrProgress {
+            kind: IssueOrPrKind::PullRequest,
+            title: "Sample change".to_string(),
+            state,
+            approved: false,
+        })
+    }
+
+    pub(in super::super) fn approved_pull_request() -> Option<IssueOrPrProgress> {
+        Some(IssueOrPrProgress {
+            kind: IssueOrPrKind::PullRequest,
+            title: "Sample change".to_string(),
+            state: IssueOrPrState::Open,
+            approved: true,
+        })
+    }
+
+    pub(in super::super) fn issue(state: IssueOrPrState) -> Option<IssueOrPrProgress> {
+        Some(IssueOrPrProgress {
+            kind: IssueOrPrKind::Issue,
+            title: "Sample issue".to_string(),
+            state,
+            approved: false,
+        })
+    }
+
+    /// The pull request target `example-org/sample#<number>`.
+    pub(in super::super) fn merge_target(number: u64) -> WaitTarget {
+        WaitTarget::PullRequest {
+            owner: "example-org".to_string(),
+            repo: "sample".to_string(),
+            number,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::testing::{approved_pull_request, issue, merge_target, pull_request, query};
+    use super::*;
+
+    fn approval_target() -> WaitTarget {
+        WaitTarget::PullRequestApproval {
+            owner: "example-org".to_string(),
+            repo: "sample".to_string(),
+            number: 1,
+        }
+    }
+
+    fn issue_target() -> WaitTarget {
+        WaitTarget::Issue {
+            owner: "example-org".to_string(),
+            repo: "sample".to_string(),
+            number: 1,
+        }
+    }
+
+    #[rstest]
+    #[case::open(merge_target(1), pull_request(IssueOrPrState::Open), Progress::Pending)]
+    #[case::merged(
+        merge_target(1),
+        pull_request(IssueOrPrState::Merged),
+        Progress::Merged
+    )]
+    #[case::closed_unmerged(
+        merge_target(1),
+        pull_request(IssueOrPrState::Closed),
+        Progress::ClosedWithoutMerging
+    )]
+    #[case::approval_does_not_merge(merge_target(1), approved_pull_request(), Progress::Pending)]
+    #[case::approved(approval_target(), approved_pull_request(), Progress::Approved)]
+    #[case::not_yet_approved(
+        approval_target(),
+        pull_request(IssueOrPrState::Open),
+        Progress::Pending
+    )]
+    #[case::merged_before_approval(
+        approval_target(),
+        pull_request(IssueOrPrState::Merged),
+        Progress::Merged
+    )]
+    #[case::closed_before_approval(
+        approval_target(),
+        pull_request(IssueOrPrState::Closed),
+        Progress::ClosedWithoutMerging
+    )]
+    #[case::open_issue(issue_target(), issue(IssueOrPrState::Open), Progress::Pending)]
+    #[case::closed_issue(issue_target(), issue(IssueOrPrState::Closed), Progress::Closed)]
+    #[case::missing(merge_target(1), None, Progress::NotFound)]
+    fn judges_a_github_target(
+        #[case] target: WaitTarget,
+        #[case] item: Option<IssueOrPrProgress>,
+        #[case] expected: Progress,
+    ) {
+        let lookup = Lookup {
+            github: HashMap::from([(query(1), item)]),
+            ..Lookup::default()
+        };
+
+        assert_eq!(lookup.progress(&target), expected);
+    }
+
+    #[rstest]
+    #[case::open(Some(Some("todo")), Progress::Pending)]
+    #[case::completed(Some(Some("completed")), Progress::Completed)]
+    #[case::missing(Some(None), Progress::NotFound)]
+    #[case::not_fetched(None, Progress::Unknown)]
+    fn judges_a_tq_task(#[case] status: Option<Option<&str>>, #[case] expected: Progress) {
+        let lookup = Lookup {
+            tasks: status
+                .map(|status| (1, status.map(str::to_string)))
+                .into_iter()
+                .collect(),
+            ..Lookup::default()
+        };
+
+        assert_eq!(lookup.progress(&WaitTarget::TqTask { number: 1 }), expected);
+    }
+
+    #[rstest]
+    #[case::all_settled(&[Progress::Merged, Progress::Completed], true)]
+    #[case::one_pending(&[Progress::Merged, Progress::Pending], false)]
+    #[case::one_not_fetched(&[Progress::Merged, Progress::Unknown], false)]
+    #[case::one_closed_unmerged(&[Progress::Pending, Progress::ClosedWithoutMerging], true)]
+    #[case::one_missing(&[Progress::Unknown, Progress::NotFound], true)]
+    fn wait_ends_when_all_settle_or_one_cannot(
+        #[case] progress: &[Progress],
+        #[case] expected: bool,
+    ) {
+        assert_eq!(is_over(progress), expected);
+    }
+}

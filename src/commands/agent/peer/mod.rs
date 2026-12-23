@@ -397,6 +397,7 @@ mod tests {
                     .expect("test timestamp should be valid")
                     .with_timezone(&Utc),
             ),
+            wait: None,
         });
 
         assert_eq!(

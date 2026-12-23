@@ -13,7 +13,7 @@ use crate::commands::agent::watch_web::image_attachments::MAX_IMAGES_PER_MESSAGE
 
 mod descendant_cards;
 
-use descendant_cards::attach_descendant_cards_with_storage_root;
+use descendant_cards::attach_pending_cards_with_storage_root;
 
 const MAX_MESSAGE_IMAGE_BYTES: u64 = 50 * 1024 * 1024;
 
@@ -97,11 +97,11 @@ fn attach_with_storage_root(
     }
 }
 
-pub(super) fn attach_descendant_cards(cards: &mut [super::messages_api::PendingDescendantCard]) {
+pub(super) fn attach_pending_cards(cards: &mut [super::pending_cards::PendingCard]) {
     let storage_root = storage_root()
-        .map_err(|error| tracing::warn!(%error, "failed to locate descendant card image storage"))
+        .map_err(|error| tracing::warn!(%error, "failed to locate pending card image storage"))
         .ok();
-    attach_descendant_cards_with_storage_root(cards, storage_root.as_deref());
+    attach_pending_cards_with_storage_root(cards, storage_root.as_deref());
 }
 
 fn attach_unavailable_images(conversation: &mut super::ConversationResponse) {
@@ -504,12 +504,12 @@ mod tests {
     use crate::commands::agent::proposal::{ProposalAnswer, ProposalOption};
 
     use super::{
-        MAX_AGENT_FILE_BYTES, MAX_IMAGES_PER_MESSAGE, attach_descendant_cards_with_storage_root,
+        MAX_AGENT_FILE_BYTES, MAX_IMAGES_PER_MESSAGE, attach_pending_cards_with_storage_root,
         attach_with_storage_root, attach_with_storage_root_result, image_key, legacy_image_key,
         markdown_image_paths,
     };
     use crate::commands::agent::file::{self, remove_session_storage};
-    use crate::commands::agent::watch_web::messages::messages_api::PendingDescendantCard;
+    use crate::commands::agent::watch_web::messages::pending_cards::PendingCard;
     use crate::commands::agent::watch_web::messages::{ChatItem, ConversationResponse};
 
     const PNG_HEADER: &[u8] = &[137, 80, 78, 71, 13, 10, 26, 10];
@@ -791,20 +791,27 @@ mod tests {
             &parent_path_text,
         )
         .unwrap();
+        let created_at = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc);
         let mut cards = vec![
-            PendingDescendantCard::new(
+            PendingCard::new(
                 "child-session".to_owned(),
                 "Child session".to_owned(),
+                false,
                 proposal,
+                created_at,
             ),
-            PendingDescendantCard::new(
+            PendingCard::new(
                 "child-session".to_owned(),
                 "Child session".to_owned(),
+                false,
                 todo,
+                created_at,
             ),
         ];
 
-        attach_descendant_cards_with_storage_root(&mut cards, Some(storage.path()));
+        attach_pending_cards_with_storage_root(&mut cards, Some(storage.path()));
 
         let expected_card_sources = vec![
             BTreeMap::from([(

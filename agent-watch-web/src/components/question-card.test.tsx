@@ -1,7 +1,6 @@
 import '#index.css'
 
-import type { ComponentProps } from 'react'
-import { act } from 'react'
+import { act, type ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
@@ -10,6 +9,10 @@ import { EndedQuestionCard } from '#components/ended-question-card'
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { ProposalCard } from '#components/proposal-card'
 import { QuestionCard } from '#components/question-card'
+import {
+  selectWebUiTab,
+  SessionTabHarness,
+} from '#components/session-view-tab-fixtures.test'
 import type { SessionLinkTarget } from '#types'
 
 type Props = ComponentProps<typeof QuestionCard>
@@ -67,17 +70,24 @@ function props(overrides: Partial<Props> = {}): Props {
   }
 }
 
-function renderQuestion(cardProps: Props) {
+function renderQuestion(cardProps: Props, withSessionTabs = false) {
   root ??= createRoot(container)
+  const question = (
+    <MarkdownSessionLinksProvider
+      sessions={[linkedSession]}
+      isMobile={cardProps.isMobile}
+      onSelectSession={onSelectSession}
+    >
+      <QuestionCard {...cardProps} />
+    </MarkdownSessionLinksProvider>
+  )
   act(() => {
     root?.render(
-      <MarkdownSessionLinksProvider
-        sessions={[linkedSession]}
-        isMobile={cardProps.isMobile}
-        onSelectSession={onSelectSession}
-      >
-        <QuestionCard {...cardProps} />
-      </MarkdownSessionLinksProvider>,
+      withSessionTabs ? (
+        <SessionTabHarness>{question}</SessionTabHarness>
+      ) : (
+        question
+      ),
     )
   })
 }
@@ -455,7 +465,7 @@ it('does not answer a single-choice question when copying code from its label', 
     copyCommandCalls: 0,
     copyButtonNestedInChoice: false,
     selected: 'false',
-    copied: '✓ Copied',
+    copied: 'Copied',
   })
 })
 
@@ -520,7 +530,7 @@ it('copies code in a single-choice description without answering the question', 
     answerCalls: [],
     clipboardCalls: 1,
     copyCommandCalls: 0,
-    copied: '✓ Copied',
+    copied: 'Copied',
     selected: 'false',
   })
 })
@@ -723,12 +733,54 @@ it('answers a desktop single-choice question with its number shortcut', async ()
   })
 })
 
+it('does not answer a question while a web UI session tab is selected', () => {
+  const onAnswer = vi.fn(() => Promise.resolve(true))
+  renderQuestion(props({ questions: singleChoiceQuestions, onAnswer }), true)
+  selectWebUiTab(container)
+
+  const event = dispatchKey(window, '1')
+
+  function actual() {
+    return {
+      answerCalls: onAnswer.mock.calls,
+      selected: choiceButton('North').getAttribute('aria-pressed'),
+      defaultPrevented: event.defaultPrevented,
+    }
+  }
+  function expected() {
+    return { answerCalls: [], selected: 'false', defaultPrevented: false }
+  }
+  expect(actual()).toEqual(expected())
+})
+
 it('does not answer a desktop question while its answer field is focused', () => {
   const onAnswer = vi.fn(() => Promise.resolve(true))
   renderQuestion(props({ questions: singleChoiceQuestions, onAnswer }))
   const answerField = requireElement(container.querySelector('textarea'))
 
   const event = dispatchKey(answerField, '2')
+
+  const snapshot = () => ({
+    answerCalls: onAnswer.mock.calls,
+    selected: choiceButton('South').getAttribute('aria-pressed'),
+    defaultPrevented: event.defaultPrevented,
+  })
+  expect(snapshot()).toEqual({
+    answerCalls: [],
+    selected: 'false',
+    defaultPrevented: false,
+  })
+})
+
+it('does not answer a desktop question while a dialog covers it', () => {
+  const onAnswer = vi.fn(() => Promise.resolve(true))
+  renderQuestion(props({ questions: singleChoiceQuestions, onAnswer }))
+  const dialog = document.createElement('dialog')
+  document.body.append(dialog)
+  dialog.showModal()
+
+  const event = dispatchKey(dialog, '2')
+  dialog.remove()
 
   const snapshot = () => ({
     answerCalls: onAnswer.mock.calls,
@@ -867,6 +919,34 @@ it('leaves a number shortcut to the proposal card that owns the target', () => {
     proposalCalls: [],
     selectedProposalOptions: [true, false],
     defaultPrevented: true,
+  })
+})
+
+it('leaves number shortcuts to the open pending proposal list', () => {
+  const onAnswer = vi.fn(() => Promise.resolve(true))
+  renderQuestion(
+    props({
+      sessionId: 'sample-session',
+      questions: singleChoiceQuestions,
+      keyboardActive: false,
+      onAnswer,
+    }),
+  )
+
+  const event = dispatchKey(window, '2')
+
+  function getShortcutState() {
+    return {
+      answerCalls: onAnswer.mock.calls,
+      selected: choiceButton('South').getAttribute('aria-pressed'),
+      defaultPrevented: event.defaultPrevented,
+    }
+  }
+
+  expect(getShortcutState()).toEqual({
+    answerCalls: [],
+    selected: 'false',
+    defaultPrevented: false,
   })
 })
 

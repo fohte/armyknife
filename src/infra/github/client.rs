@@ -8,7 +8,9 @@ use anyhow::Context;
 use indoc::indoc;
 use serde::Deserialize;
 
+mod comments;
 mod partial_graphql;
+pub(crate) mod recent_issues;
 
 use super::error::{GitHubError, Result, api_error_from_response};
 #[cfg(not(test))]
@@ -40,6 +42,10 @@ struct MilestoneSummary {
 #[derive(Debug, Deserialize)]
 struct GraphQLError {
     message: String,
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    /// Aliases leading to the field that the error is about.
+    path: Option<Vec<serde_json::Value>>,
 }
 
 /// GitHub API client using reqwest.
@@ -50,10 +56,17 @@ pub struct GitHubClient {
 }
 
 /// Global singleton instance of GitHubClient, initialized lazily.
-///
-/// Stores the `Result` of initialization. Using a single `OnceLock` for the result
-/// ensures initialization logic runs only once, even across multiple threads.
-static GITHUB_CLIENT: OnceLock<std::result::Result<GitHubClient, String>> = OnceLock::new();
+static GITHUB_CLIENT: OnceLock<GitHubClient> = OnceLock::new();
+
+/// Like [`OnceLock::get_or_init`], but a failure is not kept, so that a
+/// resident process recovers once the token can be read.
+fn get_or_try_init<T>(cell: &OnceLock<T>, init: impl FnOnce() -> Result<T>) -> Result<&T> {
+    if let Some(value) = cell.get() {
+        return Ok(value);
+    }
+    let value = init()?;
+    Ok(cell.get_or_init(|| value))
+}
 
 impl GitHubClient {
     /// Create a new GitHubClient instance.
@@ -88,13 +101,10 @@ impl GitHubClient {
     }
 
     /// Get the singleton instance of GitHubClient.
-    /// Initializes the client on first call (runs `gh auth token` once).
+    /// Initializes the client, which runs `gh auth token`, on the first call
+    /// that succeeds; a failure is not kept, so the next call tries again.
     pub fn get() -> Result<&'static Self> {
-        // get_or_init ensures the closure is only run once across all threads
-        GITHUB_CLIENT
-            .get_or_init(|| Self::new().map_err(|e| e.to_string()))
-            .as_ref()
-            .map_err(|e| GitHubError::TokenError(e.clone()).into())
+        get_or_try_init(&GITHUB_CLIENT, Self::new)
     }
 
     /// Create a new GitHubClient with a custom base URL (for testing with wiremock).
@@ -592,106 +602,6 @@ impl GitHubClient {
     }
 
     // ============ Comment Operations ============
-
-    /// GraphQL data for fetching comments.
-    async fn get_comments_inner(
-        &self,
-        owner: &str,
-        repo: &str,
-        issue_number: u64,
-    ) -> Result<Vec<crate::commands::gh::issue_agent::models::Comment>> {
-        #[derive(Debug, Deserialize)]
-        struct GetCommentsData {
-            repository: RepositoryData,
-        }
-
-        #[derive(Debug, Deserialize)]
-        struct RepositoryData {
-            issue: IssueData,
-        }
-
-        #[derive(Debug, Deserialize)]
-        struct IssueData {
-            comments: CommentsConnection,
-        }
-
-        #[derive(Debug, Deserialize)]
-        struct CommentsConnection {
-            nodes: Vec<GraphQLComment>,
-        }
-
-        #[derive(Debug, Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct GraphQLComment {
-            id: String,
-            database_id: i64,
-            author: Option<GraphQLAuthor>,
-            created_at: chrono::DateTime<chrono::Utc>,
-            updated_at: chrono::DateTime<chrono::Utc>,
-            body: String,
-        }
-
-        #[derive(Debug, Deserialize)]
-        struct GraphQLAuthor {
-            login: String,
-        }
-
-        const GET_COMMENTS_QUERY: &str = indoc! {"
-            query($owner: String!, $repo: String!, $number: Int!) {
-                repository(owner: $owner, name: $repo) {
-                    issue(number: $number) {
-                        comments(first: 100) {
-                            nodes {
-                                id
-                                databaseId
-                                author { login }
-                                createdAt
-                                updatedAt
-                                body
-                            }
-                        }
-                    }
-                }
-            }
-        "};
-
-        let variables = serde_json::json!({
-            "owner": owner,
-            "repo": repo,
-            "number": issue_number as i64,
-        });
-
-        let response: GetCommentsData = self.graphql(GET_COMMENTS_QUERY, variables).await?;
-
-        Ok(response
-            .repository
-            .issue
-            .comments
-            .nodes
-            .into_iter()
-            .map(|c| crate::commands::gh::issue_agent::models::Comment {
-                id: c.id,
-                database_id: c.database_id,
-                author: c
-                    .author
-                    .map(|a| crate::commands::gh::issue_agent::models::Author { login: a.login }),
-                created_at: c.created_at,
-                updated_at: c.updated_at,
-                body: c.body,
-            })
-            .collect())
-    }
-
-    /// Get comments for an issue using GraphQL.
-    /// Returns both node ID (for GraphQL) and database ID (for REST API).
-    pub async fn get_comments(
-        &self,
-        owner: &str,
-        repo: &str,
-        issue_number: u64,
-    ) -> Result<Vec<crate::commands::gh::issue_agent::models::Comment>> {
-        self.get_comments_inner(owner, repo, issue_number).await
-    }
 
     /// Update a comment using REST API.
     pub async fn update_comment(
@@ -1239,11 +1149,23 @@ fn get_gh_token() -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_repository_url;
+    use std::sync::OnceLock;
+
+    use super::{get_or_try_init, parse_repository_url};
     use crate::commands::gh::issue_agent::models::IssueTemplate;
     use crate::infra::github::mock::{GitHubMockServer, RemoteSubIssue};
     use indoc::indoc;
     use rstest::rstest;
+
+    #[rstest]
+    fn keeps_the_first_value_but_not_a_failure() {
+        let cell = OnceLock::new();
+
+        let got = [Err(anyhow::anyhow!("no token")), Ok(1), Ok(2)]
+            .map(|init| get_or_try_init(&cell, || init).ok().copied());
+
+        assert_eq!(got, [None, Some(1), Some(1)]);
+    }
 
     mod get_issue_templates_tests {
         use super::*;

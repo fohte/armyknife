@@ -49,9 +49,15 @@ export function useLaterSessionActions({
   const laterSubmissionInFlight = useRef(false)
   const [laterSubmissionPending, setLaterSubmissionPending] = useState(false)
   const laterRequestId = useRef(0)
+  // Read through a ref: `openLater` reaches every memoized inbox row, which a new
+  // function on each list update would render again.
+  const sessionsRef = useRef(sessions)
+  sessionsRef.current = sessions
 
   const openLater = useCallback(
     (id: string) => {
+      // Only a listed session has Later, so nothing is fetched for another.
+      if (!sessionsRef.current.some((session) => session.id === id)) return
       const requestId = ++laterRequestId.current
       setLaterTimes(null)
       setLaterTimesError(false)

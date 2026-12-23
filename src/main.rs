@@ -112,9 +112,16 @@ fn should_auto_update_for_build(command: &Commands, release_build: bool) -> bool
                 | AgentCommands::Internal(InternalCommands::ArchiveDetached(_))
         )
     );
+    // An update made here would come before the resident sweep starts watching
+    // its binary, which would leave it running the old code.
+    let resident = matches!(
+        command,
+        Commands::Agent(AgentCommands::More(MoreCommands::Sweep(sweep))) if sweep.is_daemon()
+    );
 
     release_build
         && !skip_for_agent_command
+        && !resident
         && !matches!(
             command,
             Commands::Update(_)
@@ -266,6 +273,8 @@ mod tests {
     #[case::release_update_command(&["a", "update"], true, false)]
     #[case::release_update_guard(&["a", "update-guard"], true, false)]
     #[case::agent_help(&["a", "agent", "help"], true, false)]
+    #[case::sweep_daemon(&["a", "agent", "sweep", "daemon"], true, false)]
+    #[case::sweep_run(&["a", "agent", "sweep", "run"], true, true)]
     #[case::development_update_command(&["a", "update"], false, false)]
     fn test_should_auto_update(
         #[case] argv: &[&str],

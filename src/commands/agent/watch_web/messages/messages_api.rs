@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
 use anyhow::Result;
 use axum::body::Body;
@@ -10,19 +10,19 @@ use axum::http::header::CONTENT_TYPE;
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 
-use super::ChatItem;
 use super::conversation::{
     load_conversation_with_initial_tail_window, load_conversation_with_queued_prompts,
     load_conversation_with_queued_prompts_for_range,
 };
-use super::proposals::proposal_chat_item;
+use super::pending_cards::{PendingCard, descendant_pending_cards};
 use super::range::MessageRange;
 use super::routes::MessagesRouteState;
+use crate::commands::agent::store::WatchWebTargetCondition;
 
 type LoadedConversationData = (
     super::ConversationResponse,
     Option<crate::commands::agent::vibe::VibeState>,
-    Vec<PendingDescendantCard>,
+    Vec<PendingCard>,
 );
 
 #[derive(Deserialize)]
@@ -152,7 +152,9 @@ pub(super) async fn get_messages(
         let Some(mut conversation) = conversation else {
             return Ok(None);
         };
-        let pending_descendant_cards = pending_descendant_cards(&session_id, &loaders);
+        let mut pending_cards = std::mem::take(&mut conversation.pending_cards);
+        pending_cards.extend(descendant_pending_cards(&session_id, &loaders));
+        super::answer_images::attach_pending_cards(&mut pending_cards);
         for result in (loaders.until_done_results)(&session_id)? {
             insert_until_done_result_event(&mut conversation.messages, &result);
         }
@@ -177,11 +179,11 @@ pub(super) async fn get_messages(
                 })
                 .collect();
         }
-        Ok(Some((conversation, vibe_mode, pending_descendant_cards)))
+        Ok(Some((conversation, vibe_mode, pending_cards)))
     })
     .await
     {
-        Ok(Ok(Some((mut conversation, vibe_mode, pending_descendant_cards)))) => {
+        Ok(Ok(Some((mut conversation, vibe_mode, pending_cards)))) => {
             if let Some(message_id) = around.as_deref() {
                 if !super::around::apply(&mut conversation, message_id) {
                     return super::around::not_found_response();
@@ -192,7 +194,7 @@ pub(super) async fn get_messages(
             match serde_json::to_vec(&ConversationApiResponse {
                 conversation: &conversation,
                 vibe_mode,
-                pending_descendant_cards,
+                pending_descendant_cards: pending_cards,
             }) {
                 Ok(body) => (
                     StatusCode::OK,
@@ -218,139 +220,6 @@ pub(super) async fn get_messages(
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct PendingDescendantCard {
-    pub(super) session_id: String,
-    session_title: String,
-    pub(super) item: ChatItem,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub(super) image_sources: BTreeMap<String, Option<String>>,
-}
-
-impl PendingDescendantCard {
-    pub(super) fn new(session_id: String, session_title: String, item: ChatItem) -> Self {
-        Self {
-            session_id,
-            session_title,
-            item,
-            image_sources: BTreeMap::new(),
-        }
-    }
-}
-
-fn pending_descendant_cards(
-    session_id: &str,
-    loaders: &super::RouteLoaders,
-) -> Vec<PendingDescendantCard> {
-    let mut descendants = match loaders.sessions() {
-        Ok(sessions) => sessions,
-        Err(error) => {
-            tracing::warn!(%error, session_id, "failed to list descendant sessions for messages");
-            return Vec::new();
-        }
-    }
-    .into_iter()
-    .filter(|session| {
-        session.session_id != session_id
-            && session
-                .ancestor_session_ids
-                .iter()
-                .any(|ancestor_id| ancestor_id == session_id)
-    })
-    .collect::<Vec<_>>();
-    descendants.sort_by_key(|session| (session.created_at, session.session_id.clone()));
-
-    let descendant_ids = descendants
-        .iter()
-        .map(|session| session.session_id.clone())
-        .collect::<Vec<_>>();
-    let mut batch_cards = match loaders.load_pending_descendant_cards(&descendant_ids) {
-        Ok(cards) => cards,
-        Err(error) => {
-            tracing::warn!(%error, session_id, "failed to batch-load descendant cards");
-            None
-        }
-    };
-
-    let mut cards = Vec::new();
-    for session in descendants {
-        let session_title = super::super::sessions::cached_session_display_name(&session);
-        let session_cards = batch_cards
-            .as_mut()
-            .map(|cards_by_session| {
-                cards_by_session
-                    .remove(&session.session_id)
-                    .unwrap_or_default()
-            })
-            .unwrap_or_else(|| load_descendant_session_cards(&session.session_id, loaders));
-        for proposal in session_cards.proposals {
-            if proposal.resolved_at.is_some() {
-                continue;
-            }
-            match proposal_chat_item(&proposal) {
-                Ok(proposal_card) => cards.push(PendingDescendantCard::new(
-                    session.session_id.clone(),
-                    session_title.clone(),
-                    proposal_card.item,
-                )),
-                Err(error) => tracing::warn!(
-                    %error,
-                    session_id = %session.session_id,
-                    seq = proposal.seq,
-                    "failed to parse descendant proposal card"
-                ),
-            }
-        }
-        for todo in session_cards.todos {
-            if todo.completed_at.is_some() {
-                continue;
-            }
-            cards.push(PendingDescendantCard::new(
-                session.session_id.clone(),
-                session_title.clone(),
-                ChatItem::Todo {
-                    seq: todo.seq,
-                    title: todo.title,
-                    detail: todo.detail,
-                    folded: todo.folded,
-                    added_folded: todo.added_folded,
-                    completed: false,
-                    resolution: None,
-                    session_ended_at: super::session_ended_at(
-                        todo.withdrawal_reason,
-                        todo.completed_at.as_ref(),
-                    ),
-                    comment: todo.comment,
-                },
-            ));
-        }
-    }
-    super::answer_images::attach_descendant_cards(&mut cards);
-    cards
-}
-
-fn load_descendant_session_cards(
-    session_id: &str,
-    loaders: &super::RouteLoaders,
-) -> super::routes::PendingSessionCards {
-    let proposals = match (loaders.proposals)(session_id) {
-        Ok(proposals) => proposals,
-        Err(error) => {
-            tracing::warn!(%error, session_id, "failed to load descendant proposals");
-            Vec::new()
-        }
-    };
-    let todos = match (loaders.todos)(session_id) {
-        Ok(todos) => todos,
-        Err(error) => {
-            tracing::warn!(%error, session_id, "failed to load descendant todos");
-            Vec::new()
-        }
-    };
-    super::routes::PendingSessionCards { proposals, todos }
-}
-
 fn until_done_result_text(
     result: &crate::commands::agent::store::WatchWebUntilDoneResult,
 ) -> String {
@@ -360,6 +229,11 @@ fn until_done_result_text(
         .filter(|target| matches!(target.state.as_str(), "resolved" | "failed"))
         .map(|target| {
             let action = match (target.kind.as_str(), target.state.as_str()) {
+                ("github_pull_request", "resolved")
+                    if target.condition == Some(WatchWebTargetCondition::Approved) =>
+                {
+                    "was approved"
+                }
                 ("github_pull_request", "resolved") => "was merged",
                 ("github_pull_request", "failed") => "was closed without merging",
                 ("github_issue", "resolved") => "was closed",
@@ -449,27 +323,89 @@ mod tests {
     use rstest::rstest;
     use serde_json::json;
 
+    use super::super::ChatItem;
     use super::*;
     use crate::commands::agent::store::{
         WatchWebUntilDoneOutcome, WatchWebUntilDoneResult, WatchWebUntilDoneTarget,
     };
 
+    #[test]
+    fn pending_cards_include_the_registration_time_in_the_item() {
+        let created_at = Utc
+            .with_ymd_and_hms(2026, 1, 1, 0, 0, 0)
+            .single()
+            .expect("fixture timestamp should be valid");
+        let card = PendingCard::new(
+            "sample-session".to_owned(),
+            "Review sample work".to_owned(),
+            true,
+            ChatItem::Todo {
+                seq: 1,
+                title: "Review a sample result".to_owned(),
+                detail: None,
+                folded: false,
+                added_folded: false,
+                completed: false,
+                resolution: None,
+                session_ended_at: None,
+                comment: None,
+            },
+            created_at,
+        );
+
+        assert_eq!(
+            serde_json::to_value(card).expect("pending card should serialize"),
+            json!({
+                "sessionId": "sample-session",
+                "sessionTitle": "Review sample work",
+                "own": true,
+                "item": {
+                    "type": "todo",
+                    "seq": 1,
+                    "title": "Review a sample result",
+                    "detail": null,
+                    "completed": false,
+                    "resolution": null,
+                    "comment": null,
+                    "createdAt": created_at.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),
+                },
+            }),
+        );
+    }
+
     #[rstest]
     #[case::resumed(
         WatchWebUntilDoneOutcome::Resumed,
         "resolved",
+        None,
+        "was merged · resumed",
+        false
+    )]
+    #[case::approved(
+        WatchWebUntilDoneOutcome::Resumed,
+        "resolved",
+        Some(WatchWebTargetCondition::Approved),
+        "was approved · resumed",
+        false
+    )]
+    #[case::merged_before_approval(
+        WatchWebUntilDoneOutcome::Resumed,
+        "resolved",
+        Some(WatchWebTargetCondition::Merged),
         "was merged · resumed",
         false
     )]
     #[case::failed(
         WatchWebUntilDoneOutcome::Failed,
         "failed",
+        None,
         "was closed without merging · needs action",
         true
     )]
     fn until_done_results_become_timed_conversation_dividers(
         #[case] outcome: WatchWebUntilDoneOutcome,
         #[case] target_state: &str,
+        #[case] condition: Option<WatchWebTargetCondition>,
         #[case] text_suffix: &str,
         #[case] failed: bool,
     ) {
@@ -484,6 +420,7 @@ mod tests {
                 title: "Sample change".to_owned(),
                 url: Some("https://github.com/sample-org/demo-repo/pull/18".to_owned()),
                 state: target_state.to_owned(),
+                condition,
             }],
             occurred_at,
             reason: failed.then(|| "Sample change was closed without merging".to_owned()),
@@ -507,6 +444,9 @@ mod tests {
         });
         if let Some(reason) = result.reason.as_ref() {
             expected_result["reason"] = json!(reason);
+        }
+        if let Some(condition) = condition {
+            expected_result["targets"][0]["condition"] = json!(condition);
         }
 
         assert_eq!(
@@ -536,6 +476,7 @@ mod tests {
                 title: "Sample change".to_owned(),
                 url: Some("https://github.com/sample-org/demo-repo/pull/18".to_owned()),
                 state: "resolved".to_owned(),
+                condition: None,
             }],
             occurred_at,
             reason: None,
@@ -590,5 +531,5 @@ struct ConversationApiResponse<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     vibe_mode: Option<crate::commands::agent::vibe::VibeState>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pending_descendant_cards: Vec<PendingDescendantCard>,
+    pending_descendant_cards: Vec<PendingCard>,
 }

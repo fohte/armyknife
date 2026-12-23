@@ -1,7 +1,6 @@
 import '#components/later-today.css'
 
 import { Button } from '@fohte/ui/button'
-import { Filter, X } from 'lucide-react'
 import { type ReactNode, useCallback, useState } from 'react'
 
 import { InboxFilterBar } from '#components/inbox-filter-bar'
@@ -13,7 +12,7 @@ import { type InboxSort, sortInboxSessions } from '#inbox-sort'
 import { sumTodoLaterCount } from '#inbox-todo-later-count'
 import { renderInboxViewSessionSections } from '#inbox-view-session-sections'
 import { formatMobileConnectionTime } from '#inbox-view-utils'
-import type { SavedInboxView } from '#saved-inbox-views'
+import type { SavedInboxViewSummary } from '#saved-inbox-views'
 import type { Session } from '#types'
 import { useInboxFilterShortcut } from '#use-inbox-filter-shortcut'
 
@@ -61,13 +60,9 @@ type InboxViewProps = {
   onSaveViewOpenChange?: (open: boolean) => void
   onSaveViewNameChange?: (name: string) => void
   onSaveView?: (name: string) => void
-  savedViews?: readonly (SavedInboxView & {
-    count: number
-    countTone: 'needs-action' | 'error' | null
-  })[]
-  selectedSavedViewId?: string | null
+  savedViews?: readonly SavedInboxViewSummary[]
   onSelectSavedView?: (id: string) => void
-  onDeleteSavedView?: (id: string) => void
+  onDeleteSavedView?: (id: string) => boolean
   onOpenNavigation?: () => void
   onOpenPalette?: () => void
   onNewSession?: () => void
@@ -116,7 +111,6 @@ export function InboxView({
   onSaveViewNameChange,
   onSaveView,
   savedViews = [],
-  selectedSavedViewId = null,
   onSelectSavedView,
   onDeleteSavedView,
   onOpenNavigation = () => undefined,
@@ -261,50 +255,6 @@ export function InboxView({
         isMobile={isMobile}
         query={filterQuery}
       />
-      {isMobile && savedViews.length > 0 ? (
-        <section
-          className="mobile-saved-views"
-          aria-labelledby="mobile-saved-views-title"
-        >
-          <h2 id="mobile-saved-views-title">VIEWS</h2>
-          <ul>
-            {savedViews.map((savedView) => (
-              <li key={savedView.id}>
-                <Button
-                  type="button"
-                  variant="plain"
-                  aria-pressed={selectedSavedViewId === savedView.id}
-                  className={`mobile-saved-view-link${selectedSavedViewId === savedView.id ? ' is-active' : ''}`}
-                  onClick={() => {
-                    onSelectSavedView?.(savedView.id)
-                  }}
-                >
-                  <Filter aria-hidden="true" size={13} />
-                  <span className="mobile-saved-view-name">
-                    {savedView.name}
-                  </span>
-                  <span
-                    className={`mobile-saved-view-count${savedView.countTone === null ? '' : ` is-${savedView.countTone}`}`}
-                  >
-                    {savedView.count}
-                  </span>
-                </Button>
-                <Button
-                  type="button"
-                  variant="plain"
-                  aria-label={`Delete ${savedView.name} view`}
-                  className="mobile-saved-view-delete"
-                  onClick={() => {
-                    onDeleteSavedView?.(savedView.id)
-                  }}
-                >
-                  <X aria-hidden="true" size={13} />
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
       <div
         className="mobile-today-strip"
         role="group"
@@ -397,6 +347,12 @@ export function InboxView({
       </footer>
       <InboxViewDialogLayers
         sessions={sessions}
+        savedViews={savedViews}
+        onSelectSavedView={(id) => {
+          onSelectSavedView?.(id)
+          setFilterDialogOpen(false)
+        }}
+        onDeleteSavedView={onDeleteSavedView}
         mobile={isMobile}
         filterDialogOpen={filterDialogOpen}
         draftQuery={draftQuery}

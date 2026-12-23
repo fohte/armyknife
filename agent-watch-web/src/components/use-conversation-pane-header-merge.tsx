@@ -164,9 +164,6 @@ export function useConversationPaneHeaderMerge({
       },
     ]
   })
-  const hasMergeFailure = mergeRows.some(
-    ({ status }) => status === 'mergeFailed',
-  )
   const openMergeConfirmation = (target: PullRequest) => {
     const operation = mergeOperationFor(target)
     if (operation === null) return
@@ -306,7 +303,6 @@ export function useConversationPaneHeaderMerge({
     isMergeable,
     mergeablePullRequests,
     mergeRows,
-    hasMergeFailure,
     retryMerge: (id: number) => actionFeedback?.retry(id),
   }
 }

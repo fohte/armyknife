@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
-import { type WaitCandidate, WaitPalette } from '#components/wait-palette'
+import { WaitPalette } from '#components/wait-palette'
+import type { WaitCandidate } from '#components/wait-palette-types'
 
 const currentTask: WaitCandidate = {
   id: 'task-imaginary-launch',
@@ -31,7 +32,7 @@ const relatedSession: WaitCandidate = {
   id: 'session-imaginary-review',
   kind: 'session',
   title: 'Review the imaginary system',
-  waitsForTask: 'waits for tq #73',
+  waitsForTask: 'waits for tq-73',
   sessionDetails: {
     title: 'Review the imaginary system',
     category: 'in_progress',

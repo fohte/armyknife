@@ -13,7 +13,9 @@ import { belongsToAnotherControl } from '#components/belongs-to-another-control'
 import { numberShortcutChoice } from '#components/conversation-keyboard'
 import { ConversationParentLink } from '#components/conversation-parent-link'
 import { FileDropIndicator } from '#components/file-drop-indicator'
+import { WithoutMarkdownCommands } from '#components/markdown-command-context'
 import { MarkdownMessage } from '#components/markdown-message'
+import { useSessionConversationKeyboardActive } from '#components/session-conversation-keyboard-context'
 import type { EncodedAttachment } from '#components/use-attachments'
 import { useAttachments } from '#components/use-attachments'
 import { cardDraftStorageKey, useDraft } from '#components/use-composer-draft'
@@ -34,6 +36,7 @@ type ProposalCardProps = {
   sessionEndedAt?: string
   now?: Date
   isMobile: boolean
+  presentation?: 'conversation' | 'pending'
   defaultChoice?: number | null
   defaultComment?: string
   onAnswer: (
@@ -63,10 +66,14 @@ export function ProposalCard({
   sessionEndedAt,
   now,
   isMobile,
+  presentation = 'conversation',
   defaultChoice = null,
   defaultComment = '',
   onAnswer,
 }: ProposalCardProps) {
+  const sessionConversationKeyboardActive =
+    useSessionConversationKeyboardActive()
+  const isPending = presentation === 'pending'
   const [draftSessionId] = useState(() => sessionId ?? crypto.randomUUID())
   const conversationCardId = JSON.stringify([draftSessionId, 'proposal', seq])
   const proposalFieldId = `proposal-${useId()}`
@@ -172,6 +179,7 @@ export function ProposalCard({
 
   useEffect(() => {
     const onKeyDown = (event: WindowEventMap['keydown']) => {
+      if (!sessionConversationKeyboardActive) return
       const target = event.target
       const targetElement = target instanceof HTMLElement ? target : null
       const targetCard = targetElement?.closest('.chat-proposal-card') ?? null
@@ -221,6 +229,7 @@ export function ProposalCard({
   }, [
     isDisabled,
     options.length,
+    sessionConversationKeyboardActive,
     selectedChoice,
     setSelectedChoice,
     submitAnswer,
@@ -249,7 +258,7 @@ export function ProposalCard({
 
   return (
     <article
-      className="chat-proposal-card"
+      className={`chat-proposal-card${isPending ? ' chat-proposal-card--pending' : ''}`}
       aria-label="Proposal"
       aria-busy={isSubmitting || attachmentState.isProcessingAttachments}
       data-mobile={isMobile ? 'true' : undefined}
@@ -257,29 +266,35 @@ export function ProposalCard({
       data-conversation-card-id={conversationCardId}
       ref={cardRef}
     >
-      <h2
-        className={
-          sourceSession === undefined ? undefined : 'chat-proposal-heading'
-        }
-      >
-        {sourceSession === undefined ? (
-          `Proposal · ${status}`
-        ) : (
-          <>
-            <span>Proposal · {status} ·</span>
-            <span className="chat-descendant-source">
-              <span>From</span>
-              <ConversationParentLink
-                parent={sourceSession}
-                isMobile={isMobile}
-                onSelectSession={onSelectSession}
-                ariaLabel={`Open session: ${sourceSession.title}`}
-              />
-            </span>
-          </>
-        )}
-      </h2>
-      <h3>{title}</h3>
+      {isPending ? null : (
+        <>
+          <h2
+            className={
+              sourceSession === undefined ? undefined : 'chat-proposal-heading'
+            }
+          >
+            {sourceSession === undefined ? (
+              `Proposal · ${status}`
+            ) : (
+              <>
+                <span>Proposal · {status} ·</span>
+                <span className="chat-descendant-source">
+                  <span>From</span>
+                  <ConversationParentLink
+                    parent={sourceSession}
+                    isMobile={isMobile}
+                    onSelectSession={onSelectSession}
+                    ariaLabel={`Open session: ${sourceSession.title}`}
+                  />
+                </span>
+              </>
+            )}
+          </h2>
+          <h3>
+            <MarkdownMessage asTitle="link">{title}</MarkdownMessage>
+          </h3>
+        </>
+      )}
       {summary !== null ? (
         <MarkdownMessage
           className="chat-proposal-summary"
@@ -354,16 +369,18 @@ export function ProposalCard({
         ))}
       </div>
       {latestAnswer?.comment != null ? (
-        <MarkdownMessage
-          className="chat-proposal-answer-comment"
-          {...(imageSources === undefined ? {} : { imageSources })}
-        >
-          {latestAnswer.comment}
-        </MarkdownMessage>
+        <WithoutMarkdownCommands>
+          <MarkdownMessage
+            className="chat-proposal-answer-comment"
+            {...(imageSources === undefined ? {} : { imageSources })}
+          >
+            {latestAnswer.comment}
+          </MarkdownMessage>
+        </WithoutMarkdownCommands>
       ) : (
         <>
           <label
-            className="chat-proposal-comment-label"
+            className={`chat-proposal-comment-label${isPending ? ' pending-card-comment-label' : ''}`}
             htmlFor={`${proposalFieldId}-comment`}
           >
             Comment (optional)
@@ -375,8 +392,10 @@ export function ProposalCard({
             <textarea
               id={`${proposalFieldId}-comment`}
               className="chat-card-comment chat-proposal-comment"
-              rows={2}
+              rows={isPending && !isMobile && comment === '' ? 1 : 2}
               value={comment}
+              {...(isPending ? { placeholder: 'Comment (optional)' } : {})}
+              aria-label={isPending ? 'Comment (optional)' : undefined}
               disabled={isDisabled}
               onPaste={(event) => {
                 handleAttachmentPaste(event, attachmentState.onPasteFiles)
@@ -440,9 +459,11 @@ export function ProposalCard({
             Ask for another option
           </Button>
         </div>
-        <span className="chat-proposal-hint">
-          1 / {String(options.length)} to pick · ⌘↵ to send
-        </span>
+        {!isPending || !isMobile ? (
+          <span className="chat-proposal-hint">
+            1 / {String(options.length)} to pick · ⌘↵ to send
+          </span>
+        ) : null}
       </footer>
     </article>
   )

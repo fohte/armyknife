@@ -23,6 +23,7 @@
   --aw-bg-popover: #1f1f1f;
   --aw-bg-pressed: #262626;
   --aw-bg-selected: #2a2a2e;
+  --aw-bg-row-hover: #2f2f33;
   --aw-bg-active: #3f3f46;
   --aw-bg-scrim-subtle: rgb(0 0 0 / 35%);
   --aw-bg-scrim: rgb(0 0 0 / 58%);
@@ -49,6 +50,7 @@
   --aw-color-brand: #ef4444;
   --aw-color-working: #60a5fa;
   --aw-color-neutral: #a1a1aa;
+  --aw-color-merged: #a371f7;
 
   --background: var(--aw-bg-app);
   --foreground: var(--aw-text-primary);

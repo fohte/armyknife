@@ -3,6 +3,7 @@ import { expect, it } from 'vitest'
 import {
   filterInboxSessions,
   formatInboxFilterQuery,
+  getInboxFilterKeyAt,
   getInboxFilterOptions,
   parseInboxFilterQuery,
 } from '#inbox-filter'
@@ -124,6 +125,15 @@ it('applies OR values within a field and AND between fields without case sensiti
   expect(filterInboxSessions(sessions, filters)).toEqual(sessions.slice(0, 2))
 })
 
+it.each(['task:123', 'task:#123', 'task:tq-123', 'task:TQ-123'])(
+  'finds the sessions of a task typed as %s',
+  (query) => {
+    expect(filterInboxSessions(sessions, parseInboxFilterQuery(query))).toEqual(
+      [sessions[0], sessions[2]],
+    )
+  },
+)
+
 it('matches task numbers with or without the hash prefix and combines fields with AND', () => {
   const filters = parseInboxFilterQuery(
     'project:web-app kind:question task:123 repo:SAMPLE-ORG/SERVICE engine:claude',
@@ -169,4 +179,35 @@ it('counts each value after applying the other selected filters', () => {
     { value: 'Question', count: 1 },
     { value: 'Review', count: 1 },
   ])
+})
+
+it.each([
+  { name: 'a typed prefix', query: 'kind:', cursor: 5, key: 'kind' },
+  {
+    name: 'the last of two conditions',
+    query: 'project:web-app Task:#123',
+    cursor: 25,
+    key: 'task',
+  },
+  {
+    name: 'an earlier condition',
+    query: 'project:web-app kind:review',
+    cursor: 10,
+    key: 'project',
+  },
+  {
+    name: 'a prefix inside quotes',
+    query: 'project:"a kind:b"',
+    cursor: 17,
+    key: 'project',
+  },
+  { name: 'an unfinished prefix', query: 'kin', cursor: 3, key: undefined },
+  {
+    name: 'the start of the input',
+    query: 'kind:review',
+    cursor: 0,
+    key: undefined,
+  },
+])('finds the field of $name at the cursor', ({ query, cursor, key }) => {
+  expect(getInboxFilterKeyAt(query, cursor)).toEqual(key)
 })

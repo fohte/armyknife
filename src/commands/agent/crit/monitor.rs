@@ -8,7 +8,7 @@ mod status;
 mod wait_state;
 
 use std::collections::BTreeMap;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -24,6 +24,7 @@ use crate::commands::agent::review_queue::{self, CRIT_KEY, LiveQueueRuntime};
 use crate::infra::external_tool::ExternalTool;
 use crate::infra::process;
 use crate::infra::tmux;
+use crate::shared::file_lock::LockedFile;
 use crate::shared::log::short_run_id;
 
 pub use self::client_started::ClientStartedArgs;
@@ -218,7 +219,7 @@ fn marker_is_active_at(contents: &str, now: u64, is_process_alive: impl Fn(u32) 
     is_process_alive(pid) && now.saturating_sub(started_at) < STARTING_MARKER_TTL.as_secs()
 }
 
-fn lock_marker(path: &Path) -> Result<File> {
+fn lock_marker(path: &Path) -> Result<LockedFile> {
     let parent = path.parent().context("crit monitor marker has no parent")?;
     fs::create_dir_all(parent)?;
     let file = OpenOptions::new()
@@ -228,7 +229,7 @@ fn lock_marker(path: &Path) -> Result<File> {
         .write(true)
         .open(parent.join(".monitor.lock"))?;
     file.lock()?;
-    Ok(file)
+    Ok(LockedFile::new(file))
 }
 
 fn remove_marker_if_equals(path: &Path, expected: &str) {
@@ -501,11 +502,34 @@ fn unix_time_secs() -> u64 {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::fs::OpenOptions;
 
     use rstest::rstest;
 
     use super::*;
     use crate::commands::agent::types::WebUiRegistration;
+
+    #[test]
+    fn unlocks_while_a_cloned_file_descriptor_remains_open() {
+        let directory = tempfile::tempdir().unwrap();
+        let marker = directory.path().join("fixture.monitor");
+        let locked_file = lock_marker(&marker).unwrap();
+        let cloned_file = locked_file.try_clone().unwrap();
+        drop(locked_file);
+
+        let probe = OpenOptions::new()
+            .write(true)
+            .open(directory.path().join(".monitor.lock"))
+            .unwrap();
+        assert_eq!(
+            probe
+                .try_lock()
+                .map_err(|error| std::io::Error::from(error).kind()),
+            Ok(()),
+        );
+
+        drop(cloned_file);
+    }
 
     #[rstest]
     #[case::no_marker(None, true, 1)]

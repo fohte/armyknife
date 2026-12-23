@@ -1,10 +1,11 @@
-use std::fs::File;
 use std::path::Path;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
+
+use crate::shared::file_lock::LockedFile;
 
 use super::{increment_revision, open_connection};
 
@@ -31,6 +32,9 @@ pub(crate) struct WatchWebUntilDoneTarget {
     pub(crate) title: String,
     pub(crate) url: Option<String>,
     pub(crate) state: String,
+    /// Only for pull requests. Targets saved without it waited for a merge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) condition: Option<super::WatchWebTargetCondition>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,7 +58,7 @@ pub(crate) struct WatchWebUntilDoneWait {
 pub(crate) fn lock_watch_web_until_done_delivery(
     sessions_dir: &Path,
     session_id: &str,
-) -> Result<File> {
+) -> Result<LockedFile> {
     super::validate_session_id(session_id)?;
     super::resolution_lock::lock_resolution_file(
         sessions_dir,
@@ -63,7 +67,10 @@ pub(crate) fn lock_watch_web_until_done_delivery(
     )
 }
 
-pub(crate) fn lock_watch_web_until_done_task(sessions_dir: &Path, task_id: &str) -> Result<File> {
+pub(crate) fn lock_watch_web_until_done_task(
+    sessions_dir: &Path,
+    task_id: &str,
+) -> Result<LockedFile> {
     super::resolution_lock::lock_resolution_file(
         sessions_dir,
         "watch-web-until-done-task-locks",
@@ -407,6 +414,7 @@ mod tests {
                 title: "Sample prerequisite".to_owned(),
                 url: None,
                 state: "resolved".to_owned(),
+                condition: None,
             }],
             occurred_at: Utc.timestamp_opt(1_700_000_000, 0).unwrap(),
             reason: None,
@@ -519,6 +527,7 @@ mod tests {
                     WatchWebUntilDoneOutcome::Failed => "failed",
                 }
                 .to_owned(),
+                condition: None,
             }],
             occurred_at: Utc.timestamp_opt(1_700_000_000, 0).unwrap(),
             reason: reason.map(str::to_owned),

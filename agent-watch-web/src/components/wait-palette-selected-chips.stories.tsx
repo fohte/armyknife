@@ -22,7 +22,7 @@ const sessionCandidate: WaitCandidate = {
   id: 'session-imaginary-review',
   kind: 'session',
   title: 'Review the imaginary system',
-  waitsForTask: 'waits for tq #73',
+  waitsForTask: 'waits for tq-73',
 }
 
 const meta = {

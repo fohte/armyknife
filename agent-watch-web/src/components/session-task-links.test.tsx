@@ -83,6 +83,9 @@ it.each([
 
     const snapshot = () => ({
       primary: container.querySelector('.session-task-line > a')?.textContent,
+      primaryTitle: container.querySelector<HTMLAnchorElement>(
+        '.session-task-line > a',
+      )?.title,
       count:
         container.querySelector('.session-task-links')?.textContent ?? null,
       countLabel: container
@@ -91,15 +94,110 @@ it.each([
       popup: document.body.querySelector('.session-task-links-menu'),
     })
     expect(snapshot()).toEqual({
-      primary: 'P1 #2048 Improve request reliability',
+      primary: 'P1 tq-2048 Improve request reliability',
+      primaryTitle: 'tq-2048 Improve request reliability',
       count: expectedCount,
-      countLabel: expectedCount === null ? undefined : 'Open 1 linked tq task',
+      countLabel:
+        expectedCount === null
+          ? undefined
+          : 'Show 1 linked tq task in the session info',
       popup: null,
     })
   },
 )
 
-it('opens the Tasks panel when the linked-task count is clicked', () => {
+it('hides the task title but not its number until there is room', () => {
+  act(() => {
+    root?.render(
+      <SessionTaskLinks
+        task={primaryTask}
+        tasks={[primaryTask]}
+        onOpenTasks={() => undefined}
+      />,
+    )
+  })
+
+  const link = container.querySelector<HTMLElement>('.conversation-task-link')
+  const reference = container.querySelector<HTMLElement>(
+    '.session-task-link-id',
+  )
+  const slot = container.querySelector<HTMLElement>('.session-task-title-slot')
+  const title = container.querySelector<HTMLElement>('.session-task-title')
+  if (link === null || reference === null || slot === null || title === null) {
+    throw new Error('Expected a task link')
+  }
+
+  const snapshot = (width: number) => {
+    container.style.width = `${String(width)}px`
+    return {
+      referenceVisible:
+        reference.getBoundingClientRect().right <=
+        link.getBoundingClientRect().right + 0.5,
+      titleSlotOverflowing: slot.scrollWidth > slot.clientWidth,
+      titleVisible:
+        title.getBoundingClientRect().top <
+        slot.getBoundingClientRect().bottom - 1,
+    }
+  }
+  const referenceWidth = Math.ceil(reference.getBoundingClientRect().width)
+
+  // The link has no room left for the title at all.
+  expect(snapshot(referenceWidth)).toEqual({
+    referenceVisible: true,
+    titleSlotOverflowing: false,
+    titleVisible: false,
+  })
+  expect(snapshot(referenceWidth + 15)).toEqual({
+    referenceVisible: true,
+    titleSlotOverflowing: false,
+    titleVisible: false,
+  })
+  expect(snapshot(600)).toEqual({
+    referenceVisible: true,
+    titleSlotOverflowing: false,
+    titleVisible: true,
+  })
+})
+
+it('shows a title shorter than its wrapping width in a content-sized link', () => {
+  // A flex parent sizes the link to its content, as the conversation header does.
+  container.style.display = 'flex'
+  act(() => {
+    root?.render(
+      <SessionTaskLinks
+        task={{ ...primaryTask, title: 'UI' }}
+        tasks={[primaryTask]}
+        onOpenTasks={() => undefined}
+      />,
+    )
+  })
+
+  const reference = container.querySelector<HTMLElement>(
+    '.session-task-link-id',
+  )
+  const slot = container.querySelector<HTMLElement>('.session-task-title-slot')
+  const title = container.querySelector<HTMLElement>('.session-task-title')
+  if (reference === null || slot === null || title === null) {
+    throw new Error('Expected a task link')
+  }
+
+  const snapshot = () => ({
+    titleSlotOverflowing: slot.scrollWidth > slot.clientWidth,
+    titleBesideNumber:
+      title.getBoundingClientRect().top <
+      reference.getBoundingClientRect().bottom,
+    titleVisible:
+      title.getBoundingClientRect().top <
+      slot.getBoundingClientRect().bottom - 1,
+  })
+  expect(snapshot()).toEqual({
+    titleSlotOverflowing: false,
+    titleBesideNumber: true,
+    titleVisible: true,
+  })
+})
+
+it('asks to show the linked tasks when the count is clicked', () => {
   const onOpenTasks = vi.fn()
   act(() => {
     root?.render(

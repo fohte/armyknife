@@ -150,7 +150,7 @@ const fileDraft: ReviewDocumentSummary = {
 
 const desktopViewport = (Story: ComponentType) => (
   <div
-    className="session-status-panel"
+    className="session-review-panel"
     data-size="desktop"
     style={{ width: '640px', height: '900px', display: 'flex' }}
   >
@@ -160,7 +160,7 @@ const desktopViewport = (Story: ComponentType) => (
 
 const designComparisonViewport = (Story: ComponentType) => (
   <div
-    className="session-status-panel"
+    className="session-review-panel"
     data-size="desktop"
     style={{ width: '640px', height: '900px', display: 'flex' }}
   >
@@ -170,7 +170,7 @@ const designComparisonViewport = (Story: ComponentType) => (
 
 const phoneViewport = (Story: ComponentType) => (
   <div
-    className="session-status-panel"
+    className="session-review-panel"
     data-size="phone"
     style={{ width: '390px', height: '844px', display: 'flex' }}
   >
@@ -232,7 +232,7 @@ const issueBodyActionStoryArgs = {
 } satisfies Story['args']
 
 export const EditingTheReviewDocument: Story = {
-  name: 'The editor shows an issue comment as raw Markdown',
+  name: 'The editor shows raw Markdown beside its rendered preview',
   args: {
     summary: issueComment,
     frontmatter: null,
@@ -296,7 +296,7 @@ export const MobileNewIssueDraftShowsRelatedTitles: Story = {
 }
 
 export const IssueBodyEditShowsMilestone: Story = {
-  name: 'An issue body keeps its milestone visible in Edit mode',
+  name: 'An issue body edits its milestone among the other issue fields',
   args: {
     summary: issueBody,
     frontmatter: {
@@ -313,6 +313,21 @@ export const IssueBodyEditShowsMilestone: Story = {
     view: 'edit',
   },
   decorators: [desktopViewport],
+}
+
+export const MobileIssueBodyShowsEmptyMilestone: Story = {
+  name: 'The mobile issue body shows an empty field for an unset milestone',
+  args: {
+    summary: issueBody,
+    frontmatter: {
+      title: '設定画面から再送の上限を変えられるようにする',
+      milestone: null,
+      submit: false,
+    },
+    body: issueBodyText,
+    isMobile: true,
+  },
+  decorators: [phoneViewport],
 }
 
 export const MobileIssueBodyShowsTypedMetadata: Story = {
@@ -443,7 +458,7 @@ export const MobileNewIssueDraftCanBeEdited: Story = {
 }
 
 export const PullRequestDraftShowsItsTitle: Story = {
-  name: 'A pull request draft shows its editable title above the body',
+  name: 'A pull request draft shows its title in the frontmatter section',
   args: {
     summary: prDraft,
     view: 'edit',
@@ -533,6 +548,22 @@ export const MobileCommentCanBePostedImmediately: Story = {
   args: {
     ...issueCommentActionStoryArgs,
     isMobile: true,
+  },
+  decorators: [phoneViewport],
+}
+
+export const PhoneIssueCommentWrapsALongTitle: Story = {
+  name: 'The phone panel wraps a long issue title without clipping it.',
+  args: {
+    ...issueCommentActionStoryArgs,
+    summary: {
+      ...issueComment,
+      target: {
+        ...issueComment.target,
+        title:
+          'AnUnbrokenIssueTitleThatKeepsGoingAcrossThePhoneViewportWithoutClippingOrEllipsis',
+      },
+    },
   },
   decorators: [phoneViewport],
 }

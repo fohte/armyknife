@@ -16,7 +16,10 @@ export function isUntilDoneTarget(value: unknown): value is UntilDoneTarget {
     (value['url'] === null || typeof value['url'] === 'string') &&
     (value['state'] === 'waiting' ||
       value['state'] === 'resolved' ||
-      value['state'] === 'failed')
+      value['state'] === 'failed') &&
+    (value['condition'] === undefined ||
+      value['condition'] === 'merged' ||
+      value['condition'] === 'approved')
   )
 }
 

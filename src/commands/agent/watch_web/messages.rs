@@ -25,6 +25,7 @@ mod incremental;
 mod items;
 mod messages_api;
 mod parser;
+mod pending_cards;
 mod pending_permissions;
 mod proposals;
 mod question_preview;
@@ -45,8 +46,8 @@ use self::conversation::{
 use self::items::FileAttachmentOrigin;
 pub(super) use self::items::{BackgroundTask, BackgroundTaskKind, SkillSuggestion};
 use self::items::{
-    ChatItem, ConversationResponse, EventKind, ParentSession, PeerDirection, ToolGroupItem,
-    ToolOperation, UserContentPart,
+    ChatItem, ConversationResponse, EventKind, ParentSession, PeerDirection, ToolFailure,
+    ToolGroupItem, ToolOperation, UserContentPart,
 };
 #[cfg(test)]
 #[cfg(test)]
@@ -54,6 +55,7 @@ pub(super) use self::pending_permissions::MAX_PERMISSION_COMMAND_BYTES;
 pub(super) use self::pending_permissions::{
     permission_request_command, permission_request_command_summary, permission_request_description,
 };
+pub(super) use self::proposals::proposal_summary;
 #[cfg(test)]
 use self::questions::QuestionChoice;
 use self::questions::{QuestionPrompt, question_item_from_input};
@@ -2022,8 +2024,10 @@ mod tests {
             comment: None,
         }));
         let proposal_loader = Arc::clone(&proposal);
+        let mut session = stored_session();
+        session.label = Some("Sample session".to_string());
         let router = routes_with_proposals_and_peer_out_messages(
-            |_| Ok(Some(stored_session())),
+            move |_| Ok(Some(session.clone())),
             |_| Ok(None),
             RouteLoaders::new(
                 |_| Ok(Vec::new()),
@@ -2063,12 +2067,20 @@ mod tests {
                 (
                     StatusCode::OK,
                     Some("application/json".to_string()),
-                    json!({"messages":[{"type":"proposal","seq":1,"title":"Sample proposal","summary":null,"options":[{"label":"Option A","description":null,"pros":[],"cons":[],"recommended":false},{"label":"Option B","description":null,"pros":[],"cons":[],"recommended":false}],"answer":null,"resolved":false,"resolution":null,"comment":null}],"backgroundTasks":[],"start":0,"total":1,"hasUnansweredProposal":true,"activeQuestionIndex":null})
+                    json!({
+                        "messages":[{"type":"proposal","seq":1,"title":"Sample proposal","summary":null,"options":[{"label":"Option A","description":null,"pros":[],"cons":[],"recommended":false},{"label":"Option B","description":null,"pros":[],"cons":[],"recommended":false}],"answer":null,"resolved":false,"resolution":null,"comment":null}],
+                        "pendingDescendantCards":[{"sessionId":"fixture-session","sessionTitle":"Sample session","own":true,"item":{"type":"proposal","seq":1,"title":"Sample proposal","summary":null,"options":[{"label":"Option A","description":null,"pros":[],"cons":[],"recommended":false},{"label":"Option B","description":null,"pros":[],"cons":[],"recommended":false}],"answer":null,"resolved":false,"resolution":null,"comment":null,"createdAt":created_at.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)}}],
+                        "backgroundTasks":[],"start":0,"total":1,"hasUnansweredProposal":true,"activeQuestionIndex":null
+                    })
                 ),
                 (
                     StatusCode::OK,
                     Some("application/json".to_string()),
-                    json!({"messages":[{"type":"proposal","seq":1,"title":"Updated proposal","summary":null,"options":[{"label":"Updated A","description":null,"pros":[],"cons":[],"recommended":false},{"label":"Updated B","description":null,"pros":[],"cons":[],"recommended":false}],"answer":null,"resolved":false,"resolution":null,"comment":null}],"backgroundTasks":[],"start":0,"total":1,"hasUnansweredProposal":true,"activeQuestionIndex":null})
+                    json!({
+                        "messages":[{"type":"proposal","seq":1,"title":"Updated proposal","summary":null,"options":[{"label":"Updated A","description":null,"pros":[],"cons":[],"recommended":false},{"label":"Updated B","description":null,"pros":[],"cons":[],"recommended":false}],"answer":null,"resolved":false,"resolution":null,"comment":null}],
+                        "pendingDescendantCards":[{"sessionId":"fixture-session","sessionTitle":"Sample session","own":true,"item":{"type":"proposal","seq":1,"title":"Updated proposal","summary":null,"options":[{"label":"Updated A","description":null,"pros":[],"cons":[],"recommended":false},{"label":"Updated B","description":null,"pros":[],"cons":[],"recommended":false}],"answer":null,"resolved":false,"resolution":null,"comment":null,"createdAt":created_at.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)}}],
+                        "backgroundTasks":[],"start":0,"total":1,"hasUnansweredProposal":true,"activeQuestionIndex":null
+                    })
                 ),
                 (
                     StatusCode::OK,
@@ -2153,7 +2165,11 @@ mod tests {
         proposal.lock().unwrap().resolution = Some(ProposalResolution::Withdrawn);
         proposal.lock().unwrap().comment = Some("No longer needed.".to_string());
         let withdrawn = message_response(&router).await;
-        todo.lock().unwrap().completed_at = Some(created_at);
+        {
+            let mut todo = todo.lock().unwrap();
+            todo.completed_at = Some(created_at);
+            todo.resolution = Some(TodoResolution::Completed);
+        }
         let completed = message_response(&router).await;
 
         assert_eq!(
@@ -2182,7 +2198,8 @@ mod tests {
                                 "answer": null,
                                 "resolved": false,
                                 "resolution": null,
-                                "comment": null
+                                "comment": null,
+                                "createdAt": created_at.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
                             }
                         }, {
                             "sessionId": "child-session",
@@ -2194,7 +2211,8 @@ mod tests {
                                 "detail": "Check that one retry reaches fallback.",
                                 "completed": false,
                                 "resolution": null,
-                                "comment": null
+                                "comment": null,
+                                "createdAt": created_at.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
                             }
                         }],
                         "backgroundTasks": [],
@@ -2219,7 +2237,8 @@ mod tests {
                                 "detail": "Check that one retry reaches fallback.",
                                 "completed": false,
                                 "resolution": null,
-                                "comment": null
+                                "comment": null,
+                                "createdAt": created_at.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
                             }
                         }],
                         "backgroundTasks": [],
@@ -2244,7 +2263,8 @@ mod tests {
                                 "detail": "Check that one retry reaches fallback.",
                                 "completed": false,
                                 "resolution": null,
-                                "comment": null
+                                "comment": null,
+                                "createdAt": created_at.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
                             }
                         }],
                         "backgroundTasks": [],
@@ -2405,7 +2425,8 @@ mod tests {
                                 "answer": null,
                                 "resolved": false,
                                 "resolution": null,
-                                "comment": null
+                                "comment": null,
+                                "createdAt": created_at.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
                             }
                         }, {
                         "sessionId": "ended-child-session",
@@ -2417,7 +2438,8 @@ mod tests {
                             "detail": "Verify the summary before sharing it.",
                             "completed": false,
                             "resolution": null,
-                            "comment": null
+                            "comment": null,
+                            "createdAt": created_at.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
                         }
                     }],
                     "backgroundTasks": [],
@@ -2562,7 +2584,8 @@ mod tests {
         let epoch = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
             .unwrap()
             .with_timezone(&chrono::Utc);
-        let session = stored_session();
+        let mut session = stored_session();
+        session.label = Some("Sample session".to_string());
         let todos = Arc::new(Mutex::new(vec![
             AgentTodo {
                 session_id: "fixture-session".to_string(),
@@ -2640,6 +2663,21 @@ mod tests {
                                 "comment": null,
                             },
                         ],
+                        "pendingDescendantCards": [{
+                            "sessionId": "fixture-session",
+                            "sessionTitle": "Sample session",
+                            "own": true,
+                            "item": {
+                                "type": "todo",
+                                "seq": 1,
+                                "title": "Check the page",
+                                "detail": "Use a phone",
+                                "completed": false,
+                                "resolution": null,
+                                "comment": null,
+                                "createdAt": epoch.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),
+                            },
+                        }],
                         "backgroundTasks": [],
                         "start": 0,
                         "total": 2,
@@ -2671,6 +2709,21 @@ mod tests {
                                 "comment": null,
                             },
                         ],
+                        "pendingDescendantCards": [{
+                            "sessionId": "fixture-session",
+                            "sessionTitle": "Sample session",
+                            "own": true,
+                            "item": {
+                                "type": "todo",
+                                "seq": 1,
+                                "title": "Review the page",
+                                "detail": "Check the navigation",
+                                "completed": false,
+                                "resolution": null,
+                                "comment": null,
+                                "createdAt": epoch.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),
+                            },
+                        }],
                         "backgroundTasks": [],
                         "start": 0,
                         "total": 2,

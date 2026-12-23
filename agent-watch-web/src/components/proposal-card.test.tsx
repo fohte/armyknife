@@ -1,11 +1,14 @@
-import type { ComponentProps } from 'react'
-import { act } from 'react'
+import { act, type ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { ProposalCard } from '#components/proposal-card'
+import {
+  selectWebUiTab,
+  SessionTabHarness,
+} from '#components/session-view-tab-fixtures.test'
 import type { SessionLinkTarget } from '#types'
 
 const { optimizeImageAttachmentMock } = vi.hoisted(() => ({
@@ -61,16 +64,19 @@ function props(overrides: Partial<Props> = {}): Props {
   }
 }
 
-function renderCard(cardProps: Props) {
+function renderCard(cardProps: Props, withSessionTabs = false) {
   root ??= createRoot(container)
+  const card = (
+    <MarkdownSessionLinksProvider
+      sessions={[linkedSession]}
+      onSelectSession={onSelectSession}
+    >
+      <ProposalCard {...cardProps} />
+    </MarkdownSessionLinksProvider>
+  )
   act(() => {
     root?.render(
-      <MarkdownSessionLinksProvider
-        sessions={[linkedSession]}
-        onSelectSession={onSelectSession}
-      >
-        <ProposalCard {...cardProps} />
-      </MarkdownSessionLinksProvider>,
+      withSessionTabs ? <SessionTabHarness>{card}</SessionTabHarness> : card,
     )
   })
 }
@@ -740,6 +746,25 @@ it('selects a numbered option and sends it with the comment on Command-Enter', a
     disabled: [true, true],
     comment: 'Keep the earlier prompt short.',
   })
+})
+
+it('does not select a proposal option while a web UI session tab is selected', () => {
+  renderCard(props(), true)
+  selectWebUiTab(container)
+
+  const event = dispatchKey(window, '2')
+  const selected = Array.from(
+    container.querySelectorAll<HTMLInputElement>('.chat-proposal-option input'),
+    (input) => input.checked,
+  )
+
+  function actual() {
+    return { selected, defaultPrevented: event.defaultPrevented }
+  }
+  function expected() {
+    return { selected: [false, false], defaultPrevented: false }
+  }
+  expect(actual()).toEqual(expected())
 })
 
 it('restores a proposal comment after reload and clears it after sending', async () => {

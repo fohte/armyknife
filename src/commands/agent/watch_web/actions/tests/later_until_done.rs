@@ -25,6 +25,7 @@ fn event_data() -> WatchWebActionEventData {
             title: "Fixture pull request".to_owned(),
             url: Some("https://github.com/example-team/sample-repo/pull/23".to_owned()),
             state: "waiting".to_owned(),
+            condition: None,
         }],
         set_at: Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap(),
         attempted_question_request_ids: Vec::new(),

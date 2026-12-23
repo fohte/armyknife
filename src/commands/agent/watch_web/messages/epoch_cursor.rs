@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 use super::{ChatItem, FileAttachmentOrigin, UserContentPart};
 
 const RECENT_TAIL_MESSAGE_COUNT: usize = 20;
-const EPOCH_CURSOR_VERSION: u8 = 5;
+const EPOCH_CURSOR_VERSION: u8 = 6;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -18,11 +18,13 @@ pub(super) struct MessageEpochCursor {
     anchor_offset: usize,
     #[serde(default)]
     leading_stored_digest: Option<String>,
+    #[serde(default)]
+    anchor_card_ids: Vec<(u8, i64)>,
 }
 
 impl MessageEpochCursor {
     pub(super) fn from_messages(messages: &[ChatItem]) -> Option<Self> {
-        let anchor_messages = epoch_identity_digests(messages)?;
+        let anchor_messages = epoch_identity_digests(messages, true)?;
         let stable_prefix_count = anchor_messages
             .len()
             .saturating_sub(RECENT_TAIL_MESSAGE_COUNT);
@@ -31,12 +33,11 @@ impl MessageEpochCursor {
         if anchor_count == 0 {
             return None;
         }
-        let leading_stored_digest = (first_anchor_index > 0)
-            .then(|| leading_attachments_digest(&messages[..first_anchor_index]))
+        let leading_stored_attachments =
+            stored_attachment_identities(&messages[..first_anchor_index]);
+        let leading_stored_digest = (!leading_stored_attachments.is_empty())
+            .then(|| message_digest(&leading_stored_attachments))
             .flatten();
-        if first_anchor_index > 0 && leading_stored_digest.is_none() {
-            return None;
-        }
         Some(Self {
             version: EPOCH_CURSOR_VERSION,
             anchor_count,
@@ -44,8 +45,9 @@ impl MessageEpochCursor {
                 .iter()
                 .map(|(_, digest)| digest.clone())
                 .collect(),
-            anchor_offset: first_anchor_index,
+            anchor_offset: leading_stored_attachments.len(),
             leading_stored_digest,
+            anchor_card_ids: messages.iter().filter_map(card_epoch_identity).collect(),
         })
     }
 
@@ -56,7 +58,7 @@ impl MessageEpochCursor {
     pub(super) fn decode(value: &str) -> Option<Self> {
         let decoded = URL_SAFE_NO_PAD.decode(value).ok()?;
         let cursor = serde_json::from_slice::<Self>(&decoded).ok()?;
-        let has_valid_leading_attachments = if cursor.version == EPOCH_CURSOR_VERSION {
+        let has_valid_leading_attachments = if matches!(cursor.version, 5 | EPOCH_CURSOR_VERSION) {
             match (
                 cursor.anchor_offset,
                 cursor.leading_stored_digest.as_deref(),
@@ -68,13 +70,17 @@ impl MessageEpochCursor {
         } else {
             cursor.leading_stored_digest.is_none()
         };
-        (matches!(cursor.version, 2 | 3 | 4 | EPOCH_CURSOR_VERSION)
+        (matches!(cursor.version, 2 | 3 | 4 | 5 | EPOCH_CURSOR_VERSION)
             && cursor.anchor_count > 0
             && cursor.anchor_count <= RECENT_TAIL_MESSAGE_COUNT
             && cursor.anchor_count == cursor.anchor_digests.len()
             && cursor.anchor_digests.iter().all(|digest| is_digest(digest))
-            && has_valid_leading_attachments)
-            .then_some(cursor)
+            && has_valid_leading_attachments
+            && cursor
+                .anchor_card_ids
+                .iter()
+                .all(|(kind, _)| matches!(*kind, 0 | 1)))
+        .then_some(cursor)
     }
 
     pub(super) fn find_start(&self, messages: &[ChatItem]) -> Option<usize> {
@@ -87,8 +93,10 @@ impl MessageEpochCursor {
                 .into_iter()
                 .enumerate()
                 .collect::<Vec<_>>()
+        } else if self.version == EPOCH_CURSOR_VERSION {
+            epoch_identity_digests(messages, true)?
         } else {
-            epoch_identity_digests(messages)?
+            epoch_identity_digests(messages, false)?
         };
         let last_start = message_digests.len().checked_sub(self.anchor_count)?;
         let mut matched_start = None;
@@ -104,20 +112,61 @@ impl MessageEpochCursor {
             {
                 continue;
             }
-            let Some(resolved_start) = message_digests[start].0.checked_sub(self.anchor_offset)
-            else {
-                continue;
-            };
-            if self.version == EPOCH_CURSOR_VERSION
-                && !leading_stored_attachments_match(
-                    messages,
-                    message_digests[start].0,
+            let anchor_index = message_digests[start].0;
+            let resolved_start = if self.version == EPOCH_CURSOR_VERSION {
+                let mut ignored_prefix = Vec::new();
+                let mut stored_attachment_count = 0;
+                for message in messages[..anchor_index].iter().rev() {
+                    if is_stored_attachment(message) {
+                        if stored_attachment_count >= self.anchor_offset {
+                            break;
+                        }
+                        stored_attachment_count += 1;
+                        ignored_prefix.push(message);
+                    } else if card_epoch_identity(message)
+                        .is_some_and(|identity| self.anchor_card_ids.contains(&identity))
+                    {
+                        ignored_prefix.push(message);
+                    } else {
+                        break;
+                    }
+                }
+                let card_offset = ignored_prefix
+                    .iter()
+                    .filter_map(|message| card_epoch_identity(message))
+                    .count();
+                if stored_attachment_count != self.anchor_offset {
+                    continue;
+                }
+                let Some(prefix_start) =
+                    anchor_index.checked_sub(self.anchor_offset.saturating_add(card_offset))
+                else {
+                    continue;
+                };
+                if !leading_stored_attachments_match_v6(
+                    &messages[prefix_start..anchor_index],
                     self.anchor_offset,
                     self.leading_stored_digest.as_deref(),
-                )
-            {
-                continue;
-            }
+                ) {
+                    continue;
+                }
+                prefix_start
+            } else {
+                let Some(prefix_start) = anchor_index.checked_sub(self.anchor_offset) else {
+                    continue;
+                };
+                if self.version == 5
+                    && !leading_stored_attachments_match(
+                        messages,
+                        anchor_index,
+                        self.anchor_offset,
+                        self.leading_stored_digest.as_deref(),
+                    )
+                {
+                    continue;
+                }
+                prefix_start
+            };
             if matched_start.replace(resolved_start).is_some() {
                 return None;
             }
@@ -142,10 +191,13 @@ fn message_digests(messages: &[ChatItem]) -> Option<Vec<String>> {
         .collect()
 }
 
-fn epoch_identity_digests(messages: &[ChatItem]) -> Option<Vec<(usize, String)>> {
+fn epoch_identity_digests(
+    messages: &[ChatItem],
+    ignore_cards: bool,
+) -> Option<Vec<(usize, String)>> {
     let mut digests = Vec::new();
     for (index, message) in messages.iter().enumerate() {
-        let Some(identity) = epoch_identity_message(message) else {
+        let Some(identity) = epoch_identity_message(message, ignore_cards) else {
             continue;
         };
         digests.push((index, message_digest(std::slice::from_ref(&identity))?));
@@ -153,17 +205,43 @@ fn epoch_identity_digests(messages: &[ChatItem]) -> Option<Vec<(usize, String)>>
     Some(digests)
 }
 
-fn epoch_identity_message(message: &ChatItem) -> Option<ChatItem> {
+fn epoch_identity_message(message: &ChatItem, ignore_cards: bool) -> Option<ChatItem> {
     if matches!(
         message,
         ChatItem::FileAttachment {
             origin: FileAttachmentOrigin::Stored,
             ..
         }
-    ) {
+    ) || (ignore_cards && card_epoch_identity(message).is_some())
+    {
         return None;
     }
     Some(stable_identity_message(message))
+}
+
+fn card_epoch_identity(message: &ChatItem) -> Option<(u8, i64)> {
+    match message {
+        ChatItem::Proposal { seq, .. } => Some((0, *seq)),
+        ChatItem::Todo { seq, .. } => Some((1, *seq)),
+        _ => None,
+    }
+}
+
+fn stored_attachment_identities(messages: &[ChatItem]) -> Vec<ChatItem> {
+    messages
+        .iter()
+        .filter_map(stored_attachment_identity)
+        .collect()
+}
+
+fn is_stored_attachment(message: &ChatItem) -> bool {
+    matches!(
+        message,
+        ChatItem::FileAttachment {
+            origin: FileAttachmentOrigin::Stored,
+            ..
+        }
+    )
 }
 
 fn leading_attachments_digest(messages: &[ChatItem]) -> Option<String> {
@@ -236,6 +314,20 @@ fn leading_stored_attachments_match(
     leading_attachments_digest(&messages[start..anchor_index]).as_deref() == expected_digest
 }
 
+fn leading_stored_attachments_match_v6(
+    prefix: &[ChatItem],
+    expected_count: usize,
+    expected_digest: Option<&str>,
+) -> bool {
+    let attachments = stored_attachment_identities(prefix);
+    attachments.len() == expected_count
+        && if expected_count == 0 {
+            expected_digest.is_none()
+        } else {
+            message_digest(&attachments).as_deref() == expected_digest
+        }
+}
+
 fn is_digest(digest: &str) -> bool {
     digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
@@ -243,6 +335,8 @@ fn is_digest(digest: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{MessageEpochCursor, epoch_token_is_decodable, message_digests};
+    use crate::commands::agent::proposal::{ProposalAnswer, ProposalOption};
+    use crate::commands::agent::store::TodoResolution;
     use crate::commands::agent::watch_web::messages::items::FileAttachmentOrigin;
     use crate::commands::agent::watch_web::messages::{ChatItem, PeerDirection, UserContentPart};
 
@@ -263,6 +357,7 @@ mod tests {
             anchor_digests: vec!["a".repeat(64)],
             anchor_offset: 0,
             leading_stored_digest: None,
+            anchor_card_ids: Vec::new(),
         }
         .encode()
         .unwrap();
@@ -308,6 +403,115 @@ mod tests {
     }
 
     #[test]
+    fn epoch_anchor_survives_cards_moving_from_the_tail_to_their_creation_time() {
+        let assistants = (0..60)
+            .map(|index| ChatItem::Assistant {
+                id: Some(format!("fixture-message-{index}")),
+                text: format!("Fixture message {index}."),
+                timestamp: None,
+            })
+            .collect::<Vec<_>>();
+        let pending_proposal = ChatItem::Proposal {
+            seq: 1,
+            title: "Choose a fixture option".to_owned(),
+            summary: None,
+            options: vec![ProposalOption {
+                label: "Fixture option".to_owned(),
+                description: None,
+                pros: Vec::new(),
+                cons: Vec::new(),
+                recommended: false,
+            }],
+            answer: None,
+            resolved: false,
+            resolution: None,
+            session_ended_at: None,
+            comment: None,
+        };
+        let resolved_proposal = ChatItem::Proposal {
+            seq: 1,
+            title: "Choose a fixture option".to_owned(),
+            summary: None,
+            options: vec![ProposalOption {
+                label: "Fixture option".to_owned(),
+                description: None,
+                pros: Vec::new(),
+                cons: Vec::new(),
+                recommended: false,
+            }],
+            answer: Some(ProposalAnswer {
+                choice: Some(0),
+                comment: None,
+            }),
+            resolved: true,
+            resolution: None,
+            session_ended_at: None,
+            comment: None,
+        };
+        let pending_todo = ChatItem::Todo {
+            seq: 1,
+            title: "Complete a fixture task".to_owned(),
+            detail: None,
+            folded: false,
+            added_folded: false,
+            completed: false,
+            resolution: None,
+            session_ended_at: None,
+            comment: None,
+        };
+        let resolved_todo = ChatItem::Todo {
+            seq: 1,
+            title: "Complete a fixture task".to_owned(),
+            detail: None,
+            folded: false,
+            added_folded: false,
+            completed: true,
+            resolution: Some(TodoResolution::Completed),
+            session_ended_at: None,
+            comment: None,
+        };
+        let mut previous_messages = vec![stored_attachment()];
+        previous_messages.extend(assistants[20..].iter().cloned());
+        previous_messages.extend([pending_proposal, pending_todo]);
+        let mut current_messages = assistants[..20].to_vec();
+        current_messages.push(stored_attachment());
+        current_messages.extend([resolved_proposal, resolved_todo]);
+        current_messages.extend(assistants[20..].iter().cloned());
+        let cursor = MessageEpochCursor::from_messages(&previous_messages).unwrap();
+
+        assert_eq!(cursor.find_start(&current_messages), Some(20));
+    }
+
+    #[test]
+    fn epoch_anchor_ignores_cards_before_an_out_of_range_stored_attachment() {
+        let known_card = ChatItem::Proposal {
+            seq: 64,
+            title: "Choose a fixture option".to_owned(),
+            summary: None,
+            options: Vec::new(),
+            answer: None,
+            resolved: false,
+            resolution: None,
+            session_ended_at: None,
+            comment: None,
+        };
+        let assistants = (0..40)
+            .map(|index| ChatItem::Assistant {
+                id: Some(format!("fixture-anchor-message-{index}")),
+                text: format!("Fixture anchor message {index}."),
+                timestamp: None,
+            })
+            .collect::<Vec<_>>();
+        let mut cursor_messages = vec![known_card.clone()];
+        cursor_messages.extend(assistants.iter().cloned());
+        let cursor = MessageEpochCursor::from_messages(&cursor_messages).unwrap();
+        let mut current_messages = vec![known_card, stored_attachment()];
+        current_messages.extend(assistants);
+
+        assert_eq!(cursor.find_start(&current_messages), Some(2));
+    }
+
+    #[test]
     fn version_four_cursor_with_a_leading_stored_attachment_is_rejected() {
         let mut messages = vec![stored_attachment()];
         messages.extend((0..40).map(|index| ChatItem::Assistant {
@@ -315,7 +519,7 @@ mod tests {
             text: format!("Fixture message {index}."),
             timestamp: None,
         }));
-        let anchor_digests = super::epoch_identity_digests(&messages[1..])
+        let anchor_digests = super::epoch_identity_digests(&messages[1..], false)
             .unwrap()
             .into_iter()
             .take(20)
@@ -327,6 +531,7 @@ mod tests {
             anchor_digests,
             anchor_offset: 1,
             leading_stored_digest: None,
+            anchor_card_ids: Vec::new(),
         };
 
         assert_eq!(cursor.find_start(&messages), None);
@@ -359,7 +564,12 @@ mod tests {
             text: format!("Fixture message {index}."),
             timestamp: None,
         }));
-        let cursor = MessageEpochCursor::from_messages(&messages).unwrap();
+        let mut cursor = MessageEpochCursor::from_messages(&messages).unwrap();
+        cursor.version = 5;
+        let cursor = cursor
+            .encode()
+            .and_then(|encoded| MessageEpochCursor::decode(&encoded))
+            .unwrap();
         let mut reparsed_messages = messages.clone();
         reparsed_messages.remove(0);
 
@@ -416,6 +626,7 @@ mod tests {
             anchor_digests: message_digests(&messages[..10]).unwrap(),
             anchor_offset: 0,
             leading_stored_digest: None,
+            anchor_card_ids: Vec::new(),
         };
         let decoded = cursor
             .encode()

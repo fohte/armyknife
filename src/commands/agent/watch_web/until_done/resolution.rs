@@ -83,12 +83,13 @@ pub(in crate::commands::agent::watch_web) fn target_views(
             }) else {
                 let fallback = super::super::blockers::blocker_from_target(target);
                 return store::WatchWebUntilDoneTarget {
-                    id: target.clone(),
+                    id: fallback.url.clone().unwrap_or_else(|| target.clone()),
                     kind: blocker_kind(fallback.kind).to_owned(),
                     reference: target.clone(),
                     title: fallback.title,
                     url: fallback.url,
                     state: "waiting".to_owned(),
+                    condition: fallback.condition,
                 };
             };
             let id = match blocker.kind {
@@ -106,6 +107,7 @@ pub(in crate::commands::agent::watch_web) fn target_views(
                 title: blocker.title.clone(),
                 url: blocker.url.clone(),
                 state: blocker_state(blocker.state).to_owned(),
+                condition: blocker.condition,
             }
         })
         .collect()

@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it } from 'vitest'
 
+import { MarkdownCommandContextProvider } from '#components/markdown-command-context'
 import { MarkdownMessage } from '#components/markdown-message'
 
 function renderMessage(
@@ -52,7 +53,7 @@ const maxPreviewItems = 7;
     '<li>Stop after three attempts</li>',
     '</ul>',
     '<table><thead><tr><th>Attempt</th><th>Delay</th></tr></thead><tbody><tr><td>1</td><td>100 ms</td></tr></tbody></table>',
-    '<div class="syntax-code-block-container"><div class="syntax-code-block-toolbar"><span class="syntax-code-block-language">rust</span><button class="syntax-code-block-copy-button" type="button" aria-label="Copy code" title="Copy code">Copy</button></div><pre class="syntax-code-block" data-language="rust"><code class="language-rust">const maxPreviewItems = 7;',
+    '<div class="syntax-code-block-container"><div class="syntax-code-block-toolbar"><span class="syntax-code-block-language">rust</span><div class="syntax-code-block-actions"><button class="syntax-code-block-copy-button" type="button" aria-label="Copy code" title="Copy code"><svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-copy" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg>Copy</button></div></div><pre class="syntax-code-block" data-language="rust"><code class="language-rust">const maxPreviewItems = 7;',
     '</code></pre></div></div>',
   ].join(String.fromCharCode(10))
 
@@ -167,7 +168,7 @@ set VALUE=preview
 ~~~`)
 
   expect(html).toBe(
-    '<div class="markdown-message"><div class="syntax-code-block-container"><div class="syntax-code-block-toolbar"><span class="syntax-code-block-language">text</span><button class="syntax-code-block-copy-button" type="button" aria-label="Copy code" title="Copy code">Copy</button></div><pre class="syntax-code-block" data-language="text"><code class="language-text">set VALUE=preview\n</code></pre></div></div>',
+    '<div class="markdown-message"><div class="syntax-code-block-container"><div class="syntax-code-block-toolbar"><span class="syntax-code-block-language">text</span><div class="syntax-code-block-actions"><button class="syntax-code-block-copy-button" type="button" aria-label="Copy code" title="Copy code"><svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-copy" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg>Copy</button></div></div><pre class="syntax-code-block" data-language="text"><code class="language-text">set VALUE=preview\n</code></pre></div></div>',
   )
 })
 
@@ -177,7 +178,7 @@ it('shows a copy toolbar for every fenced code block', () => {
   )
 
   expect(html).toBe(
-    '<div class="markdown-message"><div class="syntax-code-block-container"><div class="syntax-code-block-toolbar"><span class="syntax-code-block-language">text</span><button class="syntax-code-block-copy-button" type="button" aria-label="Copy code" title="Copy code">Copy</button></div><pre class="syntax-code-block" data-language="text"><code class="language-text">sample\n</code></pre></div></div>',
+    '<div class="markdown-message"><div class="syntax-code-block-container"><div class="syntax-code-block-toolbar"><span class="syntax-code-block-language">text</span><div class="syntax-code-block-actions"><button class="syntax-code-block-copy-button" type="button" aria-label="Copy code" title="Copy code"><svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-copy" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg>Copy</button></div></div><pre class="syntax-code-block" data-language="text"><code class="language-text">sample\n</code></pre></div></div>',
   )
 })
 
@@ -608,7 +609,7 @@ it('preserves indentation in a leading code block inside details', () => {
     cargo build --locked
 </details>`),
   ).toBe(
-    '<div class="markdown-message"><div class="markdown-details"><button aria-expanded="true" class="markdown-details-summary" type="button"><svg aria-hidden="true" class="markdown-details-chevron" data-expanded="true" viewBox="0 0 10 10"><path d="M2 1l6 4-6 4z" fill="currentColor"></path></svg><span class="markdown-details-summary-content">Command</span></button><div class="markdown-details-body"><div class="syntax-code-block-container"><div class="syntax-code-block-toolbar"><span class="syntax-code-block-language">text</span><button class="syntax-code-block-copy-button" type="button" aria-label="Copy code" title="Copy code">Copy</button></div><pre class="syntax-code-block" data-language="text"><code class="language-text">cargo build --locked\n</code></pre></div></div></div></div>',
+    '<div class="markdown-message"><div class="markdown-details"><button aria-expanded="true" class="markdown-details-summary" type="button"><svg aria-hidden="true" class="markdown-details-chevron" data-expanded="true" viewBox="0 0 10 10"><path d="M2 1l6 4-6 4z" fill="currentColor"></path></svg><span class="markdown-details-summary-content">Command</span></button><div class="markdown-details-body"><div class="syntax-code-block-container"><div class="syntax-code-block-toolbar"><span class="syntax-code-block-language">text</span><div class="syntax-code-block-actions"><button class="syntax-code-block-copy-button" type="button" aria-label="Copy code" title="Copy code"><svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-copy" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg>Copy</button></div></div><pre class="syntax-code-block" data-language="text"><code class="language-text">cargo build --locked\n</code></pre></div></div></div></div>',
   )
 })
 
@@ -679,7 +680,7 @@ Still inside.
 </details>`)
 
   expect(html).toBe(
-    '<div class="markdown-message"><div class="markdown-details"><button aria-expanded="true" class="markdown-details-summary" type="button"><svg aria-hidden="true" class="markdown-details-chevron" data-expanded="true" viewBox="0 0 10 10"><path d="M2 1l6 4-6 4z" fill="currentColor"></path></svg><span class="markdown-details-summary-content">Code samples</span></button><div class="markdown-details-body"><div class="syntax-code-block-container"><div class="syntax-code-block-toolbar"><span class="syntax-code-block-language">text</span><button class="syntax-code-block-copy-button" type="button" aria-label="Copy code" title="Copy code">Copy</button></div><pre class="syntax-code-block" data-language="text"><code class="language-text">&lt;/details&gt;\n</code></pre></div><div class="syntax-code-block-container"><div class="syntax-code-block-toolbar"><span class="syntax-code-block-language">text</span><button class="syntax-code-block-copy-button" type="button" aria-label="Copy code" title="Copy code">Copy</button></div><pre class="syntax-code-block" data-language="text"><code class="language-text">&lt;/details&gt;\nStill indented.\n</code></pre></div><p>Still inside.</p></div></div></div>',
+    '<div class="markdown-message"><div class="markdown-details"><button aria-expanded="true" class="markdown-details-summary" type="button"><svg aria-hidden="true" class="markdown-details-chevron" data-expanded="true" viewBox="0 0 10 10"><path d="M2 1l6 4-6 4z" fill="currentColor"></path></svg><span class="markdown-details-summary-content">Code samples</span></button><div class="markdown-details-body"><div class="syntax-code-block-container"><div class="syntax-code-block-toolbar"><span class="syntax-code-block-language">text</span><div class="syntax-code-block-actions"><button class="syntax-code-block-copy-button" type="button" aria-label="Copy code" title="Copy code"><svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-copy" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg>Copy</button></div></div><pre class="syntax-code-block" data-language="text"><code class="language-text">&lt;/details&gt;\n</code></pre></div><div class="syntax-code-block-container"><div class="syntax-code-block-toolbar"><span class="syntax-code-block-language">text</span><div class="syntax-code-block-actions"><button class="syntax-code-block-copy-button" type="button" aria-label="Copy code" title="Copy code"><svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-copy" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg>Copy</button></div></div><pre class="syntax-code-block" data-language="text"><code class="language-text">&lt;/details&gt;\nStill indented.\n</code></pre></div><p>Still inside.</p></div></div></div>',
   )
 })
 
@@ -706,7 +707,7 @@ Body
 Still inside
 </details>`,
     expected: [
-      '<div class="markdown-message"><div class="markdown-details"><button aria-expanded="true" class="markdown-details-summary" type="button"><svg aria-hidden="true" class="markdown-details-chevron" data-expanded="true" viewBox="0 0 10 10"><path d="M2 1l6 4-6 4z" fill="currentColor"></path></svg><span class="markdown-details-summary-content">Code</span></button><div class="markdown-details-body"><div class="syntax-code-block-container"><div class="syntax-code-block-toolbar"><span class="syntax-code-block-language">text</span><button class="syntax-code-block-copy-button" type="button" aria-label="Copy code" title="Copy code">Copy</button></div><pre class="syntax-code-block" data-language="text"><code class="language-text">&lt;/details&gt;',
+      '<div class="markdown-message"><div class="markdown-details"><button aria-expanded="true" class="markdown-details-summary" type="button"><svg aria-hidden="true" class="markdown-details-chevron" data-expanded="true" viewBox="0 0 10 10"><path d="M2 1l6 4-6 4z" fill="currentColor"></path></svg><span class="markdown-details-summary-content">Code</span></button><div class="markdown-details-body"><div class="syntax-code-block-container"><div class="syntax-code-block-toolbar"><span class="syntax-code-block-language">text</span><div class="syntax-code-block-actions"><button class="syntax-code-block-copy-button" type="button" aria-label="Copy code" title="Copy code"><svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-copy" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg>Copy</button></div></div><pre class="syntax-code-block" data-language="text"><code class="language-text">&lt;/details&gt;',
       '</code></pre></div><p>Still inside</p></div></div></div>',
     ].join(String.fromCharCode(10)),
   },
@@ -826,7 +827,7 @@ it('trims non-ASCII text from automatic links and preserves explicit links', () 
   )
 })
 
-it('adds a confirmation button to agent inline bang commands', () => {
+it('makes a marked inline command of an agent pressable as a whole', () => {
   const html = renderToStaticMarkup(
     <MarkdownMessage sessionId="sample-session">
       {'Run `! printf safe`.'}
@@ -834,11 +835,32 @@ it('adds a confirmation button to agent inline bang commands', () => {
   )
 
   expect(html).toBe(
-    '<div class="markdown-message"><p>Run <span class="bang-command-inline"><code>! printf safe</code><span class="bang-command-actions"><span class="bang-command-control"><button aria-label="Run command 1" class="bang-command-button" type="button">Run command 1</button></span></span></span>.</p></div>',
+    '<div class="markdown-message"><p>Run <button aria-expanded="false" type="button" class="command-code" aria-label="! printf safe, run" data-status="idle">! printf safe<svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-play" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"></path></svg></button>.</p></div>',
   )
 })
 
-it('adds per-line and run-all buttons to fenced bang commands', () => {
+it.each([
+  {
+    name: 'the label of a link',
+    message: (
+      <MarkdownMessage sessionId="sample-session">
+        {'[`! printf safe`](https://example.invalid/guide)'}
+      </MarkdownMessage>
+    ),
+  },
+  {
+    name: 'a title',
+    message: (
+      <MarkdownMessage asTitle="link" sessionId="sample-session">
+        {'Run `! printf safe`'}
+      </MarkdownMessage>
+    ),
+  },
+])('offers no inline command in $name', ({ message }) => {
+  expect(renderToStaticMarkup(message).split('command-code').length - 1).toBe(0)
+})
+
+it('adds one Run button to a fenced block of bang commands', () => {
   const html = renderToStaticMarkup(
     <MarkdownMessage sessionId="sample-session">
       {'```sh\n! printf first\n! printf second\n```'}
@@ -847,14 +869,14 @@ it('adds per-line and run-all buttons to fenced bang commands', () => {
 
   expect(html).toBe(
     [
-      '<div class="markdown-message"><div class="markdown-code-block"><div class="syntax-code-block-container"><div class="syntax-code-block-toolbar"><span class="syntax-code-block-language">sh</span><button class="syntax-code-block-copy-button" type="button" aria-label="Copy code" title="Copy code">Copy</button></div><pre class="syntax-code-block" data-language="sh"><code class="language-sh">! printf first',
+      '<div class="markdown-message"><div class="syntax-code-block-container"><div class="syntax-code-block-toolbar"><span class="syntax-code-block-language">sh</span><div class="syntax-code-block-actions"><button type="button" class="code-block-run-button"><svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-play" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"></path></svg><strong>Run</strong></button><button class="syntax-code-block-copy-button" type="button" aria-label="Copy code" title="Copy code"><svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-copy" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg>Copy</button></div></div><pre class="syntax-code-block" data-language="sh"><code class="language-sh">! printf first',
       '! printf second',
-      '</code></pre></div><span class="bang-command-actions"><span class="bang-command-control"><button aria-label="Run command 1" class="bang-command-button" type="button">Run command 1</button></span><span class="bang-command-control"><button aria-label="Run command 2" class="bang-command-button" type="button">Run command 2</button></span><span class="bang-command-control"><button aria-label="Run all" class="bang-command-button" type="button">Run all</button></span></span></div></div>',
+      '</code></pre></div></div>',
     ].join(String.fromCharCode(10)),
   )
 })
 
-it('adds a confirmation button to an indented bang command block', () => {
+it('adds a Run button to an indented bang command block', () => {
   const html = renderToStaticMarkup(
     <MarkdownMessage sessionId="sample-session">
       {'    ! printf safe'}
@@ -862,6 +884,86 @@ it('adds a confirmation button to an indented bang command block', () => {
   )
 
   expect(html).toBe(
-    '<div class="markdown-message"><div class="markdown-code-block"><div class="syntax-code-block-container"><div class="syntax-code-block-toolbar"><span class="syntax-code-block-language">text</span><button class="syntax-code-block-copy-button" type="button" aria-label="Copy code" title="Copy code">Copy</button></div><pre class="syntax-code-block" data-language="text"><code class="language-text">! printf safe\n</code></pre></div><span class="bang-command-actions"><span class="bang-command-control"><button aria-label="Run command 1" class="bang-command-button" type="button">Run command 1</button></span></span></div></div>',
+    '<div class="markdown-message"><div class="syntax-code-block-container"><div class="syntax-code-block-toolbar"><span class="syntax-code-block-language">text</span><div class="syntax-code-block-actions"><button type="button" class="code-block-run-button"><svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-play" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"></path></svg><strong>Run</strong></button><button class="syntax-code-block-copy-button" type="button" aria-label="Copy code" title="Copy code"><svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-copy" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg>Copy</button></div></div><pre class="syntax-code-block" data-language="text"><code class="language-text">! printf safe\n</code></pre></div></div>',
+  )
+})
+
+it.each([
+  {
+    name: 'one block',
+    lines: { start: 3, end: 3 },
+    body: [
+      '<div class="file-view-target" data-file-target=""><p>The limit is three attempts.</p></div>',
+      '<ul>',
+      '<li>2 seconds</li>',
+      '</ul>',
+    ],
+  },
+  {
+    name: 'the blocks of a range',
+    lines: { start: 3, end: 5 },
+    body: [
+      '<div class="file-view-target" data-file-target=""><p>The limit is three attempts.</p>',
+      '<ul>',
+      '<li>2 seconds</li>',
+      '</ul></div>',
+    ],
+  },
+  {
+    name: 'no block past the end',
+    lines: { start: 40, end: 40 },
+    body: [
+      '<p>The limit is three attempts.</p>',
+      '<ul>',
+      '<li>2 seconds</li>',
+      '</ul>',
+    ],
+  },
+])('marks $name holding the highlighted lines', ({ lines, body }) => {
+  const html = renderToStaticMarkup(
+    <MarkdownMessage highlightedLines={lines}>
+      {'# Waits\n\nThe limit is three attempts.\n\n- 2 seconds'}
+    </MarkdownMessage>,
+  )
+
+  expect(html).toBe(
+    ['<div class="markdown-message"><h1>Waits</h1>', ...body].join('\n') +
+      '</div>',
+  )
+})
+
+function renderTitle(title: string) {
+  return renderToStaticMarkup(
+    <MarkdownCommandContextProvider
+      sessionId="fixture-session"
+      sessionTitle="Sample session"
+    >
+      <MarkdownMessage asTitle="link">{title}</MarkdownMessage>
+    </MarkdownCommandContextProvider>,
+  )
+}
+
+it.each([
+  { name: 'an ordered list', title: '1. foo', body: '1. foo' },
+  { name: 'a heading', title: '# foo', body: '# foo' },
+  { name: 'a bullet list', title: '- foo', body: '- foo' },
+  { name: 'a quote', title: '> foo', body: '&gt; foo' },
+  { name: 'a rule', title: '---', body: '---' },
+  { name: 'a code fence', title: '```foo', body: '```foo' },
+  { name: 'an indented line', title: '    foo', body: 'foo' },
+  { name: 'a definition', title: '[x]: y', body: '[x]: y' },
+  {
+    name: 'an image, which is not shown',
+    title: '![foo](https://example.test/a.png)',
+    body: '!<a href="https://example.test/a.png" target="_blank" rel="noopener noreferrer">foo</a>',
+  },
+  {
+    name: 'a command, which cannot be run',
+    title: '`! ls`',
+    body: '<code>! ls</code>',
+  },
+])('keeps a title that looks like $name in one line', ({ title, body }) => {
+  expect(renderTitle(title)).toBe(
+    `<span class="markdown-message markdown-title"><span>${body}</span></span>`,
   )
 })

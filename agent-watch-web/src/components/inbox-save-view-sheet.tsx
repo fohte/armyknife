@@ -56,7 +56,7 @@ export function InboxSaveViewSheet({
           />
         </label>
         <p className="inbox-save-view-hint">
-          Saved views appear under Views in the menu.
+          Saved views appear under Views in the filter.
         </p>
         <div className="inbox-save-view-sheet-actions">
           <Button type="button" variant="plain" onClick={onCancel}>

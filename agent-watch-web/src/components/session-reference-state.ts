@@ -8,6 +8,23 @@ export const sessionBubbleIcon =
 const workingIcon = `${sessionBubbleIcon}M8 10h.01M12 10h.01M16 10h.01`
 const questionIcon = `${sessionBubbleIcon}M10 7.5a2.2 2.2 0 1 1 3 2c-.7.3-1 .7-1 1.2M12 13.5h.01`
 const errorIcon = `${sessionBubbleIcon}M12 6.5v4M12 13.5h.01`
+const closedIcon = `${sessionBubbleIcon}M9.5 7.5l5 5M14.5 7.5l-5 5`
+
+// Names a session that has no title, or whose title is not known.
+export const shortSessionId = (id: string) => id.slice(0, 8)
+
+export const closedSessionState: ReferenceState = {
+  icon: closedIcon,
+  color: 'var(--aw-color-neutral)',
+  label: 'Closed',
+}
+
+// For a session whose lookup is running or has failed.
+export const unknownSessionState: ReferenceState = {
+  icon: sessionBubbleIcon,
+  color: 'var(--aw-color-neutral)',
+  label: 'Session',
+}
 
 export function sessionReferenceState({
   category,

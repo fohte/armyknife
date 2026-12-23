@@ -1,8 +1,9 @@
 import type { Dispatch, SetStateAction } from 'react'
 
-import type { BoardProject, WorkTypeNavGroup } from '#board-model'
+import type { BoardProject } from '#board-model'
 import type { PaletteItem } from '#command-palette-model'
 import type { CommandPaletteShortcut } from '#command-palette-shortcut'
+import type { SessionTabReference } from '#components/session-view-tabs'
 import type { InboxSort } from '#inbox-sort'
 import type { LaunchSessionRequest } from '#new-session-api'
 import type {
@@ -49,12 +50,13 @@ type AppWorkspaceState = {
   inProgressExpanded: boolean
   waitingExpanded: boolean
   doneExpanded: boolean
-  statusPanelOpen: boolean
+  sessionInfoOpen: boolean
+  activeSessionView: SessionTabReference | null
+  sessionTabRequest: SessionTabReference | null
   pendingLaunch: PendingLaunchView | null
   projects: readonly BoardProject[]
   focusedProjectName: string | null
   hideQuietProjects: boolean
-  workTypeNavGroups: readonly WorkTypeNavGroup[]
   needsActionCount: number
   composerFocusRequest: { sessionId: string; requestId: number } | null
   laterSession: Session | undefined
@@ -90,16 +92,17 @@ type AppWorkspaceActions = {
   setWaitingExpanded: Dispatch<SetStateAction<boolean>>
   setDoneExpanded: Dispatch<SetStateAction<boolean>>
   setMobileNavOpen: Dispatch<SetStateAction<boolean>>
-  setStatusPanelOpen: Dispatch<SetStateAction<boolean>>
+  setSessionInfoOpen: Dispatch<SetStateAction<boolean>>
+  setActiveSessionView: Dispatch<SetStateAction<SessionTabReference | null>>
+  setSessionTabRequest: Dispatch<SetStateAction<SessionTabReference | null>>
   onStart: (request: LaunchSessionRequest) => void
   setHideQuietProjects: Dispatch<SetStateAction<boolean>>
   setCommandPaletteOpen: Dispatch<SetStateAction<boolean>>
   setFocusedProjectName: Dispatch<SetStateAction<string | null>>
   toggleInbox: () => void
-  toggleStatusPanel: () => void
+  toggleSessionInfo: () => void
   toggleToday: (id: string, isToday: boolean) => void
   selectInboxSavedView: (id: string) => void
-  selectSavedViewFromNavigation: (id: string) => void
   openSessionFromNavigation: (id: string) => void
   openMessageFromNavigation: (sessionId: string, messageId: string) => void
   openMobilePalette: () => void
@@ -140,6 +143,7 @@ type AppWorkspaceActions = {
   ) => unknown
   cancelRestartAllDialog: () => void
   changeRestartAllEngine: (engine: RestartAllEngine) => Promise<void>
+  changeRestartAllUpdateToLatestModel: (updateToLatestModel: boolean) => void
   confirmRestartAll: () => void
   navigate: ReturnType<typeof useSessionHistory>['navigate']
   clearLinkedMessage: () => void

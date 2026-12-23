@@ -108,10 +108,6 @@
   gap: 6px;
 }
 
-.conversation-repo-line .session-repo-name {
-  min-width: var(--session-repo-name-min-width);
-}
-
 .mobile-conversation-context .conversation-repo-line[data-has-branch='false'] {
   flex: 0 1 max-content;
   gap: 0;
@@ -234,7 +230,7 @@
 
 .conversation-header-actions
   [data-slot='button']:not(.aw-button):not(
-    .conversation-status-panel-toggle
+    .conversation-session-info-toggle
   ):not(.conversation-today-toggle):not(.conversation-open-in-terminal-button) {
   height: 26px;
   min-height: 26px;
@@ -244,7 +240,7 @@
   font-size: 12px;
 }
 
-.conversation-status-panel-toggle {
+.conversation-session-info-toggle {
   display: inline-flex;
   min-width: 32px;
   height: 26px;
@@ -368,11 +364,11 @@
   background: var(--aw-bg-pressed);
 }
 
-.conversation-status-panel-count {
+.conversation-session-info-count {
   color: var(--aw-color-working);
 }
 
-.conversation-status-panel-toggle[aria-expanded='true'] {
+.conversation-session-info-toggle[aria-expanded='true'] {
   border-color: var(--aw-border-emphasis);
   background: var(--aw-bg-pressed);
   color: var(--aw-text-primary);

@@ -10,6 +10,8 @@ import type { BackgroundTask } from '#types'
 type RunningTasksPanelProps = {
   sessionId: string
   tasks: readonly BackgroundTask[]
+  openTaskId: string | null
+  onToggleTask: (taskId: string) => void
 }
 
 function isOutputMessage(value: unknown): value is { output: string } {
@@ -24,6 +26,8 @@ function isOutputMessage(value: unknown): value is { output: string } {
 export function RunningTasksPanel({
   sessionId,
   tasks,
+  openTaskId,
+  onToggleTask,
 }: RunningTasksPanelProps) {
   const subagents = tasks.filter((task) => task.kind === 'subagent')
   const backgroundTasks = tasks.filter(
@@ -38,6 +42,10 @@ export function RunningTasksPanel({
           key={task.id}
           sessionId={sessionId}
           task={task}
+          isOpen={task.id === openTaskId}
+          onToggle={() => {
+            onToggleTask(task.id)
+          }}
         />
       ))}
     />
@@ -47,11 +55,14 @@ export function RunningTasksPanel({
 function BackgroundTaskRowContainer({
   sessionId,
   task,
+  isOpen,
+  onToggle,
 }: {
   sessionId: string
   task: BackgroundTask
+  isOpen: boolean
+  onToggle: () => void
 }) {
-  const [isOpen, setIsOpen] = useState(false)
   const [output, setOutput] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -101,9 +112,7 @@ function BackgroundTaskRowContainer({
       isOpen={isOpen}
       output={output}
       error={error}
-      onToggle={() => {
-        setIsOpen((current) => !current)
-      }}
+      onToggle={onToggle}
     />
   )
 }

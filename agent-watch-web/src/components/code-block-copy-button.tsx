@@ -1,3 +1,5 @@
+import { Check, Copy } from 'lucide-react'
+
 import type { CopyStatus } from '#components/use-copy-to-clipboard'
 
 type CodeBlockCopyButtonProps = {
@@ -17,7 +19,7 @@ export function CodeBlockCopyButton({
         : ''
   const buttonLabel =
     status === 'copied'
-      ? '✓ Copied'
+      ? 'Copied'
       : status === 'failed'
         ? 'Copy failed'
         : 'Copy'
@@ -31,6 +33,11 @@ export function CodeBlockCopyButton({
         title="Copy code"
         onClick={onCopy}
       >
+        {status === 'copied' ? (
+          <Check size={13} aria-hidden="true" />
+        ) : status === 'idle' ? (
+          <Copy size={13} aria-hidden="true" />
+        ) : null}
         {buttonLabel}
       </button>
       {accessibleStatus === '' ? null : (

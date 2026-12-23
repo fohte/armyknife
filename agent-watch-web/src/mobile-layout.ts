@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 
 import type { HistoryMode, SessionHistoryState } from '#session-history'
 import type { Session } from '#types'
@@ -16,6 +22,44 @@ const nonTextInputTypes = new Set([
   'reset',
   'submit',
 ])
+
+function isEditableElement(target: EventTarget | null): target is HTMLElement {
+  return (
+    target instanceof HTMLElement &&
+    ((target instanceof HTMLInputElement &&
+      !nonTextInputTypes.has(target.type)) ||
+      target instanceof HTMLTextAreaElement ||
+      target.isContentEditable)
+  )
+}
+
+function subscribeToFocus(listener: () => void) {
+  document.addEventListener('focusin', listener)
+  document.addEventListener('focusout', listener)
+  return () => {
+    document.removeEventListener('focusin', listener)
+    document.removeEventListener('focusout', listener)
+  }
+}
+
+// Where the focused text field is, relative to the container. A focused field
+// stands in for "the phone keyboard is up", which browsers do not report.
+export function useFocusedTextField(
+  enabled: boolean,
+  containerRef: RefObject<HTMLElement | null>,
+): 'inside' | 'outside' | null {
+  return useSyncExternalStore(
+    subscribeToFocus,
+    () => {
+      const focused = document.activeElement
+      if (!enabled || !isEditableElement(focused)) return null
+      return containerRef.current?.contains(focused) === true
+        ? 'inside'
+        : 'outside'
+    },
+    () => null,
+  )
+}
 
 export function useMobileLayout() {
   const isMobile = useSyncExternalStore(
@@ -60,14 +104,6 @@ export function useMobileLayout() {
         `${String(viewport.height)}px`,
       )
     }
-    const isEditableElement = (
-      target: EventTarget | null,
-    ): target is HTMLElement =>
-      target instanceof HTMLElement &&
-      ((target instanceof HTMLInputElement &&
-        !nonTextInputTypes.has(target.type)) ||
-        target instanceof HTMLTextAreaElement ||
-        target.isContentEditable)
     let focusOutFrame: number | null = null
     const handleFocusOut = (event: FocusEvent) => {
       if (

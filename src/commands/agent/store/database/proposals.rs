@@ -1,10 +1,10 @@
 use std::collections::HashSet;
-use std::fs::File;
 use std::path::Path;
 
 use super::WithdrawalReason;
 use super::resolution_lock::lock_resolution_file;
 use super::{bump_session_revision, open_connection, validate_session_id};
+use crate::shared::file_lock::LockedFile;
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use rusqlite::{
@@ -101,7 +101,7 @@ pub(crate) fn lock_agent_proposal_resolution(
     sessions_dir: &Path,
     session_id: &str,
     seq: i64,
-) -> Result<File> {
+) -> Result<LockedFile> {
     validate_session_id(session_id)?;
     let lock_key = format!("{session_id}:{seq}");
     lock_resolution_file(sessions_dir, "proposal-resolution-locks", &lock_key)

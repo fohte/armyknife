@@ -1,8 +1,5 @@
 import '#components/review-document-panel.css'
 
-import { Maximize2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
-
 import type { ReviewDocumentResponse } from '#components/conversation-pane-response'
 import { MarkdownEditor } from '#components/markdown-editor'
 import {
@@ -19,22 +16,24 @@ import {
   updateAtPath,
 } from '#components/review-document-panel/json'
 import { ReviewDocumentPanelConflictStatus } from '#components/review-document-panel-conflict-status'
+import { ReviewDocumentPanelFieldEditor } from '#components/review-document-panel-field-editor'
 import { getReviewDocumentFrontmatterEntries } from '#components/review-document-panel-frontmatter'
 import { ReviewDocumentPreview } from '#components/review-document-preview'
 import {
   isNewIssueDraft,
   type ReviewDocumentSummary,
 } from '#components/review-document-summary'
+import { ReviewDocumentTitleField } from '#components/review-document-title-field'
 import type { ReviewDocumentAction } from '#session-operation-types'
 import type { JsonValue } from '#types'
 
 type ReviewDocumentPanelProps = {
   summary?: ReviewDocumentSummary
   relatedIssueTitles?: Readonly<Record<string, string>> | undefined
+  labelSuggestions?: readonly string[] | undefined
   isMobile?: boolean
   canSave?: boolean
   canFinish?: boolean
-  onOpenFocus?: () => void
   baseDocument?: ReviewDocumentResponse | null
   frontmatter: JsonValue
   body: string
@@ -68,163 +67,13 @@ type ReviewDocumentPanelProps = {
   onUseLatestAndReedit?: () => void
 }
 
-function NumberField({
-  name,
-  value,
-  disabled,
-  onChange,
-}: {
-  name: string
-  value: number
-  disabled: boolean
-  onChange: (value: JsonValue) => void
-}) {
-  const [inputValue, setInputValue] = useState(String(value))
-
-  useEffect(() => {
-    setInputValue(String(value))
-  }, [disabled, value])
-
-  return (
-    <input
-      aria-label={name}
-      className="review-document-input review-document-number-input"
-      disabled={disabled}
-      inputMode="decimal"
-      type="text"
-      value={inputValue}
-      onBlur={() => {
-        if (inputValue === '' || !Number.isFinite(Number(inputValue))) {
-          setInputValue(String(value))
-        }
-      }}
-      onChange={(event) => {
-        const nextValue = event.currentTarget.value
-        setInputValue(nextValue)
-        if (nextValue !== '' && Number.isFinite(Number(nextValue))) {
-          onChange(Number(nextValue))
-        }
-      }}
-    />
-  )
-}
-
-function FieldEditor({
-  name,
-  value,
-  path,
-  disabled,
-  onChange,
-}: {
-  name: string
-  value: JsonValue
-  path: readonly JsonPathPart[]
-  disabled: boolean
-  onChange: (path: readonly JsonPathPart[], value: JsonValue) => void
-}) {
-  if (isJsonObject(value)) {
-    return (
-      <div className="review-document-field-group">
-        <h3 className="review-document-group-title">{name}</h3>
-        <dl className="review-document-fields review-document-fields--nested">
-          {Object.entries(value).map(([key, nestedValue]) => (
-            <FieldEditor
-              key={key}
-              name={key}
-              path={[...path, key]}
-              disabled={disabled}
-              value={nestedValue}
-              onChange={onChange}
-            />
-          ))}
-        </dl>
-      </div>
-    )
-  }
-
-  if (Array.isArray(value)) {
-    return (
-      <div className="review-document-field-group">
-        <dt className="review-document-group-title">{name}</dt>
-        <dd className="review-document-group-content">
-          <ol className="review-document-array">
-            {value.map((item, index) => (
-              <li key={index}>
-                <dl className="review-document-fields">
-                  <FieldEditor
-                    name={`Item ${String(index + 1)}`}
-                    path={[...path, index]}
-                    disabled={disabled}
-                    value={item}
-                    onChange={onChange}
-                  />
-                </dl>
-              </li>
-            ))}
-          </ol>
-        </dd>
-      </div>
-    )
-  }
-
-  if (typeof value === 'boolean') {
-    return (
-      <div className="review-document-field">
-        <dt className="review-document-field-key">{name}</dt>
-        <dd className="review-document-field-value">
-          <input
-            aria-label={name}
-            checked={value}
-            className="review-document-checkbox"
-            disabled={disabled}
-            type="checkbox"
-            onChange={(event) => {
-              onChange(path, event.currentTarget.checked)
-            }}
-          />
-        </dd>
-      </div>
-    )
-  }
-
-  const inputValue = value === null ? '' : String(value)
-  return (
-    <div className="review-document-field">
-      <dt className="review-document-field-key">{name}</dt>
-      <dd className="review-document-field-value">
-        {typeof value === 'number' ? (
-          <NumberField
-            name={name}
-            value={value}
-            disabled={disabled}
-            onChange={(nextValue) => {
-              onChange(path, nextValue)
-            }}
-          />
-        ) : (
-          <input
-            aria-label={name}
-            className="review-document-input"
-            disabled={disabled}
-            type="text"
-            value={inputValue}
-            onChange={(event) => {
-              onChange(path, event.currentTarget.value)
-            }}
-          />
-        )}
-      </dd>
-    </div>
-  )
-}
-
 export function ReviewDocumentPanel({
   summary,
   relatedIssueTitles,
+  labelSuggestions,
   isMobile = false,
   canSave = true,
   canFinish = true,
-  onOpenFocus = () => undefined,
   baseDocument = null,
   frontmatter,
   body,
@@ -272,18 +121,24 @@ export function ReviewDocumentPanel({
     summary,
   )
   const isIssueDraft = isNewIssueDraft(summary)
+  const isPrDraft = summary?.kind === 'pr_draft'
   const visibleFrontmatterEntries = frontmatterEntries
   const isIssueBody = summary?.kind === 'issue_body'
   const isApprovalDocument = isIssueBody || summary?.kind === 'review_replies'
   const isIssueDocument = isIssueBody || isIssueDraft
+  const frontmatterTitle =
+    isJsonObject(frontmatter) && typeof frontmatter['title'] === 'string'
+      ? frontmatter['title']
+      : ''
   const showFrontmatterEntries =
     visibleFrontmatterEntries === null || visibleFrontmatterEntries.length > 0
-  const showFrontmatter =
-    isApprovalDocument || isIssueDraft
-      ? view === 'edit' &&
-        visibleFrontmatterEntries !== null &&
-        visibleFrontmatterEntries.length > 0
-      : frontmatter !== null && showFrontmatterEntries
+  const showFrontmatter = isIssueDraft
+    ? view === 'edit' &&
+      visibleFrontmatterEntries !== null &&
+      visibleFrontmatterEntries.length > 0
+    : !isApprovalDocument &&
+      frontmatter !== null &&
+      (isPrDraft || showFrontmatterEntries)
   const showConflictBand =
     conflict === 'band' || (conflict === 'reedit' && newerVersionAvailable)
 
@@ -295,28 +150,25 @@ export function ReviewDocumentPanel({
     >
       <ReviewDocumentNavigation
         {...(summary === undefined ? {} : { summary })}
-        title={
-          isJsonObject(frontmatter) && typeof frontmatter['title'] === 'string'
-            ? frontmatter['title']
-            : ''
+        title={frontmatterTitle}
+        hideTitle={isIssueDocument}
+        headingStatus={
+          conflict === 'synced' && syncedAt !== null ? (
+            <ReviewDocumentPanelConflictStatus
+              status={{ type: 'synced', syncedAt }}
+            />
+          ) : null
         }
-        hideTitle={
-          isIssueDocument ||
-          (conflict === 'compare' && summary?.kind === 'pr_draft')
-        }
-        canSave={canSave}
-        busy={busy}
         notices={
           showConflictBand || previousEdits.length > 0 ? (
             <>
               {showConflictBand ? (
                 <ReviewDocumentPanelConflictStatus
-                  conflict={conflict}
-                  syncedAt={null}
-                  conflictUpdatedAt={conflictUpdatedAt}
-                  newerVersionAvailable={newerVersionAvailable}
-                  refreshError={null}
-                  onCompare={onCompare}
+                  status={{
+                    type: 'band',
+                    conflictUpdatedAt,
+                    onCompare,
+                  }}
                 />
               ) : null}
               {previousEdits.length > 0 ? (
@@ -330,21 +182,31 @@ export function ReviewDocumentPanel({
             </>
           ) : null
         }
-        onTitleChange={(title) => {
-          if (isJsonObject(frontmatter)) {
-            onFrontmatterChange({ ...frontmatter, title })
-          }
-        }}
       />
-      <div className="review-document-content">
-        <ReviewDocumentPanelConflictStatus
-          conflict={showConflictBand ? 'none' : conflict}
-          syncedAt={syncedAt}
-          conflictUpdatedAt={conflictUpdatedAt}
-          newerVersionAvailable={newerVersionAvailable}
-          refreshError={refreshError}
-          onCompare={onCompare}
-        />
+      <div
+        className="review-document-content"
+        onMouseDown={(event) => {
+          if (event.button !== 0 || event.defaultPrevented) return
+          const target = event.target
+          if (!(target instanceof Element)) return
+          if (target.closest('a, button, input[type="checkbox"]') === null)
+            return
+          const focusedElement = document.activeElement
+          event.preventDefault()
+          window.addEventListener(
+            'mouseup',
+            () => {
+              if (focusedElement instanceof HTMLElement) focusedElement.blur()
+            },
+            { capture: true, once: true },
+          )
+        }}
+      >
+        {refreshError === null || conflict === 'compare' ? null : (
+          <ReviewDocumentPanelConflictStatus
+            status={{ type: 'refresh-error', message: refreshError }}
+          />
+        )}
         {conflict === 'compare' ? (
           <ConflictDiff
             baseDocument={baseDocument}
@@ -363,6 +225,7 @@ export function ReviewDocumentPanel({
                 mode="frontmatter"
                 {...(summary === undefined ? {} : { summary })}
                 relatedIssueTitles={relatedIssueTitles}
+                labelSuggestions={labelSuggestions}
                 body={body}
                 frontmatter={frontmatter}
                 disabled={!canSave || busy}
@@ -371,25 +234,40 @@ export function ReviewDocumentPanel({
             ) : null}
             {showFrontmatter ? (
               <section
-                className="review-document-frontmatter"
-                aria-label="Document metadata"
+                className={`review-document-frontmatter${isPrDraft ? ' review-document-frontmatter--pr-draft' : ''}`}
+                aria-label="Frontmatter"
               >
-                <h2>Frontmatter</h2>
+                <h2>FRONTMATTER</h2>
+                {isPrDraft ? (
+                  <ReviewDocumentTitleField
+                    label="PR title"
+                    ariaLabel="Draft title"
+                    disabled={!canSave || busy}
+                    value={frontmatterTitle}
+                    onChange={(title) => {
+                      if (isJsonObject(frontmatter)) {
+                        onFrontmatterChange({ ...frontmatter, title })
+                      }
+                    }}
+                  />
+                ) : null}
                 {visibleFrontmatterEntries !== null ? (
-                  <dl className="review-document-fields">
-                    {visibleFrontmatterEntries.map(([name, value]) => (
-                      <FieldEditor
-                        key={name}
-                        name={name}
-                        path={[name]}
-                        value={value}
-                        disabled={!canSave || busy}
-                        onChange={updateFrontmatter}
-                      />
-                    ))}
-                  </dl>
+                  visibleFrontmatterEntries.length === 0 ? null : (
+                    <dl className="review-document-fields">
+                      {visibleFrontmatterEntries.map(([name, value]) => (
+                        <ReviewDocumentPanelFieldEditor
+                          key={name}
+                          name={name}
+                          path={[name]}
+                          value={value}
+                          disabled={!canSave || busy}
+                          onChange={updateFrontmatter}
+                        />
+                      ))}
+                    </dl>
+                  )
                 ) : (
-                  <FieldEditor
+                  <ReviewDocumentPanelFieldEditor
                     name="Frontmatter"
                     path={[]}
                     value={frontmatter}
@@ -408,41 +286,28 @@ export function ReviewDocumentPanel({
             >
               <div className="review-document-body-heading">
                 <h2>BODY</h2>
-                <div className="review-document-body-toolbar">
-                  {isMobile ? null : (
-                    <button
-                      aria-label="Open draft full width"
-                      className="review-document-full-width"
-                      type="button"
-                      onClick={onOpenFocus}
-                    >
-                      <Maximize2 aria-hidden="true" size={13} />
-                      <span>Full width</span>
-                    </button>
-                  )}
-                  <div
-                    className="review-document-view-toggle"
-                    aria-label="Body view"
+                <div
+                  className="review-document-view-toggle"
+                  aria-label="Body view"
+                >
+                  <button
+                    aria-pressed={view === 'preview'}
+                    type="button"
+                    onClick={() => {
+                      onViewChange('preview')
+                    }}
                   >
-                    <button
-                      aria-pressed={view === 'preview'}
-                      type="button"
-                      onClick={() => {
-                        onViewChange('preview')
-                      }}
-                    >
-                      Preview
-                    </button>
-                    <button
-                      aria-pressed={view === 'edit'}
-                      type="button"
-                      onClick={() => {
-                        onViewChange('edit')
-                      }}
-                    >
-                      Edit
-                    </button>
-                  </div>
+                    Preview
+                  </button>
+                  <button
+                    aria-pressed={view === 'edit'}
+                    type="button"
+                    onClick={() => {
+                      onViewChange('edit')
+                    }}
+                  >
+                    Edit
+                  </button>
                 </div>
               </div>
               <div className="review-document-body-columns">

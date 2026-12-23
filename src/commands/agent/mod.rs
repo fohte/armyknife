@@ -44,6 +44,7 @@ pub(crate) mod peer;
 mod peer_message;
 mod profile;
 mod proposal;
+mod restart_codex_app_server;
 mod resume;
 mod resurrect;
 pub(crate) mod review_queue;
@@ -70,6 +71,7 @@ mod unreported_stop_notification;
 pub(crate) mod usage;
 pub(crate) mod user_turn;
 mod vibe;
+mod wait;
 mod watch;
 mod watch_web;
 mod watch_web_user_marker;
@@ -114,6 +116,7 @@ pub use parent_notification::ParentNotificationArgs;
 pub use peer::PeerCommands;
 pub use profile::{OverrideProfileArgs, ProfileCommands, UseProfileArgs};
 pub use proposal::ProposalCommands;
+pub use restart_codex_app_server::RestartCodexAppServerArgs;
 pub use resume::ResumeArgs;
 pub use resurrect::ResurrectCommands;
 pub use status::StatusCommands;
@@ -295,7 +298,7 @@ impl MoreCommands {
             }
             Self::Crit(command) => crit::run(command)?,
             Self::WebUi(command) => web_ui::run(command)?,
-            Self::Status(command) => status::run(command)?,
+            Self::Status(command) => status::run(command).await?,
             Self::Proposal(command) => {
                 let stdout = std::io::stdout();
                 proposal::run(command, &mut stdout.lock())?;

@@ -1,6 +1,6 @@
 .review-document-issue-frontmatter {
   gap: 0;
-  padding: 8px 18px 14px;
+  padding: 8px 24px 14px;
   color: #d4d4d8;
   font-size: 14px;
 }
@@ -10,31 +10,6 @@
   color: #8b8b94;
   font-size: 11.5px;
   letter-spacing: 0.04em;
-}
-
-.review-document-issue-title {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding-top: 6px;
-  color: #8b8b94;
-  font-size: 12px;
-}
-
-.review-document-issue-title textarea {
-  box-sizing: border-box;
-  display: block;
-  width: 100%;
-  height: 36px;
-  resize: none;
-  border: 1px solid #3f3f46;
-  padding: 6px 8px;
-  color: #fafafa;
-  background: #0a0a0a;
-  font: inherit;
-  font-size: 14px;
-  font-weight: 700;
-  line-height: 1.4;
 }
 
 .review-document-issue-fields {
@@ -159,6 +134,10 @@
   background: #0a0a0a;
 }
 
+.review-document-issue-fields input.review-document-issue-milestone {
+  width: 100%;
+}
+
 .review-document-issue-reference-link,
 .review-document-issue-reference code {
   flex: 0 0 auto;
@@ -209,18 +188,6 @@
   width: 120px;
 }
 
-.review-document-issue-fields .review-document-issue-add-field--label {
-  border-style: solid;
-  border-color: #fafafa;
-  padding-inline: 8px;
-  color: #fafafa;
-}
-
-.review-document-issue-fields
-  .review-document-issue-add-field--label::placeholder {
-  color: #8b8b94;
-}
-
 .review-document-issue-add-button {
   box-sizing: border-box;
   height: 28px;
@@ -252,10 +219,6 @@
 
 .review-document-issue-sub-items > .review-document-issue-add-button {
   align-self: flex-start;
-}
-
-.review-document-issue-labels > .review-document-issue-chips {
-  width: 100%;
 }
 
 .review-document-issue-assignees > .review-document-issue-chips {
@@ -310,7 +273,7 @@
   font-size: 14px;
 }
 
-.session-status-panel[data-size='phone']
+.session-review-panel[data-size='phone']
   .review-document-panel[data-view='edit']
   .review-document-issue-frontmatter {
   max-height: 45%;
@@ -319,83 +282,77 @@
   font-size: 15px;
 }
 
-.session-status-panel[data-size='phone'] .review-document-issue-title {
-  font-size: 12.5px;
-}
-
-.session-status-panel[data-size='phone'] .review-document-issue-fields {
+.session-review-panel[data-size='phone'] .review-document-issue-fields {
   grid-template-columns: 84px minmax(0, 1fr);
   font-size: 12.5px;
 }
 
-.session-status-panel[data-size='phone'] .review-document-issue-title textarea {
-  height: 66px;
-  font-size: 16px;
-}
-
-.session-status-panel[data-size='phone'] .review-document-thread-comment-meta {
+.session-review-panel[data-size='phone'] .review-document-thread-comment-meta {
   font-size: 12.5px;
 }
 
-.session-status-panel[data-size='phone'] .review-document-issue-comment-body {
+.session-review-panel[data-size='phone'] .review-document-issue-comment-body {
   font-size: 15px;
 }
 
-.session-status-panel[data-size='phone']
+.session-review-panel[data-size='phone']
   .review-document-issue-fields
   input:not([type='checkbox']) {
   min-height: 40px;
   font-size: 16px;
 }
 
-.session-status-panel[data-size='phone'] .review-document-issue-chip {
-  height: 36px;
+.session-review-panel[data-size='phone']
+  .review-document-issue-fields
+  input.review-document-issue-milestone {
+  min-height: 44px;
 }
 
-.session-status-panel[data-size='phone'] .review-document-issue-chip button,
-.session-status-panel[data-size='phone']
+.session-review-panel[data-size='phone'] .review-document-issue-chip {
+  height: 44px;
+}
+
+.session-review-panel[data-size='phone'] .review-document-issue-chip button,
+.session-review-panel[data-size='phone']
   .review-document-issue-reference
   button {
-  width: 32px;
+  width: 44px;
 }
 
-.session-status-panel[data-size='phone'] .review-document-issue-reference {
-  height: 36px;
+.session-review-panel[data-size='phone']
+  .review-document-issue-reference
+  button {
+  flex-basis: 44px;
 }
 
-.session-status-panel[data-size='phone'] .review-document-issue-fields > dt {
-  min-height: 36px;
+.session-review-panel[data-size='phone'] .review-document-issue-reference {
+  height: 44px;
 }
 
-.session-status-panel[data-size='phone']
+.session-review-panel[data-size='phone'] .review-document-issue-fields > dt {
+  min-height: 44px;
+}
+
+.session-review-panel[data-size='phone']
   .review-document-issue-fields
   input.review-document-issue-add-field {
-  height: 36px;
-  min-height: 36px;
+  height: 44px;
+  min-height: 44px;
   font-size: 12.5px;
 }
 
-.session-status-panel[data-size='phone'] .review-document-issue-add-button {
-  height: 36px;
+.session-review-panel[data-size='phone'] .review-document-issue-add-button {
+  height: 44px;
   font-size: 12.5px;
 }
 
-.session-status-panel[data-size='phone']
-  .review-document-issue-fields
-  .review-document-issue-chips
-  .review-document-issue-add-field--label {
-  width: 96px;
-  border-color: #3f3f46;
-  font-size: 16px;
-}
-
-.session-status-panel[data-size='phone']
+.session-review-panel[data-size='phone']
   .review-document-issue-assignees
   .review-document-issue-add-button {
   width: 136px;
 }
 
-.session-status-panel[data-size='phone']
+.session-review-panel[data-size='phone']
   .review-document-issue-sub-items
   > .review-document-issue-add-field {
   width: 140px;

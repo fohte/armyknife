@@ -126,6 +126,7 @@
 
   .wait-palette-overlay[data-mobile='true'] .wait-palette-summary {
     padding: 9px 18px;
+    font-size: 12.5px;
   }
 
   .wait-palette-overlay[data-mobile='true'] .wait-palette-footer {

@@ -1,12 +1,11 @@
 //! ChangeSet: Represents all detected changes between local and remote state.
 
-use chrono::{DateTime, Utc};
-
 use crate::commands::gh::issue_agent::models::{Comment, Issue, IssueMetadata};
 use crate::commands::gh::issue_agent::storage::{
     CommentSnapshot, IssueContent, IssueStorage, LocalComment,
 };
 use crate::infra::github::GitHubClient;
+use crate::infra::github::post_attempt::PostAttempt;
 
 use crossterm::style::Color;
 
@@ -35,11 +34,11 @@ pub(crate) struct RemoteState<'a> {
 }
 
 /// Options for change detection.
-pub(crate) struct DetectOptions<'a> {
+pub(crate) struct DetectOptions<'a, 'attempts> {
     pub(crate) current_user: &'a str,
     pub(crate) edit_others: bool,
     pub(crate) allow_delete: bool,
-    pub(crate) retry_started_at: Option<DateTime<Utc>>,
+    pub(crate) post_attempts: &'attempts std::collections::HashMap<String, PostAttempt>,
 }
 
 /// Represents all changes detected between local and remote state.
@@ -157,18 +156,10 @@ fn detect_milestone_change(local: &IssueMetadata, remote: &Issue) -> Option<Mile
 }
 
 impl<'a> ChangeSet<'a> {
-    pub(crate) fn detect(
-        local: &LocalState<'a>,
-        remote: &RemoteState<'a>,
-        options: &DetectOptions<'a>,
-    ) -> anyhow::Result<Self> {
-        Self::detect_with_base(local, remote, options, None)
-    }
-
     pub(crate) fn detect_with_base(
         local: &LocalState<'a>,
         remote: &RemoteState<'a>,
-        options: &DetectOptions<'a>,
+        options: &DetectOptions<'a, '_>,
         base_issue: Option<&IssueContent>,
     ) -> anyhow::Result<Self> {
         let field_comparisons = base_issue
@@ -179,7 +170,7 @@ impl<'a> ChangeSet<'a> {
     pub(super) fn detect_with_comparisons(
         local: &LocalState<'a>,
         remote: &RemoteState<'a>,
-        options: &DetectOptions<'a>,
+        options: &DetectOptions<'a, '_>,
         field_comparisons: Option<IssueFieldComparisons>,
     ) -> anyhow::Result<Self> {
         let body = if field_comparisons.is_some_and(|fields| !fields.body.local_changed) {
@@ -226,7 +217,7 @@ impl<'a> ChangeSet<'a> {
             options.current_user,
             options.edit_others,
             options.allow_delete,
-            options.retry_started_at,
+            options.post_attempts,
         )?;
 
         Ok(Self {
@@ -370,6 +361,46 @@ impl<'a> ChangeSet<'a> {
         remote_issue: &Issue,
         remove_new_comment_files: bool,
     ) -> anyhow::Result<()> {
+        self.apply_inner(
+            client,
+            address,
+            storage,
+            remote_issue,
+            remove_new_comment_files,
+            None,
+        )
+        .await
+    }
+
+    pub(super) async fn apply_with_post_attempts(
+        &self,
+        client: &GitHubClient,
+        address: IssueAddress<'_>,
+        storage: &IssueStorage,
+        remote_issue: &Issue,
+        remove_new_comment_files: bool,
+        post_attempts: &mut std::collections::HashMap<String, PostAttempt>,
+    ) -> anyhow::Result<()> {
+        self.apply_inner(
+            client,
+            address,
+            storage,
+            remote_issue,
+            remove_new_comment_files,
+            Some(post_attempts),
+        )
+        .await
+    }
+
+    async fn apply_inner(
+        &self,
+        client: &GitHubClient,
+        address: IssueAddress<'_>,
+        storage: &IssueStorage,
+        remote_issue: &Issue,
+        remove_new_comment_files: bool,
+        mut post_attempts: Option<&mut std::collections::HashMap<String, PostAttempt>>,
+    ) -> anyhow::Result<()> {
         let IssueAddress {
             owner,
             repo,
@@ -432,6 +463,13 @@ impl<'a> ChangeSet<'a> {
         for change in &self.comments {
             match change {
                 CommentChange::New { filename, body } => {
+                    let attempt_path =
+                        super::comment_attempt::attempt_path_for_storage(storage, filename);
+                    if let Some(attempts) = post_attempts.as_deref_mut() {
+                        let attempt = PostAttempt::reuse_or_start(attempts.get(*filename), body);
+                        crate::infra::github::post_attempt::write(&attempt_path, &attempt)?;
+                        attempts.insert((*filename).to_owned(), attempt);
+                    }
                     println!();
                     println!("Creating comment...");
                     client
@@ -440,6 +478,7 @@ impl<'a> ChangeSet<'a> {
                     if remove_new_comment_files {
                         let comment_path = storage.dir().join("comments").join(filename);
                         std::fs::remove_file(&comment_path)?;
+                        crate::infra::github::post_attempt::remove(&attempt_path)?;
                     }
                 }
                 CommentChange::Updated {
@@ -550,7 +589,7 @@ mod tests {
                 current_user: "testuser",
                 edit_others: false,
                 allow_delete: false,
-                retry_started_at: None,
+                post_attempts: &std::collections::HashMap::new(),
             };
 
             let changeset =
@@ -587,7 +626,7 @@ mod tests {
                 current_user: "testuser",
                 edit_others: false,
                 allow_delete: false,
-                retry_started_at: None,
+                post_attempts: &std::collections::HashMap::new(),
             };
 
             let changeset =
@@ -642,7 +681,7 @@ mod tests {
                 current_user: "testuser",
                 edit_others: false,
                 allow_delete: false,
-                retry_started_at: None,
+                post_attempts: &std::collections::HashMap::new(),
             };
 
             let changeset =

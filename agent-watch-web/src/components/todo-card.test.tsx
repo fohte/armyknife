@@ -6,6 +6,10 @@ import { userEvent } from 'vitest/browser'
 
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { sessionBubbleIcon } from '#components/session-reference-state'
+import {
+  TitleReferences,
+  titleWithReferences,
+} from '#components/title-reference-fixtures.test'
 import { TodoCard } from '#components/todo-card'
 import type { SessionLinkTarget } from '#types'
 
@@ -57,7 +61,7 @@ it('opens a folded to-do and preserves its added-folded marker', async () => {
   )
 
   expect(readFoldedTodoCardState(onFold.mock.calls)).toEqual({
-    label: 'To-do · later · added folded',
+    label: 'To-do · later · set by the session',
     title: 'Check the updated layout on a phone',
     expanded: 'false',
     call: [[false]],
@@ -905,5 +909,84 @@ it('shows the session end time in a withdrawn to-do heading', () => {
     lightText: ' · session ended 14:32',
     lightWeight: '400',
     buttonCount: 0,
+  })
+})
+
+const pullRequestIssuesUrl =
+  'https://github.com/sample-org/example-service/issues/2061'
+const titleText =
+  'retry() limit: sample-org/example-service#2061Move notification retries into retry() or tq-2048Pass the retry limit through the config, see the guide'
+const titleLinks = [
+  pullRequestIssuesUrl,
+  'https://tq.fohte.net/tasks/2048',
+  'https://example.test/guide',
+]
+
+it.each([
+  {
+    name: 'links the references of the title in a heading',
+    resolution: null,
+    folded: false,
+    selector: 'h3',
+    links: titleLinks,
+    whiteSpace: 'normal',
+  },
+  {
+    name: 'links the references of the title of a resolved to-do',
+    resolution: 'completed' as const,
+    folded: false,
+    selector: 'h3',
+    links: titleLinks,
+    whiteSpace: 'normal',
+  },
+  {
+    name: 'links the references of the title of a withdrawn to-do',
+    resolution: 'withdrawn' as const,
+    folded: false,
+    selector: 'h3',
+    links: titleLinks,
+    whiteSpace: 'normal',
+  },
+  {
+    name: 'puts no link inside the row button of a folded to-do',
+    resolution: null,
+    folded: true,
+    selector: '.chat-todo-folded-title',
+    links: [],
+    whiteSpace: 'nowrap',
+  },
+])('$name', ({ resolution, folded, selector, links, whiteSpace }) => {
+  root ??= createRoot(container)
+  act(() => {
+    root?.render(
+      <TitleReferences>
+        <TodoCard
+          {...props({ title: titleWithReferences, resolution, folded })}
+        />
+      </TitleReferences>,
+    )
+  })
+
+  const title = requireElement(container.querySelector<HTMLElement>(selector))
+  const snapshot = () => ({
+    text: title.textContent,
+    code: Array.from(title.querySelectorAll('code'), (el) => el.textContent),
+    states: Array.from(title.querySelectorAll('svg'), (el) =>
+      el.getAttribute('aria-label'),
+    ),
+    links: Array.from(title.querySelectorAll('a'), (el) =>
+      el.getAttribute('href'),
+    ),
+    whiteSpace: getComputedStyle(
+      requireElement(title.querySelector('.markdown-title')),
+    ).whiteSpace,
+  })
+
+  expect(snapshot()).toEqual({
+    text: titleText,
+    code: ['retry()'],
+    states: ['Open', 'To do'],
+    links,
+    whiteSpace,
   })
 })

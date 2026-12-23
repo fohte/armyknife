@@ -12,10 +12,8 @@ export type InboxFilterKey = (typeof INBOX_FILTER_FIELDS)[number]['key']
 export type InboxFilter = { key: InboxFilterKey; values: string[] }
 
 export function normalizeInboxFilterValue(key: InboxFilterKey, value: string) {
-  const trimmed = value.trim()
-  return key === 'task'
-    ? trimmed.replace(/^#/, '').toLowerCase()
-    : trimmed.toLowerCase()
+  const normalized = value.trim().toLowerCase()
+  return key === 'task' ? normalized.replace(/^(?:#|tq-)/, '') : normalized
 }
 
 function splitClauses(query: string) {
@@ -47,6 +45,19 @@ function splitClauses(query: string) {
 
   clauses.push(query.slice(start).trim())
   return clauses.filter((clause) => clause.length > 0)
+}
+
+export function getInboxFilterKeyAt(query: string, cursor: number) {
+  let current = ''
+  let end = 0
+  for (const clause of splitClauses(query)) {
+    const start = query.indexOf(clause, end)
+    if (start >= cursor) break
+    current = clause.toLocaleLowerCase()
+    end = start + clause.length
+  }
+  return INBOX_FILTER_FIELDS.find((field) => current.startsWith(field.prefix))
+    ?.key
 }
 
 function splitValues(valueList: string) {

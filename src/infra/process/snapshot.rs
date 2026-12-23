@@ -1,9 +1,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use crate::infra::external_tool::ExternalTool;
-use crate::shared::command;
 
 pub(crate) fn current_caller_pane_pid() -> Option<u32> {
     let pane_id = crate::shared::caller_pane::resolve_caller_pane_id()?;
@@ -12,9 +10,13 @@ pub(crate) fn current_caller_pane_pid() -> Option<u32> {
 
 mod caller;
 mod command_line;
+#[cfg(target_os = "macos")]
+mod libproc;
+#[cfg(any(not(target_os = "macos"), test))]
+mod ps;
 mod worktree;
 
-use command_line::{parse_ps_args_output, resume_process_key};
+use command_line::resume_process_key;
 
 pub use caller::find_caller_pids_in_path;
 pub use worktree::{ProcessInPath, SHELL_COMMANDS, find_non_shell_processes_in_path};
@@ -23,7 +25,7 @@ pub(crate) use worktree::{WorktreeProcessInspection, inspect_worktree_processes}
 /// Process topology and command names captured from the process table.
 ///
 /// Stores a parent → children mapping so callers can search for descendants
-/// without forking `ps` for every lookup.
+/// without reading the process table for every lookup.
 pub struct ProcessSnapshot {
     children: HashMap<u32, Vec<(u32, String)>>,
     parents: HashMap<u32, u32>,
@@ -41,75 +43,6 @@ struct ProcessRow {
 }
 
 impl ProcessSnapshot {
-    /// Captures process topology via `ps -A`.
-    /// Returns `None` if `ps` fails.
-    pub fn capture() -> Option<Self> {
-        let text = capture_process_table()?;
-        Some(Self::from_ps_output(&text))
-    }
-
-    /// Captures process topology and command lines for session-id lookups.
-    pub(crate) fn capture_with_command_lines() -> Option<Self> {
-        let processes = capture_process_table()?;
-        let args_output = process_args_command().output().ok()?;
-        if !args_output.status.success() {
-            return None;
-        }
-        let args_text = String::from_utf8_lossy(&args_output.stdout);
-        let mut snapshot = Self::from_ps_output(&processes);
-        snapshot.set_command_lines(&args_text);
-        Some(snapshot)
-    }
-
-    /// Captures command arguments for checks that distinguish subcommands sharing one executable.
-    fn capture_with_command_lines_and_groups() -> Option<Self> {
-        let processes = capture_process_groups_table()?;
-        let args_output = process_args_command().output().ok()?;
-        if !args_output.status.success() {
-            return None;
-        }
-        let args_text = String::from_utf8_lossy(&args_output.stdout);
-        let mut snapshot = Self::from_process_table(&processes, true);
-        snapshot.set_command_lines(&args_text);
-        Some(snapshot)
-    }
-
-    fn from_ps_output(text: &str) -> Self {
-        Self::from_process_table(text, false)
-    }
-
-    #[cfg(test)]
-    fn from_ps_outputs_with_groups(processes: &str, args: &str) -> Self {
-        let mut snapshot = Self::from_process_table(processes, true);
-        snapshot.set_command_lines(args);
-        snapshot
-    }
-
-    fn from_process_table(text: &str, includes_groups: bool) -> Self {
-        let rows = text.lines().filter_map(|line| {
-            let mut columns = line.split_whitespace();
-            let pid = columns.next()?.parse::<u32>().ok()?;
-            let ppid = columns.next()?.parse::<u32>().ok()?;
-            let pgid = if includes_groups {
-                let pgid = columns.next()?.parse::<libc::pid_t>().ok()?;
-                Some(pgid)
-            } else {
-                None
-            };
-            let comm = columns.collect::<Vec<_>>().join(" ");
-            if comm.is_empty() {
-                return None;
-            }
-            Some(ProcessRow {
-                pid,
-                ppid,
-                comm,
-                pgid,
-            })
-        });
-        Self::from_process_rows(rows)
-    }
-
     fn from_process_rows(rows: impl IntoIterator<Item = ProcessRow>) -> Self {
         let mut children: HashMap<u32, Vec<(u32, String)>> = HashMap::new();
         let mut parents: HashMap<u32, u32> = HashMap::new();
@@ -140,8 +73,8 @@ impl ProcessSnapshot {
         snapshot
     }
 
-    fn set_command_lines(&mut self, text: &str) {
-        self.command_lines = parse_ps_args_output(text);
+    fn set_command_lines(&mut self, command_lines: HashMap<u32, String>) {
+        self.command_lines = command_lines;
         self.index_forked_resume_processes();
     }
 
@@ -429,34 +362,6 @@ impl ProcessSnapshot {
     }
 }
 
-fn process_args_command() -> Command {
-    let mut command = command::new("ps");
-    command.args(["-A", "-ww", "-o", "pid=,args="]);
-    command
-}
-
-fn capture_process_table() -> Option<String> {
-    let output = command::new("ps")
-        .args(["-A", "-o", "pid=,ppid=,comm="])
-        .output()
-        .ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-fn capture_process_groups_table() -> Option<String> {
-    let output = command::new("ps")
-        .args(["-A", "-o", "pid=,ppid=,pgid=,comm="])
-        .output()
-        .ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
 /// Captures the current working directory of every process visible to the
 /// caller via `lsof -a -d cwd -Fpn`, keyed by pid.
 ///
@@ -499,16 +404,6 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
-
-    #[test]
-    fn process_args_command_requests_unlimited_width() {
-        let args = process_args_command()
-            .get_args()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect::<Vec<_>>();
-
-        assert_eq!(args, ["-A", "-ww", "-o", "pid=,args="]);
-    }
 
     #[rstest]
     #[case::claude_resume("claude", "claude --resume session-alpha", "session-alpha", Some(200))]

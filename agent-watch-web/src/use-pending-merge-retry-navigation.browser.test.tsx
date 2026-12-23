@@ -180,14 +180,14 @@ function RetryNavigationHarness({
           actions={actions}
           isMobile
           mergeBandTarget={mergeBandTarget}
-          statusPanelOpen={false}
+          sessionInfoOpen={false}
           backgroundTasks={[]}
           openInTerminalStatus={null}
           isToday={false}
           onAction={onAction}
           onOpenInTerminal={() => undefined}
           onSelectSession={() => undefined}
-          onToggleStatusPanel={() => undefined}
+          onToggleSessionInfo={() => undefined}
         />
       )}
       <div ref={setMergeBandTarget} />

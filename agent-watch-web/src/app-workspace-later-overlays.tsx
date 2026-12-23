@@ -84,11 +84,16 @@ export function AppWorkspaceLaterOverlays({
       onQueryChange={waitPalette.setQuery}
       onRemoveCandidate={waitPalette.removeCandidate}
       onToggleCandidate={waitPalette.toggleCandidate}
+      onConditionChange={waitPalette.setCandidateCondition}
       onWait={() => {
         onSubmitWaitForTargets(
-          waitPalette.selectedCandidates.flatMap((candidate) =>
-            candidate.reference === undefined ? [] : [candidate.reference],
-          ),
+          waitPalette.selectedCandidates.flatMap(({ reference, condition }) => {
+            if (reference === undefined) return []
+            // The API reads a bare pull request URL as waiting for a merge.
+            return [
+              condition === 'approved' ? `approved:${reference}` : reference,
+            ]
+          }),
         )
       }}
       query={waitPalette.query}

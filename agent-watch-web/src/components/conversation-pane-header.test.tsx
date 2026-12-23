@@ -66,30 +66,28 @@ function HeaderWithMergeBandTarget(
   const [target, setTarget] = useState<HTMLDivElement | null>(null)
   const [pullRequestTarget, setPullRequestTarget] =
     useState<HTMLDivElement | null>(null)
-  const [statusPanelOpen, setStatusPanelOpen] = useState(props.statusPanelOpen)
+  const [sessionInfoOpen, setSessionInfoOpen] = useState(props.sessionInfoOpen)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
-  const toggleStatusPanel = () => {
-    props.onToggleStatusPanel()
-    setStatusPanelOpen((open) => !open)
+  const toggleSessionInfo = () => {
+    props.onToggleSessionInfo()
+    setSessionInfoOpen((open) => !open)
   }
   return (
     <>
       <ConversationPaneHeader
         {...props}
-        statusPanelOpen={statusPanelOpen}
+        sessionInfoOpen={sessionInfoOpen}
         mobileNavOpen={mobileNavOpen}
         onOpenNavigation={() => {
           props.onOpenNavigation?.()
           setMobileNavOpen(true)
         }}
-        onToggleStatusPanel={toggleStatusPanel}
+        onToggleSessionInfo={toggleSessionInfo}
         mergeBandTarget={target}
-        pullRequestListTarget={props.isMobile ? pullRequestTarget : null}
+        pullRequestListTarget={pullRequestTarget}
       />
       <div ref={setTarget} />
-      {props.isMobile && statusPanelOpen ? (
-        <div ref={setPullRequestTarget} />
-      ) : null}
+      {sessionInfoOpen ? <div ref={setPullRequestTarget} /> : null}
     </>
   )
 }
@@ -106,7 +104,7 @@ function renderHeader(
     onClose?: () => void
     onToggleToday?: (isToday: boolean) => void
     onOpenNavigation?: () => void
-    onToggleStatusPanel?: () => void
+    onToggleSessionInfo?: () => void
     mobileActionsMenuOpen?: boolean
     isToday?: boolean
     canRestart?: boolean
@@ -115,6 +113,7 @@ function renderHeader(
       sessionId: string,
       mode?: 'immediate' | 'whenIdle',
     ) => undefined | Promise<string | null>
+    onSelectWorkType?: (workType: string | null) => void
   } = {},
 ) {
   act(() => {
@@ -128,7 +127,7 @@ function renderHeader(
             restartWhenIdle: options.restartWhenIdlePending ?? false,
           }}
           isMobile={isMobile}
-          statusPanelOpen={false}
+          sessionInfoOpen={false}
           backgroundTasks={[]}
           openInTerminalStatus={null}
           isToday={options.isToday ?? false}
@@ -138,7 +137,7 @@ function renderHeader(
           onAction={onAction}
           onOpenInTerminal={() => undefined}
           onSelectSession={() => undefined}
-          onToggleStatusPanel={options.onToggleStatusPanel ?? (() => undefined)}
+          onToggleSessionInfo={options.onToggleSessionInfo ?? (() => undefined)}
           {...(options.onLater === undefined
             ? {}
             : { onLater: options.onLater })}
@@ -154,6 +153,9 @@ function renderHeader(
           {...(options.onOpenNavigation === undefined
             ? {}
             : { onOpenNavigation: options.onOpenNavigation })}
+          {...(options.onSelectWorkType === undefined
+            ? {}
+            : { onSelectWorkType: options.onSelectWorkType })}
         />
       </AsyncActionFeedbackProvider>,
     )
@@ -291,7 +293,6 @@ it('keeps custom desktop dialog portals outside drag regions', () => {
   portalFixture.innerHTML = `
     <div class="confirm-dialog-backdrop"><button>Confirm</button></div>
     <dialog class="image-lightbox-dialog" open><button>Close</button></dialog>
-    <aside class="web-ui-pane is-fullscreen"><a href="#tab">Open</a><button>Close web UI</button></aside>
   `
   document.body.append(portalFixture)
 
@@ -307,22 +308,16 @@ it('keeps custom desktop dialog portals outside drag regions', () => {
   const lightboxButton = requireElement(
     lightbox.querySelector<HTMLButtonElement>('button'),
   )
-  const webUi = requireElement(
-    portalFixture.querySelector<HTMLElement>('.web-ui-pane'),
-  )
-  const webUiControls = Array.from(webUi.children)
   const region = (element: Element) =>
     getComputedStyle(element).getPropertyValue('-webkit-app-region')
   const regions = () => ({
     confirmation: [region(confirmation), region(confirmationButton)],
     lightbox: [region(lightbox), region(lightboxButton)],
-    webUi: [region(webUi), ...webUiControls.map(region)],
   })
 
   expect(regions()).toEqual({
     confirmation: ['no-drag', 'no-drag'],
     lightbox: ['no-drag', 'no-drag'],
-    webUi: ['no-drag', 'no-drag', 'no-drag'],
   })
 })
 
@@ -510,9 +505,9 @@ it('keeps secondary controls out of the mobile header', () => {
   const snapshot = () => ({
     headerButtons: Array.from(
       container.querySelectorAll<HTMLButtonElement>(
-        '.mobile-conversation-back, .mobile-conversation-status-toggle, .mobile-conversation-more',
+        '.mobile-conversation-back, .session-heading-info-button, .mobile-conversation-more',
       ),
-      (button) => button.getAttribute('aria-label'),
+      (button) => button.getAttribute('aria-label') ?? button.textContent,
     ),
     titleCopyButtonVisible:
       container.querySelector('.conversation-copy-session-id') !== null,
@@ -522,11 +517,7 @@ it('keeps secondary controls out of the mobile header', () => {
       container.querySelector('.async-action-activity-button') !== null,
   })
   expect(snapshot()).toEqual({
-    headerButtons: [
-      'Back to Inbox',
-      'Open session status panel',
-      'More actions',
-    ],
+    headerButtons: ['Back to Inbox', session.title, 'More actions'],
     titleCopyButtonVisible: false,
     titleEditButtonVisible: false,
     activityButtonVisible: false,
@@ -555,31 +546,31 @@ it('places the mobile Starred marker before the session title', () => {
   expect(snapshot()).toEqual(['star', 'title'])
 })
 
-it('opens the mobile status panel without opening the actions menu', () => {
-  const onToggleStatusPanel = vi.fn()
+it('opens the session info from the mobile title without opening the actions menu', () => {
+  const onToggleSessionInfo = vi.fn()
   renderHeader(
     true,
     vi.fn(() => Promise.resolve(true)),
     session,
     {
-      onToggleStatusPanel,
+      onToggleSessionInfo,
     },
   )
 
   act(() => {
     requireElement(
       container.querySelector<HTMLButtonElement>(
-        '[aria-label="Open session status panel"]',
+        '.session-heading-info-button',
       ),
     ).click()
   })
 
   const snapshot = () => ({
-    statusPanelCalls: onToggleStatusPanel.mock.calls,
+    sessionInfoCalls: onToggleSessionInfo.mock.calls,
     actionsMenuClosed: isMobileActionMenuClosed(),
   })
   expect(snapshot()).toEqual({
-    statusPanelCalls: [[]],
+    sessionInfoCalls: [[]],
     actionsMenuClosed: true,
   })
 })
@@ -591,6 +582,8 @@ it('shows Close session as the final mobile action for an active session', () =>
     session,
     {
       mobileActionsMenuOpen: true,
+      onLater: vi.fn(),
+      onToggleToday: vi.fn(),
       onClose: vi.fn(),
     },
   )
@@ -615,6 +608,8 @@ it('shows restart actions in the mobile menu and disables a pending idle restart
       restartWhenIdlePending: true,
       mobileActionsMenuOpen: true,
       onRestartSession: vi.fn(),
+      onLater: vi.fn(),
+      onToggleToday: vi.fn(),
       onClose: vi.fn(),
     },
   )
@@ -689,6 +684,7 @@ it.each([
       {
         canRestart: false,
         mobileActionsMenuOpen: isMobile,
+        ...(isMobile ? { onLater: vi.fn(), onToggleToday: vi.fn() } : {}),
         onClose: vi.fn(),
       },
     )
@@ -718,6 +714,89 @@ it.each([
           ]
         : ['Close session…'],
     )
+  },
+)
+
+it.each([
+  {
+    description: 'desktop, restartable',
+    isMobile: false,
+    canRestart: true,
+    items: ['Work type', '---', 'Restart session…', 'Restart when idle'],
+  },
+  {
+    description: 'desktop, ended',
+    isMobile: false,
+    canRestart: false,
+    items: ['Work type'],
+  },
+  {
+    description: 'phone, restartable',
+    isMobile: true,
+    canRestart: true,
+    items: [
+      'Work typeNone',
+      'Copy session ID',
+      'Edit title',
+      'Restart session…',
+      'Restart when idle',
+    ],
+  },
+  {
+    description: 'phone, ended',
+    isMobile: true,
+    canRestart: false,
+    items: ['Work typeNone', 'Copy session ID', 'Edit title'],
+  },
+])(
+  '$description offers no listed-only action for an unlisted session',
+  async ({ isMobile, canRestart, items }) => {
+    renderHeader(
+      isMobile,
+      vi.fn(() => Promise.resolve(true)),
+      {
+        ...session,
+        category: 'done',
+        isUnlisted: true,
+        vibeMode: { mode: 'enabled' },
+      },
+      {
+        canRestart,
+        isToday: true,
+        mobileActionsMenuOpen: isMobile,
+        onLater: vi.fn(),
+        onClose: vi.fn(),
+        onToggleToday: vi.fn(),
+        onRestartSession: vi.fn(),
+        onSelectWorkType: vi.fn(),
+      },
+    )
+    if (!isMobile) {
+      await act(async () => {
+        requireElement(
+          container.querySelector<HTMLButtonElement>(
+            'button[aria-label="More session actions"]',
+          ),
+        ).click()
+        await new Promise((resolve) => window.setTimeout(resolve, 0))
+      })
+    }
+
+    const getActual = () => ({
+      items: Array.from(
+        document.body.querySelectorAll<HTMLElement>(
+          '[role="menuitem"], [role="separator"].conversation-actions-menu-separator',
+        ),
+      ).map((item) =>
+        item.getAttribute('role') === 'separator' ? '---' : item.textContent,
+      ),
+      star: container.querySelector(
+        '.conversation-today-toggle, .mobile-conversation-starred',
+      ),
+      vibe: container.querySelector('.vibe-control-trigger, .vibe-indicator'),
+      close: container.querySelector('.conversation-close'),
+    })
+    expect(getActual()).toEqual({ items, star: null, vibe: null, close: null })
   },
 )
 
@@ -1184,9 +1263,9 @@ it('summarizes every pull request and opens the full list', () => {
   })
 })
 
-it('shows pull request status on the mobile status panel button', () => {
+it('moves the desktop pull requests from the header into the open session info', () => {
   renderHeader(
-    true,
+    false,
     vi.fn(() => Promise.resolve(true)),
     {
       ...session,
@@ -1195,67 +1274,69 @@ it('shows pull request status on the mobile status panel button', () => {
         state: 'Open',
         owner: 'example-org',
         repo: 'example-project',
-        title: 'Update the delivery flow',
-        url: 'https://github.com/example-org/example-project/pull/42',
-        headSha: 'fixture-head-sha',
         ciState: 'Successful',
+        headSha: 'fixture-head-sha',
         isCurrentBranch: true,
       },
-      pullRequests: [
-        {
-          number: 42,
-          state: 'Open',
-          owner: 'example-org',
-          repo: 'example-project',
-          title: 'Update the delivery flow',
-          url: 'https://github.com/example-org/example-project/pull/42',
-          headSha: 'fixture-head-sha',
-          ciState: 'Successful',
-          isCurrentBranch: true,
-        },
-        {
-          number: 43,
-          state: 'Open',
-          owner: 'example-org',
-          repo: 'example-project',
-          title: 'Add delivery retries',
-          url: 'https://github.com/example-org/example-project/pull/43',
-          headSha: 'fixture-other-head-sha',
-          ciState: 'InProgress',
-          isCurrentBranch: false,
-        },
-      ],
     },
   )
+  const headerPullRequests = () => ({
+    trigger: container.querySelector('.session-pr-trigger') !== null,
+    columnRows: container.querySelectorAll('.session-pr-rows li').length,
+  })
+  const closed = headerPullRequests()
 
-  const trigger = requireElement(
-    container.querySelector<HTMLButtonElement>(
-      '.mobile-conversation-status-toggle',
-    ),
+  act(() => {
+    requireElement(
+      container.querySelector<HTMLButtonElement>(
+        '[aria-label="Open session info"]',
+      ),
+    ).click()
+  })
+
+  const result = () => ({ closed, open: headerPullRequests() })
+  expect(result()).toEqual({
+    closed: { trigger: true, columnRows: 0 },
+    open: { trigger: false, columnRows: 1 },
+  })
+})
+
+it('keeps the pull request popover closed after the session info closes again', () => {
+  renderHeader(
+    false,
+    vi.fn(() => Promise.resolve(true)),
+    {
+      ...session,
+      pullRequest: {
+        number: 42,
+        state: 'Open',
+        owner: 'example-org',
+        repo: 'example-project',
+        ciState: 'Successful',
+        headSha: 'fixture-head-sha',
+        isCurrentBranch: true,
+      },
+    },
   )
+  const press = (selector: string) => {
+    act(() => {
+      requireElement(
+        container.querySelector<HTMLButtonElement>(selector),
+      ).click()
+    })
+  }
+
+  press('.session-pr-trigger')
+  press('[aria-label="Open session info"]')
+  press('[aria-label="Close session info"]')
 
   const snapshot = () => ({
-    label: trigger.getAttribute('aria-label'),
-    expanded: trigger.getAttribute('aria-expanded'),
-    statusIcon: trigger.querySelector('svg') !== null,
-    ciIndicator: trigger.querySelector('.session-pr-status-ci-dot')?.className,
-    count: trigger.querySelector('.session-pr-status-count')?.textContent,
-    dedicatedPrButton:
-      container.querySelector('.session-pr-trigger--mobile') !== null,
-    listRows: container.querySelectorAll(
-      '.session-pr-list--panel .session-pr-row',
-    ).length,
+    expanded: container
+      .querySelector('.session-pr-trigger')
+      ?.getAttribute('aria-expanded'),
+    popover: container.querySelector('.session-pr-popover') !== null,
   })
-  expect(snapshot()).toEqual({
-    label:
-      'Open session status panel. PR #42, open, CI passed. 1 more PR from this session',
-    expanded: 'false',
-    statusIcon: true,
-    ciIndicator: 'session-pr-status-ci-dot is-passed',
-    count: '2',
-    dedicatedPrButton: false,
-    listRows: 0,
-  })
+  expect(snapshot()).toEqual({ expanded: 'false', popover: false })
 })
 
 it('merges an open pull request when an earlier session PR is closed', async () => {
@@ -1457,7 +1538,7 @@ it.each([
       act(() => {
         requireElement(
           container.querySelector<HTMLButtonElement>(
-            '.mobile-conversation-status-toggle',
+            '.session-heading-info-button',
           ),
         ).click()
       })
@@ -1470,7 +1551,7 @@ it.each([
     }
     const mergeButton = requireElement(
       container.querySelector<HTMLButtonElement>(
-        '.session-pr-row button[aria-label^="Merge PR #42"]',
+        '.session-pr-row button[aria-label^="Merge PR #42"], .session-pr-rows button[aria-label^="Merge PR #42"]',
       ),
     )
     act(() => {
@@ -1484,7 +1565,7 @@ it.each([
       confirmationLabel: confirmation?.querySelector('h2')?.textContent ?? null,
       confirmedHead: confirmation?.querySelector('code')?.textContent ?? null,
       listOpen: isMobile
-        ? container.querySelector('.session-pr-list--panel') !== null
+        ? container.querySelector('.session-pr-rows') !== null
         : container
             .querySelector('.session-pr-trigger')
             ?.getAttribute('aria-expanded'),
@@ -1834,7 +1915,7 @@ it('keeps pending merge progress scoped to the PR repository identity', async ()
   })
 })
 
-it('shows mobile merge feedback after confirming from the status panel PR list', async () => {
+it('shows mobile merge feedback after confirming from the session info', async () => {
   const fetchMock = vi.fn<typeof fetch>(() =>
     Promise.resolve(Response.json({ result: 'merged' })),
   )
@@ -1860,13 +1941,13 @@ it('shows mobile merge feedback after confirming from the status panel PR list',
   act(() => {
     requireElement(
       container.querySelector<HTMLButtonElement>(
-        '.mobile-conversation-status-toggle',
+        '.session-heading-info-button',
       ),
     ).click()
   })
   const mergeButton = requireElement(
     container.querySelector<HTMLButtonElement>(
-      '.session-pr-list--panel .session-pr-row button[aria-label^="Merge PR #42"]',
+      '.session-pr-rows button[aria-label^="Merge PR #42"]',
     ),
   )
   act(() => {

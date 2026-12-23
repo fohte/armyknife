@@ -263,6 +263,10 @@ pub struct WebUiRegistration {
 }
 
 impl Session {
+    pub(crate) fn is_delegate(&self) -> bool {
+        self.child_launch == ChildLaunchPermission::Deny && !self.ancestor_session_ids.is_empty()
+    }
+
     pub(crate) fn is_waiting_for_crit_review(&self) -> bool {
         self.crit_urls
             .iter()
@@ -296,6 +300,32 @@ pub struct SessionPrContext {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[rstest::rstest]
+    #[case::denied_with_a_parent("deny", &["fixture-parent"], true)]
+    #[case::denied_without_a_parent("deny", &[], false)]
+    #[case::allowed_with_a_parent("allow", &["fixture-parent"], false)]
+    fn a_delegate_has_a_parent_and_may_not_launch_children(
+        #[case] child_launch: &str,
+        #[case] ancestors: &[&str],
+        #[case] expected: bool,
+    ) {
+        let session: Session = serde_json::from_value(serde_json::json!({
+            "session_id": "fixture-session",
+            "cwd": "/tmp/fixture",
+            "transcript_path": null,
+            "tmux_info": null,
+            "status": "stopped",
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z",
+            "last_message": null,
+            "child_launch": child_launch,
+            "ancestor_session_ids": ancestors,
+        }))
+        .expect("fixture session should deserialize");
+
+        assert_eq!(session.is_delegate(), expected);
+    }
 
     #[test]
     fn optional_fields_default_when_missing_from_json() {

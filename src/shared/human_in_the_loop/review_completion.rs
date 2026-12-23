@@ -4,8 +4,8 @@ use crate::shared::config::EditorConfig;
 
 use super::editor::{ReviewEditorOutcome, run_editor_for_review};
 use super::review_finish::{
-    ReviewDocumentOperationLock, ReviewFinishReason, finish_ack_fifo_path, open_fifo_reader,
-    remove_fifo_if_present, try_read_fifo_byte,
+    ReviewDocumentOperationLock, ReviewFinishAcknowledgement, ReviewFinishReason,
+    finish_ack_fifo_path, open_fifo_reader, remove_fifo_if_present, try_read_fifo_byte,
 };
 use super::{
     CleanupGuard, Document, DocumentSchema, FifoSignalGuard, Result, ReviewHandler, run_editor,
@@ -87,10 +87,15 @@ where
             }
         });
     if finish_signal.is_some() {
-        let acknowledgement = if handler_result.is_ok() { b'0' } else { b'1' };
-        if let Err(error) =
-            try_signal_fifo_with_byte(&finish_ack_fifo_path(document_path), acknowledgement)
-        {
+        let acknowledgement = if handler_result.is_ok() {
+            ReviewFinishAcknowledgement::Completed
+        } else {
+            ReviewFinishAcknowledgement::HandlerRejected
+        };
+        if let Err(error) = try_signal_fifo_with_byte(
+            &finish_ack_fifo_path(document_path),
+            acknowledgement.signal_byte(),
+        ) {
             tracing::warn!(%error, "failed to acknowledge review finish result");
         }
     }
@@ -185,10 +190,32 @@ mod tests {
         }
     }
 
+    struct TimedFakeReviewEditor {
+        started_at: Instant,
+        timeout: Duration,
+        termination_count: Arc<AtomicUsize>,
+    }
+
+    impl ReviewEditorChild for TimedFakeReviewEditor {
+        fn try_wait(&mut self) -> std::io::Result<Option<ExitStatus>> {
+            if self.started_at.elapsed() >= self.timeout {
+                use std::os::unix::process::ExitStatusExt;
+                Ok(Some(ExitStatus::from_raw(1 << 8)))
+            } else {
+                Ok(None)
+            }
+        }
+
+        fn terminate_and_wait(&mut self) -> std::io::Result<()> {
+            self.termination_count.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
     impl ReviewEditorRunner for WaitingReviewEditorRunner {
         fn run(
             &self,
-            _document_path: &Path,
+            document_path: &Path,
             _window_title: Option<&str>,
             finish_fifo_path: Option<&Path>,
         ) -> Result<ReviewEditorOutcome> {
@@ -205,6 +232,7 @@ mod tests {
                     started_at: Instant::now(),
                 },
                 &mut finish_reader,
+                document_path,
             )
         }
     }
@@ -366,6 +394,7 @@ mod tests {
 
     struct ExitedReviewEditorRunner {
         saved_document: String,
+        raw_status: i32,
     }
 
     impl ReviewEditorRunner for ExitedReviewEditorRunner {
@@ -378,7 +407,7 @@ mod tests {
             std::fs::write(document_path, &self.saved_document)?;
             use std::os::unix::process::ExitStatusExt;
             Ok(ReviewEditorOutcome::Exited(
-                std::process::ExitStatus::from_raw(0),
+                std::process::ExitStatus::from_raw(self.raw_status),
             ))
         }
     }
@@ -402,7 +431,44 @@ mod tests {
             };
             std::fs::write(document_path, &self.saved_document)?;
             signal_fifo_with_byte(finish_fifo_path, self.finish_signal);
-            editor::wait_for_editor_or_finish_request(&mut child, &mut finish_reader)
+            editor::wait_for_editor_or_finish_request(&mut child, &mut finish_reader, document_path)
+        }
+    }
+
+    struct UnsavedStateReviewEditorRunner {
+        ready_sender: std::sync::mpsc::SyncSender<()>,
+        unsaved_input: Arc<std::sync::atomic::AtomicBool>,
+        termination_count: Arc<AtomicUsize>,
+    }
+
+    impl ReviewEditorRunner for UnsavedStateReviewEditorRunner {
+        fn run(
+            &self,
+            document_path: &Path,
+            _window_title: Option<&str>,
+            finish_fifo_path: Option<&Path>,
+        ) -> Result<ReviewEditorOutcome> {
+            let finish_fifo_path = finish_fifo_path.ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "finish FIFO should be passed to the editor runner",
+                )
+            })?;
+            let mut finish_reader = open_fifo_reader(finish_fifo_path)?;
+            self.ready_sender
+                .send(())
+                .map_err(|error| std::io::Error::other(error.to_string()))?;
+            let mut child = TimedFakeReviewEditor {
+                started_at: Instant::now(),
+                timeout: Duration::from_secs(10),
+                termination_count: self.termination_count.clone(),
+            };
+            editor::wait_for_editor_or_finish_request_with(
+                &mut child,
+                &mut finish_reader,
+                document_path,
+                |_| self.unsaved_input.load(Ordering::SeqCst),
+            )
         }
     }
 
@@ -571,8 +637,134 @@ mod tests {
         );
     }
 
+    #[test]
+    fn rejected_finish_keeps_review_open_without_calling_completion_handler() {
+        let directory = tempfile::tempdir().expect("review directory should be created");
+        let document_path = directory.path().join("review.md");
+        std::fs::write(
+            &document_path,
+            indoc! {"
+                ---
+                approved: false
+                ---
+                Keep this draft.
+            "},
+        )
+        .expect("review document should be written");
+        let review_lock =
+            LockGuard::acquire(&document_path).expect("review lock should be acquired");
+        let cleanup_guard = CleanupGuard::new(&document_path, review_lock.lock_id(), None)
+            .expect("review process should be registered");
+        let finish_fifo_path = super::super::finish_request_fifo_path(&document_path);
+        let finish_ack_fifo_path = super::super::finish_ack_fifo_path(&document_path);
+        create_fifo_at_path(&finish_fifo_path).expect("finish FIFO should be created");
+        create_fifo_at_path(&finish_ack_fifo_path).expect("acknowledgement FIFO should be created");
+        let (ready_sender, ready_receiver) = std::sync::mpsc::sync_channel(1);
+        let unsaved_input = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let termination_count = Arc::new(AtomicUsize::new(0));
+        let completed_documents = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let watch_web_documents = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let finished_documents = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let handler = FinishTestHandler {
+            completed_documents,
+            watch_web_documents: watch_web_documents.clone(),
+            finished_documents: finished_documents.clone(),
+            fail_watch_web: false,
+        };
+        let request_actor = {
+            let finish_fifo_path = finish_fifo_path.clone();
+            let finish_ack_fifo_path = finish_ack_fifo_path.clone();
+            let unsaved_input = unsaved_input.clone();
+            let completed_documents = handler.completed_documents.clone();
+            let watch_web_documents = watch_web_documents.clone();
+            let finished_documents = finished_documents.clone();
+            std::thread::spawn(move || -> std::io::Result<(u8, usize, u8)> {
+                let mut ack_reader = open_fifo_reader(&finish_ack_fifo_path)
+                    .map_err(|error| std::io::Error::other(error.to_string()))?;
+                ready_receiver
+                    .recv_timeout(Duration::from_secs(2))
+                    .map_err(|error| std::io::Error::other(error.to_string()))?;
+                signal_fifo_with_byte(&finish_fifo_path, b'0');
+                let rejected = super::super::review_finish::wait_for_finish_ack(
+                    &mut ack_reader,
+                    Duration::from_secs(2),
+                )?;
+                let completed_while_unsaved = completed_documents
+                    .lock()
+                    .map_err(|error| std::io::Error::other(error.to_string()))?
+                    .len()
+                    + watch_web_documents
+                        .lock()
+                        .map_err(|error| std::io::Error::other(error.to_string()))?
+                        .len()
+                    + finished_documents
+                        .lock()
+                        .map_err(|error| std::io::Error::other(error.to_string()))?
+                        .len();
+                unsaved_input.store(false, Ordering::SeqCst);
+                signal_fifo_with_byte(&finish_fifo_path, b'0');
+                let accepted = super::super::review_finish::wait_for_finish_ack(
+                    &mut ack_reader,
+                    Duration::from_secs(2),
+                )?;
+                Ok((rejected, completed_while_unsaved, accepted))
+            })
+        };
+        let runner = UnsavedStateReviewEditorRunner {
+            ready_sender,
+            unsaved_input,
+            termination_count: termination_count.clone(),
+        };
+
+        let result = complete_review::<FinishTestSchema, _, _>(
+            &document_path,
+            None,
+            &handler,
+            &runner,
+            Some(&finish_fifo_path),
+            &cleanup_guard,
+            None,
+        )
+        .map_err(|error| error.to_string());
+        let acknowledgements = request_actor
+            .join()
+            .expect("finish request actor should not panic")
+            .expect("finish requests should be acknowledged");
+        let finished_documents = finished_documents
+            .lock()
+            .expect("finished review observations should be readable")
+            .clone();
+        let completed_documents = handler
+            .completed_documents
+            .lock()
+            .expect("completion observations should be readable")
+            .clone();
+        let watch_web_documents = watch_web_documents
+            .lock()
+            .expect("watch-web completion observations should be readable")
+            .clone();
+
+        assert_eq!(
+            (
+                result,
+                acknowledgements,
+                termination_count.load(Ordering::SeqCst),
+                completed_documents.len(),
+                watch_web_documents.len(),
+                finished_documents.len(),
+            ),
+            (Ok(()), (b'2', 0, b'0'), 1, 0, 1, 0),
+        );
+    }
+
     #[rstest]
-    fn editor_exit_runs_the_regular_review_handler(review_document: ReviewDocumentFixture) {
+    #[case::successful_exit(0, true)]
+    #[case::signal_exit(libc::SIGTERM, false)]
+    fn editor_exit_status_controls_handler_and_signals_done_fifo(
+        #[case] raw_status: i32,
+        #[case] should_call_handler: bool,
+        review_document: ReviewDocumentFixture,
+    ) {
         let document_path = review_document.path;
         let saved_document = indoc! {"
             ---
@@ -585,14 +777,21 @@ mod tests {
             .expect("review process should be registered");
         let runner = ExitedReviewEditorRunner {
             saved_document: saved_document.to_string(),
+            raw_status,
         };
+        let finish_fifo_path = super::super::finish_request_fifo_path(&document_path);
+        create_fifo_at_path(&finish_fifo_path).expect("finish FIFO should be created");
+        let done_fifo_path = document_path.with_extension("done");
+        create_fifo_at_path(&done_fifo_path).expect("done FIFO should be created");
+        let mut done_reader = open_fifo_reader(&done_fifo_path).expect("done reader should open");
+        let mut done_signal = FifoSignalGuard::new(&done_fifo_path);
         let completed_documents = Arc::new(std::sync::Mutex::new(Vec::new()));
         let watch_web_documents = Arc::new(std::sync::Mutex::new(Vec::new()));
         let finished_documents = Arc::new(std::sync::Mutex::new(Vec::new()));
         let handler = FinishTestHandler {
             completed_documents: completed_documents.clone(),
             watch_web_documents: watch_web_documents.clone(),
-            finished_documents,
+            finished_documents: finished_documents.clone(),
             fail_watch_web: false,
         };
 
@@ -601,11 +800,16 @@ mod tests {
             None,
             &handler,
             &runner,
-            None,
+            Some(&finish_fifo_path),
             &cleanup_guard,
-            None,
+            Some(&mut done_signal),
         )
         .map_err(|error| error.to_string());
+        drop(done_signal);
+        let mut done_signal_byte = [0_u8; 1];
+        let done_bytes_read = done_reader
+            .read(&mut done_signal_byte)
+            .expect("review process should signal completion");
         let completed_documents = completed_documents
             .lock()
             .expect("editor completion observations should be readable")
@@ -614,13 +818,34 @@ mod tests {
             .lock()
             .expect("watch-web completion observations should be readable")
             .clone();
+        let finished_documents = finished_documents
+            .lock()
+            .expect("finished document observations should be readable")
+            .clone();
+        let expected_completed_documents = if should_call_handler {
+            vec![(document_path, true, saved_document.to_string())]
+        } else {
+            Vec::new()
+        };
 
         assert_eq!(
-            (result, completed_documents, watch_web_documents),
+            (
+                result,
+                completed_documents,
+                watch_web_documents,
+                finished_documents,
+                done_bytes_read,
+                done_signal_byte,
+                finish_fifo_path.exists(),
+            ),
             (
                 Ok(()),
-                vec![(document_path, true, saved_document.to_string())],
+                expected_completed_documents,
                 Vec::new(),
+                Vec::new(),
+                1,
+                *b"0",
+                false,
             ),
         );
     }

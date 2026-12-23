@@ -14,7 +14,7 @@ const MAX_DESCENDANT_NODES: usize = 64;
 /// Returns whether `pane_pid`'s process tree -- the pane's own process or
 /// any descendant -- currently has a running process for `engine`.
 ///
-/// Fails closed: an unavailable `snapshot` (e.g. `ps` failed) is treated as
+/// Fails closed: an unavailable `snapshot` is treated as
 /// "has a live process" so callers do not mistake an unknown process tree for
 /// an idle pane. Callers that need positive confirmation must handle snapshot
 /// failure before calling this function.
@@ -32,8 +32,8 @@ pub fn pane_has_live_agent_process(
 }
 
 /// Returns whether `pane_pid` or any of its descendants is running `engine`,
-/// without spawning `ps`. Unlike [`pane_has_live_agent_process`], does not fail
-/// closed: a process that cannot be inspected or listed counts as no agent.
+/// without reading the whole process table. Unlike [`pane_has_live_agent_process`],
+/// does not fail closed: a process that cannot be inspected or listed counts as no agent.
 pub(crate) fn pane_tree_has_agent_process(pane_pid: u32, engine: Engine) -> bool {
     pane_tree_has_agent_process_with(
         pane_pid,

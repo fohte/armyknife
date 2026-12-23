@@ -21,6 +21,8 @@ const MIN_RETRY_DELAY: Duration = Duration::from_secs(1);
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(60);
 /// The HTTP client sets no timeout of its own, so a stalled request would never return.
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(15);
+/// A rate limit that does not lift would otherwise have subscribing retried for good.
+const SUBSCRIBE_RATE_LIMIT_RETRIES: u32 = 5;
 
 #[derive(Deserialize)]
 struct Subscription {
@@ -28,20 +30,24 @@ struct Subscription {
 }
 
 impl GitHubClient {
-    /// Subscribe to state changes (merged, closed, reopened, ...) of the pull request at `pr_url`
-    /// and return the subscription ID. An existing subscription for it is returned as is.
+    /// Subscribe to state changes (merged, closed, reopened, ...) and submitted reviews of the
+    /// pull request at `pr_url` and return the subscription ID. An existing subscription for it is
+    /// returned as is.
     ///
     /// Retried with backoff until GitHub accepts the request or rejects it with a client error
-    /// other than 429. A response body that cannot be read is an error and is not retried.
+    /// other than 429. A 429 is retried [`SUBSCRIBE_RATE_LIMIT_RETRIES`] times. A response body
+    /// that cannot be read is an error and is not retried.
     pub async fn create_event_subscription(&self, pr_url: &str) -> Result<String> {
         let body = json!({
             "resource_url": pr_url,
-            "event_types": ["com.github.pull_request.state.changed.v1"],
+            "event_types": [
+                "com.github.pull_request.state.changed.v1",
+                "com.github.pull_request.review.submitted.v1",
+            ],
         });
-        let response = send_with_backoff(pr_url, &mut 0, || {
-            self.http.post(self.url("/event-subscriptions")).json(&body)
-        })
-        .await?;
+        let request = || self.http.post(self.url("/event-subscriptions")).json(&body);
+        let response =
+            send_with_backoff(pr_url, &mut 0, SUBSCRIBE_RATE_LIMIT_RETRIES, request).await?;
         let subscription: Subscription =
             tokio::time::timeout(RESPONSE_TIMEOUT, response.json()).await??;
         Ok(subscription.id)
@@ -90,13 +96,15 @@ impl EventStream<'_> {
     pub async fn next_event(&mut self) -> Result<StreamEvent> {
         loop {
             let Some(reader) = &mut self.reader else {
-                let response = send_with_backoff(&self.route, &mut self.failures, || {
+                let request = || {
                     self.client
                         .http
                         .get(self.client.url(&self.route))
                         .header(ACCEPT, "text/event-stream")
-                })
-                .await?;
+                };
+                // A stream already subscribed to is waited for however long it is rate-limited.
+                let response =
+                    send_with_backoff(&self.route, &mut self.failures, u32::MAX, request).await?;
                 let body = response.bytes_stream().map_ok(|chunk| chunk.to_vec());
                 self.reader = Some(FrameReader::new(body.boxed()));
                 return Ok(StreamEvent::Connected);
@@ -125,9 +133,11 @@ impl EventStream<'_> {
 }
 
 /// Send a request until it succeeds or GitHub rejects it for good, backing off after failures.
+/// The 429 that follows `rate_limit_retries` of them is a rejection too.
 async fn send_with_backoff(
     resource: &str,
     failures: &mut u32,
+    mut rate_limit_retries: u32,
     request: impl Fn() -> RequestBuilder,
 ) -> Result<Response> {
     let mut retry_after = Duration::ZERO;
@@ -143,7 +153,11 @@ async fn send_with_backoff(
                 let status = response.status();
                 // The API docs say not to retry a 403 or 404, and the other client errors need a
                 // new token or request. So all but 429 are final, even a rate-limit 403.
-                if status.is_client_error() && status != StatusCode::TOO_MANY_REQUESTS {
+                let retried_rate_limit =
+                    status == StatusCode::TOO_MANY_REQUESTS && rate_limit_retries > 0;
+                if retried_rate_limit {
+                    rate_limit_retries -= 1;
+                } else if status.is_client_error() {
                     let body = tokio::time::timeout(RESPONSE_TIMEOUT, response.json()).await;
                     let body = match body {
                         Ok(Ok(body)) => body,
@@ -208,7 +222,10 @@ mod tests {
             .and(path("/event-subscriptions"))
             .and(body_json(json!({
                 "resource_url": "https://github.com/owner/repo/pull/1",
-                "event_types": ["com.github.pull_request.state.changed.v1"],
+                "event_types": [
+                    "com.github.pull_request.state.changed.v1",
+                    "com.github.pull_request.review.submitted.v1",
+                ],
             })))
             .respond_with(ResponseTemplate::new(201).set_body_json(json!({ "id": "sub_1" })))
             .mount(&server)
@@ -243,6 +260,32 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "GitHub API error: Subscription limit exceeded (HTTP 422)"
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn should_give_up_on_a_rate_limit_that_outlasts_its_retries() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(429).set_body_json(json!({ "message": "Rate limited" })),
+            )
+            .expect(2)
+            .mount(&server)
+            .await;
+        let client = client_for(&server);
+
+        // One retry, so that the test sleeps only once.
+        let error = send_with_backoff("resource", &mut 0, 1, || {
+            client.http.post(client.url("/event-subscriptions"))
+        })
+        .await
+        .unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            "GitHub API error: Rate limited (HTTP 429)"
         );
     }
 

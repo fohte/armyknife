@@ -3,8 +3,6 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { ResizableColumns } from '#components/resizable-columns'
-import { SessionStatusPanel } from '#components/session-status-panel'
-import { WebUiPane } from '#components/web-ui-pane'
 
 let container: HTMLDivElement
 let root: Root | null = null
@@ -217,82 +215,6 @@ it('keeps a user-selected width when a narrow window clamps it', () => {
     { width: '480px', value: '480', maximum: '480', saved: '600' },
     { width: '600px', value: '600', maximum: '680', saved: '600' },
   ])
-})
-
-it('keeps the status panel visible on narrow desktop viewports', () => {
-  window.resizeTo(1000, 900)
-  container.style.width = '1000px'
-  root = createRoot(container)
-  act(() => {
-    root?.render(
-      <ResizableColumns
-        first={<div>Conversation</div>}
-        second={
-          <SessionStatusPanel
-            tabs={[
-              {
-                id: 'crit',
-                label: 'crit',
-                count: 1,
-                content: (
-                  <WebUiPane
-                    name="crit"
-                    url="http://127.0.0.1:5000/review/sample"
-                    onClose={() => undefined}
-                  />
-                ),
-              },
-            ]}
-            activeTabId="crit"
-            onTabChange={() => undefined}
-            onClose={() => undefined}
-          />
-        }
-        storageKey={null}
-        firstSize={400}
-        firstMinSize={240}
-        secondMinSize={300}
-        label="Resize conversation and status panel"
-      />,
-    )
-  })
-
-  const firstPane = container.querySelector<HTMLDivElement>(
-    '.resizable-columns-first-pane',
-  )
-  const separator = container.querySelector<HTMLDivElement>(
-    '.resizable-columns-separator',
-  )
-  const secondPane = container.querySelector<HTMLDivElement>(
-    '.resizable-columns-second-pane',
-  )
-  const webUiPane = container.querySelector<HTMLDivElement>('.web-ui-pane')
-  if (
-    firstPane === null ||
-    separator === null ||
-    secondPane === null ||
-    webUiPane === null
-  ) {
-    throw new Error('Expected both panes and a separator')
-  }
-
-  const snapshot = () => ({
-    narrowViewport: window.matchMedia('(max-width: 1279px)').matches,
-    firstPaneFlexGrow: window.getComputedStyle(firstPane).flexGrow,
-    firstPaneWidth: firstPane.getBoundingClientRect().width,
-    separatorDisplay: window.getComputedStyle(separator).display,
-    secondPaneDisplay: window.getComputedStyle(secondPane).display,
-    webUiPaneDisplay: window.getComputedStyle(webUiPane).display,
-  })
-
-  expect(snapshot()).toEqual({
-    narrowViewport: true,
-    firstPaneFlexGrow: '0',
-    firstPaneWidth: 400,
-    separatorDisplay: 'block',
-    secondPaneDisplay: 'flex',
-    webUiPaneDisplay: 'flex',
-  })
 })
 
 it('keeps resizing when browser storage is unavailable', () => {

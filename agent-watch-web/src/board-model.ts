@@ -13,11 +13,6 @@ export type BoardProject = {
   status: ProjectStatus
 }
 
-export type WorkTypeNavGroup = {
-  label: string
-  sessions: Session[]
-}
-
 export function buildBoardProjects(
   sessions: readonly Session[],
 ): BoardProject[] {
@@ -74,61 +69,4 @@ export function buildBoardProjects(
       right.waitingCount - left.waitingCount ||
       left.name.localeCompare(right.name, 'en'),
   )
-}
-
-export function buildWorkTypeNavGroups(
-  sessions: readonly Session[],
-  getElapsedAnchorAt?: (sessionId: string) => number | null,
-): WorkTypeNavGroup[] {
-  const sessionsByLabel = new Map<string, Session[]>()
-  for (const session of sessions) {
-    const label = session.workTypeNavLabel
-    if (
-      session.workType == null ||
-      label === undefined ||
-      label === null ||
-      label.trim().length === 0
-    ) {
-      continue
-    }
-
-    const labeledSessions = sessionsByLabel.get(label) ?? []
-    labeledSessions.push(session)
-    sessionsByLabel.set(label, labeledSessions)
-  }
-
-  return Array.from(sessionsByLabel, ([label, labeledSessions]) => ({
-    label,
-    sessions: labeledSessions.toSorted((left, right) =>
-      compareNavSessions(left, right, getElapsedAnchorAt),
-    ),
-  })).sort((left, right) => left.label.localeCompare(right.label, 'en'))
-}
-
-function compareNavSessions(
-  left: Session,
-  right: Session,
-  getElapsedAnchorAt?: (sessionId: string) => number | null,
-) {
-  const categoryOrder: Record<string, number> = {
-    needs_action: 0,
-    in_progress: 1,
-    later: 2,
-    waiting: 3,
-    done: 4,
-  }
-
-  const categoryDifference =
-    (categoryOrder[left.category] ?? 5) - (categoryOrder[right.category] ?? 5)
-  if (categoryDifference !== 0) return categoryDifference
-
-  const leftAnchorAt = getElapsedAnchorAt?.(left.id) ?? null
-  const rightAnchorAt = getElapsedAnchorAt?.(right.id) ?? null
-  const elapsedDifference =
-    leftAnchorAt !== null && rightAnchorAt !== null
-      ? rightAnchorAt -
-        right.elapsedSeconds * 1_000 -
-        (leftAnchorAt - left.elapsedSeconds * 1_000)
-      : left.elapsedSeconds - right.elapsedSeconds
-  return elapsedDifference || left.id.localeCompare(right.id, 'en')
 }

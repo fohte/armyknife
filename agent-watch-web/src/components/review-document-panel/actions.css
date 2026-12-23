@@ -1,0 +1,205 @@
+.review-document-actions {
+  box-sizing: border-box;
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 24px;
+  border-top: 1px solid #2a2a2a;
+  background: #0a0a0a;
+}
+
+.review-document-actions button {
+  width: auto;
+  height: 30px;
+  flex: 0 0 auto;
+  margin: 0;
+  border: 1px solid #3f3f46;
+  border-radius: 0;
+  padding: 0 12px;
+  color: #fafafa;
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.review-document-actions button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.review-document-actions .review-document-save {
+  border: 0;
+  color: #d4d4d8;
+}
+
+.review-document-actions .review-document-finish {
+  border-color: #fafafa;
+  padding: 0 14px;
+  color: #0a0a0a;
+  background: #fafafa;
+  font-weight: 700;
+}
+
+.review-document-actions.review-document-direct-actions {
+  align-items: stretch;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 10px;
+}
+
+.review-document-direct-button-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.review-document-direct-button-row[data-creating='true'] {
+  opacity: 0.5;
+}
+
+/* The row already dims, so its disabled buttons must not dim a second time. */
+.review-document-direct-actions
+  .review-document-direct-button-row[data-creating='true']
+  button:disabled {
+  opacity: 1;
+}
+
+.review-document-direct-actions .review-document-send-back {
+  margin-left: auto;
+}
+
+.review-document-direct-help {
+  margin: 0;
+  color: #8b8b94;
+  font-size: 11.5px;
+}
+
+.review-document-direct-actions .review-document-error {
+  flex: 0 0 auto;
+}
+
+.review-document-newer-version {
+  margin: 0;
+  color: #d4d4d8;
+  font-size: 12px;
+}
+
+.review-document-editor-unsaved {
+  box-sizing: border-box;
+  display: flex;
+  width: 100%;
+  align-items: flex-start;
+  gap: 8px;
+  border: 1px solid #3a2f0b;
+  padding: 8px 10px;
+  background: #1c1708;
+  font-size: 12px;
+}
+
+.review-document-editor-unsaved > span {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  margin-top: 6px;
+  background: var(--aw-color-warning);
+}
+
+.review-document-editor-unsaved > div {
+  min-width: 0;
+}
+
+.review-document-editor-unsaved strong {
+  display: block;
+  color: #fef3c7;
+}
+
+.review-document-editor-unsaved div > span {
+  color: var(--aw-text-body);
+}
+
+.review-document-pr-stages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+
+.review-document-pr-stages li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #a1a1aa;
+}
+
+.review-document-pr-stages li[data-current='true'] {
+  color: #fafafa;
+  font-weight: 700;
+}
+
+.review-document-pr-stages li[data-complete='true'] > span:first-child,
+.review-document-pr-stages li[data-current='true'] > span:first-child {
+  border-color: #fafafa;
+}
+
+.review-document-pr-stages li[data-complete='true'] > span:first-child {
+  border-color: #a1a1aa;
+}
+
+.review-document-pr-stages li[data-current='true'] > span:first-child {
+  color: #0a0a0a;
+  background: #fafafa;
+}
+
+.review-document-pr-stages li > span:first-child {
+  box-sizing: border-box;
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #3f3f46;
+  color: #a1a1aa;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.review-document-pr-stages li > span:last-child:not(:first-child) {
+  color: #52525b;
+}
+
+.session-review-panel[data-size='phone'] .review-document-actions {
+  padding: 10px 16px max(16px, env(safe-area-inset-bottom));
+}
+
+.session-review-panel[data-size='phone'] .review-document-actions button {
+  height: 44px;
+  font-size: 14px;
+}
+
+.session-review-panel[data-size='phone']
+  .review-document-actions
+  .review-document-finish,
+.session-review-panel[data-size='phone']
+  .review-document-direct-button-row
+  button {
+  flex: 1 1 auto;
+}
+
+.session-review-panel[data-size='phone']
+  .review-document-direct-button-row
+  .review-document-send-back {
+  margin-left: 0;
+}
+
+.session-review-panel[data-size='phone'] .review-document-editor-unsaved {
+  font-size: 12.5px;
+}

@@ -1,10 +1,10 @@
 import type { Decorator, Meta, StoryObj } from '@storybook/react-vite'
 import type { ReactNode } from 'react'
 
-import { sessionWaitingForCritReview } from '#components/child-crit-reviews-fixtures.test'
 import { ConversationPaneView } from '#components/conversation-pane-view'
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
-import { SessionStatusPanel } from '#components/session-status-panel'
+import { sessionWaitingForCritReview } from '#components/pending-cards-fixtures.test'
+import { SessionInfo } from '#components/session-info'
 import { useSessionLinkTargets } from '#session-link-targets'
 import type { ChatItem, Session, SessionActions } from '#types'
 
@@ -29,6 +29,31 @@ const session: Session = {
   parent: { id: 'parent-session', title: 'Service reliability' },
   ancestorSessionIds: ['parent-session'],
   pullRequest: { number: 2049, state: 'Open' },
+}
+
+const runningSubagents = [
+  {
+    id: 'sample-background-task',
+    description: 'Check the request retry flow',
+    elapsedSeconds: 42,
+    kind: 'subagent' as const,
+    agentType: 'Explorer',
+  },
+]
+
+function sessionInfo(isMobile: boolean) {
+  return (
+    <SessionInfo
+      isMobile={isMobile}
+      sessionId={session.id}
+      pullRequestCount={0}
+      onPullRequestListTarget={() => undefined}
+      backgroundTasks={runningSubagents}
+      tasks={[]}
+      primaryTaskId={null}
+      tree={null}
+    />
+  )
 }
 
 const actions: SessionActions = {
@@ -157,7 +182,7 @@ export const QuestionWaitsForAnAnswer: Story = {
 }
 
 export const ReplyWaitingCardsStayInConversation: Story = {
-  name: 'Reply-waiting cards stay in the conversation before the composer',
+  name: 'Cards awaiting a reply stay in history above the listed waiting items',
   args: {
     messages: [
       {
@@ -262,11 +287,62 @@ export const ReplyWaitingCardsStayInConversation: Story = {
         comment: null,
       },
     ],
+    pendingDescendantCards: [
+      {
+        sessionId: session.id,
+        sessionTitle: session.title,
+        own: true,
+        item: {
+          type: 'proposal',
+          seq: 32,
+          title: 'Choose the alert destination',
+          summary: 'Select where operational updates should appear.',
+          options: [
+            {
+              label: 'Dashboard',
+              description: null,
+              pros: [],
+              cons: [],
+              recommended: true,
+            },
+            {
+              label: 'Email',
+              description: null,
+              pros: [],
+              cons: [],
+              recommended: false,
+            },
+          ],
+          answer: null,
+          resolved: false,
+          resolution: null,
+          createdAt: '2026-01-01T00:00:00Z',
+          comment: null,
+        },
+      },
+      {
+        sessionId: session.id,
+        sessionTitle: session.title,
+        own: true,
+        item: {
+          type: 'todo',
+          seq: 33,
+          title: 'Review the alert destination',
+          detail: 'Confirm that the selected destination is available.',
+          folded: false,
+          addedFolded: false,
+          completed: false,
+          resolution: null,
+          createdAt: '2026-01-01T00:01:00Z',
+          comment: null,
+        },
+      },
+    ],
   },
 }
 
 export const ParentShowsChildProposal: Story = {
-  name: 'The parent shows a pending proposal from its child session',
+  name: 'The pending line counts a proposal from its child session.',
   args: {
     messages: [
       {
@@ -302,6 +378,7 @@ export const ParentShowsChildProposal: Story = {
           answer: null,
           resolved: false,
           resolution: null,
+          createdAt: '2026-01-01T00:00:00Z',
           comment: null,
         },
       },
@@ -310,7 +387,7 @@ export const ParentShowsChildProposal: Story = {
 }
 
 export const ParentShowsChildProposalOnPhone: Story = {
-  name: 'The parent shows its child proposal on an iPhone screen',
+  name: 'The iPhone line includes a proposal from its child session.',
   decorators: [iPhoneViewportDecorator],
   args: { ...ParentShowsChildProposal.args, isMobile: true },
 }
@@ -342,7 +419,7 @@ export const ParentShowsChildCritReviewOnPhone: Story = {
 }
 
 export const ParentShowsChildTodo: Story = {
-  name: 'The parent shows a pending to-do from its child session',
+  name: 'The pending line counts a to-do from its child session.',
   args: {
     messages: [
       {
@@ -361,6 +438,7 @@ export const ParentShowsChildTodo: Story = {
           detail: 'Confirm that the overview covers the key workflows.',
           completed: false,
           resolution: null,
+          createdAt: '2026-01-01T00:01:00Z',
           comment: null,
         },
       },
@@ -369,13 +447,13 @@ export const ParentShowsChildTodo: Story = {
 }
 
 export const ParentShowsChildTodoOnPhone: Story = {
-  name: 'The parent shows its child to-do on an iPhone screen',
+  name: 'The iPhone line includes a to-do from its child session.',
   decorators: [iPhoneViewportDecorator],
   args: { ...ParentShowsChildTodo.args, isMobile: true },
 }
 
 export const ParentShowsCardsFromTwoChildren: Story = {
-  name: 'The parent shows cards from two child sessions',
+  name: 'Rows from two child sessions are listed above the composer',
   args: {
     messages: [],
     pendingDescendantCards: [
@@ -406,6 +484,7 @@ export const ParentShowsCardsFromTwoChildren: Story = {
           answer: null,
           resolved: false,
           resolution: null,
+          createdAt: '2026-01-01T00:02:00Z',
           comment: null,
         },
       },
@@ -419,6 +498,7 @@ export const ParentShowsCardsFromTwoChildren: Story = {
           detail: 'Verify the recovery steps.',
           completed: false,
           resolution: null,
+          createdAt: '2026-01-01T00:03:00Z',
           comment: null,
         },
       },
@@ -426,8 +506,14 @@ export const ParentShowsCardsFromTwoChildren: Story = {
   },
 }
 
+export const ParentShowsCardsFromTwoChildrenOnPhone: Story = {
+  name: 'The iPhone lists rows from two child sessions above the composer',
+  decorators: [iPhoneViewportDecorator],
+  args: { ...ParentShowsCardsFromTwoChildren.args, isMobile: true },
+}
+
 export const ParentShowsOwnProposalWithChildCard: Story = {
-  name: 'The parent shows its proposal beside a child session card',
+  name: 'One pending line counts an own proposal and a child card.',
   args: {
     messages: [
       {
@@ -459,6 +545,38 @@ export const ParentShowsOwnProposalWithChildCard: Story = {
     ],
     pendingDescendantCards: [
       {
+        sessionId: session.id,
+        sessionTitle: session.title,
+        own: true,
+        item: {
+          type: 'proposal',
+          seq: 5,
+          title: 'Choose a rollout strategy',
+          summary: 'Select the rollout approach for this session.',
+          options: [
+            {
+              label: 'Stage the rollout',
+              description: null,
+              pros: [],
+              cons: [],
+              recommended: true,
+            },
+            {
+              label: 'Roll out at once',
+              description: null,
+              pros: [],
+              cons: [],
+              recommended: false,
+            },
+          ],
+          answer: null,
+          resolved: false,
+          resolution: null,
+          createdAt: '2026-01-01T00:02:00Z',
+          comment: null,
+        },
+      },
+      {
         sessionId: 'child-session-validation',
         sessionTitle: 'Validate the rollout',
         item: {
@@ -485,6 +603,7 @@ export const ParentShowsOwnProposalWithChildCard: Story = {
           answer: null,
           resolved: false,
           resolution: null,
+          createdAt: '2026-01-01T00:03:00Z',
           comment: null,
         },
       },
@@ -590,51 +709,13 @@ export const StarredCanBeChangedFromTheIPhoneConversation: Story = {
   decorators: [iPhoneViewportDecorator],
 }
 
-export const IPhoneConversationShowsTheStatusPanel: Story = {
-  name: 'The iPhone conversation shows the full-screen status panel',
+export const IPhoneConversationShowsTheSessionInfoSheet: Story = {
+  name: 'The iPhone conversation shows the session info sheet',
   args: {
     isMobile: true,
-    statusPanelOpen: true,
-    backgroundTasks: [
-      {
-        id: 'sample-background-task',
-        description: 'Check the request retry flow',
-        elapsedSeconds: 42,
-        kind: 'subagent',
-        agentType: 'Explorer',
-      },
-    ],
-    mobileStatusPanel: (
-      <SessionStatusPanel
-        tabs={[
-          {
-            id: 'tree',
-            label: 'Tree',
-            count: 1,
-            visible: true,
-            content: <div className="session-tree-feedback">Session tree</div>,
-          },
-          {
-            id: 'crit',
-            label: 'crit',
-            count: 1,
-            content: <div className="session-tree-feedback">Crit review</div>,
-          },
-          {
-            id: 'running',
-            label: 'Running',
-            count: 1,
-            content: (
-              <div className="session-tree-feedback">Background tasks</div>
-            ),
-          },
-        ]}
-        activeTabId="tree"
-        onTabChange={() => undefined}
-        onClose={() => undefined}
-        size="phone"
-      />
-    ),
+    sessionInfoOpen: true,
+    backgroundTasks: runningSubagents,
+    sessionInfo: sessionInfo(true),
   },
   decorators: [iPhoneViewportDecorator],
 }
@@ -680,7 +761,7 @@ export const IPhoneConversationShowsAQuestion: Story = {
 }
 
 export const IPhoneConversationShowsMultiplePendingCards: Story = {
-  name: 'The iPhone conversation keeps multiple pending cards in the scroll area',
+  name: 'The iPhone keeps multiple pending replies in one line.',
   args: {
     isMobile: true,
     actions: { ...actions, interrupt: false },
@@ -880,16 +961,16 @@ export const PermissionApprovalWasSent: Story = {
   },
 }
 
-export const StatusPanelToggleIsActive: Story = {
-  name: 'The conversation header shows an active status panel toggle',
-  args: { statusPanelOpen: true },
+export const SessionInfoToggleIsActive: Story = {
+  name: 'The conversation header shows an active session info toggle',
+  args: { sessionInfoOpen: true },
 }
 
-export const IPhoneReviewHeaderOffersStatusPanel: Story = {
-  name: 'The iPhone review header offers the status panel toggle',
+export const IPhoneReviewHeaderOffersSessionInfo: Story = {
+  name: 'The iPhone review header offers the session info from its title',
   args: {
     isMobile: true,
-    statusPanelOpen: false,
+    sessionInfoOpen: false,
     session: {
       ...session,
       category: 'needs_action',
@@ -991,36 +1072,21 @@ export const TheConversationShowsOperationSummaries: Story = {
   },
 }
 
-export const DesktopHeaderShowsClosedStatusPanelAndStarredControl: Story = {
-  name: 'The desktop header shows closed status and Starred controls',
+export const DesktopHeaderShowsClosedSessionInfoAndStarredControl: Story = {
+  name: 'The desktop header shows closed session info and Starred controls',
   args: {
-    backgroundTasks: [
-      {
-        id: 'sample-background-task',
-        description: 'Inspect the request flow',
-        elapsedSeconds: 12,
-        kind: 'subagent',
-        agentType: 'Inspector',
-      },
-    ],
+    backgroundTasks: runningSubagents,
     isToday: false,
   },
 }
 
-export const DesktopHeaderShowsOpenStatusPanelAndStarredControl: Story = {
-  name: 'The desktop header shows open status and an active Starred control',
+export const DesktopShowsOpenSessionInfoAndStarredControl: Story = {
+  name: 'The desktop shows the session info column and an active Starred control',
   args: {
-    backgroundTasks: [
-      {
-        id: 'sample-background-task',
-        description: 'Inspect the request flow',
-        elapsedSeconds: 12,
-        kind: 'subagent',
-        agentType: 'Inspector',
-      },
-    ],
+    backgroundTasks: runningSubagents,
     isToday: true,
-    statusPanelOpen: true,
+    sessionInfoOpen: true,
+    sessionInfo: sessionInfo(false),
   },
 }
 

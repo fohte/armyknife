@@ -30,7 +30,7 @@ const repliesSummary: ReviewDocumentSummary = {
 
 const viewport = (Story: ComponentType) => (
   <div
-    className="session-status-panel"
+    className="session-review-panel"
     data-size="desktop"
     style={{ width: '640px', height: '620px', display: 'flex' }}
   >
@@ -56,30 +56,6 @@ export const IssueCommentPreview: Story = {
   args: {
     summary: commentSummary,
     body: `<!-- author: sample-reviewer -->\n<!-- createdAt: 2026-11-24T02:40:00Z -->\n\nCould we retry the pending delivery?`,
-  },
-}
-
-export const IssueFrontmatterFields: Story = {
-  name: 'An issue shows its title and metadata fields',
-  args: {
-    summary: {
-      ...commentSummary,
-      id: 'fixture-issue-body',
-      kind: 'issue_body',
-    },
-    mode: 'frontmatter',
-    frontmatter: {
-      title: 'Notifications stop after several deliveries',
-      labels: ['bug', 'notifications'],
-      assignees: ['sample-maintainer'],
-      parentIssue: 'example/web-app#390',
-      subIssues: ['example/web-app#413', 'example/web-app#414'],
-    },
-    relatedIssueTitles: {
-      'example/web-app#390': 'Retry notifications after a delivery failure',
-      'example/web-app#413': 'Retry pending notification deliveries',
-      'example/web-app#414': 'Record notification delivery attempts',
-    },
   },
 }
 

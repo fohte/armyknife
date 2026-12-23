@@ -1,13 +1,19 @@
+import '#index.css'
+
 import { ok } from 'neverthrow'
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { page } from 'vitest/browser'
 
 import { AppWorkspace } from '#app-workspace'
 import { getCommandPaletteShortcut } from '#command-palette-shortcut'
+import type { SessionTabReference } from '#components/session-view-tabs'
 import { createNewSessionStoryState } from '#new-session-story-fixtures.test'
-import type { Session } from '#types'
+import { SessionOperationProvider } from '#session-operation-context'
+import type { ChatItem, Session, SessionActions } from '#types'
 import { useAppSessionClose } from '#use-app-session-close'
+import { useLaterSessionActions } from '#use-later-session-actions'
 
 const titleReadsBySessionId = new Map<string, number>()
 const emptySessions: readonly Session[] = []
@@ -20,13 +26,12 @@ const runSessionOperation: Parameters<
 type AppWorkspaceProps = Parameters<typeof AppWorkspace>[0]
 
 const savedViews: AppWorkspaceProps['savedViews'] = {
-  activeSavedViewId: null,
-  deleteView: noop,
+  deleteView: () => true,
   saveView: noop,
   saveViewName: '',
   saveViewOpen: false,
   savedViews: [],
-  savedViewsForNav: [],
+  savedViewSummaries: [],
   selectView: () => null,
   setSaveViewName: noop,
   setSaveViewOpen: noop,
@@ -48,6 +53,7 @@ const emptyWaitPalette: AppWorkspaceProps['state']['waitPalette'] = {
   setQuery: noop,
   toggleCandidate: noop,
   removeCandidate: noop,
+  setCandidateCondition: noop,
 }
 
 let container: HTMLDivElement
@@ -85,15 +91,39 @@ function makeSession(id: string, title: string): Session {
   return session
 }
 
+function jsonResponse(body: unknown) {
+  return new Response(JSON.stringify(body), {
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+function requestUrl(input: RequestInfo | URL) {
+  return typeof input === 'string'
+    ? input
+    : input instanceof URL
+      ? input.href
+      : input.url
+}
+
 function WorkspaceProbe({
   sessions,
   closeDoneSessions,
+  selectedSession,
+  onMessageNavigation = noop,
+  isMobile = true,
+  laterSession,
 }: {
+  isMobile?: boolean
+  laterSession?: Session | undefined
   sessions: readonly Session[]
   closeDoneSessions: Parameters<
     typeof useAppSessionClose
   >[0]['closeDoneSessions']
+  selectedSession?: Session
+  onMessageNavigation?: (sessionId: string, messageId: string) => void
 }) {
+  const [sessionTabRequest, setSessionTabRequest] =
+    useState<SessionTabReference | null>(null)
   const {
     confirmationSession,
     discardConfirmation,
@@ -106,16 +136,26 @@ function WorkspaceProbe({
     openInTerminal: () => Promise.resolve(),
     setError: noop,
   })
-  const state: AppWorkspaceProps['state'] = {
+  const { openLater } = useLaterSessionActions({
     isMobile: true,
+    sessions,
+    navigableSessions: sessions,
+    pendingOperations: [],
+    navigate: noop,
+    runSessionOperation,
+    setError: noop,
+    setLaterExpanded: noop,
+  })
+  const state: AppWorkspaceProps['state'] = {
+    isMobile,
     view: 'inbox',
-    selectedId: null,
+    selectedId: selectedSession?.id ?? null,
     selectedGroupId: null,
     selectedVisibleGroupId: null,
     messageId: null,
     linkedMessageRequestId: 0,
-    selectedSession: undefined,
-    showMobileConversation: false,
+    selectedSession,
+    showMobileConversation: selectedSession !== undefined,
     newSessionMode: null,
     mobileNavOpen: false,
     inboxCollapsed: false,
@@ -136,15 +176,16 @@ function WorkspaceProbe({
     inProgressExpanded: false,
     waitingExpanded: false,
     doneExpanded: false,
-    statusPanelOpen: false,
+    sessionInfoOpen: false,
+    activeSessionView: null,
+    sessionTabRequest,
     pendingLaunch: null,
     projects: [],
     focusedProjectName: null,
     hideQuietProjects: false,
-    workTypeNavGroups: [],
     needsActionCount: sessions.length,
     composerFocusRequest: null,
-    laterSession: undefined,
+    laterSession,
     waitPaletteOpen: false,
     waitPalette: emptyWaitPalette,
     waitPaletteSubmissionError: null,
@@ -171,18 +212,19 @@ function WorkspaceProbe({
     setWaitingExpanded: noop,
     setDoneExpanded: noop,
     setMobileNavOpen: noop,
-    setStatusPanelOpen: noop,
+    setSessionInfoOpen: noop,
+    setActiveSessionView: noop,
+    setSessionTabRequest,
     onStart: noop,
     setHideQuietProjects: noop,
     setCommandPaletteOpen: noop,
     setFocusedProjectName: noop,
     toggleInbox: noop,
-    toggleStatusPanel: noop,
+    toggleSessionInfo: noop,
     toggleToday: noop,
     selectInboxSavedView: noop,
-    selectSavedViewFromNavigation: noop,
     openSessionFromNavigation: noop,
-    openMessageFromNavigation: noop,
+    openMessageFromNavigation: onMessageNavigation,
     openMobilePalette: noop,
     openNewSession: noop,
     closeNewSession: noop,
@@ -199,7 +241,7 @@ function WorkspaceProbe({
     confirmCloseSession: noop,
     cancelDiscardConfirmation: noop,
     confirmDiscardChanges: noop,
-    onLater: noop,
+    onLater: openLater,
     closeLater: noop,
     closeWaitPalette: noop,
     laterSubmissionInFlight,
@@ -217,6 +259,7 @@ function WorkspaceProbe({
     runPaletteCommand: noop,
     cancelRestartAllDialog: noop,
     changeRestartAllEngine: () => Promise.resolve(),
+    changeRestartAllUpdateToLatestModel: noop,
     confirmRestartAll: noop,
     navigate: noop,
     clearLinkedMessage: noop,
@@ -225,14 +268,16 @@ function WorkspaceProbe({
   }
 
   return (
-    <AppWorkspace
-      state={state}
-      actions={actions}
-      updateNoticeVersion={null}
-      savedViews={savedViews}
-      newSession={inactiveNewSession}
-      paletteShortcut={getCommandPaletteShortcut('MacIntel')}
-    />
+    <SessionOperationProvider>
+      <AppWorkspace
+        state={state}
+        actions={actions}
+        updateNoticeVersion={null}
+        savedViews={savedViews}
+        newSession={inactiveNewSession}
+        paletteShortcut={getCommandPaletteShortcut('MacIntel')}
+      />
+    </SessionOperationProvider>
   )
 }
 
@@ -254,12 +299,128 @@ function dispatchPointer(
   )
 }
 
+function stubConversationServer(messages: readonly ChatItem[]) {
+  const sessionActions: SessionActions = {
+    message: true,
+    answerQuestion: true,
+    interrupt: false,
+    openInTerminal: false,
+    rewind: false,
+  }
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.endsWith('/messages?limit=100')) {
+      return Promise.resolve(
+        jsonResponse({
+          messages,
+          backgroundTasks: [],
+          start: 0,
+          total: messages.length,
+          hasUnansweredProposal: false,
+          activeQuestionIndex: null,
+        }),
+      )
+    }
+    if (url.endsWith('/actions')) {
+      return Promise.resolve(jsonResponse(sessionActions))
+    }
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal(
+    'EventSource',
+    class {
+      static CLOSED = 2
+      readyState = 1
+
+      addEventListener() {}
+
+      removeEventListener() {}
+
+      close() {
+        this.readyState = 2
+      }
+    },
+  )
+  vi.stubGlobal('fetch', fetcher)
+  window.localStorage.clear()
+}
+
+function clickElement(selector: string, text?: string) {
+  const element = Array.from(
+    container.querySelectorAll<HTMLElement>(selector),
+  ).find((candidate) => text === undefined || candidate.textContent === text)
+  if (element === undefined) throw new Error(`Expected ${selector}`)
+  act(() => {
+    element.click()
+  })
+}
+
+function requireWebUi() {
+  const pane = container.querySelector<HTMLElement>('.web-ui-pane')
+  const frame = pane?.querySelector('iframe')
+  if (pane == null || frame?.contentDocument == null) {
+    throw new Error('Expected the web UI')
+  }
+  return { pane, frame, document: frame.contentDocument }
+}
+
+function screenAroundWebUi() {
+  const { pane } = requireWebUi()
+  const { innerWidth: width, innerHeight: height } = window
+  const points = [1, width / 4, width / 2, width - 2].flatMap((x) =>
+    [1, height / 4, height / 2, height - 2].map((y) => [x, y] as const),
+  )
+  const focusable = Array.from(
+    container.querySelectorAll<HTMLElement>(
+      'a[href], button, input, select, textarea, [tabindex="0"]',
+    ),
+  ).filter((element) => !pane.contains(element))
+  return {
+    webUiCoversScreen: points.every(([x, y]) =>
+      pane.contains(document.elementFromPoint(x, y)),
+    ),
+    restIsReachable: focusable.some((element) => {
+      element.focus()
+      return document.activeElement === element
+    }),
+    selectedTab: container.querySelector('[role="tab"][aria-selected="true"]')
+      ?.textContent,
+  }
+}
+
+function openFullScreenWebUi() {
+  const session = makeSession('fixture-session', 'Fixture session')
+  session.webUis = [{ name: 'Preview', url: 'about:blank' }]
+  stubConversationServer([])
+  container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+  const render = (current: Session = session, laterSession?: Session) => {
+    act(() => {
+      root?.render(
+        <WorkspaceProbe
+          isMobile={false}
+          sessions={[current]}
+          selectedSession={current}
+          laterSession={laterSession}
+          closeDoneSessions={() => Promise.resolve()}
+        />,
+      )
+    })
+  }
+  render()
+  clickElement('[role="tab"]', 'Preview')
+  clickElement('button[aria-label="Full screen"]')
+  return { session, render }
+}
+
 afterEach(() => {
   if (root !== null) {
     act(() => root?.unmount())
     root = null
   }
   container.remove()
+  delete document.documentElement.dataset['agentWatchDesktop']
   titleReadsBySessionId.clear()
   vi.unstubAllGlobals()
 })
@@ -320,4 +481,257 @@ it('keeps unchanged inbox rows from AppWorkspace from rendering on feed updates'
     changedRowRendered: true,
     renderedSessionTitles: ['Unchanged title', 'Updated title'],
   })
+})
+
+it('returns to Conversation when a message link is opened from a web UI tab', async () => {
+  const session = makeSession('fixture-session', 'Fixture session')
+  session.webUis = [{ name: 'Preview', url: 'http://127.0.0.1:49321/' }]
+  const linkedMessage: ChatItem = {
+    type: 'assistant',
+    text: '[Open message](?session=fixture-session&message=fixture-message)',
+  }
+  stubConversationServer([linkedMessage])
+  const onMessageNavigation =
+    vi.fn<(sessionId: string, messageId: string) => void>()
+  container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+
+  act(() => {
+    root?.render(
+      <WorkspaceProbe
+        sessions={[session]}
+        selectedSession={session}
+        closeDoneSessions={() => Promise.resolve()}
+        onMessageNavigation={onMessageNavigation}
+      />,
+    )
+  })
+
+  await vi.waitFor(() => {
+    expect(
+      container.querySelector('a[href*="message=fixture-message"]'),
+    ).not.toBeNull()
+  })
+  const previewTab = Array.from(
+    container.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
+  ).find((tab) => tab.textContent === 'Preview')
+  if (previewTab === undefined) throw new Error('Expected the Preview tab')
+  act(() => {
+    previewTab.click()
+  })
+  const messageLink = container.querySelector<HTMLAnchorElement>(
+    'a[href*="message=fixture-message"]',
+  )
+  if (messageLink === null) throw new Error('Expected the message link')
+  act(() => {
+    messageLink.dispatchEvent(
+      new MouseEvent('click', { bubbles: true, cancelable: true }),
+    )
+  })
+
+  await vi.waitFor(() => {
+    const conversationTab = container.querySelector<HTMLButtonElement>(
+      '[role="tab"][aria-selected="true"]',
+    )
+    expect(conversationTab?.textContent).toBe('Conversation')
+  })
+  const snapshot = JSON.stringify({
+    selectedTab: container.querySelector<HTMLButtonElement>(
+      '[role="tab"][aria-selected="true"]',
+    )?.textContent,
+    messageNavigations: onMessageNavigation.mock.calls,
+  })
+  expect(snapshot).toBe(
+    '{"selectedTab":"Conversation","messageNavigations":[["fixture-session","fixture-message"]]}',
+  )
+})
+
+it.each([
+  {
+    layout: 'desktop',
+    isMobile: false,
+    width: 1280,
+    height: 800,
+    button: 32,
+    icon: 15,
+  },
+  {
+    layout: 'phone',
+    isMobile: true,
+    width: 390,
+    height: 844,
+    button: 44,
+    icon: 20,
+  },
+])(
+  'fills the $layout screen with a web UI without reloading it',
+  async ({ isMobile, width, height, button, icon }) => {
+    await page.viewport(width, height)
+    const session = makeSession('fixture-session', 'Fixture session')
+    session.webUis = [{ name: 'Preview', url: 'about:blank' }]
+    stubConversationServer([])
+    container = document.createElement('div')
+    document.body.append(container)
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <WorkspaceProbe
+          isMobile={isMobile}
+          sessions={[session]}
+          selectedSession={session}
+          closeDoneSessions={() => Promise.resolve()}
+        />,
+      )
+    })
+    clickElement('[role="tab"]', 'Preview')
+    const opened = requireWebUi()
+    opened.document.body.textContent = 'unsent note'
+    const webUiState = () => {
+      const current = requireWebUi()
+      return {
+        controlSizes: ['button', 'button svg'].map((selector) => {
+          const box = current.pane
+            .querySelector(selector)
+            ?.getBoundingClientRect()
+          return [box?.width, box?.height]
+        }),
+        sameFrame: current.frame === opened.frame,
+        typed: current.document.body.textContent,
+      }
+    }
+
+    const enterAndExit = () => {
+      clickElement('button[aria-label="Full screen"]')
+      act(() => {
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', { altKey: true, code: 'Digit1' }),
+        )
+      })
+      const fullScreen = { ...screenAroundWebUi(), ...webUiState() }
+      clickElement('button[aria-label="Exit full screen"]')
+      return { fullScreen, inTab: { ...screenAroundWebUi(), ...webUiState() } }
+    }
+
+    expect(enterAndExit()).toEqual({
+      fullScreen: {
+        webUiCoversScreen: true,
+        restIsReachable: false,
+        selectedTab: 'Preview',
+        sameFrame: true,
+        typed: 'unsent note',
+        controlSizes: [
+          [button, button],
+          [icon, icon],
+        ],
+      },
+      inTab: {
+        webUiCoversScreen: false,
+        restIsReachable: true,
+        selectedTab: 'Preview',
+        sameFrame: true,
+        typed: 'unsent note',
+        controlSizes: [
+          [button, button],
+          [icon, icon],
+        ],
+      },
+    })
+  },
+)
+
+it('does not restore the full screen when the web UI is registered again', async () => {
+  await page.viewport(1280, 800)
+  const { session, render } = openFullScreenWebUi()
+
+  const registerAgain = () => {
+    render({ ...session, webUis: [] })
+    const removed = {
+      webUi: container.querySelector('.web-ui-pane') !== null,
+      conversationActive: container.querySelector<HTMLElement>(
+        '.conversation-pane-body',
+      )?.dataset['active'],
+    }
+    render()
+    clickElement('[role="tab"]', 'Preview')
+    return { removed, registeredAgain: screenAroundWebUi() }
+  }
+
+  expect(registerAgain()).toEqual({
+    removed: { webUi: false, conversationActive: 'true' },
+    registeredAgain: {
+      webUiCoversScreen: false,
+      restIsReachable: true,
+      selectedTab: 'Preview',
+    },
+  })
+})
+
+it('lets the desktop app move the window by the full screen top row', async () => {
+  await page.viewport(1280, 800)
+  document.documentElement.dataset['agentWatchDesktop'] = 'true'
+  openFullScreenWebUi()
+
+  const topRow = () => {
+    const { pane } = requireWebUi()
+    const style = (selector: string) => {
+      const element = pane.querySelector(selector)
+      if (element === null) throw new Error(`Expected ${selector}`)
+      return getComputedStyle(element)
+    }
+    const region = (computed: CSSStyleDeclaration) =>
+      computed.getPropertyValue('-webkit-app-region')
+    return {
+      pane: region(getComputedStyle(pane)),
+      header: region(style('.web-ui-pane-header')),
+      link: region(style('a')),
+      button: region(style('button')),
+      // Clear of the window buttons at the top left.
+      headerPaddingLeft: style('.web-ui-pane-header').paddingLeft,
+    }
+  }
+  expect(topRow()).toEqual({
+    pane: 'no-drag',
+    header: 'drag',
+    link: 'no-drag',
+    button: 'no-drag',
+    headerPaddingLeft: '72px',
+  })
+})
+
+it('shows the Later menu above the full screen web UI', async () => {
+  await page.viewport(1280, 800)
+  const { session, render } = openFullScreenWebUi()
+  render(session, session)
+
+  const topLayerAt = (x: number, y: number) =>
+    document
+      .elementFromPoint(x, y)
+      ?.closest('.later-menu, .later-menu-overlay, .web-ui-pane')?.className
+  const laterMenuLayers = () => ({
+    center: topLayerAt(640, 400),
+    outsideMenu: topLayerAt(1, 1),
+  })
+  expect(laterMenuLayers()).toEqual({
+    center: 'later-menu',
+    outsideMenu: 'later-menu-overlay',
+  })
+})
+
+it('opens the Inbox filter by key only outside the full screen', async () => {
+  await page.viewport(1280, 800)
+  openFullScreenWebUi()
+  const pressSlash = () => {
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '/' }))
+    })
+    return container.querySelector('.inbox-filter-dialog') !== null
+  }
+
+  const openedByKey = () => {
+    const inFullScreen = pressSlash()
+    clickElement('button[aria-label="Exit full screen"]')
+    return { inFullScreen, inTab: pressSlash() }
+  }
+  expect(openedByKey()).toEqual({ inFullScreen: false, inTab: true })
 })

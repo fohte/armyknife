@@ -180,12 +180,14 @@ it('updates running task elapsed labels from the shared clock', async () => {
               kind: 'background_task',
             },
           ]}
+          openTaskId={null}
+          onToggleTask={() => undefined}
         />
       </BackgroundTaskElapsedStartedAtProvider>,
     )
   })
   const before = Array.from(
-    container.querySelectorAll('.running-task-elapsed'),
+    container.querySelectorAll('.running-tasks-panel .session-info-row-meta'),
     (label) => label.textContent,
   )
 
@@ -196,7 +198,7 @@ it('updates running task elapsed labels from the shared clock', async () => {
   const snapshot = () => ({
     before,
     after: Array.from(
-      container.querySelectorAll('.running-task-elapsed'),
+      container.querySelectorAll('.running-tasks-panel .session-info-row-meta'),
       (label) => label.textContent,
     ),
   })

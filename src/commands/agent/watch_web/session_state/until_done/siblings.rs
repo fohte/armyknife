@@ -243,7 +243,15 @@ pub(super) async fn has_matching_stop_message(
     tokio::task::spawn_blocking(move || {
         let mut has_matching_event = false;
         let mut sent_request_ids = std::collections::HashSet::new();
-        for data in store::watch_web_later_until_done_events_from(&sessions_dir, &session_id)? {
+        for mut data in store::watch_web_later_until_done_events_from(&sessions_dir, &session_id)? {
+            // Pull requests saved without a condition waited for a merge.
+            for target in &mut data.targets {
+                target.condition = target.condition.or_else(|| {
+                    store::WatchWebTargetCondition::for_merge_wait(
+                        target.kind == store::WatchWebWaitTargetKind::GithubPullRequest,
+                    )
+                });
+            }
             if data.targets == event_targets {
                 has_matching_event = true;
                 sent_request_ids.extend(data.sent_question_request_ids);
@@ -282,4 +290,90 @@ async fn lock_session(
             LaterError::new(StatusCode::INTERNAL_SERVER_ERROR)
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{TimeZone, Utc};
+    use rstest::rstest;
+    use serde_json::json;
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::commands::agent::store::WatchWebTargetCondition;
+
+    const PR_URL: &str = "https://github.com/example-team/sample-repo/pull/23";
+
+    fn pull_request(condition: Option<WatchWebTargetCondition>) -> store::WatchWebWaitTarget {
+        store::WatchWebWaitTarget {
+            id: PR_URL.to_owned(),
+            kind: store::WatchWebWaitTargetKind::GithubPullRequest,
+            reference: PR_URL.to_owned(),
+            title: "Fixture pull request".to_owned(),
+            url: Some(PR_URL.to_owned()),
+            state: "waiting".to_owned(),
+            condition,
+        }
+    }
+
+    #[rstest]
+    #[case::saved_without_condition(None, true)]
+    #[case::saved_for_merge(Some(WatchWebTargetCondition::Merged), true)]
+    #[case::saved_for_approval(Some(WatchWebTargetCondition::Approved), false)]
+    #[tokio::test]
+    async fn matches_the_stop_message_of_the_same_merge_wait(
+        #[case] saved_condition: Option<WatchWebTargetCondition>,
+        #[case] expected: bool,
+    ) {
+        let dir = TempDir::new().expect("temporary sessions directory should be created");
+        let session = serde_json::from_value(json!({
+            "session_id": "fixture-session",
+            "cwd": "/workspace/sample",
+            "status": "stopped",
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z",
+        }))
+        .expect("test session should deserialize");
+        store::save_session_to(dir.path(), &session).expect("test session should save");
+        let set_at = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
+        let targets = [PR_URL.to_owned()];
+        store::set_watch_web_later_after_until_done_in(
+            dir.path(),
+            "fixture-session",
+            "sample-task",
+            &targets,
+            set_at,
+        )
+        .expect("until-done wait should save");
+        store::insert_watch_web_later_until_done_event_from(
+            dir.path(),
+            "fixture-session",
+            "fixture-message",
+            "Later until Fixture pull request",
+            &store::WatchWebActionEventData {
+                targets: vec![pull_request(saved_condition)],
+                set_at,
+                attempted_question_request_ids: Vec::new(),
+                sent_question_request_ids: Vec::new(),
+                recorded_without_delivery: false,
+            },
+        )
+        .expect("stop event should save");
+        let previous_state = store::watch_web_session_state_from(dir.path(), "fixture-session")
+            .expect("session state should load");
+
+        let matched = has_matching_stop_message(
+            dir.path(),
+            "fixture-session",
+            "sample-task",
+            &targets,
+            previous_state.as_ref(),
+            &[pull_request(Some(WatchWebTargetCondition::Merged))],
+            &[],
+        )
+        .await
+        .expect("stop events should load");
+
+        assert_eq!(matched, expected);
+    }
 }

@@ -44,7 +44,7 @@ function laterGroupTarget(
     href: untilDoneTargetHref(target),
     reference: disambiguatedReference,
     title: target.title,
-    state: 'Waiting',
+    state: target.condition === 'approved' ? 'Waiting for approval' : 'Waiting',
   }
 }
 
@@ -88,10 +88,12 @@ export function InboxLaterContent({
             group.sessions.some((session) => session.id === selectedId),
         )?.id ??
         null)
-  const referenceCounts = new Map<string, number>()
-  for (const group of groups) {
-    const reference = untilDoneTargetReference(group.target)
-    referenceCounts.set(reference, (referenceCounts.get(reference) ?? 0) + 1)
+  // Counted by target, so that two groups of one pull request do not count twice.
+  const targetIdsByReference = new Map<string, Set<string>>()
+  for (const { target } of groups) {
+    const reference = untilDoneTargetReference(target)
+    const targetIds = targetIdsByReference.get(reference) ?? new Set<string>()
+    targetIdsByReference.set(reference, targetIds.add(target.id))
   }
 
   return (
@@ -118,7 +120,8 @@ export function InboxLaterContent({
             key={group.id}
             target={laterGroupTarget(
               group.target,
-              referenceCounts.get(untilDoneTargetReference(group.target)) ?? 1,
+              targetIdsByReference.get(untilDoneTargetReference(group.target))
+                ?.size ?? 1,
             )}
             sessionCount={`${String(group.sessions.length)} session${group.sessions.length === 1 ? '' : 's'}`}
             open={!collapsedGroupIds.has(group.id)}

@@ -14,6 +14,7 @@ use super::messages::{self, QueuedPromptDelivery};
 use super::resume::{
     PendingSessionResumes, RESUME_START_TIMEOUT, ResumeStartupStatus, is_awaiting_session_start,
 };
+use crate::shared::file_lock::LockedFile;
 
 pub(in crate::commands::agent::watch_web) struct UntilDoneContinuation<'a> {
     pub(in crate::commands::agent::watch_web) sessions_dir: &'a Path,
@@ -29,7 +30,7 @@ pub(in crate::commands::agent::watch_web) struct UntilDoneContinuation<'a> {
 
 pub(in crate::commands::agent::watch_web) async fn continue_until_done(
     continuation: UntilDoneContinuation<'_>,
-) -> Result<Option<(DateTime<Utc>, OwnedMutexGuard<()>, std::fs::File)>> {
+) -> Result<Option<(DateTime<Utc>, OwnedMutexGuard<()>, LockedFile)>> {
     let UntilDoneContinuation {
         sessions_dir,
         session_action_locks,

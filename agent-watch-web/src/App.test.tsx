@@ -37,7 +37,8 @@ vi.mock('#components/use-session-work-type', async () => {
   return { useSessionWorkType: createEmptySessionWorkType }
 })
 
-vi.mock('#session-feed', () => ({
+vi.mock('#session-feed', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('#session-feed')>()),
   startSessionFeed: (
     onSessions: (
       response: unknown,
@@ -265,16 +266,16 @@ const openSessionCases = [
     activation: 'keyboard',
   },
   {
-    target: 'configured work type row',
+    target: 'navigation row',
     selector:
-      '[aria-label="Open Prepare a launch checklist Guides session in Inbox"]',
+      '.repository-nav .nav-row-button:has([title="Prepare a launch checklist"])',
     expectedTitle: 'Prepare a launch checklist',
     activation: 'click',
   },
   {
-    target: 'configured work type row',
+    target: 'navigation row',
     selector:
-      '[aria-label="Open Prepare a launch checklist Guides session in Inbox"]',
+      '.repository-nav .nav-row-button:has([title="Prepare a launch checklist"])',
     expectedTitle: 'Prepare a launch checklist',
     activation: 'keyboard',
   },
@@ -429,7 +430,7 @@ it('keeps a stale result in Activity when the iPhone opens with a hidden tab', (
   expect(actual).toBe('0\nWait failed · PR #42\nReview the example rollout')
 })
 
-it('keeps ended sessions out of Board projects and work-type navigation', () => {
+it('keeps ended sessions out of Board projects and the navigation', () => {
   renderApp()
   publishSessions({
     revision: 1,
@@ -459,13 +460,13 @@ it('keeps ended sessions out of Board projects and work-type navigation', () => 
       container.querySelectorAll<HTMLElement>('.board-project'),
       (project) => project.getAttribute('aria-label'),
     ),
-    workTypeSessionTitles: Array.from(
-      container.querySelectorAll('.work-type-nav .session-title'),
+    navigationTitles: Array.from(
+      container.querySelectorAll('.repository-nav .nav-row-title'),
       (title) => title.textContent,
     ),
   })
 
-  expect(snapshot()).toEqual({ boardProjects: [], workTypeSessionTitles: [] })
+  expect(snapshot()).toEqual({ boardProjects: [], navigationTitles: [] })
 })
 
 it('hides quiet projects by default and lets the filter reveal them', () => {
@@ -651,27 +652,6 @@ it.each(openSessionCases)(
   },
 )
 
-it('omits the work type list when no display labels are configured', () => {
-  renderApp()
-  publishSessions({
-    revision: 1,
-    sessions: [
-      session(
-        'session-guide',
-        'Prepare a launch checklist',
-        'needs_action',
-        8,
-        'sample project',
-        null,
-        [],
-        'release-guide',
-      ),
-    ],
-  })
-
-  expect(container.querySelectorAll('.work-type-nav')).toHaveLength(0)
-})
-
 it('shows configured work-type sessions within the needs-action group', () => {
   setPlatform('MacIntel')
   renderApp()
@@ -716,31 +696,17 @@ it('shows configured work-type sessions within the needs-action group', () => {
   })
 })
 
-it('opens a configured Later session from Nav while Later is collapsed', () => {
+it('opens a Later session from Nav while Later is collapsed', () => {
   renderApp()
   publishSessions({
     revision: 1,
-    sessions: [
-      {
-        ...session(
-          'session-later-guide',
-          'Defer a report',
-          'later',
-          8,
-          'sample project',
-          null,
-          [],
-          'release-guide',
-        ),
-        workTypeNavLabel: 'Guides',
-      },
-    ],
+    sessions: [session('session-later-guide', 'Defer a report', 'later')],
   })
 
   act(() => {
     container
       .querySelector<HTMLButtonElement>(
-        '[aria-label="Open Defer a report Guides session in Inbox"]',
+        '.repository-nav .nav-row-button:has([title="Defer a report"])',
       )
       ?.click()
   })
@@ -979,7 +945,6 @@ it.each([
       {
         ...session('ended-session', 'Ended session'),
         isEnded: true,
-        lastPromptedAt: '2026-01-01T00:00:00Z',
       },
     ],
   })
@@ -992,7 +957,8 @@ it.each([
   ).toEqual([])
 })
 
-it('keeps an ended starred session in Recent instead of Today', () => {
+it('lists an ended starred session in the navigation only while it is open', () => {
+  window.history.replaceState(null, '', '/?session=ended-session')
   renderApp()
   publishSessions({
     revision: 1,
@@ -1001,25 +967,49 @@ it('keeps an ended starred session in Recent instead of Today', () => {
         ...session('ended-session', 'Ended session'),
         isEnded: true,
         isToday: true,
-        lastPromptedAt: '2026-01-01T00:00:00Z',
       },
     ],
   })
 
-  const snapshot = () => ({
-    todayTitles: Array.from(
-      container.querySelectorAll('.today-nav .session-title'),
+  const titles = () =>
+    Array.from(
+      container.querySelectorAll('.agent-watch-nav .nav-row-title'),
       (title) => title.textContent,
-    ),
-    recentTitles: Array.from(
-      container.querySelectorAll('.recent-nav .session-title'),
-      (title) => title.textContent,
-    ),
+    )
+
+  const inInbox = titles()
+  act(() => {
+    dispatchKey(window, 'B', { shiftKey: true })
   })
 
+  const snapshot = () => ({ inInbox, onBoard: titles() })
   expect(snapshot()).toEqual({
-    todayTitles: [],
-    recentTitles: ['Ended session'],
+    inInbox: ['Ended session', 'service', 'Ended session'],
+    onBoard: [],
+  })
+})
+
+it('shades the navigation row on a phone only while the conversation is on screen', () => {
+  renderMobileApp()
+  publishSessions({
+    revision: 1,
+    sessions: [session('session-a', 'First session')],
+  })
+  const shaded = () =>
+    Array.from(
+      container.querySelectorAll('.nav-session-row.is-open .nav-row-title'),
+      (title) => title.textContent,
+    )
+  clickButton('[aria-label="Open navigation"]')
+  const fromInbox = shaded()
+
+  clickButton('.repository-nav .nav-row-button:has([title="First session"])')
+  clickButton('[aria-label="Open navigation"]')
+
+  const snapshot = () => ({ fromInbox, fromConversation: shaded() })
+  expect(snapshot()).toEqual({
+    fromInbox: [],
+    fromConversation: ['First session'],
   })
 })
 
@@ -1088,6 +1078,13 @@ it('reopens the mobile Waiting section when another session is selected', () => 
     visibleTitles: ['First waiting session', 'Second waiting session'],
   })
 })
+
+function readSavedViewNames() {
+  return Array.from(
+    container.querySelectorAll('.inbox-filter-view-name'),
+    (element) => element.textContent,
+  )
+}
 
 function readActiveView() {
   const active = container.querySelector<HTMLButtonElement>(
@@ -3088,7 +3085,7 @@ it('keeps the phone page mounted when an update becomes available', () => {
   })
 })
 
-it('saves a filtered view, restores it, and opens it from navigation', async () => {
+it('saves a filtered view, restores it, and opens it from the filter dialog', async () => {
   renderApp()
   publishSessions({
     revision: 1,
@@ -3162,19 +3159,14 @@ it('saves a filtered view, restores it, and opens it from navigation', async () 
       ),
     ],
   })
-  act(() => {
-    container.querySelector<HTMLButtonElement>('.saved-view-link')?.click()
-  })
+  clickButton('.inbox-filter-open')
+  const savedViewNames = readSavedViewNames()
+  clickButton('.inbox-filter-view-select')
 
   const snapshot = () => ({
     persistedView,
-    savedViewNames: Array.from(
-      container.querySelectorAll('.saved-view-name'),
-      (element) => element.textContent,
-    ),
-    selectedView: container
-      .querySelector<HTMLButtonElement>('.saved-view-link')
-      ?.getAttribute('aria-pressed'),
+    savedViewNames,
+    dialogOpen: container.querySelector('.inbox-filter-dialog') !== null,
     activeView: readActiveView(),
     visibleTitles: readSessionTitles(),
   })
@@ -3182,13 +3174,13 @@ it('saves a filtered view, restores it, and opens it from navigation', async () 
   expect(snapshot()).toEqual({
     persistedView: [{ name: 'Worker reviews', query: 'project:worker' }],
     savedViewNames: ['Worker reviews'],
-    selectedView: 'true',
+    dialogOpen: false,
     activeView: 'Inbox',
     visibleTitles: ['Worker project session'],
   })
 })
 
-it('deletes a saved view from navigation and storage', () => {
+it('deletes a saved view from the filter dialog and storage', () => {
   window.localStorage.setItem(
     'agent-watch-web:saved-inbox-views',
     JSON.stringify([
@@ -3200,69 +3192,17 @@ it('deletes a saved view from navigation and storage', () => {
     ]),
   )
   renderApp()
-  act(() => {
-    container
-      .querySelector<HTMLButtonElement>(
-        '[aria-label="Delete Sample reviews view"]',
-      )
-      ?.click()
-  })
+  clickButton('.inbox-filter-open')
+  clickButton('[aria-label="Delete Sample reviews view"]')
 
   const snapshot = () => ({
-    savedViewItems: container.querySelectorAll('.saved-view-item').length,
+    savedViewNames: readSavedViewNames(),
     storedViews: window.localStorage.getItem(
       'agent-watch-web:saved-inbox-views',
     ),
   })
 
-  expect(snapshot()).toEqual({ savedViewItems: 0, storedViews: '[]' })
-})
-
-it('clears the saved view highlight when the inbox filter changes', () => {
-  window.localStorage.setItem(
-    'agent-watch-web:saved-inbox-views',
-    JSON.stringify([
-      {
-        name: 'Sample reviews',
-        query: 'project:sample-project',
-      },
-    ]),
-  )
-  renderApp()
-  publishSessions({
-    revision: 1,
-    sessions: [
-      session(
-        'session-sample',
-        'Sample project session',
-        'needs_action',
-        8,
-        'sample-project',
-      ),
-    ],
-  })
-  act(() => {
-    container.querySelector<HTMLButtonElement>('.saved-view-link')?.click()
-  })
-  act(() => {
-    container
-      .querySelector<HTMLButtonElement>('[aria-label="Remove Project filter"]')
-      ?.click()
-  })
-
-  const snapshot = () => ({
-    selectedView: container
-      .querySelector<HTMLButtonElement>('.saved-view-link')
-      ?.getAttribute('aria-pressed'),
-    activeView: readActiveView(),
-    filterChips: container.querySelector('.inbox-filter-chips'),
-  })
-
-  expect(snapshot()).toEqual({
-    selectedView: 'false',
-    activeView: 'Inbox',
-    filterChips: null,
-  })
+  expect(snapshot()).toEqual({ savedViewNames: [], storedViews: '[]' })
 })
 
 it('opens saved views from the mobile inbox', () => {
@@ -3293,26 +3233,19 @@ it('opens saved views from the mobile inbox', () => {
   act(() => {
     setMobileViewport(true)
   })
-  act(() => {
-    container
-      .querySelector<HTMLButtonElement>('.mobile-saved-view-link')
-      ?.click()
-  })
+  clickButton('.inbox-filter-open')
+  const viewNames = readSavedViewNames()
+  clickButton('.inbox-filter-view-select')
 
   const snapshot = () => ({
-    viewNames: Array.from(
-      container.querySelectorAll('.mobile-saved-view-name'),
-      (element) => element.textContent,
-    ),
-    selectedView: container
-      .querySelector<HTMLButtonElement>('.mobile-saved-view-link')
-      ?.getAttribute('aria-pressed'),
+    viewNames,
+    sheetOpen: container.querySelector('.inbox-filter-mobile-dialog') !== null,
     visibleTitles: readSessionTitles(),
   })
 
   expect(snapshot()).toEqual({
     viewNames: ['Worker reviews'],
-    selectedView: 'true',
+    sheetOpen: false,
     visibleTitles: ['Worker project session'],
   })
 })
@@ -3351,14 +3284,16 @@ it('reports a failed save without adding the view', async () => {
     await userEvent.keyboard('{Enter}')
   })
 
+  clickButton('.inbox-filter-add')
+
   const snapshot = () => ({
     message: container.querySelector('.load-message.is-error')?.textContent,
-    savedViews: container.querySelectorAll('.saved-view-item').length,
+    savedViewNames: readSavedViewNames(),
   })
 
   expect(snapshot()).toEqual({
     message: 'Could not save the view.',
-    savedViews: 0,
+    savedViewNames: [],
   })
 })
 
@@ -3373,20 +3308,12 @@ it('reports a failed delete and keeps the saved view visible', () => {
   vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
     throw new Error('Storage is unavailable')
   })
-  act(() => {
-    container
-      .querySelector<HTMLButtonElement>(
-        '[aria-label="Delete Sample reviews view"]',
-      )
-      ?.click()
-  })
+  clickButton('.inbox-filter-open')
+  clickButton('[aria-label="Delete Sample reviews view"]')
 
   const snapshot = () => ({
     message: container.querySelector('.load-message.is-error')?.textContent,
-    savedViewNames: Array.from(
-      container.querySelectorAll('.saved-view-name'),
-      (element) => element.textContent,
-    ),
+    savedViewNames: readSavedViewNames(),
     stored: readSavedInboxViews().views.map(({ name, query }) => ({
       name,
       query,
@@ -3551,14 +3478,14 @@ it('restores the desktop navigation width after keyboard resizing', () => {
   })
 
   expect(snapshot()).toEqual({
-    resizedWidth: '250',
-    storedWidth: '250',
-    restoredWidth: '250',
-    navigationPaneWidth: '250px',
+    resizedWidth: '290',
+    storedWidth: '290',
+    restoredWidth: '290',
+    navigationPaneWidth: '290px',
   })
 })
 
-it('shows crit in the mobile status panel without changing desktop layout', () => {
+it('keeps the crit tab available on mobile without changing the desktop layout', () => {
   renderApp()
   publishSessions({
     revision: 1,
@@ -3576,9 +3503,10 @@ it('shows crit in the mobile status panel without changing desktop layout', () =
   })
   act(() => {
     container
-      .querySelector<HTMLButtonElement>('.conversation-status-panel-toggle')
+      .querySelector<HTMLButtonElement>('.conversation-session-info-toggle')
       ?.click()
   })
+  clickButton('#session-view-tab-crit')
   const desktopIframeCount = container.querySelectorAll('iframe').length
   const desktopResizers = Array.from(
     container.querySelectorAll<HTMLElement>('[role="separator"]'),
@@ -3587,13 +3515,13 @@ it('shows crit in the mobile status panel without changing desktop layout', () =
   act(() => {
     setMobileViewport(true)
   })
+  clickButton('#session-view-tab-crit')
 
   const snapshot = () => ({
     guidance: container.querySelector('.mobile-review-note')?.textContent,
     iframeCount: container.querySelectorAll('iframe').length,
-    critButtonCount: container.querySelectorAll(
-      '.mobile-conversation-status-toggle',
-    ).length,
+    infoButtonCount: container.querySelectorAll('.session-heading-info-button')
+      .length,
     resizerCount: container.querySelectorAll('[role="separator"]').length,
     desktopIframeCount,
     desktopResizers,
@@ -3601,13 +3529,12 @@ it('shows crit in the mobile status panel without changing desktop layout', () =
   expect(snapshot()).toEqual({
     guidance: undefined,
     iframeCount: 1,
-    critButtonCount: 1,
+    infoButtonCount: 1,
     resizerCount: 0,
     desktopIframeCount: 1,
     desktopResizers: [
       'Resize navigation and content',
       'Resize session list and conversation',
-      'Resize conversation and status panel',
     ],
   })
 })
@@ -3636,15 +3563,17 @@ it('updates the crit frame when keyboard navigation selects another review', () 
   })
   act(() => {
     container
-      .querySelector<HTMLButtonElement>('.conversation-status-panel-toggle')
+      .querySelector<HTMLButtonElement>('.conversation-session-info-toggle')
       ?.click()
   })
+  clickButton('#session-view-tab-crit')
   const firstSrc = container
     .querySelector<HTMLIFrameElement>('.web-ui-pane iframe')
     ?.getAttribute('src')
   act(() => {
     dispatchKey(window, 'j')
   })
+  clickButton('#session-view-tab-crit')
 
   const snapshot = () => ({
     firstSrc,
@@ -3653,7 +3582,7 @@ it('updates the crit frame when keyboard navigation selects another review', () 
       ?.getAttribute('src'),
     selectedTitle: readSelectedTitle(),
     panelOpen: container
-      .querySelector('.conversation-status-panel-toggle')
+      .querySelector('.conversation-session-info-toggle')
       ?.getAttribute('aria-expanded'),
   })
   expect(snapshot()).toEqual({
@@ -3664,7 +3593,7 @@ it('updates the crit frame when keyboard navigation selects another review', () 
   })
 })
 
-it('auto-collapses the Inbox for the status panel unless manually overridden', () => {
+it('auto-collapses the Inbox for the session info unless manually overridden', () => {
   container.style.width = '1000px'
   container.style.height = '900px'
   renderApp()
@@ -3684,7 +3613,7 @@ it('auto-collapses the Inbox for the status panel unless manually overridden', (
   })
 
   const panelToggle = container.querySelector<HTMLButtonElement>(
-    '.conversation-status-panel-toggle',
+    '.conversation-session-info-toggle',
   )
   act(() => panelToggle?.click())
   const autoCollapsed = container.querySelector(
@@ -3698,28 +3627,9 @@ it('auto-collapses the Inbox for the status panel unless manually overridden', (
   const manuallyExpanded = container.querySelector(
     '.resizable-columns[data-first-collapsed="true"]',
   )
-  const statusPanelSeparator = container.querySelector<HTMLDivElement>(
-    '[aria-label="Resize conversation and status panel"]',
-  )
-  const statusPanelLayout = statusPanelSeparator?.closest('.resizable-columns')
-  const statusPanelPane =
-    statusPanelLayout?.querySelector<HTMLDivElement>(
-      '.resizable-columns-second-pane',
-    ) ?? null
-  const statusPanelSeparatorDisplay =
-    statusPanelSeparator === null
-      ? null
-      : window.getComputedStyle(statusPanelSeparator).display
-  const statusPanelPanePosition =
-    statusPanelPane === null
-      ? null
-      : window.getComputedStyle(statusPanelPane).position
-  const statusPanelPaneWidth = statusPanelPane?.getBoundingClientRect().width
   act(() => {
     container
-      .querySelector<HTMLButtonElement>(
-        '[aria-label="Close session status panel"]',
-      )
+      .querySelector<HTMLButtonElement>('[aria-label="Close session info"]')
       ?.click()
   })
 
@@ -3730,23 +3640,17 @@ it('auto-collapses the Inbox for the status panel unless manually overridden', (
       container.querySelector(
         '.resizable-columns[data-first-collapsed="true"]',
       ) === null,
-    statusPanelSeparatorDisplay,
-    statusPanelPanePosition,
-    statusPanelPaneWidth,
     panelOpen: panelToggle?.getAttribute('aria-expanded'),
   })
   expect(snapshot()).toEqual({
     autoCollapsed: true,
     manuallyExpanded: true,
     staysExpandedAfterClose: true,
-    statusPanelSeparatorDisplay: 'none',
-    statusPanelPanePosition: 'absolute',
-    statusPanelPaneWidth: 300,
     panelOpen: 'false',
   })
 })
 
-it('toggles the Inbox and status panel by keyboard while keeping j and k navigation', () => {
+it('toggles the Inbox and session info by keyboard while keeping j and k navigation', () => {
   renderApp()
   publishSessions({
     revision: 1,
@@ -3784,7 +3688,7 @@ it('toggles the Inbox and status panel by keyboard while keeping j and k navigat
         '.resizable-columns[data-first-collapsed="true"]',
       ) !== null,
     panelOpen: container
-      .querySelector('.conversation-status-panel-toggle')
+      .querySelector('.conversation-session-info-toggle')
       ?.getAttribute('aria-expanded'),
     prevented: [
       collapseEvent?.defaultPrevented,
@@ -3800,7 +3704,7 @@ it('toggles the Inbox and status panel by keyboard while keeping j and k navigat
   })
 })
 
-it('keeps the mobile status panel available when a Review session has no crit URL', () => {
+it('keeps the phone session info available when a Review session has no crit URL', () => {
   renderApp()
   publishSessions({
     revision: 1,
@@ -3821,14 +3725,13 @@ it('keeps the mobile status panel available when a Review session has no crit UR
   const snapshot = () => ({
     guidance: container.querySelector('.mobile-review-note')?.textContent,
     iframeCount: container.querySelectorAll('iframe').length,
-    statusToggleCount: container.querySelectorAll(
-      '.mobile-conversation-status-toggle',
-    ).length,
+    infoButtonCount: container.querySelectorAll('.session-heading-info-button')
+      .length,
   })
   expect(snapshot()).toEqual({
     guidance: undefined,
     iframeCount: 0,
-    statusToggleCount: 1,
+    infoButtonCount: 1,
   })
 })
 
@@ -4716,51 +4619,6 @@ it('returns to Inbox after selecting Inbox from a mobile conversation', () => {
   })
 })
 
-it('returns to Inbox after selecting a saved view from a mobile conversation', () => {
-  window.localStorage.setItem(
-    'agent-watch-web:saved-inbox-views',
-    JSON.stringify([{ name: 'Worker reviews', query: 'project:worker' }]),
-  )
-  renderMobileApp()
-  publishSessions({
-    revision: 1,
-    sessions: [
-      session(
-        'session-sample',
-        'Sample project session',
-        'needs_action',
-        8,
-        'sample',
-      ),
-      session(
-        'session-worker',
-        'Worker project session',
-        'needs_action',
-        8,
-        'worker',
-      ),
-    ],
-  })
-  clickButton('[data-session-row]')
-  clickButton('.mobile-conversation-nav-toggle')
-  clickButton('.mobile-nav-drawer .saved-view-link')
-
-  const snapshot = () => ({
-    conversationVisible:
-      container.querySelector('.conversation-pane[data-mobile="true"]') !==
-      null,
-    selectedView: container
-      .querySelector<HTMLButtonElement>('.mobile-saved-view-link')
-      ?.getAttribute('aria-pressed'),
-    visibleTitles: readSessionTitles(),
-  })
-  expect(snapshot()).toEqual({
-    conversationVisible: false,
-    selectedView: 'true',
-    visibleTitles: ['Worker project session'],
-  })
-})
-
 it('returns focus to the navigation button after closing a mobile conversation drawer', async () => {
   renderMobileApp()
   publishSessions({
@@ -4859,55 +4717,7 @@ it('closes the mobile navigation when its backdrop is clicked', async () => {
   expect(drawer.open).toEqual(false)
 })
 
-it('closes the mobile navigation after selecting a saved view', () => {
-  window.localStorage.setItem(
-    'agent-watch-web:saved-inbox-views',
-    JSON.stringify([{ name: 'Worker reviews', query: 'project:worker' }]),
-  )
-  renderMobileApp()
-  publishSessions({
-    revision: 1,
-    sessions: [
-      session(
-        'session-sample',
-        'Sample project session',
-        'needs_action',
-        8,
-        'sample',
-      ),
-      session(
-        'session-worker',
-        'Worker project session',
-        'needs_action',
-        8,
-        'worker',
-      ),
-    ],
-  })
-  clickButton('[aria-label="Open navigation"]')
-  act(() => {
-    container
-      .querySelector<HTMLButtonElement>('.mobile-nav-drawer .saved-view-link')
-      ?.click()
-  })
-
-  const snapshot = () => ({
-    drawerClosed:
-      container.querySelector<HTMLDialogElement>('.mobile-nav-drawer')?.open !==
-      true,
-    selectedView: container
-      .querySelector<HTMLButtonElement>('.mobile-saved-view-link')
-      ?.getAttribute('aria-pressed'),
-    visibleTitles: readSessionTitles(),
-  })
-  expect(snapshot()).toEqual({
-    drawerClosed: true,
-    selectedView: 'true',
-    visibleTitles: ['Worker project session'],
-  })
-})
-
-it('closes the mobile navigation after opening a session from a work type', () => {
+it('closes the mobile navigation after opening a session from its repository', () => {
   renderMobileApp()
   publishSessions({
     revision: 1,
@@ -4917,7 +4727,7 @@ it('closes the mobile navigation after opening a session from a work type', () =
   act(() => {
     container
       .querySelector<HTMLButtonElement>(
-        '[aria-label="Open Prepare a launch checklist Guides session in Inbox"]',
+        '.repository-nav .nav-row-button:has([title="Prepare a launch checklist"])',
       )
       ?.click()
   })
@@ -8188,8 +7998,8 @@ it('renders candidate metadata and saves selected wait references', async () => 
   )
   expect(candidateRows).toEqual([
     {
-      title: '#43 Complete a sample dependency',
-      detail: 'tq task · P1 · subtask of #48 · waits until it is closed',
+      title: 'tq-43 Complete a sample dependency',
+      detail: 'tq task · P1 · subtask of tq-48 · waits until it is closed',
     },
     {
       title: 'issue #29 Track a sample concern',
@@ -8392,8 +8202,8 @@ it('omits same-task sessions from search and counts task-wide Later sessions', a
     (line) => line.textContent,
   )
   expect(summary).toEqual([
-    'Waits until tq #43 is closed',
-    'Saved on tq #41, so all 3 of its sessions go to Later.',
+    'Waits until tq-43 is closed',
+    'Saved on tq-41, so all 3 of its sessions go to Later.',
   ])
 })
 
@@ -8555,7 +8365,21 @@ it('omits resolved work and done sessions from WaitPalette candidates', async ()
   })
 })
 
-it('shows task matches after the WaitPalette search debounce', async () => {
+it.each([
+  {
+    name: 'a title word',
+    typed: 'sample',
+    requested: 'sample',
+    found: ['tq-44 Find a sample task'],
+  },
+  {
+    name: 'the displayed task number',
+    typed: 'tq-44',
+    requested: '44',
+    found: ['tq-44 Find a sample task'],
+  },
+  { name: 'the number prefix alone', typed: 'tq', requested: 'tq', found: [] },
+])('shows the WaitPalette task match for $name', async (query) => {
   const candidates = {
     related: [],
     search: [
@@ -8565,6 +8389,7 @@ it('shows task matches after the WaitPalette search debounce', async () => {
         title: 'Find a sample task',
         state: 'todo',
         isResolved: false,
+        number: 44,
       },
     ],
   }
@@ -8617,7 +8442,7 @@ it('shows task matches after the WaitPalette search debounce', async () => {
   )?.set
   if (valueSetter === undefined) throw new Error('Input value setter not found')
   await act(async () => {
-    Reflect.apply(valueSetter, input, ['sample'])
+    Reflect.apply(valueSetter, input, [query.typed])
     input.dispatchEvent(new Event('input', { bubbles: true }))
     await new Promise<void>((resolve) => window.setTimeout(resolve, 200))
     await flushAsyncState()
@@ -8633,10 +8458,10 @@ it('shows task matches after the WaitPalette search debounce', async () => {
       .filter((url) => url.includes('/wait-candidates')),
   })
   expect(snapshot()).toEqual({
-    candidateTitles: ['Find a sample task'],
+    candidateTitles: query.found,
     requests: [
       '/api/sessions/session-a/wait-candidates',
-      '/api/sessions/session-a/wait-candidates?q=sample',
+      `/api/sessions/session-a/wait-candidates?q=${query.requested}`,
     ],
   })
 })
@@ -11059,11 +10884,16 @@ it('advances elapsed time for all rows with one shared timer', async () => {
   })
 
   expect(snapshot()).toEqual({
-    before: ['8s', '30s'],
-    afterFirstTick: ['9s', '31s'],
-    tickMutationTargets: ['session-age', 'session-age'],
-    afterUpdate: ['9s', '31s'],
-    afterSecondTick: ['10s', '32s'],
+    before: ['8s', '30s', '8s', '30s'],
+    afterFirstTick: ['9s', '31s', '9s', '31s'],
+    tickMutationTargets: [
+      'session-age',
+      'session-age',
+      'session-age',
+      'session-age',
+    ],
+    afterUpdate: ['9s', '31s', '9s', '31s'],
+    afterSecondTick: ['10s', '32s', '10s', '32s'],
     intervalCount: 1,
   })
 })
@@ -11114,8 +10944,8 @@ it('resets elapsed time only for sessions changed by a feed update', async () =>
   })
 
   expect(snapshot()).toEqual({
-    afterUpdate: ['20s', '31s'],
-    afterTick: ['21s', '33s'],
+    afterUpdate: ['20s', '31s', '20s', '31s'],
+    afterTick: ['21s', '33s', '21s', '33s'],
   })
 })
 
@@ -11461,5 +11291,375 @@ it('answers an Inbox question with its request ID and selected answer', async ()
         body: null,
       },
     ],
+  })
+})
+
+const closedSessionId = '44444444-4444-4444-8444-444444444444'
+
+function closedSession(): Session {
+  return {
+    ...session(closedSessionId, 'Closed session', 'done'),
+    isEnded: true,
+    isClosed: true,
+  }
+}
+
+// The current session mentions the closed one in its conversation.
+function mockReferencedSessionFetch(
+  referenced: Session[],
+  // The lookup is answered once this resolves.
+  answered: Promise<void> = Promise.resolve(),
+) {
+  vi.stubGlobal('fetch', (input: RequestInfo | URL) => {
+    const path = requestPath(input)
+    const closed = path.startsWith(`/api/sessions/${closedSessionId}/`)
+    if (path === '/api/references') {
+      return answered.then(() => mockJsonResponse({ sessions: referenced }))
+    }
+    if (path.endsWith('/messages')) {
+      return Promise.resolve(
+        mockJsonResponse({
+          messages: [
+            {
+              type: 'assistant',
+              text: closed ? 'Rotated the logs.' : `Ask ${closedSessionId}`,
+            },
+          ],
+          backgroundTasks: [],
+          start: 0,
+          total: 1,
+          hasUnansweredProposal: false,
+          activeQuestionIndex: null,
+        }),
+      )
+    }
+    if (path.endsWith('/actions')) {
+      return Promise.resolve(
+        mockJsonResponse({
+          message: !closed,
+          answerQuestion: false,
+          interrupt: !closed,
+          openInTerminal: !closed,
+          rewind: false,
+        }),
+      )
+    }
+    return new Promise(() => undefined)
+  })
+}
+
+async function settleReferencedSession() {
+  for (let index = 0; index < 3; index += 1) await flushAppUpdates()
+}
+
+function clickClosedSessionLink() {
+  const link = container.querySelector<HTMLAnchorElement>(
+    '.chat-assistant-message a',
+  )
+  if (link === null) throw new Error('Expected a link to the closed session')
+  act(() => {
+    link.click()
+  })
+}
+
+function readOpenConversation() {
+  return {
+    title: container.querySelector('.conversation-pane h1')?.textContent,
+    ended:
+      container.querySelector('.conversation-ended-title')?.textContent ?? null,
+    listedTitles: readSessionTitles(),
+    url: window.location.search,
+  }
+}
+
+const currentSessions = () => ({
+  revision: 1,
+  sessions: [session('session-a', 'Current session')],
+})
+
+it('opens a closed session named in the URL without listing it', async () => {
+  window.history.replaceState(null, '', `?session=${closedSessionId}`)
+  mockReferencedSessionFetch([closedSession()])
+  renderApp()
+  publishSessions(currentSessions())
+  await settleReferencedSession()
+
+  expect(readOpenConversation()).toEqual({
+    title: 'Closed session',
+    ended: 'This session has ended',
+    listedTitles: ['Current session'],
+    url: `?session=${closedSessionId}`,
+  })
+})
+
+it('selects the first session when the ID in the URL has no record', async () => {
+  window.history.replaceState(null, '', `?session=${closedSessionId}`)
+  mockReferencedSessionFetch([])
+  renderApp()
+  publishSessions(currentSessions())
+  await settleReferencedSession()
+
+  expect(readOpenConversation()).toEqual({
+    title: 'Current session',
+    ended: null,
+    listedTitles: ['Current session'],
+    url: '?session=session-a',
+  })
+})
+
+it('opens a closed session from a link in a conversation', async () => {
+  mockReferencedSessionFetch([closedSession()])
+  renderApp()
+  publishSessions(currentSessions())
+  await settleReferencedSession()
+  clickClosedSessionLink()
+  await settleReferencedSession()
+
+  expect(readOpenConversation()).toEqual({
+    title: 'Closed session',
+    ended: 'This session has ended',
+    listedTitles: ['Current session'],
+    url: `?session=${closedSessionId}`,
+  })
+})
+
+// The Inbox leaves out ended sessions, whatever their category.
+it('opens a listed session that ended while it awaited an answer', async () => {
+  mockReferencedSessionFetch([])
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      session('session-a', 'Current session'),
+      { ...session(closedSessionId, 'Ended session'), isEnded: true },
+    ],
+  })
+  await settleReferencedSession()
+  clickClosedSessionLink()
+  await settleReferencedSession()
+
+  expect(readOpenConversation()).toEqual({
+    title: 'Ended session',
+    ended: 'This session has ended',
+    listedTitles: ['Current session'],
+    url: `?session=${closedSessionId}`,
+  })
+})
+
+it('opens a closed session clicked during its lookup once the lookup ends', async () => {
+  let answerLookup: () => void = () => undefined
+  mockReferencedSessionFetch(
+    [closedSession()],
+    new Promise<void>((resolve) => {
+      answerLookup = resolve
+    }),
+  )
+  renderApp()
+  publishSessions(currentSessions())
+  await settleReferencedSession()
+  clickClosedSessionLink()
+  await settleReferencedSession()
+  const urlBeforeAnswer = window.location.search
+
+  answerLookup()
+  await settleReferencedSession()
+
+  const getActual = () => ({ urlBeforeAnswer, after: readOpenConversation() })
+  expect(getActual()).toEqual({
+    urlBeforeAnswer: '?session=session-a',
+    after: {
+      title: 'Closed session',
+      ended: 'This session has ended',
+      listedTitles: ['Current session'],
+      url: `?session=${closedSessionId}`,
+    },
+  })
+})
+
+it('stays on a session chosen while a clicked closed session is looked up', async () => {
+  let answerLookup: () => void = () => undefined
+  mockReferencedSessionFetch(
+    [closedSession()],
+    new Promise<void>((resolve) => {
+      answerLookup = resolve
+    }),
+  )
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      session('session-a', 'Current session'),
+      session('session-b', 'Other session'),
+    ],
+  })
+  await settleReferencedSession()
+  clickClosedSessionLink()
+  const rows =
+    container.querySelectorAll<HTMLButtonElement>('[data-session-row]')
+  act(() => {
+    rows[1]?.click()
+  })
+
+  answerLookup()
+  await settleReferencedSession()
+
+  expect(readOpenConversation()).toEqual({
+    title: 'Other session',
+    ended: null,
+    listedTitles: ['Current session', 'Other session'],
+    url: '?session=session-b&screen=conversation',
+  })
+})
+
+function readPhoneScreen() {
+  return {
+    screen: container
+      .querySelector('.agent-watch-shell')
+      ?.getAttribute('data-mobile-screen'),
+    title: container.querySelector('.conversation-pane h1')?.textContent,
+    url: window.location.search,
+  }
+}
+
+it('opens the conversation of a closed session named in the URL on a phone', async () => {
+  window.history.replaceState(null, '', `?session=${closedSessionId}`)
+  mockReferencedSessionFetch([closedSession()])
+  renderMobileApp()
+  publishSessions(currentSessions())
+  await settleReferencedSession()
+
+  expect(readPhoneScreen()).toEqual({
+    screen: 'conversation',
+    title: 'Closed session',
+    url: `?session=${closedSessionId}&screen=conversation`,
+  })
+})
+
+it.each([
+  {
+    name: 'opens the conversation of a listed ended session named in the URL on a phone',
+    isEnded: true,
+    expected: {
+      screen: 'conversation',
+      title: 'Listed session',
+      url: `?session=${closedSessionId}&screen=conversation`,
+    },
+  },
+  {
+    name: 'stays on the Inbox for a listed running session named in the URL on a phone',
+    isEnded: false,
+    expected: {
+      screen: 'inbox',
+      title: undefined,
+      url: `?session=${closedSessionId}`,
+    },
+  },
+])('$name', async ({ isEnded, expected }) => {
+  window.history.replaceState(null, '', `?session=${closedSessionId}`)
+  mockReferencedSessionFetch([])
+  renderMobileApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      session('session-a', 'Current session'),
+      { ...session(closedSessionId, 'Listed session'), isEnded },
+    ],
+  })
+  await settleReferencedSession()
+
+  expect(readPhoneScreen()).toEqual(expected)
+})
+
+it('offers no listed-only action for a closed session until it is listed again', async () => {
+  window.history.replaceState(null, '', `?session=${closedSessionId}`)
+  mockReferencedSessionFetch([
+    { ...closedSession(), vibeMode: { mode: 'disabled' } },
+  ])
+  const fetcher = vi.fn(window.fetch.bind(window))
+  vi.stubGlobal('fetch', fetcher)
+  renderApp()
+  publishSessions(currentSessions())
+  await settleReferencedSession()
+  act(() => {
+    dispatchKey(window, 'l')
+    dispatchKey(window, 'e')
+  })
+  await settleReferencedSession()
+
+  const readHeader = () => ({
+    star: container.querySelector('.conversation-today-toggle') !== null,
+    vibe: container.querySelector('.vibe-control-trigger') !== null,
+    close: container.querySelector('.conversation-close') !== null,
+  })
+  const unlisted = {
+    header: readHeader(),
+    laterMenu: document.querySelector('.later-menu') !== null,
+    requests: fetcher.mock.calls
+      .map(([input]) => requestPath(input))
+      .filter(
+        (path) =>
+          path === '/api/sessions/later-options' || path.endsWith('/close'),
+      ),
+  }
+  publishSessions({
+    revision: 2,
+    sessions: [
+      ...currentSessions().sessions,
+      {
+        ...session(closedSessionId, 'Resumed session', 'done'),
+        vibeMode: { mode: 'disabled' },
+      },
+    ],
+  })
+  await settleReferencedSession()
+
+  const getActual = () => ({ unlisted, listed: readHeader() })
+  expect(getActual()).toEqual({
+    unlisted: {
+      header: { star: false, vibe: false, close: false },
+      laterMenu: false,
+      requests: [],
+    },
+    listed: { star: true, vibe: true, close: true },
+  })
+})
+
+it('shows the saved title of a closed session in its heading and links', async () => {
+  const referenced = [closedSession()]
+  mockReferencedSessionFetch(referenced)
+  const fetchReferenced = window.fetch.bind(window)
+  vi.stubGlobal('fetch', (input: RequestInfo | URL) => {
+    if (requestPath(input) !== `/api/sessions/${closedSessionId}/title`) {
+      return fetchReferenced(input)
+    }
+    referenced[0] = { ...closedSession(), title: 'Renamed session' }
+    return Promise.resolve(mockJsonResponse({ ok: true }))
+  })
+  renderApp()
+  publishSessions(currentSessions())
+  await settleReferencedSession()
+  clickClosedSessionLink()
+  await settleReferencedSession()
+
+  clickButton('[aria-label="Edit session title"]')
+  act(() => {
+    container
+      .querySelector<HTMLFormElement>('.session-title-editor')
+      ?.requestSubmit()
+  })
+  await settleReferencedSession()
+  const heading = readOpenConversation().title
+  clickButton('[data-session-row]')
+  await settleReferencedSession()
+
+  const getActual = () => ({
+    heading,
+    link: container.querySelector(
+      '.chat-assistant-message .reference-link-title',
+    )?.textContent,
+  })
+  expect(getActual()).toEqual({
+    heading: 'Renamed session',
+    link: 'Renamed session',
   })
 })

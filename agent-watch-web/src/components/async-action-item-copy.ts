@@ -189,21 +189,15 @@ export function copyAsyncAction(action: AsyncAction) {
         const target = action.untilDoneTarget ?? 'the waited work'
         return { title: `Wait failed · ${target}` }
       }
-      case 'restartingAll':
-        return {
-          title: 'Restarting all sessions',
-          line: 'Restarting all sessions…',
-        }
+      case 'restartingAll': {
+        const title = action.runningTitle ?? 'Restarting all sessions'
+        return { title, line: `${title}…` }
+      }
       case 'restartedAll':
-        return {
-          title: 'Restarted all sessions',
-          line: 'Restarted all sessions',
-        }
-      case 'restartAllPartial':
-        return {
-          title: 'Restart all completed with failures',
-          line: 'Restart all completed with failures',
-        }
+      case 'restartAllPartial': {
+        const title = action.title ?? 'Restarted all sessions'
+        return { title, line: title }
+      }
       case 'restartAllFailed':
         return {
           title: 'Could not restart sessions',

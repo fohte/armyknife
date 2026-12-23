@@ -10,11 +10,13 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::commands::agent::error::CcError;
 use crate::commands::agent::types::{Session, SessionStatus};
+use crate::shared::file_lock::LockedFile;
 
 mod activity;
 mod agent_files;
 mod agent_session_pane_binding;
 mod deferred_stops;
+mod event_subscriptions;
 mod initial_prompt;
 mod initialization;
 mod migration;
@@ -27,7 +29,6 @@ mod proposals;
 mod queued_prompts;
 mod replacements;
 mod resolution_lock;
-mod review_state;
 mod session_closures;
 mod todos;
 mod unreported_stop_checks;
@@ -44,6 +45,9 @@ pub(crate) use agent_session_pane_binding::set_has_parent_agent_process;
 pub(crate) use deferred_stops::{
     DeferredStop, clear_deferred_stop, next_deferred_stop_due, record_deferred_stop,
     take_mature_deferred_stops,
+};
+pub(crate) use event_subscriptions::{
+    event_subscription_ids, forget_event_subscription, record_event_subscription,
 };
 pub(crate) use initial_prompt::{clear_pending_initial_prompt, mark_pending_initial_prompt};
 pub(crate) use one_time_permissions::{
@@ -74,7 +78,7 @@ pub(crate) use proposals::{
 };
 pub(crate) use queued_prompts::{
     WatchWebActionEventData, WatchWebActionEventKind, WatchWebQueuedAttachment,
-    WatchWebQueuedPrompt, WatchWebWaitTarget, WatchWebWaitTargetKind,
+    WatchWebQueuedPrompt, WatchWebTargetCondition, WatchWebWaitTarget, WatchWebWaitTargetKind,
     insert_watch_web_later_until_done_event, record_watch_web_later_until_done_event_delivery,
     watch_web_later_until_done_events,
 };
@@ -88,9 +92,6 @@ pub(crate) use queued_prompts::{
 pub(crate) use replacements::{
     all_unreplaced_sessions, all_unreplaced_sessions_from_connection, resolve_current_session_id,
     save_rewind_sessions, sessions_with_web_ui_registrations_from_connection,
-};
-pub(crate) use review_state::{
-    ReviewState, load_review_state, record_review_editor_state, record_review_state,
 };
 pub(crate) use session_closures::{clear_session_closed, is_session_closed, mark_session_closed};
 #[cfg(test)]
@@ -112,21 +113,22 @@ pub(crate) use until_done::{
 };
 pub(crate) use watch_web_reader::{IncompleteAgentTodo, WatchWebReadStore};
 pub(crate) use web_state::WatchWebSessionState;
+pub(crate) use web_state::{
+    cancel_watch_web_restart_when_idle, has_latest_model_update, mark_latest_model_update_resumed,
+    pending_watch_web_restart_when_idle_session_ids, request_latest_model_update,
+    set_watch_web_compacting, set_watch_web_restart_when_idle, watch_web_restart_when_idle,
+};
 pub(super) use web_state::{
     clear_watch_web_later, clear_watch_web_later_after_back_now, restore_watch_web_later,
     set_watch_web_later, set_watch_web_later_after_until_done, set_watch_web_primary_task,
     set_watch_web_today, watch_web_session_start_generation, watch_web_session_state,
     watch_web_session_states, watch_web_user_marker,
 };
-pub(crate) use web_state::{
-    pending_watch_web_restart_when_idle_session_ids, set_watch_web_compacting,
-    set_watch_web_restart_when_idle, watch_web_restart_when_idle,
-};
 pub(crate) use withdrawal_reason::WithdrawalReason;
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
-pub(super) fn lock_crit_port(sessions_dir: &Path, port: u16) -> Result<fs::File> {
+pub(super) fn lock_crit_port(sessions_dir: &Path, port: u16) -> Result<LockedFile> {
     resolution_lock::lock_file(sessions_dir, "crit-port-locks", &format!("{port}.lock"))
 }
 
@@ -1063,8 +1065,8 @@ mod tests {
         connection
             .execute(
                 "INSERT INTO watch_web_session_state
-                    (session_id, is_today, primary_task_id, watch_web_user_marker, blocker_later_disabled, until_done_task_id, until_done_targets)
-                 VALUES (?1, 1, ?2, ?3, 1, ?4, ?5)",
+                    (session_id, is_today, primary_task_id, watch_web_user_marker, blocker_later_disabled, until_done_task_id, until_done_targets, latest_model_update)
+                 VALUES (?1, 1, ?2, ?3, 1, ?4, ?5, 'requested')",
                 params![previous.session_id, "fixture-task", "fixture-marker", "fixture-task", r#"["fixture-target"]"#],
             )
             .unwrap();
@@ -1091,7 +1093,7 @@ mod tests {
         let connection = open_connection(temp_dir.path()).unwrap();
         let copied_state = connection
             .query_row(
-                "SELECT is_today, primary_task_id, watch_web_user_marker, blocker_later_disabled, until_done_task_id, until_done_targets
+                "SELECT is_today, primary_task_id, watch_web_user_marker, blocker_later_disabled, until_done_task_id, until_done_targets, latest_model_update
                  FROM watch_web_session_state WHERE session_id = ?1",
                 [&forked.session_id],
                 |row| {
@@ -1102,6 +1104,7 @@ mod tests {
                         row.get::<_, bool>(3)?,
                         row.get::<_, Option<String>>(4)?,
                         row.get::<_, Option<String>>(5)?,
+                        row.get::<_, Option<String>>(6)?,
                     ))
                 },
             )
@@ -1135,6 +1138,7 @@ mod tests {
                     true,
                     Some("fixture-task".to_string()),
                     Some(r#"["fixture-target"]"#.to_string()),
+                    Some("requested".to_string()),
                 ),
             ),
         );

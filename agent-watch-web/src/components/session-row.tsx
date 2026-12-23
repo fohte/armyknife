@@ -1,18 +1,13 @@
 import '@vscode/codicons/dist/codicon.css'
 import '#components/session-row.css'
 
-import { Hourglass } from 'lucide-react'
 import { memo } from 'react'
 
 import { BranchLabel, RepositoryLabel } from '#components/repository-label'
 import { useSessionElapsedStartedAt } from '#components/session-elapsed-context'
+import { SessionStatus } from '#components/session-status'
 import { VibeIndicator } from '#components/vibe-indicator'
 import { getPageClockTime } from '#page-clock'
-import { sessionKindIcon } from '#session-kind-label'
-import {
-  sessionRowStatusClassName,
-  sessionRowStatusLabel,
-} from '#session-row-status'
 import { formatLinkedTaskCount } from '#session-task-count'
 import type { Session, SessionTask } from '#types'
 import {
@@ -55,7 +50,7 @@ export type SessionRowData = Pick<
 
 type SessionRowProps = {
   session: SessionRowData
-  density?: 'full' | 'compact' | 'compact-phone'
+  density?: 'full' | 'compact'
   isMobile?: boolean
   showWaitingReason?: boolean
   showAge?: boolean
@@ -109,27 +104,7 @@ function LiveSessionAge({
 }
 
 function taskReference(task: SessionTask) {
-  return `${task.priority === null ? '—' : `P${String(task.priority)}`} #${String(task.number)}`
-}
-
-function statusIcon(session: SessionRowData) {
-  if (session.category === 'waiting') {
-    return <Hourglass aria-hidden="true" size={14} />
-  }
-  if (session.category === 'in_progress') {
-    return <span className="session-row-status-mark" />
-  }
-  if (session.category === 'done') return <span aria-hidden="true">✓</span>
-
-  const kind = session.kind ?? 'Stopped'
-  const Icon = sessionKindIcon(kind)
-  return (
-    <Icon
-      aria-hidden="true"
-      className={`session-row-kind-icon session-row-kind-icon--${kind.toLowerCase()}`}
-      size={14}
-    />
-  )
+  return `${task.priority === null ? '—' : `P${String(task.priority)}`} tq-${String(task.number)}`
 }
 
 export const SessionRow = memo(function SessionRow({
@@ -220,22 +195,7 @@ export const SessionRow = memo(function SessionRow({
         showUntilDoneResult ? session.untilDoneResult?.outcome : undefined
       }
     >
-      {showStatus ? (
-        <span
-          className={sessionRowStatusClassName(session)}
-          role="img"
-          aria-label={sessionRowStatusLabel(session)}
-          title={
-            session.category === 'in_progress'
-              ? 'Working'
-              : session.category === 'waiting'
-                ? 'Waiting'
-                : undefined
-          }
-        >
-          {statusIcon(session)}
-        </span>
-      ) : null}
+      {showStatus ? <SessionStatus session={session} /> : null}
       <span className="session-content">
         <span className="session-title-line">
           <span

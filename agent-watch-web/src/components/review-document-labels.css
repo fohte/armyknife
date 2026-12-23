@@ -1,0 +1,81 @@
+.review-document-label-field {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.review-document-label-field > .review-document-issue-chips {
+  width: 100%;
+}
+
+.review-document-label-field .review-document-issue-add-field--label {
+  width: 120px;
+  border-style: solid;
+  border-color: #3f3f46;
+  padding-inline: 8px;
+  color: #fafafa;
+  background: #0a0a0a;
+}
+
+.review-document-label-field .review-document-issue-add-field--label:focus,
+.review-document-label-field
+  .review-document-issue-add-field--label[aria-expanded='true'] {
+  border-color: #fafafa;
+  outline: none;
+}
+
+.review-document-label-field
+  .review-document-issue-add-field--label::placeholder {
+  color: #8b8b94;
+}
+
+.review-document-label-suggestions {
+  box-sizing: border-box;
+  width: 200px;
+  max-width: 100%;
+  max-height: 248px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 4px 0;
+  border: 1px solid #3f3f46;
+  background: #1f1f1f;
+  box-shadow: 0 12px 36px rgb(0 0 0 / 24%);
+  list-style: none;
+}
+
+.review-document-label-suggestion {
+  display: block;
+  width: 100%;
+  min-height: 30px;
+  border: 0;
+  padding: 0 10px;
+  color: #fafafa;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.review-document-label-suggestion[aria-selected='true'] {
+  background: #2a2a2e;
+}
+
+.session-review-panel[data-size='phone']
+  .review-document-issue-fields
+  .review-document-label-field
+  .review-document-issue-add-field--label {
+  width: 96px;
+  min-width: 0;
+  font-size: 16px;
+}
+
+.session-review-panel[data-size='phone'] .review-document-label-suggestions {
+  max-height: 360px;
+}
+
+.session-review-panel[data-size='phone'] .review-document-label-suggestion {
+  min-height: 44px;
+}

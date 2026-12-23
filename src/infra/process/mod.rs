@@ -444,7 +444,7 @@ fn get_pgid(pid: u32) -> Option<libc::pid_t> {
 /// background-spawn boundary putting the whole detached subtree into one
 /// process group; it doesn't hold if a member calls `setpgid` itself.
 ///
-/// Returns an empty vec if `lsof` or `ps` is unavailable, since without a
+/// Returns an empty vec if `lsof` or the process table is unavailable, since without a
 /// full process snapshot the ancestor chain can't be computed safely.
 pub fn find_pgids_in_path(path: &Path) -> Vec<libc::pid_t> {
     let Some(cwds) = list_process_cwds() else {

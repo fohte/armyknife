@@ -1,0 +1,72 @@
+import { type RefObject, useEffect, useLayoutEffect, useRef } from 'react'
+
+// Puts the comment field and its buttons right above the phone keyboard.
+export function useRevealedField(
+  rootRef: RefObject<HTMLElement | null>,
+  active: boolean,
+) {
+  useEffect(() => {
+    const root = rootRef.current
+    if (!active || root === null) return
+    // Only on a change of size, so that other renders leave the card where the
+    // user scrolled it.
+    const observer = new ResizeObserver(() => {
+      document.activeElement
+        ?.closest('.pending-card-body')
+        ?.scrollIntoView({ block: 'end' })
+    })
+    observer.observe(root)
+    return () => {
+      observer.disconnect()
+    }
+  }, [active, rootRef])
+}
+
+// Opening, going back and closing remove the element that had the focus.
+export function useKeptFocus(
+  rootRef: RefObject<HTMLElement | null>,
+  shown: boolean,
+  itemKey: string | null,
+) {
+  // Stays true when the focused element is removed, which fires no event.
+  const heldRef = useRef(false)
+  const lastItemKeyRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    const track = (event: Event) => {
+      heldRef.current =
+        event.target instanceof Node &&
+        rootRef.current?.contains(event.target) === true
+    }
+    document.addEventListener('focusin', track, true)
+    document.addEventListener('pointerdown', track, true)
+    return () => {
+      document.removeEventListener('focusin', track, true)
+      document.removeEventListener('pointerdown', track, true)
+    }
+  }, [rootRef])
+
+  useLayoutEffect(() => {
+    const previousKey = lastItemKeyRef.current
+    if (itemKey !== null) lastItemKeyRef.current = itemKey
+    const root = rootRef.current
+    const focused = document.activeElement
+    if (
+      !heldRef.current ||
+      root === null ||
+      (focused !== null && focused !== document.body)
+    ) {
+      return
+    }
+    const rows = Array.from(
+      root.querySelectorAll<HTMLElement>('.pending-card-row-trigger'),
+    )
+    const target = !shown
+      ? null
+      : itemKey !== null
+        ? root.querySelector<HTMLElement>('.pending-cards-back')
+        : (rows.find((row) => row.dataset['pendingKey'] === previousKey) ??
+          rows[0])
+    ;(target ?? root.querySelector<HTMLElement>('.pending-cards-line'))?.focus()
+  }, [itemKey, rootRef, shown])
+}

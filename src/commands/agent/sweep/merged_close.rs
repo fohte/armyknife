@@ -3,7 +3,7 @@ use std::future::Future;
 
 use anyhow::Result;
 
-use super::super::session_status::list_sessions_with_bg_run_status;
+use super::super::session_status::list_sessions_with_bg_run_status_with_cleanup;
 use super::super::types::{Session, SessionStatus};
 use crate::infra::git::{GitRepo, github_owner_and_repo};
 use crate::infra::github::{BranchPrQuery, GitHubClient, PrInfo, PrState};
@@ -17,6 +17,17 @@ pub(super) struct MergedSession {
     pr: PrInfo,
 }
 
+/// What one check of the sessions' pull requests did and found.
+#[derive(Debug, Default)]
+pub(super) struct MergedCheck {
+    pub(super) closed: usize,
+    /// For each session GitHub was asked about that is still idle, the URL of
+    /// its pull request if that is open.
+    pub(super) open_prs: HashMap<String, Option<String>>,
+    /// GitHub could not be asked, so the sessions are still to be checked.
+    pub(super) unreached: bool,
+}
+
 pub(super) async fn close_merged_sessions(
     dry_run: bool,
     agent_config: &AgentConfig,
@@ -24,17 +35,19 @@ pub(super) async fn close_merged_sessions(
     close_merged_sessions_with_session_reader(
         dry_run,
         agent_config,
-        list_sessions_with_bg_run_status,
+        list_sessions_with_bg_run_status_with_cleanup,
     )
     .await
+    .map(|check| check.closed)
 }
 
 pub(super) async fn close_merged_sessions_with_session_reader(
     dry_run: bool,
     agent_config: &AgentConfig,
-    mut read_sessions: impl FnMut() -> Result<Vec<Session>>,
-) -> Result<usize> {
-    let sessions = read_sessions()?;
+    mut read_sessions: impl FnMut(bool) -> Result<Vec<Session>>,
+) -> Result<MergedCheck> {
+    let remove_empty_directory = !dry_run;
+    let sessions = read_sessions(remove_empty_directory)?;
 
     let mut queries_by_session = HashMap::new();
     let mut queries = Vec::new();
@@ -55,24 +68,30 @@ pub(super) async fn close_merged_sessions_with_session_reader(
     }
 
     if queries.is_empty() {
-        return Ok(0);
+        return Ok(MergedCheck::default());
     }
 
     let client = match GitHubClient::get() {
         Ok(client) => client,
         Err(error) => {
             tracing::warn!(event = "agent.sweep.github_client_unavailable", error = %error);
-            return Ok(0);
+            return Ok(MergedCheck {
+                unreached: true,
+                ..MergedCheck::default()
+            });
         }
     };
     let prs = match client.get_prs_for_branches_batch(&queries).await {
         Ok(prs) => prs,
         Err(error) => {
             tracing::warn!(event = "agent.sweep.pull_requests_fetch_failed", error = %error);
-            return Ok(0);
+            return Ok(MergedCheck {
+                unreached: true,
+                ..MergedCheck::default()
+            });
         }
     };
-    let latest_sessions = read_sessions()?;
+    let latest_sessions = read_sessions(remove_empty_directory)?;
     let closed = close_merged_sessions_with(
         &latest_sessions,
         &queries_by_session,
@@ -99,7 +118,28 @@ pub(super) async fn close_merged_sessions_with_session_reader(
         }
     }
 
-    Ok(closed.len())
+    Ok(MergedCheck {
+        closed: closed.len(),
+        open_prs: open_prs_of(&latest_sessions, &queries_by_session, &prs, agent_config),
+        unreached: false,
+    })
+}
+
+fn open_prs_of(
+    sessions: &[Session],
+    queries_by_session: &HashMap<String, BranchPrQuery>,
+    prs: &HashMap<(String, String, String), Option<PrInfo>>,
+    agent_config: &AgentConfig,
+) -> HashMap<String, Option<String>> {
+    sessions
+        .iter()
+        .filter(|session| is_close_eligible(session, agent_config, None))
+        .filter_map(|session| {
+            let pr = prs.get(&queries_by_session.get(&session.session_id)?.key())?;
+            let open = pr.as_ref().filter(|pr| pr.state == PrState::Open);
+            Some((session.session_id.clone(), open.map(|pr| pr.url.clone())))
+        })
+        .collect()
 }
 
 fn branch_query_for(session: &Session) -> Option<BranchPrQuery> {
@@ -141,12 +181,14 @@ fn is_close_eligible(
         SessionStatus::Stopped | SessionStatus::Paused
     ) && !session.has_pending_bg_tasks()
         && !session.agent_status.as_ref().is_some_and(|status| {
-            agent_config.status_state(&status.kind) == AgentStatusState::Waiting
-                && status
-                    .set_at
-                    .as_ref()
-                    .zip(merged_at)
-                    .is_some_and(|(set_at, merged_at)| set_at > merged_at)
+            // A session with registered targets has work left once they settle.
+            status.wait.is_some()
+                || agent_config.status_state(&status.kind) == AgentStatusState::Waiting
+                    && status
+                        .set_at
+                        .as_ref()
+                        .zip(merged_at)
+                        .is_some_and(|(set_at, merged_at)| set_at > merged_at)
         })
 }
 
@@ -377,7 +419,38 @@ mod tests {
                     .expect("status timestamp should be valid")
                     .with_timezone(&Utc)
             }),
+            wait: None,
         }
+    }
+
+    #[rstest]
+    #[case::dry_run_preserves_empty_directory(true, false)]
+    #[case::normal_run_cleans_empty_directory(false, true)]
+    #[tokio::test]
+    async fn merged_close_reads_session_status_with_cleanup_matching_run_mode(
+        #[case] dry_run: bool,
+        #[case] expected_remove_empty_directory: bool,
+    ) {
+        let cleanup_modes = RefCell::new(Vec::new());
+        let result = close_merged_sessions_with_session_reader(
+            dry_run,
+            &AgentConfig::default(),
+            |remove_empty_directory| {
+                cleanup_modes.borrow_mut().push(remove_empty_directory);
+                Ok(Vec::new())
+            },
+        )
+        .await;
+
+        assert_eq!(
+            (
+                result
+                    .map(|check| check.closed)
+                    .map_err(|error| error.to_string()),
+                cleanup_modes.into_inner(),
+            ),
+            (Ok(0), vec![expected_remove_empty_directory]),
+        );
     }
 
     #[tokio::test]
@@ -398,7 +471,15 @@ mod tests {
             make_session("waiting-after-merge", SessionStatus::Stopped),
             make_session("waiting-legacy-status", SessionStatus::Stopped),
             make_session("done-agent-status", SessionStatus::Stopped),
+            make_session("notified-of-settled-wait", SessionStatus::Stopped),
         ];
+        sessions[15].agent_status = Some(crate::commands::agent::types::AgentStatus {
+            wait: Some(crate::commands::agent::types::AgentWait {
+                targets: vec![crate::commands::agent::types::WaitTarget::TqTask { number: 1 }],
+                notified: true,
+            }),
+            ..make_agent_status("finished_for_sweep", None)
+        });
         sessions[11].agent_status = Some(make_agent_status(
             "waiting_for_remote",
             Some("2025-12-31T23:59:00Z"),
@@ -481,6 +562,11 @@ mod tests {
             done_query.key(),
             Some(make_merged_pr(19, "2026-01-01T00:00:00Z")),
         );
+        let notified_query = &queries_by_session["notified-of-settled-wait"];
+        prs.insert(
+            notified_query.key(),
+            Some(make_merged_pr(20, "2026-01-01T00:00:00Z")),
+        );
 
         assert_eq!(
             close_merged_sessions_with(
@@ -519,6 +605,58 @@ mod tests {
                     pr: make_merged_pr(19, "2026-01-01T00:00:00Z"),
                 },
             ],
+        );
+    }
+
+    #[rstest]
+    fn reports_the_open_pull_request_of_each_session_still_idle() {
+        let states = [
+            ("stopped-open", SessionStatus::Stopped, Some(PrState::Open)),
+            (
+                "paused-merged",
+                SessionStatus::Paused,
+                Some(PrState::Merged),
+            ),
+            (
+                "stopped-closed",
+                SessionStatus::Stopped,
+                Some(PrState::Closed),
+            ),
+            ("stopped-no-pr", SessionStatus::Stopped, None),
+            ("running-open", SessionStatus::Running, Some(PrState::Open)),
+        ];
+        let sessions: Vec<_> = states
+            .iter()
+            .map(|(id, status, _)| make_session(id, *status))
+            .collect();
+        let queries_by_session: HashMap<_, _> = states
+            .iter()
+            .map(|(id, _, _)| (id.to_string(), make_query(id)))
+            .collect();
+        let prs: HashMap<_, _> = states
+            .iter()
+            .map(|(id, _, state)| {
+                let pr = state.clone().map(|state| make_pr(1, state));
+                (make_query(id).key(), pr)
+            })
+            .collect();
+
+        assert_eq!(
+            open_prs_of(
+                &sessions,
+                &queries_by_session,
+                &prs,
+                &AgentConfig::default()
+            ),
+            HashMap::from([
+                (
+                    "stopped-open".to_string(),
+                    Some("https://github.com/owner/repo/pull/1".to_string())
+                ),
+                ("paused-merged".to_string(), None),
+                ("stopped-closed".to_string(), None),
+                ("stopped-no-pr".to_string(), None),
+            ]),
         );
     }
 

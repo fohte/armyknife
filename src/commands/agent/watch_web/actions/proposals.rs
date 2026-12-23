@@ -96,17 +96,7 @@ pub(super) async fn answer_proposal(
         }
         Some(choice)
     };
-    let choice_label = match choice {
-        Some(choice) => {
-            let choice = u8::try_from(choice)
-                .map_err(|_| ApiError::bad_request("choice is outside the proposal options"))?;
-            Some((
-                char::from(b'A' + choice),
-                body.options[usize::from(choice)].label.as_str(),
-            ))
-        }
-        None => None,
-    };
+    let choice_label = choice.map(|choice| body.options[choice].label.as_str());
     let content =
         proposal_answer_message(seq, &body.title, choice_label, request.comment.as_deref());
     let marker = if session.engine == Engine::Claude {
@@ -176,14 +166,12 @@ pub(super) async fn answer_proposal(
 fn proposal_answer_message(
     seq: i64,
     title: &str,
-    choice_label: Option<(char, &str)>,
+    choice_label: Option<&str>,
     comment: Option<&str>,
 ) -> String {
     let mut content = match choice_label {
-        Some((choice, label)) => format!("Proposal {seq} \"{title}\": chose {choice} ({label})."),
-        None => {
-            format!("Proposal {seq} \"{title}\": none of the options fit. Propose another option.")
-        }
+        Some(label) => format!("proposal-{seq} {title} chose {label}"),
+        None => format!("proposal-{seq} {title}: none of the options fit. Propose another option."),
     };
     if let Some(comment) = comment {
         content.push('\n');

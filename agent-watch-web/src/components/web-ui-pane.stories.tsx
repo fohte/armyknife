@@ -5,13 +5,13 @@ import { WebUiPane } from '#components/web-ui-pane'
 const meta = {
   component: WebUiPane,
   args: {
-    name: 'crit',
-    url: 'http://127.0.0.1:5000/review/sample',
-    onClose: () => undefined,
+    name: 'Preview',
+    url: 'http://127.0.0.1:4100/review/sample',
+    onToggleFullScreen: () => undefined,
   },
   decorators: [
     (Story) => (
-      <div style={{ width: '420px', height: '700px', display: 'flex' }}>
+      <div style={{ width: '760px', height: '680px', display: 'flex' }}>
         <Story />
       </div>
     ),
@@ -21,54 +21,18 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-export const TheCritReviewPaneIsOpen: Story = {
-  name: 'The crit review pane shows a preview',
-  args: {
-    previewMessage: 'The review content is shown here.',
-  },
+export const WebUiShowsItsUrl: Story = {
+  name: 'the web UI shows its URL and preview',
+  args: { previewMessage: 'The embedded page is shown here.' },
 }
 
-export const CritReviewFillsTheScreen: Story = {
-  name: 'A fullscreen crit pane shows a preview',
+export const PhoneWebUiShowsItsUrl: Story = {
+  name: 'the phone web UI shows its URL and preview',
   args: {
-    defaultFullscreen: true,
-    previewMessage: 'The review content is shown here.',
-  },
-}
-
-export const CanvasPageFillsTheScreen: Story = {
-  name: 'A fullscreen canvas pane shows a preview and deep link',
-  args: {
-    name: 'Canvas editor',
-    url: 'http://localhost:43123/studio/pages/sample#page-fakehash',
-    targetUrlOverride:
-      'http://localhost:43123/studio/pages/sample#page-fakehash',
-    defaultFullscreen: true,
-    previewMessage: 'The canvas page is shown here.',
-  },
-}
-
-export const PhoneCanvasPageHasCloseButton: Story = {
-  name: 'A phone canvas preview shows its URL and close button',
-  args: {
-    name: 'Canvas editor',
-    url: 'http://localhost:43123/studio/pages/sample#page-fakehash',
-    targetUrlOverride:
-      'http://localhost:43123/studio/pages/sample#page-fakehash',
-    defaultFullscreen: true,
+    url: 'https://preview.example.test/review/sample',
+    targetUrlOverride: 'https://preview.example.test/review/sample',
     size: 'phone',
-    previewMessage: 'The canvas page is shown here.',
-  },
-}
-
-export const PhoneWebUiTabShowsItsUrlAndControls: Story = {
-  name: 'The phone status web UI tab shows its URL and controls',
-  args: {
-    name: 'Preview',
-    url: 'https://example.test/dashboard',
-    targetUrlOverride: 'https://example.test/dashboard',
-    size: 'phone',
-    previewMessage: 'The web interface is shown here.',
+    previewMessage: 'The embedded page is shown here.',
   },
   decorators: [
     (Story) => (
@@ -79,37 +43,24 @@ export const PhoneWebUiTabShowsItsUrlAndControls: Story = {
   ],
 }
 
-export const PhoneWebUiPageFillsTheScreen: Story = {
-  name: 'The phone status web UI page fills the screen',
+export const FullScreenWebUiOffersToExit: Story = {
+  name: 'the full screen web UI shows a button to exit full screen',
   args: {
-    name: 'Preview',
-    url: 'https://example.test/dashboard',
-    targetUrlOverride: 'https://example.test/dashboard',
-    size: 'phone',
-    defaultFullscreen: true,
-    previewMessage: 'The web interface fills the screen.',
-  },
-  decorators: [
-    (Story) => (
-      <div style={{ width: '390px', height: '844px', display: 'flex' }}>
-        <Story />
-      </div>
-    ),
-  ],
-}
-
-export const RemotePaneOpensTheExposedUrl: Story = {
-  name: 'A remote pane shows the exposed URL and a preview',
-  args: {
-    exposedUrl: 'https://review.example.invalid/review/sample',
-    hostname: 'watch.example.invalid',
-    previewMessage: 'The review content is shown here.',
+    isFullScreen: true,
+    previewMessage: 'The embedded page is shown here.',
   },
 }
 
-export const RemotePaneShowsTheLocalUrlWithoutExposure: Story = {
-  name: 'A remote pane shows the local URL when exposure is unavailable',
+export const PhoneFullScreenWebUiOffersToExit: Story = {
+  ...PhoneWebUiShowsItsUrl,
+  name: 'the phone full screen web UI shows a button to exit full screen',
+  args: { ...PhoneWebUiShowsItsUrl.args, isFullScreen: true },
+}
+
+export const RemoteWebUiShowsItsLocalAddress: Story = {
+  name: 'the web UI shows its local address when it is unavailable remotely',
   args: {
-    hostname: 'watch.example.invalid',
+    url: 'http://127.0.0.1:4100/review/sample',
+    hostname: 'watch.example.test',
   },
 }

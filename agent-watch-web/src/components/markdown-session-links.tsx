@@ -6,16 +6,36 @@ import {
   useRef,
 } from 'react'
 
+import type { CardType } from '#card-references'
 import { reuseEqualValue } from '#components/conversation-message-sharing'
+import {
+  findCardKeys,
+  findGithubReferences,
+  findTaskNumbers,
+} from '#components/markdown-references'
+import { useReferenceKeys } from '#reference-store'
+import { ReferencedItemsContext } from '#referenced-items'
+import { ReferencedSessionsContext } from '#referenced-sessions'
 import type { SessionLinkTarget } from '#types'
 
 type MarkdownSessionLinksValue = {
   isMobile?: boolean | undefined
   sessionIds: ReadonlySet<string>
+  // The tasks, GitHub items and cards that become links where session IDs do.
+  taskNumbers?: ReadonlySet<string>
+  githubReferences?: ReadonlySet<string>
+  cardKeys?: ReadonlySet<string>
+  // Looks up the tasks, GitHub items and cards that a message mentions.
+  requestItems?: (markdown: string, writerId: string | null) => void
   onSelectSession?: (id: string) => void
   onSelectMessage?: (sessionId: string, messageId: string) => void
+  // Goes to a proposal or to-do: opens it above the reply field if it waits, or
+  // scrolls to its card.
+  onSelectCard?: (sessionId: string, type: CardType, seq: number) => void
   webUis?: readonly WebUiLinkTarget[]
   onOpenWebUi?: (webUi: WebUiLinkTarget, url: string) => void
+  // Looks up the IDs in a message that the list does not show.
+  requestReferences?: (ids: readonly string[]) => void
 }
 
 export type WebUiLinkTarget = {
@@ -38,9 +58,18 @@ export function MarkdownSessionLinksProvider({
   isMobile = false,
   onSelectSession,
   onSelectMessage,
+  onSelectCard,
   webUis = [],
   onOpenWebUi,
-}: Omit<MarkdownSessionLinksValue, 'sessionIds'> & {
+}: Omit<
+  MarkdownSessionLinksValue,
+  | 'sessionIds'
+  | 'taskNumbers'
+  | 'githubReferences'
+  | 'cardKeys'
+  | 'requestItems'
+  | 'requestReferences'
+> & {
   children: ReactNode
   sessions: readonly SessionLinkTarget[]
 }) {
@@ -57,7 +86,40 @@ export function MarkdownSessionLinksProvider({
     }
     sessionsRef.current = sessions
   }
-  const sessionIds = sessionIdsRef.current
+  const listedIds = sessionIdsRef.current
+  const references = useContext(ReferencedSessionsContext)
+  const referencedIds = useReferenceKeys(references?.store)
+  const sessionIds = useMemo(
+    () =>
+      referencedIds.size === 0
+        ? listedIds
+        : new Set([...listedIds, ...referencedIds]),
+    [listedIds, referencedIds],
+  )
+  const requestReferences = useMemo(
+    () =>
+      references === null
+        ? undefined
+        : (ids: readonly string[]) => {
+            references.store.request(ids.filter((id) => !listedIds.has(id)))
+          },
+    [listedIds, references],
+  )
+  const items = useContext(ReferencedItemsContext)
+  const taskNumbers = useReferenceKeys(items?.tasks)
+  const githubReferences = useReferenceKeys(items?.github)
+  const cardKeys = useReferenceKeys(items?.cards)
+  const requestItems = useMemo(
+    () =>
+      items === null
+        ? undefined
+        : (markdown: string, writerId: string | null) => {
+            items.tasks.request(findTaskNumbers(markdown))
+            items.github.request(findGithubReferences(markdown))
+            items.cards.request(findCardKeys(markdown, writerId))
+          },
+    [items],
+  )
   const currentTargets = useMemo(
     () =>
       new Map(sessions.map((session) => [session.id.toLowerCase(), session])),
@@ -65,14 +127,22 @@ export function MarkdownSessionLinksProvider({
   )
   const callbacksRef = useRef({
     onOpenWebUi,
+    onSelectCard,
     onSelectMessage,
     onSelectSession,
   })
-  callbacksRef.current = { onOpenWebUi, onSelectMessage, onSelectSession }
+  callbacksRef.current = {
+    onOpenWebUi,
+    onSelectCard,
+    onSelectMessage,
+    onSelectSession,
+  }
   const stableCallbacks = useMemo(
     () => ({
       onOpenWebUi: (webUi: WebUiLinkTarget, url: string) =>
         callbacksRef.current.onOpenWebUi?.(webUi, url),
+      onSelectCard: (sessionId: string, type: CardType, seq: number) =>
+        callbacksRef.current.onSelectCard?.(sessionId, type, seq),
       onSelectMessage: (sessionId: string, messageId: string) =>
         callbacksRef.current.onSelectMessage?.(sessionId, messageId),
       onSelectSession: (id: string) =>
@@ -88,22 +158,36 @@ export function MarkdownSessionLinksProvider({
       sessionIds,
       isMobile,
       webUis: stableWebUis,
+      ...(requestReferences === undefined ? {} : { requestReferences }),
+      taskNumbers,
+      githubReferences,
+      cardKeys,
+      ...(requestItems === undefined ? {} : { requestItems }),
       ...(onSelectSession === undefined
         ? {}
         : { onSelectSession: stableCallbacks.onSelectSession }),
       ...(onSelectMessage === undefined
         ? {}
         : { onSelectMessage: stableCallbacks.onSelectMessage }),
+      ...(onSelectCard === undefined
+        ? {}
+        : { onSelectCard: stableCallbacks.onSelectCard }),
       ...(onOpenWebUi === undefined
         ? {}
         : { onOpenWebUi: stableCallbacks.onOpenWebUi }),
     }),
     [
       onOpenWebUi !== undefined,
+      onSelectCard !== undefined,
       onSelectMessage !== undefined,
       isMobile,
       onSelectSession !== undefined,
+      requestReferences,
+      requestItems,
       sessionIds,
+      taskNumbers,
+      githubReferences,
+      cardKeys,
       stableCallbacks,
       stableWebUis,
     ],
@@ -122,6 +206,11 @@ export function useMarkdownSessionLinks() {
   return useContext(MarkdownSessionLinksContext)
 }
 
+// Keyed by lowercased session ID.
+export function useCurrentSessionLinkTargets() {
+  return useContext(CurrentSessionLinkTargetsContext)
+}
+
 export function useCurrentSessionLinkTarget(id: string) {
-  return useContext(CurrentSessionLinkTargetsContext).get(id.toLowerCase())
+  return useCurrentSessionLinkTargets().get(id.toLowerCase())
 }

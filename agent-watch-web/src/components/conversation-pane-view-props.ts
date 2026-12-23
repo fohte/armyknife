@@ -9,12 +9,13 @@ import type {
   PermissionRequestIdentity,
 } from '#components/permission-card'
 import type { ReviewDocumentSummariesState } from '#components/review-document-summary'
+import type { SessionViewTab } from '#components/session-view-tabs'
 import type { LinkedConversationMessage } from '#components/use-conversation-message-highlight'
 import type {
   BackgroundTask,
   ChatItem,
   OpenInTerminalStatus,
-  PendingDescendantCard,
+  PendingCard,
   RewindMode,
   Session,
   SessionActions,
@@ -28,7 +29,10 @@ export type ConversationPaneViewProps = {
   vibeMode?: VibeMode | undefined
   sessions?: readonly Session[]
   messages: readonly ChatItem[]
-  pendingDescendantCards?: readonly PendingDescendantCard[]
+  pendingDescendantCards?: readonly PendingCard[]
+  pendingCardOperationKeys?: readonly string[]
+  requestedCardKey?: string | null
+  onRequestedCardKeyHandled?: () => void
   newerMessages?: readonly ChatItem[]
   newerMessageImageSources?:
     Record<string, Record<string, string | null>> | undefined
@@ -54,7 +58,6 @@ export type ConversationPaneViewProps = {
   start?: number
   epoch?: string | undefined
   olderCursor?: string | undefined
-  hasUnansweredProposal?: boolean
   loadingOlder?: boolean
   onLoadOlder?: () => void
   onPruneOldMessages?: () => void
@@ -88,16 +91,21 @@ export type ConversationPaneViewProps = {
   ) => Promise<boolean>
   onOpenInTerminal?: () => void
   onSelectSession: (id: string) => void
+  onOpenSessionTab?: (sessionId: string, tabId: string) => void
   onReviewInCrit?: () => void
   onOpenDrafts?: () => void
   reviewDocumentSummaries?: ReviewDocumentSummariesState | null
   isMobile?: boolean
-  statusPanelOpen?: boolean
-  mobileStatusPanel?: ReactNode
+  sessionInfoOpen?: boolean
+  sessionInfo?: ReactNode
   pullRequestListTarget?: HTMLElement | null
-  mobileWebUi?: ReactNode
+  sessionTabs?: readonly SessionViewTab[]
+  activeSessionTabId?: string
+  visitedSessionTabIds?: ReadonlySet<string>
+  sessionTabPanels?: readonly { id: string; content: ReactNode }[]
+  onSessionTabChange?: (id: string) => void
   mobileUpdateNotice?: ReactNode
-  onToggleStatusPanel?: () => void
+  onToggleSessionInfo?: () => void
   onOpenTasks?: () => void
   fileDropActive?: boolean
   onBack?: () => void

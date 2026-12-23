@@ -12,18 +12,17 @@ import {
   WaitPaletteSelectedChips,
 } from '#components/wait-palette-candidates'
 import {
-  joinedWaitConditions,
-  savedBlockersSentence,
-} from '#components/wait-palette-summary'
+  visibleCandidateGroups,
+  type WaitPaletteScope,
+} from '#components/wait-palette-groups'
+import { WaitPaletteSummary } from '#components/wait-palette-summary'
 import type {
   WaitCandidate,
   WaitPaletteError,
 } from '#components/wait-palette-types'
+import type { PullRequestCondition } from '#types'
 
-export type {
-  WaitCandidate,
-  WaitPaletteError,
-} from '#components/wait-palette-types'
+export type { WaitPaletteError } from '#components/wait-palette-types'
 
 type WaitPaletteProps = {
   sessionTitle: string
@@ -44,6 +43,10 @@ type WaitPaletteProps = {
   onQueryChange?: (query: string) => void
   onToggleCandidate?: (candidate: WaitCandidate) => void
   onRemoveCandidate?: (candidate: WaitCandidate) => void
+  onConditionChange?: (
+    candidate: WaitCandidate,
+    condition: PullRequestCondition,
+  ) => void
   onWait?: () => void
   onCancel?: () => void
 }
@@ -123,14 +126,13 @@ export function WaitPalette({
   onQueryChange,
   onToggleCandidate,
   onRemoveCandidate,
+  onConditionChange,
   onWait,
   onCancel,
 }: WaitPaletteProps) {
   const dialogRef = useRef<HTMLElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
-  const [scope, setScope] = useState<
-    'all' | 'sessions' | 'tasks' | 'issues-and-prs'
-  >('all')
+  const [scope, setScope] = useState<WaitPaletteScope>('all')
   const [activeCandidateWasNavigated, setActiveCandidateWasNavigated] =
     useState(false)
   useEffect(() => {
@@ -154,55 +156,20 @@ export function WaitPalette({
 
   const noTask = sessionTask === null
   const selectedIds = selectedCandidates.map(({ id }) => id)
+  const approvedIds = new Set(
+    selectedCandidates
+      .filter(({ condition }) => condition === 'approved')
+      .map(({ id }) => id),
+  )
   const searching = query.trim().length > 0
   const activeScope = query.trim().startsWith('#') ? 'tasks' : scope
-  const matchesScope = (candidate: WaitCandidate) => {
-    if (activeScope === 'all') return true
-    if (activeScope === 'sessions') return candidate.kind === 'session'
-    if (activeScope === 'tasks') return candidate.kind === 'task'
-    return candidate.kind === 'issue' || candidate.kind === 'pull-request'
-  }
-  const groupedCandidates: {
-    title: string
-    candidates: readonly WaitCandidate[]
-  }[] = searching
-    ? [
-        {
-          title: 'TQ TASKS',
-          candidates: candidates.filter(
-            (candidate) => candidate.kind === 'task' && matchesScope(candidate),
-          ),
-        },
-        {
-          title: 'ISSUES AND PRS',
-          candidates: candidates.filter(
-            (candidate) =>
-              (candidate.kind === 'issue' ||
-                candidate.kind === 'pull-request') &&
-              matchesScope(candidate),
-          ),
-        },
-        {
-          title: 'SESSIONS',
-          candidates: candidates.filter(
-            (candidate) =>
-              candidate.kind === 'session' && matchesScope(candidate),
-          ),
-        },
-      ]
-    : [
-        {
-          title: 'RELATED TO THIS SESSION',
-          candidates: relatedCandidates.filter(matchesScope),
-        },
-        {
-          title: 'RECENT',
-          candidates: recentCandidates.filter(matchesScope),
-        },
-      ]
-  const visibleGroups = groupedCandidates.filter(
-    ({ candidates: groupCandidates }) => groupCandidates.length > 0,
-  )
+  const visibleGroups = visibleCandidateGroups({
+    searching,
+    scope: activeScope,
+    candidates,
+    relatedCandidates,
+    recentCandidates,
+  })
   const keyboardCandidates = visibleGroups
     .flatMap(({ candidates: groupCandidates }) => groupCandidates)
     .filter((candidate) => candidate.disabled !== true)
@@ -239,6 +206,22 @@ export function WaitPalette({
           if (event.key === 'Escape') {
             event.preventDefault()
             if (!isSubmitting) onCancel?.()
+            return
+          }
+          if (
+            event.key === 'Tab' &&
+            event.shiftKey &&
+            event.target === searchRef.current
+          ) {
+            // Shortcut to the summary: forward Tab passes every candidate
+            // first, and Shift+Tab would otherwise go to the chips.
+            const condition = dialogRef.current?.querySelector<HTMLElement>(
+              '.wait-condition-trigger',
+            )
+            if (condition) {
+              event.preventDefault()
+              condition.focus()
+            }
             return
           }
           if (
@@ -428,7 +411,11 @@ export function WaitPalette({
                 <WaitPaletteCandidateGroup
                   key={group.title}
                   activeCandidateId={activeCandidateId}
-                  candidates={group.candidates}
+                  candidates={group.candidates.map((candidate) =>
+                    approvedIds.has(candidate.id)
+                      ? { ...candidate, condition: 'approved' as const }
+                      : candidate,
+                  )}
                   onToggleCandidate={onToggleCandidate}
                   onActiveCandidateChange={(candidateId) => {
                     onActiveCandidateChange?.(candidateId)
@@ -441,10 +428,15 @@ export function WaitPalette({
           )}
         </div>
         {!noTask && selectedCandidates.length > 0 ? (
-          <div aria-label="Wait summary" className="wait-palette-summary">
-            <p>Waits until {joinedWaitConditions(selectedCandidates)}</p>
-            <p>{savedBlockersSentence(sessionTask, linkedSessionCount)}</p>
-          </div>
+          <WaitPaletteSummary
+            candidates={selectedCandidates}
+            task={sessionTask}
+            linkedSessionCount={linkedSessionCount}
+            onConditionChange={onConditionChange}
+            onEscape={() => {
+              searchRef.current?.focus()
+            }}
+          />
         ) : null}
         {noTask ? null : (
           <footer className="wait-palette-footer">

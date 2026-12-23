@@ -2,7 +2,7 @@ import { Result } from 'neverthrow'
 import type { Dispatch, SetStateAction } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { buildBoardProjects, buildWorkTypeNavGroups } from '#board-model'
+import { buildBoardProjects } from '#board-model'
 import {
   filterInboxSessions,
   formatInboxFilterQuery,
@@ -12,21 +12,18 @@ import {
   laterSessionGroupIds,
   laterSessionRowsForDisplay,
 } from '#inbox-later-groups'
-import type { SessionHistoryState } from '#session-history'
 import type { Session } from '#types'
 import { useInboxSort } from '#use-inbox-sort'
 import { useSavedInboxViews } from '#use-saved-inbox-views'
 
 type UseAppSessionProjectionOptions = {
   optimisticSessions: readonly Session[]
-  elapsedStartedAtForSession: (sessionId: string) => number | null
   nowMs: number
   inboxFilterQuery: string
   laterExpanded: boolean
   selectedId: string | null
   setShowAllInProgress: Dispatch<SetStateAction<boolean>>
   setShowAllWaiting: Dispatch<SetStateAction<boolean>>
-  view: SessionHistoryState['view']
   setError: Dispatch<SetStateAction<string | null>>
 }
 
@@ -50,14 +47,12 @@ function groupIdsFromSignature(signature: string) {
 
 export function useAppSessionProjection({
   optimisticSessions,
-  elapsedStartedAtForSession,
   nowMs,
   inboxFilterQuery,
   laterExpanded,
   selectedId,
   setShowAllInProgress,
   setShowAllWaiting,
-  view,
   setError,
 }: UseAppSessionProjectionOptions) {
   const [collapsedLaterGroupIds, setCollapsedLaterGroupIds] = useState<
@@ -179,7 +174,6 @@ export function useAppSessionProjection({
   const savedViews = useSavedInboxViews(
     inboxSessions,
     normalizedInboxFilterQuery,
-    view === 'inbox',
     setError,
   )
   const navigableSessions = useMemo(
@@ -198,10 +192,6 @@ export function useAppSessionProjection({
   const projects = useMemo(
     () => buildBoardProjects(inboxSessions),
     [inboxSessions],
-  )
-  const workTypeNavGroups = useMemo(
-    () => buildWorkTypeNavGroups(inboxSessions, elapsedStartedAtForSession),
-    [elapsedStartedAtForSession, inboxSessions],
   )
   const needsActionCount = filteredOrderedSessions.filter(
     (session) => session.category === 'needs_action',
@@ -226,7 +216,6 @@ export function useAppSessionProjection({
     savedViews,
     inboxSort,
     projects,
-    workTypeNavGroups,
     needsActionCount,
   }
 }

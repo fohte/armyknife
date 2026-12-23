@@ -16,6 +16,7 @@ import {
 } from '#components/review-document-operation'
 import { ReviewDocumentPanel } from '#components/review-document-panel'
 import type { ReviewDocumentSummary } from '#components/review-document-summary'
+import { useReviewDocumentLabels } from '#components/use-review-document-labels'
 import { type useSessionOperations } from '#session-operation-context'
 import type { ReviewDocumentAction } from '#session-operation-types'
 
@@ -35,7 +36,6 @@ type ReviewDocumentPanelContainerProps = {
   isMobile: boolean
   onSelectDocument: (id: string) => void
   onOpenConflict: () => void
-  onOpenFocus: () => void
 }
 
 export function ReviewDocumentPanelContainer({
@@ -52,9 +52,11 @@ export function ReviewDocumentPanelContainer({
   isMobile,
   onSelectDocument,
   onOpenConflict,
-  onOpenFocus,
 }: ReviewDocumentPanelContainerProps) {
   const document = state.document
+  const labelSuggestions = useReviewDocumentLabels(
+    document === null ? undefined : summary,
+  )
   if (document === null) return null
   const openDraftConflict = () => {
     onSelectDocument(document.id)
@@ -94,6 +96,7 @@ export function ReviewDocumentPanelContainer({
       canSave={summary.canSave}
       canFinish={summary.canFinish}
       relatedIssueTitles={document.relatedIssueTitles}
+      labelSuggestions={labelSuggestions}
       baseDocument={state.loadedDocument}
       frontmatter={document.frontmatter}
       body={document.body}
@@ -178,7 +181,6 @@ export function ReviewDocumentPanelContainer({
           }
         })
       }}
-      onOpenFocus={onOpenFocus}
       onFrontmatterChange={(frontmatter) => {
         updateState((current) =>
           updateReviewDocumentFrontmatter(current, frontmatter),

@@ -14,14 +14,15 @@ type ReviewDocumentNavigationProps = {
   summary?: ReviewDocumentSummary
   title?: string
   hideTitle?: boolean
+  headingStatus?: ReactNode
   notices?: ReactNode
-  canSave?: boolean
-  busy?: boolean
-  onTitleChange?: (title: string) => void
 }
 
-function documentTitle(summary: ReviewDocumentSummary, title: string) {
-  if (summary.kind === 'pr_draft') return title
+function documentTitle(
+  summary: ReviewDocumentSummary,
+  title: string,
+): string | null {
+  if (summary.kind === 'pr_draft') return null
   if (summary.kind === 'issue_comment') {
     return [
       summary.target.issueNumber === undefined
@@ -67,13 +68,13 @@ export function ReviewDocumentNavigation({
   summary,
   title = '',
   hideTitle = false,
+  headingStatus,
   notices,
-  canSave = true,
-  busy = false,
-  onTitleChange,
 }: ReviewDocumentNavigationProps) {
   const description =
     summary === undefined ? null : documentDescription(summary)
+  const headingTitle =
+    summary === undefined || hideTitle ? null : documentTitle(summary, title)
 
   return (
     <>
@@ -88,37 +89,21 @@ export function ReviewDocumentNavigation({
               <OpenedAt startedAt={summary.startedAt} />
             )}
           </div>
-          {notices == null ? null : (
-            <div className="review-document-navigation-notices">{notices}</div>
-          )}
-          {hideTitle && description === null ? null : (
+          {headingTitle === null && description === null ? null : (
             <div className="review-document-heading">
-              {hideTitle ? null : summary.kind === 'pr_draft' ? (
-                <label className="review-document-title-field">
-                  <span className="review-document-title-label">
-                    PR title <code>title</code>
-                  </span>
-                  <input
-                    aria-label="Draft title"
-                    className="review-document-title-input"
-                    disabled={!canSave || busy}
-                    value={title}
-                    onChange={(event) => {
-                      onTitleChange?.(event.currentTarget.value)
-                    }}
-                  />
-                </label>
-              ) : (
-                <h2 className="review-document-title">
-                  {documentTitle(summary, title)}
-                </h2>
+              {headingTitle === null ? null : (
+                <h2 className="review-document-title">{headingTitle}</h2>
               )}
               {description === null ? null : (
                 <p className="review-document-description">{description}</p>
               )}
             </div>
           )}
+          {headingStatus}
         </header>
+      )}
+      {summary === undefined || notices == null ? null : (
+        <div className="review-document-navigation-notices">{notices}</div>
       )}
     </>
   )

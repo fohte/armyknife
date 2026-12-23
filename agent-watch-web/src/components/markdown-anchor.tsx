@@ -1,10 +1,24 @@
-import { type MouseEvent, useContext } from 'react'
+import { type MouseEvent, type ReactNode, useContext } from 'react'
 import type { Components } from 'react-markdown'
 
 import { isModifiedClick } from '#components/is-modified-click'
-import { MarkdownComponentContext } from '#components/markdown-component-context'
+import {
+  InLinkContext,
+  MarkdownComponentContext,
+} from '#components/markdown-component-context'
 import { useReferenceLinks } from '#components/markdown-reference-links'
 import { findWebUiLink } from '#components/web-ui-link-target'
+import { FileScopeContext } from '#referenced-files'
+
+// A link inside a link is not valid, so a file path or a command in one stays
+// as code.
+function withoutControls(children: ReactNode) {
+  return (
+    <FileScopeContext.Provider value={null}>
+      <InLinkContext.Provider value>{children}</InLinkContext.Provider>
+    </FileScopeContext.Provider>
+  )
+}
 
 type MarkdownImageNode = {
   children?: MarkdownImageNode[]
@@ -51,7 +65,7 @@ function containsMarkdownImage(node: MarkdownImageNode): boolean {
 export const MarkdownAnchor: NonNullable<Components['a']> = ({
   node,
   href,
-  children,
+  children: written,
   ...props
 }) => {
   const { onSelectMessage, webUis, onOpenWebUi } = useContext(
@@ -59,6 +73,7 @@ export const MarkdownAnchor: NonNullable<Components['a']> = ({
   )
   const { renderAnchor } = useReferenceLinks()
   if (node?.tagName !== 'a') return null
+  const children = withoutControls(written)
   const referenceLink = renderAnchor(href, children)
   const webUiLink = findWebUiLink(href, webUis)
   const linkedMarkdownImage =
@@ -149,13 +164,26 @@ export const MarkdownAnchor: NonNullable<Components['a']> = ({
   )
 }
 
-export const InlineMarkdownAnchor: NonNullable<Components['a']> = ({
+// An ordinary link that cannot be pressed is only its label.
+export const StillMarkdownAnchor: NonNullable<Components['a']> = ({
   node,
   href,
-  children,
+  children: written,
 }) => {
   const { renderAnchor } = useReferenceLinks()
   if (node?.tagName !== 'a') return null
+  const children = withoutControls(written)
+  return renderAnchor(href, children) ?? children
+}
+
+export const InlineMarkdownAnchor: NonNullable<Components['a']> = ({
+  node,
+  href,
+  children: written,
+}) => {
+  const { renderAnchor } = useReferenceLinks()
+  if (node?.tagName !== 'a') return null
+  const children = withoutControls(written)
   return (
     renderAnchor(href, children) ?? (
       <span className="markdown-link-text">{href ?? children}</span>

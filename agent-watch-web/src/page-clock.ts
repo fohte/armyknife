@@ -55,3 +55,7 @@ export function subscribeToPageClock(listener: () => void) {
 export function getPageClockTime() {
   return nowMs
 }
+
+export function getElapsedOffsetSeconds(startedAt: number) {
+  return Math.floor(Math.max(0, getPageClockTime() - startedAt) / 1_000)
+}

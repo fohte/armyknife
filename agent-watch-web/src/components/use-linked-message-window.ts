@@ -1,6 +1,7 @@
 import type { Result } from 'neverthrow'
 import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 
+import { isLinkTarget, messageHasId } from '#card-references'
 import { shiftMessageImageSources } from '#components/conversation-pane-data-helpers'
 import { isConversationResponse } from '#components/conversation-pane-response'
 import { requestJson } from '#components/conversation-requests'
@@ -254,9 +255,8 @@ export function useLinkedMessageWindow({
 
       const shouldLookupLinkedMessage =
         loadedConversation === null ||
-        !loadedConversation.messages.some(
-          (message) =>
-            'id' in message && message.id === requestedLinkedMessageId,
+        !loadedConversation.messages.some((message) =>
+          isLinkTarget(message, requestedLinkedMessageId),
         )
       if (!shouldLookupLinkedMessage) return { kind: 'unchanged' }
 
@@ -268,8 +268,8 @@ export function useLinkedMessageWindow({
       )
       const messageNotFound = messageResult.isErr()
         ? messageResult.error.message === 'message_not_found'
-        : !messageResult.value.messages.some(
-            (message) => 'id' in message && message.id === aroundMessageId,
+        : !messageResult.value.messages.some((message) =>
+            messageHasId(message, aroundMessageId),
           )
       const linkedMessageWindowRefresh: LinkedMessageWindowRefresh = {
         kind: 'lookup',

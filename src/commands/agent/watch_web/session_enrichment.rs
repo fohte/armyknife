@@ -5,11 +5,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::EnrichmentUpdates;
+use super::approvals::{ApprovalLookup, live_lookup};
 use crate::commands::agent::tq_session_tasks::SessionTask;
 use crate::commands::agent::types::{Session, SessionStatus};
 use crate::infra::github::{PrNumberQuery, PrProgressInfo, PrState};
 use crate::infra::tq::TqGithubLink;
 
+mod approvals;
 mod cache;
 mod cache_refresh;
 mod task_metadata_fetch;
@@ -34,6 +36,17 @@ use task_metadata_fetch::{TqRefreshPlan, fetch_task_metadata};
 const FETCH_TIMEOUT: Duration = Duration::from_secs(35);
 pub(super) async fn detected_tq_client() -> Result<Option<crate::infra::tq::TqClient>, String> {
     task_metadata_fetch::detected_tq_client().await
+}
+
+/// A session's project can come from the tasks of its ancestors.
+fn ids_with_ancestors(sessions: &[Session]) -> HashSet<String> {
+    sessions
+        .iter()
+        .flat_map(|session| {
+            std::iter::once(session.session_id.clone())
+                .chain(session.ancestor_session_ids.iter().cloned())
+        })
+        .collect()
 }
 
 type BranchPrKey = (String, String, String);
@@ -79,6 +92,9 @@ pub(super) struct SessionPullRequestInfo {
 pub(super) struct SessionEnrichmentCache {
     tq: Arc<RefreshingCache<SessionTaskMetadata, String>>,
     blockers: Arc<RefreshingCache<BlockerMetadata, String>>,
+    approvals: Arc<std::sync::Mutex<BlockerMetadata>>,
+    approval_seeds: Arc<std::sync::atomic::AtomicU64>,
+    approval_lookup: ApprovalLookup,
     pull_requests:
         Arc<RefreshingCache<HashMap<PullRequestKey, Option<PrProgressInfo>>, PullRequestKey>>,
     task_fetcher: TaskMetadataFetcher,
@@ -194,6 +210,9 @@ impl SessionEnrichmentCache {
                 None,
                 None,
             )),
+            approvals: Arc::default(),
+            approval_seeds: Arc::default(),
+            approval_lookup: live_lookup(),
             pull_requests: Arc::new(RefreshingCache::new(
                 updates.clone(),
                 fetch_timeout,
@@ -222,13 +241,7 @@ impl SessionEnrichmentCache {
             return (SessionTaskMetadata::default(), HashSet::new());
         }
 
-        let session_ids = sessions
-            .iter()
-            .flat_map(|session| {
-                std::iter::once(session.session_id.clone())
-                    .chain(session.ancestor_session_ids.iter().cloned())
-            })
-            .collect::<HashSet<_>>();
+        let session_ids = ids_with_ancestors(sessions);
         let current_session_ids = session_ids.clone();
         let requested_session_ids = session_ids;
         let fetcher = Arc::clone(&self.task_fetcher);
@@ -361,6 +374,7 @@ impl SessionEnrichmentCache {
         }
         let (blockers, fresh_blocker_task_ids) = self.task_blockers_with_fresh_keys(task_ids).await;
         metadata.blockers = blockers;
+        self.append_approvals(&mut metadata.blockers);
         (metadata, fresh_blocker_task_ids)
     }
 
@@ -654,8 +668,10 @@ mod tests {
             number: 1,
             title: "example task".to_string(),
             status: None,
+            status_reason: None,
             updated_at: None,
             priority,
+            labels: Vec::new(),
             project_id: None,
             github_links: Vec::new(),
         }
@@ -723,6 +739,38 @@ mod tests {
             "task-session-a".to_string(),
             vec![blocker_from_target(&target)],
         );
+        assert_eq!(actual, expected);
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn a_waited_approval_reads_as_the_only_blocker_of_its_task() {
+        let updates = EnrichmentUpdates::new();
+        let task_fetcher: TaskMetadataFetcher =
+            Arc::new(|_, previous, _| Box::pin(async move { Ok(previous) }));
+        let pull_request_fetcher: PullRequestFetcher =
+            Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
+        let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
+        let session = session("session-a", None);
+        let mut tq_cache = cache.tq.state.lock().await;
+        tq_cache.value = metadata(HashSet::from([session.session_id.clone()]));
+        tq_cache
+            .attempted_at
+            .insert(session.session_id.clone(), tokio::time::Instant::now());
+        drop(tq_cache);
+        let target = "approved:https://github.com/sample-org/sample-repo/pull/17".to_string();
+        let view = blocker_from_target(&target);
+        cache.seed_approvals("task-session-a", vec![view.clone()]);
+        cache
+            .seed_blockers_for_task("task-session-a", std::slice::from_ref(&target))
+            .await;
+
+        let actual = cache.task_metadata(std::slice::from_ref(&session)).await;
+
+        let mut expected = metadata(HashSet::from([session.session_id]));
+        expected
+            .blockers
+            .insert("task-session-a".to_string(), vec![view]);
         assert_eq!(actual, expected);
     }
 

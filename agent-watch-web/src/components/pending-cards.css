@@ -1,0 +1,450 @@
+.pending-cards {
+  --pending-cards-inset: max(24px, calc((100% - 712px) / 2));
+  --pending-cards-indent: calc(var(--pending-cards-inset) + 15px);
+
+  position: relative;
+  z-index: 4;
+  display: flex;
+  min-height: 0;
+  /* May cover the whole conversation, and shrinks rather than overflow its top. */
+  flex: 0 1 auto;
+  flex-direction: column;
+  border-top: 1px solid var(--aw-color-warning);
+  background: var(--aw-bg-nav);
+}
+
+.pending-cards[data-later-only='true'] {
+  border-top-color: var(--aw-border-control);
+}
+
+.pending-cards-panel {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  border-bottom: 1px solid var(--aw-border);
+}
+
+.pending-cards-panel[hidden] {
+  display: none;
+}
+
+.pending-cards-list,
+.pending-card-item {
+  min-height: 0;
+  overflow: auto;
+}
+
+.pending-cards-list {
+  max-height: 198px;
+}
+
+.pending-card-item {
+  max-height: 580px;
+}
+
+.pending-cards-line[data-slot='button'] {
+  display: flex;
+  width: 100%;
+  min-height: 36px;
+  flex: none;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 0 var(--pending-cards-inset);
+  color: var(--aw-text-primary);
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.pending-cards-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  background: var(--aw-color-warning);
+}
+
+.pending-cards-label {
+  flex: none;
+  color: var(--aw-color-warning);
+  font-weight: 700;
+}
+
+.pending-cards[data-later-only='true'] .pending-cards-dot {
+  background: var(--aw-text-disabled);
+}
+
+.pending-cards[data-later-only='true'] .pending-cards-label {
+  color: var(--aw-text-body);
+}
+
+.pending-cards-kind {
+  flex: none;
+}
+
+.pending-cards-detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pending-cards-later-count {
+  flex: none;
+  color: var(--aw-text-muted);
+  font-size: 12.5px;
+}
+
+/* A zero basis makes this give up its room before the title does. */
+.pending-cards-from {
+  max-width: max-content;
+  min-width: 0;
+  flex: 1 1 0;
+  overflow: hidden;
+  color: var(--aw-text-muted);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+}
+
+.pending-cards-toggle {
+  flex: none;
+  margin-left: auto;
+  color: var(--aw-text-muted);
+  font-size: 12.5px;
+}
+
+.pending-card-row + .pending-card-row {
+  border-top: 1px solid var(--aw-border);
+}
+
+.pending-card-row-head {
+  position: relative;
+  display: flex;
+  min-height: 36px;
+  box-sizing: border-box;
+  align-items: center;
+  padding: 6px var(--pending-cards-inset) 6px var(--pending-cards-indent);
+  color: var(--aw-text-primary);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.pending-card-row-trigger[data-slot='button'] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: auto;
+}
+
+/* Lets a press reach the button under it. */
+.pending-card-row-content {
+  position: relative;
+  pointer-events: none;
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.pending-card-row-kind {
+  width: 58px;
+  flex: none;
+  color: var(--aw-text-muted);
+  font-size: 12.5px;
+}
+
+.pending-card-row-heading {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: baseline;
+  column-gap: 10px;
+}
+
+.pending-card-row-heading > * {
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.pending-card-row-heading > strong {
+  display: -webkit-box;
+  flex: 0 1 auto;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
+.pending-card-row-heading > span {
+  flex: 1 1 80px;
+  color: var(--aw-text-muted);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pending-card-row-chevron {
+  flex: none;
+  color: var(--aw-text-muted);
+}
+
+/* The title stays while the card scrolls. */
+.pending-card-item-top {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--aw-bg-nav);
+}
+
+.pending-cards-back[data-slot='button'] {
+  height: auto;
+  min-height: 36px;
+  align-self: flex-start;
+  padding: 0 var(--pending-cards-inset) 0 var(--pending-cards-indent);
+  color: var(--aw-text-body);
+  font-size: 12.5px;
+}
+
+.pending-card-item-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 0 var(--pending-cards-inset) 4px var(--pending-cards-indent);
+  color: var(--aw-text-primary);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+/* Without the way back above it. */
+.pending-card-item-head:first-child {
+  padding-top: 10px;
+}
+
+.pending-card-item-heading {
+  min-width: 0;
+  flex: 1;
+}
+
+.pending-card-item-heading > strong {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.pending-card-item-from {
+  display: flex;
+  min-height: 22px;
+  align-items: center;
+  gap: 6px;
+  color: var(--aw-text-muted);
+  font-size: 12.5px;
+  text-decoration: none;
+}
+
+.pending-card-item-from > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pending-card-item-later {
+  display: block;
+  color: var(--aw-text-muted);
+  font-size: 12.5px;
+}
+
+.pending-card-excerpt {
+  padding: 0 var(--pending-cards-inset) 14px;
+}
+
+/* Lines the card's own 16px up with the title. */
+.pending-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0 calc(var(--pending-cards-inset) - 16px) 0
+    calc(var(--pending-cards-inset) - 1px);
+  padding: 2px 16px 14px;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.pending-card-body > .chat-proposal-card,
+.pending-card-body > .chat-todo-card {
+  margin: 0;
+}
+
+.pending-card-body > .chat-proposal-card--pending,
+.pending-card-body > .chat-todo-card--pending {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.pending-card-comment-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+
+.chat-todo-card--pending .chat-todo-detail {
+  margin: 0;
+}
+
+.chat-proposal-card--pending,
+.chat-todo-card--pending {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pending-card-body > .chat-proposal-card--pending .chat-proposal-summary {
+  margin: 0;
+  color: var(--aw-text-body);
+}
+
+.chat-proposal-card--pending .chat-proposal-option-label {
+  font-size: 14px;
+}
+
+.chat-proposal-card--pending .chat-proposal-recommended {
+  padding: 0 6px;
+  color: var(--aw-text-muted);
+}
+
+.chat-proposal-card--pending .chat-proposal-comment,
+.chat-todo-card--pending .chat-todo-comment {
+  min-height: 0;
+  padding: 6px 8px;
+  line-height: 1.5;
+  resize: none;
+  font-size: 13px;
+}
+
+.chat-proposal-card--pending .chat-proposal-comment:not(:placeholder-shown),
+.chat-todo-card--pending .chat-todo-comment:not(:placeholder-shown) {
+  border-color: var(--aw-text-primary);
+}
+
+.chat-proposal-card--pending .chat-proposal-footer,
+.chat-todo-card--pending .chat-todo-footer {
+  margin-top: 0;
+}
+
+.chat-proposal-card--pending .chat-proposal-actions .aw-button,
+.chat-todo-card--pending .chat-todo-footer .aw-button {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
+.chat-proposal-card--pending .chat-proposal-actions .aw-button--outline,
+.chat-todo-card--pending .chat-todo-reject {
+  border-color: var(--aw-border-control);
+  color: var(--aw-text-body);
+}
+
+.chat-todo-card--pending .chat-todo-later {
+  color: var(--aw-text-body);
+  border: 1px solid var(--aw-border-control);
+}
+
+.chat-proposal-card--pending .chat-proposal-hint {
+  color: var(--aw-text-secondary);
+  font-size: 11.5px;
+}
+
+.pending-card-body
+  > .chat-proposal-card--pending[data-mobile='true']
+  .chat-proposal-footer {
+  align-items: center;
+  flex-direction: row;
+}
+
+.chat-proposal-card--pending[data-mobile='true'] .chat-proposal-actions {
+  width: 100%;
+  flex-wrap: wrap;
+}
+
+.pending-card-body
+  > .chat-proposal-card--pending[data-mobile='true']
+  .chat-proposal-summary {
+  font-size: 14px;
+}
+
+.chat-proposal-card--pending[data-mobile='true']
+  .chat-proposal-option-description {
+  font-size: 14px;
+}
+
+.chat-proposal-card--pending[data-mobile='true'] .chat-proposal-option {
+  padding: 12px;
+}
+
+.chat-proposal-card--pending[data-mobile='true'] .chat-proposal-option-label {
+  font-size: 15px;
+}
+
+.chat-proposal-card--pending[data-mobile='true']
+  .chat-proposal-actions
+  .aw-button,
+.chat-todo-card--pending[data-mobile='true'] .chat-todo-footer .aw-button {
+  flex: 1 1 auto;
+  height: 44px;
+  min-height: 44px;
+  font-size: 13.5px;
+}
+
+.chat-proposal-card--pending[data-mobile='true'] .chat-proposal-comment,
+.chat-todo-card--pending[data-mobile='true'] .chat-todo-comment {
+  padding: 8px 10px;
+  font-size: 16px;
+}
+
+.chat-todo-card--pending[data-mobile='true'] .chat-todo-detail {
+  font-size: 14px;
+}
+
+.pending-card-body > .chat-proposal-card--pending .attachment-preview-list,
+.pending-card-body > .chat-todo-card--pending .attachment-preview-list,
+.pending-card-body > .chat-proposal-card--pending .conversation-error,
+.pending-card-body > .chat-todo-card--pending .conversation-error {
+  margin: 0;
+}
+
+.chat-todo-card--pending .chat-todo-footer {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+
+.chat-todo-card--pending .chat-todo-later[aria-pressed='true'] {
+  border-color: var(--aw-border-emphasis);
+  background: var(--aw-bg-pressed);
+}
+
+.chat-todo-card--pending:not([data-mobile='true']) .chat-todo-later {
+  margin-left: auto;
+}
+
+.pending-card-waiting {
+  color: var(--aw-text-body);
+  font-size: 13px;
+}
+
+.pending-card-review-open[data-slot='button'] {
+  height: 28px;
+  align-self: flex-start;
+  padding: 0 12px;
+  border-radius: var(--aw-radius);
+  font-family: inherit;
+  font-size: 12px;
+}

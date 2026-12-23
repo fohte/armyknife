@@ -65,7 +65,6 @@ pub(super) struct ReviewDocumentSummary {
     pub(super) target: ReviewDocumentTarget,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) started_at: Option<u64>,
-    pub(super) is_editor: bool,
     pub(super) can_save: bool,
     pub(super) can_finish: bool,
 }
@@ -74,7 +73,6 @@ pub(super) fn summarize(
     roots: &ReviewDocumentRoots,
     marker: &ReviewDocumentMarker,
     session_cwd: &Path,
-    is_editor: bool,
     can_save: bool,
     can_finish: bool,
 ) -> ReviewDocumentSummary {
@@ -87,7 +85,6 @@ pub(super) fn summarize(
             .try_into()
             .ok()
             .filter(|started_at| *started_at > 0),
-        is_editor,
         can_save,
         can_finish,
     }

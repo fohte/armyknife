@@ -4,7 +4,8 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import type { AsyncAction } from '#async-action-feedback'
 import { AsyncActionItem } from '#components/async-action-item'
-import { BangCommandButton } from '#components/bang-command-button'
+import type { CodeBlockRunState } from '#components/code-block-toolbar'
+import { CommandCode } from '#components/command-code'
 import { UserWithContent } from '#components/user-with-content'
 import type { ChatItem } from '#types'
 
@@ -790,6 +791,13 @@ export const ReviewDocumentPrUpdateFailed: Story = {
 
 type RunCommandSceneState = 'running' | 'succeeded' | 'failed' | 'timedOut'
 
+const COMMAND_STATES: Record<RunCommandSceneState, CodeBlockRunState> = {
+  running: { status: 'running', elapsedSeconds: 2 },
+  succeeded: { status: 'succeeded' },
+  failed: { status: 'failed', exitCode: 1 },
+  timedOut: { status: 'timedOut' },
+}
+
 function RunCommandFeedbackScene({
   state,
   mobile,
@@ -799,26 +807,6 @@ function RunCommandFeedbackScene({
   mobile: boolean
   outputHighlighted?: boolean
 }) {
-  const commandStatus =
-    state === 'running'
-      ? 'running'
-      : state === 'succeeded'
-        ? 'succeeded'
-        : 'failed'
-  const commandButtonLabel =
-    state === 'succeeded'
-      ? 'Succeeded'
-      : state === 'failed' || state === 'timedOut'
-        ? 'Failed'
-        : 'Run command'
-  const commandMessage =
-    state === 'succeeded'
-      ? 'Completed'
-      : state === 'failed'
-        ? 'Failed (exit code 1)'
-        : state === 'timedOut'
-          ? 'Timed out'
-          : undefined
   const action: AsyncAction = {
     ...commandAction,
     createdAt: new Date('2030-09-12T03:03:00.000Z').getTime(),
@@ -838,7 +826,7 @@ function RunCommandFeedbackScene({
       : {
           type: 'user',
           timestamp: '2030-09-12T03:03:00.000Z',
-          text: `${state === 'timedOut' ? 'Command timed out after 30 seconds' : `Command exited with code ${state === 'succeeded' ? '0' : '1'}`} in /workspace/example.
+          text: `${state === 'timedOut' ? 'Command timed out after 10 minutes' : `Command exited with code ${state === 'succeeded' ? '0' : '1'}`} in /workspace/example.
 
 Command:
 \`\`\`text
@@ -903,36 +891,13 @@ ${state === 'failed' ? 'sample error' : '(empty)'}
           }}
         >
           <p style={{ margin: 0, color: 'var(--aw-text-body)', fontSize: 13 }}>
-            Run the command to check the example output.
+            Run{' '}
+            <CommandCode
+              code="! printf 'sample output'"
+              state={COMMAND_STATES[state]}
+            />{' '}
+            to check the example output.
           </p>
-          <pre
-            style={{
-              margin: 0,
-              padding: 12,
-              overflowWrap: 'anywhere',
-              background: 'var(--aw-bg-palette-muted)',
-              color: 'var(--aw-text-primary)',
-              fontFamily: 'var(--font-mono, monospace)',
-              fontSize: 12,
-              whiteSpace: 'pre-wrap',
-            }}
-          >
-            ! printf 'sample output'
-          </pre>
-          <div
-            className="conversation-pane"
-            data-mobile={mobile ? 'true' : undefined}
-          >
-            <BangCommandButton
-              label={commandButtonLabel}
-              status={commandStatus}
-              {...(commandMessage === undefined
-                ? {}
-                : { message: commandMessage })}
-              busy={state === 'running'}
-              onClick={() => undefined}
-            />
-          </div>
         </section>
         {resultMessage !== null ? (
           <UserWithContent
@@ -1290,26 +1255,86 @@ export const RestartAllInProgress: Story = {
   args: { action: restartAllAction, form: 'row' },
 }
 
+export const RestartAllSchedulingInProgress: Story = {
+  name: 'Activity shows that restarts are being scheduled.',
+  args: {
+    action: { ...restartAllAction, runningTitle: 'Scheduling restarts' },
+    form: 'row',
+  },
+}
+
+export const RestartAllStoppedUpdateInProgress: Story = {
+  name: 'Activity shows that stopped sessions are being updated.',
+  args: {
+    action: { ...restartAllAction, runningTitle: 'Updating stopped sessions' },
+    form: 'row',
+  },
+}
+
 export const RestartAllSucceeded: Story = {
-  name: 'Activity keeps the restart counts after success.',
+  name: 'Activity counts the restarted sessions and the later model change.',
   args: {
     action: {
       ...restartAllAction,
       status: 'restartedAll',
-      message: 'Restarted 2 · Scheduled 1 · Excluded 0 · Unknown 0 · Failed 0',
+      title: 'Restarted 12 sessions',
+      notes: [
+        {
+          tone: 'body',
+          text: '8 stopped sessions get the latest model the next time they resume.',
+        },
+        { tone: 'muted', text: '3 excluded · 1 unknown' },
+      ],
     },
     form: 'row',
   },
 }
 
+export const RestartAllScheduled: Story = {
+  name: 'Activity separates scheduled restarts from the idle ones already done.',
+  args: {
+    action: {
+      ...restartAllAction,
+      status: 'restartedAll',
+      title: '7 sessions restart when idle',
+      notes: [{ tone: 'body', text: '5 idle sessions already restarted.' }],
+    },
+    form: 'row',
+  },
+}
+
+export const RestartAllStoppedUpdated: Story = {
+  name: 'The toast says that updated sessions stay stopped.',
+  args: {
+    action: {
+      ...restartAllAction,
+      status: 'restartedAll',
+      title: 'Updated 8 stopped sessions',
+      notes: [
+        {
+          tone: 'body',
+          text: 'They stay stopped and get the latest model the next time they resume.',
+        },
+      ],
+    },
+    form: 'toast',
+  },
+}
+
 export const RestartAllPartiallyFailed: Story = {
-  name: 'Activity shows restart counts and the failed session reason.',
+  name: 'Activity shows the failed session reasons in red.',
   args: {
     action: {
       ...restartAllAction,
       status: 'restartAllPartial',
-      message: 'Restarted 1 · Scheduled 0 · Excluded 0 · Unknown 0 · Failed 1',
-      error: 'example-session: The terminal pane is busy.',
+      title: 'Restarted 10 of 12 sessions',
+      notes: [
+        {
+          tone: 'error',
+          text: 'example-a: The terminal pane is busy. · example-b: The terminal pane is busy.',
+        },
+        { tone: 'muted', text: '3 excluded · 1 unknown' },
+      ],
       retryable: false,
     },
     form: 'row',

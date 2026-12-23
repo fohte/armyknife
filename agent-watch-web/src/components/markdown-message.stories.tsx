@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
+import { http, HttpResponse } from 'msw'
 
 import {
   MarkdownMessage,
@@ -136,11 +137,21 @@ export const RegisteredWebUiLinksShowTheirTabName: Story = {
   },
 }
 
-export const InlineBangCommand: Story = {
-  name: 'The message includes an inline command',
+export const InlineCommands: Story = {
+  name: 'Commands in a sentence can be pressed, unlike other code',
   args: {
-    children: 'Run `! printf result` after review.',
+    children:
+      'Check with `git status --short`, then run `! printf result`. `useState` and `git` stay as code.',
     sessionId: 'sample-session',
+  },
+  parameters: {
+    msw: {
+      handlers: [
+        http.get('/api/shell-commands', () =>
+          HttpResponse.json({ commands: ['git', 'printf'] }),
+        ),
+      ],
+    },
   },
 }
 
@@ -157,6 +168,15 @@ export const IndentedBangCommand: Story = {
   args: {
     children: '    ! printf result',
     sessionId: 'sample-session',
+  },
+  parameters: {
+    msw: {
+      handlers: [
+        http.get('/api/shell-commands', () =>
+          HttpResponse.json({ commands: ['printf'] }),
+        ),
+      ],
+    },
   },
 }
 

@@ -135,6 +135,17 @@ export function requestJson<T>(
   )
 }
 
+// Fails only when the connection does, including while the body arrives, so a
+// caller can retry that without retrying an answer of the server.
+export function requestBufferedResponse(url: string) {
+  return ResultAsync.fromPromise(
+    fetch(url).then(
+      async (response) => new Response(await response.arrayBuffer(), response),
+    ),
+    toError,
+  )
+}
+
 export function requestUtf8Text(url: string) {
   return ResultAsync.fromPromise(fetch(url), toError).andThen((response) => {
     if (!response.ok) {

@@ -8,18 +8,19 @@ export type LaterGroupData = {
 }
 
 function laterGroupId(target: UntilDoneTarget) {
-  return target.id
+  return target.condition === 'approved' ? `${target.id}#approved` : target.id
 }
 
 function waitingTargetsForSession(session: Session) {
   const wait = session.untilDone
   if (wait?.waiting !== true) return []
 
-  const seenTargetIds = new Set<string>()
+  const seenGroupIds = new Set<string>()
   const targets: UntilDoneTarget[] = []
   for (const target of wait.targets) {
-    if (target.state !== 'waiting' || seenTargetIds.has(target.id)) continue
-    seenTargetIds.add(target.id)
+    const groupId = laterGroupId(target)
+    if (target.state !== 'waiting' || seenGroupIds.has(groupId)) continue
+    seenGroupIds.add(groupId)
     targets.push(target)
   }
   return targets

@@ -141,7 +141,11 @@ pub(super) fn mark_finished_codex_sessions<T: TmuxStatusSyncer>(
                 pane_liveness.borrow().is_alive_now(tmux_info)
             },
             has_pending_bg_run: |session: &super::super::types::Session| {
-                match super::super::bg_tasks::has_pending_in(&tasks_dir, &session.session_id) {
+                match super::super::bg_tasks::has_pending_in_with_cleanup(
+                    &tasks_dir,
+                    &session.session_id,
+                    !dry_run,
+                ) {
                     Ok(pending) => pending,
                     Err(error) => {
                         tracing::warn!(

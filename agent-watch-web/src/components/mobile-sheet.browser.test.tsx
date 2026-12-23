@@ -3,7 +3,7 @@ import '#index.css'
 import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { userEvent } from 'vitest/browser'
+import { page, userEvent } from 'vitest/browser'
 
 import { MobileSheet } from '#components/mobile-sheet'
 
@@ -175,6 +175,155 @@ it('closes when a pointerdown lands outside the overlay', async () => {
   expect(snapshot()).toEqual({
     closeCalls: [[]],
     dialogIsOpen: false,
+  })
+})
+
+it.each([
+  { layer: 'a toast', className: 'async-action-toast-stack' },
+  {
+    layer: 'the Activity backdrop',
+    className: 'async-action-activity-backdrop',
+  },
+])('stays open when $layer over it is pressed', async ({ className }) => {
+  const onClose = vi.fn()
+  await openSheet({ onClose })
+  const overlay = document.createElement('div')
+  overlay.className = className
+  const target = document.createElement('button')
+  target.type = 'button'
+  overlay.append(target)
+  container.append(overlay)
+
+  act(() => {
+    target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+  })
+
+  const snapshot = () => ({
+    closeCalls: onClose.mock.calls,
+    dialogIsOpen: container.querySelector('[role="dialog"]') !== null,
+  })
+  expect(snapshot()).toEqual({ closeCalls: [], dialogIsOpen: true })
+})
+
+function NestedSheets() {
+  const [innerOpen, setInnerOpen] = useState(false)
+  const [outerOpen, setOuterOpen] = useState(true)
+
+  return outerOpen ? (
+    <MobileSheet
+      label="Outer sheet"
+      onClose={() => {
+        setOuterOpen(false)
+      }}
+    >
+      <button
+        type="button"
+        onClick={() => {
+          setInnerOpen(true)
+        }}
+      >
+        Open inner sheet
+      </button>
+      {innerOpen ? (
+        <MobileSheet
+          label="Inner sheet"
+          onClose={() => {
+            setInnerOpen(false)
+          }}
+          portal
+        >
+          <button type="button">Inner action</button>
+        </MobileSheet>
+      ) : null}
+    </MobileSheet>
+  ) : null
+}
+
+it('stays open under a sheet opened from it', async () => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(<NestedSheets />)
+  })
+  const openSheets = () =>
+    [...document.querySelectorAll('[role="dialog"]')].map((sheet) =>
+      sheet.getAttribute('aria-label'),
+    )
+
+  await act(async () => {
+    await userEvent.click(
+      page.getByRole('button', { name: 'Open inner sheet' }),
+    )
+  })
+  await act(async () => {
+    await userEvent.click(page.getByRole('button', { name: 'Inner action' }))
+  })
+  expect(openSheets()).toEqual(['Outer sheet', 'Inner sheet'])
+
+  await act(async () => {
+    await userEvent.keyboard('{Escape}')
+  })
+  expect(openSheets()).toEqual(['Outer sheet'])
+})
+
+// Keeps its own open state, so that opening the second sheet does not re-render
+// the first one, which would reorder their key listeners.
+function SecondSheetOpener() {
+  const [open, setOpen] = useState(false)
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          setOpen(true)
+        }}
+      >
+        Open another
+      </button>
+      {open ? (
+        <MobileSheet
+          label="Second sheet"
+          onClose={() => {
+            setOpen(false)
+          }}
+          portal
+        >
+          <button type="button">Second action</button>
+        </MobileSheet>
+      ) : null}
+    </>
+  )
+}
+
+it('closes only the sheet opened from another one with Escape', async () => {
+  const onFirstClose = vi.fn()
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <MobileSheet label="First sheet" onClose={onFirstClose}>
+        <SecondSheetOpener />
+      </MobileSheet>,
+    )
+  })
+  const opener = container.querySelector<HTMLButtonElement>('button')
+  if (opener === null) throw new Error('The second sheet opener is missing')
+  await act(async () => {
+    await userEvent.click(opener)
+  })
+  await act(async () => {
+    await userEvent.keyboard('{Escape}')
+  })
+
+  const snapshot = () => ({
+    firstCloseCalls: onFirstClose.mock.calls,
+    dialogs: Array.from(
+      document.querySelectorAll('[role="dialog"]'),
+      (dialog) => dialog.getAttribute('aria-label'),
+    ),
+  })
+  expect(snapshot()).toEqual({
+    firstCloseCalls: [],
+    dialogs: ['First sheet'],
   })
 })
 
