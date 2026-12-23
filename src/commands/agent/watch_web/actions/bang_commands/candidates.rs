@@ -40,8 +40,8 @@ fn inline_readings(message: &str) -> HashSet<String> {
         .collect()
 }
 
-/// Joins each paragraph into one line, without its quote markers. A code fence
-/// also ends a paragraph, so a block's lines never join into a single span.
+/// Joins each paragraph into one line, without its quote markers. Fence lines
+/// are dropped so that two fences cannot pair into a span around a block.
 fn paragraphs(message: &str) -> Vec<String> {
     let lines: Vec<&str> = message
         .lines()
@@ -210,6 +210,7 @@ mod tests {
     #[case::second_inline_code("Run `printf a`, then `` printf `date` ``.", &["printf `date`"])]
     #[case::same_command_twice("Run `printf safe`.", &["printf safe", "printf safe"])]
     #[case::pipe_in_a_table_cell(r"| `ps aux \| grep node` |", &["ps aux | grep node"])]
+    #[case::escaped_pipe_as_written(r"Run `grep 'a\|b' notes.txt`.", &[r"grep 'a\|b' notes.txt"])]
     #[case::wrapped_inline_code(indoc! {"
         Run `gh pr checks
         --watch`.
