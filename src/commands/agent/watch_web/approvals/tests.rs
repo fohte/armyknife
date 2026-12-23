@@ -175,13 +175,89 @@ async fn poll_records_the_state_of_a_waited_approval(
     assert_eq!(
         (settled, enrichment.approvals()),
         (
-            state != SessionBlockerState::Waiting,
+            Some(state != SessionBlockerState::Waiting),
             HashMap::from([(
                 "sample-task".to_owned(),
                 vec![expected_view(title, state, condition)],
             )]),
         )
     );
+}
+
+#[rstest]
+#[tokio::test]
+async fn poll_keeps_the_known_title_when_the_lookup_fails(sessions_dir: TempDir) {
+    save_wait(sessions_dir.path(), TARGET);
+    let enrichment = enrichment(None, Arc::default());
+    let known = expected_view(
+        "Sample change",
+        SessionBlockerState::Waiting,
+        WatchWebTargetCondition::Approved,
+    );
+    enrichment.seed_approvals("sample-task", vec![known.clone()]);
+
+    poll(sessions_dir.path(), &enrichment).await;
+
+    assert_eq!(
+        enrichment.approvals(),
+        HashMap::from([("sample-task".to_owned(), vec![known])])
+    );
+}
+
+#[rstest]
+fn a_target_seeded_during_a_poll_survives_it() {
+    let enrichment = enrichment(None, Arc::default());
+    let view = expected_view(
+        "Sample change",
+        SessionBlockerState::Resolved,
+        WatchWebTargetCondition::Approved,
+    );
+    let seeds_when_the_poll_started = enrichment.approval_seeds();
+    enrichment.seed_approvals("sample-task", vec![view.clone()]);
+
+    enrichment.replace_approvals(HashMap::new(), seeds_when_the_poll_started);
+
+    assert_eq!(
+        enrichment.approvals(),
+        HashMap::from([("sample-task".to_owned(), vec![view])])
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn poll_ignores_the_wait_of_a_closed_session(sessions_dir: TempDir) {
+    save_wait(sessions_dir.path(), TARGET);
+    store::mark_session_closed_from(sessions_dir.path(), "fixture-session")
+        .expect("test session should close");
+    let calls = Arc::new(AtomicUsize::new(0));
+    let enrichment = enrichment(Some(approved_pull_request()), calls.clone());
+
+    let settled = poll(sessions_dir.path(), &enrichment).await;
+
+    assert_eq!((settled, calls.load(Ordering::SeqCst)), (None, 0));
+}
+
+#[rstest]
+#[tokio::test(start_paused = true)]
+async fn an_idle_poller_starts_asking_when_a_session_change_adds_a_wait(sessions_dir: TempDir) {
+    let (wakeup, mut wakeups) = mpsc::channel(1);
+    let (store_events, receiver) = broadcast::channel(8);
+    let (_shutdown_sender, shutdown) = watch::channel(false);
+    let poller = tokio::spawn(run_poller(
+        sessions_dir.path().to_owned(),
+        enrichment(Some(approved_pull_request()), Arc::default()),
+        wakeup,
+        receiver,
+        shutdown,
+    ));
+    // The paused clock advances only once the poller has nothing left to do.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    save_wait(sessions_dir.path(), TARGET);
+
+    store_events.send(()).expect("the poller should listen");
+
+    assert_eq!(wakeups.recv().await, Some(()));
+    poller.abort();
 }
 
 #[rstest]
@@ -199,6 +275,6 @@ async fn poll_does_not_ask_github_without_an_approval_wait(sessions_dir: TempDir
             calls.load(Ordering::SeqCst),
             enrichment.approvals()
         ),
-        (false, 0, HashMap::new())
+        (None, 0, HashMap::new())
     );
 }

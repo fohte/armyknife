@@ -93,6 +93,7 @@ pub(super) struct SessionEnrichmentCache {
     tq: Arc<RefreshingCache<SessionTaskMetadata, String>>,
     blockers: Arc<RefreshingCache<BlockerMetadata, String>>,
     approvals: Arc<std::sync::Mutex<BlockerMetadata>>,
+    approval_seeds: Arc<std::sync::atomic::AtomicU64>,
     approval_lookup: ApprovalLookup,
     pull_requests:
         Arc<RefreshingCache<HashMap<PullRequestKey, Option<PrProgressInfo>>, PullRequestKey>>,
@@ -210,6 +211,7 @@ impl SessionEnrichmentCache {
                 None,
             )),
             approvals: Arc::default(),
+            approval_seeds: Arc::default(),
             approval_lookup: live_lookup(),
             pull_requests: Arc::new(RefreshingCache::new(
                 updates.clone(),
@@ -737,6 +739,38 @@ mod tests {
             "task-session-a".to_string(),
             vec![blocker_from_target(&target)],
         );
+        assert_eq!(actual, expected);
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn a_waited_approval_reads_as_the_only_blocker_of_its_task() {
+        let updates = EnrichmentUpdates::new();
+        let task_fetcher: TaskMetadataFetcher =
+            Arc::new(|_, previous, _| Box::pin(async move { Ok(previous) }));
+        let pull_request_fetcher: PullRequestFetcher =
+            Arc::new(|_, _| Box::pin(async { Ok(HashMap::new()) }));
+        let cache = cache_with_fetchers(updates, FETCH_TIMEOUT, task_fetcher, pull_request_fetcher);
+        let session = session("session-a", None);
+        let mut tq_cache = cache.tq.state.lock().await;
+        tq_cache.value = metadata(HashSet::from([session.session_id.clone()]));
+        tq_cache
+            .attempted_at
+            .insert(session.session_id.clone(), tokio::time::Instant::now());
+        drop(tq_cache);
+        let target = "approved:https://github.com/sample-org/sample-repo/pull/17".to_string();
+        let view = blocker_from_target(&target);
+        cache.seed_approvals("task-session-a", vec![view.clone()]);
+        cache
+            .seed_blockers_for_task("task-session-a", std::slice::from_ref(&target))
+            .await;
+
+        let actual = cache.task_metadata(std::slice::from_ref(&session)).await;
+
+        let mut expected = metadata(HashSet::from([session.session_id]));
+        expected
+            .blockers
+            .insert("task-session-a".to_string(), vec![view]);
         assert_eq!(actual, expected);
     }
 

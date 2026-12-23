@@ -227,8 +227,9 @@ fn fallback_wait_target(target: &str) -> store::WatchWebWaitTarget {
 }
 
 fn merge_condition(kind: store::WatchWebWaitTargetKind) -> Option<store::WatchWebTargetCondition> {
-    (kind == store::WatchWebWaitTargetKind::GithubPullRequest)
-        .then_some(store::WatchWebTargetCondition::Merged)
+    store::WatchWebTargetCondition::for_merge_wait(
+        kind == store::WatchWebWaitTargetKind::GithubPullRequest,
+    )
 }
 
 fn task_blocker_state(status: TqTaskStatus) -> &'static str {

@@ -198,6 +198,7 @@ async fn forward_tq_events<E: TqEventReceiver + 'static>(
                 sessions_dir,
                 cache.clone(),
                 approval_wakeup,
+                session_store_events.resubscribe(),
                 shutdown.clone(),
             ));
         }

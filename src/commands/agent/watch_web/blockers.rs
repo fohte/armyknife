@@ -122,9 +122,8 @@ pub(super) fn blocker_from_target(target: &str) -> SessionBlockerView {
     }
 }
 
-/// The condition of a target that is not waited on for approval.
-pub(super) fn merge_condition(kind: SessionBlockerKind) -> Option<WatchWebTargetCondition> {
-    (kind == SessionBlockerKind::GithubPullRequest).then_some(WatchWebTargetCondition::Merged)
+fn merge_condition(kind: SessionBlockerKind) -> Option<WatchWebTargetCondition> {
+    WatchWebTargetCondition::for_merge_wait(kind == SessionBlockerKind::GithubPullRequest)
 }
 
 fn github_kind(kind: Option<&str>, url: &str) -> SessionBlockerKind {

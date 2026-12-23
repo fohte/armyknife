@@ -1,7 +1,7 @@
 //! What is known about the pull requests whose approval is waited for, kept by
 //! tq task so that it reads like the task's blockers.
 
-use std::collections::HashMap;
+use std::sync::atomic::Ordering;
 
 use super::SessionEnrichmentCache;
 use super::cache::BlockerMetadata;
@@ -33,6 +33,10 @@ impl SessionEnrichmentCache {
             .clone()
     }
 
+    pub(in crate::commands::agent::watch_web) fn approval_seeds(&self) -> u64 {
+        self.approval_seeds.load(Ordering::SeqCst)
+    }
+
     pub(in crate::commands::agent::watch_web) fn seed_approvals(
         &self,
         task_id: &str,
@@ -41,22 +45,42 @@ impl SessionEnrichmentCache {
         if views.is_empty() {
             return;
         }
-        let mut next = self.approvals();
-        let cached = next.entry(task_id.to_owned()).or_default();
-        cached.retain(|old| views.iter().all(|new| new.references != old.references));
-        cached.extend(views);
-        self.replace_approvals(next);
+        {
+            let mut current = self
+                .approvals
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let cached = current.entry(task_id.to_owned()).or_default();
+            cached.retain(|old| views.iter().all(|new| new.references != old.references));
+            cached.extend(views);
+            self.approval_seeds.fetch_add(1, Ordering::SeqCst);
+        }
+        self.blockers.updates.notify();
     }
 
+    /// Replaces the states with those of a poll that started when
+    /// `approval_seeds` returned `seeds`. Targets seeded since are unknown to
+    /// that poll, so they are kept.
     pub(in crate::commands::agent::watch_web) fn replace_approvals(
         &self,
-        next: HashMap<String, Vec<SessionBlockerView>>,
+        mut next: BlockerMetadata,
+        seeds: u64,
     ) {
         {
             let mut current = self
                 .approvals
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if self.approval_seeds() != seeds {
+                for (task_id, views) in current.iter() {
+                    let polled = next.entry(task_id.clone()).or_default();
+                    for view in views {
+                        if polled.iter().all(|new| new.references != view.references) {
+                            polled.push(view.clone());
+                        }
+                    }
+                }
+            }
             if *current == next {
                 return;
             }

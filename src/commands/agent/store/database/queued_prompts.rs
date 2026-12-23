@@ -55,6 +55,13 @@ pub(crate) enum WatchWebTargetCondition {
     Merged,
 }
 
+impl WatchWebTargetCondition {
+    /// The condition of a target that is not waited on for approval.
+    pub(crate) fn for_merge_wait(is_pull_request: bool) -> Option<Self> {
+        is_pull_request.then_some(Self::Merged)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum WatchWebWaitTargetKind {

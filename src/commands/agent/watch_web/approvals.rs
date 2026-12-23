@@ -8,7 +8,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{broadcast, mpsc, watch};
 
 use super::blockers::{SessionBlockerState, SessionBlockerView, blocker_from_target};
 use super::session_enrichment::SessionEnrichmentCache;
@@ -154,10 +154,12 @@ pub(super) fn in_request_order<T>(targets: &[String], approvals: Vec<T>, others:
 }
 
 /// Refreshes what is known about the approval targets being waited for, and
-/// returns whether any has settled.
-async fn poll(sessions_dir: &Path, enrichment: &SessionEnrichmentCache) -> bool {
+/// returns whether any has settled, or `None` when no approval is waited for.
+async fn poll(sessions_dir: &Path, enrichment: &SessionEnrichmentCache) -> Option<bool> {
+    let seeds = enrichment.approval_seeds();
     let Some((waits, waiting_sessions)) = super::until_done::load_waits(sessions_dir).await else {
-        return false;
+        // Not knowing is no reason to stop asking.
+        return Some(false);
     };
     let wanted = waits
         .iter()
@@ -175,8 +177,8 @@ async fn poll(sessions_dir: &Path, enrichment: &SessionEnrichmentCache) -> bool 
         })
         .collect::<BTreeMap<_, _>>();
     if wanted.is_empty() {
-        enrichment.replace_approvals(HashMap::new());
-        return false;
+        enrichment.replace_approvals(HashMap::new(), seeds);
+        return None;
     }
     let queries = wanted.values().cloned().collect::<HashSet<_>>();
     let found = enrichment
@@ -199,29 +201,36 @@ async fn poll(sessions_dir: &Path, enrichment: &SessionEnrichmentCache) -> bool 
         settled |= !view.is_waiting();
         next.entry(task_id.to_owned()).or_default().push(view);
     }
-    enrichment.replace_approvals(next);
-    settled
+    enrichment.replace_approvals(next, seeds);
+    Some(settled)
 }
 
-/// Polls GitHub for the approval waits, and sends on `wakeup` while one of
-/// their targets is settled, since nothing else reports an approval.
+/// Polls GitHub while an approval is waited for. `wakeup` is sent after every
+/// poll that finds a settled target, not only the first: the until-done worker
+/// skips a wait whose tq metadata is stale, and nothing else would retry it.
 pub(super) async fn run_poller(
     sessions_dir: std::path::PathBuf,
     enrichment: SessionEnrichmentCache,
     wakeup: mpsc::Sender<()>,
+    mut store_events: broadcast::Receiver<()>,
     mut shutdown: watch::Receiver<bool>,
 ) {
-    // GitHub sends this process no event for an approval, so it has to ask.
-    // ast-grep-ignore: no-polling-timer
-    let mut interval = tokio::time::interval(POLL_INTERVAL);
-    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     while !*shutdown.borrow() {
+        let settled = poll(&sessions_dir, &enrichment).await;
+        if settled == Some(true) {
+            let _ = wakeup.try_send(());
+        }
+        // GitHub sends this process no event for an approval, so it has to ask.
+        // ast-grep-ignore: no-polling-timer
         tokio::select! {
             _ = shutdown.changed() => break,
-            _ = interval.tick() => {}
-        }
-        if poll(&sessions_dir, &enrichment).await {
-            let _ = wakeup.try_send(());
+            () = tokio::time::sleep(POLL_INTERVAL), if settled.is_some() => {}
+            // Only a change to the session store can start a wait.
+            event = store_events.recv(), if settled.is_none() => {
+                if matches!(event, Err(broadcast::error::RecvError::Closed)) {
+                    break;
+                }
+            }
         }
     }
 }
