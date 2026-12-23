@@ -2,15 +2,16 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 
 mod analysis;
 mod process;
 mod rollback;
+mod wake;
 mod watcher;
 
 use super::{
@@ -22,7 +23,7 @@ use crate::infra::process::{
     wait_for_process_exit_event,
 };
 use crate::shared::dirs;
-use crate::shared::run_journal;
+use crate::shared::run_journal::RollbackJournalReader;
 use crate::shared::update::judgment::judge_rollback;
 use crate::shared::update::versions::{install_location, versions_dir};
 use analysis::{
@@ -30,9 +31,11 @@ use analysis::{
     is_short_lived_command, observations, process_matches_run,
 };
 use rollback::{failure_reason_label, rollback};
+use wake::receive_wakes;
 use watcher::{journal_watcher, register_target_file_watches};
 
 const HUNG_COMMAND_TIMEOUT_MS: u128 = 30 * 60 * 1_000;
+const MIN_PASS_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 struct RunKey {
@@ -110,7 +113,38 @@ fn run_guard_inner(state_dir: &Path, version_root: &Path) -> Result<()> {
     let mut exited_runs = HashSet::new();
     let process_exit_events_available = Arc::new(AtomicBool::new(true));
     let mut process_exit_warning_reported = false;
-    'guard: loop {
+    let mut journal =
+        RollbackJournalReader::new(&journal_path, &state.bad_version, state.activated_at_ms);
+    let mut wait = Duration::ZERO;
+    let mut next_pass = Instant::now();
+    loop {
+        for wake in receive_wakes(&receiver, wait, next_pass)? {
+            match wake {
+                GuardWake::Journal => {}
+                GuardWake::ProcessExited(key) => {
+                    watched_pids.remove(&key);
+                    exited_runs.insert(key);
+                }
+                GuardWake::ProcessExitUnavailable(key, error) => {
+                    if disable_process_exit_watches(
+                        &process_exit_events_available,
+                        &mut process_exit_warning_reported,
+                        &mut watched_pids,
+                    ) {
+                        tracing::warn!(
+                            pid = key.pid,
+                            %error,
+                            "process exit events are unavailable; continuing journal and hung-process monitoring"
+                        );
+                    }
+                }
+                GuardWake::WatchError(message) => {
+                    anyhow::bail!("update guard watcher failed: {message}");
+                }
+            }
+        }
+        next_pass = Instant::now() + MIN_PASS_INTERVAL;
+
         register_target_file_watches(&mut watcher, &target_paths)?;
         let Some(mut current) = with_lock(state_dir, || read_state(state_dir))? else {
             return Ok(());
@@ -127,12 +161,7 @@ fn run_guard_inner(state_dir: &Path, version_root: &Path) -> Result<()> {
             return Ok(());
         }
 
-        let entries = run_journal::read_rollback_entries(
-            &journal_path,
-            &current.bad_version,
-            current.activated_at_ms,
-        )?;
-        let active_runs = active_runs(&entries, &current.bad_version);
+        let active_runs = active_runs(journal.refresh()?, &current.bad_version);
         for run in &active_runs {
             if current
                 .observed_failures
@@ -160,21 +189,16 @@ fn run_guard_inner(state_dir: &Path, version_root: &Path) -> Result<()> {
                     expected_process_start_time.to_owned(),
                 )
             } else {
-                let latest_entries = run_journal::read_rollback_entries(
-                    &journal_path,
-                    &current.bad_version,
-                    current.activated_at_ms,
-                )?;
                 failure_for_dead_run(
                     run,
-                    &latest_entries,
+                    journal.refresh()?,
                     &current.bad_version,
                     current_time_millis(),
                 )
             };
             if let Some(failure) = failure {
                 persist_observation(state_dir, &state, failure)?;
-                continue 'guard;
+                continue;
             }
             if process_exit_events_available.load(Ordering::Relaxed) && watched_pids.insert(key) {
                 let sender = sender.clone();
@@ -206,7 +230,7 @@ fn run_guard_inner(state_dir: &Path, version_root: &Path) -> Result<()> {
             return Ok(());
         }
         let observations = observations(&current.observed_failures);
-        let judgment = judge_rollback(&current.bad_version, &entries, &observations);
+        let judgment = judge_rollback(&current.bad_version, journal.entries(), &observations);
         if let Some(trigger) = judgment.trigger {
             let hung_runs = hung_runs_for_trigger(&trigger, &current.observed_failures);
             let last_error = format!(
@@ -236,35 +260,8 @@ fn run_guard_inner(state_dir: &Path, version_root: &Path) -> Result<()> {
         let deadline = next_hung_deadline
             .unwrap_or(tracking_deadline)
             .min(tracking_deadline);
-        let wait =
+        wait =
             Duration::from_millis(u64::try_from(deadline.saturating_sub(now)).unwrap_or(u64::MAX));
-        match receiver.recv_timeout(wait) {
-            Ok(GuardWake::Journal) => {}
-            Ok(GuardWake::ProcessExited(key)) => {
-                watched_pids.remove(&key);
-                exited_runs.insert(key);
-            }
-            Ok(GuardWake::ProcessExitUnavailable(key, error)) => {
-                if disable_process_exit_watches(
-                    &process_exit_events_available,
-                    &mut process_exit_warning_reported,
-                    &mut watched_pids,
-                ) {
-                    tracing::warn!(
-                        pid = key.pid,
-                        %error,
-                        "process exit events are unavailable; continuing journal and hung-process monitoring"
-                    );
-                }
-            }
-            Ok(GuardWake::WatchError(message)) => {
-                anyhow::bail!("update guard watcher failed: {message}");
-            }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => {
-                anyhow::bail!("update guard event channel disconnected");
-            }
-        }
     }
 }
 
