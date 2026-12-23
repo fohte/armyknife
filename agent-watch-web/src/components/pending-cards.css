@@ -6,7 +6,7 @@
   z-index: 4;
   display: flex;
   min-height: 0;
-  /* Shrinks once the conversation has no room left, up to its top. */
+  /* May cover the whole conversation, and shrinks rather than overflow its top. */
   flex: 0 1 auto;
   flex-direction: column;
   border-top: 1px solid var(--aw-color-warning);

@@ -28,10 +28,7 @@ export function PendingTitleScope({
 }: {
   item: PendingItem
   children: ReactNode
-} & Pick<
-  ComponentProps<typeof FileReferenceScope>,
-  'folded' | 'excerptClassName'
->) {
+} & Pick<ComponentProps<typeof FileReferenceScope>, 'excerptClassName'>) {
   if (item.kind === 'review') return children
   return (
     <ReferenceWriter.Provider value={item.card.sessionId}>

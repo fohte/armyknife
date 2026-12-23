@@ -2294,7 +2294,6 @@ it('opens the pending card that a link leads to', async () => {
     resolution: null,
     comment: null,
   }
-  // The to-do is newer, so opening the line alone would not reach it.
   const cards: PendingCard[] = [
     {
       sessionId: session.id,
@@ -2457,7 +2456,6 @@ it('goes from a card link to the pending card, or else to its message', async ()
     type: 'assistant',
     text: 'I added todo-2 after todo-1.',
   }
-  // The to-do is newer, so opening the line alone would not reach it.
   const cards: PendingCard[] = [
     {
       sessionId: session.id,

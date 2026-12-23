@@ -7,7 +7,8 @@ export type PendingView = { key: string | null } | null
 
 type Listed = { key: string; later: boolean }
 
-// What opens in place of an item that left the list: the next of its kind.
+// What opens in place of an item that left the list, preferring one that is
+// waiting, or put off, as it was.
 function successorOf(
   key: string,
   before: readonly Listed[],
