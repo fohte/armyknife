@@ -8,7 +8,8 @@ use serde::Serialize;
 use super::super::messages::{RouteLoaders, permission_question_preview};
 use super::super::review_document::OpenReviewDocument;
 use super::category::{SessionCategory, SessionKind};
-use crate::commands::agent::store::PermissionRequestData;
+use crate::commands::agent::proposal::ProposalBody;
+use crate::commands::agent::store::{IncompleteAgentTodo, PermissionRequestData};
 use crate::commands::agent::types::{MAIN_THREAD_AGENT_KEY, Session, SessionStatus};
 use crate::commands::agent::user_turn::UserTurnKind;
 
@@ -16,6 +17,7 @@ use crate::commands::agent::user_turn::UserTurnKind;
 #[serde(rename_all = "camelCase")]
 pub(super) struct WaitingItem {
     kind: SessionKind,
+    /// When the wait started; the session's last conversation activity where that is not recorded.
     since: DateTime<Utc>,
     #[serde(skip_serializing_if = "Option::is_none")]
     title: Option<String>,
@@ -42,7 +44,7 @@ impl WaitingItem {
         }
     }
 
-    pub(super) fn proposal(seq: i64, title: String, since: DateTime<Utc>) -> Self {
+    fn proposal(seq: i64, title: String, since: DateTime<Utc>) -> Self {
         Self {
             seq: Some(seq),
             title: Some(title),
@@ -50,13 +52,40 @@ impl WaitingItem {
         }
     }
 
-    pub(super) fn todo(seq: i64, title: String, since: DateTime<Utc>) -> Self {
+    fn todo(seq: i64, title: String, since: DateTime<Utc>) -> Self {
         Self {
             seq: Some(seq),
             title: Some(title),
             ..Self::new(SessionKind::Todo, since)
         }
     }
+}
+
+/// Items of the unanswered proposals (session ID, seq, body, creation time) and the open to-dos,
+/// by session ID.
+pub(super) fn stored_waiting_items(
+    proposals: &[(String, i64, String, DateTime<Utc>)],
+    todos: &[IncompleteAgentTodo],
+) -> serde_json::Result<HashMap<String, Vec<WaitingItem>>> {
+    let mut items = HashMap::<String, Vec<WaitingItem>>::new();
+    for (session_id, seq, body, created_at) in proposals {
+        let proposal: ProposalBody = serde_json::from_str(body)?;
+        items
+            .entry(session_id.clone())
+            .or_default()
+            .push(WaitingItem::proposal(*seq, proposal.title, *created_at));
+    }
+    for todo in todos.iter().filter(|todo| !todo.folded) {
+        items
+            .entry(todo.session_id.clone())
+            .or_default()
+            .push(WaitingItem::todo(
+                todo.seq,
+                todo.title.clone(),
+                todo.created_at,
+            ));
+    }
+    Ok(items)
 }
 
 /// Inputs of the pending permission requests, by request ID. One that cannot be read is left out.
@@ -135,6 +164,8 @@ fn push_prompts(items: &mut Vec<WaitingItem>, context: &WaitingContext<'_>) {
     let since = context.last_activity_at;
     let mut asked = false;
     let mut plan_request = None;
+    // shortcut: a request answered in watch-web stays listed until the next hook event, as `kind`
+    // does; clear it from the session when the decision is consumed to drop it sooner.
     for agent_key in &session.pending_permission_agent_ids {
         let request_id = session.pending_permission_request_ids.get(agent_key);
         let data = request_id.and_then(|id| context.permission_requests.get(id));

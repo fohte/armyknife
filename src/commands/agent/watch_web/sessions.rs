@@ -76,7 +76,9 @@ use self::todo_summary::{FoldedTodoSummary, summarize as summarize_todos};
 mod views;
 use self::views::{SessionViewDetails, check_interrupts, session_views};
 mod waiting_items;
-use self::waiting_items::{WaitingContext, WaitingItem, load_permission_requests, waiting_items};
+use self::waiting_items::{
+    WaitingContext, WaitingItem, load_permission_requests, stored_waiting_items, waiting_items,
+};
 mod referenced;
 pub(super) use self::referenced::ReferencedSessions;
 
@@ -774,32 +776,14 @@ fn load_snapshot(read_store: &store::WatchWebReadStore) -> anyhow::Result<Sessio
         .map(|session| session.session_id.clone())
         .collect::<Vec<_>>();
     let unanswered_proposals = read_store.unanswered_agent_proposals(&visible_session_ids)?;
-    let mut stored_waiting_items = HashMap::<String, Vec<WaitingItem>>::new();
-    for (session_id, seq, body, created_at) in &unanswered_proposals {
+    for (session_id, _seq, body, _created_at) in &unanswered_proposals {
         let proposal: ProposalBody = serde_json::from_str(body)?;
-        stored_waiting_items
-            .entry(session_id.clone())
-            .or_default()
-            .push(WaitingItem::proposal(
-                *seq,
-                proposal.title.clone(),
-                *created_at,
-            ));
         unanswered_proposal_titles
             .entry(session_id.clone())
             .or_insert(proposal.title);
     }
     let incomplete_todos = read_store.incomplete_agent_todos(&visible_session_ids)?;
-    for todo in incomplete_todos.iter().filter(|todo| !todo.folded) {
-        stored_waiting_items
-            .entry(todo.session_id.clone())
-            .or_default()
-            .push(WaitingItem::todo(
-                todo.seq,
-                todo.title.clone(),
-                todo.created_at,
-            ));
-    }
+    let stored_waiting_items = stored_waiting_items(&unanswered_proposals, &incomplete_todos)?;
     let (unanswered_todo_titles, folded_todo_summaries) = summarize_todos(
         incomplete_todos
             .iter()
@@ -1183,20 +1167,29 @@ mod tests {
                 unanswered_proposal_titles: self.unanswered_proposal_titles.clone(),
                 unanswered_todo_titles: self.unanswered_todo_titles.clone(),
                 stored_waiting_items: {
-                    let since = Utc.timestamp_opt(1_000, 0).unwrap();
+                    let created_at = Utc.timestamp_opt(1_000, 0).unwrap();
                     let proposals = self
                         .unanswered_proposal_titles
                         .iter()
-                        .map(|(id, title)| (id, WaitingItem::proposal(1, title.clone(), since)));
+                        .map(|(id, title)| {
+                            let body = serde_json::json!({ "title": title, "options": [] });
+                            (id.clone(), 1, body.to_string(), created_at)
+                        })
+                        .collect::<Vec<_>>();
                     let todos = self
                         .unanswered_todo_titles
                         .iter()
-                        .map(|(id, title)| (id, WaitingItem::todo(1, title.clone(), since)));
-                    let mut items = HashMap::<_, Vec<_>>::new();
-                    for (id, item) in proposals.chain(todos) {
-                        items.entry(id.clone()).or_default().push(item);
-                    }
-                    items
+                        .map(|(id, title)| store::IncompleteAgentTodo {
+                            session_id: id.clone(),
+                            seq: 1,
+                            title: title.clone(),
+                            detail: None,
+                            folded: false,
+                            added_folded: false,
+                            created_at,
+                        })
+                        .collect::<Vec<_>>();
+                    stored_waiting_items(&proposals, &todos)?
                 },
                 folded_todo_summaries: self.folded_todo_summaries.clone(),
                 pending_card_revisions,

@@ -26,6 +26,14 @@ fn session(pending: &[(&str, &str)], last_message: Option<&str>) -> Session {
     session
 }
 
+fn reviewing_session(status: SessionStatus) -> Session {
+    Session {
+        status,
+        crit_urls: vec!["https://crit.example/review/1".to_owned()],
+        ..session(&[], None)
+    }
+}
+
 fn request(id: &str, tool: &str, tool_input: Value) -> (String, PermissionRequestData) {
     (
         id.to_owned(),
@@ -107,6 +115,30 @@ fn request(id: &str, tool: &str, tool_input: Value) -> (String, PermissionReques
     Vec::new(),
     json!([{ "kind": "Stopped", "since": "1970-01-01T00:16:40Z" }]),
 )]
+#[case::stopped_session_waits_for_its_crit_review(
+    reviewing_session(SessionStatus::Stopped),
+    Some(UserTurnKind::Crit),
+    SessionCategory::NeedsAction,
+    Vec::new(),
+    Vec::new(),
+    json!([{ "kind": "Review", "since": "1970-01-01T00:16:40Z" }]),
+)]
+#[case::paused_session_has_no_crit_review(
+    reviewing_session(SessionStatus::Paused),
+    None,
+    SessionCategory::Done,
+    Vec::new(),
+    Vec::new(),
+    json!([]),
+)]
+#[case::ended_session_has_no_crit_review(
+    reviewing_session(SessionStatus::Ended),
+    None,
+    SessionCategory::Done,
+    Vec::new(),
+    Vec::new(),
+    json!([]),
+)]
 #[case::done_session_waits_for_nothing(
     session(&[], None),
     None,
@@ -135,4 +167,37 @@ fn lists_what_a_session_waits_for(
     });
 
     assert_eq!(serde_json::to_value(items).unwrap(), expected);
+}
+
+#[rstest]
+fn builds_items_from_proposals_and_unfolded_todos() {
+    let todo = |seq, title: &str, folded| IncompleteAgentTodo {
+        session_id: "fixture-session".to_owned(),
+        seq,
+        title: title.to_owned(),
+        detail: None,
+        folded,
+        added_folded: false,
+        created_at: DateTime::UNIX_EPOCH,
+    };
+    let proposals = [(
+        "fixture-session".to_owned(),
+        1,
+        json!({ "title": "Sample proposal", "options": [] }).to_string(),
+        DateTime::UNIX_EPOCH,
+    )];
+
+    let items = stored_waiting_items(
+        &proposals,
+        &[todo(2, "Folded todo", true), todo(3, "Sample todo", false)],
+    )
+    .unwrap();
+
+    assert_eq!(
+        serde_json::to_value(items).unwrap(),
+        json!({ "fixture-session": [
+            { "kind": "Proposal", "since": "1970-01-01T00:00:00Z", "title": "Sample proposal", "seq": 1 },
+            { "kind": "Todo", "since": "1970-01-01T00:00:00Z", "title": "Sample todo", "seq": 3 },
+        ] }),
+    );
 }
