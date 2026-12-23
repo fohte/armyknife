@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{open_connection, read_session_strict, write_session};
+use crate::commands::agent::types::{MAIN_THREAD_AGENT_KEY, SessionStatus};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "behavior", rename_all = "snake_case")]
@@ -72,8 +73,7 @@ impl PermissionRequestWaiter {
             session_id,
             agent_key,
             request_id,
-            true,
-            Some(&PermissionRequestDecision::Deny {
+            Some(PermissionRequestDecision::Deny {
                 message: message.to_string(),
                 interrupt: false,
             }),
@@ -337,7 +337,7 @@ fn poll_permission_request_from(
         return Ok(PermissionRequestWait::Pending);
     }
 
-    finalize_permission_request_from(connection, session_id, agent_key, request_id, false, None)
+    finalize_permission_request_from(connection, session_id, agent_key, request_id, None)
 }
 
 fn finalize_permission_request_from(
@@ -345,15 +345,11 @@ fn finalize_permission_request_from(
     session_id: &str,
     agent_key: &str,
     request_id: &str,
-    expire_pending: bool,
-    expiration_decision: Option<&PermissionRequestDecision>,
+    expiration_decision: Option<PermissionRequestDecision>,
 ) -> Result<PermissionRequestWait> {
     super::validate_session_id(session_id)?;
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let mut session = read_session_strict(&transaction, session_id)?;
-    let is_current = session
-        .as_ref()
-        .is_some_and(|session| permission_request_is_current(session, agent_key, request_id));
+    let session = read_session_strict(&transaction, session_id)?;
     let request = transaction
         .query_row(
             "SELECT decision, tool_input, answers FROM permission_request_decision
@@ -372,58 +368,45 @@ fn finalize_permission_request_from(
         transaction.commit()?;
         return Ok(PermissionRequestWait::Finished);
     };
-    if !is_current {
+    let delete_request = || {
         transaction.execute(
             "DELETE FROM permission_request_decision
              WHERE session_id = ?1 AND agent_key = ?2 AND request_id = ?3",
             params![session_id, agent_key, request_id],
-        )?;
+        )
+    };
+    let Some(mut session) =
+        session.filter(|session| permission_request_is_current(session, agent_key, request_id))
+    else {
+        delete_request()?;
         transaction.commit()?;
         return Ok(PermissionRequestWait::Finished);
-    }
-    if decision.is_none() && expire_pending {
-        transaction.execute(
-            "DELETE FROM permission_request_decision
-             WHERE session_id = ?1 AND agent_key = ?2 AND request_id = ?3",
-            params![session_id, agent_key, request_id],
-        )?;
-        if expiration_decision.is_some()
-            && let Some(session) = session.as_mut()
-        {
-            session.pending_permission_agent_ids.remove(agent_key);
-            session.pending_permission_request_ids.remove(agent_key);
-            if !session.has_pending_permission_requests()
-                && session.status == crate::commands::agent::types::SessionStatus::WaitingInput
-            {
-                session.status = crate::commands::agent::types::SessionStatus::Running;
-            }
-            session.updated_at = Utc::now();
-            write_session(&transaction, session)?;
-        }
-        let wait = if let Some(decision) = expiration_decision {
-            PermissionRequestWait::Decision {
-                decision: decision.clone(),
-                tool_input: serde_json::from_str(&tool_input)?,
-                answers: answers
-                    .map(|answers| serde_json::from_str(&answers))
-                    .transpose()?,
-            }
-        } else {
-            PermissionRequestWait::Finished
-        };
-        transaction.commit()?;
-        return Ok(wait);
-    }
+    };
+    let decision = decision
+        .map(|decision| serde_json::from_str(&decision))
+        .transpose()?
+        .or(expiration_decision);
     let Some(decision) = decision else {
         transaction.commit()?;
         return Ok(PermissionRequestWait::Pending);
     };
-    let decision = serde_json::from_str(&decision)?;
-    transaction.execute(
-        "DELETE FROM permission_request_decision
-         WHERE session_id = ?1 AND agent_key = ?2 AND request_id = ?3",
-        params![session_id, agent_key, request_id],
-    )?;
+    delete_request()?;
+
+    session.pending_permission_agent_ids.remove(agent_key);
+    session.pending_permission_request_ids.remove(agent_key);
+    if !session.has_pending_permission_requests() {
+        session.status = SessionStatus::Running;
+    }
+    // A denied tool never runs, so no `PostToolUse` arrives to clear it. A subagent's denial leaves
+    // it because it may name a main thread tool.
+    if agent_key == MAIN_THREAD_AGENT_KEY
+        && matches!(decision, PermissionRequestDecision::Deny { .. })
+    {
+        session.current_tool = None;
+        session.current_tool_name = None;
+    }
+    session.updated_at = Utc::now();
+    write_session(&transaction, &session)?;
     transaction.commit()?;
     Ok(PermissionRequestWait::Decision {
         decision,
@@ -445,7 +428,7 @@ fn permission_request_is_current(
             .get(agent_key)
             .map(String::as_str)
             == Some(request_id)
-        && session.status == crate::commands::agent::types::SessionStatus::WaitingInput
+        && session.status == SessionStatus::WaitingInput
 }
 
 #[cfg(test)]
@@ -459,7 +442,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::commands::agent::types::{MAIN_THREAD_AGENT_KEY, Session, SessionStatus};
+    use crate::commands::agent::types::Session;
 
     fn sessions_dir() -> TempDir {
         tempfile::tempdir().expect("temporary sessions directory should be created")
@@ -779,6 +762,107 @@ mod tests {
                 BTreeSet::new(),
                 BTreeMap::new(),
                 SessionStatus::Running,
+            ),
+        );
+    }
+
+    fn deny() -> PermissionRequestDecision {
+        PermissionRequestDecision::Deny {
+            message: "Rejected from watch-web.".to_string(),
+            interrupt: false,
+        }
+    }
+
+    /// A `saved_decision` of `None` lets the request expire.
+    #[rstest::rstest]
+    #[case::allowed(MAIN_THREAD_AGENT_KEY, Some(PermissionRequestDecision::Allow), &[], Some("Bash"))]
+    #[case::denied(MAIN_THREAD_AGENT_KEY, Some(deny()), &[], None)]
+    #[case::expired(MAIN_THREAD_AGENT_KEY, None, &[], None)]
+    #[case::subagent_denied("agent-fixture", Some(deny()), &[], Some("Bash"))]
+    #[case::subagent_expired("agent-fixture", None, &[], Some("Bash"))]
+    #[case::denied_while_another_agent_waits(
+        MAIN_THREAD_AGENT_KEY,
+        Some(deny()),
+        &["agent-other"],
+        None,
+    )]
+    fn finishing_a_wait_removes_it_from_the_session(
+        #[case] agent_key: &str,
+        #[case] saved_decision: Option<PermissionRequestDecision>,
+        #[case] other_agents: &[&str],
+        #[case] expected_tool: Option<&str>,
+    ) {
+        let sessions_dir = sessions_dir();
+        let waits = |agent_keys: &[&str]| {
+            agent_keys
+                .iter()
+                .map(|key| (key.to_string(), format!("request-{key}")))
+                .collect::<BTreeMap<_, _>>()
+        };
+        let mut session = session("session-cobalt");
+        session.current_tool_name = Some("Bash".to_string());
+        session.pending_permission_request_ids = waits(&[&[agent_key], other_agents].concat());
+        session.pending_permission_agent_ids = session
+            .pending_permission_request_ids
+            .keys()
+            .cloned()
+            .collect();
+        super::super::super::save_session_to(sessions_dir.path(), &session)
+            .expect("session should be saved");
+        let request_id = format!("request-{agent_key}");
+        let connection = open_connection(sessions_dir.path()).expect("database should open");
+        insert_permission_request(
+            &connection,
+            "session-cobalt",
+            agent_key,
+            &request_id,
+            Some("Bash"),
+            &serde_json::json!({"command": "echo fictional"}),
+        )
+        .expect("request should be registered");
+        let mut waiter =
+            PermissionRequestWaiter::open(sessions_dir.path()).expect("waiter should open");
+
+        match saved_decision {
+            Some(decision) => {
+                resolve_permission_request(
+                    sessions_dir.path(),
+                    "session-cobalt",
+                    agent_key,
+                    &request_id,
+                    &decision,
+                )
+                .expect("decision should be saved");
+                waiter.poll("session-cobalt", agent_key, &request_id)
+            }
+            None => {
+                waiter.expire_with_deny("session-cobalt", agent_key, &request_id, "timeout fixture")
+            }
+        }
+        .expect("wait should finish");
+        let session = read_session_strict(&connection, "session-cobalt")
+            .expect("session should load")
+            .expect("session should exist");
+
+        let expected_status = if other_agents.is_empty() {
+            SessionStatus::Running
+        } else {
+            SessionStatus::WaitingInput
+        };
+        assert_eq!(
+            (
+                session.pending_permission_agent_ids,
+                session.pending_permission_request_ids,
+                session.status,
+                session.current_tool.as_deref(),
+                session.current_tool_name.as_deref(),
+            ),
+            (
+                other_agents.iter().map(|key| key.to_string()).collect(),
+                waits(other_agents),
+                expected_status,
+                expected_tool,
+                expected_tool,
             ),
         );
     }
