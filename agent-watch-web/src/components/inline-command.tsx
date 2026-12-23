@@ -1,5 +1,11 @@
 import { Tooltip } from '@base-ui/react/tooltip'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 
 import { inlineCommand } from '#components/code-block-commands'
 import { CommandCode } from '#components/command-code'
@@ -125,8 +131,18 @@ function RunnableCommand({ code, command, context }: RunnableCommandProps) {
     frameRef.current = frame
     if (frame === null || !focusFrame.current) return
     focusFrame.current = false
-    // It may not be in its place yet.
+    // The popup may not be positioned yet, so focusing must not scroll the page.
     frame.querySelector('button')?.focus({ preventScroll: true })
+  }
+
+  const closeOnEscape = (event: KeyboardEvent) => {
+    if (!open || event.key !== 'Escape' || event.nativeEvent.isComposing) return
+    event.preventDefault()
+    event.stopPropagation()
+    close()
+    returningFocus.current = true
+    triggerRef.current?.focus()
+    returningFocus.current = false
   }
 
   const frame = (
@@ -152,6 +168,7 @@ function RunnableCommand({ code, command, context }: RunnableCommandProps) {
         code={code}
         state={state}
         aria-expanded={open}
+        onKeyDown={closeOnEscape}
         onClick={(event) => {
           event.stopPropagation()
           show()
@@ -219,17 +236,7 @@ function RunnableCommand({ code, command, context }: RunnableCommandProps) {
                 onBlur={() => {
                   setFocused(false)
                 }}
-                onKeyDown={(event) => {
-                  if (event.key !== 'Escape' || event.nativeEvent.isComposing) {
-                    return
-                  }
-                  event.preventDefault()
-                  event.stopPropagation()
-                  close()
-                  returningFocus.current = true
-                  triggerRef.current?.focus()
-                  returningFocus.current = false
-                }}
+                onKeyDown={closeOnEscape}
               >
                 {frame}
               </Tooltip.Popup>

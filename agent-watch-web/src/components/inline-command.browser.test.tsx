@@ -30,7 +30,7 @@ let container: HTMLDivElement
 let root: Root
 let requests: { url: string; body: unknown }[]
 let executions: ((response: Response) => void)[]
-let previewResponse: () => Response
+let previewResponse: () => Response | Promise<Response>
 const interrupt = vi.fn()
 let feedback: ReturnType<typeof useOptionalAsyncActionFeedback>
 
@@ -220,6 +220,51 @@ it('is reached and left with the keyboard', async () => {
   seen.push(frame(), focused(), interrupt.mock.calls.length)
 
   expect(seen).toEqual(['Run', null, 'the command', 0])
+})
+
+it('closes the frame with Escape while the command has the focus', async () => {
+  render()
+  act(() => {
+    command().focus()
+  })
+  await settle()
+  const seen: unknown[] = [frame()]
+  await press('{Escape}')
+  await settle()
+  seen.push(frame(), focused())
+
+  expect(seen).toEqual(['in ~/src/exampleRunCopy', null, 'the command'])
+})
+
+it('gives the focus back to the command when the preview fails while counting', async () => {
+  let fail: (response: Response) => void = () => undefined
+  render()
+  await click('.command-code')
+  previewResponse = () =>
+    new Promise((resolve) => {
+      fail = resolve
+    })
+  await click('.command-frame-run')
+  const seen: unknown[] = [focused()]
+  fail(json({ error: 'session has ended' }, 409))
+  await flush()
+  seen.push(focused())
+  await leave()
+  await settle()
+  seen.push(frame())
+
+  expect(seen).toEqual(['Cancel', 'the command', null])
+})
+
+it('copies the command without its marker', async () => {
+  const writeText = vi
+    .spyOn(navigator.clipboard, 'writeText')
+    .mockResolvedValue(undefined)
+  render()
+  await click('.command-code')
+  await click('.command-frame .syntax-code-block-copy-button')
+
+  expect(writeText.mock.calls).toEqual([['echo first']])
 })
 
 it('counts down, runs, keeps the result after leaving, and runs again', async () => {

@@ -13,7 +13,7 @@ const COUNT_SECONDS = 3
 type UseCommandRunOptions = {
   commands: readonly string[]
   context: NonNullable<MarkdownComponentContextValue['commandContext']>
-  // Called when the count reaches 0, while Cancel is still on the page.
+  // Called when the count ends by itself, while Cancel is still on the page.
   onCountEnd?: (cancelHadFocus: boolean) => void
   // Called before going to the message of the result.
   onShowOutput?: () => void
@@ -84,6 +84,7 @@ export function useCommandRun({
       (error) => {
         if (countId.current !== id) return
         countId.current += 1
+        onCountEnd?.(document.activeElement === cancelButtonRef.current)
         stopCounting()
         reportFailure(request, error)
       },
