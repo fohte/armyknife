@@ -277,13 +277,16 @@ it.each([
     cards: [todo(childA, 'Item', 1), todo(childA, 'Other', 2)],
     expected: null,
   },
-])('names the child on the line for $name', ({ cards, expected }) => {
-  render({ cards, defaultOpen: false })
+])(
+  'names a child on the line only for its single item: $name',
+  ({ cards, expected }) => {
+    render({ cards, defaultOpen: false })
 
-  expect(
-    document.querySelector('.pending-cards-from')?.textContent ?? null,
-  ).toBe(expected)
-})
+    expect(
+      document.querySelector('.pending-cards-from')?.textContent ?? null,
+    ).toBe(expected)
+  },
+)
 
 it('cuts the child title on a narrow line before the item title', async () => {
   const { innerWidth, innerHeight } = window
