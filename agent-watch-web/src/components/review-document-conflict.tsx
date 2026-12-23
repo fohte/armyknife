@@ -54,16 +54,18 @@ export function ConflictDiff({
             Back to editing
           </button>
         </header>
-        <p role="status">
-          {failed
-            ? `Could not load the agent's latest draft: ${refreshError}`
-            : "Loading the agent's latest draft…"}
-        </p>
-        {failed ? (
-          <button type="button" onClick={onRetryLatest}>
-            Retry latest draft
-          </button>
-        ) : null}
+        <div className="review-document-conflict-scroll">
+          <p role="status">
+            {failed
+              ? `Could not load the agent's latest draft: ${refreshError}`
+              : "Loading the agent's latest draft…"}
+          </p>
+          {failed ? (
+            <button type="button" onClick={onRetryLatest}>
+              Retry latest draft
+            </button>
+          ) : null}
+        </div>
       </section>
     )
   }
@@ -82,7 +84,7 @@ export function ConflictDiff({
             <span className="review-document-conflict-version-label--yours">
               Yours
             </span>{' '}
-            is what you have in this panel.{' '}
+            is what you have here.{' '}
             <span className="review-document-conflict-version-label--latest">
               Latest
             </span>{' '}
@@ -97,18 +99,20 @@ export function ConflictDiff({
           Back to editing
         </button>
       </header>
-      {refreshError === null ? null : (
-        <p className="review-document-refresh-error" role="status">
-          Could not refresh the latest draft. Showing the last successfully
-          loaded version: {refreshError}
-        </p>
-      )}
-      <div className="review-document-conflict-table">
-        {rows.length === 0 ? (
-          <p>No field differences were found.</p>
-        ) : (
-          rows.map((row) => <ConflictFieldCard key={row.id} row={row} />)
+      <div className="review-document-conflict-scroll">
+        {refreshError === null ? null : (
+          <p className="review-document-refresh-error" role="status">
+            Could not refresh the latest draft. Showing the last successfully
+            loaded version: {refreshError}
+          </p>
         )}
+        <div className="review-document-conflict-table">
+          {rows.length === 0 ? (
+            <p>No field differences were found.</p>
+          ) : (
+            rows.map((row) => <ConflictFieldCard key={row.id} row={row} />)
+          )}
+        </div>
       </div>
     </section>
   )
@@ -153,8 +157,22 @@ function ConflictFieldCard({ row }: { row: ReviewDocumentConflictField }) {
           </span>
         </span>
       </header>
-      <ConflictValue source="yours" lines={yoursLines} />
-      <ConflictValue source="latest" lines={latestLines} />
+      <div className="review-document-conflict-values">
+        <ConflictValue
+          source="yours"
+          lines={yoursLines}
+          missing="(not in your version)"
+        />
+        <ConflictValue
+          source="latest"
+          lines={latestLines}
+          missing={
+            row.latestChanged && row.latest === null
+              ? '(removed in the latest)'
+              : '(not in the latest)'
+          }
+        />
+      </div>
     </article>
   )
 }
@@ -162,9 +180,11 @@ function ConflictFieldCard({ row }: { row: ReviewDocumentConflictField }) {
 function ConflictValue({
   source,
   lines,
+  missing,
 }: {
   source: 'yours' | 'latest'
   lines: readonly string[]
+  missing: string
 }) {
   return (
     <div
@@ -173,11 +193,7 @@ function ConflictValue({
       <strong>{source === 'yours' ? 'Yours' : 'Latest'}</strong>
       <div className="review-document-conflict-value-content">
         {lines.length === 0 ? (
-          <span className="review-document-conflict-missing">
-            {source === 'yours'
-              ? '(not in your version)'
-              : '(not in the latest)'}
-          </span>
+          <span className="review-document-conflict-missing">{missing}</span>
         ) : (
           lines.map((line, index) => (
             <span className="review-document-conflict-line" key={String(index)}>
