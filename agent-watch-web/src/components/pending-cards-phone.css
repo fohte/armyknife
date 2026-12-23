@@ -27,11 +27,16 @@
     .pending-cards-group-link,
     .pending-cards-group-own,
     .pending-card-row:not(
-      :has(> .pending-card-row-trigger[aria-expanded='true'])
+      :has(
+        > .pending-card-row-head
+          > .pending-card-row-trigger[aria-expanded='true']
+      )
     ),
     .pending-cards-group:not(
       :has(
-        > .pending-card-row > .pending-card-row-trigger[aria-expanded='true']
+        > .pending-card-row
+          > .pending-card-row-head
+          > .pending-card-row-trigger[aria-expanded='true']
       )
     )
   ) {
@@ -47,8 +52,7 @@
   min-height: 44px;
 }
 
-.pending-cards[data-mobile='true']
-  .pending-card-row-trigger[data-slot='button'] {
+.pending-cards[data-mobile='true'] .pending-card-row-head {
   min-height: 48px;
   padding: 4px 14px;
   font-size: 15px;
@@ -59,6 +63,10 @@
   flex-wrap: nowrap;
   align-items: flex-start;
   gap: 0;
+}
+
+.pending-cards[data-mobile='true'] .pending-card-row-excerpt {
+  padding: 0 14px 14px;
 }
 
 .pending-cards[data-mobile='true'] .pending-card-body {

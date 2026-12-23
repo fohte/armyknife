@@ -50,6 +50,11 @@ export type AsyncActionStatus =
   | 'workTypeSet'
   | 'workTypeFailed'
 
+export type AsyncActionNote = {
+  tone: 'body' | 'error' | 'muted'
+  text: string
+}
+
 export type AsyncAction = {
   id: number
   sessionId: string
@@ -84,6 +89,11 @@ export type AsyncAction = {
   positionedAt?: number
   untilDoneTarget?: string
   workTypeName?: string
+  // Heading while running, when the status alone does not say what runs.
+  runningTitle?: string
+  // Heading of a result that depends on what happened.
+  title?: string
+  notes?: AsyncActionNote[]
   message?: string
   error?: string
   retryable?: boolean
@@ -143,11 +153,18 @@ export type AsyncActionOutcome =
   | { status: 'launchFailed'; error: string }
   | { status: 'untilDoneResumed' }
   | { status: 'untilDoneFailed'; error: string }
-  | { status: 'restartedAll' | 'canceledAllRestarts'; message: string }
+  | { status: 'restartedAll'; title: string; notes: AsyncActionNote[] }
+  | { status: 'canceledAllRestarts'; message: string }
   | { status: 'workTypeSet' }
   | { status: 'workTypeFailed'; error: string }
   | {
-      status: 'restartAllPartial' | 'cancelAllRestartsPartial'
+      status: 'restartAllPartial'
+      title: string
+      notes: AsyncActionNote[]
+      retryable: false
+    }
+  | {
+      status: 'cancelAllRestartsPartial'
       message: string
       error: string
       retryable: false
@@ -184,6 +201,7 @@ type StartAsyncActionBaseOptions = {
   positionedAt?: number
   untilDoneTarget?: string
   workTypeName?: string
+  runningTitle?: string
   createdAt?: number
   showToast?: boolean
   run: () => Promise<AsyncActionOutcome>

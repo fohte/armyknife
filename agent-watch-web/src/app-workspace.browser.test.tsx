@@ -251,6 +251,7 @@ function WorkspaceProbe({
     runPaletteCommand: noop,
     cancelRestartAllDialog: noop,
     changeRestartAllEngine: () => Promise.resolve(),
+    changeRestartAllUpdateToLatestModel: noop,
     confirmRestartAll: noop,
     navigate: noop,
     clearLinkedMessage: noop,

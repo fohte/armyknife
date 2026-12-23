@@ -177,32 +177,45 @@
   border-top: 0;
 }
 
-.pending-card-row-trigger[data-slot='button'] {
+.pending-card-row-head {
+  position: relative;
   display: flex;
-  width: 100%;
   min-height: 36px;
-  justify-content: flex-start;
+  align-items: center;
   padding: 4px 16px;
   color: var(--aw-text-primary);
   font-size: 14px;
-  line-height: 1.4;
-  text-align: left;
+  line-height: 1.5;
+}
+
+.pending-card-row-trigger[data-slot='button'] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: auto;
 }
 
 /* The title of the open row stays while its body scrolls. */
-.pending-card-row-trigger[data-slot='button'][aria-expanded='true'] {
+.pending-card-row-head:has(> [aria-expanded='true']) {
   position: sticky;
   z-index: 1;
   top: 0;
   background: var(--aw-bg-app);
 }
 
+/* Lets a press reach the button under it, except on a link. */
 .pending-card-row-content {
+  position: relative;
+  pointer-events: none;
   display: flex;
   min-width: 0;
   flex: 1;
   align-items: baseline;
   gap: 10px;
+}
+
+.pending-card-row-content a {
+  pointer-events: auto;
 }
 
 .pending-card-row-kind {
@@ -234,8 +247,13 @@
   overflow-wrap: anywhere;
 }
 
-.pending-card-row-trigger[aria-expanded='true'] strong {
-  -webkit-line-clamp: none;
+/* Not clipped, so that the focus ring of a link shows. */
+.pending-card-row-trigger[aria-expanded='true']
+  + .pending-card-row-content
+  .pending-card-row-heading
+  > strong {
+  display: block;
+  overflow: visible;
 }
 
 .pending-card-row-heading > span {
@@ -249,6 +267,10 @@
 .pending-card-row-chevron {
   flex: none;
   color: var(--aw-text-muted);
+}
+
+.pending-card-row-excerpt {
+  padding: 0 16px 14px;
 }
 
 .pending-card-body {

@@ -164,6 +164,11 @@ export function AsyncActionItem({
         {action.kind !== 'until_done' && action.message !== undefined ? (
           <span>{action.message}</span>
         ) : null}
+        {action.notes?.map(({ tone, text }) => (
+          <span key={tone + text} className={`async-action-note--${tone}`}>
+            {text}
+          </span>
+        ))}
         {closeSummary !== undefined && form !== 'row' ? (
           <span className="async-action-close-summary">{closeSummary}</span>
         ) : action.kind !== 'until_done' &&
