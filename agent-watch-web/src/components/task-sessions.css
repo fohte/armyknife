@@ -1,5 +1,6 @@
 .task-sessions {
   --task-sessions-row: 24px;
+  --task-sessions-link-row: 28px;
 
   margin-top: 9px;
   padding: 7px 12px 0;
@@ -8,6 +9,7 @@
 
 .reference-card[data-sheet='true'] .task-sessions {
   --task-sessions-row: 28px;
+  --task-sessions-link-row: 44px;
 }
 
 .task-sessions-heading {
@@ -20,14 +22,30 @@
   list-style: none;
 }
 
+/* Cancels the section's padding, so that rows reach the card's edges. */
 .task-sessions li {
-  display: flex;
-  height: var(--task-sessions-row);
-  align-items: center;
-  gap: 7px;
+  margin: 0 -12px;
 }
 
-.task-sessions li > svg {
+.task-sessions li + li {
+  border-top: 1px solid var(--aw-bg-selected);
+}
+
+.task-sessions li > a {
+  display: flex;
+  min-height: var(--task-sessions-link-row);
+  align-items: center;
+  gap: 7px;
+  padding: 0 12px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.reference-card:not([data-sheet='true']) .task-sessions li > a:hover {
+  background: var(--aw-bg-row-hover);
+}
+
+.task-sessions li > a > svg {
   flex: none;
 }
 
@@ -43,7 +61,7 @@
   font-family: var(--font-mono);
 }
 
-.task-sessions li[data-closed='true'] > .task-sessions-name,
+.task-sessions li[data-closed='true'] .task-sessions-name,
 .task-sessions-age,
 .task-sessions-more {
   color: var(--aw-text-muted);

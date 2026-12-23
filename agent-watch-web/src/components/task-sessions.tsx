@@ -3,13 +3,19 @@ import '#components/task-sessions.css'
 import { useContext } from 'react'
 
 import { formatCompactAge } from '#components/format-compact-age'
-import { useCurrentSessionLinkTargets } from '#components/markdown-session-links'
+import { isModifiedClick } from '#components/is-modified-click'
+import {
+  useCurrentSessionLinkTargets,
+  useMarkdownSessionLinks,
+} from '#components/markdown-session-links'
+import { ReferenceCardCloseContext } from '#components/reference-card-close-context'
 import { ReferenceIcon } from '#components/reference-icon'
 import {
   closedSessionState,
   sessionReferenceState,
   shortSessionId,
 } from '#components/session-reference-state'
+import { useSessionOpener } from '#components/use-session-opener'
 import { useReference } from '#reference-store'
 import { ReferencedItemsContext } from '#referenced-items'
 import { toSessionLinkTarget } from '#session-link-targets'
@@ -19,6 +25,8 @@ const SHOWN_SESSIONS = 5
 
 type Row = {
   session: Session
+  // What the session list says, if it shows the session.
+  listed: SessionLinkTarget | undefined
   // From the session list, which is newer than the lookup, or else from the
   // lookup.
   target: SessionLinkTarget
@@ -33,11 +41,11 @@ function toRows(
 ): Row[] {
   return sessions
     .map((session) => {
-      const target =
-        currentTargets.get(session.id.toLowerCase()) ??
-        toSessionLinkTarget(session)
+      const listed = currentTargets.get(session.id.toLowerCase())
+      const target = listed ?? toSessionLinkTarget(session)
       return {
         session,
+        listed,
         target,
         closed: target.endedAt !== undefined,
         updatedAt: Date.parse(session.updatedAt ?? '') || 0,
@@ -49,33 +57,58 @@ function toRows(
     )
 }
 
-function SessionRow({ row: { session, target, closed } }: { row: Row }) {
+function SessionRow({
+  row: { session, target, closed },
+  open,
+}: {
+  row: Row
+  open: ((id: string) => void) | undefined
+}) {
+  const closeCard = useContext(ReferenceCardCloseContext)
   const state = closed ? closedSessionState : sessionReferenceState(target)
   const title = target.title ?? ''
   return (
     <li data-closed={closed ? 'true' : undefined}>
-      <ReferenceIcon
-        path={state.icon}
-        color={state.color}
-        label={state.label}
-      />
-      <span
-        className="task-sessions-name"
-        data-untitled={title === '' ? 'true' : undefined}
+      <a
+        href={`?session=${encodeURIComponent(target.id)}`}
+        {...(open === undefined
+          ? {}
+          : { rel: 'noopener noreferrer', target: '_blank' })}
+        onClick={(event) => {
+          // The card is in a portal, but its events still reach the message.
+          event.stopPropagation()
+          closeCard()
+          if (open === undefined || isModifiedClick(event)) return
+          event.preventDefault()
+          open(target.id)
+        }}
       >
-        {title === '' ? shortSessionId(session.id) : title}
-      </span>
-      <span className="task-sessions-age">
-        {session.updatedAt === undefined
-          ? null
-          : formatCompactAge(session.updatedAt)}
-      </span>
+        <ReferenceIcon
+          path={state.icon}
+          color={state.color}
+          label={state.label}
+        />
+        <span
+          className="task-sessions-name"
+          data-untitled={title === '' ? 'true' : undefined}
+        >
+          {title === '' ? shortSessionId(session.id) : title}
+        </span>
+        <span className="task-sessions-age">
+          {session.updatedAt === undefined
+            ? null
+            : formatCompactAge(session.updatedAt)}
+        </span>
+      </a>
     </li>
   )
 }
 
 function SessionList({ sessions }: { sessions: readonly Session[] }) {
   const rows = toRows(sessions, useCurrentSessionLinkTargets())
+  const sessionOpener = useSessionOpener(
+    useMarkdownSessionLinks().onSelectSession,
+  )
   if (rows.length === 0) {
     return (
       <div className="task-sessions-message" role="status">
@@ -88,7 +121,11 @@ function SessionList({ sessions }: { sessions: readonly Session[] }) {
     <>
       <ul>
         {rows.slice(0, SHOWN_SESSIONS).map((row) => (
-          <SessionRow key={row.session.id} row={row} />
+          <SessionRow
+            key={row.session.id}
+            row={row}
+            open={sessionOpener(row.listed)}
+          />
         ))}
       </ul>
       {rest.length === 0 ? null : (

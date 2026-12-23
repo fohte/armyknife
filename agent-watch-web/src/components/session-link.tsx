@@ -21,6 +21,7 @@ import {
   shortSessionId,
   unknownSessionState,
 } from '#components/session-reference-state'
+import { useSessionOpener } from '#components/use-session-opener'
 import { useReference } from '#reference-store'
 import { ReferencedSessionsContext } from '#referenced-sessions'
 import { toSessionLinkTarget } from '#session-link-targets'
@@ -110,6 +111,7 @@ export function SessionLink(props: SessionLinkProps) {
   const { children, onSelectSession, open, title, titled, sheet } = props
   const currentSession = useCurrentSessionLinkTarget(sessionId)
   const references = useContext(ReferencedSessionsContext)
+  const sessionOpener = useSessionOpener(onSelectSession)
   // The heading of a peer message passes its session, and only a reference in
   // text changes with the session being closed or missing from the list.
   const isTextReference = props.sessionId !== undefined
@@ -137,14 +139,9 @@ export function SessionLink(props: SessionLinkProps) {
       : sessionReferenceState(session)
   const sessionTitle =
     session === undefined || session.title === '' ? undefined : session.title
-  // The view's handler opens only the sessions of its Inbox, which leaves out
-  // ended ones.
-  const openSession =
-    isTextReference &&
-    references !== null &&
-    (currentSession === undefined || currentSession.isEnded === true)
-      ? references.open
-      : onSelectSession
+  const openSession = isTextReference
+    ? sessionOpener(currentSession)
+    : onSelectSession
   const openBesideModifier = getCommandPaletteModifierLabel(
     getCommandPaletteShortcut(navigator.platform),
   )
