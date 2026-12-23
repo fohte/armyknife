@@ -1,0 +1,76 @@
+.task-sessions {
+  --task-sessions-row: 24px;
+
+  margin-top: 9px;
+  padding: 7px 12px 0;
+  border-top: 1px solid var(--aw-border-control);
+}
+
+.reference-card[data-sheet='true'] .task-sessions {
+  --task-sessions-row: 28px;
+}
+
+.task-sessions-heading {
+  color: var(--aw-text-muted);
+}
+
+.task-sessions ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task-sessions li {
+  display: flex;
+  height: var(--task-sessions-row);
+  align-items: center;
+  gap: 7px;
+}
+
+.task-sessions li > svg {
+  flex: none;
+}
+
+.task-sessions-name {
+  min-width: 0;
+  overflow: hidden;
+  flex: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-sessions-name[data-untitled='true'] {
+  font-family: var(--font-mono);
+}
+
+.task-sessions li[data-closed='true'] > .task-sessions-name,
+.task-sessions-age,
+.task-sessions-more {
+  color: var(--aw-text-muted);
+}
+
+.task-sessions-age {
+  flex: none;
+}
+
+.task-sessions-more {
+  padding-left: 20px;
+  line-height: var(--task-sessions-row);
+}
+
+.task-sessions-message {
+  color: var(--aw-text-body);
+  line-height: var(--task-sessions-row);
+}
+
+.task-sessions-loading {
+  display: flex;
+  height: var(--task-sessions-row);
+  align-items: center;
+}
+
+.task-sessions-loading > span {
+  width: 64%;
+  height: 10px;
+  background: var(--aw-bg-active);
+}

@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import type { ComponentProps } from 'react'
 
 import { ItemLink } from '#components/item-link'
+import { fewSessions } from '#components/task-sessions-fixtures.test'
 import type { ReferenceEntry } from '#reference-store'
 import {
   createReferencedItemStores,
@@ -93,6 +94,13 @@ function withLookups(lookups: {
       <ReferencedItemsContext.Provider
         value={{
           tasks: { ...stores.tasks, get: () => lookups.task },
+          taskSessions: {
+            ...stores.taskSessions,
+            get: () => ({
+              status: 'found',
+              value: { number: task.number, sessions: fewSessions() },
+            }),
+          },
           github: { ...stores.github, get: () => lookups.github },
           cards: { ...stores.cards, get: () => lookups.card },
         }}
@@ -208,7 +216,7 @@ export const Missing: Story = {
 
 export const TaskCardIsOpen: Story = {
   args: { open: true },
-  name: 'The card of a task shows its state, priority and labels',
+  name: 'The card of a task shows its state, priority, labels and sessions',
 }
 
 export const TaskWithoutPriorityOrLabels: Story = {

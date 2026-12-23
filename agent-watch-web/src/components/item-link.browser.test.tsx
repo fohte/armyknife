@@ -11,12 +11,16 @@ import {
   MarkdownSessionLinksProvider,
 } from '#components/markdown-message'
 import {
+  fewSessions,
+  relatedSession,
+} from '#components/task-sessions-fixtures.test'
+import {
   createReferencedItemStores,
   type ReferencedGithubItem,
   ReferencedItemsContext,
   type ReferencedTask,
 } from '#referenced-items'
-import type { ChatItem } from '#types'
+import type { ChatItem, Session, SessionLinkTarget } from '#types'
 
 const task: ReferencedTask = {
   number: 2048,
@@ -58,11 +62,16 @@ afterEach(() => {
 // Answers each lookup with the next response prepared for its kind.
 function stubReferences(responses: {
   tasks?: Response[]
+  taskSessions?: (Response | Promise<Response>)[]
   github?: Response[]
 }) {
   const fetcher = vi.fn<typeof fetch>((_, init) => {
     const body = typeof init?.body === 'string' ? init.body : ''
-    const kind = body.startsWith('{"tasks"') ? 'tasks' : 'github'
+    const kind = body.startsWith('{"taskSessions"')
+      ? 'taskSessions'
+      : body.startsWith('{"tasks"')
+        ? 'tasks'
+        : 'github'
     const response = responses[kind]?.shift()
     return Promise.resolve(response ?? new Response(null, { status: 500 }))
   })
@@ -81,12 +90,18 @@ async function settle() {
   })
 }
 
-async function renderMessage(markdown: string, { isMobile = false } = {}) {
+async function renderMessage(
+  markdown: string,
+  {
+    isMobile = false,
+    sessions = [],
+  }: { isMobile?: boolean; sessions?: SessionLinkTarget[] } = {},
+) {
   const items = createReferencedItemStores()
   act(() => {
     root.render(
       <ReferencedItemsContext.Provider value={items}>
-        <MarkdownSessionLinksProvider sessions={[]} isMobile={isMobile}>
+        <MarkdownSessionLinksProvider sessions={sessions} isMobile={isMobile}>
           <MarkdownMessage>{markdown}</MarkdownMessage>
         </MarkdownSessionLinksProvider>
       </ReferencedItemsContext.Provider>,
@@ -309,10 +324,12 @@ it.each([
 it('shows the card in a sheet on a tap, with a button that opens tq', async () => {
   stubReferences({
     tasks: [answer({ tasks: { found: [task], failed: [] } })],
+    taskSessions: [taskSessionsAnswer([])],
   })
   await renderMessage('tq-2048', { isMobile: true })
 
   await act(async () => userEvent.click(firstLink()))
+  await settle()
 
   const sheet = document.querySelector('[role="dialog"]')
   const button = sheet?.querySelector<HTMLAnchorElement>(
@@ -328,7 +345,155 @@ it('shows the card in a sheet on a tap, with a button that opens tq', async () =
   })
   expect(getActual()).toEqual({
     sheet: 'Reference',
-    card: `tq-2048${task.title}To doP2notifyconfigOpen in tq ↗`,
+    card: `tq-2048${task.title}To doP2notifyconfigSessionsNo open or recently closed sessionsOpen in tq ↗`,
     button: { href: taskUrl, target: '_blank' },
+  })
+})
+
+function taskSessionsAnswer(sessions: Session[]) {
+  return answer({
+    taskSessions: {
+      found: [{ number: task.number, sessions }],
+      failed: [],
+    },
+  })
+}
+
+function sessionsSection() {
+  const section = document.querySelector('section[aria-label="Sessions"]')
+  const status = section?.querySelector('[role="status"]')
+  return {
+    status:
+      status?.getAttribute('aria-label') ?? status?.textContent ?? undefined,
+    rows: Array.from(section?.querySelectorAll('li') ?? [], (row) => [
+      row.querySelector('svg')?.getAttribute('aria-label'),
+      ...Array.from(row.querySelectorAll('span'), (span) => span.textContent),
+    ]),
+    more: section?.querySelector('.task-sessions-more')?.textContent,
+  }
+}
+
+async function tapFirstLink() {
+  await act(async () => userEvent.click(firstLink()))
+  await settle()
+}
+
+it('asks for the sessions of a task only once its card is shown', async () => {
+  let respond: (response: Response) => void = () => undefined
+  const fetcher = stubReferences({
+    tasks: [answer({ tasks: { found: [task], failed: [] } })],
+    taskSessions: [
+      new Promise<Response>((resolve) => {
+        respond = resolve
+      }),
+    ],
+  })
+  const requests = () => fetcher.mock.calls.map(([, init]) => init?.body)
+  // The session list has newer data about this one than the lookup.
+  await renderMessage('tq-2048', {
+    sessions: [
+      {
+        id: 'question-1',
+        title: 'Pick a new retry limit',
+        repo: '',
+        task: null,
+        endedAt: null,
+      },
+    ],
+  })
+  const requestsBefore = requests()
+
+  await act(async () => {
+    await userEvent.hover(firstLink())
+    await new Promise((resolve) => setTimeout(resolve, 250))
+  })
+  const loading = sessionsSection()
+  respond(taskSessionsAnswer(fewSessions()))
+  await settle()
+
+  const getActual = () => ({
+    requestsBefore,
+    requests: requests(),
+    loading,
+    loaded: sessionsSection(),
+  })
+  const tasksRequest = JSON.stringify({ tasks: [2048], wait: true })
+  expect(getActual()).toEqual({
+    requestsBefore: [tasksRequest],
+    requests: [
+      tasksRequest,
+      JSON.stringify({ taskSessions: [2048], wait: true }),
+    ],
+    loading: { status: 'Loading sessions', rows: [], more: undefined },
+    loaded: {
+      status: undefined,
+      rows: [
+        [
+          'Working',
+          'Read the retry limit and the wait from the config file',
+          '12m',
+        ],
+        ['Closed', 'Pick a new retry limit', '4m'],
+        ['Closed', 'Count the retries', '3h'],
+      ],
+      more: undefined,
+    },
+  })
+})
+
+it.each([
+  { open: 6, closed: 2, more: '3 more' },
+  { open: 1, closed: 11, more: '7 more, all closed' },
+])(
+  'lists five sessions and counts the rest as "$more"',
+  async ({ open, closed, more }) => {
+    const sessions = Array.from({ length: open + closed }, (_, index) =>
+      relatedSession(
+        `0000000${index.toString(16)}-untitled`,
+        '',
+        index < open ? 'working' : 'closed',
+        index + 1,
+      ),
+    )
+    stubReferences({
+      tasks: [answer({ tasks: { found: [task], failed: [] } })],
+      taskSessions: [taskSessionsAnswer(sessions.toReversed())],
+    })
+    await renderMessage('tq-2048', { isMobile: true })
+
+    await tapFirstLink()
+
+    expect(sessionsSection()).toEqual({
+      status: undefined,
+      rows: Array.from({ length: 5 }, (_, index) => [
+        index < open ? 'Working' : 'Closed',
+        `0000000${String(index)}`,
+        `${String(index + 1)}m`,
+      ]),
+      more,
+    })
+  },
+)
+
+it('asks again for sessions that could not be loaded when the card is shown again', async () => {
+  stubReferences({
+    tasks: [answer({ tasks: { found: [task], failed: [] } })],
+    taskSessions: [new Response(null, { status: 500 }), taskSessionsAnswer([])],
+  })
+  await renderMessage('tq-2048', { isMobile: true })
+
+  await tapFirstLink()
+  const first = sessionsSection()
+  await act(async () => userEvent.keyboard('{Escape}'))
+  await tapFirstLink()
+
+  const getActual = () => ({ first, second: sessionsSection() })
+  expect(getActual()).toEqual({
+    first: { status: 'Could not load the sessions', rows: [], more: undefined },
+    second: {
+      status: 'No open or recently closed sessions',
+      rows: [],
+      more: undefined,
+    },
   })
 })

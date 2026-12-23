@@ -5,7 +5,9 @@ import {
   lookupFailed,
   type ReferenceStore,
 } from '#reference-store'
+import { isSession } from '#session-feed'
 import { requestPostJson } from '#session-operation-http'
+import type { Session } from '#types'
 
 export type ReferencedTask = {
   number: number
@@ -36,8 +38,15 @@ export type ReferencedCard = {
   detail?: string
 }
 
+// The sessions related to a tq task, in no particular order.
+export type ReferencedTaskSessions = {
+  number: number
+  sessions: Session[]
+}
+
 export type ReferencedItems = {
   tasks: ReferenceStore<ReferencedTask>
+  taskSessions: ReferenceStore<ReferencedTaskSessions>
   github: ReferenceStore<ReferencedGithubItem>
   cards: ReferenceStore<ReferencedCard>
 }
@@ -77,6 +86,17 @@ function isReferencedTask(value: unknown): value is ReferencedTask {
     (value['priority'] === null || typeof value['priority'] === 'number') &&
     Array.isArray(value['labels']) &&
     value['labels'].every((label) => typeof label === 'string')
+  )
+}
+
+function isReferencedTaskSessions(
+  value: unknown,
+): value is ReferencedTaskSessions {
+  return (
+    isRecord(value) &&
+    typeof value['number'] === 'number' &&
+    Array.isArray(value['sessions']) &&
+    value['sessions'].every(isSession)
   )
 }
 
@@ -123,7 +143,7 @@ function isReferencedCard(value: unknown): value is ReferencedCard {
 // Each kind is asked for on its own, so that a slow or failing one holds back no
 // other.
 function lookUp<T>(
-  kind: 'tasks' | 'github' | 'cards',
+  kind: 'tasks' | 'taskSessions' | 'github' | 'cards',
   keys: readonly (number | string)[],
   isItem: (value: unknown) => value is T,
   keyOfItem: (item: T) => string,
@@ -155,6 +175,16 @@ export function createReferencedItemStores(): ReferencedItems {
       lookUp: (numbers) =>
         lookUp('tasks', numbers.map(Number), isReferencedTask, (task) =>
           String(task.number),
+        ),
+      staleAfterMs,
+    }),
+    taskSessions: createReferenceStore<ReferencedTaskSessions>({
+      lookUp: (numbers) =>
+        lookUp(
+          'taskSessions',
+          numbers.map(Number),
+          isReferencedTaskSessions,
+          (task) => String(task.number),
         ),
       staleAfterMs,
     }),
