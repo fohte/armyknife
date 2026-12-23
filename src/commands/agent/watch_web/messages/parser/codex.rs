@@ -24,6 +24,7 @@ mod tool_failure;
 
 use self::message_ids::CodexMessageIds;
 use self::tool_failure::codex_tool_failure;
+use super::tool_summary::failed_tool_result;
 
 #[cfg(test)]
 fn parse(reader: impl BufRead, parent: Option<&ParentSession>) -> std::io::Result<Vec<ChatItem>> {
