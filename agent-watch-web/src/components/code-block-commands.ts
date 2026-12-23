@@ -9,10 +9,8 @@ const SHELL_LANGUAGES: ReadonlySet<string> = new Set([
 // An odd number of trailing backslashes continues the command on the next line.
 const CONTINUES = /(?<!\\)(?:\\\\)*\\$/
 
-// Finds heredocs. The alternatives before the last one consume what can hold
-// `<<` without starting one: an escape, a quoted string, arithmetic, a comment
-// and `<<<`. The groups are the dash of `<<-` and the word that ends the body,
-// single-quoted, double-quoted or bare.
+// Finds heredocs. The alternatives before the last one only skip text where
+// `<<` does not start one.
 const HEREDOC =
   /\\.|\$'(?:\\.|[^'\\])*'|'[^']*'|"(?:\\.|[^"\\])*"|\(\(.*?\)\)|(?<![^\s;|&()])#.*|<<<|<<(-?)[ \t]*(?:'([^']*)'|"([^"]*)"|\\?([A-Za-z_][^\s;|&<>()'"`\\]*))/g
 
