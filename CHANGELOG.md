@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1216](https://github.com/fohte/armyknife/compare/v0.1.1215...v0.1.1216) (2026-12-23)
+
+
+### Bug Fixes
+
+* **agent:** record PRs created from watch-web ([#3033](https://github.com/fohte/armyknife/issues/3033)) ([7786cbc](https://github.com/fohte/armyknife/commit/7786cbce4e0541b8dadc3b0706fe5b3b74061334))
+
 ## [0.1.1215](https://github.com/fohte/armyknife/compare/v0.1.1214...v0.1.1215) (2026-12-23)
 
 
