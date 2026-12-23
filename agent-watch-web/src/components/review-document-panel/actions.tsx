@@ -1,4 +1,4 @@
-import '#components/review-document-panel/direct-actions.css'
+import '#components/review-document-panel/actions.css'
 
 import {
   refusedActionTitle,
