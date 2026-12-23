@@ -2599,6 +2599,64 @@ it('highlights a linked card that was still waiting when the conversation was ca
   })
 })
 
+it('highlights a linked card that only the lookup around it returns', async () => {
+  const todo: ChatItem = {
+    type: 'todo',
+    seq: 2,
+    title: 'Check the sample result',
+    detail: null,
+    completed: true,
+    resolution: 'completed',
+    comment: null,
+  }
+  const message: ChatItem = { type: 'assistant', text: 'A later message.' }
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('/messages?around=todo-2')) {
+      return Promise.resolve(
+        jsonResponse(messagesResponse([todo], [], { start: 0, total: 2 })),
+      )
+    }
+    if (url.includes('/messages?')) {
+      return Promise.resolve(
+        jsonResponse(messagesResponse([message], [], { start: 1, total: 2 })),
+      )
+    }
+    if (url.endsWith('/actions')) {
+      return Promise.resolve(jsonResponse(actions))
+    }
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPane
+        session={session}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        linkedMessage={{ id: 'todo-2', onConsumed: () => undefined }}
+        onSelectSession={() => undefined}
+      />,
+    )
+  })
+  const highlighted = () =>
+    Array.from(
+      container.querySelectorAll('[data-conversation-message-highlighted]'),
+      (element) => element.getAttribute('data-conversation-card-id'),
+    )
+  await waitForState(() => highlighted().length > 0)
+
+  const snapshot = () => ({
+    highlighted: highlighted(),
+    missingNotice: container.querySelector('[data-linked-message-missing]'),
+  })
+  expect(snapshot()).toEqual({
+    highlighted: [JSON.stringify([session.id, 'todo', 2])],
+    missingNotice: null,
+  })
+})
+
 it('provides session links to cards through the conversation pane context', async () => {
   const linkedSession: Session = {
     ...session,
