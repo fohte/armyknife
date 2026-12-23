@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1195](https://github.com/fohte/armyknife/compare/v0.1.1194...v0.1.1195) (2026-12-23)
+
+
+### Features
+
+* **agent-watch-web:** explain tool outcomes ([#2962](https://github.com/fohte/armyknife/issues/2962)) ([ddf8375](https://github.com/fohte/armyknife/commit/ddf83754ab926b027ce392fb3540aab43edc0849))
+
 ## [0.1.1194](https://github.com/fohte/armyknife/compare/v0.1.1193...v0.1.1194) (2026-12-23)
 
 
