@@ -477,7 +477,7 @@ mod tests {
     use tower::ServiceExt;
 
     use crate::commands::agent::types::{Engine, Session, SessionStatus};
-    use crate::shared::human_in_the_loop::LockGuard;
+    use crate::shared::human_in_the_loop::{ApprovalManager, LockGuard};
 
     use super::metadata::{ReviewDocumentKind, ReviewDocumentTarget};
     use super::pull_request_number::{PullRequestNumberLookup, no_pull_request_number_lookup};
@@ -2250,7 +2250,7 @@ mod tests {
     }
 
     /// The comment as the review command leaves it when it opens the editor.
-    const REOPENED_COMMENT: &str = indoc! {"
+    const OPENED_COMMENT: &str = indoc! {"
         ---
         submit: false
         ---
@@ -2279,7 +2279,7 @@ mod tests {
             .join("owner/repository/7319/comments/new_example.md");
         std::fs::create_dir_all(document_path.parent().expect("document has a parent"))
             .expect("document directory should be created");
-        create_review_files(&document_path, REOPENED_COMMENT);
+        create_review_files(&document_path, OPENED_COMMENT);
         let review_lock =
             LockGuard::acquire(&document_path).expect("review lock should be acquired");
         let mut session = session_with_review(&document_path);
@@ -2306,25 +2306,31 @@ mod tests {
             .expect("action request should be valid")
     }
 
-    /// Fails the first execution and succeeds afterwards.
+    /// Verifies the approval as posting does, then fails the first execution only.
     #[cfg(unix)]
     fn app_failing_once(
         roots: ReviewDocumentRoots,
         session: Session,
+        document_path: &Path,
         executions: Arc<AtomicUsize>,
     ) -> axum::Router {
+        let document_path = document_path.to_path_buf();
         router_with_injected_action_executor(
             move |_| Ok(Some(session.clone())),
             roots,
             Arc::new(move |_| {
                 let execution = executions.fetch_add(1, Ordering::SeqCst);
-                Box::pin(async move {
-                    if execution == 0 {
-                        Err(anyhow::anyhow!("Fixture failure."))
-                    } else {
-                        Ok("Issue comment posted.".to_owned())
-                    }
-                })
+                let result = ApprovalManager::new(&document_path)
+                    .verify()
+                    .map_err(anyhow::Error::from)
+                    .and_then(|()| {
+                        if execution == 0 {
+                            Err(anyhow::anyhow!("Fixture failure."))
+                        } else {
+                            Ok("Issue comment posted.".to_owned())
+                        }
+                    });
+                Box::pin(async move { result })
             }),
         )
     }
@@ -2362,7 +2368,7 @@ mod tests {
     ) {
         let (_temp_dir, roots, document_path, session, review_lock) = running_comment_draft;
         let executions = Arc::new(AtomicUsize::new(0));
-        let app = app_failing_once(roots, session, executions.clone());
+        let app = app_failing_once(roots, session, &document_path, executions.clone());
 
         let request = post_comment_request(&post_comment_request_body(&document_path));
         let response = act_on_running_review(app, request, &document_path, review_lock, || {
@@ -2402,7 +2408,7 @@ mod tests {
     ) {
         let (_temp_dir, roots, document_path, session, review_lock) = running_comment_draft;
         let executions = Arc::new(AtomicUsize::new(0));
-        let app = app_failing_once(roots, session, executions.clone());
+        let app = app_failing_once(roots, session, &document_path, executions.clone());
         let body = post_comment_request_body(&document_path);
 
         let failed = act_on_running_review(
@@ -2412,6 +2418,9 @@ mod tests {
             review_lock,
             || {
                 std::fs::write(&document_path, left_by_review).expect("draft should be written");
+                ApprovalManager::new(&document_path)
+                    .save()
+                    .expect("approval should be saved");
             },
         )
         .await;
@@ -2431,36 +2440,6 @@ mod tests {
                 comment_response(Some("Fixture failure.")),
                 expected_retry,
                 expected_executions,
-            ),
-        );
-    }
-
-    #[cfg(unix)]
-    #[rstest]
-    #[tokio::test]
-    async fn retries_an_action_approved_again_in_a_reopened_editor(
-        running_comment_draft: (TempDir, ReviewDocumentRoots, PathBuf, Session, LockGuard),
-    ) {
-        let (_temp_dir, roots, document_path, session, first_lock) = running_comment_draft;
-        let executions = Arc::new(AtomicUsize::new(0));
-        let app = app_failing_once(roots, session, executions.clone());
-
-        let request = post_comment_request(&post_comment_request_body(&document_path));
-        let failed =
-            act_on_running_review(app.clone(), request, &document_path, first_lock, || {}).await;
-        std::fs::write(&document_path, REOPENED_COMMENT).expect("draft should be reopened");
-        create_fixture_fifo(&finish_request_fifo_path(&document_path));
-        let second_lock =
-            LockGuard::acquire(&document_path).expect("review lock should be acquired");
-        let request = post_comment_request(&post_comment_request_body(&document_path));
-        let retried = act_on_running_review(app, request, &document_path, second_lock, || {}).await;
-
-        assert_eq!(
-            (failed, retried, executions.load(Ordering::SeqCst)),
-            (
-                comment_response(Some("Fixture failure.")),
-                comment_response(None),
-                2,
             ),
         );
     }

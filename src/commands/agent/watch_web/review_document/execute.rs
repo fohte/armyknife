@@ -10,9 +10,7 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
 
-use super::approved_document::{
-    approved_document_hash, is_at_revision, snapshot_approved_document,
-};
+use super::approved_document::{approved_document_hash, snapshot_approved_document};
 use super::metadata::{ReviewDocumentKind, ReviewDocumentTarget};
 use super::related_issue_titles::IssueTitleLookup;
 use super::{
@@ -214,16 +212,12 @@ pub(super) async fn execute_review_document(
                 let frontmatter =
                     approved_frontmatter(record.summary.kind, request.action, request.frontmatter)?;
                 clear_previous_action_result(&record.path)?;
-                // Reopening the editor rewrites `submit`, so a request made against the
-                // reopened draft has to approve it again even with the same content.
                 if same_action_content(
                     &record.frontmatter,
                     &record.body,
                     &frontmatter,
                     &request.body,
-                ) && !load_live_review_document(&load_session, &session_id, &request.id)
-                    .is_ok_and(|(_, marker)| is_at_revision(&marker.path, &request.revision))
-                {
+                ) {
                     (record.clone(), record.revision.clone())
                 } else {
                     // The first attempt normally closes the editor and removes its marker, and
