@@ -6,7 +6,6 @@ use crate::shared::human_in_the_loop::{
     document_hash, document_hash_for_content, save_action_document_snapshot,
 };
 
-// Must match the watch-web design (`draftChanged`) character for character.
 const DRAFT_CHANGED: &str = "The draft changed after you approved it. Review the latest draft. If it isn’t open, ask the session to open it.";
 
 pub(super) struct Refusal {
@@ -30,7 +29,8 @@ pub(super) fn is_at_revision(path: &Path, revision: &str) -> bool {
     document_hash(path).is_ok_and(|hash| hash == revision)
 }
 
-/// Saves the snapshot of the document an action is about to post.
+/// Snapshots the document an action is about to post, refusing if it no longer
+/// matches `approved_hash` or the snapshot cannot be saved.
 pub(super) fn snapshot_approved_document(path: &Path, approved_hash: &str) -> Result<(), Refusal> {
     let snapshot_failed = |error: std::io::Error| {
         tracing::warn!(%error, "failed to save approved review document snapshot");
