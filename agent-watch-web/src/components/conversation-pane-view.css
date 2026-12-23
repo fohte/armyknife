@@ -65,6 +65,11 @@
   gap: 0;
 }
 
+/* A negative margin on the button itself would make the action row overflow. */
+.conversation-header-copy:has(.conversation-session-info-open) {
+  margin-right: -6px;
+}
+
 .session-task-line {
   display: contents;
 }
@@ -248,7 +253,6 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
-  margin-right: -6px;
   padding: 0;
   border: 0;
   border-radius: var(--aw-radius);
