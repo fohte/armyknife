@@ -124,6 +124,7 @@ const appTestFiles = [
   'src/components/review-document-title-field.test.tsx',
   'src/components/review-draft-switcher.browser.test.tsx',
   'src/components/review-document-conflict.browser.test.tsx',
+  'src/components/review-document-conflict-layout.browser.test.tsx',
   'src/components/use-conversation-status-panel.test.tsx',
   'src/components/pull-request-list-panel.browser.test.tsx',
   'src/components/session-tree-panel.test.tsx',
