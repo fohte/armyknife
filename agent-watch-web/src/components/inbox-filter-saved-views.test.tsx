@@ -32,10 +32,12 @@ function Harness({
   initialQuery,
   initialViews,
   mobile,
+  writable,
 }: {
   initialQuery: string
   initialViews: SavedInboxViewSummary[]
   mobile: boolean
+  writable: boolean
 }) {
   const [query, setQuery] = useState(initialQuery)
   const [savedViews, setSavedViews] = useState(initialViews)
@@ -49,7 +51,10 @@ function Harness({
         selected.push(id)
       }}
       onDeleteSavedView={(id) => {
-        setSavedViews((current) => current.filter((view) => view.id !== id))
+        if (writable) {
+          setSavedViews((current) => current.filter((view) => view.id !== id))
+        }
+        return writable
       }}
       onQueryChange={setQuery}
       onApply={() => {
@@ -64,6 +69,7 @@ function renderDialog({
   initialQuery = '',
   initialViews = views,
   mobile = false,
+  writable = true,
 } = {}) {
   const dialogRoot = createRoot(container)
   root = dialogRoot
@@ -73,6 +79,7 @@ function renderDialog({
         initialQuery={initialQuery}
         initialViews={initialViews}
         mobile={mobile}
+        writable={writable}
       />,
     )
   })
@@ -269,6 +276,55 @@ it('follows the field of the typed clause and stays for other text', async () =>
   }
 
   expect(fields).toEqual(['Kindkind:', 'Kindkind:', 'Kindkind:'])
+})
+
+it('keeps the highlight on its view when a delete fails', async () => {
+  renderDialog({ writable: false })
+  await press('{ArrowDown}')
+  click('[aria-label="Delete Sample reviews view"]')
+
+  expect(highlightedName()).toEqual('Worker errors')
+})
+
+it('shows each view with its count in the color of its sessions', () => {
+  renderDialog({
+    initialViews: [
+      ...views,
+      {
+        id: '2',
+        name: 'Service questions',
+        query: 'kind:question',
+        count: 3,
+        countTone: 'needs-action',
+      },
+    ],
+  })
+
+  const rows = Array.from(
+    container.querySelectorAll('.inbox-filter-view-select'),
+    (row) => ({
+      name: row.querySelector('.inbox-filter-view-name')?.textContent,
+      count: row.querySelector('.inbox-filter-view-count')?.textContent,
+      countClass: row.querySelector('.inbox-filter-view-count')?.className,
+    }),
+  )
+  expect(rows).toEqual([
+    {
+      name: 'Sample reviews',
+      count: '2',
+      countClass: 'inbox-filter-view-count',
+    },
+    {
+      name: 'Worker errors',
+      count: '1',
+      countClass: 'inbox-filter-view-count is-error',
+    },
+    {
+      name: 'Service questions',
+      count: '3',
+      countClass: 'inbox-filter-view-count is-needs-action',
+    },
+  ])
 })
 
 it('moves to Project after the last view is deleted', () => {

@@ -89,12 +89,12 @@ export function useSavedInboxViews(
     (id: string) => {
       const targetIndex = savedViews.findIndex((view) => view.id === id)
       const target = savedViews[targetIndex]
-      if (target === undefined) return
+      if (target === undefined) return false
 
       const current = readSavedInboxViews()
       if (!current.storageAvailable) {
         setError('Could not delete the view.')
-        return
+        return false
       }
       const occurrence = savedViews
         .slice(0, targetIndex)
@@ -107,17 +107,18 @@ export function useSavedInboxViews(
       const indexToDelete = matchingIndexes[occurrence]
       if (indexToDelete === undefined) {
         setStorageState(current)
-        return
+        return false
       }
       const nextViews = current.views
         .filter((_, index) => index !== indexToDelete)
         .map((view, index) => ({ ...view, id: String(index) }))
       if (!writeSavedInboxViews(nextViews)) {
         setError('Could not delete the view.')
-        return
+        return false
       }
       setStorageState({ views: nextViews, storageAvailable: true })
       setError(null)
+      return true
     },
     [savedViews, setError],
   )

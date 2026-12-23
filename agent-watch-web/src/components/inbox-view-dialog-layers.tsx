@@ -7,7 +7,7 @@ type InboxViewDialogLayersProps = {
   sessions: readonly Session[]
   savedViews: readonly SavedInboxViewSummary[]
   onSelectSavedView: (id: string) => void
-  onDeleteSavedView?: ((id: string) => void) | undefined
+  onDeleteSavedView?: ((id: string) => boolean) | undefined
   mobile: boolean
   filterDialogOpen: boolean
   draftQuery: string

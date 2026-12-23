@@ -26,7 +26,7 @@ type InboxFilterDialogProps = {
   initialSelectedKey?: InboxFilterKey | undefined
   savedViews?: readonly SavedInboxViewSummary[]
   onSelectSavedView?: (id: string) => void
-  onDeleteSavedView?: ((id: string) => void) | undefined
+  onDeleteSavedView?: ((id: string) => boolean) | undefined
   onQueryChange: (query: string) => void
   onApply: () => void
   onClose: () => void
@@ -39,7 +39,7 @@ export function InboxFilterDialog({
   initialSelectedKey,
   savedViews = NO_SAVED_VIEWS,
   onSelectSavedView = () => undefined,
-  onDeleteSavedView = () => undefined,
+  onDeleteSavedView = () => true,
   onQueryChange,
   onApply,
   onClose,
@@ -128,10 +128,13 @@ export function InboxFilterDialog({
   function deleteSavedView(id: string) {
     const index = savedViews.findIndex((view) => view.id === id)
     // Keeps the highlight on the same view when a row above it goes away.
-    if (highlightedRow !== null && index < highlightedRow) {
+    if (
+      onDeleteSavedView(id) &&
+      highlightedRow !== null &&
+      index < highlightedRow
+    ) {
       setHighlightedIndex(highlightedRow - 1)
     }
-    onDeleteSavedView(id)
     // The clicked button can disappear, which would drop focus out of the dialog.
     if (!mobile) inputRef.current?.focus()
   }

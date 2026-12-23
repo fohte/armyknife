@@ -3295,7 +3295,7 @@ it('reports a failed save without adding the view', async () => {
     await userEvent.keyboard('{Enter}')
   })
 
-  clickButton('.inbox-filter-open')
+  clickButton('.inbox-filter-add')
 
   const snapshot = () => ({
     message: container.querySelector('.load-message.is-error')?.textContent,

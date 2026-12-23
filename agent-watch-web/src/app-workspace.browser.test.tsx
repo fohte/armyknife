@@ -21,7 +21,7 @@ const runSessionOperation: Parameters<
 type AppWorkspaceProps = Parameters<typeof AppWorkspace>[0]
 
 const savedViews: AppWorkspaceProps['savedViews'] = {
-  deleteView: noop,
+  deleteView: () => true,
   saveView: noop,
   saveViewName: '',
   saveViewOpen: false,

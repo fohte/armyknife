@@ -62,7 +62,7 @@ type InboxViewProps = {
   onSaveView?: (name: string) => void
   savedViews?: readonly SavedInboxViewSummary[]
   onSelectSavedView?: (id: string) => void
-  onDeleteSavedView?: (id: string) => void
+  onDeleteSavedView?: (id: string) => boolean
   onOpenNavigation?: () => void
   onOpenPalette?: () => void
   onNewSession?: () => void
