@@ -7,7 +7,7 @@ use chrono::{DateTime, Utc};
 
 use super::super::jobs::Pass;
 use super::{Followups, retry_if_failed};
-use crate::commands::agent::session_status::include_pending_status_in;
+use crate::commands::agent::session_status::include_pending_status_in_with_cleanup;
 use crate::commands::agent::store;
 use crate::commands::agent::sweep::merged_close::{self, MergedCheck};
 use crate::infra::github::GitHubClient;
@@ -46,11 +46,15 @@ impl Followups {
         let checked = merged_close::close_merged_sessions_with_session_reader(
             self.dry_run,
             &config.agent,
-            || {
+            |remove_empty_directory| {
                 let mut sessions = Vec::new();
                 for id in &due {
                     if let Some(mut session) = store::load_session_from(&self.dirs.sessions, id)? {
-                        include_pending_status_in(&mut session, &self.dirs.bg_tasks);
+                        include_pending_status_in_with_cleanup(
+                            &mut session,
+                            &self.dirs.bg_tasks,
+                            remove_empty_directory,
+                        );
                         sessions.push(session);
                     }
                 }
@@ -117,19 +121,60 @@ impl Followups {
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
+    use std::fs::{self, File, FileTimes};
+    use std::time::{Duration, SystemTime};
 
     use chrono::TimeZone;
     use rstest::rstest;
     use serde_json::json;
     use tempfile::TempDir;
 
-    use super::super::tests::{SESSION_ID, followups, stopped, with_status};
+    use super::super::tests::{
+        SESSION_ID, followups, followups_with_dry_run, stopped, with_status,
+    };
     use super::*;
+    use crate::commands::agent::store;
     use crate::commands::agent::sweep::pause::{RETRY_AFTER, after};
     use crate::commands::agent::types::{Session, SessionStatus};
+    use crate::shared::config::Config;
     use crate::shared::testing::capture_json_events;
 
     const PR_URL: &str = "https://github.com/owner/repo/pull/1";
+
+    #[rstest]
+    #[case::normal_run_cleans_empty_directory(false, false)]
+    #[case::dry_run_preserves_empty_directory(true, true)]
+    #[tokio::test]
+    async fn merged_close_removes_session_directory_after_stale_marker_only_outside_dry_run(
+        #[case] dry_run: bool,
+        #[case] expected_directory_exists: bool,
+    ) {
+        let root = TempDir::new().expect("temp dir");
+        let mut followups = followups_with_dry_run(root.path(), dry_run);
+        let now = Utc::now();
+        let session = stopped();
+        store::save_session_to(&root.path().join("sessions"), &session).expect("save session");
+        let task_dir = root
+            .path()
+            .join("bg-tasks")
+            .join(crate::shared::hex::encode(SESSION_ID.as_bytes()));
+        fs::create_dir_all(&task_dir).expect("create task dir");
+        let marker = task_dir.join("00000000-0000-4000-8000-000000000001.pending");
+        fs::write(&marker, "invalid marker").expect("write stale marker");
+        File::open(&marker)
+            .expect("stale marker should be opened")
+            .set_times(
+                FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(10 * 60)),
+            )
+            .expect("stale marker time should be set");
+        followups
+            .jobs
+            .run_at(Pass::MergedClose, SESSION_ID, Some(now));
+
+        followups.run_due(now, &[], &Config::default()).await;
+
+        assert_eq!(task_dir.exists(), expected_directory_exists);
+    }
 
     /// As after a check that found the pull request of `SESSION_ID` open at
     /// `url`, or not open. The task that subscribes to it never runs in a test

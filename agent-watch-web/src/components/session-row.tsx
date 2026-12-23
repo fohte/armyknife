@@ -104,7 +104,7 @@ function LiveSessionAge({
 }
 
 function taskReference(task: SessionTask) {
-  return `${task.priority === null ? '—' : `P${String(task.priority)}`} #${String(task.number)}`
+  return `${task.priority === null ? '—' : `P${String(task.priority)}`} tq-${String(task.number)}`
 }
 
 export const SessionRow = memo(function SessionRow({

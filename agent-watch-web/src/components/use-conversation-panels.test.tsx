@@ -328,7 +328,7 @@ it('counts completed tasks in the Tasks section and folds them into one row', ()
 
   expect(snapshot()).toEqual({
     headings: ['Tasks 2'],
-    tasks: ['#18 Improve request reliabilityPrimary'],
+    tasks: ['tq-18 Improve request reliabilityPrimary'],
     completedRow: '1 completed ›',
   })
 })
@@ -358,7 +358,7 @@ it('sends the primary task change for the pressed task', async () => {
 
   await act(async () => {
     container
-      .querySelector<HTMLButtonElement>('[aria-label="Make #19 primary"]')
+      .querySelector<HTMLButtonElement>('[aria-label="Make tq-19 primary"]')
       ?.click()
     await Promise.resolve()
   })

@@ -108,7 +108,7 @@ function expectedFullRow(preview: string | null) {
     preview,
     role: 'development',
     engine: 'codex',
-    task: 'P2 #17 Improve request reliability',
+    task: 'P2 tq-17 Improve request reliability',
     repositoryLines: ['sample/service'],
   }
 }
@@ -501,7 +501,7 @@ it('shows compact rows without a preview and labels the missing role', () => {
     preview: null,
     role: 'No role',
     engine: 'codex',
-    task: 'P2 #17 Improve request reliability +1',
+    task: 'P2 tq-17 Improve request reliability +1',
     repositoryLines: ['sample/service'],
   })
 })
@@ -517,7 +517,7 @@ it('keeps the full layout for mobile Inbox rows', () => {
     preview: 'Should retries stop after three attempts?',
     role: 'development',
     engine: 'codex',
-    task: 'P2 #17 Improve request reliability',
+    task: 'P2 tq-17 Improve request reliability',
     repositoryLines: ['sample/service'],
   })
 })

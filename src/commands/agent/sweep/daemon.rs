@@ -358,7 +358,7 @@ impl Daemon {
         if due.is_empty() {
             return start_times;
         }
-        let evaluated = super::with_live_probe(|probe| {
+        let evaluated = super::with_live_probe(self.dry_run, |probe| {
             let ctx = PauseContext {
                 sessions_dir: &self.sessions_dir,
                 timeout,

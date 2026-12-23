@@ -125,6 +125,15 @@ it('applies OR values within a field and AND between fields without case sensiti
   expect(filterInboxSessions(sessions, filters)).toEqual(sessions.slice(0, 2))
 })
 
+it.each(['task:123', 'task:#123', 'task:tq-123', 'task:TQ-123'])(
+  'finds the sessions of a task typed as %s',
+  (query) => {
+    expect(filterInboxSessions(sessions, parseInboxFilterQuery(query))).toEqual(
+      [sessions[0], sessions[2]],
+    )
+  },
+)
+
 it('matches task numbers with or without the hash prefix and combines fields with AND', () => {
   const filters = parseInboxFilterQuery(
     'project:web-app kind:question task:123 repo:SAMPLE-ORG/SERVICE engine:claude',

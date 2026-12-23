@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { WaitCandidate } from '#components/wait-palette-types'
+import { searchableTaskNumber } from '#task-reference'
 import type { Session } from '#types'
 import {
   getWaitCandidates,
@@ -91,7 +92,7 @@ function sessionWaitCandidate(session: Session): WaitCandidate {
     disabled: task === null,
     ...(task === null
       ? {}
-      : { waitsForTask: `waits for tq #${String(task.number)}` }),
+      : { waitsForTask: `waits for tq-${String(task.number)}` }),
     sessionDetails: { ...session, preview: null },
   }
 }
@@ -113,7 +114,11 @@ function matchesQuery(candidate: WaitCandidate, query: string) {
     candidate.detail ?? '',
     candidate.repository ?? '',
     candidate.status ?? '',
-    candidate.number === undefined ? '' : String(candidate.number),
+    candidate.number === undefined
+      ? ''
+      : candidate.kind === 'task'
+        ? searchableTaskNumber(query, candidate.number)
+        : String(candidate.number),
     session?.engine ?? '',
     session?.workType ?? '',
     session?.task?.title ?? '',
@@ -287,8 +292,9 @@ export function useWaitPalette({
     if (sessionId === null) return
 
     const currentRequestId = ++requestId.current
+    // tq's search finds a task by its bare number only.
     const { taskOnly, text } = normalizedQuery(query)
-    const requestQuery = taskOnly ? text : query
+    const requestQuery = text.replace(/^tq-(?=\d+$)/i, '')
     const timeout = window.setTimeout(
       () => {
         setIsLoading(true)
