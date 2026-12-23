@@ -151,7 +151,6 @@ function WorkspaceProbe({
     projects: [],
     focusedProjectName: null,
     hideQuietProjects: false,
-    workTypeNavGroups: [],
     needsActionCount: sessions.length,
     composerFocusRequest: null,
     laterSession: undefined,

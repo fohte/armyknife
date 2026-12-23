@@ -15,7 +15,7 @@ pub struct AgentWorkTypeConfig {
     /// Terminal color used in the agent watch marker.
     pub color: AgentWorkTypeColor,
 
-    /// Heading used for this work type's session list in the agent watch navigation.
+    /// Name the agent watch command palette also matches when searching sessions of this work type.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub nav_label: Option<String>,
 

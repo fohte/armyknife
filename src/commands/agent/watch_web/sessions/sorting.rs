@@ -76,7 +76,6 @@ mod tests {
             waiting_for_background_tasks: false,
             category_when_not_later: category,
             updated_at: chrono::Utc.timestamp_opt(updated_at, 0).unwrap(),
-            last_prompted_at: None,
             unread: false,
             tasks: task.into_iter().collect(),
             branch: None,

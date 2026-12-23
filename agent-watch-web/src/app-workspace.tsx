@@ -14,6 +14,7 @@ import { ResizableColumns } from '#components/resizable-columns'
 import { RestartAllDialog } from '#components/restart-all-dialog'
 import { UpdateNotice } from '#components/update-notice'
 import { useAppWorkspaceSessionCallbacks } from '#use-app-workspace-session-callbacks'
+import { useNavFolds } from '#use-nav-folds'
 
 function reloadPage() {
   window.location.reload()
@@ -35,6 +36,13 @@ export function AppWorkspace({
     openConversation: actions.openConversation,
   })
   const closeConfirmationSession = state.closeConfirmationSession
+  const openSession =
+    state.view === 'inbox' &&
+    state.newSessionMode !== 'form' &&
+    (!state.isMobile || state.showMobileConversation)
+      ? state.selectedSession
+      : undefined
+  const navFolds = useNavFolds(state.sessions, openSession?.id, state.loaded)
   const mobileUpdateNotice =
     state.isMobile && updateNoticeVersion !== null ? (
       <UpdateNotice
@@ -114,9 +122,9 @@ export function AppWorkspace({
       isMobile={state.isMobile}
       paletteShortcut={paletteShortcut}
       needsActionCount={state.needsActionCount}
-      todaySessions={state.todaySessions}
       sessions={state.sessions}
-      workTypeNavGroups={state.workTypeNavGroups}
+      openSession={openSession}
+      folds={navFolds}
       onViewChange={(nextView) => {
         actions.navigate((current) => ({
           ...current,
@@ -125,7 +133,6 @@ export function AppWorkspace({
         }))
         actions.closeMobileNav()
       }}
-      onSelectToday={actions.openSessionFromNavigation}
       onSelectSession={actions.openSessionFromNavigation}
       onOpenPalette={actions.openMobilePalette}
       onNewSession={() => {
@@ -246,7 +253,7 @@ export function AppWorkspace({
             first={navigation}
             second={main}
             storageKey="agent-watch:navigation-width"
-            firstSize={240}
+            firstSize={280}
             firstMinSize={160}
             secondMinSize={508}
             label="Resize navigation and content"

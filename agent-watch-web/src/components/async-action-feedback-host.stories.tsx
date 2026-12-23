@@ -7,6 +7,7 @@ import {
 } from '#async-action-feedback'
 import { AgentWatchNav } from '#components/agent-watch-nav'
 import { AsyncActionFeedbackHost } from '#components/async-action-feedback-host'
+import { noNavFolds } from '#components/nav-folds-fixtures.test'
 import type { Session } from '#types'
 
 const phoneSheetStarredSession: Session = {
@@ -97,7 +98,7 @@ function withDesktopLayout(
       <div
         style={{
           display: 'flex',
-          width: 240,
+          width: 280,
           flex: 'none',
           background: 'var(--aw-bg-nav)',
         }}
@@ -110,10 +111,9 @@ function withDesktopLayout(
             ariaLabel: 'Command K',
           }}
           needsActionCount={5}
-          workTypeNavGroups={[]}
+          sessions={[desktopNavStarredSession]}
+          folds={noNavFolds}
           onViewChange={() => undefined}
-          todaySessions={[desktopNavStarredSession]}
-          onSelectToday={() => undefined}
           onSelectSession={() => undefined}
           onOpenPalette={() => undefined}
           activityCount={count}
@@ -324,10 +324,9 @@ function withPhoneNavigation(activityCount: number, activityFailed: boolean) {
             ariaLabel: 'Command K',
           }}
           needsActionCount={3}
-          workTypeNavGroups={[{ label: 'PM', sessions: [phoneSheetPmSession] }]}
+          sessions={[phoneSheetStarredSession, phoneSheetPmSession]}
+          folds={noNavFolds}
           onViewChange={() => undefined}
-          todaySessions={[phoneSheetStarredSession]}
-          onSelectToday={() => undefined}
           onSelectSession={() => undefined}
           onOpenPalette={() => undefined}
           isMobile
