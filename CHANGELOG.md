@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.1204](https://github.com/fohte/armyknife/compare/v0.1.1203...v0.1.1204) (2026-12-23)
+
+
+### Features
+
+* **agent-watch-web:** update session models on restart all ([#3003](https://github.com/fohte/armyknife/issues/3003)) ([7fada70](https://github.com/fohte/armyknife/commit/7fada7065f1ee1ce229b855b7e70c7f70876e10b))
+
+
+### Bug Fixes
+
+* **agent-watch-web:** render pending title markup ([#2995](https://github.com/fohte/armyknife/issues/2995)) ([5b7d13e](https://github.com/fohte/armyknife/commit/5b7d13e8b22c486d6dc4ad694c3d6e151c5992d8))
+
 ## [0.1.1203](https://github.com/fohte/armyknife/compare/v0.1.1202...v0.1.1203) (2026-12-23)
 
 
