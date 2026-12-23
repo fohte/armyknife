@@ -100,6 +100,15 @@ export function isLater(item: PendingItem) {
   )
 }
 
+export function laterNoteOf(item: PendingItem) {
+  if (!isLater(item)) return ''
+  return item.kind === 'card' &&
+    item.card.item.type === 'todo' &&
+    item.card.item.addedFolded === true
+    ? 'later · set by the session'
+    : 'later'
+}
+
 // The rows of the list: what waits for an answer now, oldest first, then what
 // was put off.
 export function pendingItems(
@@ -127,13 +136,6 @@ export function pendingItems(
   )
 }
 
-export type PendingGroup = {
-  id: string
-  title: string
-  own: boolean
-  items: PendingItem[]
-}
-
 export function senderOf(item: PendingItem) {
   return item.kind === 'review'
     ? { id: item.review.id, title: item.review.title, own: false }
@@ -142,27 +144,6 @@ export function senderOf(item: PendingItem) {
         title: item.card.sessionTitle,
         own: item.card.own === true,
       }
-}
-
-// One group per sending session. Groups with something waiting come before
-// later-only ones, and the own group leads each of the two. `items` must be in
-// `pendingItems` order, which the groups otherwise keep.
-export function pendingGroups(items: readonly PendingItem[]): PendingGroup[] {
-  const groups = new Map<string, PendingGroup>()
-  for (const item of items) {
-    const sender = senderOf(item)
-    const group = groups.get(sender.id)
-    if (group === undefined) {
-      groups.set(sender.id, { ...sender, items: [item] })
-    } else {
-      group.items.push(item)
-    }
-  }
-  return [...groups.values()].sort(
-    (left, right) =>
-      Number(left.items.every(isLater)) - Number(right.items.every(isLater)) ||
-      Number(right.own) - Number(left.own),
-  )
 }
 
 export function titleOf(item: PendingItem | undefined) {
@@ -174,17 +155,4 @@ export function kindOf(item: PendingItem | undefined) {
   if (item === undefined) return ''
   if (item.kind === 'review') return 'Review'
   return item.card.item.type === 'proposal' ? 'Proposal' : 'To-do'
-}
-
-export function countFor(
-  items: readonly PendingItem[],
-  type: 'proposal' | 'todo',
-  one: string,
-  many: string,
-) {
-  const count = items.filter(
-    (item) =>
-      !isLater(item) && item.kind === 'card' && item.card.item.type === type,
-  ).length
-  return count === 0 ? '' : `${String(count)} ${count === 1 ? one : many}`
 }

@@ -1,29 +1,60 @@
 .pending-cards {
   --pending-cards-inset: max(24px, calc((100% - 712px) / 2));
+  --pending-cards-indent: calc(var(--pending-cards-inset) + 15px);
 
   position: relative;
   z-index: 4;
-  flex: 0 0 auto;
+  display: flex;
+  min-height: 0;
+  /* May cover the whole conversation, and shrinks rather than overflow its top. */
+  flex: 0 1 auto;
+  flex-direction: column;
+  border-top: 1px solid var(--aw-color-warning);
+  background: var(--aw-bg-nav);
+}
+
+.pending-cards[data-later-only='true'] {
+  border-top-color: var(--aw-border-control);
+}
+
+.pending-cards-panel {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  border-bottom: 1px solid var(--aw-border);
+}
+
+.pending-cards-panel[hidden] {
+  display: none;
+}
+
+.pending-cards-list,
+.pending-card-item {
+  min-height: 0;
+  overflow: auto;
+}
+
+.pending-cards-list {
+  max-height: 198px;
+}
+
+.pending-card-item {
+  max-height: 580px;
 }
 
 .pending-cards-line[data-slot='button'] {
   display: flex;
   width: 100%;
   min-height: 36px;
+  flex: none;
   justify-content: flex-start;
   gap: 8px;
   padding: 0 var(--pending-cards-inset);
-  border-top: 1px solid var(--aw-color-warning);
-  background: var(--aw-bg-nav);
   color: var(--aw-text-primary);
   font-size: 13px;
   line-height: 1.4;
   text-align: left;
   white-space: nowrap;
-}
-
-.pending-cards[data-later-only='true'] .pending-cards-line {
-  border-top-color: var(--aw-border-control);
 }
 
 .pending-cards-dot {
@@ -47,21 +78,20 @@
   color: var(--aw-text-body);
 }
 
+.pending-cards-kind {
+  flex: none;
+}
+
 .pending-cards-detail {
   min-width: 0;
   overflow: hidden;
-  color: var(--aw-text-primary);
   text-overflow: ellipsis;
-}
-
-.pending-cards[data-counts='true'] .pending-cards-detail,
-.pending-cards-later-count {
-  color: var(--aw-text-muted);
-  font-size: 12.5px;
 }
 
 .pending-cards-later-count {
   flex: none;
+  color: var(--aw-text-muted);
+  font-size: 12.5px;
 }
 
 /* A zero basis makes this give up its room before the title does. */
@@ -82,107 +112,17 @@
   font-size: 12.5px;
 }
 
-.pending-cards-slot {
-  position: relative;
-  margin: 0 var(--pending-cards-inset);
-}
-
-/* The rows alone take their room from the conversation. */
-.pending-cards-list,
-.pending-cards-sizer {
-  box-sizing: border-box;
-  max-height: 40dvh;
-  overflow: auto;
-  border: 1px solid var(--aw-border-control);
-  border-bottom: 0;
-}
-
-.pending-cards-list {
-  position: relative;
-  background: var(--aw-bg-app);
-}
-
-.pending-cards-sizer {
-  visibility: hidden;
-}
-
-/* An opened row grows the list up over the conversation. */
-.pending-cards-slot[data-over='true'] .pending-cards-list {
-  position: absolute;
-  z-index: 5;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  max-height: min(620px, var(--pending-cards-room, 40dvh));
-  border-color: var(--aw-color-warning);
-  box-shadow: 0 -12px 36px rgb(0 0 0 / 60%);
-}
-
-.pending-cards[data-later-only='true']
-  .pending-cards-slot[data-over='true']
-  .pending-cards-list {
-  border-color: var(--aw-border-control);
-}
-
-.pending-cards-group {
+.pending-card-row + .pending-card-row {
   border-top: 1px solid var(--aw-border);
-}
-
-.pending-cards-group:not(:only-of-type) {
-  border-top-color: var(--aw-border-control);
-}
-
-.pending-cards-group-link,
-.pending-cards-group-own {
-  display: flex;
-  min-height: 30px;
-  align-items: center;
-  padding: 4px 16px;
-  background: #18181b;
-  font-size: 12.5px;
-  font-weight: 700;
-  line-height: 1.4;
-}
-
-.pending-cards-group-link {
-  gap: 6px;
-  color: var(--aw-text-body);
-  text-decoration: none;
-}
-
-.pending-cards-group-own {
-  color: var(--aw-text-muted);
-}
-
-.pending-cards-group-title {
-  display: -webkit-box;
-  min-width: 0;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow-wrap: anywhere;
-}
-
-.pending-cards-group-arrow {
-  flex: none;
-  color: var(--aw-text-muted);
-}
-
-.pending-card-row {
-  border-top: 1px solid var(--aw-border);
-}
-
-/* Without a heading, the first row's line would double the group's. */
-.pending-cards-group > .pending-card-row:first-child {
-  border-top: 0;
 }
 
 .pending-card-row-head {
   position: relative;
   display: flex;
   min-height: 36px;
+  box-sizing: border-box;
   align-items: center;
-  padding: 4px 16px;
+  padding: 6px var(--pending-cards-inset) 6px var(--pending-cards-indent);
   color: var(--aw-text-primary);
   font-size: 14px;
   line-height: 1.5;
@@ -195,15 +135,7 @@
   height: auto;
 }
 
-/* The title of the open row stays while its body scrolls. */
-.pending-card-row-head:has(> [aria-expanded='true']) {
-  position: sticky;
-  z-index: 1;
-  top: 0;
-  background: var(--aw-bg-app);
-}
-
-/* Lets a press reach the button under it, except on a link. */
+/* Lets a press reach the button under it. */
 .pending-card-row-content {
   position: relative;
   pointer-events: none;
@@ -214,12 +146,8 @@
   gap: 10px;
 }
 
-.pending-card-row-content a {
-  pointer-events: auto;
-}
-
 .pending-card-row-kind {
-  width: 60px;
+  width: 58px;
   flex: none;
   color: var(--aw-text-muted);
   font-size: 12.5px;
@@ -229,35 +157,26 @@
   display: flex;
   min-width: 0;
   flex: 1;
-  flex-wrap: wrap;
   align-items: baseline;
-  gap: 0 10px;
+  column-gap: 10px;
 }
 
 .pending-card-row-heading > * {
   max-width: 100%;
+  min-width: 0;
   overflow: hidden;
 }
 
 .pending-card-row-heading > strong {
   display: -webkit-box;
-  flex: none;
+  flex: 0 1 auto;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow-wrap: anywhere;
 }
 
-/* Not clipped, so that the focus ring of a link shows. */
-.pending-card-row-trigger[aria-expanded='true']
-  + .pending-card-row-content
-  .pending-card-row-heading
-  > strong {
-  display: block;
-  overflow: visible;
-}
-
 .pending-card-row-heading > span {
-  min-width: 0;
+  flex: 1 1 80px;
   color: var(--aw-text-muted);
   font-size: 12.5px;
   text-overflow: ellipsis;
@@ -269,14 +188,84 @@
   color: var(--aw-text-muted);
 }
 
-.pending-card-row-excerpt {
-  padding: 0 16px 14px;
+/* The title stays while the card scrolls. */
+.pending-card-item-top {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--aw-bg-nav);
 }
 
+.pending-cards-back[data-slot='button'] {
+  height: auto;
+  min-height: 36px;
+  align-self: flex-start;
+  padding: 0 var(--pending-cards-inset) 0 var(--pending-cards-indent);
+  color: var(--aw-text-body);
+  font-size: 12.5px;
+}
+
+.pending-card-item-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 0 var(--pending-cards-inset) 4px var(--pending-cards-indent);
+  color: var(--aw-text-primary);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+/* Without the way back above it. */
+.pending-card-item-head:first-child {
+  padding-top: 10px;
+}
+
+.pending-card-item-heading {
+  min-width: 0;
+  flex: 1;
+}
+
+.pending-card-item-heading > strong {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.pending-card-item-from {
+  display: flex;
+  min-height: 22px;
+  align-items: center;
+  gap: 6px;
+  color: var(--aw-text-muted);
+  font-size: 12.5px;
+  text-decoration: none;
+}
+
+.pending-card-item-from > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pending-card-item-later {
+  display: block;
+  color: var(--aw-text-muted);
+  font-size: 12.5px;
+}
+
+.pending-card-excerpt {
+  padding: 0 var(--pending-cards-inset) 14px;
+}
+
+/* Lines the card's own 16px up with the title. */
 .pending-card-body {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  margin: 0 calc(var(--pending-cards-inset) - 16px) 0
+    calc(var(--pending-cards-inset) - 1px);
   padding: 2px 16px 14px;
   font-size: 14px;
   line-height: 1.55;

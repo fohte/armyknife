@@ -141,7 +141,7 @@ it('hides the phone composer while a card comment is typed and restores it when 
     root?.render(
       <ConversationPaneView
         session={parent}
-        sessions={[parent, child]}
+        sessions={[parent]}
         messages={[]}
         pendingDescendantCards={[pendingTodo]}
         actions={actions}
@@ -156,7 +156,7 @@ it('hides the phone composer while a card comment is typed and restores it when 
 
   await act(async () => {
     await userEvent.click(
-      requireElement(container.querySelector('.pending-card-row-trigger')),
+      requireElement(container.querySelector('.pending-cards-line')),
     )
   })
   await act(async () => {
@@ -186,7 +186,7 @@ it('hides the phone composer while a card comment is typed and restores it when 
   })
 })
 
-it('leaves Question shortcuts inactive only while the pending list is open', async () => {
+it('leaves Question shortcuts inactive only while a pending item is open', async () => {
   const onAction = vi.fn(() => Promise.resolve(true))
   const question: ChatItem = {
     type: 'question',
@@ -222,7 +222,7 @@ it('leaves Question shortcuts inactive only while the pending list is open', asy
     root?.render(
       <ConversationPaneView
         session={parent}
-        sessions={[parent, child]}
+        sessions={[parent]}
         messages={[question]}
         pendingDescendantCards={[pendingTodo]}
         actions={actions}
@@ -236,13 +236,13 @@ it('leaves Question shortcuts inactive only while the pending list is open', asy
 
   await act(async () => {
     await userEvent.click(
-      requireElement(container.querySelector('.pending-card-row-trigger')),
+      requireElement(container.querySelector('.pending-cards-line')),
     )
   })
   await act(async () => {
     await userEvent.keyboard('1')
   })
-  const callsWhileListOpen = onAction.mock.calls.length
+  const callsWhileOpen = onAction.mock.calls.length
   await act(async () => {
     await userEvent.click(
       requireElement(container.querySelector('.pending-cards-line')),
@@ -254,14 +254,14 @@ it('leaves Question shortcuts inactive only while the pending list is open', asy
 
   function getKeyboardActionState() {
     return {
-      callsWhileListOpen,
-      callsAfterClosingList: onAction.mock.calls.length,
+      callsWhileOpen,
+      callsAfterClosing: onAction.mock.calls.length,
     }
   }
 
   expect(getKeyboardActionState()).toEqual({
-    callsWhileListOpen: 0,
-    callsAfterClosingList: 1,
+    callsWhileOpen: 0,
+    callsAfterClosing: 1,
   })
 })
 
@@ -308,12 +308,10 @@ it.each([
     function getRenderedPendingState() {
       return {
         line: container.querySelector('.pending-cards-line')?.textContent,
-        reviewCount: container.querySelectorAll('.pending-card-row').length,
       }
     }
     expect(getRenderedPendingState()).toEqual({
-      line: '1 waiting for you1 to-doHide ▾',
-      reviewCount: 1,
+      line: 'To-doReview the sample outputShow ▴',
     })
   },
 )
@@ -329,7 +327,7 @@ function waitingTodo(seq: number) {
 
 function readingState(scroll: HTMLDivElement, readingAt: number) {
   return {
-    rows: container.querySelectorAll('.pending-card-row').length,
+    line: container.querySelector('.pending-cards-line') !== null,
     scrolledUp: readingAt < scroll.scrollHeight - scroll.clientHeight - 24,
     scrollTop: scroll.scrollTop,
   }
@@ -373,11 +371,10 @@ async function renderScrollable() {
   )
 }
 
-it('keeps the latest message in view while the rows come, grow, and go', async () => {
+it('keeps the latest message in view while the line and the list come and go', async () => {
   const scroll = await renderScrollable()
-  const states = []
-  for (const cards of [[], [waitingTodo(1)], [1, 2, 3].map(waitingTodo), []]) {
-    renderConversation({ pendingDescendantCards: cards })
+  const states: { rows: number; belowView: number }[] = []
+  const record = async () => {
     await nextFrames()
     states.push({
       rows: container.querySelectorAll('.pending-card-row').length,
@@ -386,16 +383,32 @@ it('keeps the latest message in view while the rows come, grow, and go', async (
       ),
     })
   }
+  const pressLine = () =>
+    act(async () => {
+      await userEvent.click(
+        requireElement(container.querySelector('.pending-cards-line')),
+      )
+    })
+  renderConversation({
+    pendingDescendantCards: [1, 2, 3].map(waitingTodo),
+  })
+  await record()
+  await pressLine()
+  await record()
+  await pressLine()
+  await record()
+  renderConversation({ pendingDescendantCards: [] })
+  await record()
 
   expect(states).toEqual([
     { rows: 0, belowView: 0 },
-    { rows: 1, belowView: 0 },
     { rows: 3, belowView: 0 },
+    { rows: 0, belowView: 0 },
     { rows: 0, belowView: 0 },
   ])
 })
 
-it('keeps the reading position when rows arrive during a load of older messages', async () => {
+it('keeps the reading position when the line arrives during a load of older messages', async () => {
   const scroll = await renderScrollable()
   act(() => {
     scroll.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -1 }))
@@ -410,13 +423,13 @@ it('keeps the reading position when rows arrive during a load of older messages'
   await nextFrames()
 
   expect(readingState(scroll, readingAt)).toEqual({
-    rows: 1,
+    line: true,
     scrolledUp: true,
     scrollTop: readingAt,
   })
 })
 
-it('keeps Question shortcuts active while only the rows are listed', async () => {
+it('keeps Question shortcuts active while only the titles are listed', async () => {
   const onAction = vi.fn(() => Promise.resolve(true))
   renderConversation({
     onAction,
@@ -434,11 +447,40 @@ it('keeps Question shortcuts active while only the rows are listed', async () =>
         ],
       },
     ],
-    pendingDescendantCards: [waitingTodo(1)],
+    pendingDescendantCards: [1, 2].map(waitingTodo),
+  })
+  await act(async () => {
+    await userEvent.click(
+      requireElement(container.querySelector('.pending-cards-line')),
+    )
   })
   await act(async () => {
     await userEvent.keyboard('1')
   })
 
   expect(onAction.mock.calls.length).toBe(1)
+})
+
+it('closes the pending list on switching to another conversation', async () => {
+  const pendingDescendantCards = [1, 2].map(waitingTodo)
+  const listState = () => ({
+    expanded: container
+      .querySelector('.pending-cards-line')
+      ?.getAttribute('aria-expanded'),
+    panels: container.querySelectorAll('.pending-cards-panel').length,
+  })
+  renderConversation({ pendingDescendantCards })
+  await act(async () => {
+    await userEvent.click(
+      requireElement(container.querySelector('.pending-cards-line')),
+    )
+  })
+  const opened = listState()
+  renderConversation({ session: child, pendingDescendantCards })
+  const states = () => [opened, listState()]
+
+  expect(states()).toEqual([
+    { expanded: 'true', panels: 1 },
+    { expanded: 'false', panels: 0 },
+  ])
 })

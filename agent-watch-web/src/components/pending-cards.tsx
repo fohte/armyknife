@@ -2,20 +2,19 @@ import '#components/pending-cards.css'
 import '#components/pending-cards-phone.css'
 
 import { Button } from '@fohte/ui/button'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 
 import type {
   CommandOutputRefresh,
   CommandOutputStart,
 } from '#components/command-result-message'
-import { PendingCardGroups } from '#components/pending-card-groups'
+import { PendingCardItem } from '#components/pending-card-item'
+import { PendingCardList } from '#components/pending-card-list'
 import { PendingTitle, PendingTitleScope } from '#components/pending-card-title'
 import {
-  countFor,
   isLater,
   kindOf,
   listedCards,
-  pendingGroups,
   pendingItems,
   pendingReviews,
   senderOf,
@@ -23,15 +22,10 @@ import {
 import type { PermissionRequestIdentity } from '#components/permission-card'
 import { useSessionConversationKeyboardActive } from '#components/session-conversation-keyboard-context'
 import { useSessionElapsedStore } from '#components/session-elapsed-context'
-import { useFoldedPendingCards } from '#components/use-folded-pending-cards'
+import { usePendingCardSelection } from '#components/use-pending-card-selection'
 import {
-  usePendingCardSelection,
-  useRequestedPendingCard,
-} from '#components/use-pending-card-selection'
-import {
-  OPENED_TRIGGER,
-  useOpenedRowInView,
-  useRoomAboveLine,
+  useKeptFocus,
+  useRevealedField,
 } from '#components/use-pending-cards-layout'
 import { useFocusedTextField } from '#mobile-layout'
 import type { PendingCard, Session, SessionActions } from '#types'
@@ -46,17 +40,16 @@ type PendingCardsProps = {
   pendingCardOperationKeys?: readonly string[]
   isMobile: boolean
   hiddenReviews?: boolean
-  // A row starts opened.
+  // Starts with the titles shown, or the only item.
   defaultOpen?: boolean
-  // True starts folded. False also lists the rows when only later to-dos are
-  // left, which otherwise start folded.
-  defaultFolded?: boolean
+  // Starts with this item shown.
+  defaultItemKey?: string
   // Stands for the focused phone field, for states that need the keyboard up.
-  defaultTypingIn?: 'list' | 'reply'
-  // The row to open the list on and select, until it has been shown.
+  defaultTypingIn?: 'card' | 'reply'
+  // The item to open, until it has been shown.
   requestedKey?: string | null
   onRequestedKeyHandled?: () => void
-  // Whether a row is opened on screen.
+  // Whether an item is opened on screen.
   onOpenChange: (open: boolean) => void
   actions: SessionActions | null
   actionsReady: boolean
@@ -73,6 +66,8 @@ type PendingCardsProps = {
   onCommandStarted?: CommandOutputStart
 }
 
+// One line for what waits, however much there is, which opens the titles or one
+// item above it.
 export function PendingCards({
   session,
   sessions,
@@ -81,7 +76,7 @@ export function PendingCards({
   isMobile,
   hiddenReviews = false,
   defaultOpen = false,
-  defaultFolded,
+  defaultItemKey,
   defaultTypingIn,
   requestedKey = null,
   onRequestedKeyHandled,
@@ -101,118 +96,61 @@ export function PendingCards({
   const reviews = hiddenReviews
     ? []
     : pendingReviews(sessions, session.id, elapsedStore)
-  const [open, setOpen] = useState(defaultOpen)
   const rootRef = useRef<HTMLDivElement>(null)
-  const slotRef = useRef<HTMLDivElement>(null)
-  const listRef = useRef<HTMLDivElement>(null)
   const allItems = pendingItems(cards, reviews)
-  const groups = pendingGroups(
-    pendingItems(listedCards(cards, pendingCardOperationKeys), reviews),
+  const items = pendingItems(
+    listedCards(cards, pendingCardOperationKeys),
+    reviews,
   )
-  const items = groups.flatMap((group) => group.items)
-  const active = items.filter((item) => !isLater(item))
+  const waiting = items.filter((item) => !isLater(item))
   const later = items.filter(isLater)
-  const isOnlyLater = active.length === 0 && later.length > 0
-  const { folded, fold, unfold } = useFoldedPendingCards({
-    sessionId: session.id,
+  const { view, expandedKey, setView } = usePendingCardSelection({
     items,
-    waiting: active,
-    defaultFolded: defaultFolded === true,
+    allItems,
+    defaultView:
+      defaultItemKey !== undefined
+        ? { key: defaultItemKey }
+        : defaultOpen
+          ? { key: null }
+          : null,
   })
-  // Unlike the fold, showing later to-dos alone lasts only while mounted.
-  const [laterShown, setLaterShown] = useState(
-    defaultOpen || defaultFolded === false,
-  )
-  const listed = isOnlyLater ? laterShown : !folded
   const focusedField = useFocusedTextField(isMobile, rootRef)
-  const typingInList = defaultTypingIn === 'list' || focusedField === 'inside'
+  const typingInCard = defaultTypingIn === 'card' || focusedField === 'inside'
   const typingReply = defaultTypingIn === 'reply' || focusedField === 'outside'
-  const shown = listed && !typingReply
-  const { expandedKey, setSelectionKey } = usePendingCardSelection(
-    items.map(({ key }) => key),
-    active.map(({ key }) => key),
-    open && listed,
-  )
-  const contentOpen = shown && expandedKey != null
-  // The open list covers the conversation, except under the phone keyboard,
-  // where it is the only thing kept above it.
-  const over = contentOpen && !typingInList
+  const openedItem = items.find((item) => item.key === expandedKey)
+  const opened =
+    view !== null &&
+    items.length > 0 &&
+    (view.key === null || openedItem !== undefined)
+  const shown = opened && !typingReply
+  const shownKey = shown ? (openedItem?.key ?? null) : null
+  const contentOpen = shownKey !== null
 
-  const requestedRowRef = useRequestedPendingCard({
-    requestedKey,
-    onRequestedKeyHandled,
-    onRequested: (key) => {
-      if (isOnlyLater) setLaterShown(true)
-      // Also for later rows: a stale fold would hide one taken back from later.
-      unfold()
-      setOpen(true)
-      setSelectionKey(key)
-    },
-  })
-  useRoomAboveLine(slotRef, over || typingInList, typingInList)
-  useOpenedRowInView(listRef, expandedKey)
-
-  const head = isOnlyLater
-    ? `${String(later.length)} for later`
-    : `${String(active.length)} waiting for you`
-  // The listed rows already carry the title of a single item.
-  const single = !shown && (isOnlyLater ? later : active).length === 1
-  const mainItem = (isOnlyLater ? later : active)[0]
-  const counts = [
-    countFor(items, 'proposal', 'proposal', 'proposals'),
-    countFor(items, 'todo', 'to-do', 'to-dos'),
-    reviews.length === 0
-      ? ''
-      : `${String(reviews.length)} review${reviews.length === 1 ? '' : 's'}`,
-  ].filter((count) => count !== '')
-  const detail =
-    single && mainItem !== undefined ? (
-      <PendingTitleScope item={mainItem}>
-        <PendingTitle item={mainItem} as="still" />
-      </PendingTitleScope>
-    ) : isOnlyLater ? (
-      ''
-    ) : (
-      counts.join(' · ')
-    )
-  const sender =
-    single && mainItem !== undefined ? senderOf(mainItem) : undefined
-  const kind = single ? kindOf(mainItem) : head
-  const lineLabel = isOnlyLater ? (single ? 'To-do · later' : head) : kind
-
-  const hasWaiting = allItems.some((item) => !isLater(item))
-  const isEmpty = allItems.length === 0
-  // Waiting items forget that later ones were shown alone. Not run on a press
-  // of the line, which shows them while the last waiting answer is in flight.
   useEffect(() => {
-    if (hasWaiting) setLaterShown(false)
-  }, [hasWaiting, isOnlyLater])
-
-  // Answering the last waiting item folds the later ones. This reads every
-  // card, so that an answer still being sent does not close anything.
+    if (requestedKey !== null) setView({ key: requestedKey })
+  }, [requestedKey, setView])
   useEffect(() => {
-    // `open &&` keeps a row requested in this same commit from being closed again.
-    if (open && !hasWaiting && (!laterShown || isEmpty)) setOpen(false)
-  }, [hasWaiting, isEmpty, laterShown, open])
+    if (requestedKey !== null && requestedKey === shownKey) {
+      onRequestedKeyHandled?.()
+    }
+  }, [onRequestedKeyHandled, requestedKey, shownKey])
+  useRevealedField(rootRef, typingInCard)
+  useKeptFocus(rootRef, shown, shownKey)
 
   useEffect(() => {
     onOpenChange(contentOpen)
   }, [contentOpen, onOpenChange])
 
   useEffect(() => {
-    onCardEditingChange(typingInList)
-  }, [onCardEditingChange, typingInList])
+    onCardEditingChange(typingInCard)
+  }, [onCardEditingChange, typingInCard])
 
-  const closeContent = useCallback(() => {
-    const list = listRef.current
-    if (list?.contains(document.activeElement) === true) {
-      list.querySelector<HTMLElement>(OPENED_TRIGGER)?.focus()
-    }
-    setOpen(false)
-  }, [])
+  const close = useCallback(() => {
+    setView(null)
+  }, [setView])
 
   useEffect(() => {
-    if (!contentOpen || isMobile) return
+    if (!shown || isMobile) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (
         !sessionConversationKeyboardActive ||
@@ -225,93 +163,86 @@ export function PendingCards({
       }
       event.preventDefault()
       event.stopPropagation()
-      closeContent()
+      close()
     }
     document.addEventListener('keydown', onKeyDown, true)
     return () => {
       document.removeEventListener('keydown', onKeyDown, true)
     }
-  }, [closeContent, contentOpen, isMobile, sessionConversationKeyboardActive])
-
-  const renderGroups = (
-    openedKey: string | null | undefined,
-    scrollTo: string | null,
-  ) => (
-    <PendingCardGroups
-      groups={groups}
-      expandedKey={openedKey}
-      requestedKey={scrollTo}
-      requestedRowRef={requestedRowRef}
-      onSelectRow={(key) => {
-        if (key === expandedKey) {
-          closeContent()
-          return
-        }
-        setSelectionKey(key)
-        setOpen(true)
-      }}
-      onOpenCrit={(review) => {
-        onOpenSessionTab?.(review.id, 'crit')
-      }}
-      session={session}
-      actions={actions}
-      actionsReady={actionsReady}
-      isMobile={isMobile}
-      onAction={onAction}
-      onSelectSession={onSelectSession}
-      {...(onCommandExecuted === undefined ? {} : { onCommandExecuted })}
-      {...(onCommandStarted === undefined ? {} : { onCommandStarted })}
-    />
-  )
+  }, [close, isMobile, sessionConversationKeyboardActive, shown])
 
   if (items.length === 0) return null
+
+  const isOnlyLater = waiting.length === 0
+  const main = isOnlyLater ? later : waiting
+  const first = main[0]
+  const head = isOnlyLater
+    ? `${String(later.length)} for later`
+    : `${String(waiting.length)} waiting for you`
+  // The only item is named by its kind, until it is opened.
+  const counted = main.length > 1 || shown
+  const sender = first === undefined ? undefined : senderOf(first)
 
   return (
     <div
       className="pending-cards"
       data-mobile={isMobile ? 'true' : undefined}
       data-later-only={isOnlyLater ? 'true' : undefined}
-      data-counts={!single && !isOnlyLater ? 'true' : undefined}
-      data-typing={typingInList ? 'list' : undefined}
+      data-typing={typingInCard ? 'card' : undefined}
       ref={rootRef}
     >
-      {listed ? (
+      {opened ? (
         <div
-          className="pending-cards-slot"
-          data-over={over ? 'true' : undefined}
+          className="pending-cards-panel"
+          role="region"
+          aria-label={head}
           // Hidden rather than removed, so that closing the keyboard shows the
-          // list as it was.
+          // panel as it was.
           hidden={typingReply}
-          ref={slotRef}
+          onMouseDown={(event) => {
+            // A press that took the focus off the text field would close the
+            // keyboard and move what is being pressed.
+            if (
+              typingInCard &&
+              event.target instanceof Element &&
+              event.target.closest(
+                'textarea, input:not([type="radio"], [type="checkbox"])',
+              ) === null
+            ) {
+              event.preventDefault()
+            }
+          }}
         >
-          <div
-            className="pending-cards-list"
-            role="region"
-            aria-label={head}
-            ref={listRef}
-            onMouseDown={(event) => {
-              // A press that took the focus off the text field would close
-              // the keyboard and move what is being pressed.
-              if (
-                typingInList &&
-                event.target instanceof Element &&
-                event.target.closest(
-                  'textarea, input:not([type="radio"], [type="checkbox"])',
-                ) === null
-              ) {
-                event.preventDefault()
-              }
-            }}
-          >
-            {renderGroups(expandedKey, requestedKey)}
-          </div>
-          {/* Keeps the room of the rows alone under the open list, so that the
-              conversation does not change size. */}
-          {over ? (
-            <div className="pending-cards-sizer" aria-hidden="true" inert>
-              {renderGroups(null, null)}
-            </div>
-          ) : null}
+          {openedItem === undefined ? (
+            <PendingCardList
+              items={items}
+              onSelect={(key) => {
+                setView({ key })
+              }}
+            />
+          ) : (
+            <PendingCardItem
+              key={openedItem.key}
+              item={openedItem}
+              count={items.length}
+              session={session}
+              actions={actions}
+              actionsReady={actionsReady}
+              isMobile={isMobile}
+              onBack={() => {
+                setView({ key: null })
+              }}
+              onOpenCrit={(review) => {
+                onOpenSessionTab?.(review.id, 'crit')
+              }}
+              onAction={onAction}
+              onSelectSession={onSelectSession}
+              {...(onCommandExecuted === undefined
+                ? {}
+                : { onCommandExecuted })}
+              {...(onCommandStarted === undefined ? {} : { onCommandStarted })}
+            />
+          )}
         </div>
       ) : null}
       <Button
@@ -325,24 +256,35 @@ export function PendingCards({
           if (typingReply) event.preventDefault()
         }}
         onClick={() => {
-          setOpen(false)
           if (shown) {
-            if (isOnlyLater) setLaterShown(false)
-            else fold()
+            close()
             return
           }
           if (typingReply && document.activeElement instanceof HTMLElement) {
             document.activeElement.blur()
           }
-          if (isOnlyLater) setLaterShown(true)
-          unfold()
+          // What the keyboard was hiding comes back as it was.
+          if (!opened) setView({ key: null })
         }}
       >
         <span className="pending-cards-dot" aria-hidden="true" />
-        <span className="pending-cards-label">{lineLabel}</span>
-        <span className="pending-cards-detail">{detail}</span>
-        {sender === undefined || sender.own ? null : (
-          <span className="pending-cards-from">{`From ${sender.title}`}</span>
+        <span className="pending-cards-label">
+          {counted ? head : `${kindOf(first)}${isOnlyLater ? ' · later' : ''}`}
+        </span>
+        {shown || first === undefined ? null : (
+          <>
+            {counted ? (
+              <span className="pending-cards-kind">{`${kindOf(first)} ·`}</span>
+            ) : null}
+            <span className="pending-cards-detail">
+              <PendingTitleScope item={first}>
+                <PendingTitle item={first} as="still" />
+              </PendingTitleScope>
+            </span>
+            {sender === undefined || sender.own ? null : (
+              <span className="pending-cards-from">{`From ${sender.title}`}</span>
+            )}
+          </>
         )}
         {later.length > 0 && !isOnlyLater ? (
           <span className="pending-cards-later-count">

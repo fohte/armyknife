@@ -1,64 +1,83 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
-export function usePendingCardSelection(
-  itemKeys: readonly string[],
-  // Those of itemKeys still waiting for an answer, in the same order.
-  waitingKeys: readonly string[],
-  open: boolean,
+import { isLater, type PendingItem } from '#components/pending-cards-model'
+
+// null: closed. A null key: the titles.
+export type PendingView = { key: string | null } | null
+
+type Listed = { key: string; later: boolean }
+
+// What opens in place of an item that left the list, preferring one that is
+// waiting, or put off, as it was.
+function successorOf(
+  key: string,
+  before: readonly Listed[],
+  now: readonly Listed[],
 ) {
-  const [selectionKey, setSelectionKey] = useState<string | null>(null)
-  const previousItemKeys = useRef<string[]>([])
-  const itemKeysSignature = itemKeys.join('\u0000')
-  // What may open in place of a row that left the list.
-  const successorKeys = waitingKeys.length > 0 ? waitingKeys : itemKeys
-  const successors = new Set(successorKeys)
-  const selectedIndex = itemKeys.findIndex((key) => key === selectionKey)
-  const previousSelectionIndex =
-    selectionKey === null ? -1 : previousItemKeys.current.indexOf(selectionKey)
-  const nextAfterSelection =
-    previousSelectionIndex < 0
-      ? undefined
-      : previousItemKeys.current
-          .slice(previousSelectionIndex + 1)
-          .find((key) => successors.has(key))
-  const expandedKey = open
-    ? selectedIndex >= 0
-      ? selectionKey
-      : (nextAfterSelection ?? successorKeys[0])
-    : null
-
-  useEffect(() => {
-    if (selectionKey !== expandedKey) setSelectionKey(expandedKey ?? null)
-    previousItemKeys.current =
-      itemKeysSignature === '' ? [] : itemKeysSignature.split('\u0000')
-  }, [expandedKey, itemKeysSignature, selectionKey])
-
-  return { expandedKey, setSelectionKey }
+  const index = before.findIndex((item) => item.key === key)
+  const removed = before[index]
+  if (removed === undefined) return null
+  const sameKind = now.filter((item) => item.later === removed.later)
+  const next = before
+    .slice(index + 1)
+    .find((item) => sameKind.some((other) => other.key === item.key))
+  // After the last put-off item comes what waits. Not the other way round, as
+  // answering the last waiting item closes.
+  const fallback = sameKind[0] ?? (removed.later ? now[0] : undefined)
+  return (next ?? fallback)?.key ?? null
 }
 
-// Opens the list on the row that has been asked for, and returns the ref to
-// attach to that row once it has opened.
-export function useRequestedPendingCard({
-  requestedKey,
-  onRequestedKeyHandled,
-  onRequested,
+export function usePendingCardSelection({
+  items,
+  allItems,
+  defaultView,
 }: {
-  requestedKey: string | null
-  onRequestedKeyHandled: (() => void) | undefined
-  onRequested: (key: string) => void
+  // The items that no answer is being sent for, in list order.
+  items: readonly PendingItem[]
+  allItems: readonly PendingItem[]
+  defaultView: PendingView
 }) {
-  const onRequestedRef = useRef(onRequested)
-  onRequestedRef.current = onRequested
-  useEffect(() => {
-    if (requestedKey !== null) onRequestedRef.current(requestedKey)
-  }, [requestedKey])
+  const [view, setView] = useState<PendingView>(defaultView)
+  const listed = items.map((item) => ({ key: item.key, later: isLater(item) }))
+  const previousListed = useRef<Listed[]>([])
+  const previousWaiting = useRef<string[]>([])
 
-  return useCallback(
-    (row: HTMLDivElement | null) => {
-      if (row === null) return
-      row.scrollIntoView({ block: 'nearest' })
-      onRequestedKeyHandled?.()
-    },
-    [onRequestedKeyHandled],
-  )
+  let expandedKey: string | null = null
+  if (view !== null) {
+    if (view.key === null) {
+      expandedKey = listed.length === 1 ? (listed[0]?.key ?? null) : null
+    } else {
+      expandedKey = listed.some((item) => item.key === view.key)
+        ? view.key
+        : successorOf(view.key, previousListed.current, listed)
+    }
+  }
+
+  useEffect(() => {
+    const before = previousWaiting.current
+    const waiting = allItems
+      .filter((item) => !isLater(item))
+      .map((item) => item.key)
+    previousListed.current = listed
+    previousWaiting.current = waiting
+    if (view === null) return
+    // Answering or putting off the last waiting item closes, but an item that
+    // had already been put off stays open.
+    const lastWaitingLeft =
+      before.length > 0 &&
+      waiting.length === 0 &&
+      (view.key === null || before.includes(view.key))
+    // An item missing only from `items` has its answer in flight, and comes
+    // back if that fails.
+    const gone =
+      expandedKey === null &&
+      view.key !== null &&
+      !allItems.some((item) => item.key === view.key)
+    if (allItems.length === 0 || lastWaitingLeft || gone) setView(null)
+    else if (expandedKey !== null && expandedKey !== view.key) {
+      setView({ key: expandedKey })
+    }
+  })
+
+  return { view, expandedKey, setView }
 }

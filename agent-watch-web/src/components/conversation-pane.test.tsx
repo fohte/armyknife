@@ -876,16 +876,22 @@ async function waitForState(condition: () => boolean) {
   return condition()
 }
 
+// Opens the oldest pending card.
 async function openPendingCards() {
-  const rowReady = await waitForState(
-    () => container.querySelector('.pending-card-row-trigger') !== null,
+  const lineReady = await waitForState(
+    () => container.querySelector('.pending-cards-line') !== null,
   )
-  if (!rowReady) throw new Error('Expected a pending card row')
+  if (!lineReady) throw new Error('Expected the pending cards line')
   await userEvent.click(
     requireElement(
-      container.querySelector<HTMLButtonElement>('.pending-card-row-trigger'),
+      container.querySelector<HTMLButtonElement>('.pending-cards-line'),
     ),
   )
+  // A single card opens without a list.
+  const row = container.querySelector<HTMLButtonElement>(
+    '.pending-card-row-trigger',
+  )
+  if (row !== null) await userEvent.click(row)
 }
 
 async function waitForMessagePage(
@@ -2278,7 +2284,7 @@ beforeEach(() => {
   document.body.append(container)
 })
 
-it('opens the pending list on the card that a link leads to', async () => {
+it('opens the pending card that a link leads to', async () => {
   const todo: ChatItem = {
     type: 'todo',
     seq: 2,
@@ -2288,7 +2294,6 @@ it('opens the pending list on the card that a link leads to', async () => {
     resolution: null,
     comment: null,
   }
-  // The to-do is newer, so the list would open on the proposal by itself.
   const cards: PendingCard[] = [
     {
       sessionId: session.id,
@@ -2336,9 +2341,7 @@ it('opens the pending list on the card that a link leads to', async () => {
     )
   })
   const expandedTitle = () =>
-    container.querySelector(
-      '.pending-card-row-trigger[aria-expanded="true"] + * strong',
-    )?.textContent
+    container.querySelector('.pending-card-item-heading > strong')?.textContent
 
   await waitForState(() => expandedTitle() === 'Check the sample result')
 
@@ -2439,7 +2442,7 @@ it('updates the state of a card link once the card stops waiting', async () => {
   expect(snapshot()).toEqual({ before: 'Waiting for you', after: 'Done' })
 })
 
-it('goes from a card link to its row in the pending list, or else to its card', async () => {
+it('goes from a card link to the pending card, or else to its message', async () => {
   const todo: ChatItem = {
     type: 'todo',
     seq: 2,
@@ -2453,7 +2456,6 @@ it('goes from a card link to its row in the pending list, or else to its card', 
     type: 'assistant',
     text: 'I added todo-2 after todo-1.',
   }
-  // The to-do is newer, so the list would open on the proposal by itself.
   const cards: PendingCard[] = [
     {
       sessionId: session.id,
@@ -2527,9 +2529,7 @@ it('goes from a card link to its row in the pending list, or else to its card', 
   const linkState = (id: string) =>
     link(id)?.querySelector('svg')?.getAttribute('aria-label')
   const expandedTitle = () =>
-    container.querySelector(
-      '.pending-card-row-trigger[aria-expanded="true"] + * strong',
-    )?.textContent
+    container.querySelector('.pending-card-item-heading > strong')?.textContent
   await waitForState(
     () =>
       linkState('todo-1') === 'Done' &&
@@ -9375,13 +9375,14 @@ it('answers a descendant proposal through its owning session and removes it afte
   await openPendingCards()
   const sourceLinkReady = await waitForState(
     () =>
-      container.querySelector('.pending-cards-group-link')?.textContent ===
-      `${childProposal.sessionTitle}↗`,
+      container.querySelector('.pending-card-item-from')?.textContent ===
+      `From ${childProposal.sessionTitle}↗`,
   )
-  if (!sourceLinkReady) throw new Error('Expected the child session heading')
+  if (!sourceLinkReady)
+    throw new Error('Expected the link to the child session')
   await userEvent.click(
     requireElement(
-      container.querySelector<HTMLAnchorElement>('.pending-cards-group-link'),
+      container.querySelector<HTMLAnchorElement>('.pending-card-item-from'),
     ),
   )
   const selectFirstOption = requireElement(

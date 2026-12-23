@@ -280,22 +280,27 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const ManyWaiting: Story = {
-  name: 'Rows from several sessions are listed under the counts',
+  name: 'Several waiting items close to one line naming the oldest',
 }
 
-export const ManyWaitingOpen: Story = {
-  name: 'The open list shows one expanded proposal',
-  parameters: { isTall: true },
+export const ManyWaitingList: Story = {
+  name: 'The pressed line lists the titles above it',
   args: { defaultOpen: true },
 }
 
+export const ManyWaitingOpen: Story = {
+  name: 'A pressed title shows its proposal with a button back to the list',
+  parameters: { isTall: true },
+  args: { defaultItemKey: 'sample-parent:proposal:1' },
+}
+
 export const OnlyLater: Story = {
-  name: 'Only later to-dos leave the line gray',
+  name: 'A single later to-do leaves a gray line with its title',
   args: { sessions: [], cards: laterOnlyCards },
 }
 
 export const OnlyLaterOpen: Story = {
-  name: 'The open desktop list keeps a later to-do ready to answer',
+  name: 'The only later to-do opens without a list',
   args: { sessions: [], cards: laterOnlyCards, defaultOpen: true },
 }
 
@@ -304,9 +309,19 @@ export const OnlyLaterMany: Story = {
   args: { sessions: [], cards: laterOnlyCardsMany },
 }
 
+export const OnlyLaterList: Story = {
+  name: 'Later to-dos are listed under the gray line',
+  args: { sessions: [], cards: laterOnlyCardsMany, defaultOpen: true },
+}
+
 export const WaitingAndLater: Story = {
   name: 'One waiting card stays ahead of one later to-do',
   args: { sessions: [], cards: waitingAndLaterCards },
+}
+
+export const ChildLine: Story = {
+  name: 'The line names the child that sent the only waiting item',
+  args: { sessions: [], cards: [descendantTodo] },
 }
 
 export const ChildTodoOpen: Story = {
@@ -314,28 +329,28 @@ export const ChildTodoOpen: Story = {
   args: { sessions: [], cards: [descendantTodo], defaultOpen: true },
 }
 
+export const ChildProposalOpen: Story = {
+  name: 'The open child proposal links to its session',
+  args: { sessions: [], cards: [childProposal], defaultOpen: true },
+}
+
+export const ReviewOpen: Story = {
+  name: 'The only review opens with a button to open it in crit',
+  args: { cards: [], defaultOpen: true },
+}
+
 export const PhoneLine: Story = {
-  name: 'The phone lists rows under a line with a larger tap target',
+  name: 'The phone closes to one taller line',
   args: { isMobile: true },
 }
 
 export const PhoneList: Story = {
-  name: 'The phone list shows one expanded proposal',
+  name: 'The phone lists the titles above the line',
   args: { isMobile: true, defaultOpen: true },
 }
 
-export const PhoneOnlyLaterOpen: Story = {
-  name: 'The open phone list keeps a later to-do ready to answer',
-  args: {
-    sessions: [],
-    cards: laterOnlyCards,
-    isMobile: true,
-    defaultOpen: true,
-  },
-}
-
 export const PhoneProposalOpen: Story = {
-  name: 'The phone list shows the open proposal without a keyboard hint',
+  name: 'The phone shows an open proposal without a keyboard hint',
   args: {
     sessions: [],
     cards: ownProposalCards,
@@ -345,7 +360,7 @@ export const PhoneProposalOpen: Story = {
 }
 
 export const PhoneProposalLongCommandOpen: Story = {
-  name: 'The phone list contains a long command inside a proposal option',
+  name: 'The phone contains a long command inside a proposal option',
   parameters: {
     overflowCheck: { ignoreSelectors: ['.syntax-code-block'] },
   },
@@ -357,8 +372,28 @@ export const PhoneProposalLongCommandOpen: Story = {
   },
 }
 
+export const PhoneOnlyLater: Story = {
+  name: 'Only later to-dos leave a single gray line on the phone',
+  args: { sessions: [], cards: laterOnlyCards, isMobile: true },
+}
+
+export const PhoneOnlyLaterOpen: Story = {
+  name: 'The phone opens the only later to-do ready to answer',
+  args: {
+    sessions: [],
+    cards: laterOnlyCards,
+    isMobile: true,
+    defaultOpen: true,
+  },
+}
+
+export const PhoneChildLine: Story = {
+  name: 'The phone line names the child that sent the only waiting item',
+  args: { sessions: [], cards: [descendantTodo], isMobile: true },
+}
+
 export const PhoneChildTodoOpen: Story = {
-  name: 'The phone list shows the open child to-do',
+  name: 'The phone shows an open child to-do',
   args: {
     sessions: [],
     cards: [descendantTodo],
@@ -367,19 +402,19 @@ export const PhoneChildTodoOpen: Story = {
   },
 }
 
-export const ChildProposalOpen: Story = {
-  name: 'The open child proposal links to its session',
-  args: { sessions: [], cards: [childProposal], defaultOpen: true },
+export const PhoneReviewOpen: Story = {
+  name: 'The phone offers to open the only review in crit',
+  args: { cards: [], isMobile: true, defaultOpen: true },
 }
 
 export const NarrowLongTitles: Story = {
-  name: 'A narrow desktop list wraps long titles and clamps closed rows',
+  name: 'A narrow desktop list wraps long titles to two lines',
   parameters: { isNarrow: true },
   args: { sessions: [], cards: longTitleCards, defaultOpen: true },
 }
 
 export const PhoneLongTitles: Story = {
-  name: 'The phone list wraps long titles and clamps closed rows',
+  name: 'The phone list wraps long titles to two lines',
   args: {
     sessions: [],
     cards: longTitleCards,
@@ -388,54 +423,23 @@ export const PhoneLongTitles: Story = {
   },
 }
 
-export const PhoneChildProposalOpen: Story = {
-  name: 'The phone list shows the open child proposal',
-  args: {
-    sessions: [],
-    cards: [childProposal],
-    isMobile: true,
-    defaultOpen: true,
+const longChildTitleCards: PendingCard[] = [
+  {
+    ...descendantTodo,
+    sessionTitle:
+      'Move the sample delivery log to a separate store, keep only daily totals there, and delete every old entry in one batch each night after the totals have been checked',
   },
+]
+
+export const LongChildTitle: Story = {
+  name: 'A long child title is cut before the item title in the line',
+  parameters: { isNarrow: true },
+  args: { sessions: [], cards: longChildTitleCards },
 }
 
-export const ChildRow: Story = {
-  name: 'A single child item is listed under its session heading',
-  args: { sessions: [], cards: [descendantTodo] },
-}
-
-export const PhoneChildRow: Story = {
-  name: 'The phone lists a single child item under its session heading',
-  args: { sessions: [], cards: [descendantTodo], isMobile: true },
-}
-
-export const Folded: Story = {
-  name: 'Folded rows leave only the counts on the line',
-  args: { defaultFolded: true },
-}
-
-export const PhoneFolded: Story = {
-  name: 'The phone folds the rows away under the counts',
-  args: { defaultFolded: true, isMobile: true },
-}
-
-export const ChildLine: Story = {
-  name: 'The folded line names the child that sent the only waiting item',
-  args: { sessions: [], cards: [descendantTodo], defaultFolded: true },
-}
-
-export const PhoneChildLine: Story = {
-  name: 'The folded phone line names the child that sent the only waiting item',
-  args: {
-    sessions: [],
-    cards: [descendantTodo],
-    isMobile: true,
-    defaultFolded: true,
-  },
-}
-
-export const PhoneOnlyLater: Story = {
-  name: 'Only later to-dos leave a single gray line on the phone',
-  args: { sessions: [], cards: laterOnlyCards, isMobile: true },
+export const PhoneLongChildTitle: Story = {
+  name: 'The phone line cuts a long child title first',
+  args: { sessions: [], cards: longChildTitleCards, isMobile: true },
 }
 
 const manyTodos: PendingCard[] = Array.from({ length: 12 }, (_, index) => ({
@@ -448,84 +452,28 @@ const manyTodos: PendingCard[] = Array.from({ length: 12 }, (_, index) => ({
 }))
 
 export const ManyRows: Story = {
-  name: 'Rows past four tenths of the screen scroll inside the list',
-  parameters: { isTall: true },
-  args: { sessions: [], cards: manyTodos },
-}
-
-export const PhoneManyRows: Story = {
-  name: 'The phone rows past four tenths of the screen scroll inside the list',
-  args: { sessions: [], cards: manyTodos, isMobile: true },
-}
-
-const longChildTitleCards: PendingCard[] = [
-  {
-    ...descendantTodo,
-    sessionTitle:
-      'Move the sample delivery log to a separate store, keep only daily totals there, and delete every old entry in one batch each night after the totals have been checked',
-  },
-]
-
-export const LongChildTitle: Story = {
-  name: 'A long child title is clamped to two lines in its heading',
-  parameters: { isNarrow: true },
-  args: { sessions: [], cards: longChildTitleCards, defaultOpen: true },
-}
-
-export const PhoneLongChildTitle: Story = {
-  name: 'The phone list clamps a long child title to two lines',
-  args: {
-    sessions: [],
-    cards: longChildTitleCards,
-    isMobile: true,
-    defaultOpen: true,
-  },
-}
-
-export const OnlyLaterRows: Story = {
-  name: 'Shown later to-dos are listed as gray rows',
-  args: { sessions: [], cards: laterOnlyCardsMany, defaultFolded: false },
-}
-
-export const PhoneOnlyLaterRows: Story = {
-  name: 'The phone lists shown later to-dos as gray rows',
-  args: {
-    sessions: [],
-    cards: laterOnlyCardsMany,
-    isMobile: true,
-    defaultFolded: false,
-  },
-}
-
-export const ReviewOpen: Story = {
-  name: 'The open review offers to open it in crit',
-  args: { cards: [], defaultOpen: true },
-}
-
-export const PhoneReviewOpen: Story = {
-  name: 'The phone offers to open the open review in crit',
-  args: { cards: [], isMobile: true, defaultOpen: true },
-}
-
-export const ManyRowsOpen: Story = {
-  name: 'An opened row grows a long list up to the top of the conversation',
+  name: 'A long list scrolls inside its height limit',
   parameters: { isTall: true },
   args: { sessions: [], cards: manyTodos, defaultOpen: true },
 }
 
-export const PhoneManyRowsOpen: Story = {
-  name: 'An opened row grows a long phone list up to the top of the conversation',
+export const PhoneManyRows: Story = {
+  name: 'A long phone list scrolls inside its height limit',
   args: { sessions: [], cards: manyTodos, isMobile: true, defaultOpen: true },
 }
 
 export const PhoneCommentTyping: Story = {
-  name: 'The phone keeps only the opened row while its comment is typed',
-  args: { isMobile: true, defaultOpen: true, defaultTypingIn: 'list' },
+  name: 'The phone keeps only the opened item while its comment is typed',
+  args: {
+    isMobile: true,
+    defaultItemKey: 'sample-parent:proposal:1',
+    defaultTypingIn: 'card',
+  },
 }
 
 export const PhoneReplyTyping: Story = {
   name: 'The phone leaves only the line while the reply is typed',
-  args: { isMobile: true, defaultTypingIn: 'reply' },
+  args: { isMobile: true, defaultOpen: true, defaultTypingIn: 'reply' },
 }
 
 const titleReferenceArgs = {
@@ -538,6 +486,14 @@ const titleReferenceArgs = {
   ],
 }
 
+const titleReferenceListArgs = {
+  sessions: [],
+  cards: [
+    ...titleReferenceArgs.cards,
+    { ...laterTodo, item: { ...laterTodo.item, title: titleWithReferences } },
+  ],
+}
+
 const withTitleReferences: Story['decorators'] = [
   (Story) => (
     <TitleReferences>
@@ -547,31 +503,31 @@ const withTitleReferences: Story['decorators'] = [
 ]
 
 export const RowTitleReferences: Story = {
-  name: 'A closed row shows the references of its title without links',
+  name: 'A listed title shows its references without links',
   decorators: withTitleReferences,
-  args: titleReferenceArgs,
+  args: { ...titleReferenceListArgs, defaultOpen: true },
 }
 
 export const OpenRowTitleReferences: Story = {
-  name: 'An open row links the references of its title',
+  name: 'An open item links the references of its title',
   decorators: withTitleReferences,
   args: { ...titleReferenceArgs, defaultOpen: true },
 }
 
 export const PhoneOpenRowTitleReferences: Story = {
-  name: 'An open phone row links the references of its title',
+  name: 'An open phone item links the references of its title',
   decorators: withTitleReferences,
   args: { ...titleReferenceArgs, defaultOpen: true, isMobile: true },
 }
 
 export const LineTitleReferences: Story = {
-  name: 'The folded line cuts a title with references to one line',
+  name: 'The line cuts a title with references to one line',
   decorators: withTitleReferences,
-  args: { ...titleReferenceArgs, defaultFolded: true },
+  args: titleReferenceArgs,
 }
 
 export const PhoneLineTitleReferences: Story = {
-  name: 'The folded phone line cuts a title with references to one line',
+  name: 'The phone line cuts a title with references to one line',
   decorators: withTitleReferences,
-  args: { ...titleReferenceArgs, defaultFolded: true, isMobile: true },
+  args: { ...titleReferenceArgs, isMobile: true },
 }

@@ -74,10 +74,10 @@ function shownCard() {
   }
 }
 
-function shownInPendingList() {
+function shownInPendingCard() {
   return {
-    listOrSheets: [
-      ...document.querySelectorAll('.pending-cards-list, [role="dialog"]'),
+    panelOrSheets: [
+      ...document.querySelectorAll('.pending-cards-panel, [role="dialog"]'),
     ].map((element) => element.getAttribute('aria-label')),
     excerptBelowCard:
       document.querySelector('.chat-proposal-card + div .file-view') !== null,
@@ -363,8 +363,8 @@ it('links a file, a session, a task and a pull request of one message', async ()
     ])
 })
 
-it("opens a file of another session's waiting card and keeps the list on Esc", async () => {
-  // The list opens upward from the line.
+it("opens a file of another session's waiting card and keeps the card on Esc", async () => {
+  // The card opens upward from the line.
   container.style.paddingTop = 'calc(100dvh - 80px)'
   root.render(
     <ReferencedFilesProvider>
@@ -381,19 +381,19 @@ it("opens a file of another session's waiting card and keeps the list on Esc", a
     </ReferencedFilesProvider>,
   )
   const opened = {
-    listOrSheets: ['1 waiting for you'],
+    panelOrSheets: ['1 waiting for you'],
     excerptBelowCard: true,
     wholeFile: false,
   }
 
   await userEvent.click(fileLink())
-  await expect.poll(shownInPendingList).toEqual(opened)
+  await expect.poll(shownInPendingCard).toEqual(opened)
 
   await userEvent.click(openWholeFile())
-  await expect.poll(shownInPendingList).toEqual({ ...opened, wholeFile: true })
+  await expect.poll(shownInPendingCard).toEqual({ ...opened, wholeFile: true })
 
   await userEvent.keyboard('{Escape}')
-  await expect.poll(shownInPendingList).toEqual(opened)
+  await expect.poll(shownInPendingCard).toEqual(opened)
   expect(lookups).toEqual([
     JSON.stringify({
       files: [{ session_id: 'session-b', path: 'src/notify/retry.ts' }],
@@ -401,8 +401,8 @@ it("opens a file of another session's waiting card and keeps the list on Esc", a
   ])
 })
 
-it('opens a file from the phone list of waiting cards without closing it', async () => {
-  // The list opens upward from the line.
+it('opens a file from a waiting card on the phone without closing it', async () => {
+  // The card opens upward from the line.
   container.style.paddingTop = 'calc(100dvh - 80px)'
   root.render(
     <ReferencedFilesProvider>
@@ -422,24 +422,24 @@ it('opens a file from the phone list of waiting cards without closing it', async
     </ReferencedFilesProvider>,
   )
   const opened = {
-    listOrSheets: ['1 waiting for you'],
+    panelOrSheets: ['1 waiting for you'],
     excerptBelowCard: true,
     wholeFile: false,
   }
 
   await userEvent.click(fileLink())
   await userEvent.click(page.getByRole('link', { name: 'Read the file' }))
-  await expect.poll(shownInPendingList).toEqual(opened)
+  await expect.poll(shownInPendingCard).toEqual(opened)
 
   await userEvent.click(openWholeFile())
-  await expect.poll(shownInPendingList).toEqual({ ...opened, wholeFile: true })
+  await expect.poll(shownInPendingCard).toEqual({ ...opened, wholeFile: true })
 
   await userEvent.click(page.getByTitle('Close (Esc)'))
-  await expect.poll(shownInPendingList).toEqual(opened)
+  await expect.poll(shownInPendingCard).toEqual(opened)
 
   await userEvent.click(openWholeFile())
-  await expect.poll(shownInPendingList).toEqual({ ...opened, wholeFile: true })
+  await expect.poll(shownInPendingCard).toEqual({ ...opened, wholeFile: true })
 
   await userEvent.keyboard('{Escape}')
-  await expect.poll(shownInPendingList).toEqual(opened)
+  await expect.poll(shownInPendingCard).toEqual(opened)
 })
