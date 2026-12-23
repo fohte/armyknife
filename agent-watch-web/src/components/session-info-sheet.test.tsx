@@ -23,10 +23,15 @@ function element(selector: string) {
   return found
 }
 
-function pointer(target: Element, type: string, clientY: number) {
+function pointer(
+  target: Element,
+  type: string,
+  clientY: number,
+  pointerId = 1,
+) {
   act(() => {
     target.dispatchEvent(
-      new PointerEvent(type, { bubbles: true, pointerId: 1, clientY }),
+      new PointerEvent(type, { bubbles: true, pointerId, clientY }),
     )
   })
 }
@@ -136,6 +141,26 @@ it.each([
     afterRelease: dialog.style.transform,
   })
   expect(snapshot()).toEqual(expected)
+})
+
+it('keeps the drag when a second finger touches the handle', () => {
+  const onClose = vi.fn()
+  render(sheet(onClose))
+  const handle = element('.session-info-sheet-handle h2')
+  const dialog = element('[role="dialog"]')
+
+  pointer(handle, 'pointerdown', 200)
+  pointer(handle, 'pointerdown', 260, 2)
+  pointer(handle, 'pointercancel', 260, 2)
+  pointer(handle, 'pointermove', 290)
+  const whileDragging = dialog.style.transform
+  pointer(handle, 'pointerup', 290)
+
+  const snapshot = () => ({
+    closes: onClose.mock.calls.length,
+    whileDragging,
+  })
+  expect(snapshot()).toEqual({ closes: 1, whileDragging: 'translateY(90px)' })
 })
 
 function FailedActionStarter() {

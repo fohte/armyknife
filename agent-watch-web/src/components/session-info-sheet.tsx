@@ -68,6 +68,8 @@ export function SessionInfoSheet({
           ) {
             return
           }
+          // A second finger must not take over the drag.
+          if (dragStartRef.current !== null) return
           dragStartRef.current = {
             pointerId: event.pointerId,
             y: event.clientY,
@@ -81,7 +83,8 @@ export function SessionInfoSheet({
         onPointerUp={(event) => {
           endDrag(dragDistance(event))
         }}
-        onPointerCancel={() => {
+        onPointerCancel={(event) => {
+          if (dragStartRef.current?.pointerId !== event.pointerId) return
           dragStartRef.current = null
           moveSheet(0)
         }}
@@ -92,7 +95,9 @@ export function SessionInfoSheet({
           <button
             aria-label="Close session info"
             type="button"
-            onClick={onClose}
+            onClick={() => {
+              onClose()
+            }}
           >
             <X aria-hidden="true" size={20} />
           </button>
