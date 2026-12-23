@@ -278,7 +278,7 @@ it('resolves a shorthand on the folded line as the session that wrote the card',
   render(
     <ReferencedItemsContext.Provider value={childItems}>
       <MarkdownSessionLinksProvider sessions={[]}>
-        {pendingCards(todo('proposal-3', child))}
+        {pendingCards(todo('proposal-3', child), { defaultFolded: true })}
       </MarkdownSessionLinksProvider>
     </ReferencedItemsContext.Provider>,
   )
