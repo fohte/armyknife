@@ -14,6 +14,8 @@ use crate::infra::github::{PrBodyClient, PrClient, PrStackClient, RepoClient};
 pub(super) struct SubmitRequest<'a> {
     args: &'a SubmitArgs,
     base_dir: &'a Path,
+    // `None` records the created PR on the calling session, taken from the environment.
+    review_session_id: Option<&'a str>,
     review_language_context: Option<ReviewRepositoryLanguageContext>,
     lock_policy: SubmitLockPolicy,
     expected_pr_target: Option<ExpectedPullRequestTarget>,
@@ -24,6 +26,7 @@ impl<'a> SubmitRequest<'a> {
         Self {
             args,
             base_dir: Path::new("."),
+            review_session_id: None,
             review_language_context: None,
             lock_policy: SubmitLockPolicy::RequireUnlocked,
             expected_pr_target: None,
@@ -33,12 +36,14 @@ impl<'a> SubmitRequest<'a> {
     pub(super) fn for_review(
         args: &'a SubmitArgs,
         session_cwd: &'a Path,
+        session_id: &'a str,
         review_language_context: ReviewRepositoryLanguageContext,
         expected_pr_target: Option<ExpectedPullRequestTarget>,
     ) -> Self {
         Self {
             args,
             base_dir: session_cwd,
+            review_session_id: Some(session_id),
             review_language_context: Some(review_language_context),
             lock_policy: SubmitLockPolicy::OwnedByReview,
             expected_pr_target,
@@ -64,9 +69,10 @@ where
     G: Fn(&Path, &[&str]) -> anyhow::Result<String>,
     I: FnOnce(&Path) -> Option<(String, String)>,
     S: SeriesSync,
-    R: Fn(&str),
+    R: Fn(Option<&str>, &str),
 {
     let base_dir = request.base_dir;
+    let review_session_id = request.review_session_id;
     let ExternalCalls {
         run_git,
         repo_identity,
@@ -80,7 +86,7 @@ where
     };
     let submit_effects = SubmitEffects {
         post_submit_processor: &post_submit_processor,
-        record_created_pr_url,
+        record_created_pr_url: |url: &str| record_created_pr_url(review_session_id, url),
     };
     run_impl_with_review_language_context(
         request.args,
@@ -205,15 +211,21 @@ mod tests {
             expected_repo_id: format!("sample-owner/{repo}"),
             copier_answers_path: None,
         };
-        let (request, base_dir) = match origin {
+        let (request, base_dir, review_session_id) = match origin {
             Origin::Cli => {
                 let mut request = SubmitRequest::for_cli(&args);
                 // Without a context, the language check runs git in the process cwd.
                 request.review_language_context = Some(language_context);
-                (request, Path::new("."))
+                (request, Path::new("."), None)
             }
             Origin::WatchWeb => (
-                SubmitRequest::for_review(&args, session_cwd, language_context, None),
+                SubmitRequest::for_review(
+                    &args,
+                    session_cwd,
+                    "sample-session",
+                    language_context,
+                    None,
+                ),
                 session_cwd,
             ),
         };
@@ -221,6 +233,7 @@ mod tests {
         let series_sync = SeriesSyncSpy::default();
         let git_calls = Mutex::new(Vec::<(PathBuf, Vec<String>)>::new());
         let identity_dirs = Mutex::new(Vec::<PathBuf>::new());
+        let recorded = Mutex::new(Vec::<(Option<String>, String)>::new());
 
         let result = run_in_base_dir(
             request,
@@ -247,7 +260,12 @@ mod tests {
                     base_repo.map(|(owner, name)| (owner.to_owned(), name.to_owned()))
                 },
                 series_sync: &series_sync,
-                record_created_pr_url: |_: &str| {},
+                record_created_pr_url: |session_id: Option<&str>, url: &str| {
+                    recorded
+                        .lock()
+                        .expect("record spy mutex")
+                        .push((session_id.map(str::to_owned), url.to_owned()));
+                },
             },
             |_, _| Ok(()),
         )
@@ -304,6 +322,7 @@ mod tests {
                 .len(),
             identity_dirs.lock().expect("identity spy mutex").clone(),
             git_calls.lock().expect("git spy mutex").clone(),
+            recorded.lock().expect("record spy mutex").clone(),
             series_sync
                 .calls
                 .lock()
@@ -318,6 +337,7 @@ mod tests {
                 1,
                 vec![base_dir.to_path_buf()],
                 expected_git_calls,
+                vec![(review_session_id.map(str::to_owned), pr_url.clone())],
                 expected_link_calls,
             ),
         );

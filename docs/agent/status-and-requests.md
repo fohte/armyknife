@@ -41,7 +41,7 @@ a agent status set waiting_for_ci "Rebase once the dependency lands" --until exa
 
 A target is written as `owner/repo#123`, a GitHub pull request or issue URL, or `tq-<number>`; `--until-approved` takes pull requests only. A pull request counts as approved when GitHub's review decision is approved. Where no review decision exists, only reviews from users with write access are read: it counts when a user other than a bot approved it and no review still requests changes.
 
-A pull request wait also ends when a user with write access requests changes after the wait was registered. This applies to every `--until-approved` target, but to an `--until` target only when the waiting session created or updated the pull request with `a ai pr-draft submit`. A request made before registration does not end the wait, as it stays on the pull request even once addressed; the command lists the pull requests that have one, so that it can be addressed instead of waited on.
+A pull request wait also ends when a user with write access requests changes after the wait was registered. This applies to every `--until-approved` target, but to an `--until` target only when the waiting session created or updated the pull request with `a ai pr-draft submit`, or from one of its drafts in watch-web. A request made before registration does not end the wait, as it stays on the pull request even once addressed; the command lists the pull requests that have one, so that it can be addressed instead of waited on.
 
 The command fails without saving the status when a target cannot be read, every target has already settled, or a pull request was closed without merging. It also says when an unanswered proposal or an open todo will keep the session listed as needing attention.
 

@@ -31,7 +31,8 @@ pub struct SetArgs {
     /// Resume this session once the target settles: a pull request is merged, an issue
     /// closed or a tq task completed. Takes `owner/repo#123`, a GitHub pull request or
     /// issue URL, or `tq-123`; repeat to wait for all of several. For a pull request this
-    /// session created or updated with `a ai pr-draft submit`, the session is also resumed
+    /// session created or updated with `a ai pr-draft submit` or from one of its drafts in
+    /// watch-web, the session is also resumed
     /// when changes are requested after this command
     #[arg(long, value_name = "TARGET")]
     pub until: Vec<String>,

@@ -176,11 +176,14 @@ fn warn_plan_lookup_failure(metadata: &TqBranchMetadata, error: &anyhow::Error) 
     );
 }
 
-pub(super) fn record_created_pr_url(pr_url: &str) {
-    let Some(session_id) = EnvVars::load().own_session_id() else {
+pub(super) fn record_created_pr_url(review_session_id: Option<&str>, pr_url: &str) {
+    let Some(session_id) = review_session_id
+        .map(str::to_owned)
+        .or_else(|| EnvVars::load().own_session_id())
+    else {
         tracing::warn!(
             event = "pr_draft.submit.session_pr_record_failed",
-            "calling agent session is unavailable"
+            "agent session to record on is unavailable"
         );
         return;
     };
@@ -191,7 +194,7 @@ pub(super) fn record_created_pr_url(pr_url: &str) {
             event = "pr_draft.submit.session_pr_record_failed",
             session = %session_id,
             error = %error,
-            "failed to record pull request on the calling session"
+            "failed to record pull request on the session"
         );
     }
 }

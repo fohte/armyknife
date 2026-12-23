@@ -49,7 +49,8 @@ pub(super) struct ActionRecord {
 }
 
 pub(super) type ActionExecutor = Arc<
-    dyn Fn(ActionRecord) -> Pin<Box<dyn Future<Output = anyhow::Result<String>> + Send>>
+    // The first argument is the ID of the session that owns the draft.
+    dyn Fn(String, ActionRecord) -> Pin<Box<dyn Future<Output = anyhow::Result<String>> + Send>>
         + Send
         + Sync,
 >;
@@ -330,7 +331,7 @@ pub(super) async fn execute_review_document(
             .await
             .records
             .insert(key.clone(), record.clone());
-        executor(record.clone()).await
+        executor(session_id, record.clone()).await
     }
     .await;
     let (succeeded, message) = match &result {
@@ -506,7 +507,7 @@ fn approved_frontmatter(
     Ok(frontmatter)
 }
 
-pub(super) async fn run_action(record: &ActionRecord) -> anyhow::Result<String> {
+pub(super) async fn run_action(session_id: &str, record: &ActionRecord) -> anyhow::Result<String> {
     match record.action {
         ReviewDocumentAction::CreatePr => {
             let target_repo_id = record
@@ -518,6 +519,7 @@ pub(super) async fn run_action(record: &ActionRecord) -> anyhow::Result<String> 
             crate::commands::ai::pr_draft::submit_draft_for_review(
                 record.path.clone(),
                 &record.session_cwd,
+                session_id,
                 target_repo_id,
                 record.expected_pr_target,
             )

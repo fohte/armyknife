@@ -119,6 +119,7 @@ pub async fn run(args: &SubmitArgs) -> anyhow::Result<()> {
 pub(super) async fn run_for_review(
     args: &SubmitArgs,
     session_cwd: &Path,
+    session_id: &str,
     expected_repo_id: &str,
     expected_pr_target: Option<ExpectedPullRequestTarget>,
 ) -> anyhow::Result<String> {
@@ -129,6 +130,7 @@ pub(super) async fn run_for_review(
     run_with_github(SubmitRequest::for_review(
         args,
         session_cwd,
+        session_id,
         context,
         expected_pr_target,
     ))
