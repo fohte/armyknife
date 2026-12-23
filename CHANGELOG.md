@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1187](https://github.com/fohte/armyknife/compare/v0.1.1186...v0.1.1187) (2026-12-23)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** show resolved cards in place ([#2945](https://github.com/fohte/armyknife/issues/2945)) ([e044c26](https://github.com/fohte/armyknife/commit/e044c260fc28795177996e0531b943ccf57dbec0))
+
 ## [0.1.1186](https://github.com/fohte/armyknife/compare/v0.1.1185...v0.1.1186) (2026-12-22)
 
 
