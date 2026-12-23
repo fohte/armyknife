@@ -80,6 +80,10 @@ export function ConversationPaneHeader({
   })
   const [internalPullRequestListOpen, setInternalPullRequestListOpen] =
     useState(false)
+  // The open info column removes the popover, which must not come back with it.
+  if (sessionInfoOpen && internalPullRequestListOpen) {
+    setInternalPullRequestListOpen(false)
+  }
   const pullRequestListOpen = pullRequestsOpen ?? internalPullRequestListOpen
   const setPullRequestListOpen = (open: boolean) => {
     setInternalPullRequestListOpen(open)

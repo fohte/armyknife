@@ -1301,6 +1301,44 @@ it('moves the desktop pull requests from the header into the open session info',
   })
 })
 
+it('keeps the pull request popover closed after the session info closes again', () => {
+  renderHeader(
+    false,
+    vi.fn(() => Promise.resolve(true)),
+    {
+      ...session,
+      pullRequest: {
+        number: 42,
+        state: 'Open',
+        owner: 'example-org',
+        repo: 'example-project',
+        ciState: 'Successful',
+        headSha: 'fixture-head-sha',
+        isCurrentBranch: true,
+      },
+    },
+  )
+  const press = (selector: string) => {
+    act(() => {
+      requireElement(
+        container.querySelector<HTMLButtonElement>(selector),
+      ).click()
+    })
+  }
+
+  press('.session-pr-trigger')
+  press('[aria-label="Open session info"]')
+  press('[aria-label="Close session info"]')
+
+  const snapshot = () => ({
+    expanded: container
+      .querySelector('.session-pr-trigger')
+      ?.getAttribute('aria-expanded'),
+    popover: container.querySelector('.session-pr-popover') !== null,
+  })
+  expect(snapshot()).toEqual({ expanded: 'false', popover: false })
+})
+
 it('merges an open pull request when an earlier session PR is closed', async () => {
   const fetchMock = vi.fn<typeof fetch>(() =>
     Promise.resolve(Response.json({ result: 'merged' })),
