@@ -1,7 +1,7 @@
 //! Turns what `--until` and `--until-approved` name into targets to wait on.
 
 use anyhow::{Result, anyhow, bail};
-use lazy_regex::regex_captures;
+use lazy_regex::{regex, regex_captures};
 
 use super::super::types::WaitTarget;
 use super::super::wait::{Lookup, StateSource, is_over};
@@ -65,6 +65,39 @@ fn parse_github(value: &str) -> Option<(PrNumberQuery, bool)> {
         number: number.parse().ok()?,
     };
     Some((query, as_issue))
+}
+
+/// How to register what `note` mentions, so that the session is resumed for it.
+pub(super) fn targets_suggestion(kind: &str, note: &str) -> Option<String> {
+    let mut references: Vec<&str> = Vec::new();
+    for found in regex!(
+        r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(?:pull|issues)/[0-9]+|\b[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+|\btq-[0-9]+\b"
+    )
+    .find_iter(note)
+    {
+        if !references.contains(&found.as_str()) {
+            references.push(found.as_str());
+        }
+    }
+    if references.is_empty() {
+        return None;
+    }
+    let flags = references
+        .iter()
+        .map(|reference| format!("--until {reference}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some(format!(
+        "If you have work left once these settle, register them so that this session is resumed \
+         by itself (use --until-approved <PR> to resume on approval):\n  a agent status set {} {} \
+         {flags}",
+        shell_quote(kind),
+        shell_quote(note),
+    ))
+}
+
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', r"'\''"))
 }
 
 /// The targets to save, or why waiting on them would be wrong.

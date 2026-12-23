@@ -121,11 +121,10 @@ fn ensure_no_waiting_session(sessions: &[Session], worktree_root: &Path) -> Resu
     let waiting = select_worktree_sessions(sessions, worktree_root)
         .into_iter()
         .find(|session| {
-            session.status != SessionStatus::Ended
-                && session
-                    .agent_status
-                    .as_ref()
-                    .is_some_and(|status| status.wait.is_some())
+            session
+                .agent_status
+                .as_ref()
+                .is_some_and(|status| status.wait.is_some())
         });
     if let Some(session) = waiting {
         bail!(
@@ -577,7 +576,6 @@ mod tests {
     #[rstest]
     #[case::stopped(SessionStatus::Stopped, "/tmp/worktrees/feature", true, true)]
     #[case::paused(SessionStatus::Paused, "/tmp/worktrees/feature", true, true)]
-    #[case::ended(SessionStatus::Ended, "/tmp/worktrees/feature", true, false)]
     #[case::not_waiting(SessionStatus::Stopped, "/tmp/worktrees/feature", false, false)]
     #[case::in_another_worktree(SessionStatus::Stopped, "/tmp/worktrees/other", true, false)]
     fn refuses_to_close_a_worktree_under_a_waiting_session(
