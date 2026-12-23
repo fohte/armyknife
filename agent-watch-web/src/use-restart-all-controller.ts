@@ -9,12 +9,14 @@ import {
   cancelAllRestartsRequestError,
   restartAllActionOutcome,
   restartAllRequestError,
+  restartAllRunningTitle,
 } from '#restart-all-action'
 import {
   cancelAllRestarts,
   getRestartAllPreview,
   restartAllSessions,
 } from '#restart-all-http'
+import { restartAllSelection } from '#restart-all-selection'
 import type {
   RestartAllDialogState,
   RestartAllEngine,
@@ -67,7 +69,16 @@ export function useRestartAllController(
       operationInFlight.current = false
       preview.match(
         (value) => {
-          setDialogState({ kind: 'confirm', mode, engine, preview: value })
+          // The checkbox stays usable while the preview loads.
+          setDialogState((current) => ({
+            kind: 'confirm',
+            mode,
+            engine,
+            preview: value,
+            updateToLatestModel:
+              current?.kind === 'confirm' &&
+              current.updateToLatestModel === true,
+          }))
         },
         (error) => {
           setDialogState({
@@ -130,13 +141,25 @@ export function useRestartAllController(
           kind: 'confirm',
           mode: dialogState.mode,
           engine,
-          preview: { targets: [], excluded: [], unknown: [] },
+          preview: { targets: [], stopped: [], excluded: [], unknown: [] },
           previewLoading: true,
+          updateToLatestModel: dialogState.updateToLatestModel === true,
         },
         replacePendingPreview,
       )
     },
     [dialogState, loadPreview],
+  )
+
+  const changeUpdateToLatestModel = useCallback(
+    (updateToLatestModel: boolean) => {
+      setDialogState((current) =>
+        current?.kind === 'confirm'
+          ? { ...current, updateToLatestModel }
+          : current,
+      )
+    },
+    [],
   )
 
   const confirmRestartAll = useCallback(() => {
@@ -148,16 +171,20 @@ export function useRestartAllController(
       return
     }
     const { mode, preview } = dialogState
-    if (preview.targets.length === 0) return
+    const { stoppedSessionIds, onlyStopped, blocked } =
+      restartAllSelection(dialogState)
+    if (blocked) return
+    const actionMode = onlyStopped ? 'stopped' : mode
     operationInFlight.current = true
     setDialogState(null)
     const run = async (): Promise<AsyncActionOutcome> => {
       const response = await restartAllApi.restartSessions(
         mode,
         preview.targets.map(({ sessionId }) => sessionId),
+        stoppedSessionIds,
       )
       const outcome = response.match(
-        (value) => restartAllActionOutcome(preview, value),
+        (value) => restartAllActionOutcome(actionMode, preview, value),
         (error) =>
           restartAllRequestError(
             error.message || 'Could not restart the sessions.',
@@ -170,6 +197,7 @@ export function useRestartAllController(
       kind: 'restart_all',
       sessionId: 'all-sessions',
       sessionTitle: 'All sessions',
+      runningTitle: restartAllRunningTitle(actionMode),
       run,
     }
     startAsyncAction(options)
@@ -181,6 +209,7 @@ export function useRestartAllController(
     cancelAllPendingRestarts,
     cancelDialog,
     changeEngine,
+    changeUpdateToLatestModel,
     confirmRestartAll,
   }
 }

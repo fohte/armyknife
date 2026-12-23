@@ -176,7 +176,11 @@ it('leaves Done sessions with living children out of bulk close', async () => {
 
 it('checks restart targets before posting the selected live sessions', async () => {
   const preview = {
-    targets: [{ sessionId: 'live-a' }, { sessionId: 'live-b' }],
+    targets: [
+      { sessionId: 'live-a', engine: 'claude' as const },
+      { sessionId: 'live-b', engine: 'claude' as const },
+    ],
+    stopped: [{ sessionId: 'paused' }],
     excluded: [{ sessionId: 'stopped', reason: 'The process has exited.' }],
     unknown: [
       { sessionId: 'uncertain', reason: 'No terminal pane is recorded.' },
@@ -236,6 +240,7 @@ it('checks restart targets before posting the selected live sessions', async () 
     mode: 'immediate',
     engine: 'all',
     preview,
+    updateToLatestModel: false,
   } satisfies RestartAllDialogState)
 
   act(() => {
@@ -276,20 +281,125 @@ it('checks restart targets before posting the selected live sessions', async () 
   ])
   expect(outcome).toEqual({
     status: 'restartAllPartial',
-    message: 'Restarted 1 · Scheduled 0 · Excluded 1 · Unknown 1 · Failed 1',
-    error: 'live-b: Pane busy.',
+    title: 'Restarted 1 of 2 sessions',
+    notes: [
+      { tone: 'error', text: 'live-b: Pane busy.' },
+      { tone: 'muted', text: '1 excluded · 1 unknown' },
+    ],
     retryable: false,
+  })
+})
+
+it('updates stopped sessions only while the choice is on for this dialog', async () => {
+  const preview = {
+    targets: [],
+    stopped: [{ sessionId: 'paused' }],
+    excluded: [],
+    unknown: [],
+  }
+  const restartRequests: unknown[] = []
+  const startedActions: StartAsyncActionOptions[] = []
+  const restartAllApi: NonNullable<ControllerOptions['restartAllApi']> = {
+    getPreview: () => ResultAsync.fromSafePromise(Promise.resolve(preview)),
+    restartSessions: (mode, sessionIds, stoppedSessionIds) => {
+      restartRequests.push({ mode, sessionIds, stoppedSessionIds })
+      return ResultAsync.fromSafePromise(
+        Promise.resolve({
+          results: [
+            { sessionId: 'paused', outcome: 'updatesOnResume' as const },
+          ],
+        }),
+      )
+    },
+    cancelAll: () =>
+      ResultAsync.fromSafePromise(
+        Promise.resolve({ cancelled: [], failed: [] }),
+      ),
+  }
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ControllerHarness
+        sessions={[]}
+        runOperation={() => Promise.resolve(ok(null))}
+        restartAllApi={restartAllApi}
+        startAsyncAction={(options) => {
+          startedActions.push(options)
+          return 0
+        }}
+      />,
+    )
+  })
+  const open = () =>
+    act(async () => {
+      await currentController().runCommand({
+        type: 'command',
+        id: 'restart-all-now',
+        label: 'Restart all sessions now',
+        description: 'Restart every live session immediately',
+      })
+    })
+
+  await open()
+  act(() => {
+    currentController().changeRestartAllUpdateToLatestModel(true)
+  })
+  act(() => {
+    currentController().cancelRestartAllDialog()
+  })
+  await open()
+  // Nothing is running, so the unchecked choice leaves nothing to do.
+  act(() => {
+    currentController().confirmRestartAll()
+  })
+  await act(async () => {
+    await currentController().changeRestartAllEngine('claude')
+  })
+  act(() => {
+    currentController().changeRestartAllUpdateToLatestModel(true)
+  })
+  await act(async () => {
+    await currentController().changeRestartAllEngine('codex')
+  })
+  // Codex takes no update.
+  act(() => {
+    currentController().confirmRestartAll()
+  })
+  await act(async () => {
+    await currentController().changeRestartAllEngine('all')
+  })
+  act(() => {
+    currentController().confirmRestartAll()
+  })
+  await act(async () => {
+    await startedActions[0]?.run()
+  })
+
+  const snapshot = () => ({
+    runningTitles: startedActions.map(({ runningTitle }) => runningTitle),
+    restartRequests,
+  })
+  expect(snapshot()).toEqual({
+    runningTitles: ['Updating stopped sessions'],
+    restartRequests: [
+      { mode: 'immediate', sessionIds: [], stoppedSessionIds: ['paused'] },
+    ],
   })
 })
 
 it('refreshes the selected engine preview and posts only its targets', async () => {
   const allPreview = {
-    targets: [{ sessionId: 'live-claude' }, { sessionId: 'live-codex' }],
+    targets: [
+      { sessionId: 'live-claude', engine: 'claude' as const },
+      { sessionId: 'live-codex', engine: 'codex' as const },
+    ],
+    stopped: [],
     excluded: [],
     unknown: [],
   }
   const claudePreview = {
-    targets: [{ sessionId: 'live-claude' }],
+    targets: [{ sessionId: 'live-claude', engine: 'claude' as const }],
+    stopped: [],
     excluded: [],
     unknown: [],
   }
@@ -343,6 +453,7 @@ it('refreshes the selected engine preview and posts only its targets', async () 
     mode: 'whenIdle',
     engine: 'claude',
     preview: claudePreview,
+    updateToLatestModel: false,
   })
 
   act(() => {
@@ -363,7 +474,8 @@ it('refreshes the selected engine preview and posts only its targets', async () 
 
 it('discards an engine preview response after the dialog is canceled', async () => {
   const preview = {
-    targets: [{ sessionId: 'live-session' }],
+    targets: [{ sessionId: 'live-session', engine: 'claude' as const }],
+    stopped: [],
     excluded: [],
     unknown: [],
   }
@@ -424,7 +536,8 @@ it('discards an engine preview response after the dialog is canceled', async () 
 
 it('shows an error when an engine preview refresh fails', async () => {
   const preview = {
-    targets: [{ sessionId: 'live-session' }],
+    targets: [{ sessionId: 'live-session', engine: 'claude' as const }],
+    stopped: [],
     excluded: [],
     unknown: [],
   }
@@ -474,7 +587,12 @@ it('starts cancellation of scheduled restarts as an Activity action', async () =
   const restartAllApi: NonNullable<ControllerOptions['restartAllApi']> = {
     getPreview: () =>
       ResultAsync.fromSafePromise(
-        Promise.resolve({ targets: [], excluded: [], unknown: [] }),
+        Promise.resolve({
+          targets: [],
+          stopped: [],
+          excluded: [],
+          unknown: [],
+        }),
       ),
     restartSessions: () =>
       ResultAsync.fromSafePromise(Promise.resolve({ results: [] })),
@@ -534,7 +652,8 @@ it('records request errors for restart and cancellation in Activity', async () =
     getPreview: () =>
       ResultAsync.fromSafePromise(
         Promise.resolve({
-          targets: [{ sessionId: 'session-a' }],
+          targets: [{ sessionId: 'session-a', engine: 'claude' as const }],
+          stopped: [],
           excluded: [],
           unknown: [],
         }),
@@ -621,6 +740,7 @@ it('does not submit a bulk restart when the preview has no eligible targets', as
       ResultAsync.fromSafePromise(
         Promise.resolve({
           targets: [],
+          stopped: [],
           excluded: [
             { sessionId: 'stopped-session', reason: 'Process exited.' },
           ],
@@ -662,16 +782,19 @@ it('does not submit a bulk restart when the preview has no eligible targets', as
     engine: 'all',
     preview: {
       targets: [],
+      stopped: [],
       excluded: [{ sessionId: 'stopped-session', reason: 'Process exited.' }],
       unknown: [],
     },
+    updateToLatestModel: false,
   })
   expect(restartSessions.mock.calls).toEqual([])
 })
 
 it('ignores another bulk command while the preview request is pending', async () => {
   const preview = {
-    targets: [{ sessionId: 'live-session' }],
+    targets: [{ sessionId: 'live-session', engine: 'claude' as const }],
+    stopped: [],
     excluded: [],
     unknown: [],
   }
@@ -728,5 +851,6 @@ it('ignores another bulk command while the preview request is pending', async ()
     mode: 'immediate',
     engine: 'all',
     preview,
+    updateToLatestModel: false,
   })
 })
