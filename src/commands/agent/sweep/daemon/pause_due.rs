@@ -117,58 +117,24 @@ impl Daemon {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
-    use std::path::Path;
-    use std::time::Duration;
 
     use chrono::{TimeDelta, TimeZone};
     use rstest::{fixture, rstest};
     use tempfile::TempDir;
-    use tokio::sync::mpsc;
 
-    use super::super::{Dirs, Followups};
+    use super::super::test_support::{daemon, stopped};
     use super::*;
     use crate::commands::agent::signal::test_support::RecordingSender;
     use crate::commands::agent::store;
     use crate::commands::agent::store::save_session_to;
     use crate::commands::agent::sweep::pause::{RETRY_AFTER, Wait, after};
-    use crate::commands::agent::test_support::deferred_stop_delegate;
     use crate::commands::agent::types::{Session, SessionStatus};
     use crate::infra::process::ProcessStartInfo;
     use crate::shared::active_session::{DraftObservation, DraftProbe};
-    use crate::shared::config::Config;
 
     #[fixture]
     fn test_directory() -> TempDir {
         TempDir::new().expect("temp dir")
-    }
-
-    fn daemon(sessions_dir: &Path) -> Daemon {
-        let (events, _received) = mpsc::unbounded_channel();
-        let dirs = Dirs {
-            sessions: sessions_dir.to_path_buf(),
-            bg_tasks: sessions_dir.join("bg-tasks"),
-            crit_sessions: sessions_dir.join("crit-sessions"),
-            tmp: sessions_dir.join("tmp"),
-        };
-        Daemon {
-            sessions_dir: sessions_dir.to_path_buf(),
-            config: Config::default(),
-            dry_run: false,
-            pause_timeout: Some(Duration::from_secs(30 * 60)),
-            revision: 0,
-            unread_changes: false,
-            schedule: super::super::Schedule::default(),
-            followups: Followups::new(dirs, false, events.clone()),
-            watched: std::collections::HashSet::new(),
-            events,
-        }
-    }
-
-    fn stopped(session_id: &str) -> Session {
-        Session {
-            session_id: session_id.to_string(),
-            ..deferred_stop_delegate()
-        }
     }
 
     struct PausedProcessProbe {
@@ -222,7 +188,7 @@ mod tests {
     #[rstest]
     fn keeps_the_deadlines_of_sessions_that_could_not_be_evaluated(test_directory: TempDir) {
         let directory = test_directory;
-        let mut daemon = daemon(directory.path());
+        let (mut daemon, _) = daemon(directory.path());
         let now = Utc.with_ymd_and_hms(2100, 1, 1, 0, 0, 0).unwrap();
         daemon
             .schedule
@@ -249,7 +215,7 @@ mod tests {
         session.updated_at = now;
         session.tmux_info = None;
         save_session_to(directory.path(), &session).expect("save paused session");
-        let mut daemon = daemon(directory.path());
+        let (mut daemon, _) = daemon(directory.path());
         daemon.schedule.observe(session, now, None);
         let sender = RecordingSender::default();
         let syncer =

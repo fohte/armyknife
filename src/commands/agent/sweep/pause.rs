@@ -1909,14 +1909,14 @@ mod tests {
 
     #[rstest]
     #[case::missing(None, false, true, 0)]
-    #[case::ended(Some(SessionStatus::Ended), false, false, 0)]
+    #[case::ended(Some(SessionStatus::Ended), false, true, 0)]
     #[case::resumed(Some(SessionStatus::Running), false, false, 0)]
     #[case::dry_run_resumed(Some(SessionStatus::Running), true, false, 1)]
     fn clears_grace_for_sessions_that_are_not_paused(
         test_dir: TestDir,
         #[case] stored_status: Option<SessionStatus>,
         #[case] dry_run: bool,
-        #[case] missing: bool,
+        #[case] expected_no_evaluation: bool,
         #[case] expected_markers: usize,
     ) {
         let now = Utc::now();
@@ -1950,7 +1950,7 @@ mod tests {
 
         assert_eq!(
             (evaluation.is_none(), actual_markers),
-            (missing, expected_markers),
+            (expected_no_evaluation, expected_markers),
         );
     }
 

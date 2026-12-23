@@ -34,6 +34,8 @@ mod followups;
 mod jobs;
 mod pause_due;
 mod subscriptions;
+#[cfg(test)]
+mod test_support;
 
 /// The hooks write the session store several times a second, and each wake has
 /// a cost of its own, however few changes it takes in.
@@ -444,52 +446,21 @@ impl Daemon {
 mod tests {
     use std::collections::HashMap;
     use std::fs;
-    use std::path::Path;
 
     use chrono::{TimeDelta, TimeZone};
     use rstest::rstest;
     use serde_json::json;
     use tempfile::TempDir;
 
+    use super::test_support::{daemon, stopped};
     use super::*;
     use crate::commands::agent::signal::test_support::RecordingSender;
     use crate::commands::agent::store::{
         delete_session_from_with_storage, save_rewind_sessions, save_session_to,
     };
     use crate::commands::agent::sweep::pause::{Evaluation, Wait};
-    use crate::commands::agent::test_support::deferred_stop_delegate;
     use crate::commands::agent::types::{Session, SessionStatus};
     use crate::shared::testing::{ExecutableReplacement, executable_replacement};
-
-    fn stopped(session_id: &str) -> Session {
-        Session {
-            session_id: session_id.to_string(),
-            ..deferred_stop_delegate()
-        }
-    }
-
-    fn daemon(sessions_dir: &Path) -> (Daemon, mpsc::UnboundedReceiver<Event>) {
-        let (events, received) = mpsc::unbounded_channel();
-        let dirs = Dirs {
-            sessions: sessions_dir.to_path_buf(),
-            bg_tasks: sessions_dir.join("bg-tasks"),
-            crit_sessions: sessions_dir.join("crit-sessions"),
-            tmp: sessions_dir.join("tmp"),
-        };
-        let daemon = Daemon {
-            sessions_dir: sessions_dir.to_path_buf(),
-            config: Config::default(),
-            dry_run: false,
-            pause_timeout: Some(Duration::from_secs(30 * 60)),
-            revision: 0,
-            unread_changes: false,
-            schedule: Schedule::default(),
-            followups: Followups::new(dirs, false, events.clone()),
-            watched: HashSet::new(),
-            events,
-        };
-        (daemon, received)
-    }
 
     /// Leaves one session waiting for `pid` to exit.
     fn wait_for_exit_of(daemon: &mut Daemon, pid: u32) {
