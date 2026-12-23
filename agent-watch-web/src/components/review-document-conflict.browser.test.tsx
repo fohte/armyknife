@@ -138,7 +138,7 @@ async function waitForState(condition: () => boolean) {
   throw new Error('The expected draft conflict state did not appear')
 }
 
-async function editDraft(title: string, body: string) {
+async function editDraft(title: string, body: string, previewText = body) {
   await act(async () => {
     await page.getByRole('textbox', { name: 'Draft title' }).fill(title)
     await page.getByRole('button', { name: 'Edit', exact: true }).click()
@@ -150,6 +150,11 @@ async function editDraft(title: string, body: string) {
         container.querySelectorAll('.review-document-editor .cm-line'),
         (line) => line.textContent,
       ).join('\n') === body,
+  )
+  await waitForState(
+    () =>
+      container.querySelector('.review-document-body')?.textContent.trim() ===
+      previewText,
   )
   await act(async () => {
     await page.getByRole('button', { name: 'Preview', exact: true }).click()
@@ -569,7 +574,7 @@ it('loads the latest draft and keeps the prior edits available after Use latest 
         'textarea[aria-label="Draft title"]',
       )?.value === 'Original title',
   )
-  await editDraft('My title', '- My draft body.')
+  await editDraft('My title', '- My draft body.', 'My draft body.')
   act(() => {
     window.dispatchEvent(new Event('review-documents-changed'))
   })
@@ -660,7 +665,7 @@ it('keeps edits from each re-edit available after another rewrite', async () => 
         'textarea[aria-label="Draft title"]',
       )?.value === 'Original title',
   )
-  await editDraft('My title', '- My draft body.')
+  await editDraft('My title', '- My draft body.', 'My draft body.')
   act(() => {
     window.dispatchEvent(new Event('review-documents-changed'))
   })

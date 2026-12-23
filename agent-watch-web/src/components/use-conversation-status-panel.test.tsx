@@ -1210,13 +1210,21 @@ it.each([
         container.querySelector('.review-document-editor .cm-content')
           ?.textContent === 'Edited body.',
     )
+    await waitForState(
+      () =>
+        container.querySelector('.review-document-body')?.textContent.trim() ===
+        'Edited body.',
+    )
     await act(async () => {
       await page.getByRole('button', { name: 'Preview' }).click()
     })
     await waitForState(
       () =>
-        container.querySelector('.review-document-body')?.textContent.trim() ===
-        'Edited body.',
+        container
+          .querySelector<HTMLButtonElement>(
+            '.review-document-view-toggle button[aria-pressed="true"]',
+          )
+          ?.textContent.trim() === 'Preview',
     )
     await act(async () => {
       await page.getByRole('button', { name: button }).click()
