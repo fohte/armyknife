@@ -152,6 +152,7 @@ const unitTestExcludedFiles = [
   'src/components/title-reference-fixtures.test.tsx',
   'src/image-lightbox-state.test.ts',
   'src/components/permission-command-helpers.test.ts',
+  'src/components/replace-draft-body.test.ts',
 ]
 
 export default mergeConfig(
