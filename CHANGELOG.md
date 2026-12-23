@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1197](https://github.com/fohte/armyknife/compare/v0.1.1196...v0.1.1197) (2026-12-23)
+
+
+### Features
+
+* **agent-watch-web:** show state and title for GitHub links ([#2969](https://github.com/fohte/armyknife/issues/2969)) ([2ef3a9b](https://github.com/fohte/armyknife/commit/2ef3a9b089e4ed542deac76c7bf1f8f5f103ed0e))
+
 ## [0.1.1196](https://github.com/fohte/armyknife/compare/v0.1.1195...v0.1.1196) (2026-12-23)
 
 
