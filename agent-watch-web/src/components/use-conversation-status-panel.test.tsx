@@ -1202,6 +1202,13 @@ it.each([
     })
     await waitForState(
       () =>
+        Array.from(
+          container.querySelectorAll('.review-document-editor .cm-line'),
+          (line) => line.textContent,
+        ).join('\n') === 'Edited body.',
+    )
+    await waitForState(
+      () =>
         container.querySelector('.review-document-body')?.textContent.trim() ===
         'Edited body.',
     )
