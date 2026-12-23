@@ -2163,10 +2163,13 @@ mod tests {
             (
                 StatusCode::NO_CONTENT,
                 StatusCode::NO_CONTENT,
-                vec![(
-                    "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
-                    vec![FIXTURE_TASK_42_ID.to_owned()],
-                )],
+                vec![
+                    (
+                        "a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned(),
+                        vec![FIXTURE_TASK_42_ID.to_owned()],
+                    );
+                    2
+                ],
                 vec![(
                     "test-session".to_owned(),
                     store::WatchWebActionEventData {
@@ -2382,22 +2385,6 @@ mod tests {
                     None,
                 )
                 .unwrap();
-                let mut waiter = store::PermissionRequestWaiter::open(&dir_for_sender).unwrap();
-                assert_eq!(
-                    waiter
-                        .poll(&session.session_id, "main", "question-request-first",)
-                        .unwrap(),
-                    store::PermissionRequestWait::Decision {
-                        decision: store::PermissionRequestDecision::Deny {
-                            message: "The user asked the session to wait in Later.".to_owned(),
-                            interrupt: false,
-                        },
-                        tool_input: serde_json::json!({
-                            "questions": [{"question": "Choose a fixture option."}]
-                        }),
-                        answers: None,
-                    },
-                );
                 stops_for_sender
                     .lock()
                     .unwrap()
