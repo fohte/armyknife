@@ -13,7 +13,6 @@ import {
 type ResizableColumnsProps = {
   first: ReactNode
   second: ReactNode
-  firstCollapsed?: boolean
   storageKey: string | null
   firstSize: number
   firstMinSize: number
@@ -57,7 +56,6 @@ function getMaximumFirstSize(
 export function ResizableColumns({
   first,
   second,
-  firstCollapsed = false,
   storageKey,
   firstSize: initialFirstSize,
   firstMinSize,
@@ -65,6 +63,7 @@ export function ResizableColumns({
   label,
   fillFirstPaneWhenAlone = true,
 }: ResizableColumnsProps) {
+  const hasFirst = first !== null
   const hasSecond = second !== null
   const containerRef = useRef<HTMLDivElement>(null)
   const secondPaneRef = useRef<HTMLDivElement>(null)
@@ -170,36 +169,38 @@ export function ResizableColumns({
   }
 
   return (
-    <div
-      className="resizable-columns"
-      data-first-collapsed={firstCollapsed ? 'true' : undefined}
-      ref={containerRef}
-    >
-      <div
-        className={`resizable-columns-pane resizable-columns-first-pane${!hasSecond && fillFirstPaneWhenAlone ? ' is-alone' : ''}`}
-        style={{ flexBasis: `${String(firstSize)}px` }}
-      >
-        {first}
-      </div>
+    // A missing first pane leaves its slot empty, so the second pane stays
+    // mounted while the first one comes and goes.
+    <div className="resizable-columns" ref={containerRef}>
+      {!hasFirst ? null : (
+        <div
+          className={`resizable-columns-pane resizable-columns-first-pane${!hasSecond && fillFirstPaneWhenAlone ? ' is-alone' : ''}`}
+          style={{ flexBasis: `${String(firstSize)}px` }}
+        >
+          {first}
+        </div>
+      )}
       {!hasSecond ? null : (
         <>
-          <div
-            aria-label={label}
-            aria-orientation="vertical"
-            aria-valuemax={
-              maxSize === undefined ? undefined : Math.round(maxSize)
-            }
-            aria-valuemin={firstMinSize}
-            aria-valuenow={Math.round(firstSize)}
-            className="resizable-columns-separator"
-            onKeyDown={onSeparatorKeyDown}
-            onPointerCancel={stopPointerDrag}
-            onPointerDown={onPointerDown}
-            onPointerMove={onPointerMove}
-            onPointerUp={stopPointerDrag}
-            role="separator"
-            tabIndex={0}
-          />
+          {!hasFirst ? null : (
+            <div
+              aria-label={label}
+              aria-orientation="vertical"
+              aria-valuemax={
+                maxSize === undefined ? undefined : Math.round(maxSize)
+              }
+              aria-valuemin={firstMinSize}
+              aria-valuenow={Math.round(firstSize)}
+              className="resizable-columns-separator"
+              onKeyDown={onSeparatorKeyDown}
+              onPointerCancel={stopPointerDrag}
+              onPointerDown={onPointerDown}
+              onPointerMove={onPointerMove}
+              onPointerUp={stopPointerDrag}
+              role="separator"
+              tabIndex={0}
+            />
+          )}
           <div
             className="resizable-columns-pane resizable-columns-second-pane"
             ref={secondPaneRef}

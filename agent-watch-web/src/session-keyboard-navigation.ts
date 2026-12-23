@@ -1,6 +1,10 @@
 import { useEffect } from 'react'
 
-import type { HistoryMode, SessionHistoryState } from '#session-history'
+import {
+  type HistoryMode,
+  type SessionHistoryState,
+  switchView,
+} from '#session-history'
 import {
   getLaterPresetShortcut,
   getSessionShortcutAction,
@@ -32,11 +36,12 @@ type SessionKeyboardNavigationOptions = {
     } | null,
   ) => void
   view: SessionView
+  conversationOpen: boolean
+  newSessionFormOpen: boolean
   navigate: (
     update: (current: SessionHistoryState) => SessionHistoryState,
     mode?: HistoryMode,
   ) => void
-  toggleInbox: () => void
   toggleSessionInfo: () => void
   focusComposer: () => boolean
   openNewSession: () => void
@@ -58,13 +63,17 @@ export function useSessionKeyboardNavigation({
   selectedGroupId,
   setSelectedInboxRow,
   view,
+  conversationOpen,
+  newSessionFormOpen,
   navigate,
-  toggleInbox,
   toggleSessionInfo,
   focusComposer,
   openNewSession,
 }: SessionKeyboardNavigationOptions) {
   useEffect(() => {
+    // The new session form hides the selected session, so no key may act on it.
+    const sessionShown = view === 'inbox' && !newSessionFormOpen
+    const inboxListShown = sessionShown && !conversationOpen
     const onKeyDown = (event: KeyboardEvent) => {
       if (
         event.defaultPrevented ||
@@ -82,7 +91,7 @@ export function useSessionKeyboardNavigation({
         event.metaKey &&
         event.key === '.' &&
         selectedId !== null &&
-        view === 'inbox'
+        sessionShown
       ) {
         event.preventDefault()
         toggleSessionInfo()
@@ -119,17 +128,11 @@ export function useSessionKeyboardNavigation({
 
       if (event.ctrlKey || event.metaKey) return
 
-      if (event.key === '[') {
-        event.preventDefault()
-        toggleInbox()
-        return
-      }
-
       const action = getSessionShortcutAction(event.key, event.shiftKey, view)
       if (action?.type === 'view') {
         event.preventDefault()
-        navigate((current) => ({ ...current, view: action.view }))
-      } else if (action?.type === 'move' && view === 'inbox') {
+        navigate((current) => switchView(current, action.view))
+      } else if (action?.type === 'move' && inboxListShown) {
         event.preventDefault()
         const selectedRow = moveSessionNavigationRow(
           navigationRows,
@@ -161,14 +164,14 @@ export function useSessionKeyboardNavigation({
       } else if (
         action?.type === 'later' &&
         selectedId !== null &&
-        view === 'inbox'
+        sessionShown
       ) {
         event.preventDefault()
         openLater(selectedId)
       } else if (
         action?.type === 'close' &&
         selectedId !== null &&
-        view === 'inbox' &&
+        sessionShown &&
         navigableSessions.some((session) => session.id === selectedId)
       ) {
         event.preventDefault()
@@ -196,10 +199,11 @@ export function useSessionKeyboardNavigation({
     selectedGroupId,
     setSelectedInboxRow,
     submitLater,
-    toggleInbox,
     toggleSessionInfo,
     focusComposer,
     openNewSession,
     view,
+    conversationOpen,
+    newSessionFormOpen,
   ])
 }

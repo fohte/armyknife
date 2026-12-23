@@ -15,7 +15,7 @@ type UseAppSessionNavigationEffectsOptions = {
   sort: InboxSort
   inboxFilterQuery: string
   inProgressExpanded: boolean
-  mobileConversationOpen: boolean
+  conversationOpen: boolean
   selectedId: string | null
   selectedGroupId: string | null
   setSelectedInboxRow: (
@@ -42,7 +42,6 @@ type UseAppSessionNavigationEffectsOptions = {
     update: (current: SessionHistoryState) => SessionHistoryState,
     mode?: 'push' | 'replace',
   ) => void
-  toggleInbox: () => void
   toggleSessionInfo: () => void
   focusComposer: () => boolean
   newSessionMode: SessionHistoryState['newSessionMode']
@@ -57,7 +56,7 @@ export function useAppSessionNavigationEffects({
   sort,
   inboxFilterQuery,
   inProgressExpanded,
-  mobileConversationOpen,
+  conversationOpen,
   selectedId,
   selectedGroupId,
   setSelectedInboxRow,
@@ -76,7 +75,6 @@ export function useAppSessionNavigationEffects({
   openWaitPalette,
   openLater,
   navigate,
-  toggleInbox,
   toggleSessionInfo,
   focusComposer,
   newSessionMode,
@@ -152,7 +150,7 @@ export function useAppSessionNavigationEffects({
     sort,
     inboxFilterQuery,
     inProgressExpanded,
-    mobileConversationOpen,
+    conversationOpen,
     selectedId,
     selectedGroupId,
     showAllInProgress,
@@ -183,8 +181,9 @@ export function useAppSessionNavigationEffects({
     selectedGroupId,
     setSelectedInboxRow,
     view,
+    conversationOpen,
+    newSessionFormOpen: newSessionMode === 'form',
     navigate,
-    toggleInbox,
     toggleSessionInfo,
     focusComposer,
     openNewSession: () => {

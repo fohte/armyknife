@@ -16,6 +16,7 @@ import {
   createSessionElapsedStore,
   SessionElapsedStoreProvider,
 } from '#components/session-elapsed-context'
+import type { SessionTabReference } from '#components/session-view-tabs'
 import { useMobileLayout } from '#mobile-layout'
 import {
   createReferencedItemStores,
@@ -41,7 +42,6 @@ import { useNewSessionNavigation } from '#use-new-session-navigation'
 import { usePendingMergeRetryNavigation } from '#use-pending-merge-retry-navigation'
 import { useSessionLaunch } from '#use-session-launch'
 import { useSessionRefreshRevisions } from '#use-session-refresh-revisions'
-import { useSessionViewLayout } from '#use-session-view-layout'
 import { useWaitPalette } from '#use-wait-palette'
 
 export function App() {
@@ -94,14 +94,13 @@ function AppContent() {
     messageId,
     linkedMessageRequestId,
     view,
-    conversationOpen: mobileConversationOpen,
+    conversationOpen,
     newSessionMode,
     backFromNewSession,
     backToInbox,
     clearLinkedMessage,
     navigate,
     navigateToMessage,
-    replaceNewSessionWithSession,
   } = useSessionHistory()
   const {
     composerFocusRequest,
@@ -115,16 +114,8 @@ function AppContent() {
   )
   const [inboxFilterQuery, setInboxFilterQuery] = useState('')
   const [sessionInfoOpen, setSessionInfoOpen] = useState(false)
-  const {
-    activeSessionView,
-    setActiveSessionView,
-    sessionTabRequest,
-    setSessionTabRequest,
-    inboxCollapsed,
-    toggleInbox,
-  } = useSessionViewLayout({
-    selectedSessionId: selectedId,
-  })
+  const [sessionTabRequest, setSessionTabRequest] =
+    useState<SessionTabReference | null>(null)
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [showAllInProgress, setShowAllInProgress] = useState(false)
   const [showAllWaiting, setShowAllWaiting] = useState(false)
@@ -224,7 +215,7 @@ function AppContent() {
       sessionsWithElapsedTime.some((session) => session.id === selectedId),
     view,
     isMobile,
-    conversationOpen: mobileConversationOpen,
+    conversationOpen,
     runOperation: runSessionOperation,
     startAsyncAction,
   })
@@ -270,9 +261,9 @@ function AppContent() {
     navigableSessions: inboxSort.navigableSessions,
     isMobile,
     view,
-    conversationOpen: mobileConversationOpen,
+    conversationOpen,
     navigate,
-    selectSession,
+    openSession: openSessionInInbox,
   })
   const {
     closeMobileNav,
@@ -281,7 +272,6 @@ function AppContent() {
     openMessageFromNavigation,
     selectInboxSavedView,
   } = useAppNavigationActions({
-    isMobile,
     navigate,
     savedViews,
     setCommandPaletteOpen,
@@ -321,16 +311,13 @@ function AppContent() {
     openSessionFromNavigation,
     navigate,
   })
-  const { closeNewSession, openNewSession, switchFromNewSessionToSession } =
-    useNewSessionNavigation({
-      backFromNewSession,
-      closeMobileNav,
-      navigate,
-      replaceNewSessionWithSession,
-      setCommandPaletteOpen,
-      handOffSessionLaunch: handOff,
-      requestComposerFocus,
-    })
+  const { closeNewSession, openNewSession } = useNewSessionNavigation({
+    backFromNewSession,
+    closeMobileNav,
+    navigate,
+    setCommandPaletteOpen,
+    handOffSessionLaunch: handOff,
+  })
   useAppSessionNavigationEffects({
     isMobile,
     navigableSessions: inboxSort.navigableSessions,
@@ -339,7 +326,7 @@ function AppContent() {
     sort: inboxSort.sort,
     inboxFilterQuery,
     inProgressExpanded,
-    mobileConversationOpen,
+    conversationOpen,
     selectedId,
     selectedGroupId,
     setSelectedInboxRow,
@@ -358,7 +345,6 @@ function AppContent() {
     openWaitPalette,
     openLater,
     navigate,
-    toggleInbox,
     toggleSessionInfo,
     focusComposer,
     newSessionMode,
@@ -368,7 +354,7 @@ function AppContent() {
     isMobile,
     view,
     selectedId,
-    conversationOpen: mobileConversationOpen,
+    conversationOpen,
     newSessionMode,
     sessions: sessionsWithElapsedTime,
     openSessionInInbox: openSessionFromNavigation,
@@ -388,9 +374,9 @@ function AppContent() {
               linkedMessageRequestId,
               selectedSession,
               showMobileConversation,
+              conversationOpen,
               newSessionMode,
               mobileNavOpen,
-              inboxCollapsed,
               sessions: sessionsWithElapsedTime,
               inboxSessions,
               todaySessions,
@@ -409,7 +395,6 @@ function AppContent() {
               waitingExpanded,
               doneExpanded,
               sessionInfoOpen,
-              activeSessionView,
               sessionTabRequest,
               pendingLaunch,
               projects,
@@ -447,13 +432,11 @@ function AppContent() {
               setDoneExpanded,
               setMobileNavOpen,
               setSessionInfoOpen,
-              setActiveSessionView,
               setSessionTabRequest,
               setHideQuietProjects,
               setCommandPaletteOpen,
               setFocusedProjectName,
               onStart: startSessionLaunch,
-              toggleInbox,
               toggleSessionInfo,
               toggleToday,
               selectInboxSavedView,
@@ -463,7 +446,6 @@ function AppContent() {
               openMobilePalette,
               openNewSession,
               closeNewSession,
-              switchFromNewSessionToSession,
               openConversation,
               openTodaySession,
               openSessionInInbox,

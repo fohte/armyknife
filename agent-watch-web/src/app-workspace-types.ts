@@ -30,9 +30,9 @@ type AppWorkspaceState = {
   linkedMessageRequestId: number
   selectedSession: Session | undefined
   showMobileConversation: boolean
+  conversationOpen: boolean
   newSessionMode: 'form' | 'palette' | null
   mobileNavOpen: boolean
-  inboxCollapsed: boolean
   sessions: readonly Session[]
   inboxSessions: readonly Session[]
   todaySessions: readonly Session[]
@@ -51,7 +51,6 @@ type AppWorkspaceState = {
   waitingExpanded: boolean
   doneExpanded: boolean
   sessionInfoOpen: boolean
-  activeSessionView: SessionTabReference | null
   sessionTabRequest: SessionTabReference | null
   pendingLaunch: PendingLaunchView | null
   projects: readonly BoardProject[]
@@ -93,13 +92,11 @@ type AppWorkspaceActions = {
   setDoneExpanded: Dispatch<SetStateAction<boolean>>
   setMobileNavOpen: Dispatch<SetStateAction<boolean>>
   setSessionInfoOpen: Dispatch<SetStateAction<boolean>>
-  setActiveSessionView: Dispatch<SetStateAction<SessionTabReference | null>>
   setSessionTabRequest: Dispatch<SetStateAction<SessionTabReference | null>>
   onStart: (request: LaunchSessionRequest) => void
   setHideQuietProjects: Dispatch<SetStateAction<boolean>>
   setCommandPaletteOpen: Dispatch<SetStateAction<boolean>>
   setFocusedProjectName: Dispatch<SetStateAction<string | null>>
-  toggleInbox: () => void
   toggleSessionInfo: () => void
   toggleToday: (id: string, isToday: boolean) => void
   selectInboxSavedView: (id: string) => void
@@ -108,7 +105,6 @@ type AppWorkspaceActions = {
   openMobilePalette: () => void
   openNewSession: (mode: 'form' | 'palette') => void
   closeNewSession: () => void
-  switchFromNewSessionToSession: (id: string, openConversation: boolean) => void
   openConversation: (id: string) => void
   openTodaySession: (id: string) => void
   openSessionInInbox: (id: string) => void

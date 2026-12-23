@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect } from 'react'
 
 import type { SessionTabReference } from '#components/session-view-tabs'
 
 type UseConversationSessionTabsOptions<TWebUi> = {
   sessionId: string
   sessionTabs: readonly { id: string }[]
-  selectedSessionTabId: string
   selectSessionTab: (id: string) => void
   isWebUiFullScreen?: boolean
   isMobile: boolean
@@ -13,7 +12,6 @@ type UseConversationSessionTabsOptions<TWebUi> = {
   onCloseSessionInfo: () => void
   sessionTabRequest: SessionTabReference | null
   onSessionTabRequestHandled?: () => void
-  onSessionViewChange?: (sessionId: string, tabId: string) => void
   onOpenCrit: () => void
   onOpenWebUi: (webUi: TWebUi, url: string) => void
 }
@@ -21,7 +19,6 @@ type UseConversationSessionTabsOptions<TWebUi> = {
 export function useConversationSessionTabs<TWebUi>({
   sessionId,
   sessionTabs,
-  selectedSessionTabId,
   selectSessionTab,
   isWebUiFullScreen = false,
   isMobile,
@@ -29,11 +26,9 @@ export function useConversationSessionTabs<TWebUi>({
   onCloseSessionInfo,
   sessionTabRequest,
   onSessionTabRequestHandled,
-  onSessionViewChange,
   onOpenCrit,
   onOpenWebUi,
 }: UseConversationSessionTabsOptions<TWebUi>) {
-  const lastReportedSessionView = useRef<SessionTabReference | null>(null)
   const openSessionView = useCallback(
     (id: string) => {
       selectSessionTab(id)
@@ -52,21 +47,6 @@ export function useConversationSessionTabs<TWebUi>({
     },
     [isMobile, onCloseSessionInfo, onOpenWebUi, sessionInfoOpen],
   )
-
-  useEffect(() => {
-    if (onSessionViewChange === undefined) return
-    const previousView = lastReportedSessionView.current
-    if (
-      previousView?.sessionId === sessionId &&
-      previousView.tabId === selectedSessionTabId
-    ) {
-      return
-    }
-
-    const nextView = { sessionId, tabId: selectedSessionTabId }
-    lastReportedSessionView.current = nextView
-    onSessionViewChange(sessionId, selectedSessionTabId)
-  }, [onSessionViewChange, selectedSessionTabId, sessionId])
 
   useEffect(() => {
     if (

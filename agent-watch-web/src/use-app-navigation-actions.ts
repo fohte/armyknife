@@ -1,11 +1,10 @@
 import type { Dispatch, SetStateAction } from 'react'
 import { useCallback } from 'react'
 
-import type { useSessionHistory } from '#session-history'
+import { switchView, type useSessionHistory } from '#session-history'
 import type { useSavedInboxViews } from '#use-saved-inbox-views'
 
 export function useAppNavigationActions({
-  isMobile,
   navigate,
   savedViews,
   setCommandPaletteOpen,
@@ -15,7 +14,6 @@ export function useAppNavigationActions({
   openMessageInInbox,
 }: {
   setCommandPaletteOpen: Dispatch<SetStateAction<boolean>>
-  isMobile: boolean
   navigate: ReturnType<typeof useSessionHistory>['navigate']
   savedViews: ReturnType<typeof useSavedInboxViews>
   setInboxFilterQuery: Dispatch<SetStateAction<string>>
@@ -53,13 +51,9 @@ export function useAppNavigationActions({
       const query = savedViews.selectView(id)
       if (query === null) return
       setInboxFilterQuery(query)
-      navigate((current) => ({
-        ...current,
-        view: 'inbox',
-        conversationOpen: isMobile ? false : current.conversationOpen,
-      }))
+      navigate((current) => switchView(current, 'inbox'))
     },
-    [isMobile, navigate, savedViews.selectView, setInboxFilterQuery],
+    [navigate, savedViews.selectView, setInboxFilterQuery],
   )
 
   return {

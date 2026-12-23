@@ -4,7 +4,8 @@ import { ReferencedSessionsContext } from '#referenced-sessions'
 import type { SessionLinkTarget } from '#types'
 
 export function sessionHref(id: string) {
-  return `?session=${encodeURIComponent(id)}`
+  // Without the screen, a listed session opens beside the Inbox list.
+  return `?session=${encodeURIComponent(id)}&screen=conversation`
 }
 
 // How to open a session that was referred to, given what the session list says

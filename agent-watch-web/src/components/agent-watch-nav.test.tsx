@@ -349,7 +349,7 @@ it('places the new-session action before the palette shortcut with the designed 
   })
 
   expect(snapshot()).toEqual({
-    actions: ['New session', 'Jump to with Control K', 'Hide Inbox'],
+    actions: ['New session', 'Jump to with Control K'],
     plusColor: 'rgb(212, 212, 216)',
     plusSize: '15px',
     newSessionMarginLeft: 'auto',
@@ -410,23 +410,22 @@ it('opens the command palette when its search icon is clicked', () => {
   expect(paletteOpened).toBe(true)
 })
 
-it('toggles the Inbox from the navigation and marks the collapsed state', () => {
-  const onToggleInbox = vi.fn<() => void>()
-  renderNav({ inboxCollapsed: true, onToggleInbox })
-  act(() => {
-    container
-      .querySelector<HTMLButtonElement>('[aria-label="Show Inbox"]')
-      ?.click()
-  })
+it.each([
+  { activeView: 'inbox', pressed: ['true', 'false'] },
+  { activeView: 'board', pressed: ['false', 'true'] },
+  { activeView: 'none', pressed: ['false', 'false'] },
+] as const)(
+  'presses the Inbox and Board buttons to match the $activeView view',
+  ({ activeView, pressed }) => {
+    renderNav({ activeView })
 
-  const snapshot = () => ({
-    pressed: container
-      .querySelector<HTMLButtonElement>('[aria-label="Show Inbox"]')
-      ?.getAttribute('aria-pressed'),
-    calls: onToggleInbox.mock.calls,
-  })
-  expect(snapshot()).toEqual({ pressed: 'true', calls: [[]] })
-})
+    const snapshot = () =>
+      Array.from(container.querySelectorAll('button[aria-pressed]'), (button) =>
+        button.getAttribute('aria-pressed'),
+      )
+    expect(snapshot()).toEqual(pressed)
+  },
+)
 
 it('shows the failed Activity entry above quota in the mobile navigation', () => {
   renderNav({

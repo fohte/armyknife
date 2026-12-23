@@ -12,7 +12,11 @@ import { getCommandPaletteShortcut } from '#command-palette-shortcut'
 import { useSessionConversationCache } from '#components/session-conversation-cache'
 import { clearSessionAttachments } from '#components/use-composer-message'
 import { isLivingDirectChildOf } from '#session-child-state'
-import type { HistoryMode, SessionHistoryState } from '#session-history'
+import {
+  type HistoryMode,
+  type SessionHistoryState,
+  switchView,
+} from '#session-history'
 import { createSessionNavigationActions } from '#session-navigation-actions'
 import {
   type SessionOperation,
@@ -327,7 +331,7 @@ export function useCommandPaletteController({
       switch (command.id) {
         case 'switch-board':
           setFocusedProjectName(null)
-          navigate((current) => ({ ...current, view: 'board' }))
+          navigate((current) => switchView(current, 'board'))
           return
         case 'close-done': {
           await closeDoneSessions(

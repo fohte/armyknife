@@ -30,7 +30,7 @@ const linkedSession: SessionLinkTarget = {
   task: null,
   title: 'Inspect the retry path',
 }
-const linkedSessionMarkup = `<a class="reference-link" href="?session=${linkedSessionId}" rel="noopener noreferrer" target="_blank" id="[generated]"><svg role="img" aria-label="Stopped" class="reference-link-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--aw-color-neutral);"><path d="${sessionBubbleIcon}"></path></svg><span class="reference-link-title">Inspect the retry path</span></a>`
+const linkedSessionMarkup = `<a class="reference-link" href="?session=${linkedSessionId}&amp;screen=conversation" rel="noopener noreferrer" target="_blank" id="[generated]"><svg role="img" aria-label="Stopped" class="reference-link-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--aw-color-neutral);"><path d="${sessionBubbleIcon}"></path></svg><span class="reference-link-title">Inspect the retry path</span></a>`
 const onSelectSession = vi.fn<(id: string) => void>()
 
 let container: HTMLDivElement

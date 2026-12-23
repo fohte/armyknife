@@ -24,7 +24,7 @@ export function useAppSelectedSession({
   view,
   conversationOpen,
   navigate,
-  selectSession,
+  openSession,
 }: {
   sessions: readonly Session[]
   selectedId: string | null
@@ -35,7 +35,7 @@ export function useAppSelectedSession({
   view: ReturnType<typeof useSessionHistory>['view']
   conversationOpen: boolean
   navigate: ReturnType<typeof useSessionHistory>['navigate']
-  selectSession: (id: string) => void
+  openSession: (id: string) => void
 }) {
   const [store] = useState(createReferencedSessionStore)
   const {
@@ -88,8 +88,8 @@ export function useAppSelectedSession({
     navigate,
   })
 
-  // The Inbox has no row for a looked-up session or an ended one, so a phone
-  // that loads such a URL opens the conversation itself.
+  // The Inbox has no row for a looked-up session or an ended one, so loading
+  // such a URL opens the conversation itself.
   const urlSelectionRef = useRef(selectedId)
   const opensFromUrl =
     lookup?.status === 'found' || listedSession?.isEnded === true
@@ -98,7 +98,6 @@ export function useAppSelectedSession({
     if (urlSelection === null || !loaded || isLookingUp) return
     urlSelectionRef.current = null
     if (
-      isMobile &&
       view === 'inbox' &&
       !conversationOpen &&
       urlSelection === selectedId &&
@@ -109,7 +108,6 @@ export function useAppSelectedSession({
   }, [
     conversationOpen,
     isLookingUp,
-    isMobile,
     loaded,
     navigate,
     opensFromUrl,
@@ -117,8 +115,8 @@ export function useAppSelectedSession({
     view,
   ])
 
-  const latestRef = useRef({ sessions, selectSession })
-  latestRef.current = { sessions, selectSession }
+  const latestRef = useRef({ sessions, openSession })
+  latestRef.current = { sessions, openSession }
   const referencedSessions = useMemo<ReferencedSessions>(
     () => ({
       store,
@@ -127,14 +125,14 @@ export function useAppSelectedSession({
           (session) => session.id.toLowerCase() === sessionId.toLowerCase(),
         )
         if (listed !== undefined) {
-          latestRef.current.selectSession(listed.id)
+          latestRef.current.openSession(listed.id)
           return
         }
         // Moving elsewhere while the lookup runs withdraws the click.
         const clickedAt = window.location.href
         void store.load(sessionId).then((session) => {
           if (session !== null && window.location.href === clickedAt) {
-            latestRef.current.selectSession(session.id)
+            latestRef.current.openSession(session.id)
           }
         })
       },
