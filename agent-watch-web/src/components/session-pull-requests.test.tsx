@@ -941,3 +941,84 @@ it('lists the info column rows in list order without headings', () => {
     onMerge: [[mergeable]],
   })
 })
+
+it.each([
+  {
+    description: 'a merge in progress',
+    status: 'merging' as const,
+    expected: {
+      ciLabel: 'CI passed',
+      states: ['Merging…'],
+      buttons: [{ label: 'Merging… PR #43', disabled: true }],
+      retried: [],
+    },
+  },
+  {
+    description: 'a failed merge',
+    status: 'mergeFailed' as const,
+    expected: {
+      ciLabel: 'CI passed',
+      states: ['Failed', 'Retry'],
+      buttons: [{ label: 'Retry merging PR #43', disabled: false }],
+      retried: [43],
+    },
+  },
+  {
+    description: 'a merge from here',
+    status: 'merged' as const,
+    expected: {
+      ciLabel: 'Merged',
+      states: ['✓ Merged'],
+      buttons: [],
+      retried: [],
+    },
+  },
+  {
+    description: 'an already-completed merge',
+    status: 'alreadyMerged' as const,
+    expected: {
+      ciLabel: 'Merged',
+      states: ['✓ Already merged'],
+      buttons: [],
+      retried: [],
+    },
+  },
+])('shows $description in the session info row', ({ status, expected }) => {
+  const retried: number[] = []
+  act(() => {
+    root?.render(
+      <SessionPullRequestRows
+        pullRequests={pullRequests.filter(({ number }) => number === 43)}
+        repo="example-org/example-repo"
+        isMobile
+        mergeStatus={() => status}
+        onRetryMerge={({ number }) => {
+          retried.push(number)
+        }}
+      />,
+    )
+  })
+  const buttons = Array.from(
+    container.querySelectorAll<HTMLButtonElement>('.session-pr-rows button'),
+  )
+  const rendered = {
+    ciLabel: container
+      .querySelector('.session-pr-ci-dot')
+      ?.getAttribute('aria-label'),
+    states: Array.from(
+      container.querySelectorAll('.session-pr-row-state'),
+      (state) => state.textContent.trim(),
+    ),
+    buttons: buttons.map((button) => ({
+      label: button.getAttribute('aria-label'),
+      disabled: button.disabled,
+    })),
+  }
+
+  act(() => {
+    for (const button of buttons) button.click()
+  })
+
+  const snapshot = () => ({ ...rendered, retried })
+  expect(snapshot()).toEqual(expected)
+})

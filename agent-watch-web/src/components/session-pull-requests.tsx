@@ -271,10 +271,7 @@ export function SessionPullRequestRows({
             pullRequest.state === 'Merged' ||
             status === 'merged' ||
             status === 'alreadyMerged'
-          const ciLabel =
-            pullRequest.state === 'Merged'
-              ? 'Merged'
-              : ciStateLabel(pullRequest.ciState)
+          const ciLabel = merged ? 'Merged' : ciStateLabel(pullRequest.ciState)
           return (
             <li
               className="session-info-row"
