@@ -165,7 +165,8 @@ fn push_prompts(items: &mut Vec<WaitingItem>, context: &WaitingContext<'_>) {
     let since = context.last_activity_at;
     let mut asked = false;
     let mut plan_request = None;
-    // Without a main thread request, a waiting subagent may have set `current_tool_name`.
+    // While a subagent waits, a wait without a request is not inferred from `current_tool_name`: it
+    // may be the subagent's, and a main thread request is already classified in the loop.
     let only_main_waits = session
         .pending_permission_agent_ids
         .iter()
