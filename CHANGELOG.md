@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.1189](https://github.com/fohte/armyknife/compare/v0.1.1188...v0.1.1189) (2026-12-23)
+
+
+### Features
+
+* **agent-watch-web:** link proposals and to-dos ([#2950](https://github.com/fohte/armyknife/issues/2950)) ([a954be2](https://github.com/fohte/armyknife/commit/a954be29e931151ff6952caba88d1be0d0e7dc63))
+
+
+### Bug Fixes
+
+* **agent-watch-web:** align pending cards ([#2951](https://github.com/fohte/armyknife/issues/2951)) ([bdb004a](https://github.com/fohte/armyknife/commit/bdb004aa09f886e9907206b731c42f211dabeb8f))
+
 ## [0.1.1188](https://github.com/fohte/armyknife/compare/v0.1.1187...v0.1.1188) (2026-12-23)
 
 
