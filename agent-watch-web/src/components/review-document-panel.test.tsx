@@ -891,9 +891,11 @@ afterEach(() => {
 function EditViewHarness({
   size,
   initialBody,
+  summary,
 }: {
   size: 'desktop' | 'phone'
   initialBody: string
+  summary?: ReviewDocumentSummary
 }) {
   const [body, setBody] = useState(initialBody)
 
@@ -904,6 +906,7 @@ function EditViewHarness({
       style={{ width: '800px', height: '400px', display: 'flex' }}
     >
       <ReviewDocumentPanel
+        {...(summary === undefined ? {} : { summary })}
         frontmatter={null}
         body={body}
         view="edit"
@@ -959,7 +962,7 @@ it.each([
 
 it('keeps the editor scroll position when the preview beside it changes the body', async () => {
   await page.viewport(1280, 800)
-  const paragraphs = Array.from(
+  const reply = Array.from(
     { length: 60 },
     (_, index) => `Fixture paragraph ${String(index + 1)}`,
   ).join('\n\n')
@@ -968,7 +971,22 @@ it('keeps the editor scroll position when the preview beside it changes the body
     root?.render(
       <EditViewHarness
         size="desktop"
-        initialBody={`- [ ] Fixture task\n\n${paragraphs}`}
+        summary={{
+          id: 'fixture-review-replies',
+          kind: 'review_replies',
+          target: { repository: 'example/web-app', pullRequestNumber: 2049 },
+          canSave: true,
+          canFinish: true,
+        }}
+        initialBody={`<!-- thread: THREAD_sample_1 path: src/sample.rs:15 author: @sample-reviewer -->
+- [ ] resolve
+<!-- diff -->
+\`\`\`diff
+@@ -15 +15 @@
+ fn sample() {}
+\`\`\`
+<!-- /diff -->
+${reply}`}
       />,
     ),
   )
@@ -995,16 +1013,32 @@ it('keeps the editor scroll position when the preview beside it changes the body
   const snapshot = () => ({
     previewScrollTop,
     editorScrollTop: Math.round(scroller.scrollTop),
-    firstLine: EditorView.findFromDOM(
+    resolveLine: EditorView.findFromDOM(
       queryRequiredElement('.review-document-editor .cm-content'),
-    )?.state.doc.line(1).text,
+    )?.state.doc.line(2).text,
   })
 
   expect(snapshot()).toEqual({
     previewScrollTop: 0,
     editorScrollTop: 200,
-    firstLine: '- [x] Fixture task',
+    resolveLine: '- [x] resolve',
   })
+})
+
+it('reports a body with CRLF line endings back with LF line endings', () => {
+  const onBodyChange = vi.fn()
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        frontmatter={null}
+        body={'First line.\r\nSecond line.'}
+        onBodyChange={onBodyChange}
+      />,
+    ),
+  )
+
+  expect(onBodyChange.mock.calls).toEqual([['First line.\nSecond line.']])
 })
 
 it('edits typed fields and the mobile Markdown editor before saving or finishing', async () => {
