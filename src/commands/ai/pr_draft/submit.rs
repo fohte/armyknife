@@ -70,7 +70,7 @@ struct ReviewRepositoryLanguageContext {
     copier_answers_path: Option<PathBuf>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum SubmitLockPolicy {
     RequireUnlocked,
     OwnedByReview,
@@ -320,8 +320,20 @@ async fn run_impl_with_review_language_context<
     }
 
     let target_is_current_repo = if args.filepath.is_some() {
-        (context.current_repo_identity)()
-            .is_some_and(|(owner, repo)| owner == target.owner && repo == target.repo)
+        let base_repo = (context.current_repo_identity)();
+        let matches = base_repo
+            .as_ref()
+            .is_some_and(|(owner, repo)| *owner == target.owner && *repo == target.repo);
+        if !matches {
+            tracing::warn!(
+                event = "pr_draft.submit.post_submit_skipped",
+                owner = %target.owner,
+                repo = %target.repo,
+                base_repo = ?base_repo,
+                "skipping tq link, PR series sync, and PR URL cache outside the target repository"
+            );
+        }
+        matches
     } else {
         true
     };

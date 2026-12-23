@@ -153,22 +153,37 @@ mod tests {
         }
     }
 
+    #[derive(Clone, Copy)]
+    enum Origin {
+        Cli,
+        WatchWeb,
+    }
+
     #[rstest]
-    #[case::same_repository(
+    #[case::watch_web_same_repository(
+        Origin::WatchWeb,
         "base-dir-match",
         Some(("sample-owner", "base-dir-match")),
         true
     )]
-    #[case::different_repository(
+    #[case::watch_web_different_repository(
+        Origin::WatchWeb,
         "base-dir-other",
         Some(("sample-owner", "unrelated-repository")),
         false
     )]
-    #[case::not_a_repository("base-dir-missing", None, false)]
+    #[case::watch_web_not_a_repository(Origin::WatchWeb, "base-dir-missing", None, false)]
+    #[case::cli_same_repository(
+        Origin::Cli,
+        "base-dir-cli",
+        Some(("sample-owner", "base-dir-cli")),
+        true
+    )]
     #[tokio::test]
-    async fn review_submission_resolves_the_repository_from_the_session_cwd(
+    async fn submission_resolves_the_repository_from_the_base_directory(
+        #[case] origin: Origin,
         #[case] repo: &str,
-        #[case] session_repo: Option<(&str, &str)>,
+        #[case] base_repo: Option<(&str, &str)>,
         #[case] expected_post_submit: bool,
     ) {
         let _draft_directory = TestDraftDirectory::new("sample-owner", repo);
@@ -186,15 +201,21 @@ mod tests {
             no_review: false,
         };
         let session_cwd = Path::new("/workspace/sample-session");
-        let request = SubmitRequest::for_review(
-            &args,
-            session_cwd,
-            ReviewRepositoryLanguageContext {
-                expected_repo_id: format!("sample-owner/{repo}"),
-                copier_answers_path: None,
-            },
-            None,
-        );
+        let (request, base_dir) = match origin {
+            Origin::Cli => (SubmitRequest::for_cli(&args), Path::new(".")),
+            Origin::WatchWeb => (
+                SubmitRequest::for_review(
+                    &args,
+                    session_cwd,
+                    ReviewRepositoryLanguageContext {
+                        expected_repo_id: format!("sample-owner/{repo}"),
+                        copier_answers_path: None,
+                    },
+                    None,
+                ),
+                session_cwd,
+            ),
+        };
         let client = SubmitClientStub::default();
         let series_sync = SeriesSyncSpy::default();
         let git_calls = Mutex::new(Vec::<(PathBuf, Vec<String>)>::new());
@@ -222,7 +243,7 @@ mod tests {
                         .lock()
                         .expect("identity spy mutex")
                         .push(dir.to_path_buf());
-                    session_repo.map(|(owner, name)| (owner.to_owned(), name.to_owned()))
+                    base_repo.map(|(owner, name)| (owner.to_owned(), name.to_owned()))
                 },
                 series_sync: &series_sync,
                 record_created_pr_url: |_: &str| {},
@@ -235,7 +256,7 @@ mod tests {
         let pr_url = "https://github.com/sample-owner/sample-repository/pull/1".to_owned();
         let git_call = |args: &[&str]| {
             (
-                session_cwd.to_path_buf(),
+                base_dir.to_path_buf(),
                 args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>(),
             )
         };
@@ -294,36 +315,9 @@ mod tests {
             (
                 Ok(pr_url.clone()),
                 1,
-                vec![session_cwd.to_path_buf()],
+                vec![base_dir.to_path_buf()],
                 expected_git_calls,
                 expected_link_calls,
-            ),
-        );
-    }
-
-    #[test]
-    fn cli_submission_resolves_the_repository_from_the_current_directory() {
-        let args = SubmitArgs {
-            filepath: None,
-            base: None,
-            draft: false,
-            no_review: false,
-        };
-
-        let request = SubmitRequest::for_cli(&args);
-
-        assert_eq!(
-            (
-                request.base_dir,
-                request.review_language_context.is_none(),
-                request.lock_policy,
-                request.expected_pr_target,
-            ),
-            (
-                Path::new("."),
-                true,
-                SubmitLockPolicy::RequireUnlocked,
-                None,
             ),
         );
     }
