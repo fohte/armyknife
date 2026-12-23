@@ -3,7 +3,7 @@
 use crate::commands::agent::types::{HookEvent, HookInput, Session};
 
 /// Keeps the declared status through a stop and drops it once the main thread
-/// goes back to work.
+/// goes back to work, or stops again after being told that its wait settled.
 pub(super) fn update(
     session: &mut Session,
     event: HookEvent,
@@ -12,6 +12,15 @@ pub(super) fn update(
 ) {
     let resumed_work = match event {
         HookEvent::Stop | HookEvent::StopFailure => {
+            // The turn that answered the message can end without using a tool.
+            if session
+                .agent_status
+                .as_ref()
+                .is_some_and(|status| status.wait.as_ref().is_some_and(|wait| wait.notified))
+                && input.agent_id.is_none()
+            {
+                session.agent_status = None;
+            }
             session.agent_status_clear_pending = session.agent_status.is_some();
             return;
         }

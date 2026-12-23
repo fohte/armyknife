@@ -6103,6 +6103,7 @@ mod tests {
                 kind: "work_finished".to_string(),
                 note: "task complete".to_string(),
                 set_at: None,
+                wait: None,
             });
         }
         store::save_session_to(sessions_dir, &existing).expect("save");
@@ -6327,6 +6328,7 @@ mod tests {
                     kind: "work_finished".to_string(),
                     note: "Example completion.".to_string(),
                     set_at: None,
+                    wait: None,
                 });
             }
             StopReason::PermissionPrompt => session.status = SessionStatus::WaitingInput,
@@ -6570,6 +6572,7 @@ mod tests {
                 kind: "work_finished".to_string(),
                 note: "Example completion.".to_string(),
                 set_at: None,
+                wait: None,
             });
             true
         })
@@ -8004,6 +8007,7 @@ mod tests {
                 kind: "external_wait".to_string(),
                 note: "waiting for CI".to_string(),
                 set_at: None,
+                wait: None,
             });
             existing.agent_status_clear_pending = clear_pending;
             store::save_session_to(temp_dir.path(), &existing).expect("session should save");
@@ -8027,6 +8031,56 @@ mod tests {
         }
 
         #[rstest]
+        #[case::notified_on_stop(HookEvent::Stop, None, true, false, SessionStatus::Stopped)]
+        #[case::notified_on_failed_stop(
+            HookEvent::StopFailure,
+            None,
+            true,
+            false,
+            SessionStatus::Failed
+        )]
+        #[case::still_waiting(HookEvent::Stop, None, false, true, SessionStatus::Stopped)]
+        #[case::subagent_stop(
+            HookEvent::Stop,
+            Some("subagent"),
+            true,
+            true,
+            SessionStatus::Running
+        )]
+        fn stop_drops_a_status_only_after_its_wait_was_notified(
+            #[case] event: HookEvent,
+            #[case] agent_id: Option<&str>,
+            #[case] notified: bool,
+            #[case] kept: bool,
+            #[case] session_status: SessionStatus,
+        ) {
+            let temp_dir = create_temp_sessions_dir();
+            let status = AgentStatus {
+                kind: "external_wait".to_string(),
+                note: "waiting for a pull request".to_string(),
+                set_at: None,
+                wait: Some(crate::commands::agent::types::AgentWait {
+                    targets: vec![crate::commands::agent::types::WaitTarget::TqTask { number: 1 }],
+                    notified,
+                }),
+            };
+            let mut existing = create_test_session(None);
+            existing.agent_status = Some(status.clone());
+            store::save_session_to(temp_dir.path(), &existing).expect("session should save");
+
+            let mut input = create_test_input(None);
+            input.agent_id = agent_id.map(str::to_string);
+
+            process_hook_event_impl(event, input, temp_dir.path(), &SideEffects::none())
+                .expect("stop hook should succeed");
+
+            assert_eq!(
+                load_agent_status_state(temp_dir.path()),
+                (kept.then_some(status), kept, session_status)
+            );
+        }
+
+        #[rstest]
         #[case::peer_message("Another Claude session sent a message:")]
         #[case::task_notification(
             "<task-notification>background work finished</task-notification>"
@@ -8037,6 +8091,7 @@ mod tests {
                 kind: "external_wait".to_string(),
                 note: "waiting for CI".to_string(),
                 set_at: None,
+                wait: None,
             };
             let mut existing = create_test_session(None);
             existing.agent_status = Some(expected_status.clone());
@@ -8139,6 +8194,7 @@ mod tests {
                 kind: "external_wait".to_string(),
                 note: "waiting for CI".to_string(),
                 set_at: None,
+                wait: None,
             };
             let mut existing = create_test_session(None);
             existing.agent_status = Some(expected.clone());
@@ -8247,6 +8303,7 @@ mod tests {
                 kind: "external_wait".to_string(),
                 note: "waiting for CI".to_string(),
                 set_at: None,
+                wait: None,
             };
             let mut existing = create_test_session(None);
             existing.agent_status = Some(expected_status.clone());
@@ -8304,6 +8361,7 @@ mod tests {
                 kind: "external_wait".to_string(),
                 note: "waiting for CI".to_string(),
                 set_at: None,
+                wait: None,
             };
             let mut existing = create_test_session(None);
             existing.agent_status = Some(expected_status.clone());
@@ -8338,6 +8396,7 @@ mod tests {
                 kind: "external_wait".to_string(),
                 note: "waiting for CI".to_string(),
                 set_at: None,
+                wait: None,
             };
             let mut existing = create_test_session(None);
             existing.agent_status = Some(expected_status.clone());
@@ -8392,6 +8451,7 @@ mod tests {
                 kind: "external_wait".to_string(),
                 note: "waiting for CI".to_string(),
                 set_at: None,
+                wait: None,
             };
             let mut existing = create_test_session(None);
             existing.agent_status = Some(expected_status.clone());

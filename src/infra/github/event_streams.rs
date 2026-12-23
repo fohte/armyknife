@@ -30,8 +30,9 @@ struct Subscription {
 }
 
 impl GitHubClient {
-    /// Subscribe to state changes (merged, closed, reopened, ...) of the pull request at `pr_url`
-    /// and return the subscription ID. An existing subscription for it is returned as is.
+    /// Subscribe to state changes (merged, closed, reopened, ...) and submitted reviews of the
+    /// pull request at `pr_url` and return the subscription ID. An existing subscription for it is
+    /// returned as is.
     ///
     /// Retried with backoff until GitHub accepts the request or rejects it with a client error
     /// other than 429. A 429 is retried [`SUBSCRIBE_RATE_LIMIT_RETRIES`] times. A response body
@@ -39,7 +40,10 @@ impl GitHubClient {
     pub async fn create_event_subscription(&self, pr_url: &str) -> Result<String> {
         let body = json!({
             "resource_url": pr_url,
-            "event_types": ["com.github.pull_request.state.changed.v1"],
+            "event_types": [
+                "com.github.pull_request.state.changed.v1",
+                "com.github.pull_request.review.submitted.v1",
+            ],
         });
         let request = || self.http.post(self.url("/event-subscriptions")).json(&body);
         let response =
@@ -218,7 +222,10 @@ mod tests {
             .and(path("/event-subscriptions"))
             .and(body_json(json!({
                 "resource_url": "https://github.com/owner/repo/pull/1",
-                "event_types": ["com.github.pull_request.state.changed.v1"],
+                "event_types": [
+                    "com.github.pull_request.state.changed.v1",
+                    "com.github.pull_request.review.submitted.v1",
+                ],
             })))
             .respond_with(ResponseTemplate::new(201).set_body_json(json!({ "id": "sub_1" })))
             .mount(&server)

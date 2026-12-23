@@ -1,16 +1,4 @@
-use std::collections::HashMap;
 use std::path::Path;
-
-pub(super) fn parse_ps_args_output(text: &str) -> HashMap<u32, String> {
-    text.lines()
-        .filter_map(|line| {
-            let mut columns = line.split_whitespace();
-            let pid = columns.next()?.parse::<u32>().ok()?;
-            let args = columns.collect::<Vec<_>>().join(" ");
-            (!args.is_empty()).then_some((pid, args))
-        })
-        .collect()
-}
 
 pub(super) fn resume_process_key(command_line: &str) -> Option<((String, String), bool)> {
     let args = command_line.split_whitespace().collect::<Vec<_>>();

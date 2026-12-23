@@ -600,6 +600,7 @@ mod tests {
             kind: status_kind.to_string(),
             note: "Waiting for a task result.".to_string(),
             set_at: None,
+            wait: None,
         });
         let mut agent_config = AgentConfig::default();
         agent_config
@@ -632,6 +633,7 @@ mod tests {
             kind: "fixture_waiting_status".to_string(),
             note: "Waiting for a task result.".to_string(),
             set_at: None,
+            wait: None,
         });
 
         assert_eq!(
@@ -661,6 +663,7 @@ mod tests {
             kind: "fixture_waiting_status".to_string(),
             note: "Waiting for external work.".to_string(),
             set_at: None,
+            wait: None,
         });
 
         assert_eq!(
@@ -688,6 +691,7 @@ mod tests {
             kind: "fixture_waiting_status".to_string(),
             note: "Waiting for a task result.".to_string(),
             set_at: None,
+            wait: None,
         });
         let state = store::WatchWebSessionState {
             session_id: session.session_id.clone(),

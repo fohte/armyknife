@@ -116,7 +116,7 @@ fn list_child_pids(_pid: u32) -> Vec<u32> {
 }
 
 #[cfg(target_os = "macos")]
-fn process_argv(pid: libc::pid_t) -> Option<Vec<String>> {
+pub(super) fn process_argv(pid: libc::pid_t) -> Option<Vec<String>> {
     let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
     let mut size = 0;
     // SAFETY: `mib` contains the sysctl key and `size` is a valid output pointer.

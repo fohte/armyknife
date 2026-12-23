@@ -8,6 +8,7 @@ import type {
 } from '#components/command-result-message'
 import { EndedQuestionCard } from '#components/ended-question-card'
 import { FileAttachmentCard } from '#components/file-attachment-card'
+import { WithoutMarkdownCommands } from '#components/markdown-command-context'
 import { MarkdownMessage } from '#components/markdown-message'
 import { MessageActions } from '#components/message-actions'
 import { formatMessageTime } from '#components/message-time'
@@ -121,7 +122,25 @@ export type ConversationMessageRowProps = {
   undelivered?: UndeliveredMessageProps
 }
 
-export function renderConversationMessage({
+// Commands can be run only from what the agent says and the cards it asks the
+// user with.
+export function renderConversationMessage(
+  props: ConversationMessageRowProps,
+): ReactNode {
+  const content = renderMessageContent(props)
+  switch (props.message.type) {
+    case 'assistant':
+    case 'narration':
+    case 'question':
+    case 'proposal':
+    case 'todo':
+      return content
+    default:
+      return <WithoutMarkdownCommands>{content}</WithoutMarkdownCommands>
+  }
+}
+
+function renderMessageContent({
   actions,
   actionsReady,
   isMobile,

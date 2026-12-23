@@ -6165,6 +6165,72 @@ stderr:
   })
 })
 
+it('drops a request for the output of a failure that has no result', async () => {
+  function FailedCommandHarness() {
+    const startAsyncAction = useAsyncActionStarter(() => undefined)
+    const feedback = useOptionalAsyncActionFeedback()
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => {
+            startAsyncAction({
+              kind: 'command',
+              sessionId: session.id,
+              sessionTitle: session.title,
+              command: "printf 'sample output'",
+              run: () =>
+                Promise.resolve({ status: 'commandFailed', exitCode: 1 }),
+            })
+          }}
+        >
+          Create failed command
+        </button>
+        <output
+          data-pending-outputs={JSON.stringify(
+            feedback?.pendingCommandOutputActionIds,
+          )}
+        />
+        <ConversationPaneView
+          session={session}
+          messages={[]}
+          start={0}
+          actions={actions}
+          loading={false}
+          error={null}
+          onAction={() => Promise.resolve(true)}
+          onSelectSession={() => undefined}
+        />
+      </>
+    )
+  }
+
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <AsyncActionFeedbackProvider>
+        <FailedCommandHarness />
+      </AsyncActionFeedbackProvider>,
+    )
+  })
+
+  await act(async () =>
+    userEvent.click(
+      requireElement(container.querySelector<HTMLButtonElement>('button')),
+    ),
+  )
+  const showOutputButton = () =>
+    Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('button'),
+    ).find((button) => button.textContent === 'Show output') ?? null
+  await waitForState(() => showOutputButton() !== null)
+  await act(async () => userEvent.click(requireElement(showOutputButton())))
+
+  expect(
+    container.querySelector('output')?.getAttribute('data-pending-outputs'),
+  ).toEqual('[]')
+})
+
 it('loads and shows the session tree from the tree endpoint', async () => {
   const treeSession = { ...session, hasSessionTree: true }
   const tree: SessionTreeNode[] = [
