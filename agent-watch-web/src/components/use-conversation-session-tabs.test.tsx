@@ -6,6 +6,7 @@ import type { SessionTabReference } from '#components/session-view-tabs'
 import { useConversationSessionTabs } from '#components/use-conversation-session-tabs'
 
 const sessionTabs = [{ id: 'conversation' }, { id: 'crit' }]
+const noop = () => undefined
 
 function ShortcutHarness({
   showModal,
@@ -26,7 +27,7 @@ function ShortcutHarness({
     selectSessionTab: setSelectedTabId,
     isMobile: false,
     statusPanelOpen: false,
-    onCloseStatusPanel: () => undefined,
+    onCloseStatusPanel: noop,
     sessionTabRequest,
     onSessionTabRequestHandled,
     onOpenCrit: () => undefined,

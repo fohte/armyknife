@@ -120,7 +120,7 @@ it('stops message keyboard navigation and own-message scrolling after leaving Co
   )
 
   const messageNavigationWhileActive = dispatchKey(scrollContainer, 'ArrowDown')
-  const ownNavigationWhileActive = dispatchKey(window, 'ArrowDown', true)
+  const ownNavigationWhileActive = dispatchKey(window, 'ArrowUp', true)
   const activeScrollTargets = [...scrollIntoView.mock.contexts]
   await selectWebUiTab(container)
   scrollIntoView.mockClear()
@@ -128,7 +128,7 @@ it('stops message keyboard navigation and own-message scrolling after leaving Co
     scrollContainer,
     'ArrowDown',
   )
-  const ownNavigationWhileInactive = dispatchKey(window, 'ArrowDown', true)
+  const ownNavigationWhileInactive = dispatchKey(window, 'ArrowUp', true)
 
   function actual() {
     return {
