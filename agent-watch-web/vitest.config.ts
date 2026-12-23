@@ -149,6 +149,7 @@ const unitTestExcludedFiles = [
   'src/components/session-view-tab-fixtures.test.tsx',
   'src/components/nav-folds-fixtures.test.ts',
   'src/components/task-sessions-fixtures.test.ts',
+  'src/components/title-reference-fixtures.test.tsx',
   'src/image-lightbox-state.test.ts',
   'src/components/permission-command-helpers.test.ts',
 ]
