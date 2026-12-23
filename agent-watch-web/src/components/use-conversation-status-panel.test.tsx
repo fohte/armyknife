@@ -1195,7 +1195,11 @@ it.each([
     )
     await act(async () => {
       await page.getByRole('textbox', { name: 'title' }).fill('Edited title')
+    })
+    await act(async () => {
       await page.getByRole('button', { name: 'Edit' }).click()
+    })
+    await act(async () => {
       await page
         .getByRole('textbox', { name: 'Markdown body' })
         .fill('Edited body.')

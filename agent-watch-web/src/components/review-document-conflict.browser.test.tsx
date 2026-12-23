@@ -141,7 +141,11 @@ async function waitForState(condition: () => boolean) {
 async function editDraft(title: string, body: string, previewText = body) {
   await act(async () => {
     await page.getByRole('textbox', { name: 'Draft title' }).fill(title)
+  })
+  await act(async () => {
     await page.getByRole('button', { name: 'Edit', exact: true }).click()
+  })
+  await act(async () => {
     await page.getByRole('textbox', { name: 'Markdown body' }).fill(body)
   })
   await waitForState(
