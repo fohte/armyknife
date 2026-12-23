@@ -127,8 +127,8 @@ export function SessionInfoColumn({
       dismissedRef.current = false
       setPinned(true)
       if (overlay?.contains(document.activeElement) !== true) focusColumn()
-      // A hidden column, as behind a full screen web UI, takes no focus, and
-      // without the focus nothing would close it.
+      // A hidden column, as behind a full screen web UI, takes no focus. Left
+      // open, it would show up later with neither the pointer nor the focus.
       if (overlay?.contains(document.activeElement) !== true) {
         setOpenRef.current(false)
       }
