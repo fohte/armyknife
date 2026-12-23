@@ -215,6 +215,8 @@ pub(super) async fn run_poller(
     mut store_events: broadcast::Receiver<()>,
     mut shutdown: watch::Receiver<bool>,
 ) {
+    // The channel is closed from the start when the store cannot be watched.
+    let mut store_watched = true;
     while !*shutdown.borrow() {
         let settled = poll(&sessions_dir, &enrichment).await;
         if settled == Some(true) {
@@ -224,12 +226,11 @@ pub(super) async fn run_poller(
         // ast-grep-ignore: no-polling-timer
         tokio::select! {
             _ = shutdown.changed() => break,
-            () = tokio::time::sleep(POLL_INTERVAL), if settled.is_some() => {}
+            // Without store events, a new wait is found only by looking.
+            () = tokio::time::sleep(POLL_INTERVAL), if settled.is_some() || !store_watched => {}
             // Only a change to the session store can start a wait.
-            event = store_events.recv(), if settled.is_none() => {
-                if matches!(event, Err(broadcast::error::RecvError::Closed)) {
-                    break;
-                }
+            event = store_events.recv(), if settled.is_none() && store_watched => {
+                store_watched = !matches!(event, Err(broadcast::error::RecvError::Closed));
             }
         }
     }

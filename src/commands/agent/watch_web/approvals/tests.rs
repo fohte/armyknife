@@ -238,10 +238,17 @@ async fn poll_ignores_the_wait_of_a_closed_session(sessions_dir: TempDir) {
 }
 
 #[rstest]
+#[case::session_change(true)]
+#[case::store_not_watched(false)]
 #[tokio::test(start_paused = true)]
-async fn an_idle_poller_starts_asking_when_a_session_change_adds_a_wait(sessions_dir: TempDir) {
+async fn an_idle_poller_finds_a_wait_added_later(
+    sessions_dir: TempDir,
+    #[case] store_watched: bool,
+) {
     let (wakeup, mut wakeups) = mpsc::channel(1);
     let (store_events, receiver) = broadcast::channel(8);
+    // Dropping the sender closes the channel.
+    let store_events = store_watched.then_some(store_events);
     let (_shutdown_sender, shutdown) = watch::channel(false);
     let poller = tokio::spawn(run_poller(
         sessions_dir.path().to_owned(),
@@ -254,7 +261,9 @@ async fn an_idle_poller_starts_asking_when_a_session_change_adds_a_wait(sessions
     tokio::time::sleep(Duration::from_secs(1)).await;
     save_wait(sessions_dir.path(), TARGET);
 
-    store_events.send(()).expect("the poller should listen");
+    if let Some(store_events) = &store_events {
+        store_events.send(()).expect("the poller should listen");
+    }
 
     assert_eq!(wakeups.recv().await, Some(()));
     poller.abort();
