@@ -22,10 +22,7 @@ import type {
 } from '#components/wait-palette-types'
 import type { PullRequestCondition } from '#types'
 
-export type {
-  WaitCandidate,
-  WaitPaletteError,
-} from '#components/wait-palette-types'
+export type { WaitPaletteError } from '#components/wait-palette-types'
 
 type WaitPaletteProps = {
   sessionTitle: string

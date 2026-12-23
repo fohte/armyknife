@@ -3,7 +3,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
-import { type WaitCandidate, WaitPalette } from '#components/wait-palette'
+import { WaitPalette } from '#components/wait-palette'
+import type { WaitCandidate } from '#components/wait-palette-types'
 
 const task: WaitCandidate = {
   id: 'task-imaginary-plan',
