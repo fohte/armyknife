@@ -12,12 +12,13 @@ use super::{
 use crate::commands::agent::store;
 use crate::commands::agent::types::{Engine, Session, SessionStatus};
 
+mod candidates;
 mod process;
 mod transcript;
 
 use process::COMMAND_TIMEOUT;
 pub(super) use process::execute_command;
-use transcript::transcript_contains_commands;
+use transcript::transcript_contains_message;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -162,19 +163,17 @@ async fn validate_message_source(
     session: &Session,
     request: &ExecuteRequest,
 ) -> Result<(), ApiError> {
+    let not_present =
+        || ApiError::conflict("the selected command is not present in the session conversation");
+    if !candidates::commands_are_candidates(&request.message_text, &request.commands) {
+        return Err(not_present());
+    }
+
     let expected_message = request.message_text.clone();
-    let expected_commands = request.commands.clone();
     if let Some(transcript_path) = session.transcript_path.clone()
         && run_blocking({
             let expected_message = expected_message.clone();
-            let expected_commands = expected_commands.clone();
-            move || {
-                transcript_contains_commands(
-                    &transcript_path,
-                    &expected_message,
-                    &expected_commands,
-                )
-            }
+            move || transcript_contains_message(&transcript_path, &expected_message)
         })
         .await?
     {
@@ -186,9 +185,6 @@ async fn validate_message_source(
     let message_loaders = state.message_loaders.clone();
     let session_id = session.session_id.clone();
     let found = run_blocking(move || {
-        if !transcript::commands_are_candidates(&expected_message, &expected_commands) {
-            return Ok(false);
-        }
         super::super::messages::conversation_contains_markdown_source(
             &session_id,
             |id| store::load_session_from(&sessions_dir, id),
@@ -198,13 +194,7 @@ async fn validate_message_source(
         )
     })
     .await?;
-    if found {
-        Ok(())
-    } else {
-        Err(ApiError::conflict(
-            "the selected command is not present in the session conversation",
-        ))
-    }
+    if found { Ok(()) } else { Err(not_present()) }
 }
 
 fn command_result_message(commands: &[String], cwd: &Path, result: &CommandResult) -> String {
