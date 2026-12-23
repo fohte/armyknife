@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1190](https://github.com/fohte/armyknife/compare/v0.1.1189...v0.1.1190) (2026-12-23)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** reject changed drafts ([#2953](https://github.com/fohte/armyknife/issues/2953)) ([8d1ff62](https://github.com/fohte/armyknife/commit/8d1ff625c6fabdedb4293d94aa5d6e7999f31517))
+
 ## [0.1.1189](https://github.com/fohte/armyknife/compare/v0.1.1188...v0.1.1189) (2026-12-23)
 
 
