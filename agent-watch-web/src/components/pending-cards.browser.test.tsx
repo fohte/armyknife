@@ -150,6 +150,44 @@ const todo: PendingCard = {
   item: todoItem,
 }
 
+function cardWithImage(card: PendingCard): PendingCard {
+  if (card.item.type === 'proposal') {
+    return {
+      ...card,
+      item: {
+        ...card.item,
+        summary: '![Sample image](/api/images/sample.png)',
+      },
+    }
+  }
+  return {
+    ...card,
+    item: { ...card.item, detail: '![Sample image](/api/images/sample.png)' },
+  }
+}
+
+function getPhoneImageLightboxState() {
+  return {
+    sheetOpen: document.querySelector('.pending-cards-sheet') !== null,
+    cardOpen:
+      document.querySelector(
+        '.pending-card-row-trigger[aria-expanded="true"]',
+      ) !== null,
+    lightboxOpen: document.querySelector('dialog') !== null,
+  }
+}
+
+function getDesktopImageLightboxState() {
+  return {
+    listOpen: document.querySelector('.pending-cards-list') !== null,
+    cardOpen:
+      document.querySelector(
+        '.pending-card-row-trigger[aria-expanded="true"]',
+      ) !== null,
+    lightboxOpen: document.querySelector('dialog') !== null,
+  }
+}
+
 const laterTodo: PendingCard = {
   sessionId: session.id,
   sessionTitle: session.title,
@@ -870,6 +908,54 @@ it('closes the desktop list with Escape and returns focus to the line', async ()
     listOpen: false,
     lineExpanded: 'false',
     focusReturned: true,
+  })
+})
+
+it.each([
+  { name: 'proposal', card: cardWithImage(proposal) },
+  { name: 'to-do', card: cardWithImage(todo) },
+])(
+  'keeps the phone $name sheet open after closing its image lightbox',
+  async ({ card }) => {
+    render(props({ cards: [card], isMobile: true }))
+    await click('.pending-cards-line')
+    await click('.image-lightbox-trigger')
+    await act(async () =>
+      userEvent.click(requireElement(document.querySelector('dialog')), {
+        position: { x: 8, y: 8 },
+      }),
+    )
+
+    expect(getPhoneImageLightboxState()).toEqual({
+      sheetOpen: true,
+      cardOpen: true,
+      lightboxOpen: false,
+    })
+  },
+)
+
+it('keeps the phone list open when Escape closes an image lightbox', async () => {
+  render(props({ cards: [cardWithImage(proposal)], isMobile: true }))
+  await click('.pending-cards-line')
+  await click('.image-lightbox-trigger')
+  await act(async () => userEvent.keyboard('{Escape}'))
+
+  expect(getPhoneImageLightboxState()).toEqual({
+    sheetOpen: true,
+    cardOpen: true,
+    lightboxOpen: false,
+  })
+})
+
+it('keeps the desktop list open when Escape closes an image lightbox', async () => {
+  render(props({ cards: [cardWithImage(proposal)], defaultOpen: true }))
+  await click('.image-lightbox-trigger')
+  await act(async () => userEvent.keyboard('{Escape}'))
+
+  expect(getDesktopImageLightboxState()).toEqual({
+    listOpen: true,
+    cardOpen: true,
+    lightboxOpen: false,
   })
 })
 
