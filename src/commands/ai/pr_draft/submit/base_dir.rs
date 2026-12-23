@@ -227,6 +227,7 @@ mod tests {
                     None,
                 ),
                 session_cwd,
+                Some("sample-session"),
             ),
         };
         let client = SubmitClientStub::default();
