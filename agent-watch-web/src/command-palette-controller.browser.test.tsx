@@ -467,9 +467,69 @@ it('refreshes the selected engine preview and posts only its targets', async () 
   })
 
   expect(previewRequests).toEqual([undefined, 'claude'])
+  expect(action.runningTitle).toEqual('Scheduling restarts')
   expect(restartRequests).toEqual([
     { mode: 'whenIdle', sessionIds: ['live-claude'] },
   ])
+})
+
+it('keeps a latest-model choice made while the engine preview loads', async () => {
+  const preview = { targets: [], stopped: [], excluded: [], unknown: [] }
+  let finishPreview: (value: RestartAllPreview) => void = () => undefined
+  const restartAllApi: NonNullable<ControllerOptions['restartAllApi']> = {
+    getPreview: (engine) =>
+      ResultAsync.fromSafePromise(
+        engine === undefined
+          ? Promise.resolve(preview)
+          : new Promise<RestartAllPreview>((resolve) => {
+              finishPreview = resolve
+            }),
+      ),
+    restartSessions: () =>
+      ResultAsync.fromSafePromise(Promise.resolve({ results: [] })),
+    cancelAll: () =>
+      ResultAsync.fromSafePromise(
+        Promise.resolve({ cancelled: [], failed: [] }),
+      ),
+  }
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ControllerHarness
+        sessions={[]}
+        runOperation={() => Promise.resolve(ok(null))}
+        restartAllApi={restartAllApi}
+      />,
+    )
+  })
+
+  await act(async () => {
+    await currentController().runCommand({
+      type: 'command',
+      id: 'restart-all-now',
+      label: 'Restart all sessions now',
+      description: 'Restart every live session immediately',
+    })
+  })
+  let engineChange: Promise<void> | undefined
+  act(() => {
+    engineChange = currentController().changeRestartAllEngine('claude')
+  })
+  act(() => {
+    currentController().changeRestartAllUpdateToLatestModel(true)
+  })
+  await act(async () => {
+    finishPreview(preview)
+    await engineChange
+  })
+
+  expect(currentController().restartAllDialogState).toEqual({
+    kind: 'confirm',
+    mode: 'immediate',
+    engine: 'claude',
+    preview,
+    updateToLatestModel: true,
+  })
 })
 
 it('discards an engine preview response after the dialog is canceled', async () => {

@@ -5,7 +5,6 @@ import {
   cancelAllRestartsRequestError,
   restartAllActionOutcome,
   restartAllRequestError,
-  restartAllRunningTitle,
 } from '#restart-all-action'
 import type { RestartAllPreview, RestartAllResponse } from '#restart-all-types'
 
@@ -184,16 +183,6 @@ it.each([
     expect(restartAllActionOutcome(mode, preview, response)).toEqual(expected)
   },
 )
-
-it('names what is running for each mode', () => {
-  expect(
-    (['immediate', 'whenIdle', 'stopped'] as const).map(restartAllRunningTitle),
-  ).toEqual([
-    'Restarting all sessions',
-    'Scheduling restarts',
-    'Updating stopped sessions',
-  ])
-})
 
 it('records a failed restart request as an Activity error', () => {
   expect(restartAllRequestError('The request failed.')).toEqual({

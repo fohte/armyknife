@@ -31,7 +31,6 @@ function resultTitle(
   },
 ) {
   const { restarted, scheduled, updated, failed } = counts
-  // The heading gives a total only when some failed.
   const of = (done: number) =>
     failed === 0 ? String(done) : `${String(done)} of ${String(done + failed)}`
   if (mode === 'stopped') {

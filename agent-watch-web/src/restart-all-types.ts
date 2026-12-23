@@ -10,7 +10,8 @@ type RestartAllSessionReason = {
 
 export type RestartAllPreview = {
   targets: { sessionId: string; engine: SessionEngine }[]
-  // Paused Claude Code sessions, which can only take a model update.
+  // Paused Claude Code sessions whose process has exited; they can only take a
+  // model update.
   stopped: { sessionId: string }[]
   excluded: RestartAllSessionReason[]
   unknown: RestartAllSessionReason[]
