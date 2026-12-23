@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.1203](https://github.com/fohte/armyknife/compare/v0.1.1202...v0.1.1203) (2026-12-23)
+
+
+### Features
+
+* **agent-watch-web:** show session info in a single column ([#2997](https://github.com/fohte/armyknife/issues/2997)) ([ad4c091](https://github.com/fohte/armyknife/commit/ad4c0918d320872e20ee145ec97dcf5da8e9af20))
+
+
+### Bug Fixes
+
+* **agent-watch-web:** render code and references in proposal/to-do links ([#2994](https://github.com/fohte/armyknife/issues/2994)) ([620dc98](https://github.com/fohte/armyknife/commit/620dc98a8dd14a78698d5977c215155d44e30f57))
+
 ## [0.1.1202](https://github.com/fohte/armyknife/compare/v0.1.1201...v0.1.1202) (2026-12-23)
 
 
