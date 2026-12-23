@@ -34,7 +34,8 @@ pub struct SetArgs {
     #[arg(long, value_name = "TARGET")]
     pub until: Vec<String>,
 
-    /// Like `--until`, but settled once the pull request is approved or merged. Takes
+    /// Like `--until`, but settled once the pull request is approved or merged; the
+    /// session is also resumed when changes are requested after this command. Takes
     /// `owner/repo#123` or a pull request URL
     #[arg(long, value_name = "PR")]
     pub until_approved: Vec<String>,
@@ -80,6 +81,9 @@ async fn set(
 
     let waiting = agent_config.status_state(&args.kind) == AgentStatusState::Waiting;
     let has_targets = !args.until.is_empty() || !args.until_approved.is_empty();
+    // Taken before the lookup, so that changes requested during it still count.
+    let set_at = Utc::now();
+    let mut changes_notice = None;
     let wait = if has_targets {
         ensure!(
             waiting,
@@ -88,8 +92,10 @@ async fn set(
             args.kind,
             waiting_kind_names(agent_config),
         );
+        let (targets, notice) = targets::resolve(&args.until, &args.until_approved, source).await?;
+        changes_notice = notice;
         Some(AgentWait {
-            targets: targets::resolve(&args.until, &args.until_approved, source).await?,
+            targets,
             notified: false,
         })
     } else {
@@ -99,13 +105,20 @@ async fn set(
     let status = AgentStatus {
         kind: args.kind.clone(),
         note: args.note.clone(),
-        set_at: Some(Utc::now()),
+        set_at: Some(set_at),
         wait,
     };
     set_status_in(&sessions_dir, &session_id, status)?;
 
     Ok(if has_targets {
-        open_requests_notice(&sessions_dir, &session_id)
+        let notices = [
+            changes_notice,
+            open_requests_notice(&sessions_dir, &session_id),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+        (!notices.is_empty()).then(|| notices.join("\n"))
     } else if waiting {
         targets::targets_suggestion(&args.kind, &args.note)
     } else {
@@ -215,9 +228,11 @@ fn ensure_single_line(note: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::agent::types::{Engine, Session, SessionStatus};
+    use crate::commands::agent::types::{Engine, Session, SessionStatus, WaitTarget};
     use crate::commands::agent::wait::Lookup;
-    use crate::commands::agent::wait::testing::{FakeSource, merge_target, pull_request, query};
+    use crate::commands::agent::wait::testing::{
+        FakeSource, changes_requested_pull_request, merge_target, pull_request, query,
+    };
     use crate::infra::github::IssueOrPrState;
     use crate::shared::config::AgentStatusConfig;
     use chrono::Utc;
@@ -355,12 +370,17 @@ mod tests {
         config
     }
 
-    /// `#1` is an open pull request and `#2` a merged one.
+    /// `#1` is an open pull request, `#2` a merged one and `#3` one with changes
+    /// requested.
     fn source() -> FakeSource {
         FakeSource(Lookup {
             github: HashMap::from([
                 (query(1), pull_request(IssueOrPrState::Open)),
                 (query(2), pull_request(IssueOrPrState::Merged)),
+                (
+                    query(3),
+                    changes_requested_pull_request(chrono::DateTime::UNIX_EPOCH),
+                ),
             ]),
             ..Lookup::default()
         })
@@ -526,6 +546,47 @@ mod tests {
                     "This session stays in the user's needs-attention list while these remain open: proposal {proposal}, todo {todo}. Withdraw any that were raised only for this wait (`a agent proposal withdraw <seq>` / `a agent todo withdraw <seq>`)."
                 ))),
                 saved("wait", note, &[1]),
+            ),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn tells_the_session_about_changes_already_requested(calling_session_home: TempDir) {
+        let todo = store::add_agent_todo_in(
+            &sessions_dir_in(&calling_session_home),
+            "calling-session",
+            "synthetic task",
+            None,
+            false,
+        )
+        .expect("todo should save");
+        let note = "waiting for a review";
+        let args = SetArgs {
+            until_approved: vec!["example-org/sample#3".to_string()],
+            ..set_args("wait", note, &[])
+        };
+
+        let actual = set_in(&calling_session_home, &args).await;
+
+        let status = saved("wait", note, &[]).map(|status| AgentStatus {
+            wait: Some(AgentWait {
+                targets: vec![WaitTarget::PullRequestApproval {
+                    owner: "example-org".to_string(),
+                    repo: "sample".to_string(),
+                    number: 3,
+                }],
+                notified: false,
+            }),
+            ..status
+        });
+        assert_eq!(
+            actual,
+            (
+                Ok(Some(format!(
+                    "Changes are already requested on example-org/sample#3. This wait will not resume the session for them until a newer review approves or requests changes, so if they are not addressed yet, address them now instead of waiting.\nThis session stays in the user's needs-attention list while these remain open: todo {todo}. Withdraw any that were raised only for this wait (`a agent proposal withdraw <seq>` / `a agent todo withdraw <seq>`)."
+                ))),
+                status,
             ),
         );
     }

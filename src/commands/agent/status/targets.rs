@@ -1,10 +1,11 @@
 //! Turns what `--until` and `--until-approved` name into targets to wait on.
 
 use anyhow::{Result, anyhow, bail};
+use chrono::{DateTime, Utc};
 use lazy_regex::{regex, regex_captures};
 
 use super::super::types::WaitTarget;
-use super::super::wait::{Lookup, StateSource, is_over};
+use super::super::wait::{Lookup, Progress, StateSource, is_over};
 use crate::infra::github::{IssueOrPrKind, PrNumberQuery};
 
 enum Requested {
@@ -100,12 +101,13 @@ fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', r"'\''"))
 }
 
-/// The targets to save, or why waiting on them would be wrong.
+/// The targets to save and what the agent should be told about them, or why
+/// waiting on them would be wrong.
 pub(super) async fn resolve(
     until: &[String],
     until_approved: &[String],
     source: &impl StateSource,
-) -> Result<Vec<WaitTarget>> {
+) -> Result<(Vec<WaitTarget>, Option<String>)> {
     let requested = until
         .iter()
         .map(|value| parse_until(value).map(|requested| (value, requested)))
@@ -131,7 +133,28 @@ pub(super) async fn resolve(
         .map(|(value, requested)| target_of(value, requested, &lookup))
         .collect::<Result<Vec<_>>>()?;
     reject_unwaitable(&targets, &lookup)?;
-    Ok(targets)
+    let notice = standing_changes_notice(&targets, &lookup);
+    Ok((targets, notice))
+}
+
+/// Changes requested before the wait do not end it, so the agent may have
+/// overlooked them.
+fn standing_changes_notice(targets: &[WaitTarget], lookup: &Lookup) -> Option<String> {
+    let requested = targets
+        .iter()
+        .filter(|target| {
+            lookup.progress(target, Some(DateTime::<Utc>::MIN_UTC)) == Progress::ChangesRequested
+        })
+        .map(ToString::to_string)
+        .collect::<Vec<_>>();
+    (!requested.is_empty()).then(|| {
+        format!(
+            "Changes are already requested on {}. This wait will not resume the session for them \
+             until a newer review approves or requests changes, so if they are not addressed yet, \
+             address them now instead of waiting.",
+            requested.join(", "),
+        )
+    })
 }
 
 fn target_of(value: &str, requested: Requested, lookup: &Lookup) -> Result<WaitTarget> {
@@ -194,12 +217,12 @@ fn target_of(value: &str, requested: Requested, lookup: &Lookup) -> Result<WaitT
 fn reject_unwaitable(targets: &[WaitTarget], lookup: &Lookup) -> Result<()> {
     let progress = targets
         .iter()
-        .map(|target| lookup.progress(target))
+        .map(|target| lookup.progress(target, None))
         .collect::<Vec<_>>();
     if let Some((target, progress)) = targets
         .iter()
         .zip(&progress)
-        .find(|(_, progress)| progress.is_failed())
+        .find(|(_, progress)| progress.needs_decision())
     {
         bail!(
             "`{target}` was {}, so it will not settle; decide how to proceed instead of waiting \
@@ -259,6 +282,7 @@ mod tests {
     async fn resolved(until: &[&str], until_approved: &[&str]) -> Result<Vec<WaitTarget>, String> {
         resolve(&strings(until), &strings(until_approved), &source())
             .await
+            .map(|(targets, _)| targets)
             .map_err(|error| error.to_string())
     }
 

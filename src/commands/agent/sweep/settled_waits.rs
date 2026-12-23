@@ -95,7 +95,7 @@ pub(super) async fn check_waits(
         let id = session.session_id.as_str();
         let progress = targets
             .iter()
-            .map(|target| lookup.progress(target))
+            .map(|target| lookup.progress(target, status.set_at))
             .collect::<Vec<_>>();
         let pending = || {
             Checked::Pending(
@@ -173,8 +173,8 @@ fn settled_message(targets: &[WaitTarget], progress: &[Progress], note: &str) ->
         .map(|(target, progress)| format!("{target} {}", progress.label()))
         .collect::<Vec<_>>()
         .join(", ");
-    let next = if progress.iter().any(|progress| progress.is_failed()) {
-        "Some of it can no longer settle, so decide how to proceed."
+    let next = if progress.iter().any(|progress| progress.needs_decision()) {
+        "Some of it will not settle as things stand, so decide how to proceed."
     } else {
         "Continue the work you were waiting to do."
     };
@@ -192,13 +192,15 @@ mod tests {
     use std::collections::BTreeSet;
     use std::path::PathBuf;
 
-    use chrono::Utc;
+    use chrono::{DateTime, TimeDelta, Utc};
     use indoc::indoc;
     use rstest::rstest;
     use tempfile::TempDir;
 
     use super::super::super::types::AgentWait;
-    use super::super::super::wait::testing::{FakeSource, merge_target, pull_request, query};
+    use super::super::super::wait::testing::{
+        FakeSource, changes_requested_pull_request, merge_target, pull_request, query,
+    };
     use super::*;
     use crate::infra::github::IssueOrPrState;
 
@@ -262,13 +264,18 @@ mod tests {
         }
     }
 
-    /// `#1` is merged, `#2` open and `#3` closed without merging.
+    /// `#1` is merged, `#2` open, `#3` closed without merging and `#4` had changes
+    /// requested at the Unix epoch.
     fn source() -> FakeSource {
         FakeSource(Lookup {
             github: HashMap::from([
                 (query(1), pull_request(IssueOrPrState::Merged)),
                 (query(2), pull_request(IssueOrPrState::Open)),
                 (query(3), pull_request(IssueOrPrState::Closed)),
+                (
+                    query(4),
+                    changes_requested_pull_request(DateTime::UNIX_EPOCH),
+                ),
             ]),
             ..Lookup::default()
         })
@@ -334,7 +341,7 @@ mod tests {
             <armyknife-wait-settled>
             Your wait is over: example-org/sample#2 still pending, example-org/sample#3 closed without merging.
             Your note: waiting for the sample
-            Some of it can no longer settle, so decide how to proceed.
+            Some of it will not settle as things stand, so decide how to proceed.
             </armyknife-wait-settled>"}
     )]
     #[tokio::test]
@@ -347,6 +354,39 @@ mod tests {
                 checked: outcome(Checked::Notified),
                 messages: vec![message.to_string()],
                 status: Some(status(targets, true)),
+            },
+        );
+    }
+
+    #[tokio::test]
+    async fn resumes_an_approval_wait_once_changes_are_requested() {
+        let approval = |number| WaitTarget::PullRequestApproval {
+            owner: "example-org".to_string(),
+            repo: "sample".to_string(),
+            number,
+        };
+        let waits = |notified| AgentStatus {
+            set_at: Some(DateTime::UNIX_EPOCH - TimeDelta::seconds(1)),
+            wait: Some(AgentWait {
+                targets: vec![approval(2), approval(4)],
+                notified,
+            }),
+            ..status(&[], notified)
+        };
+        let waiting = session(SessionStatus::Stopped, waits(false));
+        let message = indoc! {"
+            <armyknife-wait-settled>
+            Your wait is over: example-org/sample#2 still pending, example-org/sample#4 changes requested.
+            Your note: waiting for the sample
+            Some of it will not settle as things stand, so decide how to proceed.
+            </armyknife-wait-settled>"};
+
+        assert_eq!(
+            run(&waiting, &waiting, false).await,
+            Run {
+                checked: outcome(Checked::Notified),
+                messages: vec![message.to_string()],
+                status: Some(waits(true)),
             },
         );
     }
