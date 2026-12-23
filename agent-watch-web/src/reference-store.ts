@@ -221,14 +221,20 @@ export function useReference<T>(
   store: ReferenceStore<T> | undefined,
   reference: string | null,
 ) {
-  return useSyncExternalStore(store?.subscribe ?? subscribeToNothing, () =>
-    reference === null ? undefined : store?.get(reference),
+  const getSnapshot = () =>
+    reference === null ? undefined : store?.get(reference)
+  return useSyncExternalStore(
+    store?.subscribe ?? subscribeToNothing,
+    getSnapshot,
+    getSnapshot,
   )
 }
 
 export function useReferenceKeys<T>(store: ReferenceStore<T> | undefined) {
+  const getSnapshot = () => store?.linkableKeys() ?? noKeys
   return useSyncExternalStore(
     store?.subscribe ?? subscribeToNothing,
-    () => store?.linkableKeys() ?? noKeys,
+    getSnapshot,
+    getSnapshot,
   )
 }
