@@ -210,8 +210,8 @@ export function applyConversationOperation(
         }
       })
       break
-    // A card being answered stays in the list, which hides it by its key and so
-    // keeps its row open in case the answer fails.
+    // A card being answered stays here and is only hidden by its key, so that the
+    // list does not count it as answered before the answer succeeds.
     case 'proposal_answer':
     case 'todo_resolve':
       break

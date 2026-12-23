@@ -184,7 +184,7 @@ export function PendingCards({
   }, [hasWaiting, isOnlyLater])
 
   // Answering the last waiting item folds the later ones. This reads every
-  // card, so that a failed answer finds its row still open.
+  // card, so that an answer still being sent does not close anything.
   useEffect(() => {
     // `open &&` keeps a row requested in this same commit from being closed again.
     if (open && !hasWaiting && (!laterShown || isEmpty)) setOpen(false)
