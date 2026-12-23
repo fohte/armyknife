@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 
 import { MarkdownSessionLinksProvider } from '#components/markdown-session-links'
+import { replaceDraftBody } from '#components/replace-draft-body.test'
 import { ReviewDocumentPanel } from '#components/review-document-panel'
 import type { ReviewDocumentSummary } from '#components/review-document-summary'
 import { SessionStatusPanel } from '#components/session-status-panel'
@@ -898,7 +899,6 @@ it('edits typed fields and the mobile Markdown editor before saving or finishing
   root = createRoot(container)
   act(() => root?.render(<ReviewDocumentHarness />))
 
-  const markdownEditor = page.getByRole('textbox', { name: 'Markdown body' })
   await act(async () => {
     await page.getByRole('textbox', { name: 'title' }).fill('Edited title')
     await page.getByRole('checkbox', { name: 'enabled' }).click()
@@ -907,7 +907,9 @@ it('edits typed fields and the mobile Markdown editor before saving or finishing
     await page.getByRole('textbox', { name: 'limit' }).fill('5')
     await page.getByRole('checkbox', { name: 'notify' }).click()
     await page.getByRole('button', { name: 'Edit' }).click()
-    await markdownEditor.fill(markdownBody)
+  })
+  act(() => {
+    replaceDraftBody(container, markdownBody)
   })
   const editorContent = container.querySelector('.cm-content')
   const range = document.createRange()
