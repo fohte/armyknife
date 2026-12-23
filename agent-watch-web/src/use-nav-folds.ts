@@ -7,21 +7,19 @@ const STORAGE_KEY = 'agent-watch-web:nav-folds'
 
 type StoredFolds = {
   repositories: string[]
-  // Collapsed parents.
+  // Parents folded by hand.
   parents: string[]
-  // Parents whose delegates are expanded.
-  delegates: string[]
+  // Parents unfolded by hand.
+  openedParents: string[]
 }
 
 export type NavFolds = {
   collapsedRepositories: ReadonlySet<string>
-  collapsedParents: ReadonlySet<string>
+  parentFolds: ReadonlyMap<string, boolean>
   expandedMores: ReadonlySet<string>
-  expandedDelegates: ReadonlySet<string>
   toggleRepository: (key: string) => void
-  toggleParent: (sessionId: string) => void
+  setParentCollapsed: (sessionId: string, collapsed: boolean) => void
   toggleMore: (key: string) => void
-  toggleDelegates: (parentId: string) => void
 }
 
 function strings(value: unknown) {
@@ -40,7 +38,9 @@ function readStoredFolds(): StoredFolds {
       'repositories' in record ? record.repositories : null,
     ),
     parents: strings('parents' in record ? record.parents : null),
-    delegates: strings('delegates' in record ? record.delegates : null),
+    openedParents: strings(
+      'openedParents' in record ? record.openedParents : null,
+    ),
   }
 }
 
@@ -83,34 +83,37 @@ export function useNavFolds(
         .map((session) => session.id),
     )
     const parents = folds.parents.filter((id) => listed.has(id))
-    const delegates = folds.delegates.filter((id) => listed.has(id))
+    const openedParents = folds.openedParents.filter((id) => listed.has(id))
     if (
       parents.length !== folds.parents.length ||
-      delegates.length !== folds.delegates.length
+      openedParents.length !== folds.openedParents.length
     ) {
-      save({ ...folds, parents, delegates })
+      save({ ...folds, parents, openedParents })
     }
   }, [sessions, loaded])
 
   return {
     collapsedRepositories: new Set(folds.repositories),
-    collapsedParents: new Set(folds.parents),
+    parentFolds: new Map([
+      ...folds.openedParents.map((id) => [id, false] as const),
+      ...folds.parents.map((id) => [id, true] as const),
+    ]),
     expandedMores,
-    expandedDelegates: new Set(folds.delegates),
     toggleRepository: (key) => {
       save({
         ...folds,
         repositories: [...toggled(folds.repositories, key)],
       })
     },
-    toggleParent: (sessionId) => {
-      save({ ...folds, parents: [...toggled(folds.parents, sessionId)] })
+    setParentCollapsed: (sessionId, collapsed) => {
+      const others = (ids: string[]) => ids.filter((id) => id !== sessionId)
+      const parents = others(folds.parents)
+      const openedParents = others(folds.openedParents)
+      ;(collapsed ? parents : openedParents).push(sessionId)
+      save({ ...folds, parents, openedParents })
     },
     toggleMore: (key) => {
       setExpandedMores((current) => toggled(current, key))
-    },
-    toggleDelegates: (parentId) => {
-      save({ ...folds, delegates: [...toggled(folds.delegates, parentId)] })
     },
   }
 }

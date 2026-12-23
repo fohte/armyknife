@@ -109,8 +109,6 @@ export type Session = {
   project: string
   parent: ParentSession | null
   hasSessionTree?: boolean
-  // Has a parent and may not launch child sessions of its own.
-  isDelegate?: boolean
   ancestorSessionIds: string[]
   pullRequest: PullRequest | null
   pullRequests?: PullRequest[]

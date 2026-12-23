@@ -119,8 +119,6 @@ export function isSession(value: unknown): value is Session {
       typeof value['waitingForBackgroundTasks'] === 'boolean') &&
     (value['hasSessionTree'] === undefined ||
       typeof value['hasSessionTree'] === 'boolean') &&
-    (value['isDelegate'] === undefined ||
-      typeof value['isDelegate'] === 'boolean') &&
     (value['reviewDocumentIds'] === undefined ||
       (Array.isArray(value['reviewDocumentIds']) &&
         value['reviewDocumentIds'].every((id) => typeof id === 'string'))) &&

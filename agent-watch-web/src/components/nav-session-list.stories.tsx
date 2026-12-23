@@ -38,6 +38,8 @@ const sessions = [
   }),
   session('sensor', {
     title: 'Read the soil sensor',
+    category: 'needs_action',
+    kind: 'Question',
     ancestorSessionIds: ['planner'],
   }),
   session('pump', {
@@ -110,36 +112,17 @@ export const Collapsed: Story = {
     folds: {
       ...noNavFolds,
       collapsedRepositories: new Set(['example/workshop']),
-      collapsedParents: new Set(['planner']),
+      parentFolds: new Map([['planner', true]]),
     },
   },
 }
 
-const delegated = [
-  ...sessions,
-  session('valve', {
-    title: 'Check the valve timing',
-    ancestorSessionIds: ['planner'],
-    isDelegate: true,
-  }),
-  session('report', {
-    title: 'Format the moisture report',
-    category: 'done',
-    ancestorSessionIds: ['planner'],
-    isDelegate: true,
-  }),
-]
-
-export const FoldedDelegates: Story = {
-  name: 'Delegates that need nothing are folded into one row under their parent',
-  args: { sessions: delegated },
-}
-
-export const ExpandedDelegates: Story = {
-  name: 'An expanded delegates row lists them one level deeper',
+export const ClosedParent: Story = {
+  name: 'A parent whose children need no answer starts closed',
   args: {
-    sessions: delegated,
-    folds: { ...noNavFolds, expandedDelegates: new Set(['planner']) },
+    sessions: sessions.map((item) =>
+      item.id === 'sensor' ? { ...item, category: 'in_progress' } : item,
+    ),
   },
 }
 
