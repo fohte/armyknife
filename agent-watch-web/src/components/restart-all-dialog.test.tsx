@@ -11,7 +11,7 @@ function dialogText() {
   const dialog = document.querySelector('[role="alertdialog"]')
   if (dialog === null) throw new Error('Expected a rendered dialog')
   return Array.from(
-    dialog.querySelectorAll('h2, p, h3, li strong, li span, button'),
+    dialog.querySelectorAll('h2, p, th, td, button'),
     (element) => element.textContent.replace(/\s+/g, ' ').trim(),
   )
 }
@@ -60,15 +60,199 @@ function renderConfirmation(
           kind: 'confirm',
           mode,
           engine: 'all',
-          preview: { targets: [...targets], excluded: [], unknown: [] },
+          preview: {
+            targets: targets.map((target) => ({ ...target, engine: 'claude' })),
+            stopped: [],
+            excluded: [],
+            unknown: [],
+          },
         }}
         onCancel={onCancel}
         onConfirm={onConfirm}
         onEngineChange={onEngineChange}
+        onUpdateToLatestModelChange={() => undefined}
       />,
     )
   })
 }
+
+function renderLatestModelChoice(
+  {
+    engine = 'all',
+    live = true,
+    stopped = 2,
+    updateToLatestModel = true,
+  }: {
+    engine?: 'all' | 'claude' | 'codex'
+    live?: boolean
+    stopped?: number
+    updateToLatestModel?: boolean
+  },
+  onUpdateToLatestModelChange: (value: boolean) => void = () => undefined,
+) {
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <RestartAllDialog
+        state={{
+          kind: 'confirm',
+          mode: 'immediate',
+          engine,
+          updateToLatestModel,
+          preview: {
+            targets: live
+              ? [
+                  { sessionId: 'claude-session', engine: 'claude' },
+                  { sessionId: 'codex-session', engine: 'codex' },
+                ]
+              : [],
+            stopped: Array.from({ length: stopped }, (_, index) => ({
+              sessionId: `paused-${String(index)}`,
+            })),
+            excluded: [],
+            unknown: [],
+          },
+        }}
+        onCancel={() => undefined}
+        onConfirm={() => undefined}
+        onEngineChange={() => undefined}
+        onUpdateToLatestModelChange={onUpdateToLatestModelChange}
+      />,
+    )
+  })
+}
+
+function latestModelState() {
+  const checkbox = document.querySelector<HTMLInputElement>(
+    '[role="alertdialog"] input[type="checkbox"]',
+  )
+  if (checkbox === null) throw new Error('Expected a checkbox')
+  const confirm = document.querySelector<HTMLButtonElement>(
+    '.confirm-dialog-confirm',
+  )
+  if (confirm === null) throw new Error('Expected a confirm button')
+  return {
+    checked: checkbox.checked,
+    checkboxDisabled: checkbox.disabled,
+    rows: Array.from(
+      document.querySelectorAll('[role="alertdialog"] tr'),
+      (row) => Array.from(row.children, (cell) => cell.textContent),
+    ),
+    confirm: confirm.textContent,
+    confirmDisabled: confirm.disabled,
+    danger: confirm.classList.contains('confirm-dialog-confirm--danger'),
+  }
+}
+
+it.each([
+  {
+    name: 'the update is on',
+    props: {},
+    expected: {
+      checked: true,
+      checkboxDisabled: false,
+      rows: [
+        ['Running Claude Code', '1', 'Restart now on the latest model'],
+        ['Running Codex', '1', 'Restart now on the same model'],
+        [
+          'Stopped Claude Code',
+          '2',
+          'Stay stopped. Latest model the next time they resume',
+        ],
+      ],
+      confirm: 'Restart all now',
+      confirmDisabled: false,
+      danger: true,
+    },
+  },
+  {
+    name: 'the update is off',
+    props: { updateToLatestModel: false, live: false },
+    expected: {
+      checked: false,
+      checkboxDisabled: false,
+      rows: [
+        ['Running Claude Code', '0', 'Nothing to restart'],
+        ['Running Codex', '0', 'Nothing to restart'],
+        ['Stopped Claude Code', '2', 'No change'],
+      ],
+      confirm: 'Restart all now',
+      confirmDisabled: true,
+      danger: true,
+    },
+  },
+  {
+    name: 'only stopped sessions can change',
+    props: { live: false },
+    expected: {
+      checked: true,
+      checkboxDisabled: false,
+      rows: [
+        ['Running Claude Code', '0', 'Nothing to restart'],
+        ['Running Codex', '0', 'Nothing to restart'],
+        [
+          'Stopped Claude Code',
+          '2',
+          'Stay stopped. Latest model the next time they resume',
+        ],
+      ],
+      confirm: 'Update 2 stopped',
+      confirmDisabled: false,
+      danger: false,
+    },
+  },
+  {
+    name: 'nothing can change',
+    props: { live: false, stopped: 0 },
+    expected: {
+      checked: true,
+      checkboxDisabled: false,
+      rows: [
+        ['Running Claude Code', '0', 'Nothing to restart'],
+        ['Running Codex', '0', 'Nothing to restart'],
+        [
+          'Stopped Claude Code',
+          '0',
+          'Stay stopped. Latest model the next time they resume',
+        ],
+      ],
+      confirm: 'Restart all now',
+      confirmDisabled: true,
+      danger: true,
+    },
+  },
+  {
+    name: 'Codex is selected',
+    props: { engine: 'codex' as const },
+    expected: {
+      checked: false,
+      checkboxDisabled: true,
+      rows: [['Running Codex', '1', 'Restart now on the same model']],
+      confirm: 'Restart all now',
+      confirmDisabled: false,
+      danger: true,
+    },
+  },
+])('shows what each session gets when $name', ({ props, expected }) => {
+  renderLatestModelChoice(props)
+
+  expect(latestModelState()).toEqual(expected)
+})
+
+it('reports a change of the latest model choice', () => {
+  const onChange = vi.fn()
+  renderLatestModelChoice({ updateToLatestModel: false }, onChange)
+
+  act(() => {
+    document
+      .querySelector<HTMLInputElement>(
+        '[role="alertdialog"] input[type="checkbox"]',
+      )
+      ?.click()
+  })
+
+  expect(onChange.mock.calls).toEqual([[true]])
+})
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -98,7 +282,17 @@ it('shows which work an immediate restart interrupts', () => {
   expect(dialogText()).toEqual([
     'Restart all live sessions now?',
     'Immediate restart stops each current turn, background task, and subagent before resuming the same conversation.',
-    '1 to restart · 0 excluded · 0 unknown',
+    'Opus stays Opus, and Sonnet stays Sonnet.',
+    'Running Claude Code',
+    '1',
+    'Restart now on the same model',
+    'Running Codex',
+    '0',
+    'Nothing to restart',
+    'Stopped Claude Code',
+    '0',
+    'No change',
+    '0 excluded · 0 unknown',
     'Cancel',
     'Restart all now',
   ])
@@ -135,12 +329,13 @@ it('keeps the confirmation open while the filtered preview refreshes', () => {
           kind: 'confirm',
           mode: 'whenIdle',
           engine: 'codex',
-          preview: { targets: [], excluded: [], unknown: [] },
+          preview: { targets: [], stopped: [], excluded: [], unknown: [] },
           previewLoading: true,
         }}
         onCancel={() => undefined}
         onConfirm={() => undefined}
         onEngineChange={() => undefined}
+        onUpdateToLatestModelChange={() => undefined}
       />,
     )
   })
@@ -152,6 +347,7 @@ it('keeps the confirmation open while the filtered preview refreshes', () => {
   expect(dialogText()).toEqual([
     'Restart all live sessions when idle?',
     'Each live session restarts after its current turn, background tasks, and subagents finish.',
+    'Not available for Codex. Codex sessions keep their model.',
     'Checking session targets…',
     'Cancel',
     'Restart all when idle',

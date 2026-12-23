@@ -260,6 +260,30 @@ function ReviewDocumentActionHarness({
   )
 }
 
+function RestartAllFeedbackHarness({
+  run,
+}: {
+  run: () => Promise<AsyncActionOutcome>
+}) {
+  const startAsyncAction = useAsyncActionStarter(() => undefined)
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        startAsyncAction({
+          kind: 'restart_all',
+          sessionId: 'all-sessions',
+          sessionTitle: 'All sessions',
+          runningTitle: 'Updating stopped sessions',
+          run,
+        })
+      }}
+    >
+      Start restart all
+    </button>
+  )
+}
+
 function textContent(selector: string) {
   return container.querySelector(selector)?.textContent ?? null
 }
@@ -297,6 +321,45 @@ it('runs the action and reports a provider error when used outside its provider'
     providerError:
       'useAsyncActionFeedback must be used inside AsyncActionFeedbackProvider',
     runCalls: 1,
+  })
+})
+
+it('shows the restart-all heading while running and its result afterwards', async () => {
+  let finish: (outcome: AsyncActionOutcome) => void = () => undefined
+  const run = () =>
+    new Promise<AsyncActionOutcome>((resolve) => {
+      finish = resolve
+    })
+  act(() => {
+    root?.render(
+      <AsyncActionFeedbackProvider>
+        <RestartAllFeedbackHarness run={run} />
+      </AsyncActionFeedbackProvider>,
+    )
+  })
+
+  act(() => {
+    container.querySelector<HTMLButtonElement>('button')?.click()
+  })
+  const running = textContent('.async-action-item-content')
+  await act(async () => {
+    finish({
+      status: 'restartAllPartial',
+      title: 'Updated 1 of 2 stopped sessions',
+      notes: [{ tone: 'error', text: 'sample-session: session not found' }],
+      retryable: false,
+    })
+    await Promise.resolve()
+  })
+
+  const snapshot = () => ({
+    running,
+    completed: textContent('.async-action-item-content'),
+  })
+  expect(snapshot()).toEqual({
+    running: 'Updating stopped sessions',
+    completed:
+      'Updated 1 of 2 stopped sessionssample-session: session not found',
   })
 })
 

@@ -2337,7 +2337,7 @@ it('opens the pending list on the card that a link leads to', async () => {
   })
   const expandedTitle = () =>
     container.querySelector(
-      '.pending-card-row-trigger[aria-expanded="true"] strong',
+      '.pending-card-row-trigger[aria-expanded="true"] + * strong',
     )?.textContent
 
   await waitForState(() => expandedTitle() === 'Check the sample result')
@@ -2528,7 +2528,7 @@ it('goes from a card link to its row in the pending list, or else to its card', 
     link(id)?.querySelector('svg')?.getAttribute('aria-label')
   const expandedTitle = () =>
     container.querySelector(
-      '.pending-card-row-trigger[aria-expanded="true"] strong',
+      '.pending-card-row-trigger[aria-expanded="true"] + * strong',
     )?.textContent
   await waitForState(
     () =>
