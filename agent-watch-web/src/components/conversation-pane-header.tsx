@@ -15,10 +15,7 @@ import { OpenInTerminalAction } from '#components/open-in-terminal-action'
 import { PullRequestMergeConfirmation } from '#components/pull-request-merge-confirmation'
 import { SessionHeading } from '#components/session-heading'
 import { getSessionPullRequests } from '#components/session-pull-request-utils'
-import {
-  SessionPullRequestRows,
-  SessionPullRequests,
-} from '#components/session-pull-requests'
+import { SessionPullRequestRows } from '#components/session-pull-requests'
 import { StarredSessionToggle } from '#components/starred-session-toggle'
 import { useConversationPaneHeaderMerge } from '#components/use-conversation-pane-header-merge'
 import { useSessionTitleEditor } from '#components/use-session-title-editor'
@@ -36,7 +33,6 @@ export function ConversationPaneHeader({
   isToday: isStarred,
   titleEditing,
   mobileActionsMenuOpen,
-  pullRequestsOpen,
   pullRequestListTarget = null,
   worktreePathTooltipOpen,
   activityFailed = false,
@@ -72,19 +68,6 @@ export function ConversationPaneHeader({
     titleEditing,
     onAction,
   })
-  const [internalPullRequestListOpen, setInternalPullRequestListOpen] =
-    useState(false)
-  // The open info column removes the popover, which must not come back with it.
-  if (sessionInfoOpen && internalPullRequestListOpen) {
-    setInternalPullRequestListOpen(false)
-  }
-  const pullRequestListOpen = pullRequestsOpen ?? internalPullRequestListOpen
-  const setPullRequestListOpen = (open: boolean) => {
-    setInternalPullRequestListOpen(open)
-    // Closing the list means a merge confirmation is opening, which the phone's
-    // info sheet would cover.
-    if (isMobile && !open && sessionInfoOpen) onToggleSessionInfo()
-  }
   const [mobileVibeOpen, setMobileVibeOpen] = useState(false)
   const currentWorkType =
     workTypeStatus === null
@@ -101,7 +84,10 @@ export function ConversationPaneHeader({
   const merge = useConversationPaneHeaderMerge({
     session,
     pullRequests,
-    setPullRequestListOpen,
+    onOpenMergeConfirmation: () => {
+      // The phone's info sheet would cover the confirmation.
+      if (isMobile && sessionInfoOpen) onToggleSessionInfo()
+    },
   })
   const { mergeRows } = merge
   const mergeStatusFor = (target: (typeof pullRequests)[number]) =>
@@ -293,20 +279,6 @@ export function ConversationPaneHeader({
                       size="desktop"
                       isStarred={isToday}
                       onToggleToday={onToggleToday}
-                    />
-                  )}
-                  {/* The open info column lists the pull requests itself. */}
-                  {sessionInfoOpen ? null : (
-                    <SessionPullRequests
-                      pullRequests={pullRequests}
-                      repo={session.repo}
-                      open={pullRequestListOpen}
-                      mergeStatus={mergeStatusFor}
-                      canRetryMerge={canRetryMerge}
-                      mergeError={mergeErrorFor}
-                      onMerge={merge.openMergeConfirmation}
-                      onRetryMerge={retryMerge}
-                      onOpenChange={setPullRequestListOpen}
                     />
                   )}
                   {session.category === 'done' && onClose !== undefined ? (

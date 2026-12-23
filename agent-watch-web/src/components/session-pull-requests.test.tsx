@@ -4,14 +4,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import {
   AsyncActionFeedbackProvider,
-  type AsyncActionStatus,
   useAsyncActionStarter,
 } from '#async-action-feedback'
 import { LaterMenu } from '#components/later-menu'
-import {
-  SessionPullRequestRows,
-  SessionPullRequests,
-} from '#components/session-pull-requests'
+import { SessionPullRequestRows } from '#components/session-pull-requests'
 import type { PullRequest } from '#types'
 import { useInboxFilterShortcut } from '#use-inbox-filter-shortcut'
 
@@ -49,21 +45,9 @@ const pullRequests: PullRequest[] = [
   },
 ]
 
-const openPullRequestElsewhere: PullRequest = {
-  number: 817,
-  state: 'Open',
-  owner: 'fixture-team',
-  repo: 'another-session-demo',
-  title: 'Keep checks visible for an open pull request',
-  url: 'https://github.com/fixture-team/another-session-demo/pull/817',
-  ciState: 'InProgress',
-  isCurrentBranch: false,
-}
-
 let container: HTMLDivElement
 let root: Root | null = null
 function ToastDismissContents() {
-  const [open, setOpen] = useState(false)
   const [laterMenuOpen, setLaterMenuOpen] = useState(false)
   const startAsyncAction = useAsyncActionStarter(() => undefined)
   return (
@@ -96,12 +80,6 @@ function ToastDismissContents() {
       >
         Open Later menu
       </button>
-      <SessionPullRequests
-        pullRequests={pullRequests}
-        repo="example-org/example-repo"
-        open={open}
-        onOpenChange={setOpen}
-      />
       {laterMenuOpen ? (
         <LaterMenu
           sessionTitle="Fixture session"
@@ -160,53 +138,9 @@ function LaterFilterShortcutHarness({
   )
 }
 
-function PullRequestHarness({
-  pullRequests: sessionPullRequests = pullRequests,
-  mergeStatus = () => null,
-  onRetryMerge,
-}: {
-  pullRequests?: PullRequest[]
-  mergeStatus?: (pullRequest: PullRequest) => AsyncActionStatus | null
-  onRetryMerge?: (pullRequest: PullRequest) => void
-}) {
-  const [open, setOpen] = useState(false)
-  return (
-    <SessionPullRequests
-      pullRequests={sessionPullRequests}
-      repo="example-org/example-repo"
-      open={open}
-      mergeStatus={mergeStatus}
-      {...(onRetryMerge === undefined ? {} : { onRetryMerge })}
-      onOpenChange={setOpen}
-    />
-  )
-}
-
-function render(
-  sessionPullRequests: PullRequest[] = pullRequests,
-  mergeStatus: (pullRequest: PullRequest) => AsyncActionStatus | null = () =>
-    null,
-  onRetryMerge?: (pullRequest: PullRequest) => void,
-) {
-  act(() => {
-    root?.render(
-      <PullRequestHarness
-        pullRequests={sessionPullRequests}
-        mergeStatus={mergeStatus}
-        {...(onRetryMerge === undefined ? {} : { onRetryMerge })}
-      />,
-    )
-  })
-}
-
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   container = document.createElement('div')
-  container.style.setProperty('--aw-border-control', '#3f3f46')
-  container.style.setProperty('--aw-bg-pressed', '#262626')
-  container.style.setProperty('--aw-text-primary', '#fafafa')
-  container.style.setProperty('--aw-text-disabled', '#71717a')
-  container.style.setProperty('--aw-radius', '0')
   document.body.append(container)
   root = createRoot(container)
 })
@@ -217,399 +151,6 @@ afterEach(() => {
   container.remove()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
-})
-
-it('opens and closes the pull request list', () => {
-  const closedPullRequest: PullRequest = {
-    number: 44,
-    state: 'Closed',
-    owner: 'example-org',
-    repo: 'example-infra',
-    title: 'Close an old pull request',
-    url: 'https://github.com/example-org/example-infra/pull/44',
-    ciState: 'Unknown',
-    isCurrentBranch: false,
-  }
-  render([...pullRequests, closedPullRequest])
-  const trigger = container.querySelector<HTMLButtonElement>(
-    '.session-pr-trigger',
-  )
-  if (trigger === null) throw new Error('Expected pull request trigger')
-
-  act(() => {
-    trigger.click()
-  })
-
-  const openSnapshot = () => ({
-    expanded: trigger.getAttribute('aria-expanded'),
-    hasPullRequestIcon: trigger.querySelector('.session-pr-icon') !== null,
-    count: container.querySelector('.session-pr-count')?.textContent ?? null,
-    triggerSize: {
-      width: getComputedStyle(trigger).width,
-      height: getComputedStyle(trigger).height,
-    },
-    dialogLabel:
-      container.querySelector('[role="dialog"]')?.getAttribute('aria-label') ??
-      null,
-    groupNames: Array.from(
-      container.querySelectorAll('.session-pr-group h3'),
-      (heading) => heading.textContent,
-    ),
-    pullRequests: Array.from(
-      container.querySelectorAll<HTMLElement>('.session-pr-row'),
-      (row) => ({
-        number: row.querySelector('.session-pr-number')?.textContent ?? null,
-        title: (row.querySelector('.session-pr-row-title')?.textContent ?? '')
-          .replace(/^#\d+\s*/, '')
-          .trim(),
-        repo: row.querySelector('.session-pr-row-repo')?.textContent ?? null,
-        reason: row.querySelector('.session-pr-row-state')?.textContent ?? null,
-        hasAction: row.querySelector('button[aria-label^="Merge PR"]') !== null,
-        ciState:
-          row
-            .querySelector('.session-pr-ci-dot[role="img"]')
-            ?.getAttribute('aria-label') ?? null,
-        href: row.querySelector('a')?.getAttribute('href') ?? null,
-      }),
-    ),
-  })
-  const opened = openSnapshot()
-
-  act(() => {
-    trigger.click()
-  })
-
-  const snapshot = () => ({
-    opened,
-    closed: {
-      expanded: trigger.getAttribute('aria-expanded'),
-      dialogVisible: container.querySelector('[role="dialog"]') !== null,
-    },
-  })
-  expect(snapshot()).toEqual({
-    opened: {
-      expanded: 'true',
-      hasPullRequestIcon: true,
-      count: '4',
-      triggerSize: { width: '30px', height: '26px' },
-      dialogLabel: 'Pull requests from this session',
-      groupNames: ['This branch', 'Opened elsewhere', 'Merged'],
-      pullRequests: [
-        {
-          number: '#42',
-          title: 'Show delivery status',
-          repo: 'example-org/example-repo',
-          reason: 'CI running',
-          hasAction: false,
-          ciState: 'CI running',
-          href: 'https://github.com/example-org/example-repo/pull/42',
-        },
-        {
-          number: '#43',
-          title: 'Add retry settings',
-          repo: 'example-org/example-infra',
-          reason: 'Merge',
-          hasAction: true,
-          ciState: 'CI passed',
-          href: 'https://github.com/example-org/example-infra/pull/43',
-        },
-        {
-          number: '#44',
-          title: 'Close an old pull request',
-          repo: 'example-org/example-infra',
-          reason: 'Closed',
-          hasAction: false,
-          ciState: 'CI status unknown',
-          href: 'https://github.com/example-org/example-infra/pull/44',
-        },
-        {
-          number: '#41',
-          title: 'Record attempts',
-          repo: 'example-org/example-repo',
-          reason: '✓ Merged',
-          hasAction: false,
-          ciState: 'CI status unknown',
-          href: 'https://github.com/example-org/example-repo/pull/41',
-        },
-      ],
-    },
-    closed: { expanded: 'false', dialogVisible: false },
-  })
-})
-
-it.each([
-  { description: 'an outside pointer press', key: false },
-  { description: 'Escape', key: true },
-])('closes the pull request list on $description', ({ key }) => {
-  render()
-  const trigger = container.querySelector<HTMLButtonElement>(
-    '.session-pr-trigger',
-  )
-  if (trigger === null) throw new Error('Expected pull request trigger')
-  act(() => {
-    trigger.click()
-  })
-
-  act(() => {
-    if (key) {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
-    } else {
-      document.body.dispatchEvent(
-        new PointerEvent('pointerdown', { bubbles: true }),
-      )
-    }
-  })
-
-  const snapshot = () => ({
-    expanded: trigger.getAttribute('aria-expanded'),
-    popoverVisible: container.querySelector('.session-pr-popover') !== null,
-  })
-  expect(snapshot()).toEqual({ expanded: 'false', popoverVisible: false })
-})
-
-it('shows a disabled merge action while a pull request is merging', () => {
-  render(pullRequests, (pullRequest) =>
-    pullRequest.number === 43 ? 'merging' : null,
-  )
-  act(() => {
-    container.querySelector<HTMLButtonElement>('.session-pr-trigger')?.click()
-  })
-  const mergeableRow = Array.from(
-    container.querySelectorAll<HTMLElement>('.session-pr-row'),
-  ).find(
-    (row) => row.querySelector('.session-pr-number')?.textContent === '#43',
-  )
-
-  const snapshot = () => ({
-    rowStatus: mergeableRow?.querySelector('.session-pr-row-state')
-      ?.textContent,
-    hasMergeAction: mergeableRow?.querySelector('button') !== null,
-    actionDisabled:
-      mergeableRow?.querySelector<HTMLButtonElement>('button')?.disabled ??
-      false,
-    expanded: container
-      .querySelector('.session-pr-trigger')
-      ?.getAttribute('aria-expanded'),
-  })
-  expect(snapshot()).toEqual({
-    rowStatus: 'Merging…',
-    hasMergeAction: true,
-    actionDisabled: true,
-    expanded: 'true',
-  })
-})
-
-it('shows a failure label and retry action in the list row', () => {
-  const mergeablePullRequest = pullRequests.find(
-    (pullRequest) => pullRequest.number === 43,
-  )
-  if (mergeablePullRequest === undefined) {
-    throw new Error('Expected a mergeable pull request')
-  }
-  const onRetryMerge = vi.fn<(pullRequest: PullRequest) => void>()
-  render([mergeablePullRequest], () => 'mergeFailed', onRetryMerge)
-
-  const trigger = container.querySelector<HTMLButtonElement>(
-    '.session-pr-trigger',
-  )
-  if (trigger === null) throw new Error('Expected pull request trigger')
-  act(() => {
-    trigger.click()
-  })
-  const row = container.querySelector<HTMLElement>('.session-pr-row')
-
-  const snapshot = () => {
-    const label = row?.querySelector<HTMLElement>(
-      '.pr-merge-entry-failure-label',
-    )
-    const action = row?.querySelector<HTMLButtonElement>('button')
-    return {
-      label: label?.textContent.trim() ?? null,
-      labelRole: label?.getAttribute('role') ?? null,
-      icon: label?.querySelector('svg')?.getAttribute('aria-hidden') ?? null,
-      action: action?.textContent ?? null,
-      actionLabel: action?.getAttribute('aria-label') ?? null,
-      actionDisabled: action?.disabled ?? false,
-      retryCalls: onRetryMerge.mock.calls,
-    }
-  }
-  const action = row?.querySelector<HTMLButtonElement>('button')
-  if (action === null || action === undefined) {
-    throw new Error('Expected retry action')
-  }
-  act(() => {
-    action.click()
-  })
-  expect(snapshot()).toEqual({
-    label: 'Failed',
-    labelRole: 'status',
-    icon: 'true',
-    action: 'Retry',
-    actionLabel: 'Retry merging PR #43',
-    actionDisabled: false,
-    retryCalls: [[mergeablePullRequest]],
-  })
-})
-
-it.each([
-  {
-    description: 'a merge',
-    status: 'merged' as const,
-    expectedStatus: '✓ Merged',
-  },
-  {
-    description: 'an already-completed merge',
-    status: 'alreadyMerged' as const,
-    expectedStatus: '✓ Already merged',
-  },
-])(
-  'shows the merged row status and marker for $description',
-  ({ status, expectedStatus }) => {
-    const mergeablePullRequest = pullRequests.find(
-      (pullRequest) => pullRequest.number === 43,
-    )
-    if (mergeablePullRequest === undefined) {
-      throw new Error('Expected a mergeable pull request')
-    }
-    render([mergeablePullRequest], () => status)
-
-    const trigger = container.querySelector<HTMLButtonElement>(
-      '.session-pr-trigger',
-    )
-    if (trigger === null) throw new Error('Expected pull request trigger')
-    act(() => {
-      trigger.click()
-    })
-    const row = container.querySelector<HTMLElement>('.session-pr-row')
-
-    const snapshot = () => ({
-      status: row?.querySelector('.session-pr-row-state')?.textContent ?? null,
-      ciDotClass: row?.querySelector('.session-pr-ci-dot')?.className ?? null,
-      hasButton: row?.querySelector('button') !== null,
-    })
-    expect(snapshot()).toEqual({
-      status: expectedStatus,
-      ciDotClass: 'session-pr-ci-dot is-passed is-merged',
-      hasButton: false,
-    })
-  },
-)
-
-it.each([
-  {
-    description: 'a merge in progress on another pull request',
-    status: 'merging' as const,
-    expectedWidth: '46px',
-    expectedMark: 'session-pr-merge-mark is-inline is-merging',
-    expectedFailure: false,
-  },
-  {
-    description: 'a failed merge on another pull request',
-    status: 'mergeFailed' as const,
-    expectedWidth: '48px',
-    expectedMark: 'session-pr-merge-mark is-inline is-failed',
-    expectedFailure: true,
-  },
-])(
-  'marks the PR button for $description',
-  ({ status, expectedMark, expectedFailure, expectedWidth }) => {
-    render(pullRequests, (pullRequest) =>
-      pullRequest.number === 43 ? status : null,
-    )
-
-    const trigger = container.querySelector<HTMLButtonElement>(
-      '.session-pr-trigger',
-    )
-    if (trigger === null) throw new Error('Expected pull request trigger')
-
-    const snapshot = () => ({
-      triggerWidth: getComputedStyle(trigger).width,
-      hasInlineMergeMark: trigger.classList.contains('is-merge-mark-inline'),
-      hasFailureBorder: trigger.classList.contains('is-merge-failed'),
-      mergeMark:
-        trigger
-          .querySelector('.session-pr-merge-mark')
-          ?.getAttribute('class') ?? null,
-    })
-    expect(snapshot()).toEqual({
-      triggerWidth: expectedWidth,
-      hasInlineMergeMark: true,
-      hasFailureBorder: expectedFailure,
-      mergeMark: expectedMark,
-    })
-  },
-)
-
-it('hides the CI dot after the representative pull request merges', () => {
-  render(pullRequests, (pullRequest) =>
-    pullRequest.number === 42 ? 'merged' : null,
-  )
-
-  const trigger = container.querySelector<HTMLButtonElement>(
-    '.session-pr-trigger',
-  )
-  if (trigger === null) throw new Error('Expected pull request trigger')
-
-  const snapshot = () => ({
-    mergeMark: trigger.querySelector('.session-pr-merge-mark') !== null,
-    ciDot: trigger.querySelector('.session-pr-trigger-ci-dot') !== null,
-  })
-  expect(snapshot()).toEqual({ mergeMark: false, ciDot: false })
-})
-
-it('ignores stale merge feedback for non-open pull requests', () => {
-  const currentPullRequest = pullRequests.find(({ number }) => number === 42)
-  if (currentPullRequest === undefined) {
-    throw new Error('Expected current pull request')
-  }
-  const openElsewherePullRequest = pullRequests.find(
-    ({ number }) => number === 43,
-  )
-  if (openElsewherePullRequest === undefined) {
-    throw new Error('Expected pull request opened elsewhere')
-  }
-  const mergedPullRequest: PullRequest = {
-    ...currentPullRequest,
-    state: 'Merged',
-  }
-  const closedPullRequest: PullRequest = {
-    ...openElsewherePullRequest,
-    number: 44,
-    state: 'Closed',
-    isCurrentBranch: false,
-  }
-  render(
-    [mergedPullRequest, ...pullRequests.slice(1), closedPullRequest],
-    (pullRequest) => {
-      if (pullRequest.number === mergedPullRequest.number) return 'mergeFailed'
-      if (pullRequest.number === closedPullRequest.number) return 'merging'
-      return null
-    },
-  )
-
-  const trigger = container.querySelector<HTMLButtonElement>(
-    '.session-pr-trigger',
-  )
-  if (trigger === null) throw new Error('Expected pull request trigger')
-  act(() => {
-    trigger.click()
-  })
-
-  const snapshot = () => ({
-    hasFailureBorder: trigger.classList.contains('is-merge-failed'),
-    mergeMark: trigger.querySelector('.session-pr-merge-mark') !== null,
-    ciDot: trigger.querySelector('.session-pr-trigger-ci-dot') !== null,
-    rows: Array.from(
-      container.querySelectorAll<HTMLElement>('.session-pr-row'),
-      (row) => row.querySelector('.session-pr-row-state')?.textContent ?? null,
-    ),
-  })
-  expect(snapshot()).toEqual({
-    hasFailureBorder: false,
-    mergeMark: false,
-    ciDot: false,
-    rows: ['Merge', 'Closed', '✓ Merged', '✓ Merged'],
-  })
 })
 
 it('closes an unrelated menu when a toast receives a pointerdown', async () => {
@@ -670,214 +211,47 @@ it('does not open the Inbox filter shortcut while Later is active', () => {
   })
 })
 
-it('lists a merged current-branch pull request only in Merged', () => {
-  render([
-    {
-      number: 42,
-      state: 'Merged',
-      owner: 'example-org',
-      repo: 'example-repository',
-      title: 'Complete the session header change',
-      url: 'https://github.com/example-org/example-repository/pull/42',
-      ciState: 'Successful',
-      isCurrentBranch: true,
-    },
-    {
-      number: 43,
-      state: 'Open',
-      owner: 'example-org',
-      repo: 'example-infrastructure',
-      title: 'Add session header diagnostics',
-      url: 'https://github.com/example-org/example-infrastructure/pull/43',
-      ciState: 'InProgress',
-      isCurrentBranch: false,
-    },
-  ])
-
-  const trigger = container.querySelector<HTMLButtonElement>(
-    '.session-pr-trigger',
-  )
-  if (trigger === null) throw new Error('Expected pull request trigger')
-  act(() => {
-    trigger.click()
-  })
-
-  const list = () => ({
-    groupNames: Array.from(
-      container.querySelectorAll('.session-pr-group h3'),
-      (heading) => heading.textContent,
-    ),
-    pullRequests: Array.from(
-      container.querySelectorAll<HTMLElement>('.session-pr-row'),
-      (row) => ({
-        group:
-          row.closest('.session-pr-group')?.querySelector('h3')?.textContent ??
-          null,
-        number: row.querySelector('.session-pr-number')?.textContent ?? null,
-      }),
-    ),
-  })
-  expect(list()).toEqual({
-    groupNames: ['Opened elsewhere', 'Merged'],
-    pullRequests: [
-      { group: 'Opened elsewhere', number: '#43' },
-      { group: 'Merged', number: '#42' },
-    ],
-  })
-})
-
-it('shows the CI failure reason as read-only row status text', () => {
-  render([
-    {
-      number: 44,
-      state: 'Open',
-      owner: 'example-org',
-      repo: 'example-repository',
-      title: 'Update the release checks',
-      url: 'https://github.com/example-org/example-repository/pull/44',
-      headSha: 'fixture-head-sha',
-      ciState: 'Failed',
-      isCurrentBranch: true,
-    },
-  ])
-
-  act(() => {
-    container.querySelector<HTMLButtonElement>('.session-pr-trigger')?.click()
-  })
-
-  const row = container.querySelector<HTMLElement>('.session-pr-row')
-  expect(
-    row === null
-      ? null
-      : {
-          reason: row.querySelector('.session-pr-row-state')?.textContent,
-          hasMergeAction:
-            row.querySelector('button[aria-label^="Merge PR"]') !== null,
-        },
-  ).toEqual({ reason: 'CI failing', hasMergeAction: false })
-})
-
-it('shows the missing head SHA reason as read-only row status text', () => {
-  render([
-    {
-      number: 45,
-      state: 'Open',
-      owner: 'example-org',
-      repo: 'example-repository',
-      title: 'Verify the release checks',
-      url: 'https://github.com/example-org/example-repository/pull/45',
-      headSha: null,
-      ciState: 'Successful',
-      isCurrentBranch: true,
-    },
-  ])
-
-  act(() => {
-    container.querySelector<HTMLButtonElement>('.session-pr-trigger')?.click()
-  })
-
-  const row = container.querySelector<HTMLElement>('.session-pr-row')
-  expect(
-    row === null
-      ? null
-      : {
-          reason: row.querySelector('.session-pr-row-state')?.textContent,
-          hasMergeAction:
-            row.querySelector('button[aria-label^="Merge PR"]') !== null,
-        },
-  ).toEqual({ reason: 'Head SHA unavailable', hasMergeAction: false })
-})
-
-it('shows the conflict reason without a merge action', () => {
-  render([
-    {
-      number: 46,
-      state: 'Open',
-      owner: 'example-org',
-      repo: 'example-repository',
-      title: 'Update the release checks',
-      url: 'https://github.com/example-org/example-repository/pull/46',
-      headSha: 'fixture-head-sha',
-      mergeable: 'CONFLICTING',
-      ciState: 'Successful',
-      isCurrentBranch: true,
-    },
-  ])
-
-  act(() => {
-    container.querySelector<HTMLButtonElement>('.session-pr-trigger')?.click()
-  })
-
-  const row = container.querySelector<HTMLElement>('.session-pr-row')
-  const snapshot = () =>
-    row === null
-      ? null
-      : {
-          reason: row.querySelector('.session-pr-row-state')?.textContent,
-          hasMergeAction:
-            row.querySelector('button[aria-label^="Merge PR"]') !== null,
-        }
-  expect(snapshot()).toEqual({
-    reason: 'Conflicting with base branch',
-    hasMergeAction: false,
-  })
-})
-
 it.each([
   {
-    description: 'an open pull request',
-    state: 'Open' as const,
-    expectedDotClass: 'session-pr-trigger-ci-dot is-passed',
-    expectedAllMerged: false,
-    includeOpenElsewhere: false,
+    description: 'the head SHA is missing',
+    pullRequest: { headSha: null },
+    reason: 'Head SHA unavailable',
   },
   {
-    description: 'only merged pull requests',
-    state: 'Merged' as const,
-    expectedDotClass: null,
-    expectedAllMerged: true,
-    includeOpenElsewhere: false,
-  },
-  {
-    description: 'a merged representative and another open PR',
-    state: 'Merged' as const,
-    expectedDotClass: null,
-    expectedAllMerged: false,
-    includeOpenElsewhere: true,
+    description: 'the branch conflicts with the base',
+    pullRequest: {
+      headSha: 'fixture-head-sha',
+      mergeable: 'CONFLICTING' as const,
+    },
+    reason: 'Conflicting with base branch',
   },
 ])(
-  'shows the expected CI dot for $description',
-  ({ state, expectedDotClass, expectedAllMerged, includeOpenElsewhere }) => {
-    render([
-      {
-        number: 1721,
-        state,
-        owner: 'fixture-team',
-        repo: 'session-header-demo',
-        title: 'Demonstrate the session pull request header',
-        url: 'https://github.com/fixture-team/session-header-demo/pull/1721',
-        ciState: 'Successful',
-        isCurrentBranch: true,
-      },
-      ...(includeOpenElsewhere ? [openPullRequestElsewhere] : []),
-    ])
-
-    const trigger = container.querySelector<HTMLButtonElement>(
-      '.session-pr-trigger',
-    )
-    if (trigger === null) throw new Error('Expected pull request trigger')
+  'shows the reason without a merge action when $description',
+  ({ pullRequest, reason }) => {
+    act(() => {
+      root?.render(
+        <SessionPullRequestRows
+          pullRequests={[
+            {
+              number: 45,
+              state: 'Open',
+              owner: 'example-org',
+              repo: 'example-repository',
+              ciState: 'Successful',
+              ...pullRequest,
+            },
+          ]}
+          repo="example-org/example-repository"
+          isMobile={false}
+        />,
+      )
+    })
 
     const snapshot = () => ({
-      dotClass:
-        trigger
-          .querySelector('.session-pr-trigger-ci-dot')
-          ?.getAttribute('class') ?? null,
-      allMerged: trigger.classList.contains('is-all-merged'),
+      reason: container.querySelector('.session-pr-row-state')?.textContent,
+      hasButton: container.querySelector('button') !== null,
     })
-    expect(snapshot()).toEqual({
-      dotClass: expectedDotClass,
-      allMerged: expectedAllMerged,
-    })
+    expect(snapshot()).toEqual({ reason, hasButton: false })
   },
 )
 

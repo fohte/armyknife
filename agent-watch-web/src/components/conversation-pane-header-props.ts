@@ -18,7 +18,6 @@ export type ConversationPaneHeaderProps = {
   isToday: boolean
   titleEditing?: boolean
   mobileActionsMenuOpen?: boolean
-  pullRequestsOpen?: boolean
   pullRequestListTarget?: HTMLElement | null
   worktreePathTooltipOpen?: boolean | undefined
   activityFailed?: boolean
