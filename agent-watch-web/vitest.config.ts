@@ -45,6 +45,7 @@ const appTestFiles = [
   'src/components/mobile-sheet.browser.test.tsx',
   'src/components/pending-cards.browser.test.tsx',
   'src/components/pending-card-groups.browser.test.tsx',
+  'src/components/pending-card-title.browser.test.tsx',
   'src/components/pending-cards-inline.browser.test.tsx',
   'src/components/conversation-pane-view.browser.test.tsx',
   'src/components/conversation-pane-view-pending-list.browser.test.tsx',
