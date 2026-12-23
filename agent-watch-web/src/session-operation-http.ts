@@ -421,15 +421,6 @@ export function createSessionOperation(
             : {}),
         })
       }
-      const foldedTodo = sequenceFromPath('todos', 'fold')
-      if (foldedTodo !== null && typeof payload['folded'] === 'boolean') {
-        return ok<SessionOperation, Error>({
-          type: 'todo_fold',
-          sessionId,
-          seq: foldedTodo,
-          folded: payload['folded'],
-        })
-      }
       const retry = sequenceFromPath('permission-denials', 'retry')
       if (retry !== null) {
         return ok<SessionOperation, Error>({

@@ -870,19 +870,6 @@ pub(crate) fn agent_file_from(
     database::agent_file(sessions_dir, session_id, file_id)
 }
 
-pub(crate) fn set_agent_todo_folded_from(
-    sessions_dir: &Path,
-    session_id: &str,
-    seq: i64,
-    folded: bool,
-) -> Result<bool> {
-    database::set_agent_todo_folded(sessions_dir, session_id, seq, folded)
-}
-
-pub(crate) fn set_agent_todo_folded(session_id: &str, seq: i64, folded: bool) -> Result<bool> {
-    set_agent_todo_folded_from(&sessions_dir()?, session_id, seq, folded)
-}
-
 #[cfg(test)]
 pub(crate) fn resolve_agent_todo_from(
     sessions_dir: &Path,

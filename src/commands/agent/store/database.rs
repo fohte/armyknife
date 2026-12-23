@@ -99,7 +99,7 @@ pub(crate) use todos::resolve_agent_todo;
 pub(crate) use todos::{AgentTodo, TodoResolution};
 pub(crate) use todos::{
     add_agent_todo, agent_todos, edit_agent_todo, has_incomplete_todos, lock_agent_todo_resolution,
-    resolve_agent_todo_at, resolve_agent_todo_at_with_reason, set_agent_todo_folded,
+    resolve_agent_todo_at, resolve_agent_todo_at_with_reason,
 };
 pub(crate) use unreported_stop_checks::check_unreported_stop;
 pub(crate) use until_done::{

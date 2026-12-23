@@ -23,7 +23,6 @@ const meta = {
       'Open the preview on a small screen and confirm the action stays visible.',
     resolution: null,
     onResolve: () => Promise.resolve(true),
-    onFold: () => Promise.resolve(true),
   },
 } satisfies Meta<typeof TodoCard>
 
@@ -60,22 +59,6 @@ export const EndedChildTodoCanBeResolvedWithoutAttachments: Story = {
     ...TodoShowsItsChildSession.args,
     sessionEndedAt: '2034-03-19T10:20:00.000Z',
   },
-}
-
-export const TodoIsFoldedForLater: Story = {
-  name: 'A folded to-do shows only its title',
-  args: { folded: true },
-}
-
-export const TodoWasAddedFolded: Story = {
-  name: 'A to-do set later by the session shows who deferred it',
-  args: { folded: true, addedFolded: true },
-}
-
-export const TodoWasAddedFoldedOnPhone: Story = {
-  name: 'The phone shows a session-deferred to-do in two rows',
-  args: { folded: true, addedFolded: true },
-  parameters: { viewport: { defaultViewport: 'mobile1' } },
 }
 
 export const TodoShowsMarkdownDetail: Story = {
@@ -168,10 +151,4 @@ export const TodoTitleShowsCodeAndReferences: Story = {
     ),
   ],
   args: { title: titleWithReferences },
-}
-
-export const FoldedTodoTitleShowsReferencesWithoutLinks: Story = {
-  name: 'A folded to-do cuts its title to one line, with references that are not links',
-  decorators: TodoTitleShowsCodeAndReferences.decorators ?? [],
-  args: { title: titleWithReferences, folded: true },
 }
