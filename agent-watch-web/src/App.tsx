@@ -321,6 +321,7 @@ function AppContent() {
   useAppSessionNavigationEffects({
     isMobile,
     navigableSessions: inboxSort.navigableSessions,
+    inboxSessions,
     navigationRows: inboxSort.navigationRows,
     navigationAnchorRows: inboxSort.navigationAnchorRows,
     sort: inboxSort.sort,

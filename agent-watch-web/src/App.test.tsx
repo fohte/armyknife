@@ -832,6 +832,57 @@ it('opens the session info and the Later menu over a full-width conversation', a
   })
 })
 
+it.each([
+  { where: 'a full-width conversation', showList: false, handled: true },
+  { where: 'the Inbox list', showList: true, handled: false },
+])(
+  'lets E close a session the Inbox filter leaves out on $where: $handled',
+  async ({ showList, handled }) => {
+    renderApp()
+    publishSessions({
+      revision: 1,
+      sessions: [
+        session('session-a', 'First session'),
+        session(
+          'session-b',
+          'Worker project session',
+          'needs_action',
+          8,
+          'worker',
+        ),
+      ],
+    })
+    clickButton('.inbox-filter-open')
+    const filterInput = container.querySelector<HTMLInputElement>(
+      '[aria-label="Inbox filter query"]',
+    )
+    if (filterInput === null) throw new Error('Expected the Inbox filter input')
+    await act(async () => {
+      await userEvent.fill(filterInput, 'project:worker')
+      await userEvent.keyboard('{Enter}')
+    })
+    clickButton('.repository-nav .nav-row-button:has([title="First session"])')
+    if (showList) clickButton('.view-switch-button')
+
+    const events: KeyboardEvent[] = []
+    act(() => {
+      events.push(dispatchKey(window, 'e'))
+    })
+
+    const snapshot = () => ({
+      title: readConversationTitle(),
+      prevented: events.map((event) => event.defaultPrevented),
+      confirming:
+        document.querySelector('.session-close-confirmation') !== null,
+    })
+    expect(snapshot()).toEqual({
+      title: 'First session',
+      prevented: [handled],
+      confirming: handled,
+    })
+  },
+)
+
 it('returns to the Inbox list when the full-width session leaves the list', () => {
   window.history.replaceState(
     null,
