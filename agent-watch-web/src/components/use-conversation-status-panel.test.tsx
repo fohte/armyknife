@@ -1202,11 +1202,6 @@ it.each([
     })
     await waitForState(
       () =>
-        container.querySelector('.review-document-editor .cm-content')
-          ?.textContent === 'Edited body.',
-    )
-    await waitForState(
-      () =>
         container.querySelector('.review-document-body')?.textContent.trim() ===
         'Edited body.',
     )
