@@ -111,6 +111,9 @@ export function AsyncActionFeedbackProvider({
             ...action,
             status: runningStatusFor(action.kind),
           }
+          if (!isAsyncActionRunningStatus(action.status)) {
+            next.restartedAt = Date.now()
+          }
           delete next.error
           delete next.retryable
           delete next.message
@@ -208,6 +211,9 @@ export function AsyncActionFeedbackProvider({
           ...(options.command === undefined
             ? {}
             : { command: options.command }),
+          ...(options.commandMessageText === undefined
+            ? {}
+            : { commandMessageText: options.commandMessageText }),
           ...(options.initialMessage === undefined
             ? {}
             : { initialMessage: options.initialMessage }),

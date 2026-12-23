@@ -1,0 +1,122 @@
+import { describe, expect, it } from 'vitest'
+
+import { codeBlockCommands } from '#components/code-block-commands'
+
+const SHELL_COMMANDS: ReadonlySet<string> = new Set(['echo', 'make', 'ls'])
+
+const lines = (...values: string[]) => values.join('\n')
+
+describe('codeBlockCommands', () => {
+  it.each<{
+    name: string
+    language: string | undefined
+    code: string
+    commands: string[]
+  }>([
+    {
+      name: 'runs only the marked lines of any language, one by one',
+      language: 'text',
+      code: lines('! echo first', 'some output', '$ echo second'),
+      commands: ['echo first', 'echo second'],
+    },
+    {
+      name: 'joins the lines continued by a backslash',
+      language: undefined,
+      code: lines('! echo \\', '  first', '! ls'),
+      commands: [lines('echo \\', '  first'), 'ls'],
+    },
+    {
+      name: 'leaves the output between the prompts of a console block',
+      language: 'console',
+      code: lines('$ ls', 'a.txt', '$ echo done', 'done'),
+      commands: ['ls', 'echo done'],
+    },
+    {
+      name: 'runs a bash block with a heredoc as one script',
+      language: 'bash',
+      code: lines('cat <<EOF', 'first', '', 'EOF', ''),
+      commands: [lines('cat <<EOF', 'first', '', 'EOF')],
+    },
+    ...['sh', 'bash', 'zsh', 'shell', 'console'].map((language) => ({
+      name: `runs a ${language} block whatever it starts with`,
+      language,
+      code: 'unlisted --flag',
+      commands: ['unlisted --flag'],
+    })),
+    ...['text', 'powershell', 'json'].map((language) => ({
+      name: `does not run a ${language} block`,
+      language,
+      code: 'echo first',
+      commands: [],
+    })),
+    {
+      name: 'runs a block without a language that starts with a command',
+      language: undefined,
+      code: lines('# build it', '', 'make build', './done'),
+      commands: [lines('# build it', '', 'make build', './done')],
+    },
+    {
+      name: 'skips the assignments before a command',
+      language: undefined,
+      code: 'FOO=1 BAR="a b" make',
+      commands: ['FOO=1 BAR="a b" make'],
+    },
+    ...['./scripts/run.sh', '../run.sh', '~/bin/run'].map((code) => ({
+      name: `takes the path ${code} as a command`,
+      language: undefined,
+      code,
+      commands: [code],
+    })),
+    ...[
+      './src/a.ts:12',
+      '/usr/bin/env',
+      'error: could not compile',
+      '2026-01-01 INFO started',
+    ].map((code) => ({
+      name: `does not run ${code} without a language`,
+      language: undefined,
+      code,
+      commands: [],
+    })),
+    {
+      name: 'does not run blank lines and comments',
+      language: 'sh',
+      code: lines('# nothing to do', '', '! # nor here'),
+      commands: [],
+    },
+    {
+      name: 'does not run a shell block of comments only',
+      language: 'bash',
+      code: lines('# nothing to do', ''),
+      commands: [],
+    },
+  ])('$name', ({ language, code, commands }) => {
+    expect(codeBlockCommands(code, language, SHELL_COMMANDS)).toEqual(commands)
+  })
+
+  it.each([
+    {
+      name: 'a block without a language has no command',
+      language: undefined,
+      code: 'echo first',
+      commands: [],
+    },
+    {
+      name: 'a shell block is run',
+      language: 'sh',
+      code: 'echo first',
+      commands: ['echo first'],
+    },
+    {
+      name: 'a marked line is run',
+      language: undefined,
+      code: '! echo first',
+      commands: ['echo first'],
+    },
+  ])(
+    'before the list of the commands is read, $name',
+    ({ language, code, commands }) => {
+      expect(codeBlockCommands(code, language, null)).toEqual(commands)
+    },
+  )
+})

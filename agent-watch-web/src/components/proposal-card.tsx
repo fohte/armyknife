@@ -13,6 +13,7 @@ import { belongsToAnotherControl } from '#components/belongs-to-another-control'
 import { numberShortcutChoice } from '#components/conversation-keyboard'
 import { ConversationParentLink } from '#components/conversation-parent-link'
 import { FileDropIndicator } from '#components/file-drop-indicator'
+import { WithoutMarkdownCommands } from '#components/markdown-command-context'
 import { MarkdownMessage } from '#components/markdown-message'
 import { useSessionConversationKeyboardActive } from '#components/session-conversation-keyboard-context'
 import type { EncodedAttachment } from '#components/use-attachments'
@@ -366,12 +367,14 @@ export function ProposalCard({
         ))}
       </div>
       {latestAnswer?.comment != null ? (
-        <MarkdownMessage
-          className="chat-proposal-answer-comment"
-          {...(imageSources === undefined ? {} : { imageSources })}
-        >
-          {latestAnswer.comment}
-        </MarkdownMessage>
+        <WithoutMarkdownCommands>
+          <MarkdownMessage
+            className="chat-proposal-answer-comment"
+            {...(imageSources === undefined ? {} : { imageSources })}
+          >
+            {latestAnswer.comment}
+          </MarkdownMessage>
+        </WithoutMarkdownCommands>
       ) : (
         <>
           <label

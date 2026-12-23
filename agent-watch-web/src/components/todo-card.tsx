@@ -12,6 +12,7 @@ import {
 import { CollapsibleText } from '#components/collapsible-text'
 import { ConversationParentLink } from '#components/conversation-parent-link'
 import { FileDropIndicator } from '#components/file-drop-indicator'
+import { WithoutMarkdownCommands } from '#components/markdown-command-context'
 import { MarkdownMessage } from '#components/markdown-message'
 import type { EncodedAttachment } from '#components/use-attachments'
 import { useAttachments } from '#components/use-attachments'
@@ -233,12 +234,14 @@ export function TodoCard({
         />
         <h3>{title}</h3>
         {completionComment !== '' ? (
-          <MarkdownMessage
-            className="chat-todo-completed-comment"
-            {...(imageSources === undefined ? {} : { imageSources })}
-          >
-            {completionComment}
-          </MarkdownMessage>
+          <WithoutMarkdownCommands>
+            <MarkdownMessage
+              className="chat-todo-completed-comment"
+              {...(imageSources === undefined ? {} : { imageSources })}
+            >
+              {completionComment}
+            </MarkdownMessage>
+          </WithoutMarkdownCommands>
         ) : null}
         {resolution === null && canAttach ? (
           <AttachmentPreviewList attachments={attachmentState.attachments} />

@@ -70,6 +70,10 @@ export type AsyncAction = {
     | 'work_type'
   status: AsyncActionStatus
   command?: string
+  // The message the command is written in.
+  commandMessageText?: string
+  // When the action was retried.
+  restartedAt?: number
   initialMessage?: string
   engine?: SessionEngine
   repo?: string
@@ -129,6 +133,7 @@ export type AsyncActionOutcome =
       status: 'commandFailed'
       exitCode?: number
       error?: string
+      retryable?: boolean
       commandOutputIndex?: number
     }
   | { status: 'merged' | 'alreadyMerged' | 'queued'; message?: string }
@@ -173,6 +178,7 @@ type StartAsyncActionBaseOptions = {
   sessionId: string
   sessionTitle: string
   command?: string
+  commandMessageText?: string
   initialMessage?: string
   engine?: SessionEngine
   repo?: string

@@ -465,7 +465,7 @@ it('does not answer a single-choice question when copying code from its label', 
     copyCommandCalls: 0,
     copyButtonNestedInChoice: false,
     selected: 'false',
-    copied: '✓ Copied',
+    copied: 'Copied',
   })
 })
 
@@ -530,7 +530,7 @@ it('copies code in a single-choice description without answering the question', 
     answerCalls: [],
     clipboardCalls: 1,
     copyCommandCalls: 0,
-    copied: '✓ Copied',
+    copied: 'Copied',
     selected: 'false',
   })
 })

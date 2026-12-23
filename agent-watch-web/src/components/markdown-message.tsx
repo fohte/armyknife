@@ -1,14 +1,6 @@
 import '#components/markdown-message.css'
 
-import {
-  Children,
-  createContext,
-  isValidElement,
-  memo,
-  type ReactNode,
-  useContext,
-  useEffect,
-} from 'react'
+import { createContext, memo, useContext, useEffect } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
@@ -49,6 +41,7 @@ import { findSessionIds } from '#components/markdown-references'
 import { useMarkdownSessionLinks } from '#components/markdown-session-links'
 import { rehypeHighlightLines } from '#components/rehype-highlight-lines'
 import { remarkMarkdownDetails } from '#components/remark-markdown-details'
+import { RunnableCodeBlock } from '#components/runnable-code-block'
 import { SyntaxCodeBlock } from '#components/syntax-code-block'
 import { unwrapTaggedMessage } from '#components/unwrap-tagged-message'
 import { type LineRange, parseFileReference } from '#file-reference'
@@ -141,29 +134,9 @@ type MarkdownMessageProps = {
   highlightedLines?: LineRange | null
 }
 
-function textContent(value: ReactNode): string | undefined {
-  if (typeof value === 'string') return value
-  const parts = Children.toArray(value).map((child) => {
-    if (typeof child === 'string' || typeof child === 'number')
-      return String(child)
-    if (isValidElement<{ children?: ReactNode }>(child)) {
-      return textContent(child.props.children) ?? ''
-    }
-    return ''
-  })
-  return parts.length === 0 ? undefined : parts.join('')
-}
-
 function inlineBangCommand(code: string): string | null {
   const command = code.startsWith('! ') ? code.slice(2).trim() : ''
   return command.length === 0 ? null : command
-}
-
-function blockBangCommands(code: string): string[] {
-  return code.split(/\r?\n/).flatMap((line) => {
-    const command = line.startsWith('! ') ? line.slice(2).trim() : ''
-    return command.length === 0 ? [] : [command]
-  })
 }
 
 const MarkdownCode: NonNullable<Components['code']> = ({ node, ...props }) => {
@@ -186,15 +159,25 @@ const MarkdownCode: NonNullable<Components['code']> = ({ node, ...props }) => {
       {text === null ? children : linkInlineCode(text)}
     </code>
   )
-  const code =
-    isCodeBlock && text !== null ? (
+  if (isCodeBlock && text !== null) {
+    return commandContext === undefined ? (
       <SyntaxCodeBlock
         code={text}
         language={language ?? 'text'}
         {...linkCodeBlock(text)}
         copyable
       />
-    ) : fileReference === null ? (
+    ) : (
+      <RunnableCodeBlock
+        code={text}
+        language={language}
+        {...linkCodeBlock(text)}
+        context={commandContext}
+      />
+    )
+  }
+  const code =
+    fileReference === null ? (
       inlineCode
     ) : (
       <FileLink reference={fileReference}>{inlineCode}</FileLink>
@@ -206,7 +189,7 @@ const MarkdownCode: NonNullable<Components['code']> = ({ node, ...props }) => {
     <span className="bang-command-inline">
       {code}
       <BangCommandActions
-        commands={[command]}
+        command={command}
         messageText={commandContext.messageText}
         sessionTitle={commandContext.sessionTitle}
         {...(mobile === undefined ? {} : { mobile })}
@@ -222,36 +205,9 @@ const MarkdownCode: NonNullable<Components['code']> = ({ node, ...props }) => {
   )
 }
 
-const MarkdownPre: NonNullable<Components['pre']> = ({ children }) => {
-  const { commandContext, mobile } = useContext(MarkdownComponentContext)
-  const codeText = Children.toArray(children).flatMap((child) => {
-    if (!isValidElement<{ children?: ReactNode }>(child)) return []
-    return [textContent(child.props.children)]
-  })[0]
-  const commands = codeText === undefined ? [] : blockBangCommands(codeText)
-  const codeBlock = (
-    <CodeBlockContext.Provider value>{children}</CodeBlockContext.Provider>
-  )
-  if (commandContext === undefined || commands.length === 0) return codeBlock
-  return (
-    <div className="markdown-code-block">
-      {codeBlock}
-      <BangCommandActions
-        commands={commands}
-        messageText={commandContext.messageText}
-        sessionTitle={commandContext.sessionTitle}
-        {...(mobile === undefined ? {} : { mobile })}
-        {...(commandContext.onCommandExecuted === undefined
-          ? {}
-          : { onCommandExecuted: commandContext.onCommandExecuted })}
-        {...(commandContext.onCommandStarted === undefined
-          ? {}
-          : { onCommandStarted: commandContext.onCommandStarted })}
-        sessionId={commandContext.sessionId}
-      />
-    </div>
-  )
-}
+const MarkdownPre: NonNullable<Components['pre']> = ({ children }) => (
+  <CodeBlockContext.Provider value>{children}</CodeBlockContext.Provider>
+)
 
 const MarkdownParagraph: NonNullable<Components['p']> = ({ children }) => (
   <span>{children}</span>
