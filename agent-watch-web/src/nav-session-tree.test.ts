@@ -274,3 +274,12 @@ describe('the open session', () => {
     ])
   })
 })
+
+it('sorts a category it does not know with Done', () => {
+  const rows = build([
+    session('unknown', { category: 'sample_category' }),
+    session('working', { elapsedSeconds: 60 }),
+  ])
+
+  expect(outline(rows)).toEqual(['▾ garden 0', '  working', '  unknown'])
+})

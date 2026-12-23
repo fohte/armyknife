@@ -111,13 +111,9 @@ function withDesktopLayout(
             ariaLabel: 'Command K',
           }}
           needsActionCount={5}
-          savedViews={[]}
-          selectedSavedViewId={null}
           sessions={[desktopNavStarredSession]}
           folds={noNavFolds}
           onViewChange={() => undefined}
-          onSelectSavedView={() => undefined}
-          onDeleteSavedView={() => undefined}
           onSelectSession={() => undefined}
           onOpenPalette={() => undefined}
           activityCount={count}
@@ -328,13 +324,9 @@ function withPhoneNavigation(activityCount: number, activityFailed: boolean) {
             ariaLabel: 'Command K',
           }}
           needsActionCount={3}
-          savedViews={[]}
-          selectedSavedViewId={null}
           sessions={[phoneSheetStarredSession, phoneSheetPmSession]}
           folds={noNavFolds}
           onViewChange={() => undefined}
-          onSelectSavedView={() => undefined}
-          onDeleteSavedView={() => undefined}
           onSelectSession={() => undefined}
           onOpenPalette={() => undefined}
           isMobile

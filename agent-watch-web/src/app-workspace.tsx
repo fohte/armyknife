@@ -72,8 +72,7 @@ export function AppWorkspace({
     onSaveViewOpenChange: savedViews.setSaveViewOpen,
     onSaveViewNameChange: savedViews.setSaveViewName,
     onSaveView: savedViews.saveView,
-    savedViews: savedViews.savedViewsForNav,
-    selectedSavedViewId: savedViews.activeSavedViewId,
+    savedViews: savedViews.savedViewSummaries,
     onSelectSavedView: actions.selectInboxSavedView,
     onDeleteSavedView: savedViews.deleteView,
     showAllInProgress: state.showAllInProgress,
@@ -123,8 +122,6 @@ export function AppWorkspace({
       isMobile={state.isMobile}
       paletteShortcut={paletteShortcut}
       needsActionCount={state.needsActionCount}
-      savedViews={savedViews.savedViewsForNav}
-      selectedSavedViewId={savedViews.activeSavedViewId}
       sessions={state.sessions}
       openSession={openSession}
       folds={navFolds}
@@ -136,8 +133,6 @@ export function AppWorkspace({
         }))
         actions.closeMobileNav()
       }}
-      onSelectSavedView={actions.selectSavedViewFromNavigation}
-      onDeleteSavedView={savedViews.deleteView}
       onSelectSession={actions.openSessionFromNavigation}
       onOpenPalette={actions.openMobilePalette}
       onNewSession={() => {

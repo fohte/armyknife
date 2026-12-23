@@ -62,20 +62,11 @@ export function useAppNavigationActions({
     [isMobile, navigate, savedViews.selectView, setInboxFilterQuery],
   )
 
-  const selectSavedViewFromNavigation = useCallback(
-    (id: string) => {
-      closeMobileNav()
-      selectInboxSavedView(id)
-    },
-    [closeMobileNav, selectInboxSavedView],
-  )
-
   return {
     closeMobileNav,
     openMobilePalette,
     openSessionFromNavigation,
     openMessageFromNavigation,
     selectInboxSavedView,
-    selectSavedViewFromNavigation,
   }
 }

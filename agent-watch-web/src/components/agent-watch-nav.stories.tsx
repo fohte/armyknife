@@ -51,14 +51,10 @@ const meta = {
       ariaLabel: 'Command K',
     },
     needsActionCount: 3,
-    savedViews: [],
-    selectedSavedViewId: null,
     sessions: [starredSession, childSession],
     openSession: starredSession,
     folds: noNavFolds,
     onViewChange: () => undefined,
-    onSelectSavedView: () => undefined,
-    onDeleteSavedView: () => undefined,
     onSelectSession: () => undefined,
     onOpenPalette: () => undefined,
     onNewSession: () => undefined,
@@ -135,42 +131,4 @@ export const PhoneDrawerShowsFailedActivity: Story = {
 export const InboxIsCollapsed: Story = {
   name: 'The Inbox toggle is highlighted while the Inbox is collapsed',
   args: { inboxCollapsed: true },
-}
-
-export const SavedViewsShowCountsAndStatusColors: Story = {
-  name: 'Saved views scroll above Starred with their counts in status colors',
-  args: {
-    savedViews: [
-      {
-        id: 'reviews',
-        name: 'Sample reviews',
-        query: 'project:sample-project kind:review',
-        count: 3,
-        countTone: 'needs-action',
-      },
-      {
-        id: 'errors',
-        name: 'Errors',
-        query: 'kind:error',
-        count: 1,
-        countTone: 'error',
-      },
-    ],
-  },
-}
-
-export const AViewIsSelected: Story = {
-  name: 'The selected saved view is highlighted in the navigation',
-  args: {
-    savedViews: [
-      {
-        id: 'reviews',
-        name: 'Sample reviews',
-        query: 'project:sample-project kind:review',
-        count: 3,
-        countTone: 'needs-action',
-      },
-    ],
-    selectedSavedViewId: 'reviews',
-  },
 }

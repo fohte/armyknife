@@ -125,7 +125,8 @@ function buildRoots(
     node.children.forEach(summarize)
     const age = node.ghost ? Infinity : ageSeconds(node.session)
     node.rank = Math.min(
-      CATEGORY_RANK[node.session.category],
+      // A category this build does not know sorts with Done.
+      CATEGORY_RANK[node.session.category] ?? CATEGORY_RANK.done,
       ...node.children.map((child) => child.rank),
     )
     node.age = Math.min(age, ...node.children.map((child) => child.age))

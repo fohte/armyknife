@@ -58,7 +58,6 @@ function ProjectionProbe({ nowMs }: { nowMs: number }) {
     selectedId: null,
     setShowAllInProgress,
     setShowAllWaiting,
-    view: 'board',
     setError,
   })
   projectedByTime.set(nowMs, projection.sessionsWithElapsedTime)

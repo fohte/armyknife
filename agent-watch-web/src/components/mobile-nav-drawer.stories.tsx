@@ -39,21 +39,9 @@ function createNavigation(sessionCount: number, waiting = false) {
         ariaLabel: 'Command K',
       }}
       needsActionCount={2}
-      savedViews={[
-        {
-          id: 'reviews',
-          name: 'Sample reviews',
-          query: 'project:sample kind:review',
-          count: 2,
-          countTone: 'needs-action',
-        },
-      ]}
-      selectedSavedViewId={null}
       sessions={sessions}
       folds={noNavFolds}
       onViewChange={() => undefined}
-      onSelectSavedView={() => undefined}
-      onDeleteSavedView={() => undefined}
       onSelectSession={() => undefined}
       onOpenPalette={() => undefined}
     />

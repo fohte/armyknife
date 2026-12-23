@@ -155,7 +155,6 @@ function AppContent() {
     selectedId,
     setShowAllInProgress,
     setShowAllWaiting,
-    view,
     setError,
   })
   const {
@@ -272,7 +271,6 @@ function AppContent() {
     openSessionFromNavigation,
     openMessageFromNavigation,
     selectInboxSavedView,
-    selectSavedViewFromNavigation,
   } = useAppNavigationActions({
     isMobile,
     navigate,
@@ -446,7 +444,6 @@ function AppContent() {
               toggleStatusPanel,
               toggleToday,
               selectInboxSavedView,
-              selectSavedViewFromNavigation,
               setSelectedInboxRow,
               openSessionFromNavigation,
               openMessageFromNavigation,
