@@ -245,31 +245,29 @@ const meta = {
     onCardEditingChange: () => undefined,
   },
   decorators: [
-    (Story, { args, parameters }) => (
-      <div
-        className={args.isMobile ? 'story-mobile-layout' : undefined}
-        data-layout={args.isMobile ? 'mobile' : 'desktop'}
-        style={{
-          width: args.isMobile
-            ? '390px'
-            : parameters['isNarrow'] === true
-              ? '440px'
-              : '760px',
-          height: args.isMobile
-            ? '844px'
-            : parameters['isNarrow'] === true
-              ? '760px'
-              : '440px',
-          position: 'relative',
-          display: 'flex',
-          flexDirection: 'column',
-          justifyContent: 'flex-end',
-          background: 'var(--aw-bg-app)',
-        }}
-      >
-        <Story />
-      </div>
-    ),
+    (Story, { args, parameters }) => {
+      const frame = args.isMobile
+        ? { width: '390px', height: '844px' }
+        : parameters['isNarrow'] === true
+          ? { width: '440px', height: '760px' }
+          : { width: '760px', height: '440px' }
+      return (
+        <div
+          className={args.isMobile ? 'story-mobile-layout' : undefined}
+          data-layout={args.isMobile ? 'mobile' : 'desktop'}
+          style={{
+            ...frame,
+            position: 'relative',
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'flex-end',
+            background: 'var(--aw-bg-app)',
+          }}
+        >
+          <Story />
+        </div>
+      )
+    },
   ],
 } satisfies Meta<typeof PendingCards>
 

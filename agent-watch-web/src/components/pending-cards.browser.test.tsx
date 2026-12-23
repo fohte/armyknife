@@ -2,7 +2,7 @@ import '#index.css'
 
 import { act, type ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
@@ -1622,7 +1622,9 @@ function getTitleRows() {
         return baseline
       })
       return {
-        cut: title.scrollHeight > title.clientHeight,
+        cut:
+          title.scrollHeight > title.clientHeight ||
+          title.scrollWidth > title.clientWidth,
         lines: lines > 2 ? 'more than 2' : lines,
         alignedToFirstLine: new Set(baselines).size === 1,
       }
@@ -1630,18 +1632,43 @@ function getTitleRows() {
   )
 }
 
+const unbrokenTitle = `https://example.com/${'sample'.repeat(30)}`
+
 it.each([
-  { name: 'a narrow desktop list', width: 440, isMobile: false },
-  { name: 'the phone sheet', width: 390, isMobile: true },
+  {
+    name: 'words in a narrow desktop list',
+    title: longTitle,
+    width: 440,
+    isMobile: false,
+  },
+  {
+    name: 'a URL in a narrow desktop list',
+    title: unbrokenTitle,
+    width: 440,
+    isMobile: false,
+  },
+  {
+    name: 'words in the phone sheet',
+    title: longTitle,
+    width: 390,
+    isMobile: true,
+  },
+  {
+    name: 'a URL in the phone sheet',
+    title: unbrokenTitle,
+    width: 390,
+    isMobile: true,
+  },
 ])(
-  'shows the open title in full and two lines of a closed one in $name',
-  async ({ width, isMobile }) => {
+  'shows the open title in full and two lines of a closed one for $name',
+  async ({ title, width, isMobile }) => {
     const { innerWidth, innerHeight } = window
+    onTestFinished(() => page.viewport(innerWidth, innerHeight))
     await page.viewport(width, 844)
     render(
       props({
         cards: [
-          { ...todo, item: { ...todoItem, title: longTitle } },
+          { ...todo, item: { ...todoItem, title } },
           {
             ...todo,
             item: {
@@ -1649,7 +1676,7 @@ it.each([
               seq: 8,
               folded: true,
               addedFolded: true,
-              title: longTitle,
+              title,
             },
           },
         ],
@@ -1662,7 +1689,6 @@ it.each([
       { cut: false, lines: 'more than 2', alignedToFirstLine: true },
       { cut: true, lines: 2, alignedToFirstLine: true },
     ])
-    await page.viewport(innerWidth, innerHeight)
   },
 )
 
