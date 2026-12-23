@@ -129,13 +129,15 @@ impl Lookup {
         lookup
     }
 
-    /// Changes requested on an approval target count only when requested after
-    /// `registered_at`: the review stands until its author reviews again, even
-    /// once it has been addressed.
+    /// Changes requested count on an approval target, and on a merge target
+    /// listed in `created_pr_urls`, the pull requests the waiting session
+    /// created. They count only when requested after `registered_at`: the review
+    /// stands until its author reviews again, even once it has been addressed.
     pub(super) fn progress(
         &self,
         target: &WaitTarget,
         registered_at: Option<DateTime<Utc>>,
+        created_pr_urls: &[String],
     ) -> Progress {
         if let WaitTarget::TqTask { number } = target {
             return match self.tasks.get(number) {
@@ -159,17 +161,27 @@ impl Lookup {
             (_, IssueOrPrState::Merged) => Progress::Merged,
             (_, IssueOrPrState::Closed) => Progress::ClosedWithoutMerging,
             (WaitTarget::PullRequestApproval { .. }, _) if item.approved => Progress::Approved,
-            (WaitTarget::PullRequestApproval { .. }, _)
-                if item
-                    .changes_requested_at
-                    .zip(registered_at)
-                    .is_some_and(|(requested, registered)| requested > registered) =>
+            _ if item
+                .changes_requested_at
+                .zip(registered_at)
+                .is_some_and(|(requested, registered)| requested > registered)
+                && ends_on_changes(target, created_pr_urls) =>
             {
                 Progress::ChangesRequested
             }
             _ => Progress::Pending,
         }
     }
+}
+
+fn ends_on_changes(target: &WaitTarget, created_pr_urls: &[String]) -> bool {
+    matches!(target, WaitTarget::PullRequestApproval { .. })
+        // GitHub ignores the case of owners and repositories.
+        || target.pull_request_url().is_some_and(|url| {
+            created_pr_urls
+                .iter()
+                .any(|created| created.eq_ignore_ascii_case(&url))
+        })
 }
 
 #[cfg(test)]
@@ -328,7 +340,7 @@ mod tests {
             ..Lookup::default()
         };
 
-        assert_eq!(lookup.progress(&target, None), expected);
+        assert_eq!(lookup.progress(&target, None, &[]), expected);
     }
 
     fn at(second: i64) -> DateTime<Utc> {
@@ -342,6 +354,7 @@ mod tests {
         IssueOrPrState::Open,
         false,
         Some(9),
+        &[],
         Progress::ChangesRequested
     )]
     #[case::before_registration(
@@ -349,6 +362,7 @@ mod tests {
         IssueOrPrState::Open,
         false,
         Some(11),
+        &[],
         Progress::Pending
     )]
     #[case::unknown_registration(
@@ -356,13 +370,47 @@ mod tests {
         IssueOrPrState::Open,
         false,
         None,
+        &[],
         Progress::Pending
     )]
-    #[case::merge_wait(
+    #[case::own_merge_wait(
         merge_target(1),
         IssueOrPrState::Open,
         false,
         Some(9),
+        &["https://github.com/example-org/sample/pull/1"],
+        Progress::ChangesRequested
+    )]
+    #[case::own_merge_wait_in_another_case(
+        merge_target(1),
+        IssueOrPrState::Open,
+        false,
+        Some(9),
+        &["https://github.com/Example-Org/Sample/pull/1"],
+        Progress::ChangesRequested
+    )]
+    #[case::merge_wait_on_anothers_pull_request(
+        merge_target(1),
+        IssueOrPrState::Open,
+        false,
+        Some(9),
+        &["https://github.com/example-org/sample/pull/10"],
+        Progress::Pending
+    )]
+    #[case::own_merge_wait_before_registration(
+        merge_target(1),
+        IssueOrPrState::Open,
+        false,
+        Some(11),
+        &["https://github.com/example-org/sample/pull/1"],
+        Progress::Pending
+    )]
+    #[case::own_merge_wait_without_registration(
+        merge_target(1),
+        IssueOrPrState::Open,
+        false,
+        None,
+        &["https://github.com/example-org/sample/pull/1"],
         Progress::Pending
     )]
     #[case::approved_wins(
@@ -370,6 +418,7 @@ mod tests {
         IssueOrPrState::Open,
         true,
         Some(9),
+        &[],
         Progress::Approved
     )]
     #[case::merged_wins(
@@ -377,6 +426,7 @@ mod tests {
         IssueOrPrState::Merged,
         false,
         Some(9),
+        &[],
         Progress::Merged
     )]
     #[case::closed_wins(
@@ -384,6 +434,7 @@ mod tests {
         IssueOrPrState::Closed,
         false,
         Some(9),
+        &[],
         Progress::ClosedWithoutMerging
     )]
     fn judges_requested_changes(
@@ -391,6 +442,7 @@ mod tests {
         #[case] state: IssueOrPrState,
         #[case] approved: bool,
         #[case] registered_at: Option<i64>,
+        #[case] created: &[&str],
         #[case] expected: Progress,
     ) {
         let item = changes_requested_pull_request(at(10)).map(|item| IssueOrPrProgress {
@@ -403,7 +455,12 @@ mod tests {
             ..Lookup::default()
         };
 
-        assert_eq!(lookup.progress(&target, registered_at.map(at)), expected);
+        let created = created.iter().map(ToString::to_string).collect::<Vec<_>>();
+
+        assert_eq!(
+            lookup.progress(&target, registered_at.map(at), &created),
+            expected
+        );
     }
 
     #[rstest]
@@ -421,7 +478,7 @@ mod tests {
         };
 
         assert_eq!(
-            lookup.progress(&WaitTarget::TqTask { number: 1 }, None),
+            lookup.progress(&WaitTarget::TqTask { number: 1 }, None, &[]),
             expected
         );
     }

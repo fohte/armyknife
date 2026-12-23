@@ -95,7 +95,7 @@ pub(super) async fn check_waits(
         let id = session.session_id.as_str();
         let progress = targets
             .iter()
-            .map(|target| lookup.progress(target, status.set_at))
+            .map(|target| lookup.progress(target, status.set_at, &session.created_pr_urls))
             .collect::<Vec<_>>();
         let pending = || {
             Checked::Pending(
@@ -387,6 +387,63 @@ mod tests {
                 checked: outcome(Checked::Notified),
                 messages: vec![message.to_string()],
                 status: Some(waits(true)),
+            },
+        );
+    }
+
+    /// Waits for `#2`, still pending, and `#4`, with changes requested at the
+    /// Unix epoch, having created `#<created>`.
+    fn merge_waiting(created: u64, set_at: Option<i64>, notified: bool) -> Session {
+        let set_at = set_at.map(|second| DateTime::UNIX_EPOCH + TimeDelta::seconds(second));
+        Session {
+            created_pr_urls: vec![format!(
+                "https://github.com/example-org/sample/pull/{created}"
+            )],
+            ..session(
+                SessionStatus::Stopped,
+                AgentStatus {
+                    set_at,
+                    ..status(&[2, 4], notified)
+                },
+            )
+        }
+    }
+
+    #[tokio::test]
+    async fn resumes_the_author_of_a_merge_wait_once_changes_are_requested() {
+        let waiting = merge_waiting(4, Some(-1), false);
+        let message = indoc! {"
+            <armyknife-wait-settled>
+            Your wait is over: example-org/sample#2 still pending, example-org/sample#4 changes requested.
+            Your note: waiting for the sample
+            Some of it will not settle as things stand, so decide how to proceed.
+            </armyknife-wait-settled>"};
+
+        assert_eq!(
+            run(&waiting, &waiting, false).await,
+            Run {
+                checked: outcome(Checked::Notified),
+                messages: vec![message.to_string()],
+                status: merge_waiting(4, Some(-1), true).agent_status,
+            },
+        );
+    }
+
+    #[rstest]
+    #[case::anothers_pull_request(merge_waiting(2, Some(-1), false))]
+    #[case::requested_before_the_wait(merge_waiting(4, Some(1), false))]
+    #[case::unknown_registration(merge_waiting(4, None, false))]
+    #[tokio::test]
+    async fn keeps_a_merge_wait_despite_requested_changes(#[case] waiting: Session) {
+        let urls =
+            [2, 4].map(|number| format!("https://github.com/example-org/sample/pull/{number}"));
+
+        assert_eq!(
+            run(&waiting, &waiting, false).await,
+            Run {
+                checked: outcome(Checked::Pending(urls.to_vec())),
+                messages: Vec::new(),
+                status: waiting.agent_status.clone(),
             },
         );
     }

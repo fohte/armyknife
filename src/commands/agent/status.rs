@@ -30,7 +30,9 @@ pub struct SetArgs {
 
     /// Resume this session once the target settles: a pull request is merged, an issue
     /// closed or a tq task completed. Takes `owner/repo#123`, a GitHub pull request or
-    /// issue URL, or `tq-123`; repeat to wait for all of several
+    /// issue URL, or `tq-123`; repeat to wait for all of several. For a pull request this
+    /// session created with `a ai pr-draft submit`, the session is also resumed when changes
+    /// are requested after this command
     #[arg(long, value_name = "TARGET")]
     pub until: Vec<String>,
 
@@ -92,7 +94,11 @@ async fn set(
             args.kind,
             waiting_kind_names(agent_config),
         );
-        let (targets, notice) = targets::resolve(&args.until, &args.until_approved, source).await?;
+        let created_pr_urls = store::load_session_from(&sessions_dir, &session_id)?
+            .map(|session| session.created_pr_urls)
+            .unwrap_or_default();
+        let (targets, notice) =
+            targets::resolve(&args.until, &args.until_approved, &created_pr_urls, source).await?;
         changes_notice = notice;
         Some(AgentWait {
             targets,
@@ -551,6 +557,38 @@ mod tests {
     }
 
     #[rstest]
+    #[case::own_pull_request(
+        &["https://github.com/example-org/sample/pull/3"],
+        Some(
+            "Changes are already requested on example-org/sample#3. This wait does not end for changes requested before it was registered, so if they are not addressed yet, address them now instead of waiting."
+        )
+    )]
+    #[case::anothers_pull_request(&[], None)]
+    #[tokio::test]
+    async fn tells_the_author_about_changes_standing_on_a_merge_wait(
+        calling_session_home: TempDir,
+        #[case] created: &[&str],
+        #[case] notice: Option<&str>,
+    ) {
+        let mut calling_session = session("calling-session", Engine::Claude);
+        calling_session.created_pr_urls = created.iter().map(ToString::to_string).collect();
+        store::save_session_to(&sessions_dir_in(&calling_session_home), &calling_session)
+            .expect("session should save");
+        let note = "waiting for a merge";
+
+        let actual = set_in(
+            &calling_session_home,
+            &set_args("wait", note, &["example-org/sample#3"]),
+        )
+        .await;
+
+        assert_eq!(
+            actual,
+            (Ok(notice.map(str::to_string)), saved("wait", note, &[3])),
+        );
+    }
+
+    #[rstest]
     #[tokio::test]
     async fn tells_the_session_about_changes_already_requested(calling_session_home: TempDir) {
         let todo = store::add_agent_todo_in(
@@ -584,7 +622,7 @@ mod tests {
             actual,
             (
                 Ok(Some(format!(
-                    "Changes are already requested on example-org/sample#3. This wait will not resume the session for them until a newer review approves or requests changes, so if they are not addressed yet, address them now instead of waiting.\nThis session stays in the user's needs-attention list while these remain open: todo {todo}. Withdraw any that were raised only for this wait (`a agent proposal withdraw <seq>` / `a agent todo withdraw <seq>`)."
+                    "Changes are already requested on example-org/sample#3. This wait does not end for changes requested before it was registered, so if they are not addressed yet, address them now instead of waiting.\nThis session stays in the user's needs-attention list while these remain open: todo {todo}. Withdraw any that were raised only for this wait (`a agent proposal withdraw <seq>` / `a agent todo withdraw <seq>`)."
                 ))),
                 status,
             ),
