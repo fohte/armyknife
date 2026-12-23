@@ -10,6 +10,7 @@ import {
   INBOX_FILTER_FIELDS,
   type InboxFilter,
   type InboxFilterKey,
+  normalizeInboxFilterValue,
 } from '#inbox-filter'
 
 type InboxFilterBarProps = {
@@ -70,8 +71,8 @@ export function InboxFilterBar({
               const label = field?.label ?? filter.key
               const values = filter.values
                 .map((value) =>
-                  filter.key === 'task' && !value.startsWith('#')
-                    ? `#${value}`
+                  filter.key === 'task'
+                    ? `tq-${normalizeInboxFilterValue('task', value)}`
                     : value,
                 )
                 .join(', ')

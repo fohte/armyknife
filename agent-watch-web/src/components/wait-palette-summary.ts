@@ -5,7 +5,7 @@ function selectedCondition(candidate: WaitCandidate) {
     case 'task':
       return candidate.number === undefined
         ? `${candidate.title} is closed`
-        : `tq #${String(candidate.number)} is closed`
+        : `tq-${String(candidate.number)} is closed`
     case 'pull-request':
       return candidate.number === undefined
         ? `${candidate.title} is merged`
@@ -18,7 +18,7 @@ function selectedCondition(candidate: WaitCandidate) {
       const task = candidate.sessionDetails?.task
       return task === null || task === undefined
         ? `the tq task for session “${candidate.title}” is closed`
-        : `tq #${String(task.number)} is closed`
+        : `tq-${String(task.number)} is closed`
     }
   }
 }
@@ -40,7 +40,7 @@ export function savedBlockersSentence(
   linkedSessionCount: number,
 ) {
   const taskReference =
-    task.number === undefined ? 'its tq task' : `tq #${String(task.number)}`
+    task.number === undefined ? 'its tq task' : `tq-${String(task.number)}`
   const sessionDescription =
     linkedSessionCount <= 0
       ? 'every active session on that task goes'

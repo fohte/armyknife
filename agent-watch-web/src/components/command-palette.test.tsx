@@ -215,7 +215,7 @@ it('shows the primary task and the count of other linked tasks for a session', (
     repo: container.querySelector('.session-repo-label')?.textContent,
   })
   expect(snapshot()).toEqual({
-    task: 'P1 #42 Improve notifications +1',
+    task: 'P1 tq-42 Improve notifications +1',
     repo: 'example/web-app',
   })
 })
@@ -366,7 +366,7 @@ it.each([
 )
 
 it.each([
-  ['task', '#notification', '#', '#42 Improve notifications'],
+  ['task', '#notification', '#', 'tq-42 Improve notifications'],
   ['project', '@notification', '▤', 'notification refresh'],
   ['command', '>Switch to Board', '›', 'Switch to Board'],
 ] as const)(
@@ -413,7 +413,7 @@ it('adds the task number to result rows but not action headings', async () => {
   expect(
     container.querySelector('.command-palette-item-heading strong')
       ?.textContent,
-  ).toBe('#42 Improve notifications')
+  ).toBe('tq-42 Improve notifications')
 
   await act(async () => {
     await userEvent.keyboard('{ArrowRight}')
@@ -687,7 +687,7 @@ it('matches a session by branch name and renders the shared session row', () => 
   })
   expect(snapshot()).toEqual({
     title: 'Review notification settings',
-    task: 'P1 #42 Improve notifications',
+    task: 'P1 tq-42 Improve notifications',
     repo: 'example/web-app',
     branch: 'feature/sample-change',
   })
@@ -714,7 +714,7 @@ it.each([
       branch: container.querySelector('.session-branch')?.textContent ?? null,
     })
     expect(snapshot()).toEqual({
-      task: 'P1 #42 Improve notifications',
+      task: 'P1 tq-42 Improve notifications',
       repo: 'example/web-app',
       branch: null,
     })
@@ -738,7 +738,7 @@ it('keeps the branch after the task when the repository is blank', () => {
     branch: container.querySelector('.session-branch')?.textContent,
   })
   expect(snapshot()).toEqual({
-    task: 'P1 #42 Improve notifications',
+    task: 'P1 tq-42 Improve notifications',
     repo: '—',
     branch: 'feature/sample-change',
   })
@@ -1028,9 +1028,9 @@ it('keeps the keyboard-selected result when results change under a stationary po
       selected: item.getAttribute('aria-selected'),
     })),
   ).toEqual([
-    { title: '#51 First notification task', selected: 'true' },
-    { title: '#52 Second notification task', selected: 'false' },
-    { title: '#53 Third notification task', selected: 'false' },
+    { title: 'tq-51 First notification task', selected: 'true' },
+    { title: 'tq-52 Second notification task', selected: 'false' },
+    { title: 'tq-53 Third notification task', selected: 'false' },
   ])
 })
 

@@ -61,7 +61,7 @@ export function SessionTasksPanel({
       <span className="session-info-row-meta">Primary</span>
     ) : (
       <button
-        aria-label={`Make #${String(task.number)} primary`}
+        aria-label={`Make tq-${String(task.number)} primary`}
         className="session-tasks-panel-primary-action"
         type="button"
         disabled={pendingTaskId !== null}
@@ -76,7 +76,7 @@ export function SessionTasksPanel({
     <>
       <ul className="session-tasks-panel-list" ref={listRef}>
         {[...inProgressTasks, ...visibleCompletedTasks].map((task) => {
-          const title = `#${String(task.number)} ${task.title}`
+          const title = `tq-${String(task.number)} ${task.title}`
           return (
             <li
               key={task.id}

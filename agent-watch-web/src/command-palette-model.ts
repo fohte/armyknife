@@ -1,5 +1,6 @@
 import { Result } from 'neverthrow'
 
+import { searchableTaskNumber } from '#task-reference'
 import type { Session } from '#types'
 
 export type PaletteScope =
@@ -207,7 +208,7 @@ function itemMatches(query: string, item: PaletteItem) {
         item.session.task?.title,
         item.session.task === null
           ? null
-          : `#${String(item.session.task.number)}`,
+          : searchableTaskNumber(query, item.session.task.number),
         item.session.branch,
         item.session.project,
         item.session.repo,
@@ -216,7 +217,7 @@ function itemMatches(query: string, item: PaletteItem) {
       return matches(
         query,
         item.task.title,
-        `#${String(item.task.number)}`,
+        searchableTaskNumber(query, item.task.number),
         ...item.sessions.map((session) => session.repo),
         ...item.sessions.map((session) => session.project),
       )
