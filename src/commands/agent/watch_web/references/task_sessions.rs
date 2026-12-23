@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use anyhow::Context;
 use axum::http::StatusCode;
-use futures_util::future::join_all;
+use futures_util::stream::{self, StreamExt};
 use serde::Serialize;
 
 use super::super::session_enrichment::detected_tq_client;
@@ -84,25 +84,30 @@ async fn fetch<A>(numbers: Vec<u32>, ask: impl Fn(u32) -> A) -> HashMap<u32, Opt
 where
     A: Future<Output = anyhow::Result<Vec<String>>>,
 {
-    let mut answers = HashMap::new();
-    for chunk in numbers.chunks(CONCURRENT_QUERIES) {
-        let asked = join_all(chunk.iter().copied().map(&ask)).await;
-        for (&number, answer) in chunk.iter().zip(asked) {
-            match answer {
-                Ok(session_ids) => {
-                    let task = TaskSessionIds {
-                        number,
-                        session_ids,
-                    };
-                    answers.insert(number, Some(task));
-                }
-                Err(error) => {
-                    tracing::warn!(%error, number, "failed to look up the sessions of a tq task");
-                }
+    let asked = stream::iter(numbers)
+        .map(|number| {
+            let answer = ask(number);
+            async move { (number, answer.await) }
+        })
+        .buffer_unordered(CONCURRENT_QUERIES)
+        .collect::<Vec<_>>()
+        .await;
+    asked
+        .into_iter()
+        .filter_map(|(number, answer)| match answer {
+            Ok(session_ids) => {
+                let task = TaskSessionIds {
+                    number,
+                    session_ids,
+                };
+                Some((number, Some(task)))
             }
-        }
-    }
-    answers
+            Err(error) => {
+                tracing::warn!(%error, number, "failed to look up the sessions of a tq task");
+                None
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -119,18 +124,21 @@ mod tests {
     #[case::with_wait(
         true,
         vec![1, 2, 3, 4, 5],
+        vec!["RECORDED", "unrecorded", "unrecorded"],
         vec![(1, vec!["recorded"]), (2, vec![]), (3, vec![])],
         vec![4, 5],
     )]
-    #[case::without_wait_tq_is_not_asked(false, vec![], vec![], vec![1, 2, 3, 4, 5])]
+    #[case::without_wait_tq_is_not_asked(false, vec![], vec![], vec![], vec![1, 2, 3, 4, 5])]
     #[tokio::test]
     async fn answers_each_task_with_its_recorded_sessions(
         #[case] wait: bool,
         #[case] expected_asked: Vec<u32>,
+        #[case] expected_requested: Vec<&str>,
         #[case] found: Vec<(u32, Vec<&str>)>,
         #[case] failed: Vec<u32>,
     ) {
         let asked = Mutex::new(Vec::new());
+        let requested = Mutex::new(Vec::new());
 
         let answer = lookup(
             &AnswerCache::default(),
@@ -145,7 +153,10 @@ mod tests {
                     _ => Err(anyhow::anyhow!("Task not found")),
                 })
             },
-            |_| std::future::ready(Ok(vec!["recorded".to_string()])),
+            |ids| {
+                *requested.lock().unwrap() = ids;
+                std::future::ready(Ok(vec!["recorded".to_string()]))
+            },
             String::as_str,
         )
         .await;
@@ -158,8 +169,16 @@ mod tests {
             })
             .collect();
         assert_eq!(
-            (answer, asked.into_inner().unwrap()),
-            (Ok(Lookup { found, failed }), expected_asked),
+            (
+                answer,
+                asked.into_inner().unwrap(),
+                requested.into_inner().unwrap(),
+            ),
+            (
+                Ok(Lookup { found, failed }),
+                expected_asked,
+                expected_requested.into_iter().map(str::to_string).collect(),
+            ),
         );
     }
 }
