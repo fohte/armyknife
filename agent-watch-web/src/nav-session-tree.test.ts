@@ -45,6 +45,7 @@ function build(
     collapsedRepositories: new Set(),
     collapsedParents: new Set(),
     expandedMores: new Set(),
+    expandedDelegates: new Set(),
     ...options,
   })
 }
@@ -57,6 +58,9 @@ function outline(repositories: NavRepository[]) {
       const indent = '  '.repeat(row.depth + 1)
       if (row.type === 'more') return `${indent}${String(row.count)} more`
       if (row.type === 'less') return `${indent}Show less`
+      if (row.type === 'delegates') {
+        return `${indent}${row.expanded ? '▾' : '▸'} ${String(row.count)} delegates`
+      }
       const caret = row.hasChildren ? (row.collapsed ? '▸ ' : '▾ ') : ''
       const ended = row.session.category === 'done' ? ' ✓' : ''
       return `${indent}${caret}${row.session.id}${ended}`
@@ -273,6 +277,144 @@ describe('the open session', () => {
       '  parent',
     ])
   })
+})
+
+describe('delegates', () => {
+  const delegate = (id: string, overrides: Partial<Session> = {}) =>
+    session(id, {
+      isDelegate: true,
+      ancestorSessionIds: ['parent'],
+      ...overrides,
+    })
+  const family = [
+    session('parent'),
+    session('handover', {
+      category: 'later',
+      ancestorSessionIds: ['parent'],
+    }),
+    delegate('asking', { category: 'needs_action' }),
+    delegate('working'),
+    delegate('waiting', { category: 'waiting' }),
+    delegate('later', { category: 'later' }),
+    delegate('done', { category: 'done' }),
+    session('hidden-child', { ancestorSessionIds: ['parent', 'working'] }),
+    delegate('asked-for', { category: 'waiting' }),
+    session('asking-grandchild', {
+      category: 'needs_action',
+      ancestorSessionIds: ['parent', 'asked-for'],
+    }),
+    delegate('idle', { elapsedSeconds: 3 * DAY }),
+    session('rootless', { isDelegate: true }),
+  ]
+
+  it.each([
+    {
+      state: 'folded into one row between the other children and N more',
+      open: undefined,
+      expandedDelegates: [],
+      collapsedParents: [],
+      expandedMores: [],
+      expected: [
+        '▾ garden 2',
+        '  ▾ parent',
+        '    ▾ asked-for',
+        '      asking-grandchild',
+        '    asking',
+        '    handover',
+        '    ▸ 4 delegates',
+        '    1 more',
+        '  rootless',
+      ],
+    },
+    {
+      state: 'listed one level deeper once expanded, except the open one',
+      open: 'waiting',
+      expandedDelegates: ['parent'],
+      collapsedParents: [],
+      expandedMores: [],
+      expected: [
+        '▾ garden 2',
+        '  ▾ parent',
+        '    ▾ asked-for',
+        '      asking-grandchild',
+        '    asking',
+        '    waiting',
+        '    handover',
+        '    ▾ 3 delegates',
+        '      ▾ working',
+        '        hidden-child',
+        '      later',
+        '      done ✓',
+        '    1 more',
+        '  rootless',
+      ],
+    },
+    {
+      state: 'kept out of the row by an open descendant',
+      open: 'hidden-child',
+      expandedDelegates: [],
+      collapsedParents: [],
+      expandedMores: [],
+      expected: [
+        '▾ garden 2',
+        '  ▾ parent',
+        '    asking',
+        '    ▾ working',
+        '      hidden-child',
+        '    ▾ asked-for',
+        '      asking-grandchild',
+        '    handover',
+        '    ▸ 3 delegates',
+        '    1 more',
+        '  rootless',
+      ],
+    },
+    {
+      state: 'left ungrouped among the idle sessions of an expanded N more',
+      open: undefined,
+      expandedDelegates: [],
+      collapsedParents: [],
+      expandedMores: ['parent:parent'],
+      expected: [
+        '▾ garden 2',
+        '  ▾ parent',
+        '    ▾ asked-for',
+        '      asking-grandchild',
+        '    asking',
+        '    idle',
+        '    handover',
+        '    ▸ 4 delegates',
+        '    Show less',
+        '  rootless',
+      ],
+    },
+    {
+      state: 'hidden with their collapsed parent',
+      open: undefined,
+      expandedDelegates: ['parent'],
+      collapsedParents: ['parent'],
+      expandedMores: [],
+      expected: ['▾ garden 2', '  ▸ parent', '  rootless'],
+    },
+  ])(
+    'are $state',
+    ({
+      open,
+      expandedDelegates,
+      collapsedParents,
+      expandedMores,
+      expected,
+    }) => {
+      const rows = build(family, {
+        openSession: family.find((item) => item.id === open),
+        expandedDelegates: new Set(expandedDelegates),
+        collapsedParents: new Set(collapsedParents),
+        expandedMores: new Set(expandedMores),
+      })
+
+      expect(outline(rows)).toEqual(expected)
+    },
+  )
 })
 
 it('sorts a category it does not know with Done', () => {

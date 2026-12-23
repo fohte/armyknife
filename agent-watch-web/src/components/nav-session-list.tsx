@@ -119,6 +119,7 @@ export function NavSessionList({
     collapsedRepositories: folds.collapsedRepositories,
     collapsedParents: folds.collapsedParents,
     expandedMores: folds.expandedMores,
+    expandedDelegates: folds.expandedDelegates,
   })
   // The callbacks are new on each render; rows get stable ones so that they
   // stay memoized.
@@ -151,6 +152,29 @@ export function NavSessionList({
         row.session,
         row.depth,
         row.hasChildren ? row.collapsed : undefined,
+      )
+    }
+    if (row.type === 'delegates') {
+      return (
+        <li
+          key={`delegates:${row.parentId}`}
+          className="nav-row nav-more-row"
+          style={depthStyle(row.depth)}
+        >
+          <button
+            type="button"
+            className="nav-row-button"
+            aria-expanded={row.expanded}
+            onClick={() => {
+              folds.toggleDelegates(row.parentId)
+            }}
+          >
+            <span className="nav-row-caret" aria-hidden="true">
+              {row.expanded ? '▾' : '▸'}
+            </span>
+            {`${String(row.count)} ${row.count === 1 ? 'delegate' : 'delegates'}`}
+          </button>
+        </li>
       )
     }
     return (

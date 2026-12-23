@@ -305,6 +305,8 @@ pub(super) async fn session_views<S: SessionSource>(
                 project: resolve_project(parent_project, task_project.map(String::as_str), &repo),
                 parent,
                 has_session_tree: tree_related_session_ids.contains(&session.session_id),
+                is_delegate: session.child_launch == ChildLaunchPermission::Deny
+                    && !session.ancestor_session_ids.is_empty(),
                 ancestor_session_ids: session.ancestor_session_ids.clone(),
                 launch_id: session.launch_id.clone(),
                 pull_request,
