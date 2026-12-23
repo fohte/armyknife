@@ -49,48 +49,44 @@ pub(in crate::commands::agent::watch_web::messages::parser) fn denied_tool_resul
     output: Option<&str>,
 ) -> ToolFailure {
     let output = output.filter(|text| !text.trim().is_empty());
-    let title = match kind {
-        Some("permission-rule")
-            if output.is_some_and(|text| {
-                text.to_ascii_lowercase()
-                    .contains("rejected from watch-web")
-            }) =>
-        {
-            "Denied by you"
+    let (title, reason) = match kind {
+        Some("permission-rule") if output.is_some_and(is_watch_web_rejection) => {
+            ("Denied by you", None)
         }
         Some("permission-rule")
             if output.is_some_and(|text| after_ci(text, "hook error: ").is_some()) =>
         {
-            "Denied by hook"
+            (
+                "Denied by hook",
+                output.and_then(|text| after_ci(text, "hook error: ")),
+            )
         }
-        Some(kind) if kind.starts_with("automode-") => "Denied by auto mode",
-        Some("user-rejected") if output.is_some_and(is_explicit_user_rejection) => "Denied by you",
-        None => denial_title_from_output(output).unwrap_or("Denied"),
-        Some("user-rejected" | "permission-rule") | Some(_) => "Denied",
+        Some(kind) if kind.starts_with("automode-") => (
+            "Denied by auto mode",
+            output.and_then(|text| {
+                if kind == "automode-blocked" {
+                    after_ci(text, "Reason: ").map(|reason| {
+                        reason
+                            .split(" If you have other tasks")
+                            .next()
+                            .unwrap_or(reason)
+                    })
+                } else {
+                    first_non_empty_line(text)
+                }
+            }),
+        ),
+        Some("user-rejected") if output.is_some_and(is_explicit_user_rejection) => (
+            "Denied by you",
+            output.and_then(|text| after_ci(text, "the user said:")),
+        ),
+        None => (
+            denial_title_from_output(output).unwrap_or("Denied"),
+            output.and_then(denial_reason_from_output),
+        ),
+        Some(_) => ("Denied", output.and_then(first_non_empty_line)),
     };
-    let reason = match kind {
-        Some("permission-rule") if title == "Denied by hook" => {
-            output.and_then(|text| after_ci(text, "hook error: "))
-        }
-        Some("permission-rule") if title == "Denied by you" => None,
-        Some("automode-blocked") => output.and_then(|text| {
-            after_ci(text, "Reason: ").map(|reason| {
-                reason
-                    .split(" If you have other tasks")
-                    .next()
-                    .unwrap_or(reason)
-            })
-        }),
-        Some(kind) if kind.starts_with("automode-") => output.and_then(first_non_empty_line),
-        Some("user-rejected") if title == "Denied by you" => {
-            output.and_then(|text| after_ci(text, "the user said:"))
-        }
-        Some("user-rejected") => output.and_then(first_non_empty_line),
-        None => output.and_then(denial_reason_from_output),
-        Some("permission-rule") | Some(_) => output.and_then(first_non_empty_line),
-    }
-    .and_then(first_non_empty_line)
-    .map(str::to_owned);
+    let reason = reason.and_then(first_non_empty_line).map(str::to_owned);
     ToolFailure::Denied {
         title: title.to_owned(),
         reason,
@@ -115,7 +111,13 @@ pub(in crate::commands::agent::watch_web::messages::parser) fn denial_title_from
 
 fn is_explicit_user_rejection(output: &str) -> bool {
     let lower = output.to_ascii_lowercase();
-    lower.contains("the user doesn't want to proceed") || lower.contains("rejected from watch-web")
+    lower.contains("the user doesn't want to proceed") || is_watch_web_rejection(output)
+}
+
+fn is_watch_web_rejection(output: &str) -> bool {
+    output
+        .to_ascii_lowercase()
+        .contains("rejected from watch-web")
 }
 
 fn denial_reason_from_output(output: &str) -> Option<&str> {
@@ -139,11 +141,16 @@ fn denial_reason_from_output(output: &str) -> Option<&str> {
 }
 
 fn script_error_reason(output: &str) -> Option<&str> {
+    last_script_error_body(output).and_then(first_non_empty_line)
+}
+
+pub(in crate::commands::agent::watch_web::messages::parser) fn last_script_error_body(
+    output: &str,
+) -> Option<&str> {
     let lower = output.to_ascii_lowercase();
     let marker = "script error:";
     let start = lower.rfind(marker)? + marker.len();
-    let error = &output[start..];
-    first_non_empty_line(error)
+    Some(&output[start..])
 }
 
 fn trim_codex_denial_suffix(reason: &str) -> &str {
@@ -214,7 +221,7 @@ fn has_error_term(words: &[&str]) -> bool {
         !is_zero_count
             && (matches!(
                 lower.as_str(),
-                "error" | "errors" | "failed" | "fatal" | "panic"
+                "error" | "errors" | "failed" | "fatal" | "panic" | "panicked"
             ) || word.ends_with("Error"))
     })
 }
@@ -385,6 +392,19 @@ mod tests {
             reason: Some("test retry::stops_after_limit ... FAILED".to_string()),
             output: Some(indoc! {r#"test retry::reports_last_error ... ok
                 test retry::stops_after_limit ... FAILED"#}.trim_end().to_string()),
+        }
+    )]
+    #[case::rust_panic_line_precedes_backtrace_note(
+        Some(indoc! {r#"thread 'main' panicked at src/main.rs:2:5:
+            fixture panic message
+            note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"#}),
+        None,
+        ToolFailure::Failed {
+            title: "Failed".to_string(),
+            reason: Some("thread 'main' panicked at src/main.rs:2:5:".to_string()),
+            output: Some(indoc! {r#"thread 'main' panicked at src/main.rs:2:5:
+                fixture panic message
+                note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"#}.trim_end().to_string()),
         }
     )]
     fn parses_failure_title_reason_and_output(

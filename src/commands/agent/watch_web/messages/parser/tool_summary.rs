@@ -3,7 +3,9 @@ use std::path::Path;
 use chrono::{DateTime, Utc};
 
 mod failure;
-pub(super) use failure::{denial_title_from_output, denied_tool_result, failed_tool_result};
+pub(super) use failure::{
+    denial_title_from_output, denied_tool_result, failed_tool_result, last_script_error_body,
+};
 
 use super::super::{ChatItem, ToolFailure, ToolGroupItem, ToolOperation};
 

@@ -2,7 +2,7 @@ use serde_json::Value;
 
 use super::super::super::ToolFailure;
 use super::super::tool_summary::{
-    denial_title_from_output, denied_tool_result, failed_tool_result,
+    denial_title_from_output, denied_tool_result, failed_tool_result, last_script_error_body,
 };
 
 pub(super) fn codex_tool_failure(result: &Value) -> Option<ToolFailure> {
@@ -53,13 +53,6 @@ pub(super) fn codex_tool_failure(result: &Value) -> Option<ToolFailure> {
             .find_map(|value| value.get("exit_code").and_then(Value::as_i64));
         failed_tool_result(output.as_deref(), exit_code)
     })
-}
-
-fn last_script_error_body(output: &str) -> Option<&str> {
-    let lower = output.to_ascii_lowercase();
-    let marker = "script error:";
-    let start = lower.rfind(marker)? + marker.len();
-    Some(&output[start..])
 }
 
 fn codex_tool_output(result: &Value) -> Option<String> {
