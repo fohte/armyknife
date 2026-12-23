@@ -337,6 +337,382 @@ it('uses a 16px comment field in the phone sheet', () => {
   expect(getCommentFontSize()).toBe('16px')
 })
 
+it.each([
+  {
+    name: 'a desktop proposal',
+    card: proposal,
+    isMobile: false,
+    selector: '.chat-proposal-actions .aw-button',
+    labels: ['Choose', 'Ask for another option'],
+  },
+  {
+    name: 'a phone proposal',
+    card: proposal,
+    isMobile: true,
+    selector: '.chat-proposal-actions .aw-button',
+    labels: ['Choose', 'Ask for another option'],
+  },
+  {
+    name: 'a desktop to-do',
+    card: todo,
+    isMobile: false,
+    selector: '.chat-todo-footer .aw-button',
+    labels: ['Mark done', 'Reject', 'Later'],
+  },
+  {
+    name: 'a phone to-do',
+    card: todo,
+    isMobile: true,
+    selector: '.chat-todo-footer .aw-button',
+    labels: ['Mark done', 'Reject', 'Later'],
+  },
+])(
+  'uses the pending design button dimensions in $name',
+  ({ card, isMobile, selector, labels }) => {
+    render(props({ cards: [card], isMobile, defaultOpen: true }))
+    const buttons = Array.from(
+      document.querySelectorAll<HTMLButtonElement>(selector),
+    )
+    const buttonRow = requireElement(
+      buttons[0]?.closest(
+        card.item.type === 'proposal'
+          ? '.chat-proposal-actions'
+          : '.chat-todo-footer',
+      ),
+    )
+    const footer = requireElement(
+      document.querySelector(
+        card.item.type === 'proposal'
+          ? '.chat-proposal-footer'
+          : '.chat-todo-footer',
+      ),
+    )
+
+    function getButtonStyles() {
+      return buttons.map((button) => {
+        const style = getComputedStyle(button)
+        return {
+          label: button.textContent.trim(),
+          paddingLeft: style.paddingLeft,
+          paddingRight: style.paddingRight,
+          height: Math.round(button.getBoundingClientRect().height),
+          fontSize: style.fontSize,
+          flexGrow: style.flexGrow,
+          flexBasis: style.flexBasis,
+          borderColor: style.borderTopColor,
+          color: style.color,
+        }
+      })
+    }
+
+    const height = isMobile ? 44 : 28
+    const fontSize = isMobile ? '13.5px' : '12px'
+    const secondaryLabels = new Set([
+      'Ask for another option',
+      'Reject',
+      'Later',
+    ])
+    const buttonRowStyle = getComputedStyle(buttonRow)
+    const buttonWidths = buttons.reduce(
+      (total, button) => total + button.getBoundingClientRect().width,
+      0,
+    )
+    const buttonGap = Number.parseFloat(buttonRowStyle.columnGap)
+
+    function getActual() {
+      return {
+        buttons: getButtonStyles(),
+        keyboardHintVisible:
+          document.querySelector('.chat-proposal-hint') !== null,
+        phoneRowFill: isMobile
+          ? {
+              rowToFooter: Math.round(
+                footer.getBoundingClientRect().width -
+                  buttonRow.getBoundingClientRect().width,
+              ),
+              buttonsToRow: Math.round(
+                buttonRow.getBoundingClientRect().width -
+                  buttonWidths -
+                  buttonGap * (buttons.length - 1),
+              ),
+            }
+          : null,
+      }
+    }
+
+    expect(getActual()).toEqual({
+      buttons: labels.map((label) => {
+        const secondary = secondaryLabels.has(label)
+        return {
+          label,
+          paddingLeft: '12px',
+          paddingRight: '12px',
+          height,
+          fontSize,
+          flexGrow: isMobile ? '1' : '0',
+          flexBasis: 'auto',
+          borderColor: secondary ? 'rgb(63, 63, 70)' : 'rgb(250, 250, 250)',
+          color: secondary ? 'rgb(212, 212, 216)' : 'rgb(10, 10, 10)',
+        }
+      }),
+      keyboardHintVisible: !isMobile && card.item.type === 'proposal',
+      phoneRowFill: isMobile ? { rowToFooter: 0, buttonsToRow: 0 } : null,
+    })
+  },
+)
+
+it.each([
+  { name: 'desktop', isMobile: false },
+  { name: 'phone', isMobile: true },
+])('uses pending design proposal text sizes on $name', ({ isMobile }) => {
+  render(props({ cards: [proposal], isMobile, defaultOpen: true }))
+
+  function getTextStyles() {
+    const summary = requireElement(
+      document.querySelector('.chat-proposal-summary'),
+    )
+    const option = requireElement(
+      document.querySelector('.chat-proposal-option'),
+    )
+    const recommended = requireElement(
+      document.querySelector('.chat-proposal-recommended'),
+    )
+    const hint = document.querySelector('.chat-proposal-hint')
+    const summaryStyle = getComputedStyle(summary)
+    const optionStyle = getComputedStyle(option)
+    const optionLabelStyle = getComputedStyle(
+      requireElement(document.querySelector('.chat-proposal-option-label')),
+    )
+    const descriptionStyle = getComputedStyle(
+      requireElement(
+        document.querySelector('.chat-proposal-option-description'),
+      ),
+    )
+    const recommendedStyle = getComputedStyle(recommended)
+
+    return {
+      summary: { fontSize: summaryStyle.fontSize, color: summaryStyle.color },
+      option: {
+        padding: [optionStyle.paddingTop, optionStyle.paddingRight],
+        labelSize: optionLabelStyle.fontSize,
+        descriptionSize: descriptionStyle.fontSize,
+        descriptionColor: descriptionStyle.color,
+      },
+      recommended: {
+        padding: [recommendedStyle.paddingTop, recommendedStyle.paddingRight],
+        borderColor: recommendedStyle.borderTopColor,
+        color: recommendedStyle.color,
+      },
+      hint:
+        hint === null
+          ? null
+          : {
+              fontSize: getComputedStyle(hint).fontSize,
+              color: getComputedStyle(hint).color,
+            },
+    }
+  }
+
+  expect(getTextStyles()).toEqual({
+    summary: {
+      fontSize: isMobile ? '14px' : '13px',
+      color: 'rgb(212, 212, 216)',
+    },
+    option: {
+      padding: [isMobile ? '12px' : '10px', isMobile ? '12px' : '10px'],
+      labelSize: isMobile ? '15px' : '14px',
+      descriptionSize: isMobile ? '14px' : '13px',
+      descriptionColor: 'rgb(212, 212, 216)',
+    },
+    recommended: {
+      padding: ['0px', '6px'],
+      borderColor: 'rgb(161, 161, 170)',
+      color: 'rgb(161, 161, 170)',
+    },
+    hint: isMobile ? null : { fontSize: '11.5px', color: 'rgb(139, 139, 148)' },
+  })
+})
+
+it.each([
+  { name: 'desktop', isMobile: false, fontSize: '13px' },
+  { name: 'phone', isMobile: true, fontSize: '14px' },
+])(
+  'uses pending design to-do detail text on $name',
+  ({ isMobile, fontSize }) => {
+    render(props({ cards: [todo], isMobile, defaultOpen: true }))
+    const detail = requireElement(document.querySelector('.chat-todo-detail'))
+    const style = getComputedStyle(detail)
+
+    function getActual() {
+      return { fontSize: style.fontSize, color: style.color }
+    }
+
+    expect(getActual()).toEqual({
+      fontSize,
+      color: 'rgb(212, 212, 216)',
+    })
+  },
+)
+
+it.each([
+  {
+    name: 'an empty desktop proposal',
+    card: proposal,
+    isMobile: false,
+    comment: null,
+  },
+  {
+    name: 'a desktop proposal with a comment',
+    card: proposal,
+    isMobile: false,
+    comment: 'Keep this sample note.',
+  },
+  {
+    name: 'an empty phone proposal',
+    card: proposal,
+    isMobile: true,
+    comment: null,
+  },
+  {
+    name: 'a phone proposal with a comment',
+    card: proposal,
+    isMobile: true,
+    comment: 'Keep this sample note.',
+  },
+  {
+    name: 'an empty desktop to-do',
+    card: todo,
+    isMobile: false,
+    comment: null,
+  },
+  {
+    name: 'a desktop to-do with a comment',
+    card: todo,
+    isMobile: false,
+    comment: 'Keep this sample note.',
+  },
+  {
+    name: 'an empty phone to-do',
+    card: todo,
+    isMobile: true,
+    comment: null,
+  },
+  {
+    name: 'a phone to-do with a comment',
+    card: todo,
+    isMobile: true,
+    comment: 'Keep this sample note.',
+  },
+])(
+  'uses the pending design comment field in $name',
+  async ({ card, isMobile, comment: commentText }) => {
+    const isolatedCard: PendingCard = {
+      ...card,
+      sessionId: `sample-layout-${crypto.randomUUID()}`,
+      item: { ...card.item, seq: 20, comment: null },
+    }
+    render(props({ cards: [isolatedCard], isMobile, defaultOpen: true }))
+    const comment = requireElement(
+      document.querySelector<HTMLTextAreaElement>(
+        card.item.type === 'proposal'
+          ? '.chat-proposal-comment'
+          : '.chat-todo-comment',
+      ),
+    )
+    if (commentText !== null) {
+      await act(async () => {
+        await userEvent.type(comment, commentText)
+      })
+    }
+    const style = getComputedStyle(comment)
+
+    function getActual() {
+      return {
+        rows: comment.rows,
+        borderColor: style.borderTopColor,
+        padding: [style.paddingTop, style.paddingRight],
+        resize: style.resize,
+        fontSize: style.fontSize,
+        flex: [style.flexGrow, style.flexShrink, style.flexBasis],
+      }
+    }
+
+    expect(getActual()).toEqual({
+      rows: !isMobile && commentText === null ? 1 : 2,
+      borderColor:
+        commentText === null ? 'rgb(63, 63, 70)' : 'rgb(250, 250, 250)',
+      padding: isMobile ? ['8px', '10px'] : ['6px', '8px'],
+      resize: 'none',
+      fontSize: isMobile ? '16px' : '13px',
+      flex: ['0', '0', 'auto'],
+    })
+  },
+)
+
+it.each([
+  { name: 'a desktop proposal', card: proposal, isMobile: false },
+  { name: 'a phone proposal', card: proposal, isMobile: true },
+  { name: 'a desktop to-do', card: todo, isMobile: false },
+  { name: 'a phone to-do', card: todo, isMobile: true },
+])(
+  'keeps the detail, comment, and action rows 10px apart in $name',
+  ({ card, isMobile }) => {
+    render(props({ cards: [card], isMobile, defaultOpen: true }))
+
+    function gapBetween(previous: Element, next: Element) {
+      return Math.round(
+        next.getBoundingClientRect().top -
+          previous.getBoundingClientRect().bottom,
+      )
+    }
+
+    const comment = requireElement(
+      document.querySelector<HTMLTextAreaElement>(
+        card.item.type === 'proposal'
+          ? '.chat-proposal-comment'
+          : '.chat-todo-comment',
+      ),
+    )
+    const footer = requireElement(
+      document.querySelector(
+        card.item.type === 'proposal'
+          ? '.chat-proposal-footer'
+          : '.chat-todo-footer',
+      ),
+    )
+    const rowGaps =
+      card.item.type === 'proposal'
+        ? {
+            detailToOptions: gapBetween(
+              requireElement(document.querySelector('.chat-proposal-summary')),
+              requireElement(document.querySelector('.chat-proposal-options')),
+            ),
+            optionsToComment: gapBetween(
+              requireElement(document.querySelector('.chat-proposal-options')),
+              comment,
+            ),
+            commentToActions: gapBetween(comment, footer),
+          }
+        : {
+            detailToComment: gapBetween(
+              requireElement(document.querySelector('.chat-todo-detail')),
+              comment,
+            ),
+            commentToActions: gapBetween(comment, footer),
+          }
+
+    expect(rowGaps).toEqual(
+      card.item.type === 'proposal'
+        ? {
+            detailToOptions: 10,
+            optionsToComment: 10,
+            commentToActions: 10,
+          }
+        : { detailToComment: 10, commentToActions: 10 },
+    )
+  },
+)
+
 it('provides the own session context for a command in a pending proposal', () => {
   render(props({ cards: [commandProposal], defaultOpen: true }))
 

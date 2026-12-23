@@ -211,22 +211,22 @@ export const ManyWaitingOpen: Story = {
 
 export const OnlyLater: Story = {
   name: 'Only later to-dos leave the line gray',
-  args: { cards: laterOnlyCards },
+  args: { sessions: [], cards: laterOnlyCards },
 }
 
 export const OnlyLaterOpen: Story = {
   name: 'The open desktop list keeps a later to-do ready to answer',
-  args: { cards: laterOnlyCards, defaultOpen: true },
+  args: { sessions: [], cards: laterOnlyCards, defaultOpen: true },
 }
 
 export const OnlyLaterMany: Story = {
   name: 'Two later to-dos use a count in the gray line',
-  args: { cards: laterOnlyCardsMany },
+  args: { sessions: [], cards: laterOnlyCardsMany },
 }
 
 export const WaitingAndLater: Story = {
   name: 'One waiting card stays ahead of one later to-do',
-  args: { cards: waitingAndLaterCards },
+  args: { sessions: [], cards: waitingAndLaterCards },
 }
 
 export const ChildTodoOpen: Story = {
@@ -246,12 +246,22 @@ export const PhoneList: Story = {
 
 export const PhoneOnlyLaterOpen: Story = {
   name: 'The phone sheet keeps a later to-do ready to answer',
-  args: { cards: laterOnlyCards, isMobile: true, defaultOpen: true },
+  args: {
+    sessions: [],
+    cards: laterOnlyCards,
+    isMobile: true,
+    defaultOpen: true,
+  },
 }
 
 export const PhoneProposalOpen: Story = {
   name: 'The phone sheet shows the open proposal without a keyboard hint',
-  args: { cards: ownProposalCards, isMobile: true, defaultOpen: true },
+  args: {
+    sessions: [],
+    cards: ownProposalCards,
+    isMobile: true,
+    defaultOpen: true,
+  },
 }
 
 export const PhoneChildTodoOpen: Story = {

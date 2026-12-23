@@ -198,13 +198,73 @@
 
 .chat-proposal-card--pending .chat-proposal-summary,
 .chat-todo-card--pending .chat-todo-detail {
-  margin-top: 0;
+  margin: 0;
+}
+
+.chat-proposal-card--pending,
+.chat-todo-card--pending {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.chat-proposal-card--pending .chat-proposal-summary {
+  color: var(--aw-text-body);
+  font-size: 13px;
+}
+
+.chat-proposal-card--pending .chat-proposal-option {
+  padding: 10px;
+}
+
+.chat-proposal-card--pending .chat-proposal-option-label {
+  font-size: 14px;
+}
+
+.chat-proposal-card--pending .chat-proposal-recommended {
+  padding: 0 6px;
+  border-color: var(--aw-text-muted);
+  color: var(--aw-text-muted);
 }
 
 .chat-proposal-card--pending .chat-proposal-comment,
 .chat-todo-card--pending .chat-todo-comment {
-  min-height: 44px;
+  flex: none;
+  min-height: 0;
+  padding: 6px 8px;
+  line-height: 1.5;
+  resize: none;
   font-size: 13px;
+}
+
+.chat-proposal-card--pending .chat-proposal-comment:not(:placeholder-shown),
+.chat-todo-card--pending .chat-todo-comment:not(:placeholder-shown) {
+  border-color: var(--aw-text-primary);
+}
+
+.chat-proposal-card--pending .chat-proposal-footer,
+.chat-todo-card--pending .chat-todo-footer {
+  margin-top: 0;
+}
+
+.chat-proposal-card--pending .chat-proposal-actions .aw-button,
+.chat-todo-card--pending .chat-todo-footer .aw-button {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
+.chat-proposal-card--pending .chat-proposal-actions .aw-button--outline,
+.chat-todo-card--pending .chat-todo-reject,
+.chat-todo-card--pending .chat-todo-later {
+  border-color: var(--aw-border-control);
+  color: var(--aw-text-body);
+}
+
+.chat-proposal-card--pending .chat-proposal-hint {
+  color: var(--aw-text-secondary);
+  font-size: 11.5px;
 }
 
 .chat-proposal-card--pending[data-mobile='true'] .chat-proposal-comment,
@@ -218,14 +278,45 @@
 }
 
 .chat-proposal-card--pending[data-mobile='true'] .chat-proposal-actions {
+  width: 100%;
   flex-wrap: wrap;
+}
+
+.chat-proposal-card--pending[data-mobile='true'] .chat-proposal-summary {
+  font-size: 14px;
+}
+
+.chat-proposal-card--pending[data-mobile='true']
+  .chat-proposal-option-description {
+  font-size: 14px;
+}
+
+.chat-proposal-card--pending[data-mobile='true'] .chat-proposal-option {
+  padding: 12px;
+}
+
+.chat-proposal-card--pending[data-mobile='true'] .chat-proposal-option-label {
+  font-size: 15px;
 }
 
 .chat-proposal-card--pending[data-mobile='true']
   .chat-proposal-actions
   .aw-button,
 .chat-todo-card--pending[data-mobile='true'] .chat-todo-footer .aw-button {
+  flex: 1 1 auto;
+  height: 44px;
   min-height: 44px;
+  font-size: 13.5px;
+}
+
+.chat-proposal-card--pending[data-mobile='true'] .chat-proposal-comment,
+.chat-todo-card--pending[data-mobile='true'] .chat-todo-comment {
+  padding: 8px 10px;
+  font-size: 16px;
+}
+
+.chat-todo-card--pending[data-mobile='true'] .chat-todo-detail {
+  font-size: 14px;
 }
 
 .chat-todo-card--pending .chat-todo-footer {
