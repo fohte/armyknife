@@ -32,7 +32,7 @@ import type { PendingCard, Session, SessionActions } from '#types'
 import { useLiveElapsedOffsetSeconds } from '#use-live-elapsed-offset-seconds'
 
 const ESCAPE_OWNERS =
-  '[role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"]'
+  'dialog, [role="dialog"], [aria-modal="true"], [role="menu"], [role="listbox"]'
 
 type PendingCardsProps = {
   session: Session
