@@ -9,7 +9,10 @@ import {
   SyntaxCodeBlock,
   type SyntaxCodeBlockLink,
 } from '#components/syntax-code-block'
-import { useCommandActions } from '#components/use-command-actions'
+import {
+  findCommandAction,
+  useCommandActions,
+} from '#components/use-command-actions'
 
 const COUNT_SECONDS = 3
 
@@ -122,15 +125,11 @@ export function RunnableCodeBlock({
     return undefined
   }, [isCounting])
 
-  const command = commands.join('\n')
-  // The newest record of this command of this message.
-  const action = feedback?.actions.find(
-    (candidate) =>
-      candidate.kind === 'command' &&
-      candidate.sessionId === context.sessionId &&
-      candidate.commandMessageText === context.messageText &&
-      candidate.command === command,
-  )
+  const action = findCommandAction(feedback?.actions ?? [], {
+    sessionId: context.sessionId,
+    messageText: context.messageText,
+    commands,
+  })
   const runningSince =
     action?.status === 'runningCommand'
       ? (action.restartedAt ?? action.createdAt)

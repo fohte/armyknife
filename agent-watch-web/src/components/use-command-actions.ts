@@ -1,5 +1,5 @@
 import { useAsyncActionStarter } from '#async-action-feedback'
-import type { AsyncActionOutcome } from '#async-action-model'
+import type { AsyncAction, AsyncActionOutcome } from '#async-action-model'
 import { executeCommands } from '#command-execution'
 import type {
   CommandOutputRefresh,
@@ -27,6 +27,22 @@ function isCommandPreview(value: unknown): value is { cwd: string } {
     value !== null &&
     'cwd' in value &&
     typeof value.cwd === 'string'
+  )
+}
+
+const commandLabel = (commands: readonly string[]) => commands.join('\n')
+
+// The newest record of these commands of this message.
+export function findCommandAction(
+  actions: readonly AsyncAction[],
+  { sessionId, messageText, commands }: Omit<CommandRequest, 'sessionTitle'>,
+) {
+  return actions.find(
+    (action) =>
+      action.kind === 'command' &&
+      action.sessionId === sessionId &&
+      action.commandMessageText === messageText &&
+      action.command === commandLabel(commands),
   )
 }
 
@@ -62,7 +78,7 @@ export function useCommandActions() {
       kind: 'command',
       sessionId,
       sessionTitle,
-      command: commands.join('\n'),
+      command: commandLabel(commands),
       commandMessageText: messageText,
       run: async () => {
         const outcome = await executeCommands(run, request).match(
@@ -98,7 +114,7 @@ export function useCommandActions() {
       kind: 'command',
       sessionId,
       sessionTitle,
-      command: commands.join('\n'),
+      command: commandLabel(commands),
       commandMessageText: messageText,
       run: () =>
         Promise.resolve({
