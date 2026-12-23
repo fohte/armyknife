@@ -154,7 +154,9 @@ export function ReferenceLink(props: ReferenceLinkProps) {
 
   return (
     <Tooltip.Root open={isOpen} onOpenChange={setOpen}>
-      <Tooltip.Trigger delay={200} render={link} />
+      {/* Without a close delay, the card closes on a pointer that pauses in the
+          gap on its way to the card. */}
+      <Tooltip.Trigger delay={200} closeDelay={300} render={link} />
       <Tooltip.Portal container={dialog}>
         <Tooltip.Positioner className="reference-popover" sideOffset={8}>
           <Tooltip.Popup>
