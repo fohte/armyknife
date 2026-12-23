@@ -141,6 +141,33 @@ const untilDoneDividerCases: {
       '<div class="chat-event" data-kind="armyknife" data-until-done="true" title="Retry uploads after a rate limit was merged · resumed"><span class="chat-event-text"><a class="chat-event-target" href="https://example.test/org/service/pull/6817" title="https://example.test/org/service/pull/6817"><span class="chat-event-pr-reference">PR #6817</span> Retry uploads after a rate limit</a><span> was merged · resumed</span></span></div>',
   },
   {
+    name: 'approved wait',
+    message: {
+      type: 'event',
+      kind: 'armyknife',
+      text: 'Retry uploads after a rate limit was approved · resumed',
+      failed: false,
+      untilDoneResult: {
+        outcome: 'resumed',
+        taskId: 'fixture-wait-6817',
+        targets: [
+          {
+            id: 'https://example.test/org/service/pull/6817',
+            kind: 'github_pull_request',
+            reference: 'approved:https://example.test/org/service/pull/6817',
+            title: 'Retry uploads after a rate limit',
+            url: 'https://example.test/org/service/pull/6817',
+            state: 'resolved',
+            condition: 'approved',
+          },
+        ],
+        occurredAt: '2030-05-02T10:00:00.000Z',
+      },
+    },
+    expectedMarkup:
+      '<div class="chat-event" data-kind="armyknife" data-until-done="true" title="Retry uploads after a rate limit was approved · resumed"><span class="chat-event-text"><a class="chat-event-target" href="https://example.test/org/service/pull/6817" title="https://example.test/org/service/pull/6817"><span class="chat-event-pr-reference">PR #6817</span> Retry uploads after a rate limit</a><span> was approved · resumed</span></span></div>',
+  },
+  {
     name: 'failed wait',
     message: {
       type: 'event',

@@ -117,6 +117,12 @@ export const InboxListWaiting: Story = {
   ],
 }
 
+export const DesktopWaitingForApproval: Story = {
+  name: 'The desktop group shows a pull request waiting for approval',
+  args: { target: { ...waitingTarget, state: 'Waiting for approval' } },
+  decorators: [desktopViewport],
+}
+
 export const DesktopGroupIsFolded: Story = {
   name: 'The folded desktop group keeps its wait summary visible',
   args: { open: false, children: null },

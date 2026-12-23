@@ -121,7 +121,7 @@ function candidateDescription(candidate: WaitCandidate) {
       'PR',
       candidate.repository,
       ciStateLabel(candidate.ciState),
-      'waits until it is merged',
+      `waits until it is ${candidate.condition ?? 'merged'}`,
     ]
       .filter((part): part is string => part !== undefined && part !== null)
       .join(' · ')

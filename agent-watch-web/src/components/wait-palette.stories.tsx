@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
-import { type WaitCandidate, WaitPalette } from '#components/wait-palette'
+import { WaitPalette } from '#components/wait-palette'
+import type { WaitCandidate } from '#components/wait-palette-types'
 
 const currentTask: WaitCandidate = {
   id: 'task-imaginary-launch',

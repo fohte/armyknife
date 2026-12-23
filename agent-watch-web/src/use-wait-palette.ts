@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { WaitCandidate } from '#components/wait-palette-types'
 import { searchableTaskNumber } from '#task-reference'
-import type { Session } from '#types'
+import type { PullRequestCondition, Session } from '#types'
 import {
   getWaitCandidates,
   type WaitCandidateRecord,
@@ -29,6 +29,10 @@ export type WaitPaletteState = {
   setQuery: (query: string) => void
   toggleCandidate: (candidate: WaitCandidate) => void
   removeCandidate: (candidate: WaitCandidate) => void
+  setCandidateCondition: (
+    candidate: WaitCandidate,
+    condition: PullRequestCondition,
+  ) => void
 }
 
 type WaitCandidateRecordView = WaitCandidate & { reference: string }
@@ -349,6 +353,17 @@ export function useWaitPalette({
     )
   }, [])
 
+  const setCandidateCondition = useCallback(
+    (candidate: WaitCandidate, condition: PullRequestCondition) => {
+      setSelectedCandidates((current) =>
+        current.map((selected) =>
+          selected.id === candidate.id ? { ...selected, condition } : selected,
+        ),
+      )
+    },
+    [],
+  )
+
   const changeQuery = useCallback(
     (nextQuery: string) => {
       if (nextQuery === query) return
@@ -398,5 +413,6 @@ export function useWaitPalette({
     setQuery: changeQuery,
     toggleCandidate,
     removeCandidate,
+    setCandidateCondition,
   }
 }
