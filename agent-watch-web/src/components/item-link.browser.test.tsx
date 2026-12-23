@@ -1,3 +1,5 @@
+import '#index.css'
+
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -274,6 +276,35 @@ it('names a proposal without a session ID after the session that wrote it', asyn
     },
   ])
 })
+
+it.each([
+  { state: 'closed', color: 'rgb(248, 113, 113)' },
+  { state: 'merged', color: 'rgb(163, 113, 247)' },
+] as const)(
+  'colors the icon and the card state of a $state pull request',
+  async ({ state, color }) => {
+    stubReferences({
+      github: [
+        answer({
+          github: { found: [{ ...pullRequest, state }], failed: [] },
+        }),
+      ],
+    })
+    await renderMessage('sample-org/example-service#2061', { isMobile: true })
+
+    await act(async () => userEvent.click(firstLink()))
+
+    const colorOf = (selector: string) => {
+      const element = document.querySelector(selector)
+      return element === null ? null : getComputedStyle(element).color
+    }
+    const getActual = () => ({
+      icon: colorOf('.reference-link-icon'),
+      card: colorOf('.reference-card-state > strong'),
+    })
+    expect(getActual()).toEqual({ icon: color, card: color })
+  },
+)
 
 it('shows the card in a sheet on a tap, with a button that opens tq', async () => {
   stubReferences({
