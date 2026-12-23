@@ -18,6 +18,9 @@
 .async-action-item--success > svg {
   color: var(--aw-color-success, #4ade80);
 }
+.async-action-item > svg.async-action-changes-requested {
+  color: var(--aw-color-error);
+}
 .async-action-item--queued > svg {
   color: var(--aw-color-working);
 }

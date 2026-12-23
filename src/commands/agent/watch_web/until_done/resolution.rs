@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use super::super::blockers::{SessionBlockerKind, SessionBlockerState, SessionBlockerView};
-use super::WaitResolution;
-use crate::commands::agent::store;
+use super::{CONTINUE_MESSAGE, WaitResolution};
+use crate::commands::agent::store::{self, WatchWebTargetCondition};
 use crate::commands::agent::types::Session;
 use crate::commands::agent::watch_web::sessions::primary_task_id;
 
@@ -38,9 +38,12 @@ pub(in crate::commands::agent::watch_web) fn sessions_for_task(
         .collect()
 }
 
+/// `counts_changes_requested` is false for a wait saved without a registration
+/// time, which can share its view with a later wait on the same pull request.
 pub(super) fn wait_resolution(
     blockers: &[SessionBlockerView],
     targets: &[String],
+    counts_changes_requested: bool,
 ) -> Option<WaitResolution> {
     let target_blockers = targets
         .iter()
@@ -53,19 +56,39 @@ pub(super) fn wait_resolution(
             })
         })
         .collect::<Option<Vec<_>>>()?;
+    let changes_requested = |blocker: &&SessionBlockerView| {
+        blocker.condition == Some(WatchWebTargetCondition::ChangesRequested)
+    };
     if target_blockers
         .iter()
         .any(|blocker| blocker.state == SessionBlockerState::Failed)
     {
         Some(WaitResolution::Failed)
-    } else if target_blockers
-        .iter()
-        .all(|blocker| blocker.state == SessionBlockerState::Resolved)
+    } else if (counts_changes_requested && target_blockers.iter().any(changes_requested))
+        || target_blockers.iter().all(|blocker| {
+            blocker.state == SessionBlockerState::Resolved && !changes_requested(blocker)
+        })
     {
         Some(WaitResolution::Resolved)
     } else {
         Some(WaitResolution::Waiting)
     }
+}
+
+/// What a session is told when its wait is over.
+pub(super) fn continue_message(targets: &[store::WatchWebUntilDoneTarget]) -> String {
+    let requested = targets
+        .iter()
+        .filter(|target| target.condition == Some(WatchWebTargetCondition::ChangesRequested))
+        .map(|target| target.url.as_deref().unwrap_or(&target.reference))
+        .collect::<Vec<_>>();
+    if requested.is_empty() {
+        return CONTINUE_MESSAGE.to_owned();
+    }
+    format!(
+        "The wait is over because changes were requested on {}. Address the review, or decide how to proceed.",
+        requested.join(", ")
+    )
 }
 
 pub(in crate::commands::agent::watch_web) fn target_views(

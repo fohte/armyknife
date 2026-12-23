@@ -53,6 +53,8 @@ pub(crate) struct WatchWebWaitTarget {
 pub(crate) enum WatchWebTargetCondition {
     Approved,
     Merged,
+    /// Never requested: reports that requested changes end the wait.
+    ChangesRequested,
 }
 
 impl WatchWebTargetCondition {

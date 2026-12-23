@@ -36,6 +36,7 @@ import type {
   SessionActions,
 } from '#types'
 import {
+  untilDoneNamedTargets,
   untilDoneTargetHref,
   untilDoneTargetReference,
 } from '#until-done-presentation'
@@ -48,7 +49,7 @@ function untilDoneEventText(message: Extract<ChatItem, { type: 'event' }>) {
 
   const parts: ReactNode[] = []
   let cursor = 0
-  for (const [index, target] of result.targets.entries()) {
+  for (const [index, target] of untilDoneNamedTargets(result).entries()) {
     if (target.state === 'waiting' || target.title.length === 0) continue
     const start = message.text.indexOf(target.title, cursor)
     if (start < 0) continue

@@ -1,12 +1,14 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use chrono::{TimeZone, Utc};
+use chrono::{DateTime, TimeZone, Utc};
 use rstest::{fixture, rstest};
 use serde_json::json;
 use tempfile::TempDir;
 
 use super::*;
-use crate::commands::agent::wait::testing::{approved_pull_request, issue, pull_request};
+use crate::commands::agent::wait::testing::{
+    approved_pull_request, changes_requested_pull_request, issue, pull_request,
+};
 use crate::commands::agent::watch_web::EnrichmentUpdates;
 use crate::commands::agent::watch_web::blockers::SessionBlockerKind;
 use crate::infra::github::{IssueOrPrProgress, IssueOrPrState};
@@ -53,9 +55,22 @@ fn expected_view(
     }
 }
 
+fn at(hour: u32) -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 1, 1, hour, 0, 0).unwrap()
+}
+
 fn save_wait(sessions_dir: &Path, target: &str) {
+    save_session_wait(sessions_dir, "fixture-session", target, Some(at(0)));
+}
+
+fn save_session_wait(
+    sessions_dir: &Path,
+    session_id: &str,
+    target: &str,
+    registered_at: Option<DateTime<Utc>>,
+) {
     let session = serde_json::from_value(json!({
-        "session_id": "fixture-session",
+        "session_id": session_id,
         "cwd": "/workspace/sample",
         "status": "stopped",
         "created_at": "2026-01-01T00:00:00Z",
@@ -65,12 +80,111 @@ fn save_wait(sessions_dir: &Path, target: &str) {
     store::save_session_to(sessions_dir, &session).expect("test session should save");
     store::set_watch_web_later_after_until_done_in(
         sessions_dir,
-        "fixture-session",
+        session_id,
         "sample-task",
         &[target.to_owned()],
-        Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap(),
+        at(0),
+        registered_at.unwrap_or_else(|| at(0)),
     )
     .expect("until-done wait should save");
+    if registered_at.is_none() {
+        let mut saved = store::watch_web_session_state_from(sessions_dir, session_id)
+            .expect("state should load")
+            .expect("state should exist");
+        saved.until_done_registered_at = None;
+        store::restore_watch_web_later_in(sessions_dir, session_id, Some(&saved))
+            .expect("wait without a registration time should save");
+    }
+}
+
+#[rstest]
+#[case::requested_after_registration(
+    &[Some(1)],
+    2,
+    SessionBlockerState::Resolved,
+    WatchWebTargetCondition::ChangesRequested
+)]
+#[case::requested_before_registration(
+    &[Some(3)],
+    2,
+    SessionBlockerState::Waiting,
+    WatchWebTargetCondition::Approved
+)]
+#[case::saved_without_registration_time(
+    &[None],
+    2,
+    SessionBlockerState::Waiting,
+    WatchWebTargetCondition::Approved
+)]
+#[case::requested_before_the_latest_registration(
+    &[Some(1), Some(3)],
+    2,
+    SessionBlockerState::Waiting,
+    WatchWebTargetCondition::Approved
+)]
+#[case::requested_after_the_latest_registration(
+    &[Some(3), Some(1)],
+    4,
+    SessionBlockerState::Resolved,
+    WatchWebTargetCondition::ChangesRequested
+)]
+#[tokio::test]
+async fn poll_counts_changes_requested_after_the_wait_was_registered(
+    sessions_dir: TempDir,
+    #[case] registrations: &[Option<u32>],
+    #[case] requested_hour: u32,
+    #[case] state: SessionBlockerState,
+    #[case] condition: WatchWebTargetCondition,
+) {
+    for (index, hour) in registrations.iter().enumerate() {
+        save_session_wait(
+            sessions_dir.path(),
+            &format!("fixture-session-{index}"),
+            TARGET,
+            hour.map(at),
+        );
+    }
+    let enrichment = enrichment(
+        Some(changes_requested_pull_request(at(requested_hour))),
+        Arc::default(),
+    );
+
+    poll(sessions_dir.path(), &enrichment).await;
+
+    assert_eq!(
+        enrichment.approvals(),
+        HashMap::from([(
+            "sample-task".to_owned(),
+            vec![expected_view("Sample change", state, condition)],
+        )])
+    );
+}
+
+#[rstest]
+fn a_poll_overtaken_by_a_registration_drops_its_changes_requested() {
+    let enrichment = enrichment(None, Arc::default());
+    let registered = expected_view(
+        "Sample change",
+        SessionBlockerState::Waiting,
+        WatchWebTargetCondition::Approved,
+    );
+    let stale = expected_view(
+        "Sample change",
+        SessionBlockerState::Resolved,
+        WatchWebTargetCondition::ChangesRequested,
+    );
+    let seeds_when_the_poll_started = enrichment.approval_seeds();
+    enrichment.seed_approvals("sample-task", vec![registered.clone()]);
+
+    enrichment.replace_approvals(
+        HashMap::from([("sample-task".to_owned(), vec![stale])]),
+        seeds_when_the_poll_started,
+    );
+
+    assert_eq!(
+        enrichment.approvals(),
+        HashMap::from([("sample-task".to_owned(), vec![registered])])
+    );
 }
 
 #[fixture]

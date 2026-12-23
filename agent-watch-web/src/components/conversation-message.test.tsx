@@ -194,6 +194,42 @@ const untilDoneDividerCases: {
     expectedMarkup:
       '<div class="chat-event" data-failed="true" data-kind="armyknife" data-until-done="true" title="Retry uploads after a rate limit was closed without merging · needs action"><span class="chat-event-text"><a class="chat-event-target" href="https://example.test/org/service/pull/6817" title="https://example.test/org/service/pull/6817"><span class="chat-event-pr-reference">PR #6817</span> Retry uploads after a rate limit</a><span> was closed without merging · needs action</span></span></div>',
   },
+  {
+    // The other target shares the title, so linking it would point at the wrong pull request.
+    name: 'changes requested',
+    message: {
+      type: 'event',
+      kind: 'armyknife',
+      text: 'Retry uploads after a rate limit was not approved · changes requested · resumed',
+      failed: false,
+      untilDoneResult: {
+        outcome: 'resumed',
+        taskId: 'fixture-wait-6817',
+        targets: [
+          {
+            id: 'https://example.test/org/service/pull/6816',
+            kind: 'github_pull_request',
+            reference: 'https://example.test/org/service/pull/6816',
+            title: 'Retry uploads after a rate limit',
+            url: 'https://example.test/org/service/pull/6816',
+            state: 'resolved',
+          },
+          {
+            id: 'https://example.test/org/service/pull/6817',
+            kind: 'github_pull_request',
+            reference: 'https://example.test/org/service/pull/6817',
+            title: 'Retry uploads after a rate limit',
+            url: 'https://example.test/org/service/pull/6817',
+            state: 'resolved',
+            condition: 'changes_requested',
+          },
+        ],
+        occurredAt: '2030-05-02T10:00:00.000Z',
+      },
+    },
+    expectedMarkup:
+      '<div class="chat-event" data-kind="armyknife" data-until-done="true" title="Retry uploads after a rate limit was not approved · changes requested · resumed"><span class="chat-event-text"><a class="chat-event-target" href="https://example.test/org/service/pull/6817" title="https://example.test/org/service/pull/6817"><span class="chat-event-pr-reference">PR #6817</span> Retry uploads after a rate limit</a><span> was not approved · changes requested · resumed</span></span></div>',
+  },
 ]
 
 it.each(untilDoneDividerCases)(

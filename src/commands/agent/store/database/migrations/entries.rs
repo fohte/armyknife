@@ -21,7 +21,7 @@ impl MigrationEntry {
     }
 }
 
-pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 49] = [
+pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 50] = [
     MigrationEntry::new(
         "create_session_tables",
         "CREATE TABLE sessions (
@@ -486,5 +486,10 @@ pub(super) static MIGRATION_ENTRIES: [MigrationEntry; 49] = [
         "ALTER TABLE watch_web_session_state
          ADD COLUMN latest_model_update TEXT
          CHECK (latest_model_update IN ('requested', 'resumed'));",
+    ),
+    MigrationEntry::new(
+        "add_watch_web_session_until_done_registered_at",
+        "ALTER TABLE watch_web_session_state
+         ADD COLUMN until_done_registered_at TEXT;",
     ),
 ];

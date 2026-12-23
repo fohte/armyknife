@@ -284,6 +284,49 @@ it.each([
   },
 )
 
+function headingAndIcon(list: string) {
+  const item = container.querySelector(`${list} .async-action-item`)
+  return {
+    heading: item?.querySelector('strong')?.textContent,
+    icon: item?.querySelector(':scope > svg')?.getAttribute('class'),
+  }
+}
+
+it.each([
+  { name: 'a new result', ageMs: -1_000, list: '.async-action-toast-stack' },
+  {
+    name: 'a result present at load',
+    ageMs: 60_000,
+    list: '.async-action-activity-list',
+  },
+])(
+  'names only the changes-requested pull request with a ± for $name',
+  async ({ ageMs, list }) => {
+    const changesRequested: UntilDoneResult = {
+      ...result('resumed', new Date(Date.now() - ageMs).toISOString()),
+      targets: [
+        { ...completedPullRequest, state: 'waiting' },
+        {
+          ...failedPullRequest,
+          state: 'resolved',
+          condition: 'changes_requested',
+        },
+      ],
+    }
+    if (ageMs < 0) await render(true, [session()])
+    await render(true, [session(changesRequested)])
+    await act(async () => {
+      container.querySelector('button')?.click()
+      await Promise.resolve()
+    })
+
+    expect(headingAndIcon(list)).toEqual({
+      heading: 'Resumed · PR #42 was not approved',
+      icon: 'lucide lucide-diff async-action-changes-requested',
+    })
+  },
+)
+
 it('records a result present at load in Activity without toasting it', async () => {
   await render(true, [
     session(result('resumed', new Date(Date.now() - 60_000).toISOString())),

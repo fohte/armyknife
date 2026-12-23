@@ -92,6 +92,8 @@ export type AsyncAction = {
   // Epoch ms that places the result line in the conversation instead of createdAt.
   positionedAt?: number
   untilDoneTarget?: string
+  // The wait ended because a pull request got changes requested.
+  changesRequested?: boolean
   workTypeName?: string
   // Heading while running, when the status alone does not say what runs.
   runningTitle?: string
@@ -112,6 +114,7 @@ export type UntilDoneActionRecord = Pick<
   | 'sessionId'
   | 'sessionTitle'
   | 'untilDoneTarget'
+  | 'changesRequested'
   | 'status'
   | 'createdAt'
   | 'error'

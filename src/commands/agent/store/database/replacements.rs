@@ -66,8 +66,8 @@ pub(crate) fn save_rewind_sessions(
 
     transaction.execute(
         "INSERT INTO watch_web_session_state
-            (session_id, is_today, primary_task_id, watch_web_user_marker, blocker_later_disabled, until_done_task_id, until_done_targets, until_done_message_id, until_done_message_sent_at, latest_model_update)
-         SELECT ?2, is_today, primary_task_id, watch_web_user_marker, blocker_later_disabled, until_done_task_id, until_done_targets, until_done_message_id, until_done_message_sent_at, latest_model_update
+            (session_id, is_today, primary_task_id, watch_web_user_marker, blocker_later_disabled, until_done_task_id, until_done_targets, until_done_message_id, until_done_message_sent_at, latest_model_update, until_done_registered_at)
+         SELECT ?2, is_today, primary_task_id, watch_web_user_marker, blocker_later_disabled, until_done_task_id, until_done_targets, until_done_message_id, until_done_message_sent_at, latest_model_update, until_done_registered_at
          FROM watch_web_session_state WHERE session_id = ?1
          ON CONFLICT(session_id) DO UPDATE SET
              is_today = excluded.is_today,
@@ -78,7 +78,8 @@ pub(crate) fn save_rewind_sessions(
              until_done_targets = excluded.until_done_targets,
              until_done_message_id = excluded.until_done_message_id,
              until_done_message_sent_at = excluded.until_done_message_sent_at,
-             latest_model_update = excluded.latest_model_update",
+             latest_model_update = excluded.latest_model_update,
+             until_done_registered_at = excluded.until_done_registered_at",
         params![previous.session_id, forked.session_id],
     )?;
     let forked_revision = increment_revision(&transaction)?;
