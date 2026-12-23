@@ -156,7 +156,7 @@ it('shortens the repository owner before its name as the row narrows', async () 
       task: 'Keep the task readable beside long names +1',
       taskHasVisibleWidth: true,
       taskTitleOverflowing: false,
-      taskTooltip: 'P1 #27 Keep the task readable beside long names +1',
+      taskTooltip: 'P1 tq-27 Keep the task readable beside long names +1',
       repository: 'example-platform/notification-delivery-service',
       repositoryTitle: 'example-platform/notification-delivery-service',
       repositoryNameOverflowing: false,
@@ -173,7 +173,7 @@ it('shortens the repository owner before its name as the row narrows', async () 
       task: 'Keep the task readable beside long names +1',
       taskHasVisibleWidth: true,
       taskTitleOverflowing: true,
-      taskTooltip: 'P1 #27 Keep the task readable beside long names +1',
+      taskTooltip: 'P1 tq-27 Keep the task readable beside long names +1',
       repository: '…/notification-delivery-service',
       repositoryTitle: 'example-platform/notification-delivery-service',
       repositoryNameOverflowing: false,
@@ -190,7 +190,7 @@ it('shortens the repository owner before its name as the row narrows', async () 
       task: 'Keep the task readable beside long names +1',
       taskHasVisibleWidth: true,
       taskTitleOverflowing: false,
-      taskTooltip: 'P1 #27 Keep the task readable beside long names +1',
+      taskTooltip: 'P1 tq-27 Keep the task readable beside long names +1',
       repository: 'example-platform/notification-delivery-service',
       repositoryTitle: 'example-platform/notification-delivery-service',
       repositoryNameOverflowing: false,
@@ -225,7 +225,7 @@ const fullRowSnapshots = [
     task: longFullRowTaskTitle,
     taskHasVisibleWidth: true,
     taskTitleOverflowing: false,
-    taskTooltip: `P1 #27 ${longFullRowTaskTitle}`,
+    taskTooltip: `P1 tq-27 ${longFullRowTaskTitle}`,
     repository:
       'sample-contributor-automation-team/notification-delivery-service',
     repositoryTitle:
@@ -244,7 +244,7 @@ const fullRowSnapshots = [
     task: longFullRowTaskTitle,
     taskHasVisibleWidth: true,
     taskTitleOverflowing: true,
-    taskTooltip: `P1 #27 ${longFullRowTaskTitle}`,
+    taskTooltip: `P1 tq-27 ${longFullRowTaskTitle}`,
     repository: '…/notification-delivery-service',
     repositoryTitle:
       'sample-contributor-automation-team/notification-delivery-service',
@@ -262,7 +262,7 @@ const fullRowSnapshots = [
     task: longFullRowTaskTitle,
     taskHasVisibleWidth: true,
     taskTitleOverflowing: false,
-    taskTooltip: `P1 #27 ${longFullRowTaskTitle}`,
+    taskTooltip: `P1 tq-27 ${longFullRowTaskTitle}`,
     repository:
       'sample-contributor-automation-team/notification-delivery-service',
     repositoryTitle:
@@ -351,13 +351,69 @@ it('truncates a long task title only after the repository reaches its minimum wi
 
   expect(rowState()).toEqual({
     taskTitleOverflowing: true,
-    taskTooltip: `P1 #27 ${longFullRowTaskTitle}`,
+    taskTooltip: `P1 tq-27 ${longFullRowTaskTitle}`,
     repositoryNameAtMinimumWidth: true,
     ownerMarkerVisible: true,
     ownerSeparatorVisible: true,
     repositoryAtShortenedMinimumWidth: true,
   })
 })
+
+it.each([
+  { density: 'compact' as const, shrinkingWidth: 260 },
+  { density: 'full' as const, shrinkingWidth: 360 },
+])(
+  'hides the task title but not its number in a narrow $density row',
+  async ({ density, shrinkingWidth }) => {
+    renderRow(density, fullRowSession)
+
+    const snapshot = () => {
+      const task = container.querySelector<HTMLElement>('.session-task')
+      const reference = container.querySelector<HTMLElement>(
+        '.session-task-reference',
+      )
+      const title = container.querySelector<HTMLElement>('.session-task-title')
+      if (task === null || reference === null || title === null) {
+        throw new Error('The task was not rendered')
+      }
+      const taskBox = task.getBoundingClientRect()
+      return {
+        referenceVisible:
+          reference.getBoundingClientRect().right <= taskBox.right + 0.5,
+        titleVisible: title.getBoundingClientRect().top < taskBox.bottom - 1,
+        repository: container.querySelector('.session-repo-label')?.textContent,
+      }
+    }
+
+    // Fonts differ by environment, so size the frame to leave the task box just
+    // wider than its number.
+    await resizeFrame(`${String(shrinkingWidth)}px`)
+    const widthOf = (selector: string) =>
+      container.querySelector(selector)?.getBoundingClientRect().width ?? 0
+    const narrowWidth =
+      shrinkingWidth -
+      widthOf('.session-task') +
+      widthOf('.session-task-reference') +
+      15
+    await resizeFrame(`${String(narrowWidth)}px`)
+    const narrow = snapshot()
+    await resizeFrame('1100px')
+    const wide = snapshot()
+
+    expect(narrow).toEqual({
+      referenceVisible: true,
+      titleVisible: false,
+      repository: '…/notification-delivery-service',
+    })
+    expect(wide).toEqual({
+      referenceVisible: true,
+      titleVisible: true,
+      repository:
+        'sample-contributor-automation-team/notification-delivery-service',
+    })
+  },
+)
+
 it('shortens the owner before a repository name ellipsizes near the compact-row threshold', async () => {
   renderRow('compact')
   await resizeFrame('1100px')

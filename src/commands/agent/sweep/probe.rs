@@ -16,6 +16,7 @@ use crate::shared::active_session::{DraftObservation, DraftProbe, TmuxDraftProbe
 
 /// Runs `f` with a probe over the current process table and tmux panes.
 pub(super) fn with_live_probe<R>(
+    dry_run: bool,
     f: impl FnOnce(&TmuxSessionProbe<'_, TmuxDraftProbe>) -> Result<R>,
 ) -> Result<R> {
     let tasks_dir = bg_tasks::tasks_dir()?;
@@ -25,6 +26,7 @@ pub(super) fn with_live_probe<R>(
         drafts: TmuxDraftProbe::default(),
         pane_snapshots: RefCell::default(),
         tasks_dir,
+        dry_run,
     })
 }
 
@@ -85,6 +87,7 @@ pub(super) struct TmuxSessionProbe<'a, A: DraftProbe> {
     drafts: A,
     pane_snapshots: RefCell<HashMap<Option<String>, PaneProcessSnapshot>>,
     tasks_dir: PathBuf,
+    dry_run: bool,
 }
 
 type PaneProcessSnapshot =
@@ -240,7 +243,11 @@ fn resume_pid_matches_session(engine: Engine, expected: &str, current: Option<&s
 
 impl<A: DraftProbe> SessionProbe for TmuxSessionProbe<'_, A> {
     fn has_pending_bg_run(&self, session: &Session) -> bool {
-        match bg_tasks::has_pending_in(&self.tasks_dir, &session.session_id) {
+        match bg_tasks::has_pending_in_with_cleanup(
+            &self.tasks_dir,
+            &session.session_id,
+            !self.dry_run,
+        ) {
             Ok(pending) => pending,
             Err(error) => {
                 tracing::warn!(

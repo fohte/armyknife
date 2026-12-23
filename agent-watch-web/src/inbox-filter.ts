@@ -12,10 +12,8 @@ export type InboxFilterKey = (typeof INBOX_FILTER_FIELDS)[number]['key']
 export type InboxFilter = { key: InboxFilterKey; values: string[] }
 
 export function normalizeInboxFilterValue(key: InboxFilterKey, value: string) {
-  const trimmed = value.trim()
-  return key === 'task'
-    ? trimmed.replace(/^#/, '').toLowerCase()
-    : trimmed.toLowerCase()
+  const normalized = value.trim().toLowerCase()
+  return key === 'task' ? normalized.replace(/^(?:#|tq-)/, '') : normalized
 }
 
 function splitClauses(query: string) {

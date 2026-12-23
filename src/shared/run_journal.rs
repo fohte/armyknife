@@ -17,6 +17,7 @@ pub use signals::{
     clear_watch_web_signal_handlers_ready, install_signal_handlers,
     mark_watch_web_signal_handler_ready, restore_default_signal_handlers,
 };
+pub use storage::RollbackJournalReader;
 
 static ACTIVE_RUN: OnceLock<Mutex<Option<RunMetadata>>> = OnceLock::new();
 static DOUBLE_QUOTED_RE: Lazy<Regex> = lazy_regex!(r#""(?:\\.|[^"\\])*""#);
@@ -71,15 +72,6 @@ pub struct RunJournalEntry {
     pub signal: Option<i32>,
     #[serde(default)]
     pub process_start_time: Option<String>,
-}
-
-/// Reads active-version records from the tracking window.
-pub(crate) fn read_rollback_entries(
-    path: impl AsRef<std::path::Path>,
-    active_version: &str,
-    after_timestamp_ms: u128,
-) -> anyhow::Result<Vec<RunJournalEntry>> {
-    storage::read_rollback_entries(path.as_ref(), active_version, after_timestamp_ms)
 }
 
 /// Starts recording a release build's command run. Journal failures never affect the command.

@@ -261,7 +261,7 @@ it.each([
       url: null,
       state: 'resolved',
     } satisfies UntilDoneTarget,
-    expected: 'Resumed · tq #42 was completed',
+    expected: 'Resumed · tq-42 was completed',
   },
 ])(
   '$name uses the awaited target in the toast heading',
