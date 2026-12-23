@@ -1909,6 +1909,34 @@ it('keeps a typed space in the milestone until the field is left', async () => {
   })
 })
 
+it('leaves a draft without a milestone unchanged when the field is only visited', async () => {
+  const changes: JsonValue[] = []
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={milestoneSummary}
+        frontmatter={{ submit: false }}
+        body="Fixture issue body."
+        onFrontmatterChange={(value) => changes.push(value)}
+      />,
+    ),
+  )
+  const input = queryRequiredElement('input[aria-label="Milestone"]')
+
+  await act(async () => {
+    await userEvent.click(input)
+  })
+  const focused = document.activeElement === input
+  act(() => {
+    input.blur()
+  })
+
+  const snapshot = () => ({ focused, changes })
+
+  expect(snapshot()).toEqual({ focused: true, changes: [] })
+})
+
 const approvalDocumentCases: {
   name: string
   summary: ReviewDocumentSummary
