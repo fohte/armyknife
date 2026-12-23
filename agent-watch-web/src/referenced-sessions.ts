@@ -35,10 +35,12 @@ function requestSessions(ids: string[], options?: { wait: true }) {
       new Map(
         sessions.map((session) => [
           session.id.toLowerCase(),
-          // The tree leaves out ended sessions, so theirs cannot be shown.
-          session.isEnded === true
-            ? { ...session, hasSessionTree: false }
-            : session,
+          {
+            ...session,
+            isUnlisted: true,
+            // The tree leaves out ended sessions, so theirs cannot be shown.
+            ...(session.isEnded === true ? { hasSessionTree: false } : {}),
+          },
         ]),
       ),
   )
@@ -46,7 +48,7 @@ function requestSessions(ids: string[], options?: { wait: true }) {
 
 export function createReferencedSessionStore() {
   // shortcut: a found session stays cached until the list shows it or the page
-  // reloads, so renaming a closed session is not reflected until then.
+  // reloads, so a rename from outside this page is not reflected until then.
   return createReferenceStore<Session>({
     lookUp: (ids) => requestSessions(ids),
     // The first answer does not wait for tq and GitHub.

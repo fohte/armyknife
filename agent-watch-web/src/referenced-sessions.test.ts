@@ -61,10 +61,18 @@ it('shows what is recorded about a session, then what tq and GitHub add', async 
   })
   await vi.waitFor(() => {
     expect(getActual()).toEqual({
-      loaded: { ...recordedSession, hasSessionTree: false },
+      loaded: {
+        ...recordedSession,
+        isUnlisted: true,
+        hasSessionTree: false,
+      },
       entry: {
         status: 'found',
-        value: { ...completedSession, hasSessionTree: false },
+        value: {
+          ...completedSession,
+          isUnlisted: true,
+          hasSessionTree: false,
+        },
       },
       requests: [
         {

@@ -16,7 +16,7 @@ For a session with a persistent work type, the session usage row below the input
 
 Sessions can be marked for Today or moved to Later. A session with an active parent or child has a Tree view, and a session with a live review document has a Review view. The command palette also provides immediate or when-idle restarts for eligible sessions.
 
-A full session ID written in a conversation ([reference notation](references.md)) links to that session. A closed or ended session that is not listed opens from that link, or from its `?session=<ID>` URL, without joining the lists.
+A full session ID written in a conversation ([reference notation](references.md)) links to that session. A closed or ended session that is not listed opens from that link, or from its `?session=<ID>` URL, without joining the lists. Its header and ⋯ menu offer no Close, Later, Star, or Vibe mode, and their keys do nothing, until Resume lists it again.
 
 `tq-<number>` (in either case) and `<owner>/<repo>#<number>` link to tq and GitHub in a new tab, with a state icon and, on the first mention in a message, the title. Code and documents keep the written characters. A number that does not exist stays as text, while a failed lookup keeps the link and is retried when its card is shown. Answers are kept for one minute. An older one is looked up again when a message that mentions it appears or its card is shown, and stays on screen until the new one arrives.
 

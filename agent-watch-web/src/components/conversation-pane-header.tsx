@@ -9,7 +9,7 @@ import {
   Pencil,
   Star,
 } from 'lucide-react'
-import { type SubmitEvent, useState } from 'react'
+import { type SubmitEvent, useContext, useState } from 'react'
 import { createPortal } from 'react-dom'
 
 import { ConversationHeaderActionsMenu } from '#components/conversation-header-actions-menu'
@@ -30,16 +30,17 @@ import { StarredSessionToggle } from '#components/starred-session-toggle'
 import { useConversationPaneHeaderMerge } from '#components/use-conversation-pane-header-merge'
 import { VibeIndicator } from '#components/vibe-indicator'
 import { VibeModeControl } from '#components/vibe-mode-control'
+import { ReferencedSessionsContext } from '#referenced-sessions'
 
 export function ConversationPaneHeader({
   session,
-  vibeMode = session.vibeMode,
+  vibeMode: requestedVibeMode = session.vibeMode,
   actions,
   isMobile,
   statusPanelOpen,
   backgroundTasks,
   openInTerminalStatus,
-  isToday,
+  isToday: isStarred,
   titleEditing = false,
   mobileActionsMenuOpen,
   pullRequestsOpen,
@@ -53,11 +54,11 @@ export function ConversationPaneHeader({
   onSelectSession,
   onToggleStatusPanel,
   onOpenTasks = () => undefined,
-  onToggleToday,
+  onToggleToday: toggleToday,
   onBack,
   onOpenNavigation,
-  onLater,
-  onClose,
+  onLater: later,
+  onClose: close,
   onRestartSession,
   workTypes = [],
   workTypeStatus = null,
@@ -65,6 +66,15 @@ export function ConversationPaneHeader({
   workTypePending = false,
   onSelectWorkType,
 }: ConversationPaneHeaderProps) {
+  // Later, Close and Star act only on listed sessions, and the server refuses
+  // Vibe mode for an ended one.
+  const unlisted = session.isUnlisted === true
+  const vibeMode = unlisted ? undefined : requestedVibeMode
+  const isToday = !unlisted && isStarred
+  const onToggleToday = unlisted ? undefined : toggleToday
+  const onLater = unlisted ? undefined : later
+  const onClose = unlisted ? undefined : close
+  const references = useContext(ReferencedSessionsContext)
   const [isEditingTitle, setIsEditingTitle] = useState(titleEditing)
   const [titleDraft, setTitleDraft] = useState(session.title)
   const [isSavingTitle, setIsSavingTitle] = useState(false)
@@ -126,7 +136,10 @@ export function ConversationPaneHeader({
     setIsSavingTitle(true)
     const saved = await onAction('title', { title: titleDraft })
     setIsSavingTitle(false)
-    if (saved) setIsEditingTitle(false)
+    if (!saved) return
+    // Nothing else updates the title of an unlisted session.
+    references?.store.refresh([session.id])
+    setIsEditingTitle(false)
   }
 
   const editTitle = () => {
@@ -387,12 +400,14 @@ export function ConversationPaneHeader({
                       </span>
                     ) : null}
                   </Button>
-                  <StarredSessionToggle
-                    className="conversation-today-toggle"
-                    size="desktop"
-                    isStarred={isToday}
-                    onToggleToday={onToggleToday}
-                  />
+                  {unlisted ? null : (
+                    <StarredSessionToggle
+                      className="conversation-today-toggle"
+                      size="desktop"
+                      isStarred={isToday}
+                      onToggleToday={onToggleToday}
+                    />
+                  )}
                   <SessionPullRequests
                     pullRequests={pullRequests}
                     repo={session.repo}

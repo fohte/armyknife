@@ -226,6 +226,33 @@ export const EditingTheSessionTitleOnMobile: Story = {
   },
 }
 
+export const UnlistedSession: Story = {
+  name: 'The desktop header of an unlisted session has no Star, Vibe mode, or Close',
+  args: {
+    session: {
+      ...session,
+      category: 'done',
+      isUnlisted: true,
+      vibeMode: { mode: 'enabled' },
+    },
+  },
+}
+
+export const UnlistedSessionOnPhone: Story = {
+  name: 'The phone header of an unlisted session offers only title and ID actions',
+  args: {
+    isMobile: true,
+    isToday: true,
+    mobileActionsMenuOpen: true,
+    session: {
+      ...session,
+      category: 'done',
+      isUnlisted: true,
+      vibeMode: { mode: 'enabled' },
+    },
+  },
+}
+
 export const MobileHeaderShowsTaskAndRepository: Story = {
   name: 'The mobile header shows repository and task without a parent',
   args: {

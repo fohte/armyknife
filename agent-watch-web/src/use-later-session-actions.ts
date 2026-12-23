@@ -52,6 +52,8 @@ export function useLaterSessionActions({
 
   const openLater = useCallback(
     (id: string) => {
+      // Only a listed session has Later, so nothing is fetched for another.
+      if (!sessions.some((session) => session.id === id)) return
       const requestId = ++laterRequestId.current
       setLaterTimes(null)
       setLaterTimesError(false)
@@ -73,7 +75,7 @@ export function useLaterSessionActions({
         },
       )
     },
-    [setError],
+    [sessions, setError],
   )
 
   const closeLater = useCallback(() => {
