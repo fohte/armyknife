@@ -82,7 +82,7 @@ html[data-agent-watch-desktop='true']
   -webkit-app-region: drag;
 }
 
-html[data-agent-watch-desktop='true'] .brand-row {
+html[data-agent-watch-desktop='true'] .agent-watch-nav .brand-row {
   padding-left: 72px;
 }
 
