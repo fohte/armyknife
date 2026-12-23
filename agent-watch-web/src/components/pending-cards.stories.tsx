@@ -276,7 +276,7 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const ManyWaiting: Story = {
-  name: 'The line counts proposals, to-dos, and reviews together',
+  name: 'Rows from several sessions are listed under the counts',
 }
 
 export const ManyWaitingOpen: Story = {
@@ -311,7 +311,7 @@ export const ChildTodoOpen: Story = {
 }
 
 export const PhoneLine: Story = {
-  name: 'The phone line keeps its larger tap target',
+  name: 'The phone lists rows under a line with a larger tap target',
   args: { isMobile: true },
 }
 
@@ -394,14 +394,64 @@ export const PhoneChildProposalOpen: Story = {
   },
 }
 
-export const ChildLine: Story = {
-  name: 'The line names the child that sent the only waiting item',
+export const ChildRow: Story = {
+  name: 'A single child item is listed under its session heading',
   args: { sessions: [], cards: [descendantTodo] },
 }
 
-export const PhoneChildLine: Story = {
-  name: 'The phone line names the child that sent the only waiting item',
+export const PhoneChildRow: Story = {
+  name: 'The phone lists a single child item under its session heading',
   args: { sessions: [], cards: [descendantTodo], isMobile: true },
+}
+
+export const Folded: Story = {
+  name: 'Folded rows leave only the counts on the line',
+  args: { defaultFolded: true },
+}
+
+export const PhoneFolded: Story = {
+  name: 'The phone folds the rows away under the counts',
+  args: { defaultFolded: true, isMobile: true },
+}
+
+export const ChildLine: Story = {
+  name: 'The folded line names the child that sent the only waiting item',
+  args: { sessions: [], cards: [descendantTodo], defaultFolded: true },
+}
+
+export const PhoneChildLine: Story = {
+  name: 'The folded phone line names the child that sent the only waiting item',
+  args: {
+    sessions: [],
+    cards: [descendantTodo],
+    isMobile: true,
+    defaultFolded: true,
+  },
+}
+
+export const PhoneOnlyLater: Story = {
+  name: 'Only later to-dos leave a single gray line on the phone',
+  args: { sessions: [], cards: laterOnlyCards, isMobile: true },
+}
+
+const manyTodos: PendingCard[] = Array.from({ length: 12 }, (_, index) => ({
+  ...descendantTodo,
+  item: {
+    ...descendantTodo.item,
+    seq: index + 10,
+    title: `Check sample result ${String(index + 1)}`,
+  },
+}))
+
+export const ManyRows: Story = {
+  name: 'Rows past four tenths of the screen scroll inside the list',
+  parameters: { isTall: true },
+  args: { sessions: [], cards: manyTodos },
+}
+
+export const PhoneManyRows: Story = {
+  name: 'The phone rows past four tenths of the screen scroll inside the list',
+  args: { sessions: [], cards: manyTodos, isMobile: true },
 }
 
 const longChildTitleCards: PendingCard[] = [

@@ -331,7 +331,7 @@ it.each([
 ])(
   'names a child on the line only for its single item: $name',
   ({ cards, expected }) => {
-    render({ cards, defaultOpen: false })
+    render({ cards, defaultOpen: false, defaultFolded: true })
 
     expect(
       document.querySelector('.pending-cards-from')?.textContent ?? null,
@@ -356,6 +356,7 @@ it('cuts the child title on a narrow line before the item title', async () => {
     ],
     isMobile: true,
     defaultOpen: false,
+    defaultFolded: true,
   })
   const isCut = (selector: string) => {
     const element = document.querySelector(selector)
