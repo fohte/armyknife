@@ -136,12 +136,13 @@ export function ReviewDocumentPanel({
       : ''
   const showFrontmatterEntries =
     visibleFrontmatterEntries === null || visibleFrontmatterEntries.length > 0
-  const showFrontmatter =
-    isApprovalDocument || isIssueDraft
-      ? view === 'edit' &&
-        visibleFrontmatterEntries !== null &&
-        visibleFrontmatterEntries.length > 0
-      : frontmatter !== null && (isPrDraft || showFrontmatterEntries)
+  const showFrontmatter = isIssueDraft
+    ? view === 'edit' &&
+      visibleFrontmatterEntries !== null &&
+      visibleFrontmatterEntries.length > 0
+    : !isApprovalDocument &&
+      frontmatter !== null &&
+      (isPrDraft || showFrontmatterEntries)
   const showConflictBand =
     conflict === 'band' || (conflict === 'reedit' && newerVersionAvailable)
 

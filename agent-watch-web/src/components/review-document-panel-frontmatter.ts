@@ -26,12 +26,6 @@ export function getReviewDocumentFrontmatterEntries(
     ) {
       return false
     }
-    if (summary?.kind === 'issue_body' || summary?.kind === 'review_replies') {
-      return (
-        name === 'submit' ||
-        (summary.kind === 'issue_body' && name === 'milestone')
-      )
-    }
     if (
       summary?.kind === 'pr_draft' &&
       (name === 'title' || name === 'steps')
