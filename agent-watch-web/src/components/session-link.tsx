@@ -18,6 +18,7 @@ import {
   closedSessionState,
   sessionBubbleIcon,
   sessionReferenceState,
+  shortSessionId,
   unknownSessionState,
 } from '#components/session-reference-state'
 import { useReference } from '#reference-store'
@@ -48,8 +49,6 @@ function getSessionLinkTarget(props: SessionLinkProps) {
   }
   return { id: props.session.id, fallback: props.session }
 }
-
-const shortSessionId = (id: string) => id.slice(0, 8)
 
 function taskReference(task: NonNullable<SessionLinkTarget['task']>) {
   const priority =

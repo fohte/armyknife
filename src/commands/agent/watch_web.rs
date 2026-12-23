@@ -1086,7 +1086,7 @@ mod tests {
             (
                 StatusCode::OK,
                 Some("application/json".to_owned()),
-                r#"{"sessions":[],"files":[],"tasks":{"found":[],"failed":[]},"github":{"found":[],"failed":[]},"cards":{"found":[],"failed":[]}}"#
+                r#"{"sessions":[],"files":[],"tasks":{"found":[],"failed":[]},"taskSessions":{"found":[],"failed":[]},"github":{"found":[],"failed":[]},"cards":{"found":[],"failed":[]}}"#
                     .to_owned(),
             )
         );
