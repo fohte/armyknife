@@ -92,6 +92,11 @@
   font-size: 11px;
 }
 
+/* No Starred row has a fold button to line up with. */
+.starred-nav .nav-row-caret {
+  display: none;
+}
+
 .nav-fold-button + .nav-row-button {
   padding-left: 0;
 }

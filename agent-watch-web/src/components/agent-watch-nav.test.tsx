@@ -942,7 +942,9 @@ it('indents repository rows by level and lines up rows without children', () => 
       .querySelector('.nav-repository-row .nav-row-caret')
       ?.getBoundingClientRect().left ?? 0
   const offset = (element: Element | null) =>
-    element === null ? null : element.getBoundingClientRect().left - headingLeft
+    element === null || element.getClientRects().length === 0
+      ? null
+      : element.getBoundingClientRect().left - headingLeft
   const rows = Array.from(container.querySelectorAll('.nav-row'), (row) => ({
     text: row.textContent,
     caret: offset(row.querySelector('button > span')),
@@ -950,7 +952,7 @@ it('indents repository rows by level and lines up rows without children', () => 
   }))
 
   expect(rows).toEqual([
-    { text: 'Solo0s', caret: 0, status: 18 },
+    { text: 'Solo0s', caret: null, status: 0 },
     { text: '▾repository5', caret: 0, status: null },
     { text: '▾Parent0s', caret: 12, status: 30 },
     { text: 'Child0s', caret: 26, status: 44 },
@@ -959,6 +961,43 @@ it('indents repository rows by level and lines up rows without children', () => 
     { text: '▸1 more', caret: 12, status: null },
   ])
 })
+
+it.each([
+  { device: 'desktop', isMobile: false },
+  { device: 'phone', isMobile: true },
+])(
+  'lines up Starred status marks with the Inbox and Board icons on $device',
+  ({ isMobile }) => {
+    const ended: Session = {
+      ...baseTodaySession,
+      id: 'ended',
+      title: 'Ended',
+      kind: null,
+      isToday: true,
+      isEnded: true,
+    }
+    renderNav({
+      sessions: [{ ...baseTodaySession, isToday: true }, ended],
+      openSession: ended,
+      isMobile,
+    })
+    const lefts = (selector: string) =>
+      Array.from(
+        container.querySelectorAll(selector),
+        (element) => element.getBoundingClientRect().left,
+      )
+    const [iconLeft] = lefts('.view-switch-button svg')
+
+    const snapshot = () => ({
+      icons: lefts('.view-switch-button svg'),
+      starred: lefts('.starred-nav .session-row-status'),
+    })
+    expect(snapshot()).toEqual({
+      icons: [iconLeft, iconLeft],
+      starred: [iconLeft, iconLeft],
+    })
+  },
+)
 
 it('keeps the repository heading of the rows in view at the top of the list', () => {
   renderNav({
