@@ -41,20 +41,24 @@ it('keeps one dot per open row, grouped in the column order', () => {
     treeSessions: [],
   })
 
-  expect(
-    groups.map(({ name, dots }) => ({
-      name,
-      classNames: dots.map(({ className }) => className),
-    })),
-  ).toEqual([
+  expect(groups).toEqual([
     {
       name: 'Pull requests',
-      classNames: [
-        'session-pr-ci-dot is-passed',
-        'session-pr-ci-dot is-failed',
+      dots: [
+        { key: '/#42', className: 'session-pr-ci-dot is-passed' },
+        { key: '/#41', className: 'session-pr-ci-dot is-failed' },
       ],
     },
-    { name: 'Running', classNames: ['session-info-mark', 'session-info-mark'] },
-    { name: 'Tasks', classNames: ['session-info-mark'] },
+    {
+      name: 'Running',
+      dots: [
+        { key: 'fixture-agent', className: 'session-info-mark' },
+        { key: 'fixture-command', className: 'session-info-mark' },
+      ],
+    },
+    {
+      name: 'Tasks',
+      dots: [{ key: 'fixture-open-task', className: 'session-info-mark' }],
+    },
   ])
 })

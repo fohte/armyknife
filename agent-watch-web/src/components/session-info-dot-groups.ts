@@ -15,7 +15,7 @@ export type SessionInfoDotGroup = {
   dots: readonly { key: string; className: string }[]
 }
 
-// One dot per row of the session info, in its order and colors.
+// One dot per open row of the session info, in its order and colors.
 export function getSessionInfoDotGroups({
   pullRequests,
   backgroundTasks,

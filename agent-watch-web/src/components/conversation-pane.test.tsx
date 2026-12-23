@@ -16582,6 +16582,68 @@ it.each([
   })
 })
 
+it('keeps the hovered session info while its merge confirmation is open', async () => {
+  const jsonResponse = (body: unknown) =>
+    new Response(JSON.stringify(body), {
+      headers: { 'Content-Type': 'application/json' },
+    })
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn<typeof fetch>(() => new Promise<Response>(() => undefined))
+      .mockResolvedValueOnce(jsonResponse(messagesResponse([])))
+      .mockResolvedValueOnce(jsonResponse(actions)),
+  )
+  const pullRequest = {
+    number: 42,
+    state: 'Open' as const,
+    owner: 'example-org',
+    repo: 'example-service',
+    title: 'Update service behavior',
+    url: 'https://github.com/example-org/example-service/pull/42',
+    headSha: 'fixture-head-sha',
+    ciState: 'Successful' as const,
+    isCurrentBranch: true,
+  }
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPane
+        session={{ ...session, pullRequest, pullRequests: [pullRequest] }}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        onSelectSession={() => undefined}
+      />,
+    )
+  })
+  await act(async () => {
+    for (let index = 0; index < 12; index += 1) await Promise.resolve()
+  })
+  const pointer = (type: 'pointerenter' | 'pointerleave') => {
+    act(() => {
+      requireElement(
+        container.querySelector('.session-info-column'),
+      ).dispatchEvent(new PointerEvent(type, { pointerType: 'mouse' }))
+    })
+  }
+
+  pointer('pointerenter')
+  act(() => {
+    requireElement(
+      container.querySelector<HTMLButtonElement>(
+        '.session-pr-rows button[aria-label^="Merge PR #42"]',
+      ),
+    ).click()
+  })
+  pointer('pointerleave')
+
+  const snapshot = () => ({
+    confirmation: document.querySelector('[role="alertdialog"]') !== null,
+    column: container.querySelector('.session-info') !== null,
+  })
+  expect(snapshot()).toEqual({ confirmation: true, column: true })
+})
+
 it('keeps conversation DOM connected while toggling the session info', async () => {
   const jsonResponse = (body: unknown) =>
     new Response(JSON.stringify(body), {
