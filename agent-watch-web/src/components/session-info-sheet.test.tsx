@@ -75,27 +75,51 @@ it.each([
     description: 'closes after an 80px downward swipe on the handle',
     target: '.session-info-sheet-handle h2',
     distance: 80,
-    expected: { closes: 1, whileDragging: 'translateY(80px)' },
+    release: 'pointerup',
+    expected: {
+      closes: 1,
+      whileDragging: 'translateY(80px)',
+      // The mocked close leaves the sheet mounted.
+      afterRelease: 'translateY(80px)',
+    },
   },
   {
     description: 'snaps back after a 79px downward swipe on the handle',
     target: '.session-info-sheet-handle h2',
     distance: 79,
-    expected: { closes: 0, whileDragging: 'translateY(79px)' },
+    release: 'pointerup',
+    expected: {
+      closes: 0,
+      whileDragging: 'translateY(79px)',
+      afterRelease: '',
+    },
+  },
+  {
+    description: 'snaps back when the swipe is cancelled',
+    target: '.session-info-sheet-handle h2',
+    distance: 120,
+    release: 'pointercancel',
+    expected: {
+      closes: 0,
+      whileDragging: 'translateY(120px)',
+      afterRelease: '',
+    },
   },
   {
     description: 'does not move for an upward swipe on the handle',
     target: '.session-info-sheet-handle h2',
     distance: -120,
-    expected: { closes: 0, whileDragging: '' },
+    release: 'pointerup',
+    expected: { closes: 0, whileDragging: '', afterRelease: '' },
   },
   {
     description: 'leaves a downward swipe on the content to scrolling',
     target: '.session-info-sheet-content p',
     distance: 120,
-    expected: { closes: 0, whileDragging: '' },
+    release: 'pointerup',
+    expected: { closes: 0, whileDragging: '', afterRelease: '' },
   },
-])('$description', ({ target, distance, expected }) => {
+])('$description', ({ target, distance, release, expected }) => {
   const onClose = vi.fn()
   render(sheet(onClose))
   const start = element(target)
@@ -104,12 +128,14 @@ it.each([
   pointer(start, 'pointerdown', 200)
   pointer(start, 'pointermove', 200 + distance)
   const whileDragging = dialog.style.transform
-  pointer(start, 'pointerup', 200 + distance)
+  pointer(start, release, 200 + distance)
 
-  const snapshot = () => ({ closes: onClose.mock.calls.length, whileDragging })
+  const snapshot = () => ({
+    closes: onClose.mock.calls.length,
+    whileDragging,
+    afterRelease: dialog.style.transform,
+  })
   expect(snapshot()).toEqual(expected)
-  // A sheet that stays open returns to its place.
-  expect(expected.closes === 1 ? '' : dialog.style.transform).toBe('')
 })
 
 function FailedActionStarter() {

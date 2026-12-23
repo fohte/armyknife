@@ -7,7 +7,7 @@ import { useOptionalAsyncActionFeedback } from '#async-action-feedback'
 import { MobileSheet } from '#components/mobile-sheet'
 
 const SWIPE_CLOSE_DISTANCE = 80
-// Keeps the toasts over the sheet rather than over the hidden composer.
+// The sheet hides the composer, so the toasts need not stay clear of it.
 const TOAST_BOTTOM_OFFSET = 30
 
 export function SessionInfoSheet({

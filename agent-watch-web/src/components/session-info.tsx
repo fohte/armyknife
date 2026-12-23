@@ -6,8 +6,6 @@ import { RunningTasksPanel } from '#components/running-tasks-panel'
 import { SessionTasksPanel } from '#components/session-tasks-panel'
 import type { BackgroundTask, SessionTask } from '#types'
 
-// The one row open in the whole column: the completed tasks, or the output of a
-// background task.
 const COMPLETED_TASKS_ROW = 'completed-tasks'
 
 type SessionInfoProps = {
@@ -38,6 +36,7 @@ export function SessionInfo({
   revealTasks = false,
   onTasksRevealed,
 }: SessionInfoProps) {
+  // Only one row is open in the column: the completed tasks or one task output.
   const [openRow, setOpenRow] = useState<string | null>(null)
   const tasksRef = useRef<HTMLElement>(null)
   const toggleRow = (row: string) => {
@@ -49,6 +48,7 @@ export function SessionInfo({
     tasks.length === 0 &&
     tree === null
 
+  // tasks.length reruns this once the Tasks section, absent until then, appears.
   useEffect(() => {
     if (!revealTasks || tasksRef.current === null) return
     tasksRef.current.scrollIntoView({ block: 'start' })

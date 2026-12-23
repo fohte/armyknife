@@ -178,18 +178,24 @@ it('closes when a pointerdown lands outside the overlay', async () => {
   })
 })
 
-it('stays open when a toast over it is pressed', async () => {
+it.each([
+  { layer: 'a toast', className: 'async-action-toast-stack' },
+  {
+    layer: 'the Activity backdrop',
+    className: 'async-action-activity-backdrop',
+  },
+])('stays open when $layer over it is pressed', async ({ className }) => {
   const onClose = vi.fn()
   await openSheet({ onClose })
-  const toasts = document.createElement('div')
-  toasts.className = 'async-action-toast-stack'
-  const toast = document.createElement('button')
-  toast.type = 'button'
-  toasts.append(toast)
-  container.append(toasts)
+  const overlay = document.createElement('div')
+  overlay.className = className
+  const target = document.createElement('button')
+  target.type = 'button'
+  overlay.append(target)
+  container.append(overlay)
 
   act(() => {
-    toast.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+    target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
   })
 
   const snapshot = () => ({

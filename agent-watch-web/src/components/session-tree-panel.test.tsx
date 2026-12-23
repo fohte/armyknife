@@ -242,3 +242,26 @@ it('opens an active row with Enter and does not open an ended row by click', () 
 
   expect(onSelectSession.mock.calls).toEqual([['active-child']])
 })
+
+// The tree scrolls with the whole info column, so a key move must bring the row
+// into view itself.
+it('scrolls the row selected by key into view', () => {
+  const scrolls: { id: string; options: unknown }[] = []
+  vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (
+    this: Element,
+    options,
+  ) {
+    scrolls.push({ id: this.id, options })
+  })
+  renderTree()
+
+  act(() => {
+    container
+      .querySelector('[role="tree"]')
+      ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', bubbles: true }))
+  })
+
+  expect(scrolls).toEqual([
+    { id: 'session-tree-row-active-child', options: { block: 'nearest' } },
+  ])
+})

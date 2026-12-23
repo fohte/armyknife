@@ -61,7 +61,6 @@
   font-size: var(--info-small);
 }
 
-/* A row's leading square, such as a task's state. */
 .session-info-mark {
   width: 7px;
   height: 7px;

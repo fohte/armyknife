@@ -1,6 +1,6 @@
 import '#components/async-action-feedback-host.css'
 
-import { type RefObject, useEffect } from 'react'
+import { useEffect } from 'react'
 
 import { type AsyncAction, formatAsyncActionTime } from '#async-action-feedback'
 import { AsyncActionItem } from '#components/async-action-item'
@@ -8,7 +8,6 @@ import { AsyncActionItem } from '#components/async-action-item'
 type AsyncActionFeedbackHostProps = {
   actions: readonly AsyncAction[]
   toastIds: readonly number[]
-  toastRef?: RefObject<HTMLDivElement | null>
   activityOpen: boolean
   activityPosition?: { left: number; bottom: number } | null
   toastBottomOffset: number | null
@@ -30,7 +29,6 @@ type AsyncActionFeedbackHostProps = {
 export function AsyncActionFeedbackHost({
   actions,
   toastIds,
-  toastRef,
   activityOpen,
   activityPosition = null,
   toastBottomOffset,
@@ -75,7 +73,6 @@ export function AsyncActionFeedbackHost({
   return (
     <>
       <div
-        ref={toastRef}
         className="async-action-toast-stack"
         aria-live="polite"
         style={
