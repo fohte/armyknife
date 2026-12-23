@@ -7,17 +7,16 @@ import {
   fewSessions,
   relatedSession,
 } from '#components/task-sessions-fixtures.test'
-import type { ReferenceEntry } from '#reference-store'
 import {
   createReferencedItemStores,
+  type ReferencedItems,
   ReferencedItemsContext,
-  type ReferencedTaskSessions,
 } from '#referenced-items'
 import type { Session } from '#types'
 
 // Stands in for what the store knows about the task.
 function withLookup(
-  lookup: ReferenceEntry<ReferencedTaskSessions>,
+  lookup: ReturnType<ReferencedItems['taskSessions']['get']>,
 ): NonNullable<Meta<typeof TaskSessions>['render']> {
   return (args) => {
     const stores = createReferencedItemStores()

@@ -39,7 +39,7 @@ export type ReferencedCard = {
 }
 
 // The sessions related to a tq task, in no particular order.
-export type ReferencedTaskSessions = {
+type ReferencedTaskSessions = {
   number: number
   sessions: Session[]
 }

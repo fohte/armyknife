@@ -82,6 +82,12 @@ function cardArgs(type: 'proposal' | 'todo', seq: number) {
   } satisfies Partial<ComponentProps<typeof ItemLink>>
 }
 
+// One object for every read: a new one each time would render forever.
+const taskSessions = {
+  status: 'found' as const,
+  value: { number: task.number, sessions: fewSessions() },
+}
+
 // Stands in for what the stores know about the item.
 function withLookups(lookups: {
   task?: ReferenceEntry<ReferencedTask>
@@ -94,13 +100,7 @@ function withLookups(lookups: {
       <ReferencedItemsContext.Provider
         value={{
           tasks: { ...stores.tasks, get: () => lookups.task },
-          taskSessions: {
-            ...stores.taskSessions,
-            get: () => ({
-              status: 'found',
-              value: { number: task.number, sessions: fewSessions() },
-            }),
-          },
+          taskSessions: { ...stores.taskSessions, get: () => taskSessions },
           github: { ...stores.github, get: () => lookups.github },
           cards: { ...stores.cards, get: () => lookups.card },
         }}
