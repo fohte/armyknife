@@ -331,7 +331,7 @@ function RunList({ runs }: { runs: RunningCommand[] }) {
   return null
 }
 
-it('shows a command that another page started until it ends', async () => {
+it('shows a command that another page started, also when retried', async () => {
   const running: RunningCommand = {
     runId: 'run-1',
     sessionId: 'sample-session',
@@ -362,6 +362,13 @@ it('shows a command that another page started until it ends', async () => {
   seen.push(frame())
   show([])
   await flush()
+  await finish({ exitCode: 1, succeeded: false, timedOut: false })
+  seen.push(label())
+  act(() => {
+    const id = feedback?.actions[0]?.id
+    if (id !== undefined) feedback?.retry(id)
+  })
+  await flush()
   await finish({ exitCode: 0, succeeded: true, timedOut: false })
   seen.push(label(), records(), urls())
 
@@ -371,9 +378,15 @@ it('shows a command that another page started until it ends', async () => {
     [],
     [],
     'in ~/src/exampleRunning 1:05Copy',
+    '! echo first, exit 1',
     '! echo first, ran',
     [{ status: 'ranCommand', createdAt: running.startedAt }],
-    ['commands/preview', 'commands/runs/run-1'],
+    [
+      'commands/preview',
+      'commands/runs/run-1',
+      'commands/execute',
+      'commands/runs/run-1',
+    ],
   ])
 })
 

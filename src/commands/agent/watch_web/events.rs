@@ -529,7 +529,14 @@ mod tests {
         let revisions = RevisionMonitor::new(|| Ok(12), event_receiver, true);
         let (_enrichment_tx, enrichment_rx) = watch::channel(());
         let (_restart_tx, restart_rx) = watch::channel(false);
-        let (command_runs, _) = watch::channel(Vec::new());
+        let (command_runs, _) = watch::channel(vec![RunningCommand {
+            run_id: "run-1".to_string(),
+            session_id: "sample-session".to_string(),
+            session_title: "Sample session".to_string(),
+            message_text: "Run `! printf safe`.".to_string(),
+            commands: vec!["printf safe".to_string()],
+            started_at: 1_000,
+        }]);
         let body = Sse::new(event_stream(
             "fixture-server-instance".to_string(),
             "9.8.7",
@@ -548,27 +555,11 @@ mod tests {
         let running_on_connect = next_chunk(&mut chunks).await;
         let sessions = next_chunk(&mut chunks).await;
 
-        command_runs.send_replace(vec![RunningCommand {
-            run_id: "run-1".to_string(),
-            session_id: "sample-session".to_string(),
-            session_title: "Sample session".to_string(),
-            message_text: "Run `! printf safe`.".to_string(),
-            commands: vec!["printf safe".to_string()],
-            started_at: 1_000,
-        }]);
-        let started = next_chunk(&mut chunks).await;
         command_runs.send_replace(Vec::new());
         let ended = next_chunk(&mut chunks).await;
 
         assert_eq!(
-            (
-                instance,
-                version,
-                running_on_connect,
-                sessions,
-                started,
-                ended
-            ),
+            (instance, version, running_on_connect, sessions, ended),
             (
                 indoc! {"
                     event: instance
@@ -582,23 +573,17 @@ mod tests {
 
                 "}
                 .to_string(),
-                indoc! {"
+                indoc! {r#"
                     event: command-runs
-                    data: []
+                    data: [{"runId":"run-1","sessionId":"sample-session","sessionTitle":"Sample session","messageText":"Run `! printf safe`.","commands":["printf safe"],"startedAt":1000}]
 
-                "}
+                "#}
                 .to_string(),
                 indoc! {"
                     event: sessions
                     data: 12
 
                 "}
-                .to_string(),
-                indoc! {r#"
-                    event: command-runs
-                    data: [{"runId":"run-1","sessionId":"sample-session","sessionTitle":"Sample session","messageText":"Run `! printf safe`.","commands":["printf safe"],"startedAt":1000}]
-
-                "#}
                 .to_string(),
                 indoc! {"
                     event: command-runs
