@@ -11,7 +11,6 @@ import {
 
 import { RunningTasksPanel } from '#components/running-tasks-panel'
 import { SessionFinishedPullRequests } from '#components/session-finished-pull-requests'
-import { useFoldedPullRequests } from '#components/session-pull-request-list'
 import { SessionTasksPanel } from '#components/session-tasks-panel'
 import type { BackgroundTask, PullRequest, SessionTask } from '#types'
 
@@ -56,7 +55,6 @@ export function SessionInfo({
     setOpenRow((current) => (current === row ? null : row))
   }
   const pullRequestCount = pullRequests.length
-  const { folded } = useFoldedPullRequests(pullRequests, repo)
   const isEmpty =
     pullRequestCount === 0 &&
     backgroundTasks.length === 0 &&
@@ -98,7 +96,7 @@ export function SessionInfo({
         <SessionInfoSection title="Pull requests" count={pullRequestCount}>
           <div ref={attachPullRequestList} />
           <SessionFinishedPullRequests
-            pullRequests={folded}
+            pullRequests={pullRequests}
             repo={repo}
             open={openRow === FINISHED_PULL_REQUESTS_ROW}
             onOpen={() => {

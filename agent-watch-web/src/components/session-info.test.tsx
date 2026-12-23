@@ -236,7 +236,10 @@ it('folds finished pull requests and lists the newest ten first', () => {
     toggle:
       container.querySelector('.session-pr-finished-toggle')?.textContent ??
       null,
-    focused: document.activeElement?.textContent ?? null,
+    focused:
+      document.activeElement instanceof HTMLAnchorElement
+        ? document.activeElement.textContent
+        : null,
     openOutputs: container.querySelectorAll(
       '.session-info-section button[aria-expanded="true"]:not(.session-pr-finished-toggle)',
     ).length,
@@ -261,21 +264,21 @@ it('folds finished pull requests and lists the newest ten first', () => {
   const closed = {
     rows: [],
     toggle: '11 merged · 1 closed ›',
-    focused: '',
+    focused: null,
     openOutputs: 0,
   }
   const open = {
     rows: rows(12, 3),
     toggle: 'Show 2 more',
-    focused: '',
+    focused: null,
     openOutputs: 0,
   }
   const snapshot = () => ({
-    folded: { ...folded, focused: '' },
-    firstTen: { ...firstTen, focused: '' },
+    folded,
+    firstTen,
     all,
-    foldedAgain: { ...foldedAgain, focused: '' },
-    reopened: { ...reopened, focused: '' },
+    foldedAgain,
+    reopened,
   })
   expect(snapshot()).toEqual({
     folded: closed,
@@ -314,4 +317,28 @@ it('counts a pull request seen open out of the folded row until remounted', () =
     sameMount: { heading: ['Pull requests 1'], toggle: null },
     remounted: { heading: ['Pull requests 1'], toggle: '1 merged ›' },
   })
+})
+
+it('moves focus to the first row when all finished pull requests show at once', () => {
+  render({ pullRequests: finishedPullRequests.slice(0, 2) })
+
+  press('1 merged')
+
+  const snapshot = () => ({
+    toggle: container.querySelector('.session-pr-finished-toggle'),
+    focused: document.activeElement?.textContent,
+  })
+  expect(snapshot()).toEqual({ toggle: null, focused: '#2 Sample change' })
+})
+
+it('folds a merged pull request again after the list was empty', () => {
+  const pullRequest = openPullRequest(52)
+
+  render({ pullRequests: [pullRequest] })
+  render({ pullRequests: [] })
+  render({ pullRequests: [{ ...pullRequest, state: 'Merged' }] })
+
+  const snapshot = () =>
+    container.querySelector('.session-pr-finished-toggle')?.textContent
+  expect(snapshot()).toEqual('1 merged ›')
 })
