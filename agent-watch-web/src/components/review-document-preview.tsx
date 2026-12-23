@@ -222,6 +222,11 @@ function IssueFrontmatter({
                   // An empty string would be looked up as a milestone name.
                   update('milestone', value.trim().length === 0 ? null : value)
                 }}
+                // Trimmed only on blur so spaces between words can be typed.
+                onBlur={() => {
+                  if (milestone !== milestone.trim())
+                    update('milestone', milestone.trim() || null)
+                }}
               />
             </dd>
           </>

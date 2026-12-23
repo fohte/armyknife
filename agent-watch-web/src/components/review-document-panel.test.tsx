@@ -235,7 +235,16 @@ async function captureIssueMetadataDimensions(
   const assignees = container.querySelector('.review-document-issue-assignees')
   const parent = container.querySelector('.review-document-issue-parent')
   const subIssues = container.querySelector('.review-document-issue-sub-items')
+  const milestone = container.querySelector('input[aria-label="Milestone"]')
   const dimensions = {
+    milestone:
+      milestone === null
+        ? null
+        : {
+            inputHeight: height(milestone),
+            fillsValueColumn:
+              width(milestone) === width(milestone.parentElement),
+          },
     fieldLabelHeights: Array.from(
       container.querySelectorAll('.review-document-issue-fields > dt'),
     ).map(height),
@@ -285,6 +294,7 @@ async function captureIssueMetadataDimensions(
 
 const issueMetadataDimensionExpected = {
   desktop: {
+    milestone: null,
     fieldLabelHeights: [28, 28, 28, 28],
     label: { chipHeight: 28, removeButtonWidth: 24, addInputHeight: 28 },
     assignee: { chipHeight: 28, removeButtonWidth: 24 },
@@ -307,6 +317,7 @@ const issueMetadataDimensionExpected = {
     },
   },
   phone: {
+    milestone: null,
     fieldLabelHeights: [44, 44, 44, 44],
     label: { chipHeight: 44, removeButtonWidth: 44, addInputHeight: 44 },
     assignee: { chipHeight: 44, removeButtonWidth: 44 },
@@ -327,6 +338,19 @@ const issueMetadataDimensionExpected = {
       inputHeight: 44,
       rowHeightUnchanged: true,
     },
+  },
+}
+
+const existingIssueMetadataDimensionExpected = {
+  desktop: {
+    ...issueMetadataDimensionExpected.desktop,
+    milestone: { inputHeight: 28, fillsValueColumn: true },
+    fieldLabelHeights: [28, 28, 28, 28, 28],
+  },
+  phone: {
+    ...issueMetadataDimensionExpected.phone,
+    milestone: { inputHeight: 44, fillsValueColumn: true },
+    fieldLabelHeights: [44, 44, 44, 44, 44],
   },
 }
 
@@ -351,22 +375,25 @@ it.each([
     name: 'an existing issue on desktop',
     summary: existingIssueDimensionSummary,
     size: 'desktop',
+    expected: existingIssueMetadataDimensionExpected.desktop,
   },
   {
     name: 'an existing issue on phone',
     summary: existingIssueDimensionSummary,
     size: 'phone',
+    expected: existingIssueMetadataDimensionExpected.phone,
   },
   {
     name: 'a new issue on phone',
     summary: newIssueDimensionSummary,
     size: 'phone',
+    expected: issueMetadataDimensionExpected.phone,
   },
 ] as const)(
   'matches issue metadata dimensions for $name',
-  async ({ summary, size }) => {
+  async ({ summary, size, expected }) => {
     expect(await captureIssueMetadataDimensions(summary, size)).toEqual(
-      issueMetadataDimensionExpected[size],
+      expected,
     )
   },
 )
@@ -1817,6 +1844,11 @@ it.each([
   { name: 'a name', typed: 'Next release', milestone: 'Next release' },
   { name: 'nothing', typed: '', milestone: null },
   { name: 'only spaces', typed: '   ', milestone: null },
+  {
+    name: 'a padded name',
+    typed: '  Next release  ',
+    milestone: 'Next release',
+  },
 ])('saves the milestone when $name is typed', async ({ typed, milestone }) => {
   const savedFrontmatter: JsonValue[] = []
 
@@ -1847,6 +1879,47 @@ it.each([
   })
 
   expect(savedFrontmatter).toEqual([{ milestone, submit: false }])
+})
+
+it('keeps a typed space in the milestone until the field is left', async () => {
+  const savedFrontmatter: JsonValue[] = []
+
+  function Harness() {
+    const [frontmatter, setFrontmatter] = useState<JsonValue>({
+      milestone: null,
+      submit: false,
+    })
+    return (
+      <ReviewDocumentPanel
+        summary={milestoneSummary}
+        frontmatter={frontmatter}
+        body="Fixture issue body."
+        onFrontmatterChange={setFrontmatter}
+        onSave={() => savedFrontmatter.push(frontmatter)}
+      />
+    )
+  }
+
+  root = createRoot(container)
+  act(() => root?.render(<Harness />))
+  const input = queryRequiredElement('input[aria-label="Milestone"]')
+
+  await act(async () => {
+    await userEvent.type(input, 'Next release ')
+  })
+  const typedValue = container.querySelector<HTMLInputElement>(
+    'input[aria-label="Milestone"]',
+  )?.value
+  await act(async () => {
+    await page.getByRole('button', { name: 'Save' }).click()
+  })
+
+  const snapshot = () => ({ typedValue, savedFrontmatter })
+
+  expect(snapshot()).toEqual({
+    typedValue: 'Next release ',
+    savedFrontmatter: [{ milestone: 'Next release', submit: false }],
+  })
 })
 
 const approvalDocumentCases: {
