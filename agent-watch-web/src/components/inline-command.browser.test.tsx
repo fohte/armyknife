@@ -511,7 +511,7 @@ it('closes only the frame of a command in a question with Escape', async () => {
   see()
   await press('{Escape}')
   see()
-  // With the frame closed, the key skips the question as before.
+  // With the frame closed, the key is the question's again, and skips it.
   await press('{Escape}')
   seen.push(onAction.mock.calls.length)
 
