@@ -1,9 +1,13 @@
 import { InboxFilterDialog } from '#components/inbox-filter-dialog'
 import { SessionRowActionsSheet } from '#components/session-row-actions-sheet'
+import type { SavedInboxViewSummary } from '#saved-inbox-views'
 import type { Session } from '#types'
 
 type InboxViewDialogLayersProps = {
   sessions: readonly Session[]
+  savedViews: readonly SavedInboxViewSummary[]
+  onSelectSavedView: (id: string) => void
+  onDeleteSavedView?: ((id: string) => boolean) | undefined
   mobile: boolean
   filterDialogOpen: boolean
   draftQuery: string
@@ -18,6 +22,9 @@ type InboxViewDialogLayersProps = {
 
 export function InboxViewDialogLayers({
   sessions,
+  savedViews,
+  onSelectSavedView,
+  onDeleteSavedView,
   mobile,
   filterDialogOpen,
   draftQuery,
@@ -34,6 +41,9 @@ export function InboxViewDialogLayers({
       {filterDialogOpen ? (
         <InboxFilterDialog
           sessions={sessions}
+          savedViews={savedViews}
+          onSelectSavedView={onSelectSavedView}
+          onDeleteSavedView={onDeleteSavedView}
           mobile={mobile}
           query={draftQuery}
           onQueryChange={onDraftQueryChange}

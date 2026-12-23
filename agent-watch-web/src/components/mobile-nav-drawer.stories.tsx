@@ -38,16 +38,6 @@ function createNavigation(sessionCount: number, waiting = false) {
         ariaLabel: 'Command K',
       }}
       needsActionCount={2}
-      savedViews={[
-        {
-          id: 'reviews',
-          name: 'Sample reviews',
-          query: 'project:sample kind:review',
-          count: 2,
-          countTone: 'needs-action',
-        },
-      ]}
-      selectedSavedViewId={null}
       workTypeNavGroups={[
         {
           label: 'PM',
@@ -55,8 +45,6 @@ function createNavigation(sessionCount: number, waiting = false) {
         },
       ]}
       onViewChange={() => undefined}
-      onSelectSavedView={() => undefined}
-      onDeleteSavedView={() => undefined}
       todaySessions={[]}
       onSelectToday={() => undefined}
       onSelectSession={() => undefined}

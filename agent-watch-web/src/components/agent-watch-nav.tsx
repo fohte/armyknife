@@ -3,14 +3,7 @@ import '#components/later-today.css'
 
 import { Button } from '@fohte/ui/button'
 import { Chip } from '@fohte/ui/chip'
-import {
-  Filter,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Plus,
-  Search,
-  X,
-} from 'lucide-react'
+import { PanelLeftClose, PanelLeftOpen, Plus, Search } from 'lucide-react'
 
 import {
   isAsyncActionFailureStatus,
@@ -23,24 +16,15 @@ import { useAgentUsageContext } from '#components/agent-usage-context'
 import { QuotaPanel } from '#components/quota-panel'
 import { SessionRow } from '#components/session-row'
 import { cn } from '#lib/utils'
-import type { SavedInboxView } from '#saved-inbox-views'
 import type { Session } from '#types'
 
 type View = 'inbox' | 'board'
-type SavedViewNavItem = SavedInboxView & {
-  count: number
-  countTone: 'needs-action' | 'error' | null
-}
 type AgentWatchNavProps = {
   activeView: View
   paletteShortcut: CommandPaletteShortcut
   needsActionCount: number
-  savedViews: readonly SavedViewNavItem[]
-  selectedSavedViewId: string | null
   workTypeNavGroups: readonly WorkTypeNavGroup[]
   onViewChange: (view: View) => void
-  onSelectSavedView: (id: string) => void
-  onDeleteSavedView: (id: string) => void
   todaySessions: readonly Session[]
   sessions?: readonly Session[]
   onSelectToday: (id: string) => void
@@ -60,12 +44,8 @@ export function AgentWatchNav({
   activeView,
   paletteShortcut,
   needsActionCount,
-  savedViews,
-  selectedSavedViewId,
   workTypeNavGroups,
   onViewChange,
-  onSelectSavedView,
-  onDeleteSavedView,
   todaySessions,
   sessions = [],
   onSelectToday,
@@ -187,55 +167,6 @@ export function AgentWatchNav({
             Board
           </Button>
         </div>
-        {savedViews.length > 0 ? (
-          <section
-            className="saved-views-nav"
-            aria-labelledby="saved-views-title"
-          >
-            <h2 id="saved-views-title">VIEWS</h2>
-            <ul>
-              {savedViews.map((savedView) => (
-                <li key={savedView.id} className="saved-view-item">
-                  <Button
-                    type="button"
-                    variant="plain"
-                    aria-pressed={selectedSavedViewId === savedView.id}
-                    className={cn(
-                      'saved-view-link cursor-pointer',
-                      selectedSavedViewId === savedView.id && 'is-active',
-                    )}
-                    onClick={() => {
-                      onSelectSavedView(savedView.id)
-                    }}
-                  >
-                    <Filter aria-hidden="true" size={12} />
-                    <span className="saved-view-name">{savedView.name}</span>
-                    <span
-                      className={cn(
-                        'saved-view-count',
-                        savedView.countTone !== null &&
-                          `is-${savedView.countTone}`,
-                      )}
-                    >
-                      {savedView.count}
-                    </span>
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="plain"
-                    aria-label={`Delete ${savedView.name} view`}
-                    className="saved-view-delete cursor-pointer"
-                    onClick={() => {
-                      onDeleteSavedView(savedView.id)
-                    }}
-                  >
-                    <X aria-hidden="true" size={13} />
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          </section>
-        ) : null}
         <section className="today-nav" aria-labelledby="today-nav-title">
           <h2 id="today-nav-title">Starred</h2>
           <ul>

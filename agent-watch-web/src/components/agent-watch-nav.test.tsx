@@ -54,12 +54,8 @@ function renderNav(
           ariaLabel: 'Control K',
         }}
         needsActionCount={0}
-        savedViews={[]}
-        selectedSavedViewId={null}
         workTypeNavGroups={workTypeNavGroups}
         onViewChange={() => undefined}
-        onSelectSavedView={() => undefined}
-        onDeleteSavedView={() => undefined}
         todaySessions={[]}
         onSelectToday={() => undefined}
         onSelectSession={() => undefined}
@@ -110,12 +106,8 @@ function MobileNavigationWithActivity({
           ariaLabel: 'Control K',
         }}
         needsActionCount={0}
-        savedViews={[]}
-        selectedSavedViewId={null}
         workTypeNavGroups={[]}
         onViewChange={() => undefined}
-        onSelectSavedView={() => undefined}
-        onDeleteSavedView={() => undefined}
         todaySessions={[]}
         onSelectToday={() => undefined}
         onSelectSession={() => undefined}
@@ -395,15 +387,6 @@ it('matches the designed section spacing and removes compact-row dividers', () =
       },
     ],
     {
-      savedViews: [
-        {
-          id: 'reviews',
-          name: 'Example reviews',
-          query: 'kind:review',
-          count: 1,
-          countTone: null,
-        },
-      ],
       todaySessions: [baseTodaySession],
       sessions: [
         {
@@ -415,14 +398,12 @@ it('matches the designed section spacing and removes compact-row dividers', () =
     },
   )
 
-  const savedViews = container.querySelector<HTMLElement>('.saved-views-nav')
   const workType = container.querySelector<HTMLElement>('.work-type-nav')
-  if (savedViews === null || workType === null) {
-    throw new Error('The saved views and work type sections are missing')
+  if (workType === null) {
+    throw new Error('The work type section is missing')
   }
 
   const snapshot = () => ({
-    savedViewsMarginTop: getComputedStyle(savedViews).marginTop,
     workTypeMarginTop: getComputedStyle(workType).marginTop,
     compactRowBorders: Array.from(
       container.querySelectorAll<HTMLElement>(
@@ -433,7 +414,6 @@ it('matches the designed section spacing and removes compact-row dividers', () =
   })
 
   expect(snapshot()).toEqual({
-    savedViewsMarginTop: '0px',
     workTypeMarginTop: '12px',
     compactRowBorders: ['0px', '0px', '0px'],
   })
@@ -652,149 +632,6 @@ it('opens the command palette when its search icon is clicked', () => {
   expect(paletteOpened).toBe(true)
 })
 
-it('selects the active saved view and shows its needs-action count color', () => {
-  const onSelectSavedView = vi.fn<(id: string) => void>()
-  renderNav([], {
-    savedViews: [
-      {
-        id: 'reviews',
-        name: 'Sample reviews',
-        query: 'project:sample-project kind:review',
-        count: 3,
-        countTone: 'needs-action',
-      },
-    ],
-    selectedSavedViewId: 'reviews',
-    onSelectSavedView,
-  })
-
-  act(() => {
-    container.querySelector<HTMLButtonElement>('.saved-view-link')?.click()
-  })
-
-  const snapshot = () => ({
-    heading: container.querySelector('#saved-views-title')?.textContent,
-    selected: container
-      .querySelector<HTMLButtonElement>('.saved-view-link')
-      ?.getAttribute('aria-pressed'),
-    countTone: container.querySelector('.saved-view-count')?.className,
-    selectedIds: onSelectSavedView.mock.calls,
-  })
-
-  expect(snapshot()).toEqual({
-    heading: 'VIEWS',
-    selected: 'true',
-    countTone: 'saved-view-count is-needs-action',
-    selectedIds: [['reviews']],
-  })
-})
-
-it('deletes a saved view from the navigation', () => {
-  const onDeleteSavedView = vi.fn<(id: string) => void>()
-  renderNav([], {
-    savedViews: [
-      {
-        id: 'reviews',
-        name: 'Sample reviews',
-        query: 'project:sample-project kind:review',
-        count: 3,
-        countTone: 'needs-action',
-      },
-    ],
-    onDeleteSavedView,
-  })
-  act(() => {
-    container
-      .querySelector<HTMLButtonElement>(
-        '[aria-label="Delete Sample reviews view"]',
-      )
-      ?.click()
-  })
-
-  const snapshot = () => onDeleteSavedView.mock.calls
-
-  expect(snapshot()).toEqual([['reviews']])
-})
-
-it('deletes a saved view through its hover-visible control', async () => {
-  const onDeleteSavedView = vi.fn<(id: string) => void>()
-  renderNav([], {
-    savedViews: [
-      {
-        id: 'reviews',
-        name: 'Sample reviews',
-        query: 'project:sample-project kind:review',
-        count: 3,
-        countTone: 'needs-action',
-      },
-    ],
-    onDeleteSavedView,
-  })
-
-  const item = container.querySelector<HTMLElement>('.saved-view-item')
-  const deleteButton = container.querySelector<HTMLButtonElement>(
-    '[aria-label="Delete Sample reviews view"]',
-  )
-  if (item === null || deleteButton === null) {
-    throw new Error('Saved view controls were not rendered')
-  }
-
-  await userEvent.hover(item)
-  await userEvent.click(deleteButton)
-
-  expect(onDeleteSavedView.mock.calls).toEqual([['reviews']])
-})
-
-it('keeps the hidden delete button available to keyboard focus', () => {
-  renderNav([], {
-    savedViews: [
-      {
-        id: 'reviews',
-        name: 'Sample reviews',
-        query: 'project:sample-project kind:review',
-        count: 3,
-        countTone: 'needs-action',
-      },
-    ],
-  })
-
-  const deleteButton = container.querySelector<HTMLButtonElement>(
-    '[aria-label="Delete Sample reviews view"]',
-  )
-  const count = container.querySelector('.saved-view-count')
-  if (deleteButton === null || count === null) {
-    throw new Error('Saved view controls were not rendered')
-  }
-  const hidden = {
-    opacity: window.getComputedStyle(deleteButton).opacity,
-    pointerEvents: window.getComputedStyle(deleteButton).pointerEvents,
-    tabIndex: deleteButton.tabIndex,
-  }
-
-  act(() => {
-    deleteButton.focus()
-  })
-
-  const focused = {
-    opacity: window.getComputedStyle(deleteButton).opacity,
-    pointerEvents: window.getComputedStyle(deleteButton).pointerEvents,
-    countOpacity: window.getComputedStyle(count).opacity,
-  }
-
-  const snapshot = () => ({ hidden, focused })
-
-  expect(snapshot()).toEqual({
-    hidden: { opacity: '0', pointerEvents: 'none', tabIndex: 0 },
-    focused: { opacity: '1', pointerEvents: 'auto', countOpacity: '0' },
-  })
-})
-
-it('hides the saved views section when no views are saved', () => {
-  renderNav([])
-
-  expect(container.querySelector('#saved-views-title')).toBeNull()
-})
-
 it('toggles the Inbox from the navigation and marks the collapsed state', () => {
   const onToggleInbox = vi.fn<() => void>()
   root = createRoot(container)
@@ -808,12 +645,8 @@ it('toggles the Inbox from the navigation and marks the collapsed state', () => 
           ariaLabel: 'Control K',
         }}
         needsActionCount={0}
-        savedViews={[]}
-        selectedSavedViewId={null}
         workTypeNavGroups={[]}
         onViewChange={() => undefined}
-        onSelectSavedView={() => undefined}
-        onDeleteSavedView={() => undefined}
         todaySessions={[]}
         onSelectToday={() => undefined}
         onSelectSession={() => undefined}
@@ -958,12 +791,8 @@ it('opens desktop Activity beside its row below the navigation list', async () =
             ariaLabel: 'Command K',
           }}
           needsActionCount={0}
-          savedViews={[]}
-          selectedSavedViewId={null}
           workTypeNavGroups={[]}
           onViewChange={() => undefined}
-          onSelectSavedView={() => undefined}
-          onDeleteSavedView={() => undefined}
           todaySessions={[]}
           onSelectToday={() => undefined}
           onSelectSession={() => undefined}
