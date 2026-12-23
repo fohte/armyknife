@@ -155,8 +155,8 @@ pub(super) fn asks_since_registration(
     agent_status_state: Option<AgentStatusState>,
     started: impl IntoIterator<Item = Option<DateTime<Utc>>>,
 ) -> bool {
-    // Permissions, questions, plans, errors, and interrupts record no start, but every hook event
-    // moves `updated_at`.
+    // Permissions, questions, plans, errors, and interrupts record no start, so any activity since
+    // the snapshot makes them count as new.
     let active_since = state
         .activity_snapshot
         .is_none_or(|snapshot| session.updated_at > snapshot);

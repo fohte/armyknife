@@ -1727,6 +1727,18 @@ mod tests {
         source.sessions[0].crit_urls = vec!["http://127.0.0.1:6000".to_string()];
     }
 
+    fn question_wait(source: &mut TestSessionSource) {
+        source.sessions[0].current_tool_name = Some("AskUserQuestion".to_string());
+    }
+
+    fn plan_wait(source: &mut TestSessionSource) {
+        source.sessions[0].current_tool_name = Some("ExitPlanMode".to_string());
+    }
+
+    fn failure(source: &mut TestSessionSource) {
+        source.sessions[0].status = SessionStatus::Failed;
+    }
+
     fn until_done_later(
         source: &mut TestSessionSource,
         registered_at: Option<i64>,
@@ -1774,6 +1786,9 @@ mod tests {
     #[case::undated_status_with_activity(|source| user_status(source, None), Some(1_050), 900, "needs_action")]
     #[case::permission_without_activity(permission_wait, Some(950), 1_000, "later")]
     #[case::permission_with_activity(permission_wait, Some(1_050), 900, "needs_action")]
+    #[case::question_with_activity(question_wait, Some(1_050), 900, "needs_action")]
+    #[case::plan_with_activity(plan_wait, Some(1_050), 900, "needs_action")]
+    #[case::failure_with_activity(failure, Some(1_050), 900, "needs_action")]
     #[case::crit_review(crit_review, Some(950), 900, "later")]
     #[tokio::test]
     async fn until_done_later_returns_only_for_what_was_asked_after_registration(
@@ -1789,6 +1804,44 @@ mod tests {
         assert_eq!(
             session_categories(source).await,
             serde_json::json!([expected, "needs_action"]),
+        );
+    }
+
+    #[rstest]
+    #[case::without_activity(1_000, "later")]
+    #[case::with_activity(900, "needs_action")]
+    #[tokio::test]
+    async fn until_done_later_returns_for_an_interrupt_with_activity(
+        mut source: TestSessionSource,
+        #[case] activity_snapshot: i64,
+        #[case] expected: &str,
+    ) {
+        until_done_later(&mut source, Some(1_050), activity_snapshot);
+        let (_dir, path) = write_transcript(&[serde_json::json!({
+            "type": "user",
+            "message": {"content": "[Request interrupted by user]"},
+        })]);
+        source.sessions[0].status = SessionStatus::Running;
+        source.sessions[0].transcript_path = Some(path);
+
+        assert_eq!(
+            session_categories(source).await,
+            serde_json::json!([expected, "needs_action"]),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn until_done_later_keeps_a_running_session_with_a_new_user_status(
+        mut source: TestSessionSource,
+    ) {
+        until_done_later(&mut source, Some(1_050), 900);
+        user_status(&mut source, Some(1_060));
+        source.sessions[0].status = SessionStatus::Running;
+
+        assert_eq!(
+            session_categories(source).await,
+            serde_json::json!(["later", "in_progress"]),
         );
     }
 

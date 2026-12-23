@@ -63,7 +63,7 @@ pub(super) fn category_with_blockers(
     category: SessionCategory,
     waiting_blocker_count: usize,
     failed_blocker_count: usize,
-    needs_action: bool,
+    asks_since_until_done: bool,
 ) -> SessionCategory {
     let category_with_failure =
         category_with_failed_blockers(category, waiting_blocker_count, failed_blocker_count);
@@ -72,7 +72,7 @@ pub(super) fn category_with_blockers(
     }
     if waiting_blocker_count == 0 {
         category
-    } else if needs_action {
+    } else if asks_since_until_done {
         SessionCategory::NeedsAction
     } else {
         SessionCategory::Later
@@ -95,7 +95,7 @@ pub(super) fn categories_with_blockers(
     category: SessionCategory,
     category_when_not_later: SessionCategory,
     blocker_summary: &super::blocker_summary::SessionBlockerSummary,
-    needs_action: bool,
+    asks_since_until_done: bool,
     watch_web_until_done: bool,
     blocker_later_disabled: bool,
 ) -> (SessionCategory, SessionCategory) {
@@ -108,7 +108,7 @@ pub(super) fn categories_with_blockers(
             category,
             waiting_count,
             blocker_summary.failed_count,
-            needs_action,
+            asks_since_until_done,
         ),
         category_with_failed_blockers(
             category_when_not_later,
