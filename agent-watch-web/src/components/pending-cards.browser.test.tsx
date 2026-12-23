@@ -484,11 +484,7 @@ it.each([
 
     const height = isMobile ? 44 : 28
     const fontSize = isMobile ? '13.5px' : '12px'
-    const secondaryLabels = new Set([
-      'Ask for another option',
-      'Reject',
-      'Later',
-    ])
+    const secondaryLabels = new Set(['Ask for another option', 'Reject'])
     const buttonRowStyle = getComputedStyle(buttonRow)
     const buttonWidths = buttons.reduce(
       (total, button) => total + button.getBoundingClientRect().width,
