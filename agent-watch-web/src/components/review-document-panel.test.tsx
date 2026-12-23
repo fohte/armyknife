@@ -1897,18 +1897,24 @@ it.each(approvalDocumentCases)(
   'hides the $name approval field and saves it unchanged',
   async ({ summary, frontmatter, sections }) => {
     const savedFrontmatter: JsonValue[] = []
-    root = createRoot(container)
-    act(() =>
-      root?.render(
+
+    function Harness() {
+      const [currentFrontmatter, setFrontmatter] =
+        useState<JsonValue>(frontmatter)
+      return (
         <ReviewDocumentPanel
           summary={summary}
           view="edit"
-          frontmatter={frontmatter}
+          frontmatter={currentFrontmatter}
           body="Fixture body."
-          onSave={() => savedFrontmatter.push(frontmatter)}
-        />,
-      ),
-    )
+          onFrontmatterChange={setFrontmatter}
+          onSave={() => savedFrontmatter.push(currentFrontmatter)}
+        />
+      )
+    }
+
+    root = createRoot(container)
+    act(() => root?.render(<Harness />))
 
     const renderedSections = container.querySelectorAll(
       '.review-document-frontmatter',
