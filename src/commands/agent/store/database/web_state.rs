@@ -25,6 +25,8 @@ pub(crate) struct WatchWebSessionState {
     pub(crate) blocker_later_disabled: bool,
     pub(crate) until_done_task_id: Option<String>,
     pub(crate) until_done_targets: Option<Vec<String>>,
+    /// `None` without a wait, and on a wait saved before this was recorded.
+    pub(crate) until_done_registered_at: Option<DateTime<Utc>>,
     pub(crate) is_today: bool,
     pub(crate) is_compacting: bool,
     pub(crate) restart_when_idle: bool,
@@ -54,7 +56,7 @@ pub(in crate::commands::agent::store) fn watch_web_session_state(
         .query_row(
             "SELECT session_id, later_until, activity_snapshot, until_activity, is_today, is_compacting,
                     primary_task_id, blocker_later_disabled, until_done_task_id, until_done_targets,
-                    restart_when_idle
+                    restart_when_idle, until_done_registered_at
              FROM watch_web_session_state WHERE session_id = ?1",
             [session_id],
             |row| {
@@ -70,6 +72,7 @@ pub(in crate::commands::agent::store) fn watch_web_session_state(
                     row.get::<_, Option<String>>(8)?,
                     row.get::<_, Option<String>>(9)?,
                     row.get::<_, bool>(10)?,
+                    row.get::<_, Option<String>>(11)?,
                 ))
             },
         )
@@ -88,6 +91,7 @@ pub(in crate::commands::agent::store) fn watch_web_session_state(
                 until_done_task_id,
                 until_done_targets,
                 restart_when_idle,
+                until_done_registered_at,
             )| {
                 Ok(WatchWebSessionState {
                     session_id,
@@ -99,6 +103,7 @@ pub(in crate::commands::agent::store) fn watch_web_session_state(
                     until_done_targets: until_done_targets
                         .map(|targets| serde_json::from_str(&targets))
                         .transpose()?,
+                    until_done_registered_at: parse_timestamp(until_done_registered_at)?,
                     is_today,
                     is_compacting,
                     restart_when_idle,
@@ -115,7 +120,7 @@ pub(super) fn watch_web_session_states_from_connection(
     let mut statement = connection.prepare(
         "SELECT session_id, later_until, activity_snapshot, until_activity, is_today, is_compacting,
                 primary_task_id, blocker_later_disabled, until_done_task_id, until_done_targets,
-                restart_when_idle
+                restart_when_idle, until_done_registered_at
          FROM watch_web_session_state",
     )?;
     let rows = statement.query_map([], |row| {
@@ -133,6 +138,7 @@ pub(super) fn watch_web_session_states_from_connection(
             row.get::<_, Option<String>>(8)?,
             row.get::<_, Option<String>>(9)?,
             row.get::<_, bool>(10)?,
+            row.get::<_, Option<String>>(11)?,
         ))
     })?;
     rows.map(|row| {
@@ -148,6 +154,7 @@ pub(super) fn watch_web_session_states_from_connection(
             until_done_task_id,
             until_done_targets,
             restart_when_idle,
+            until_done_registered_at,
         ) = row?;
         Ok(WatchWebSessionState {
             session_id,
@@ -159,6 +166,7 @@ pub(super) fn watch_web_session_states_from_connection(
             until_done_targets: until_done_targets
                 .map(|targets| serde_json::from_str(&targets))
                 .transpose()?,
+            until_done_registered_at: parse_timestamp(until_done_registered_at)?,
             is_today,
             is_compacting,
             restart_when_idle,
@@ -317,6 +325,7 @@ pub(in crate::commands::agent::store) fn set_watch_web_later(
             clear_blocker_later_disabled: false,
             until_done_task_id: None,
             until_done_targets: None,
+            until_done_registered_at: None,
         },
     )
 }
@@ -327,6 +336,7 @@ pub(in crate::commands::agent::store) fn set_watch_web_later_after_until_done(
     task_id: &str,
     targets: &[String],
     activity_snapshot: DateTime<Utc>,
+    registered_at: DateTime<Utc>,
 ) -> Result<bool> {
     let targets = serde_json::to_string(targets)?;
     set_watch_web_later_with_blocker_override(
@@ -339,6 +349,7 @@ pub(in crate::commands::agent::store) fn set_watch_web_later_after_until_done(
             clear_blocker_later_disabled: true,
             until_done_task_id: Some(task_id),
             until_done_targets: Some(&targets),
+            until_done_registered_at: Some(registered_at),
         },
     )
 }
@@ -358,18 +369,24 @@ pub(in crate::commands::agent::store) fn restore_watch_web_later(
         .and_then(|state| state.until_done_targets.as_ref())
         .map(serde_json::to_string)
         .transpose()?;
+    let until_done_registered_at = previous.and_then(|state| {
+        state
+            .until_done_registered_at
+            .map(|value| value.to_rfc3339())
+    });
     update_session_state(sessions_dir, session_id, |transaction| {
         transaction.execute(
             "INSERT INTO watch_web_session_state
-                (session_id, later_until, activity_snapshot, until_activity, blocker_later_disabled, until_done_task_id, until_done_targets)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                (session_id, later_until, activity_snapshot, until_activity, blocker_later_disabled, until_done_task_id, until_done_targets, until_done_registered_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT(session_id) DO UPDATE SET
                 later_until = excluded.later_until,
                 activity_snapshot = excluded.activity_snapshot,
                 until_activity = excluded.until_activity,
                 blocker_later_disabled = excluded.blocker_later_disabled,
                 until_done_task_id = excluded.until_done_task_id,
-                until_done_targets = excluded.until_done_targets",
+                until_done_targets = excluded.until_done_targets,
+                until_done_registered_at = excluded.until_done_registered_at",
             params![
                 session_id,
                 later_until,
@@ -378,6 +395,7 @@ pub(in crate::commands::agent::store) fn restore_watch_web_later(
                 blocker_later_disabled,
                 until_done_task_id,
                 until_done_targets,
+                until_done_registered_at,
             ],
         )?;
         Ok(())
@@ -388,6 +406,7 @@ struct LaterBlockerUpdate<'a> {
     clear_blocker_later_disabled: bool,
     until_done_task_id: Option<&'a str>,
     until_done_targets: Option<&'a str>,
+    until_done_registered_at: Option<DateTime<Utc>>,
 }
 
 fn set_watch_web_later_with_blocker_override(
@@ -401,8 +420,8 @@ fn set_watch_web_later_with_blocker_override(
     update_session_state(sessions_dir, session_id, |transaction| {
         transaction.execute(
             "INSERT INTO watch_web_session_state
-                (session_id, later_until, activity_snapshot, until_activity, blocker_later_disabled, until_done_task_id, until_done_targets, until_done_message_id)
-             VALUES (?1, ?2, ?3, ?4, 0, ?6, ?7, NULL)
+                (session_id, later_until, activity_snapshot, until_activity, blocker_later_disabled, until_done_task_id, until_done_targets, until_done_message_id, until_done_registered_at)
+             VALUES (?1, ?2, ?3, ?4, 0, ?6, ?7, NULL, ?8)
              ON CONFLICT(session_id) DO UPDATE SET
                 later_until = excluded.later_until,
                 activity_snapshot = excluded.activity_snapshot,
@@ -410,6 +429,7 @@ fn set_watch_web_later_with_blocker_override(
                 blocker_later_disabled = CASE WHEN ?5 THEN 0 ELSE watch_web_session_state.blocker_later_disabled END,
                 until_done_task_id = ?6,
                 until_done_targets = ?7,
+                until_done_registered_at = ?8,
                 until_done_message_id = NULL,
                 until_done_message_sent_at = NULL",
             params![
@@ -420,6 +440,9 @@ fn set_watch_web_later_with_blocker_override(
                 blocker_update.clear_blocker_later_disabled,
                 blocker_update.until_done_task_id,
                 blocker_update.until_done_targets,
+                blocker_update
+                    .until_done_registered_at
+                    .map(|value| value.to_rfc3339()),
             ],
         )?;
         Ok(())
@@ -456,6 +479,7 @@ fn clear_watch_web_later_with_blocker_override(
                 until_activity = 0,
                 until_done_task_id = NULL,
                 until_done_targets = NULL,
+                until_done_registered_at = NULL,
                 until_done_message_id = NULL,
                 until_done_message_sent_at = NULL,
                 blocker_later_disabled = CASE WHEN ?2 THEN 1 ELSE watch_web_session_state.blocker_later_disabled END",
@@ -477,6 +501,7 @@ fn clear_watch_web_until_done(
         transaction.execute(
             "UPDATE watch_web_session_state
              SET until_done_task_id = NULL, until_done_targets = NULL,
+                 until_done_registered_at = NULL,
                  until_done_message_id = NULL, until_done_message_sent_at = NULL
              WHERE session_id = ?1 AND until_done_task_id = ?2 AND until_done_targets = ?3",
             params![session_id, task_id, targets],
@@ -647,6 +672,7 @@ mod tests {
                 blocker_later_disabled: false,
                 until_done_task_id: None,
                 until_done_targets: None,
+                until_done_registered_at: None,
                 is_today: false,
                 is_compacting: false,
                 restart_when_idle: true,
@@ -689,6 +715,7 @@ mod tests {
                     blocker_later_disabled: false,
                     until_done_task_id: None,
                     until_done_targets: None,
+                    until_done_registered_at: None,
                     is_today: false,
                     is_compacting: false,
                     restart_when_idle: false,
@@ -761,6 +788,7 @@ mod tests {
                     blocker_later_disabled: true,
                     until_done_task_id: None,
                     until_done_targets: None,
+                    until_done_registered_at: None,
                     is_today: false,
                     is_compacting: false,
                     restart_when_idle: false,
@@ -798,6 +826,7 @@ mod tests {
             "task-primary",
             &targets,
             session.updated_at,
+            session.updated_at,
         )
         .expect("until-done wait should save");
 
@@ -831,7 +860,6 @@ mod tests {
             WaitTransition::Resolved => (None, Some(session.updated_at)),
             WaitTransition::Clear | WaitTransition::BackNow => (None, None),
         };
-
         assert_eq!(
             watch_web_session_states(dir).expect("state should load"),
             vec![WatchWebSessionState {
@@ -842,6 +870,7 @@ mod tests {
                 blocker_later_disabled,
                 until_done_task_id: None,
                 until_done_targets: None,
+                until_done_registered_at: None,
                 is_today: false,
                 is_compacting: false,
                 restart_when_idle: false,
@@ -864,6 +893,7 @@ mod tests {
             "task-old",
             &old_targets,
             session.updated_at,
+            session.updated_at,
         )
         .expect("initial until-done wait should save");
         set_watch_web_later_after_until_done(
@@ -872,6 +902,7 @@ mod tests {
             "task-new",
             &new_targets,
             session.updated_at,
+            session.updated_at + chrono::Duration::minutes(1),
         )
         .expect("newer until-done wait should replace the old wait");
 
@@ -888,6 +919,7 @@ mod tests {
                 blocker_later_disabled: false,
                 until_done_task_id: Some("task-new".to_string()),
                 until_done_targets: Some(new_targets),
+                until_done_registered_at: Some(session.updated_at + chrono::Duration::minutes(1)),
                 is_today: false,
                 is_compacting: false,
                 restart_when_idle: false,
@@ -910,6 +942,7 @@ mod tests {
             "task-old",
             &old_targets,
             session.updated_at,
+            session.updated_at,
         )
         .expect("initial until-done wait should save");
         set_watch_web_later_after_until_done(
@@ -917,6 +950,7 @@ mod tests {
             &session.session_id,
             "task-new",
             &new_targets,
+            session.updated_at,
             session.updated_at,
         )
         .expect("newer until-done wait should replace the old wait");

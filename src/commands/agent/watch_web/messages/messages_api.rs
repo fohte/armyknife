@@ -223,12 +223,23 @@ pub(super) async fn get_messages(
 fn until_done_result_text(
     result: &crate::commands::agent::store::WatchWebUntilDoneResult,
 ) -> String {
+    let changes_requested = |target: &crate::commands::agent::store::WatchWebUntilDoneTarget| {
+        target.condition == Some(WatchWebTargetCondition::ChangesRequested)
+    };
+    // A wait that changes requested ended names only the pull requests they were on.
+    let ended_by_changes = result.outcome
+        == crate::commands::agent::store::WatchWebUntilDoneOutcome::Resumed
+        && result.targets.iter().any(changes_requested);
     let targets = result
         .targets
         .iter()
         .filter(|target| matches!(target.state.as_str(), "resolved" | "failed"))
+        .filter(|target| !ended_by_changes || changes_requested(target))
         .map(|target| {
             let action = match (target.kind.as_str(), target.state.as_str()) {
+                ("github_pull_request", "resolved") if changes_requested(target) => {
+                    "was not approved"
+                }
                 ("github_pull_request", "resolved")
                     if target.condition == Some(WatchWebTargetCondition::Approved) =>
                 {
@@ -248,6 +259,7 @@ fn until_done_result_text(
         .collect::<Vec<_>>()
         .join(", ");
     let outcome = match result.outcome {
+        _ if ended_by_changes => "changes requested · resumed",
         crate::commands::agent::store::WatchWebUntilDoneOutcome::Resumed => "resumed",
         crate::commands::agent::store::WatchWebUntilDoneOutcome::Failed => "needs action",
     };
@@ -371,6 +383,46 @@ mod tests {
                 },
             }),
         );
+    }
+
+    #[rstest]
+    #[case::resumed_names_only_changes_requested(
+        WatchWebUntilDoneOutcome::Resumed,
+        "resolved",
+        "Sample change 2 was not approved · changes requested · resumed"
+    )]
+    #[case::failure_keeps_every_settled_target(
+        WatchWebUntilDoneOutcome::Failed,
+        "failed",
+        "Sample change 1 was closed without merging, Sample change 2 was not approved · needs action"
+    )]
+    fn until_done_result_text_with_changes_requested(
+        #[case] outcome: WatchWebUntilDoneOutcome,
+        #[case] first_state: &str,
+        #[case] expected: &str,
+    ) {
+        let target = |number: u32, state: &str, condition| WatchWebUntilDoneTarget {
+            id: format!("https://github.com/sample-org/demo-repo/pull/{number}"),
+            kind: "github_pull_request".to_owned(),
+            reference: format!("https://github.com/sample-org/demo-repo/pull/{number}"),
+            title: format!("Sample change {number}"),
+            url: None,
+            state: state.to_owned(),
+            condition: Some(condition),
+        };
+        let result = WatchWebUntilDoneResult {
+            outcome,
+            task_id: "task-fixture".to_owned(),
+            targets: vec![
+                target(1, first_state, WatchWebTargetCondition::Approved),
+                target(2, "resolved", WatchWebTargetCondition::ChangesRequested),
+                target(3, "waiting", WatchWebTargetCondition::Approved),
+            ],
+            occurred_at: Utc.timestamp_opt(1_700_000_000, 0).unwrap(),
+            reason: None,
+        };
+
+        assert_eq!(until_done_result_text(&result), expected);
     }
 
     #[rstest]

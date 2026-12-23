@@ -8,7 +8,9 @@ import type {
 } from '#async-action-feedback'
 import type { Session, UntilDoneResult } from '#types'
 import {
+  isUntilDoneChangesRequested,
   shouldShowUntilDoneResultPreview,
+  untilDoneNamedTargets,
   untilDoneTargetAction,
   untilDoneTargetReference,
 } from '#until-done-presentation'
@@ -103,6 +105,9 @@ export function useUntilDoneFeedback({
           sessionId: session.id,
           sessionTitle: session.title,
           untilDoneTarget,
+          ...(isUntilDoneChangesRequested(result)
+            ? { changesRequested: true }
+            : {}),
           status:
             result.outcome === 'resumed'
               ? 'untilDoneResumed'
@@ -159,7 +164,7 @@ function describeUntilDoneTargets(result: UntilDoneResult): string {
   const targets =
     result.outcome === 'failed'
       ? result.targets.filter((target) => target.state === 'failed')
-      : result.targets
+      : untilDoneNamedTargets(result)
   const relevantTargets =
     result.outcome === 'failed' && targets.length === 0
       ? result.targets

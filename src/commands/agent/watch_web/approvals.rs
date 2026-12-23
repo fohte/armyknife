@@ -8,6 +8,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use chrono::{DateTime, Utc};
 use tokio::sync::{broadcast, mpsc, watch};
 
 use super::blockers::{SessionBlockerState, SessionBlockerView, blocker_from_target};
@@ -60,25 +61,37 @@ pub(super) fn live_lookup() -> ApprovalLookup {
     })
 }
 
-fn view(target: &str, query: &PrNumberQuery, lookup: &Lookup) -> SessionBlockerView {
+/// Changes requested count only when `registered_at`, when the wait was saved,
+/// is known.
+fn view(
+    target: &str,
+    query: &PrNumberQuery,
+    lookup: &Lookup,
+    registered_at: Option<DateTime<Utc>>,
+) -> SessionBlockerView {
     let progress = lookup.progress(
         &WaitTarget::PullRequestApproval {
             owner: query.owner.clone(),
             repo: query.repo.clone(),
             number: query.number,
         },
-        None,
+        registered_at,
         &[],
     );
     let item = lookup.github.get(query).and_then(Option::as_ref);
     let mut view = blocker_from_target(target);
     view.state = match progress {
-        Progress::Approved | Progress::Merged => SessionBlockerState::Resolved,
+        Progress::Approved | Progress::Merged | Progress::ChangesRequested => {
+            SessionBlockerState::Resolved
+        }
         Progress::ClosedWithoutMerging => SessionBlockerState::Failed,
         _ => SessionBlockerState::Waiting,
     };
     if progress == Progress::Merged && !item.is_some_and(|item| item.approved) {
         view.condition = Some(WatchWebTargetCondition::Merged);
+    }
+    if progress == Progress::ChangesRequested {
+        view.condition = Some(WatchWebTargetCondition::ChangesRequested);
     }
     if let Some(item) = item.filter(|item| !item.title.is_empty()) {
         view.title.clone_from(&item.title);
@@ -115,7 +128,7 @@ pub(super) async fn check(
         .map(|(target, query)| match found.github.get(query) {
             None => Err(CheckError::Unavailable),
             Some(Some(item)) if item.kind == IssueOrPrKind::PullRequest => {
-                Ok(view(target, query, &found))
+                Ok(view(target, query, &found, None))
             }
             Some(_) => Err(CheckError::NotAPullRequest),
         })
@@ -165,34 +178,41 @@ async fn poll(sessions_dir: &Path, enrichment: &SessionEnrichmentCache) -> Optio
         // Not knowing is no reason to stop asking.
         return Some(false);
     };
-    let wanted = waits
-        .iter()
-        // A wait left on a closed or archived session must not keep GitHub polled.
-        .filter(|wait| {
-            waiting_sessions
-                .iter()
-                .any(|session| session.session_id == wait.session_id)
-        })
-        .flat_map(|wait| {
-            wait.targets.iter().filter_map(|target| {
-                let query = parse(target)?.query;
-                Some(((wait.task_id.as_str(), target.as_str()), query))
-            })
-        })
-        .collect::<BTreeMap<_, _>>();
+    let mut wanted = BTreeMap::new();
+    // A wait left on a closed or archived session must not keep GitHub polled.
+    for wait in waits.iter().filter(|wait| {
+        waiting_sessions
+            .iter()
+            .any(|session| session.session_id == wait.session_id)
+    }) {
+        for target in &wait.targets {
+            let Some(approval) = parse(target) else {
+                continue;
+            };
+            let (_, registered_at) = wanted
+                .entry((wait.task_id.as_str(), target.as_str()))
+                .or_insert((approval.query, None));
+            // The latest one, so that a review which predates any of the waits
+            // on a shared view ends none of them.
+            *registered_at = (*registered_at).max(wait.registered_at);
+        }
+    }
     if wanted.is_empty() {
         enrichment.replace_approvals(HashMap::new(), seeds);
         return None;
     }
-    let queries = wanted.values().cloned().collect::<HashSet<_>>();
+    let queries = wanted
+        .values()
+        .map(|(query, _)| query.clone())
+        .collect::<HashSet<_>>();
     let found = enrichment
         .look_up_approvals(queries.into_iter().collect())
         .await;
     let previous = enrichment.approvals();
     let mut settled = false;
     let mut next = HashMap::<String, Vec<SessionBlockerView>>::new();
-    for ((task_id, target), query) in wanted {
-        let mut view = view(target, &query, &found);
+    for ((task_id, target), (query, registered_at)) in wanted {
+        let mut view = view(target, &query, &found, registered_at);
         if !found.github.contains_key(&query)
             && let Some(known) = previous
                 .get(task_id)

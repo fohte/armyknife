@@ -36,6 +36,7 @@ export function untilDoneTargetHref(target: UntilDoneTarget) {
 export function untilDoneTargetAction(target: UntilDoneTarget) {
   switch (`${target.kind}:${target.state}`) {
     case 'github_pull_request:resolved':
+      if (target.condition === 'changes_requested') return 'was not approved'
       return target.condition === 'approved' ? 'was approved' : 'was merged'
     case 'github_pull_request:failed':
       return 'was closed without merging'
@@ -52,8 +53,26 @@ export function untilDoneTargetAction(target: UntilDoneTarget) {
   }
 }
 
+function isChangesRequestedTarget(target: UntilDoneTarget) {
+  return target.condition === 'changes_requested' && target.state === 'resolved'
+}
+
+export function isUntilDoneChangesRequested(result: UntilDoneResult) {
+  return (
+    result.outcome === 'resumed' &&
+    result.targets.some(isChangesRequestedTarget)
+  )
+}
+
+// A resume for changes requested leaves the other waited targets unmentioned.
+export function untilDoneNamedTargets(result: UntilDoneResult) {
+  return isUntilDoneChangesRequested(result)
+    ? result.targets.filter(isChangesRequestedTarget)
+    : result.targets
+}
+
 export function untilDoneResultPreview(result: UntilDoneResult) {
-  const completedTargets = result.targets
+  const completedTargets = untilDoneNamedTargets(result)
     .filter((target) => target.state !== 'waiting')
     .map(
       (target) =>
@@ -62,6 +81,9 @@ export function untilDoneResultPreview(result: UntilDoneResult) {
   const completedDetail = completedTargets.join(', ')
   const detail =
     completedDetail.length > 0 ? completedDetail : (result.reason ?? '')
+  if (isUntilDoneChangesRequested(result)) {
+    return `${detail} · changes requested · resumed`
+  }
   const status = result.outcome === 'failed' ? 'Wait failed' : 'resumed'
   const prefix = result.outcome === 'failed' ? '!' : '✓'
   return `${prefix} ${detail.length > 0 ? `${detail} · ` : ''}${status}`

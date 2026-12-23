@@ -81,6 +81,7 @@ async fn send_message_clears_until_done_wait_after_delivery(action_context: Acti
         "sample-task-id",
         &["sample-target".to_owned()],
         session.updated_at,
+        session.updated_at,
     )
     .unwrap();
     store::set_watch_web_until_done_needs_action_from(

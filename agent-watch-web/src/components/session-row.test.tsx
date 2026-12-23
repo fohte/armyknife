@@ -342,6 +342,38 @@ it('shows a resumed wait result with a future timestamp inside the window', () =
   })
 })
 
+function changesRequestedPreviewSnapshot() {
+  return {
+    ...untilDonePreviewSnapshot(),
+    changesRequested: container
+      .querySelector('.session-preview')
+      ?.getAttribute('data-until-done-changes-requested'),
+  }
+}
+
+it('shows a resume for changes requested without the success mark', () => {
+  renderRow('full', {
+    ...session,
+    untilDoneResult: {
+      ...failedUntilDoneResult,
+      outcome: 'resumed',
+      occurredAt: '2030-05-02T10:00:00.000Z',
+      targets: failedUntilDoneResult.targets.map((target) => ({
+        ...target,
+        state: 'resolved',
+        condition: 'changes_requested',
+      })),
+    },
+  })
+
+  expect(changesRequestedPreviewSnapshot()).toEqual({
+    preview: 'PR #19 was not approved · changes requested · resumed',
+    outcome: 'resumed',
+    previewOutcome: 'resumed',
+    changesRequested: 'true',
+  })
+})
+
 it('keeps horizontal padding in compact list rows', () => {
   renderRow('compact')
 

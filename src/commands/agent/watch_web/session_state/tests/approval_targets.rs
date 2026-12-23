@@ -4,6 +4,9 @@ use super::*;
 use crate::commands::agent::wait::Lookup;
 use crate::commands::agent::wait::testing::{issue, pull_request};
 use crate::commands::agent::watch_web::approvals::ApprovalFuture;
+use crate::commands::agent::watch_web::blockers::{
+    SessionBlockerKind, SessionBlockerState, SessionBlockerView,
+};
 use crate::infra::github::{IssueOrPrProgress, IssueOrPrState, PrNumberQuery};
 
 const PR_URL: &str = "https://github.com/example-team/sample-repo/pull/23";
@@ -182,5 +185,91 @@ async fn changes_nothing_when_an_approval_target_cannot_be_confirmed(
             outcome.stopped_targets,
         ),
         (expected_status, expected_body, vec![], vec![], vec![]),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn registering_again_without_a_new_stop_replaces_the_cached_approval(
+    saved_session_dir: TempDir,
+    mut session: Session,
+    task_linked_enrichment: SessionEnrichmentCache,
+    recording_tq_blockers: Arc<RecordingTqBlockers>,
+) {
+    let view = |state, condition| SessionBlockerView {
+        kind: SessionBlockerKind::GithubPullRequest,
+        title: "Sample change".to_owned(),
+        url: Some(PR_URL.to_owned()),
+        state,
+        condition: Some(condition),
+        references: vec![APPROVAL.to_owned()],
+    };
+    let enrichment = task_linked_enrichment.with_approval_lookup(Arc::new(|_| -> ApprovalFuture {
+        Box::pin(async {
+            let query = PrNumberQuery {
+                owner: "example-team".to_owned(),
+                repo: "sample-repo".to_owned(),
+                number: 23,
+            };
+            Lookup {
+                github: HashMap::from([(query, pull_request(IssueOrPrState::Open))]),
+                tasks: Default::default(),
+            }
+        })
+    }));
+    let dir = saved_session_dir.path();
+    save_pending_question(dir, &mut session, "question-request-first");
+    session.status = SessionStatus::Stopped;
+    store::save_session_to(dir, &session).unwrap();
+    let dir_for_sender = dir.to_path_buf();
+    let app = router_with_store(SessionStateStore {
+        sessions_dir: Some(dir.to_path_buf()),
+        tq_blockers: recording_tq_blockers,
+        enrichment: Some(enrichment.clone()),
+        until_done_stopper: Arc::new(move |session, _sessions_dir, event_data| {
+            record_sent_later_event(&session, &dir_for_sender, event_data);
+            Box::pin(async { Ok(()) })
+        }),
+        ..SessionStateStore::default()
+    });
+    let request = || {
+        Request::post("/sessions/test-session/later")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({"preset": "until_done", "targets": [APPROVAL]}).to_string(),
+            ))
+            .unwrap()
+    };
+
+    let first_response = app.clone().oneshot(request()).await.unwrap();
+    enrichment.replace_approvals(
+        HashMap::from([(
+            FIXTURE_PRIMARY_TASK_ID.to_owned(),
+            vec![view(
+                SessionBlockerState::Resolved,
+                store::WatchWebTargetCondition::ChangesRequested,
+            )],
+        )]),
+        enrichment.approval_seeds(),
+    );
+    let second_response = app.oneshot(request()).await.unwrap();
+
+    assert_eq!(
+        (
+            first_response.status(),
+            second_response.status(),
+            enrichment.approvals(),
+        ),
+        (
+            StatusCode::NO_CONTENT,
+            StatusCode::NO_CONTENT,
+            HashMap::from([(
+                FIXTURE_PRIMARY_TASK_ID.to_owned(),
+                vec![view(
+                    SessionBlockerState::Waiting,
+                    store::WatchWebTargetCondition::Approved,
+                )],
+            )]),
+        ),
     );
 }

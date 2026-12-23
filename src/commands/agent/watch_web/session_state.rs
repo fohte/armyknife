@@ -938,6 +938,7 @@ mod tests {
                     blocker_later_disabled: false,
                     until_done_task_id: Some("a625b3dc-0daa-4846-931a-3b531caa6c91".to_string()),
                     until_done_targets: Some(expected_targets.clone()),
+                    until_done_registered_at: Some(configured_at),
                     is_today: false,
                     is_compacting: false,
                     restart_when_idle: false,
@@ -1180,6 +1181,100 @@ mod tests {
                 StatusCode::BAD_GATEWAY,
                 vec!["sibling-session".to_owned(), "test-session".to_owned()],
                 vec!["test-session".to_owned(), "sibling-session".to_owned()],
+            ),
+        );
+    }
+
+    #[rstest]
+    #[case::sibling_with_a_delivered_stop(
+        false,
+        &["test-session", "sibling-session"],
+        &["sibling-session", "test-session"]
+    )]
+    #[case::primary_with_an_already_stopped_question(true, &["test-session"], &["test-session"])]
+    #[tokio::test]
+    async fn until_done_registration_without_a_new_stop_updates_the_registration_time(
+        saved_session_dir: TempDir,
+        mut session: Session,
+        task_linked_enrichment: SessionEnrichmentCache,
+        recording_tq_blockers: Arc<RecordingTqBlockers>,
+        #[case] with_question: bool,
+        #[case] stopped_ids: &[&str],
+        #[case] waiting_ids: &[&str],
+    ) {
+        let dir = saved_session_dir.path();
+        if with_question {
+            save_pending_question(dir, &mut session, "question-request-first");
+        }
+        session.status = SessionStatus::Stopped;
+        store::save_session_to(dir, &session).unwrap();
+        if !with_question {
+            let mut sibling = session.clone();
+            sibling.session_id = "sibling-session".to_owned();
+            sibling.created_at += chrono::Duration::seconds(1);
+            store::save_session_to(dir, &sibling).unwrap();
+        }
+        let stops: RecordedStops = Arc::default();
+        let app_at = |registered_at| {
+            let stops = Arc::clone(&stops);
+            let dir_for_sender = dir.to_path_buf();
+            router_with_store(SessionStateStore {
+                sessions_dir: Some(dir.to_path_buf()),
+                clock: SessionClock::Fixed(registered_at),
+                tq_blockers: recording_tq_blockers.clone(),
+                enrichment: Some(task_linked_enrichment.clone()),
+                until_done_stopper: Arc::new(move |session, _sessions_dir, event_data| {
+                    let event_data = record_sent_later_event(&session, &dir_for_sender, event_data);
+                    stops.lock().unwrap().push((session.session_id, event_data));
+                    Box::pin(async { Ok(()) })
+                }),
+                ..SessionStateStore::default()
+            })
+        };
+        let request = || {
+            Request::post("/sessions/test-session/later")
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::json!({"preset": "until_done", "targets": [FIXTURE_TASK_42_ID]})
+                        .to_string(),
+                ))
+                .unwrap()
+        };
+        let first_at = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
+        let second_at = first_at + chrono::Duration::hours(1);
+
+        let first_response = app_at(first_at).oneshot(request()).await.unwrap();
+        let second_response = app_at(second_at).oneshot(request()).await.unwrap();
+        let mut registrations = store::watch_web_session_states_from(dir)
+            .unwrap()
+            .into_iter()
+            .map(|saved| (saved.session_id, saved.until_done_registered_at))
+            .collect::<Vec<_>>();
+        registrations.sort();
+
+        assert_eq!(
+            (
+                first_response.status(),
+                second_response.status(),
+                stops
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .map(|(session_id, _)| session_id.clone())
+                    .collect::<Vec<_>>(),
+                registrations,
+            ),
+            (
+                StatusCode::NO_CONTENT,
+                StatusCode::NO_CONTENT,
+                stopped_ids
+                    .iter()
+                    .map(|id| (*id).to_owned())
+                    .collect::<Vec<_>>(),
+                waiting_ids
+                    .iter()
+                    .map(|id| ((*id).to_owned(), Some(second_at)))
+                    .collect::<Vec<_>>(),
             ),
         );
     }
@@ -2043,6 +2138,8 @@ mod tests {
             .unwrap()
             .unwrap();
         stopped_session.status = SessionStatus::Stopped;
+        // Registering again saves this time, which the first stop moved to now.
+        stopped_session.updated_at = session.updated_at;
         store::save_session_to(dir, &stopped_session).unwrap();
         let second_response = app.oneshot(request(FIXTURE_TASK_42_ID)).await.unwrap();
 
@@ -2088,6 +2185,7 @@ mod tests {
                     blocker_later_disabled: false,
                     until_done_task_id: Some("a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned()),
                     until_done_targets: Some(vec![FIXTURE_TASK_42_ID.to_owned()]),
+                    until_done_registered_at: Some(configured_at),
                     is_today: false,
                     is_compacting: false,
                     restart_when_idle: false,
@@ -2792,6 +2890,7 @@ mod tests {
                     blocker_later_disabled: false,
                     until_done_task_id: Some("a625b3dc-0daa-4846-931a-3b531caa6c91".to_owned()),
                     until_done_targets: Some(vec![FIXTURE_TASK_42_ID.to_owned()]),
+                    until_done_registered_at: Some(configured_at),
                     is_today: false,
                     is_compacting: false,
                     restart_when_idle: false,
@@ -2900,6 +2999,7 @@ mod tests {
             &session.session_id,
             "a625b3dc-0daa-4846-931a-3b531caa6c91",
             &["42".to_owned()],
+            session.updated_at,
             session.updated_at,
         )
         .unwrap();
@@ -3404,6 +3504,7 @@ mod tests {
                     blocker_later_disabled: false,
                     until_done_task_id: None,
                     until_done_targets: None,
+                    until_done_registered_at: None,
                     is_today: true,
                     is_compacting: false,
                     restart_when_idle: false,
@@ -3428,6 +3529,7 @@ mod tests {
             &session.session_id,
             "task-primary",
             &["https://github.com/example-team/sample-repo/issues/18".to_string()],
+            session.updated_at,
             session.updated_at,
         )
         .unwrap();
@@ -3471,6 +3573,7 @@ mod tests {
                     blocker_later_disabled: true,
                     until_done_task_id: None,
                     until_done_targets: None,
+                    until_done_registered_at: None,
                     is_today: true,
                     is_compacting: false,
                     restart_when_idle: false,
@@ -3499,6 +3602,7 @@ mod tests {
             &current.session_id,
             "task-primary",
             &["https://github.com/example-team/sample-repo/issues/18".to_owned()],
+            current.updated_at,
             current.updated_at,
         )
         .unwrap();
@@ -3532,6 +3636,7 @@ mod tests {
                     blocker_later_disabled: true,
                     until_done_task_id: None,
                     until_done_targets: None,
+                    until_done_registered_at: None,
                     is_today: false,
                     is_compacting: false,
                     restart_when_idle: false,
@@ -3620,6 +3725,7 @@ mod tests {
         let stopped_session_ids_for_sender = Arc::clone(&stopped_session_ids);
         let app = router_with_store(SessionStateStore {
             sessions_dir: Some(dir.to_path_buf()),
+            clock: SessionClock::Fixed(session.updated_at),
             session_action_locks: locks,
             tq_blockers: Arc::new(RecordingTqBlockers {
                 added: added_for_tq,
@@ -3687,6 +3793,7 @@ mod tests {
                         blocker_later_disabled: false,
                         until_done_task_id: Some(FIXTURE_PRIMARY_TASK_ID.to_owned()),
                         until_done_targets: Some(vec!["sample-task-prerequisite-id".to_owned()]),
+                        until_done_registered_at: Some(session.updated_at),
                         is_today: false,
                         is_compacting: false,
                         restart_when_idle: false,
@@ -3877,6 +3984,7 @@ mod tests {
                     blocker_later_disabled: false,
                     until_done_task_id: None,
                     until_done_targets: None,
+                    until_done_registered_at: None,
                     is_today: false,
                     is_compacting: false,
                     restart_when_idle: false,
@@ -3946,6 +4054,7 @@ mod tests {
             blocker_later_disabled: false,
             until_done_task_id: None,
             until_done_targets: None,
+            until_done_registered_at: None,
             is_today: false,
             is_compacting: false,
             restart_when_idle: false,
@@ -4029,6 +4138,7 @@ mod tests {
                 blocker_later_disabled: false,
                 until_done_task_id: None,
                 until_done_targets: None,
+                until_done_registered_at: None,
                 is_today: true,
                 is_compacting: false,
                 restart_when_idle: false,
