@@ -53,6 +53,10 @@ beforeEach(() => {
     'fetch',
     vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = input instanceof Request ? input.url : String(input)
+      // Read once for all commands, so it is left out of what a command sends.
+      if (url.endsWith('/api/shell-commands')) {
+        return Promise.resolve(json({ commands: ['echo', 'git'] }))
+      }
       const body = typeof init?.body === 'string' ? init.body : '{}'
       requests.push({
         url: url.replace('/api/sessions/sample-session/', ''),

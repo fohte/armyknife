@@ -88,6 +88,8 @@
 
 /* The sheet draws the border and the background on a phone. */
 .mobile-sheet .command-frame {
+  /* The buttons of an ended run do not fit one line on the narrowest phones. */
+  flex-wrap: wrap;
   width: 100%;
   min-height: 44px;
   padding: 6px 0;
