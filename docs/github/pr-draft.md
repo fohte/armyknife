@@ -84,7 +84,7 @@ Add this marker pair where the generated overview should appear in each PR body:
 
 When a branch has tq task and checklist metadata and a saved plan with multiple PRs, `submit` requires the marker pair before creating or updating the PR. It does not add markers automatically. When updating an existing PR, an empty pair in the draft inherits the existing managed section at that position; a draft without markers does not inherit it.
 
-After submit, armyknife reads `branch.<branch>.x-tq-task-id` and `branch.<branch>.x-tq-checklist-item-id` from the local Git config. When both values are present, it attempts to link the PR to the checklist item and synchronize the series overview. This is best effort: a failure is reported on stderr with recovery commands and does not fail the PR submission. Rerun the printed `a ai pr-series sync <task-id>` command after fixing the reported issue.
+`submit` reads `branch.<branch>.x-tq-task-id` and `branch.<branch>.x-tq-checklist-item-id` from the local Git config of the repository in the current directory, or in the session's working directory for a submit from watch-web. If that directory is not in the PR's target repository, `submit` still creates or updates the PR but skips linking, synchronization, and caching the PR URL in `branch.<branch>.pr-url`. When both values are present, it attempts to link the PR to the checklist item and synchronize the series overview. This is best effort: a failure is reported on stderr with recovery commands and does not fail the PR submission. Rerun the printed `a ai pr-series sync <task-id>` command after fixing the reported issue.
 
 For example, when the API PR exists and the web PR is current, sync renders the plan as:
 

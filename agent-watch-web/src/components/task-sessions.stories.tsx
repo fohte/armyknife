@@ -40,8 +40,11 @@ const meta = {
   component: TaskSessions,
   args: { number: 2048 },
   decorators: [
-    (Story) => (
-      <div className="reference-card">
+    (Story, { parameters }) => (
+      <div
+        className="reference-card"
+        data-sheet={parameters['sheet'] === true ? 'true' : undefined}
+      >
         <Story />
       </div>
     ),
@@ -54,6 +57,11 @@ type Story = StoryObj<typeof meta>
 
 export const FewSessions: Story = {
   name: 'Open sessions come first, each with its state, title and age',
+}
+
+export const PhoneSheet: Story = {
+  parameters: { sheet: true },
+  name: 'In the phone sheet each session row is tall enough to tap',
 }
 
 export const ManySessions: Story = {
