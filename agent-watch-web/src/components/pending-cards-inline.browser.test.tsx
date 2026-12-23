@@ -320,17 +320,24 @@ it('keeps the rows after the item that brought them back is gone', async () => {
   expect(shown()).toEqual(rowsOnly)
 })
 
+const foldedReview = {
+  line: `|Review|crit のレビュー|From ${childReview.title}|▴`,
+  rows: [],
+  opened: 0,
+}
+
 // A review was asked for `elapsedSeconds` before now, so a smaller number than
 // the minute spent away means that it was asked for again in the meantime.
 it.each([
   {
     name: 'stays folded for the review request it was folded on',
     elapsedSeconds: childReview.elapsedSeconds + 60,
-    expected: {
-      line: `|Review|crit のレビュー|From ${childReview.title}|▴`,
-      rows: [],
-      opened: 0,
-    },
+    expected: foldedReview,
+  },
+  {
+    name: 'stays folded for a request that seems a little newer than the fold',
+    elapsedSeconds: 58,
+    expected: foldedReview,
   },
   {
     name: 'lists a review that was asked for again while away',
@@ -432,6 +439,22 @@ it.each([
     })
   },
 )
+
+it('does not return to the phone field after a later-only sheet closes', async () => {
+  render({ cards: [todo(1, { folded: true })], isMobile: true })
+  act(() => {
+    replyField().focus()
+  })
+  await click('.pending-cards-line')
+  await click('.pending-cards-close')
+
+  expect(shownWithFocus(replyField())).toEqual({
+    line: '|To-do · later|Sample to-do 1|▴',
+    rows: [],
+    opened: 0,
+    focused: false,
+  })
+})
 
 it('scrolls inside the rows past four tenths of the screen', () => {
   render({ cards: Array.from({ length: 20 }, (_, index) => todo(index + 1)) })
