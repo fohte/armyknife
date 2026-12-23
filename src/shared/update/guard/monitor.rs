@@ -144,7 +144,6 @@ fn run_guard_inner(state_dir: &Path, version_root: &Path) -> Result<()> {
             }
         }
         next_pass = Instant::now() + MIN_PASS_INTERVAL;
-        wait = Duration::ZERO;
 
         register_target_file_watches(&mut watcher, &target_paths)?;
         let Some(mut current) = with_lock(state_dir, || read_state(state_dir))? else {
