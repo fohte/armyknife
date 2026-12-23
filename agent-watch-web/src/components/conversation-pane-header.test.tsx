@@ -1197,83 +1197,7 @@ it('opens the title editor from the mobile actions menu', async () => {
   expect(snapshot()).toEqual({ editorVisible: true, menuClosed: true })
 })
 
-it('summarizes every pull request and opens the full list', () => {
-  renderHeader(
-    false,
-    vi.fn(() => Promise.resolve(true)),
-    {
-      ...session,
-      pullRequest: {
-        number: 42,
-        state: 'Open',
-        owner: 'example-org',
-        repo: 'example-repo',
-        url: 'https://github.com/example-org/example-repo/pull/42',
-        headSha: 'sample-head-sha',
-        ciState: 'InProgress',
-        isCurrentBranch: true,
-      },
-      pullRequests: [
-        {
-          number: 42,
-          state: 'Open',
-          owner: 'example-org',
-          repo: 'example-repo',
-          url: 'https://github.com/example-org/example-repo/pull/42',
-          headSha: 'sample-head-sha',
-          ciState: 'InProgress',
-          isCurrentBranch: true,
-        },
-        {
-          number: 43,
-          state: 'Open',
-          owner: 'example-org',
-          repo: 'example-repo',
-          url: 'https://github.com/example-org/example-repo/pull/43',
-          headSha: 'other-head-sha',
-          ciState: 'Successful',
-          isCurrentBranch: false,
-        },
-      ],
-    },
-  )
-
-  const trigger = requireElement(
-    container.querySelector<HTMLButtonElement>('.session-pr-trigger'),
-  )
-  act(() => {
-    trigger.click()
-  })
-
-  const snapshot = () => ({
-    triggerLabel: trigger.getAttribute('aria-label'),
-    expanded: trigger.getAttribute('aria-expanded'),
-    pullRequests: Array.from(
-      container.querySelectorAll<HTMLElement>('.session-pr-row'),
-      (row) => ({
-        number: row.querySelector('.session-pr-number')?.textContent,
-        href: row.querySelector('a')?.getAttribute('href'),
-      }),
-    ),
-  })
-  expect(snapshot()).toEqual({
-    triggerLabel:
-      'PR #42: Untitled pull request, open, CI running. 1 more PR from this session',
-    expanded: 'true',
-    pullRequests: [
-      {
-        number: '#42',
-        href: 'https://github.com/example-org/example-repo/pull/42',
-      },
-      {
-        number: '#43',
-        href: 'https://github.com/example-org/example-repo/pull/43',
-      },
-    ],
-  })
-})
-
-it('moves the desktop pull requests from the header into the open session info', () => {
+it('lists the desktop pull requests only in the open session info', () => {
   renderHeader(
     false,
     vi.fn(() => Promise.resolve(true)),
@@ -1290,11 +1214,9 @@ it('moves the desktop pull requests from the header into the open session info',
       },
     },
   )
-  const headerPullRequests = () => ({
-    trigger: container.querySelector('.session-pr-trigger') !== null,
-    columnRows: container.querySelectorAll('.session-pr-rows li').length,
-  })
-  const closed = headerPullRequests()
+  const listedRows = () =>
+    container.querySelectorAll('.session-pr-rows li').length
+  const closed = listedRows()
 
   act(() => {
     requireElement(
@@ -1304,49 +1226,8 @@ it('moves the desktop pull requests from the header into the open session info',
     ).click()
   })
 
-  const result = () => ({ closed, open: headerPullRequests() })
-  expect(result()).toEqual({
-    closed: { trigger: true, columnRows: 0 },
-    open: { trigger: false, columnRows: 1 },
-  })
-})
-
-it('keeps the pull request popover closed after the session info closes again', () => {
-  renderHeader(
-    false,
-    vi.fn(() => Promise.resolve(true)),
-    {
-      ...session,
-      pullRequest: {
-        number: 42,
-        state: 'Open',
-        owner: 'example-org',
-        repo: 'example-project',
-        ciState: 'Successful',
-        headSha: 'fixture-head-sha',
-        isCurrentBranch: true,
-      },
-    },
-  )
-  const press = (selector: string) => {
-    act(() => {
-      requireElement(
-        container.querySelector<HTMLButtonElement>(selector),
-      ).click()
-    })
-  }
-
-  press('.session-pr-trigger')
-  press('[aria-label="Open session info"]')
-  press('[aria-label="Close session info"]')
-
-  const snapshot = () => ({
-    expanded: container
-      .querySelector('.session-pr-trigger')
-      ?.getAttribute('aria-expanded'),
-    popover: container.querySelector('.session-pr-popover') !== null,
-  })
-  expect(snapshot()).toEqual({ expanded: 'false', popover: false })
+  const result = () => ({ closed, open: listedRows() })
+  expect(result()).toEqual({ closed: 0, open: 1 })
 })
 
 it('merges an open pull request when an earlier session PR is closed', async () => {
@@ -1383,9 +1264,6 @@ it('merges an open pull request when an earlier session PR is closed', async () 
     },
   )
 
-  const trigger = requireElement(
-    container.querySelector<HTMLButtonElement>('.session-pr-trigger'),
-  )
   act(() => {
     requireElement(
       container.querySelector<HTMLButtonElement>('.merge-band-action'),
@@ -1412,15 +1290,12 @@ it('merges an open pull request when an earlier session PR is closed', async () 
 
   const mergeState = () => ({
     confirmationDescription,
-    summary: trigger.getAttribute('aria-label'),
     request: fetchMock.mock.calls.map(([url]) => url),
     feedback: container.querySelector('[role="status"]')?.textContent,
   })
   expect(mergeState()).toEqual({
     confirmationDescription:
       'Merge PR #42 in example-org/example-repo using the confirmed head commit?',
-    summary:
-      'PR #42: Untitled pull request, merged, CI passed. 1 more PR from this session',
     request: ['/api/sessions/fixture-session/pull-requests/42/merge'],
     feedback: 'Merged PR #42A fixture title',
   })
@@ -1461,11 +1336,6 @@ it('merges a ready pull request from the merge band when several PRs exist', asy
     },
   )
 
-  act(() => {
-    requireElement(
-      container.querySelector<HTMLButtonElement>('.session-pr-trigger'),
-    ).click()
-  })
   const mergeButton = requireElement(
     container.querySelector<HTMLButtonElement>(
       '.merge-band-row button[aria-label^="Merge PR #43"]',
@@ -1544,24 +1414,18 @@ it.each([
       },
     )
 
-    if (isMobile) {
-      act(() => {
-        requireElement(
-          container.querySelector<HTMLButtonElement>(
-            '.session-heading-info-button',
-          ),
-        ).click()
-      })
-    } else {
-      act(() => {
-        requireElement(
-          container.querySelector<HTMLButtonElement>('.session-pr-trigger'),
-        ).click()
-      })
-    }
+    act(() => {
+      requireElement(
+        container.querySelector<HTMLButtonElement>(
+          isMobile
+            ? '.session-heading-info-button'
+            : '[aria-label="Open session info"]',
+        ),
+      ).click()
+    })
     const mergeButton = requireElement(
       container.querySelector<HTMLButtonElement>(
-        '.session-pr-row button[aria-label^="Merge PR #42"], .session-pr-rows button[aria-label^="Merge PR #42"]',
+        '.session-pr-rows button[aria-label^="Merge PR #42"]',
       ),
     )
     act(() => {
@@ -1574,16 +1438,12 @@ it.each([
     const snapshot = () => ({
       confirmationLabel: confirmation?.querySelector('h2')?.textContent ?? null,
       confirmedHead: confirmation?.querySelector('code')?.textContent ?? null,
-      listOpen: isMobile
-        ? container.querySelector('.session-pr-rows') !== null
-        : container
-            .querySelector('.session-pr-trigger')
-            ?.getAttribute('aria-expanded'),
+      listOpen: container.querySelector('.session-pr-rows') !== null,
     })
     expect(snapshot()).toEqual({
       confirmationLabel: 'Merge this pull request?',
       confirmedHead: 'fixture-ready-head',
-      listOpen: isMobile ? false : 'false',
+      listOpen: !isMobile,
     })
   },
 )
@@ -1616,11 +1476,6 @@ it('shows merge feedback when a PR uses the session repository fallback', async 
     },
   )
 
-  act(() => {
-    requireElement(
-      container.querySelector<HTMLButtonElement>('.session-pr-trigger'),
-    ).click()
-  })
   const mergeButton = requireElement(
     container.querySelector<HTMLButtonElement>(
       'button[aria-label^="Merge PR #46"]',
@@ -1740,16 +1595,11 @@ it('keeps merge feedback scoped to the repository when PR numbers match', async 
   )
 
   const mergeState = () => ({
-    summary: container
-      .querySelector('.session-pr-trigger')
-      ?.getAttribute('aria-label'),
     mergeButton: container.querySelector('.merge-band-action') !== null,
     feedback:
       container.querySelector('.async-action-toast-stack')?.textContent ?? null,
   })
   expect(mergeState()).toEqual({
-    summary:
-      'PR #42: Untitled pull request, merged, CI passed. 1 more PR from this session',
     mergeButton: true,
     feedback: 'Merged PR #42A fixture title',
   })
@@ -1792,15 +1642,15 @@ it('keeps pending merge progress scoped to the PR repository identity', async ()
     baseSession,
   )
 
+  act(() => {
+    requireElement(
+      container.querySelector<HTMLButtonElement>(
+        '[aria-label="Open session info"]',
+      ),
+    ).click()
+  })
+
   const startMerge = () => {
-    const trigger = requireElement(
-      container.querySelector<HTMLButtonElement>('.session-pr-trigger'),
-    )
-    if (trigger.getAttribute('aria-expanded') !== 'true') {
-      act(() => {
-        trigger.click()
-      })
-    }
     act(() => {
       const row = container.querySelector<HTMLElement>('.merge-band-row')
       requireElement(
@@ -1818,19 +1668,9 @@ it('keeps pending merge progress scoped to the PR repository identity', async ()
       ).click()
     })
   }
-  const openPullRequestList = () => {
-    const trigger = requireElement(
-      container.querySelector<HTMLButtonElement>('.session-pr-trigger'),
-    )
-    if (trigger.getAttribute('aria-expanded') !== 'true') {
-      act(() => {
-        trigger.click()
-      })
-    }
-  }
   const mergeActions = () =>
     Array.from(
-      container.querySelectorAll<HTMLElement>('.session-pr-row'),
+      container.querySelectorAll<HTMLElement>('.session-pr-rows li'),
       (row) => {
         return {
           href: row.querySelector('a')?.getAttribute('href'),
@@ -1841,7 +1681,6 @@ it('keeps pending merge progress scoped to the PR repository identity', async ()
     )
 
   startMerge()
-  openPullRequestList()
   const actionForSecondPullRequest = mergeActions().find(
     ({ href }) => href === secondPullRequest.url,
   )?.action
@@ -1865,7 +1704,6 @@ it('keeps pending merge progress scoped to the PR repository identity', async ()
       ].find((button) => button.textContent === 'Confirm merge') ?? null,
     ).click()
   })
-  openPullRequestList()
   const actionWhileBothMergesArePending = mergeActions()
   const resolveFirstResponse = pendingResponses[0]
   if (resolveFirstResponse === undefined) {
@@ -1879,7 +1717,6 @@ it('keeps pending merge progress scoped to the PR repository identity', async ()
     }
   })
 
-  openPullRequestList()
   const actionAfterFirstMergeCompletes = mergeActions()
   const resolveSecondResponse = pendingResponses[1]
   if (resolveSecondResponse !== undefined) {
@@ -2860,15 +2697,11 @@ it('hides the merge action when the session pull request has no head SHA', () =>
   )
 
   const headerState = () => ({
-    pullRequestLabel: container
-      .querySelector('.session-pr-trigger')
-      ?.getAttribute('aria-label'),
     mergeButton: [
       ...container.querySelectorAll<HTMLButtonElement>('button'),
     ].some((button) => button.textContent === 'Merge'),
   })
   expect(headerState()).toEqual({
-    pullRequestLabel: 'PR #42: Untitled pull request, open, CI passed',
     mergeButton: false,
   })
 })

@@ -45,13 +45,13 @@ function isMergeResponse(value: unknown): value is MergeResponse {
 type UseConversationPaneHeaderMergeOptions = {
   session: Session
   pullRequests: readonly PullRequest[]
-  setPullRequestListOpen: (open: boolean) => void
+  onOpenMergeConfirmation: () => void
 }
 
 export function useConversationPaneHeaderMerge({
   session,
   pullRequests,
-  setPullRequestListOpen,
+  onOpenMergeConfirmation,
 }: UseConversationPaneHeaderMergeOptions) {
   const [mergeConfirmationOpen, setMergeConfirmationOpen] = useState(false)
   const [mergeTarget, setMergeTarget] =
@@ -169,7 +169,7 @@ export function useConversationPaneHeaderMerge({
     if (operation === null) return
     setRetryingActionId(null)
     setMergeTarget(operation)
-    setPullRequestListOpen(false)
+    onOpenMergeConfirmation()
     setMergeConfirmationOpen(true)
   }
 
