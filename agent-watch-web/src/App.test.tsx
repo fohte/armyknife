@@ -3559,7 +3559,7 @@ it('restores the desktop navigation width after keyboard resizing', () => {
   })
 })
 
-it('shows crit in the mobile status panel without changing desktop layout', () => {
+it('keeps the crit tab available on mobile without changing the desktop layout', () => {
   renderApp()
   publishSessions({
     revision: 1,

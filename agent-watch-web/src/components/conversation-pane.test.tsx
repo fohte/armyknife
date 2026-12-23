@@ -12252,10 +12252,21 @@ it('opens DraftFocus and exits Review after a draft load failure', async () => {
     ),
   )
   await act(async () => userEvent.click(conversationTab))
-  const conversationRestored = await waitForState(
-    () => conversationTab.getAttribute('aria-selected') === 'true',
-  )
+  const conversationSnapshot = () => ({
+    selected: conversationTab.getAttribute('aria-selected'),
+    draftPanelHidden: container
+      .querySelector('#session-view-panel-review-document')
+      ?.getAttribute('aria-hidden'),
+  })
+  const conversationRestored = await waitForState(() => {
+    const state = conversationSnapshot()
+    return state.selected === 'true' && state.draftPanelHidden === 'true'
+  })
   expect(conversationRestored).toBe(true)
+  expect(conversationSnapshot()).toEqual({
+    selected: 'true',
+    draftPanelHidden: 'true',
+  })
 })
 
 it('directs Codex questions and permissions to the terminal', () => {
