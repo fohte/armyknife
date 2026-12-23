@@ -13,6 +13,7 @@ pub(super) enum Pass {
     CritLinks,
     Tmpdir,
     MergedClose,
+    WaitCheck,
     Redelivery,
 }
 

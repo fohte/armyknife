@@ -20,21 +20,21 @@ const MERGED_CHECK_RETRIES: u32 = 12;
 impl Followups {
     /// Looks again at the sessions waiting on the pull request at `url`.
     pub(in super::super) fn check_pull_request(&mut self, url: &str, now: DateTime<Utc>) {
-        for id in self.subscriptions.sessions_of(url) {
-            self.jobs.run_at(Pass::MergedClose, &id, Some(now));
+        for (pass, id) in self.subscriptions.watchers_of(url) {
+            self.jobs.run_at(pass, &id, Some(now));
         }
     }
 
     /// Looks again at the sessions whose subscription GitHub ended, which
-    /// subscribes anew if the pull request is still open.
+    /// subscribes anew if the pull request is still waited on.
     pub(in super::super) fn subscription_ended(
         &mut self,
         url: &str,
         generation: u64,
         now: DateTime<Utc>,
     ) {
-        for id in self.subscriptions.end(url, generation) {
-            self.jobs.run_at(Pass::MergedClose, &id, Some(now));
+        for (pass, id) in self.subscriptions.end(url, generation) {
+            self.jobs.run_at(pass, &id, Some(now));
         }
     }
 
@@ -98,7 +98,8 @@ impl Followups {
     ) {
         for (id, url) in open_prs {
             let Some(url) = url else {
-                self.subscriptions.unwatch(&id);
+                self.subscriptions
+                    .unwatch_except(Pass::MergedClose, &id, &[]);
                 continue;
             };
             // The check that found it used this client, so there is nothing to
@@ -106,7 +107,8 @@ impl Followups {
             if !self.dry_run
                 && let Ok(client) = client()
             {
-                self.subscriptions.watch(client, &id, &url);
+                self.subscriptions
+                    .watch(client, Pass::MergedClose, &id, &url);
             }
         }
     }
@@ -142,8 +144,12 @@ mod tests {
         );
     }
 
+    fn merge_check_of_fixture() -> Vec<(Pass, String)> {
+        vec![(Pass::MergedClose, SESSION_ID.to_string())]
+    }
+
     #[rstest]
-    #[case::still_idle(with_status(SessionStatus::Paused), true, vec![SESSION_ID.to_string()])]
+    #[case::still_idle(with_status(SessionStatus::Paused), true, merge_check_of_fixture())]
     #[case::resumed(with_status(SessionStatus::Running), true, vec![])]
     #[case::closed(with_status(SessionStatus::Ended), true, vec![])]
     #[case::archived(stopped(), false, vec![])]
@@ -151,7 +157,7 @@ mod tests {
     async fn session_waits_on_its_pull_request_only_while_idle(
         #[case] session: Session,
         #[case] listed: bool,
-        #[case] expected: Vec<String>,
+        #[case] expected: Vec<(Pass, String)>,
     ) {
         let root = TempDir::new().expect("temp dir");
         let mut followups = followups(root.path());
@@ -159,7 +165,7 @@ mod tests {
 
         followups.observe(&session, listed, Utc::now());
 
-        assert_eq!(followups.subscriptions.sessions_of(PR_URL), expected);
+        assert_eq!(followups.subscriptions.watchers_of(PR_URL), expected);
     }
 
     #[rstest]
@@ -172,21 +178,18 @@ mod tests {
 
         followups.retain(&HashSet::new(), Utc::now());
 
-        assert_eq!(
-            followups.subscriptions.sessions_of(PR_URL),
-            Vec::<String>::new()
-        );
+        assert_eq!(followups.subscriptions.watchers_of(PR_URL), vec![]);
     }
 
     #[rstest]
-    #[case::open(false, &[Some(PR_URL)], vec![SESSION_ID.to_string()])]
+    #[case::open(false, &[Some(PR_URL)], merge_check_of_fixture())]
     #[case::no_longer_open(false, &[Some(PR_URL), None], vec![])]
     #[case::open_in_a_dry_run(true, &[Some(PR_URL)], vec![])]
     #[tokio::test]
     async fn check_decides_whether_a_session_waits_on_a_pull_request(
         #[case] dry_run: bool,
         #[case] found: &[Option<&str>],
-        #[case] expected: Vec<String>,
+        #[case] expected: Vec<(Pass, String)>,
     ) {
         let root = TempDir::new().expect("temp dir");
         let mut followups = followups(root.path());
@@ -196,11 +199,11 @@ mod tests {
             found_open_pr(&mut followups, *url);
         }
 
-        assert_eq!(followups.subscriptions.sessions_of(PR_URL), expected);
+        assert_eq!(followups.subscriptions.watchers_of(PR_URL), expected);
     }
 
     #[rstest]
-    #[case::changed(Followups::check_pull_request, vec![SESSION_ID.to_string()])]
+    #[case::changed(Followups::check_pull_request, merge_check_of_fixture())]
     #[case::subscription_ended(
         |followups: &mut Followups, url: &str, now| followups.subscription_ended(url, 1, now),
         vec![]
@@ -208,7 +211,7 @@ mod tests {
     #[tokio::test]
     async fn pull_request_event_checks_the_sessions_waiting_on_it(
         #[case] report: fn(&mut Followups, &str, DateTime<Utc>),
-        #[case] still_waiting: Vec<String>,
+        #[case] still_waiting: Vec<(Pass, String)>,
     ) {
         let root = TempDir::new().expect("temp dir");
         let mut followups = followups(root.path());
@@ -220,7 +223,7 @@ mod tests {
         assert_eq!(
             (
                 followups.jobs.take_due(Pass::MergedClose, now),
-                followups.subscriptions.sessions_of(PR_URL),
+                followups.subscriptions.watchers_of(PR_URL),
             ),
             (vec![SESSION_ID.to_string()], still_waiting),
         );

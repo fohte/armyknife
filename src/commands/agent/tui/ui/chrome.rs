@@ -302,6 +302,7 @@ mod tests {
             kind: "needs_attention".to_string(),
             note: "choose an option".to_string(),
             set_at: None,
+            wait: None,
         });
         let mut running = create_test_session("running");
         running.status = SessionStatus::Running;

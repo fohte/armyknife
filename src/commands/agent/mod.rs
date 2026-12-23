@@ -71,6 +71,7 @@ mod unreported_stop_notification;
 pub(crate) mod usage;
 pub(crate) mod user_turn;
 mod vibe;
+mod wait;
 mod watch;
 mod watch_web;
 mod watch_web_user_marker;
@@ -297,7 +298,7 @@ impl MoreCommands {
             }
             Self::Crit(command) => crit::run(command)?,
             Self::WebUi(command) => web_ui::run(command)?,
-            Self::Status(command) => status::run(command)?,
+            Self::Status(command) => status::run(command).await?,
             Self::Proposal(command) => {
                 let stdout = std::io::stdout();
                 proposal::run(command, &mut stdout.lock())?;

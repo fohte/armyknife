@@ -12,7 +12,8 @@ use tokio::sync::mpsc;
 use super::super::dead_sessions::{self, Liveness};
 use super::super::pause::{RETRY_AFTER, after};
 use super::super::{
-    crit_cleanup, review_marker_cleanup, tmpdir_cleanup, undelivered_redelivery, with_live_probe,
+    crit_cleanup, review_marker_cleanup, settled_waits, tmpdir_cleanup, undelivered_redelivery,
+    with_live_probe,
 };
 use super::jobs::{Jobs, Pass};
 use super::subscriptions::Subscriptions;
@@ -20,12 +21,13 @@ use super::{Event, check_codex_turns};
 use crate::commands::agent::bg_tasks;
 use crate::commands::agent::crit::daemon_registry::live_crit_pids_for_ports;
 use crate::commands::agent::store;
-use crate::commands::agent::types::{Session, SessionStatus};
+use crate::commands::agent::types::{AgentStatus, Session, SessionStatus};
 use crate::infra::process::is_process_alive;
 use crate::shared::config::Config;
 use crate::shared::human_in_the_loop::review_marker_holders;
 
 mod pull_requests;
+mod wait_checks;
 
 /// Whatever ran a process can record how it ended only after it is gone.
 const EXIT_GRACE: Duration = Duration::from_secs(60);
@@ -51,6 +53,8 @@ struct Seen {
     unheld_reviews: BTreeSet<String>,
     /// Background tasks are recorded, but none has a process.
     orphaned_tasks: bool,
+    /// The status it is stopped on while waiting for something to settle.
+    wait: Option<AgentStatus>,
 }
 
 pub(super) struct Followups {
@@ -77,12 +81,13 @@ impl Followups {
 
     /// Takes in a session as it was before the startup pass, and schedules what
     /// that pass leaves to do for it: learning which processes to wait on, the
-    /// merge check and redelivery.
+    /// merge check, the wait check and redelivery.
     pub(super) fn restore(&mut self, session: &Session, listed: bool, now: DateTime<Utc>) {
         let seen = self.look(session, listed);
         for (pass, concerned) in [
             (Pass::DeadSession, seen.pane.is_some()),
             (Pass::MergedClose, seen.idle),
+            (Pass::WaitCheck, seen.wait.is_some()),
             (Pass::Redelivery, seen.redeliverable),
         ] {
             if concerned {
@@ -125,7 +130,14 @@ impl Followups {
             self.jobs.run_at(Pass::MergedClose, id, Some(now));
         }
         if !seen.idle {
-            self.subscriptions.unwatch(id);
+            self.subscriptions
+                .unwatch_except(Pass::MergedClose, id, &[]);
+        }
+        if seen.wait.is_none() {
+            self.jobs.forget(Pass::WaitCheck, id);
+            self.subscriptions.unwatch_except(Pass::WaitCheck, id, &[]);
+        } else if !before.is_some_and(|before| before.wait == seen.wait) {
+            self.jobs.run_at(Pass::WaitCheck, id, Some(now));
         }
         let can_now_receive = seen.redeliverable
             && !before.is_some_and(|before| before.redeliverable && before.status == seen.status);
@@ -162,7 +174,8 @@ impl Followups {
             let kept = existing.contains(id);
             if !kept {
                 failed_checks.remove(id);
-                subscriptions.unwatch(id);
+                subscriptions.unwatch_except(Pass::MergedClose, id, &[]);
+                subscriptions.unwatch_except(Pass::WaitCheck, id, &[]);
                 jobs.forget_session(id);
                 jobs.run_at(Pass::Tmpdir, id, Some(now));
             }
@@ -232,6 +245,7 @@ impl Followups {
         self.clear_crit_links(now, exited);
         self.remove_tmpdirs(now);
         self.close_merged_sessions(now, config).await;
+        self.check_waits(now).await;
         // Runs last so it sees the sessions the other passes changed.
         self.redeliver(now);
     }
@@ -339,6 +353,9 @@ impl Followups {
             link_ports,
             unheld_reviews,
             orphaned_tasks: tasks == Some(false),
+            wait: listed
+                .then(|| settled_waits::waiting_status(session).cloned())
+                .flatten(),
         }
     }
 
@@ -436,6 +453,8 @@ mod tests {
 
     use super::*;
     use crate::commands::agent::test_support::deferred_stop_delegate;
+    use crate::commands::agent::types::AgentWait;
+    use crate::commands::agent::wait::testing::merge_target;
     use crate::shared::human_in_the_loop::LockGuard;
 
     pub(super) const SESSION_ID: &str = "fixture-delegate";
@@ -488,6 +507,21 @@ mod tests {
         with_status(SessionStatus::Stopped)
     }
 
+    fn waiting() -> Session {
+        Session {
+            agent_status: Some(AgentStatus {
+                kind: "wait".to_string(),
+                note: "waiting for the sample".to_string(),
+                set_at: None,
+                wait: Some(AgentWait {
+                    targets: vec![merge_target(1)],
+                    notified: false,
+                }),
+            }),
+            ..stopped()
+        }
+    }
+
     /// Takes the passes that are scheduled for any time.
     fn scheduled(followups: &mut Followups) -> Vec<Pass> {
         let far_future = Utc.with_ymd_and_hms(2100, 1, 1, 0, 0, 0).unwrap();
@@ -497,6 +531,7 @@ mod tests {
             Pass::CritLinks,
             Pass::Tmpdir,
             Pass::MergedClose,
+            Pass::WaitCheck,
             Pass::Redelivery,
         ]
         .into_iter()
@@ -516,6 +551,8 @@ mod tests {
         vec![Pass::MergedClose, Pass::Redelivery]
     )]
     #[case::nothing_changed(Some(stopped()), stopped(), vec![])]
+    #[case::started_to_wait(Some(stopped()), waiting(), vec![Pass::WaitCheck])]
+    #[case::kept_waiting(Some(waiting()), waiting(), vec![])]
     #[case::paused(
         Some(stopped()),
         with_status(SessionStatus::Paused),
@@ -570,6 +607,10 @@ mod tests {
 
     #[rstest]
     #[case::idle(stopped(), vec![Pass::DeadSession, Pass::MergedClose, Pass::Redelivery])]
+    #[case::waiting(
+        waiting(),
+        vec![Pass::DeadSession, Pass::MergedClose, Pass::WaitCheck, Pass::Redelivery]
+    )]
     #[case::running(
         with_status(SessionStatus::Running),
         vec![Pass::DeadSession, Pass::Redelivery]
