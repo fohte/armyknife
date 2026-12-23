@@ -876,6 +876,23 @@ async function waitForState(condition: () => boolean) {
   return condition()
 }
 
+// Presses a command in a message, then Run, and lets the countdown end.
+async function runMessageCommand(commandButton: HTMLButtonElement) {
+  await act(async () => userEvent.click(commandButton))
+  const framed = await waitForState(
+    () => document.querySelector('.command-frame-run') !== null,
+  )
+  if (!framed) throw new Error('Expected the frame of the command')
+  const runButton = requireElement(
+    document.querySelector<HTMLButtonElement>('.command-frame-run'),
+  )
+  // Only the countdown uses intervals from here.
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  await act(async () => userEvent.click(runButton))
+  await act(async () => vi.advanceTimersByTimeAsync(3_000))
+  vi.useRealTimers()
+}
+
 async function openPendingCards() {
   const rowReady = await waitForState(
     () => container.querySelector('.pending-card-row-trigger') !== null,
@@ -5770,27 +5787,27 @@ it.each([
   {
     name: 'success',
     response: { exitCode: 0, succeeded: true, timedOut: false },
-    buttonLabel: 'Succeeded',
+    commandLabel: '! printf safe, ran',
     toast: 'Ran commandprintf safe',
     conversationLine: 'Ran command · <time>',
   },
   {
     name: 'nonzero exit',
     response: { exitCode: 1, succeeded: false, timedOut: false },
-    buttonLabel: 'Failed',
+    commandLabel: '! printf safe, exit 1',
     toast: 'Command failed · exit 1printf safeShow output',
     conversationLine: 'Command failed (exit 1) · <time>',
   },
   {
     name: 'timeout',
     response: { exitCode: 124, succeeded: false, timedOut: true },
-    buttonLabel: 'Failed',
+    commandLabel: '! printf safe, timed out',
     toast: 'Command timed outprintf safeStopped after 10 min.Show output',
     conversationLine: 'Command timed out · <time>',
   },
 ])(
   'executes a bang command from a todo card and reports $name',
-  async ({ response, buttonLabel, toast, conversationLine }) => {
+  async ({ response, commandLabel, toast, conversationLine }) => {
     const markdown = 'Check `! printf safe`.'
     // Without an earlier timed message, the result line would count as older
     // than the whole conversation and go to the top.
@@ -5911,29 +5928,13 @@ stderr:
               ? 'command'
               : 'output',
       )
-    await act(async () => userEvent.click(runButton))
-    const dialog = requireElement(
-      (await waitForState(() =>
-        Boolean(document.body.querySelector('[role="dialog"]')),
-      ))
-        ? document.body.querySelector<HTMLElement>('[role="dialog"]')
-        : null,
-    )
-    const confirmButton = Array.from(dialog.querySelectorAll('button')).find(
-      (button) => button.textContent === 'Run command',
-    )
-    if (!(confirmButton instanceof HTMLButtonElement)) {
-      throw new Error('Expected the confirmation button')
-    }
-    await act(async () => userEvent.click(confirmButton))
+    await runMessageCommand(runButton)
     const commandStarted = await waitForState(
       () =>
-        document.body.querySelector('[role="dialog"]') === null &&
         Boolean(document.body.querySelector('.async-action-item--running')) &&
         commandRequests.some(({ url }) => url.includes('/commands/runs/')),
     )
     const runningState = {
-      dialogOpen: document.body.querySelector('[role="dialog"]') !== null,
       toast: document.body.querySelector('.async-action-toast-stack')
         ?.textContent,
       timelineOrder: conversationTimelineOrder(),
@@ -5948,13 +5949,13 @@ stderr:
     })
     const completed = await waitForState(
       () =>
-        runButton.textContent === buttonLabel &&
+        runButton.getAttribute('aria-label') === commandLabel &&
         messageFetchCount > messageFetchCountBeforeCommand &&
         document.body.querySelector('.async-action-toast-stack')
           ?.textContent === toast,
     )
     const finalState = {
-      button: runButton.textContent,
+      command: runButton.getAttribute('aria-label'),
       toast: document.body.querySelector('.async-action-toast-stack')
         ?.textContent,
       timelineOrder: conversationTimelineOrder(),
@@ -5968,7 +5969,9 @@ stderr:
     if (!response.succeeded) {
       const showOutputButton = requireElement(
         Array.from(
-          document.body.querySelectorAll<HTMLButtonElement>('button'),
+          document.body.querySelectorAll<HTMLButtonElement>(
+            '.async-action-toast-stack button',
+          ),
         ).find((button) => button.textContent === 'Show output') ?? null,
       )
       await act(async () => userEvent.click(showOutputButton))
@@ -6000,7 +6003,6 @@ stderr:
     expect(getActual()).toEqual({
       commandStarted: true,
       runningState: {
-        dialogOpen: false,
         toast: 'Running commandprintf safe',
         timelineOrder: ['todo', 'command'],
         conversationLine: 'Running command… · <time>',
@@ -6008,7 +6010,7 @@ stderr:
       commandCompleted: true,
       conversationRefreshed: true,
       finalState: {
-        button: buttonLabel,
+        command: commandLabel,
         toast,
         timelineOrder: ['todo', 'command', 'output'],
         conversationLine,
@@ -6019,6 +6021,11 @@ stderr:
         toastVisible: response.succeeded,
       },
       commandRequests: [
+        // When the frame opens, and when Run is pressed.
+        {
+          url: '/api/sessions/sample-session/commands/preview',
+          body: { messageText: markdown, commands: ['printf safe'] },
+        },
         {
           url: '/api/sessions/sample-session/commands/preview',
           body: { messageText: markdown, commands: ['printf safe'] },
@@ -9753,33 +9760,22 @@ it('runs a descendant to-do command in its owning session', async () => {
       ? container.querySelector<HTMLButtonElement>('.chat-todo-detail button')
       : null,
   )
-  await userEvent.click(runButton)
-  const dialog = requireElement(
-    (await waitForState(() =>
-      Boolean(document.body.querySelector('[role="dialog"]')),
-    ))
-      ? document.body.querySelector<HTMLElement>('[role="dialog"]')
-      : null,
-  )
-  const confirmButton = Array.from(dialog.querySelectorAll('button')).find(
-    (button) => button.textContent === 'Run command',
-  )
-  if (!(confirmButton instanceof HTMLButtonElement)) {
-    throw new Error('Expected the confirmation button')
-  }
-  await userEvent.click(confirmButton)
+  await runMessageCommand(runButton)
   const commandRequestsSent = await waitForState(
-    () => requests.filter(({ url }) => url.includes('/commands/')).length === 3,
+    () => requests.filter(({ url }) => url.includes('/commands/')).length === 4,
   )
   if (!commandRequestsSent)
     throw new Error('Expected preview, execution, and result requests')
 
+  const preview = {
+    url: '/api/sessions/child-session/commands/preview',
+    method: 'POST',
+    body: { messageText: markdown, commands: ['printf child-only'] },
+  }
   expect(requests.filter(({ url }) => url.includes('/commands/'))).toEqual([
-    {
-      url: '/api/sessions/child-session/commands/preview',
-      method: 'POST',
-      body: { messageText: markdown, commands: ['printf child-only'] },
-    },
+    // When the frame opens, and when Run is pressed.
+    preview,
+    preview,
     {
       url: '/api/sessions/child-session/commands/execute',
       method: 'POST',
