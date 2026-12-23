@@ -124,22 +124,30 @@ where
     T: TmuxStatusSyncer,
 {
     let Some(mut session) = store::load_session_from(ctx.sessions_dir, session_id)? else {
-        if !ctx.dry_run {
-            super::super::paused_reap_grace::clear(ctx.sessions_dir, session_id)?;
-        }
+        paused_process::clear_grace_marker_if_not_dry_run(
+            ctx.sessions_dir,
+            session_id,
+            ctx.dry_run,
+        )?;
         return Ok(None);
     };
     // Skip ended sessions so the scanned count lines up with `a agent list`.
     // Ended sessions are retained on disk only so that `claude -c` can
     // restore their label / ancestor chain -- they never need pausing.
     if session.archived_at.is_some() || session.status == SessionStatus::Ended {
-        if !ctx.dry_run {
-            super::super::paused_reap_grace::clear(ctx.sessions_dir, session_id)?;
-        }
+        paused_process::clear_grace_marker_if_not_dry_run(
+            ctx.sessions_dir,
+            session_id,
+            ctx.dry_run,
+        )?;
         return Ok(None);
     }
-    if session.status != SessionStatus::Paused && !ctx.dry_run {
-        super::super::paused_reap_grace::clear(ctx.sessions_dir, session_id)?;
+    if session.status != SessionStatus::Paused {
+        paused_process::clear_grace_marker_if_not_dry_run(
+            ctx.sessions_dir,
+            session_id,
+            ctx.dry_run,
+        )?;
     }
     report.scanned += 1;
 

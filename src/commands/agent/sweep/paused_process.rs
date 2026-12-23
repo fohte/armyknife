@@ -31,6 +31,17 @@ pub(super) fn clear_paused_reap_marker(sessions_dir: &Path, session: &Session) -
     })
 }
 
+pub(super) fn clear_grace_marker_if_not_dry_run(
+    sessions_dir: &Path,
+    session_id: &str,
+    dry_run: bool,
+) -> Result<()> {
+    if dry_run {
+        return Ok(());
+    }
+    super::paused_reap_grace::clear(sessions_dir, session_id)
+}
+
 fn count_active_once(report: &mut SweepReport, active_reported: &mut bool) {
     if !*active_reported {
         report.active += 1;

@@ -33,18 +33,9 @@ pub(super) fn prepare(sessions_dir: &Path, session: &Session, now: DateTime<Utc>
     }
 
     let path = marker_path(sessions_dir, &session.session_id);
-    let Some(marker) = read_marker(&path)? else {
-        return arm(&path, session, now);
-    };
-
-    if marker.record_updated_at != session.updated_at {
-        return arm(&path, session, now);
-    }
-    let deadline = after(marker.started_at, RETRY_AFTER);
-    if deadline.is_some_and(|deadline| deadline <= now) {
-        Ok(Grace::Ready)
-    } else {
-        Ok(Grace::Waiting(deadline.unwrap_or(now)))
+    match classify(read_marker(&path)?, session, now) {
+        Grace::Armed => arm(&path, session, now),
+        grace => Ok(grace),
     }
 }
 
@@ -53,17 +44,19 @@ pub(super) fn inspect(sessions_dir: &Path, session: &Session, now: DateTime<Utc>
         return Ok(Grace::SessionChanged);
     }
     let path = marker_path(sessions_dir, &session.session_id);
-    let Some(marker) = read_marker(&path)? else {
-        return Ok(Grace::Armed);
+    Ok(classify(read_marker(&path)?, session, now))
+}
+
+fn classify(marker: Option<Marker>, session: &Session, now: DateTime<Utc>) -> Grace {
+    let Some(marker) = marker.filter(|marker| marker.record_updated_at == session.updated_at)
+    else {
+        return Grace::Armed;
     };
-    if marker.record_updated_at != session.updated_at {
-        return Ok(Grace::Armed);
-    }
     let deadline = after(marker.started_at, RETRY_AFTER);
     if deadline.is_some_and(|deadline| deadline <= now) {
-        Ok(Grace::Ready)
+        Grace::Ready
     } else {
-        Ok(Grace::Waiting(deadline.unwrap_or(now)))
+        Grace::Waiting(deadline.unwrap_or(now))
     }
 }
 
@@ -240,33 +233,29 @@ mod tests {
 
     #[rstest]
     fn stores_markers_as_regular_files_in_the_grace_directory(sessions_dir: TempDir) {
-        let mut session = session();
-        session.session_id = "session-sycamore".to_string();
+        let session = session();
         store::save_session_to(sessions_dir.path(), &session).expect("save paused session");
         let grace = prepare(sessions_dir.path(), &session, at(10)).expect("arm grace");
         let entries = std::fs::read_dir(sessions_dir.path().join("paused-reap-grace"))
             .expect("read grace directory")
             .map(|entry| {
                 let entry = entry.expect("grace entry is readable");
-                (
-                    entry.file_name().to_string_lossy().into_owned(),
-                    entry
-                        .file_type()
-                        .expect("grace entry type is readable")
-                        .is_file(),
-                )
+                entry
+                    .file_type()
+                    .expect("grace entry type is readable")
+                    .is_file()
             })
             .collect::<Vec<_>>();
+        let escaped_parent = marker_path(sessions_dir.path(), "../nested")
+            .parent()
+            .map(|path| path.to_path_buf());
 
         assert_eq!(
-            (grace, entries),
+            (grace, entries, escaped_parent),
             (
                 Grace::Armed,
-                vec![(
-                    "4b9a20c4bb9953acfcb1d6dc2f1e75ae24632b89445dca5ffc0c76769c76446d.json"
-                        .to_string(),
-                    true,
-                )],
+                vec![true],
+                Some(sessions_dir.path().join("paused-reap-grace")),
             ),
         );
     }

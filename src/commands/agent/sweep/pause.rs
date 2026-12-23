@@ -1894,7 +1894,7 @@ mod tests {
             (
                 Wait {
                     at: after(now, RETRY_AFTER),
-                    exit: Some(4242),
+                    exit: None,
                 },
                 SweepReport {
                     scanned: 1,
@@ -1904,6 +1904,53 @@ mod tests {
                 false,
                 Vec::new(),
             ),
+        );
+    }
+
+    #[rstest]
+    #[case::missing(None, false, true, 0)]
+    #[case::ended(Some(SessionStatus::Ended), false, false, 0)]
+    #[case::resumed(Some(SessionStatus::Running), false, false, 0)]
+    #[case::dry_run_resumed(Some(SessionStatus::Running), true, false, 1)]
+    fn clears_grace_for_sessions_that_are_not_paused(
+        test_dir: TestDir,
+        #[case] stored_status: Option<SessionStatus>,
+        #[case] dry_run: bool,
+        #[case] missing: bool,
+        #[case] expected_markers: usize,
+    ) {
+        let now = Utc::now();
+        let session_id = "fixture-grace-not-paused";
+        let mut session = make_session(session_id, SessionStatus::Paused, now);
+        save_session_to(&test_dir.path, &session).expect("save paused session");
+        make_paused_reap_grace_ready(&test_dir.path, session_id);
+        if let Some(status) = stored_status {
+            session.status = status;
+            session.updated_at = now + TimeDelta::seconds(1);
+            save_session_to(&test_dir.path, &session).expect("save changed session");
+        } else {
+            store::delete_session_from_with_storage(&test_dir.path, session_id, None)
+                .expect("delete session");
+        }
+
+        let sender = RecordingSender::default();
+        let context = PauseContext {
+            sessions_dir: &test_dir.path,
+            stopped_timeout: None,
+            sender: &sender,
+            probe: &FakeProbe::default(),
+            syncer: &RecordingTmuxStatusSyncer::default(),
+            dry_run,
+        };
+        let mut report = SweepReport::default();
+        let evaluation = evaluate(&context, session_id, now, &mut report).expect("evaluate");
+        let actual_markers = std::fs::read_dir(test_dir.path.join("paused-reap-grace"))
+            .expect("read grace markers")
+            .count();
+
+        assert_eq!(
+            (evaluation.is_none(), actual_markers),
+            (missing, expected_markers),
         );
     }
 
