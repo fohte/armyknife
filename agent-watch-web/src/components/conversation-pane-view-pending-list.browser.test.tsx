@@ -295,9 +295,9 @@ it('keeps only the opened row while its phone comment is typed', async () => {
       container.querySelector<HTMLTextAreaElement>('.chat-todo-comment'),
     )
     return {
-      rows: visible('.pending-cards-list .pending-card-row-trigger strong').map(
-        (title) => title.textContent,
-      ),
+      rows: visible(
+        '.pending-cards-list .pending-card-row-heading > strong',
+      ).map((title) => title.textContent),
       line: visible('.pending-cards-line').length,
       composer: visible('.conversation-composer').length,
       focused: document.activeElement === comment,

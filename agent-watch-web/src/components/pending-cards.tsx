@@ -9,6 +9,7 @@ import type {
   CommandOutputStart,
 } from '#components/command-result-message'
 import { PendingCardGroups } from '#components/pending-card-groups'
+import { PendingTitle, PendingTitleScope } from '#components/pending-card-title'
 import {
   countFor,
   isLater,
@@ -18,7 +19,6 @@ import {
   pendingItems,
   pendingReviews,
   senderOf,
-  titleOf,
 } from '#components/pending-cards-model'
 import type { PermissionRequestIdentity } from '#components/permission-card'
 import { useSessionConversationKeyboardActive } from '#components/session-conversation-keyboard-context'
@@ -165,11 +165,16 @@ export function PendingCards({
       ? ''
       : `${String(reviews.length)} review${reviews.length === 1 ? '' : 's'}`,
   ].filter((count) => count !== '')
-  const detail = single
-    ? titleOf(mainItem)
-    : isOnlyLater
-      ? ''
-      : counts.join(' · ')
+  const detail =
+    single && mainItem !== undefined ? (
+      <PendingTitleScope item={mainItem}>
+        <PendingTitle item={mainItem} as="still" />
+      </PendingTitleScope>
+    ) : isOnlyLater ? (
+      ''
+    ) : (
+      counts.join(' · ')
+    )
   const sender =
     single && mainItem !== undefined ? senderOf(mainItem) : undefined
   const kind = single ? kindOf(mainItem) : head

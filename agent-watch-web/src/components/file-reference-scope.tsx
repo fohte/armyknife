@@ -23,9 +23,14 @@ import {
 export function FileReferenceScope({
   sessionId,
   children,
+  folded = false,
+  excerptClassName,
 }: {
   sessionId: string
   children: ReactNode
+  // Closes the excerpt, for a message that has been folded away.
+  folded?: boolean
+  excerptClassName?: string
 }) {
   const files = useContext(ReferencedFilesContext)
   const { isMobile } = useMarkdownSessionLinks()
@@ -36,6 +41,11 @@ export function FileReferenceScope({
     open === null ? null : fileKey(sessionId, open.path),
   )
   const excerptRef = useRef<HTMLDivElement>(null)
+
+  if (folded && open !== null) {
+    setOpen(null)
+    setWhole(false)
+  }
 
   const scope = useMemo(
     () => ({
@@ -63,7 +73,7 @@ export function FileReferenceScope({
     <FileScopeContext.Provider value={scope}>
       {children}
       {open === null ? null : (
-        <div ref={excerptRef}>
+        <div ref={excerptRef} className={excerptClassName}>
           <FileView
             key={open.text}
             form="inline"
