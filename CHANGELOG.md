@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.1.1201](https://github.com/fohte/armyknife/compare/v0.1.1200...v0.1.1201) (2026-12-23)
+
+
+### Features
+
+* **agent-watch-web:** open sessions from the rows of the tq card ([#2979](https://github.com/fohte/armyknife/issues/2979)) ([d4e333e](https://github.com/fohte/armyknife/commit/d4e333ebdc9046b9d10a0432d3b799b0526c356f))
+* **agent-watch-web:** show which repository each nav row belongs to ([#2985](https://github.com/fohte/armyknife/issues/2985)) ([c6ee279](https://github.com/fohte/armyknife/commit/c6ee279ef1b53213400e6ac0430164861cf697fd))
+* **watch-web:** allow running commands without `! ` ([#2981](https://github.com/fohte/armyknife/issues/2981)) ([608a28f](https://github.com/fohte/armyknife/commit/608a28ff39d38d30b617c4419c5c696e332d4196))
+
+
+### Bug Fixes
+
+* **agent-watch-web:** keep pending line in place ([#2978](https://github.com/fohte/armyknife/issues/2978)) ([30ad7b1](https://github.com/fohte/armyknife/commit/30ad7b14d13ccfb44d38801feeb8df62c5869bb1))
+* **agent:** batch resident sweep wakes to reduce CPU usage ([#2986](https://github.com/fohte/armyknife/issues/2986)) ([b9d3351](https://github.com/fohte/armyknife/commit/b9d335100daa081a5edec85e288c6e64de977587))
+* **pr-draft:** link PRs to tq on watch-web submit ([#2980](https://github.com/fohte/armyknife/issues/2980)) ([43629df](https://github.com/fohte/armyknife/commit/43629dff765884b39370b93cf06cf38d66eb2655))
+
 ## [0.1.1200](https://github.com/fohte/armyknife/compare/v0.1.1199...v0.1.1200) (2026-12-23)
 
 
