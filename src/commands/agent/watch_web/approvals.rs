@@ -1,5 +1,6 @@
-//! Waits for a pull request to be approved. tq cannot express them: it clears a
-//! blocker only when the pull request is merged or closed.
+//! What Later waits need to hear from GitHub: approvals, and changes requested
+//! on merge waits. tq cannot express either: it clears a blocker only when the
+//! pull request is merged or closed.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
@@ -16,7 +17,7 @@ use super::session_enrichment::SessionEnrichmentCache;
 use super::session_state::is_canonical_github_blocker_url;
 use super::until_done::target_views;
 use crate::commands::agent::store::{self, WatchWebTargetCondition};
-use crate::commands::agent::types::WaitTarget;
+use crate::commands::agent::types::{Session, WaitTarget};
 use crate::commands::agent::wait::{LiveSource, Lookup, Progress};
 use crate::infra::github::{IssueOrPrKind, PrNumberQuery};
 
@@ -58,6 +59,27 @@ pub(super) fn live_lookup() -> ApprovalLookup {
                     Lookup::default()
                 })
         })
+    })
+}
+
+/// Whether changes requested end the merge wait on `target` that `session`
+/// registered at `registered_at`.
+pub(super) fn ends_merge_wait(
+    target: &str,
+    registered_at: Option<DateTime<Utc>>,
+    session: &Session,
+    lookup: &Lookup,
+) -> bool {
+    PrNumberQuery::from_github_url(target).is_some_and(|query| {
+        lookup.progress(
+            &WaitTarget::PullRequest {
+                owner: query.owner,
+                repo: query.repo,
+                number: query.number,
+            },
+            registered_at,
+            &session.created_pr_urls,
+        ) == Progress::ChangesRequested
     })
 }
 
@@ -170,8 +192,8 @@ pub(super) fn in_request_order<T>(targets: &[String], approvals: Vec<T>, others:
         .collect()
 }
 
-/// Refreshes what is known about the approval targets being waited for, and
-/// returns whether any has settled, or `None` when no approval is waited for.
+/// Refreshes what is known about the pull requests being waited for, and returns
+/// whether any wait on GitHub has settled, or `None` when there is none.
 async fn poll(sessions_dir: &Path, enrichment: &SessionEnrichmentCache) -> Option<bool> {
     let seeds = enrichment.approval_seeds();
     let Some((waits, waiting_sessions)) = super::until_done::load_waits(sessions_dir).await else {
@@ -179,37 +201,56 @@ async fn poll(sessions_dir: &Path, enrichment: &SessionEnrichmentCache) -> Optio
         return Some(false);
     };
     let mut wanted = BTreeMap::new();
+    let mut own_merges = Vec::new();
     // A wait left on a closed or archived session must not keep GitHub polled.
-    for wait in waits.iter().filter(|wait| {
-        waiting_sessions
+    for (wait, session) in waits.iter().filter_map(|wait| {
+        let session = waiting_sessions
             .iter()
-            .any(|session| session.session_id == wait.session_id)
+            .find(|session| session.session_id == wait.session_id)?;
+        Some((wait, session))
     }) {
         for target in &wait.targets {
-            let Some(approval) = parse(target) else {
-                continue;
-            };
-            let (_, registered_at) = wanted
-                .entry((wait.task_id.as_str(), target.as_str()))
-                .or_insert((approval.query, None));
-            // The latest one, so that a review which predates any of the waits
-            // on a shared view ends none of them.
-            *registered_at = (*registered_at).max(wait.registered_at);
+            if let Some(approval) = parse(target) {
+                let (_, registered_at) = wanted
+                    .entry((wait.task_id.as_str(), target.as_str()))
+                    .or_insert((approval.query, None));
+                // The latest one, so that a review which predates any of the
+                // waits on a shared view ends none of them.
+                *registered_at = (*registered_at).max(wait.registered_at);
+            } else if wait.registered_at.is_some()
+                // Other merge waits end through tq alone, so GitHub is not asked.
+                && session
+                    .created_pr_urls
+                    .iter()
+                    .any(|url| url.eq_ignore_ascii_case(target))
+                && let Some(query) = PrNumberQuery::from_github_url(target)
+            {
+                own_merges.push((query, target, wait.registered_at, session));
+            }
         }
     }
-    if wanted.is_empty() {
+    if wanted.is_empty() && own_merges.is_empty() {
         enrichment.replace_approvals(HashMap::new(), seeds);
         return None;
     }
     let queries = wanted
         .values()
         .map(|(query, _)| query.clone())
+        .chain(own_merges.iter().map(|(query, ..)| query.clone()))
         .collect::<HashSet<_>>();
-    let found = enrichment
-        .look_up_approvals(queries.into_iter().collect())
-        .await;
+    let found = Arc::new(
+        enrichment
+            .look_up_approvals(queries.into_iter().collect())
+            .await,
+    );
+    // Before the caller wakes the until-done worker, which reads them.
+    enrichment.replace_pull_request_states(Arc::clone(&found));
     let previous = enrichment.approvals();
-    let mut settled = false;
+    let mut settled = own_merges
+        .iter()
+        .any(|(_, target, registered_at, session)| {
+            ends_merge_wait(target, *registered_at, session, &found)
+        });
     let mut next = HashMap::<String, Vec<SessionBlockerView>>::new();
     for ((task_id, target), (query, registered_at)) in wanted {
         let mut view = view(target, &query, &found, registered_at);
@@ -229,7 +270,7 @@ async fn poll(sessions_dir: &Path, enrichment: &SessionEnrichmentCache) -> Optio
     Some(settled)
 }
 
-/// Polls GitHub while an approval is waited for. `wakeup` is sent after every
+/// Polls GitHub while a pull request is waited for. `wakeup` is sent after every
 /// poll that finds a settled target, not only the first: the until-done worker
 /// skips a wait whose tq metadata is stale, and nothing else would retry it.
 pub(super) async fn run_poller(
@@ -246,7 +287,7 @@ pub(super) async fn run_poller(
         if settled == Some(true) {
             let _ = wakeup.try_send(());
         }
-        // GitHub sends this process no event for an approval, so it has to ask.
+        // GitHub sends this process no event for a review, so it has to ask.
         // ast-grep-ignore: no-polling-timer
         tokio::select! {
             _ = shutdown.changed() => break,
