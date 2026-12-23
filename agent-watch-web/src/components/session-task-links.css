@@ -15,10 +15,8 @@
   font-size: 12px;
 }
 
-/*
- * Keeps the title column of a content-sized link wide enough not to wrap a short
- * title. The percentage max-width only applies at layout, not to that sizing.
- */
+/* Lets a content-sized link fit a short title unwrapped: content sizing
+   ignores the percentage max-width, which clamps the sizer only at layout. */
 .session-task-line .conversation-task-link::after {
   width: 2.5em;
   max-width: 100%;
