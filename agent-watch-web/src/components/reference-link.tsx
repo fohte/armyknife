@@ -16,6 +16,7 @@ import {
   ReferenceCard,
   type ReferenceCardContent,
 } from '#components/reference-card'
+import { ReferenceCardCloseContext } from '#components/reference-card-close-context'
 import { ReferenceIcon, type ReferenceState } from '#components/reference-icon'
 
 type ReferenceLinkText =
@@ -70,6 +71,9 @@ export function ReferenceLink(props: ReferenceLinkProps) {
     if (!next) return
     setDialog(anchorRef.current?.closest('dialog') ?? undefined)
     props.onShowCard?.()
+  }
+  const close = () => {
+    setOpen(false)
   }
   const target = newTab
     ? { rel: 'noopener noreferrer', target: '_blank' }
@@ -138,24 +142,24 @@ export function ReferenceLink(props: ReferenceLinkProps) {
           <MobileSheet
             label="Reference"
             className="reference-sheet"
-            onClose={() => {
-              setOpen(false)
-            }}
+            onClose={close}
             focusContainer
             portal={dialog ?? true}
             stopPropagation
           >
-            <ReferenceCard
-              content={card}
-              action={{
-                href,
-                ...target,
-                onClick: (event) => {
-                  setOpen(false)
-                  openOnClick(event)
-                },
-              }}
-            />
+            <ReferenceCardCloseContext value={close}>
+              <ReferenceCard
+                content={card}
+                action={{
+                  href,
+                  ...target,
+                  onClick: (event) => {
+                    close()
+                    openOnClick(event)
+                  },
+                }}
+              />
+            </ReferenceCardCloseContext>
           </MobileSheet>
         ) : null}
       </>
@@ -164,11 +168,17 @@ export function ReferenceLink(props: ReferenceLinkProps) {
 
   return (
     <Tooltip.Root open={isOpen} onOpenChange={setOpen}>
-      <Tooltip.Trigger delay={200} render={link} />
+      {/* Without a close delay, the card closes on a pointer that pauses in the
+          gap on its way to the card. */}
+      <Tooltip.Trigger delay={200} closeDelay={300} render={link} />
       <Tooltip.Portal container={dialog}>
         <Tooltip.Positioner className="reference-popover" sideOffset={8}>
           <Tooltip.Popup>
-            {isOpen ? <ReferenceCard content={card} /> : null}
+            {isOpen ? (
+              <ReferenceCardCloseContext value={close}>
+                <ReferenceCard content={card} />
+              </ReferenceCardCloseContext>
+            ) : null}
           </Tooltip.Popup>
         </Tooltip.Positioner>
       </Tooltip.Portal>

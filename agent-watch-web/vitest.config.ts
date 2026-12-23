@@ -47,6 +47,7 @@ const appTestFiles = [
   'src/components/pending-card-groups.browser.test.tsx',
   'src/components/pending-cards-inline.browser.test.tsx',
   'src/components/conversation-pane-view.browser.test.tsx',
+  'src/components/conversation-pane-view-pending-list.browser.test.tsx',
   'src/components/inbox-filter-dialog.browser.test.tsx',
   'src/components/inbox-filter-saved-views.test.tsx',
   'src/components/file-overlay.browser.test.tsx',

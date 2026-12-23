@@ -60,7 +60,6 @@ const meta = {
     requestedRowRef: () => undefined,
     onSelectRow: () => undefined,
     onOpenCrit: () => undefined,
-    onEditingChange: () => undefined,
     session,
     isMobile: false,
     actions: null,
