@@ -19,7 +19,8 @@ const SHOWN_SESSIONS = 5
 
 type Row = {
   session: Session
-  // What the session list says, which is newer than the lookup.
+  // From the session list, which is newer than the lookup, or else from the
+  // lookup.
   target: SessionLinkTarget
   closed: boolean
   updatedAt: number

@@ -389,8 +389,41 @@ it('asks for the sessions of a task only once its card is shown', async () => {
     ],
   })
   const requests = () => fetcher.mock.calls.map(([, init]) => init?.body)
-  // The session list has newer data about this one than the lookup.
+  await renderMessage('tq-2048')
+  const requestsBefore = requests()
+
+  await act(async () => {
+    await userEvent.hover(firstLink())
+    await new Promise((resolve) => setTimeout(resolve, 250))
+  })
+  const loading = sessionsSection()
+  respond(taskSessionsAnswer([]))
+  await settle()
+
+  const getActual = () => ({
+    requestsBefore,
+    requests: requests(),
+    loading,
+  })
+  const tasksRequest = JSON.stringify({ tasks: [2048], wait: true })
+  expect(getActual()).toEqual({
+    requestsBefore: [tasksRequest],
+    requests: [
+      tasksRequest,
+      JSON.stringify({ taskSessions: [2048], wait: true }),
+    ],
+    loading: { status: 'Loading sessions', rows: [], more: undefined },
+  })
+})
+
+it('lists open sessions first, with what the session list says about them', async () => {
+  stubReferences({
+    tasks: [answer({ tasks: { found: [task], failed: [] } })],
+    taskSessions: [taskSessionsAnswer(fewSessions())],
+  })
+  // The list has this one as closed, under a newer title.
   await renderMessage('tq-2048', {
+    isMobile: true,
     sessions: [
       {
         id: 'question-1',
@@ -401,43 +434,21 @@ it('asks for the sessions of a task only once its card is shown', async () => {
       },
     ],
   })
-  const requestsBefore = requests()
 
-  await act(async () => {
-    await userEvent.hover(firstLink())
-    await new Promise((resolve) => setTimeout(resolve, 250))
-  })
-  const loading = sessionsSection()
-  respond(taskSessionsAnswer(fewSessions()))
-  await settle()
+  await tapFirstLink()
 
-  const getActual = () => ({
-    requestsBefore,
-    requests: requests(),
-    loading,
-    loaded: sessionsSection(),
-  })
-  const tasksRequest = JSON.stringify({ tasks: [2048], wait: true })
-  expect(getActual()).toEqual({
-    requestsBefore: [tasksRequest],
-    requests: [
-      tasksRequest,
-      JSON.stringify({ taskSessions: [2048], wait: true }),
-    ],
-    loading: { status: 'Loading sessions', rows: [], more: undefined },
-    loaded: {
-      status: undefined,
-      rows: [
-        [
-          'Working',
-          'Read the retry limit and the wait from the config file',
-          '12m',
-        ],
-        ['Closed', 'Pick a new retry limit', '4m'],
-        ['Closed', 'Count the retries', '3h'],
+  expect(sessionsSection()).toEqual({
+    status: undefined,
+    rows: [
+      [
+        'Working',
+        'Read the retry limit and the wait from the config file',
+        '12m',
       ],
-      more: undefined,
-    },
+      ['Closed', 'Pick a new retry limit', '4m'],
+      ['Closed', 'Count the retries', '3h'],
+    ],
+    more: undefined,
   })
 })
 
