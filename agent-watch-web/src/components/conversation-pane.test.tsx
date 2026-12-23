@@ -10400,6 +10400,7 @@ it('opens a registered deep link in the session web UI tab', async () => {
     ),
   )
   await act(async () => {
+    await userEvent.clear(composer)
     await userEvent.type(composer, 'Keep this reply')
   })
   const link = requireElement(
@@ -11855,7 +11856,7 @@ it('keeps a review action result where it started after an epoch reset renumbers
           refreshKey={refreshKey}
           sessionTreeRefreshKey={0}
           onSelectSession={() => undefined}
-          statusPanelOpen
+          statusPanelOpen={false}
         />
       </>
     )

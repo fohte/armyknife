@@ -96,7 +96,7 @@ afterEach(() => {
   container.remove()
 })
 
-it('stops message keyboard navigation and own-message scrolling after leaving Conversation', async () => {
+it('stops message keyboard navigation and own-message scrolling after leaving Conversation', () => {
   render()
   const scrollContainer = requireElement(
     container.querySelector<HTMLDivElement>('.conversation-scroll'),
@@ -122,7 +122,7 @@ it('stops message keyboard navigation and own-message scrolling after leaving Co
   const messageNavigationWhileActive = dispatchKey(scrollContainer, 'ArrowDown')
   const ownNavigationWhileActive = dispatchKey(window, 'ArrowUp', true)
   const activeScrollTargets = [...scrollIntoView.mock.contexts]
-  await selectWebUiTab(container)
+  selectWebUiTab(container)
   scrollIntoView.mockClear()
   const messageNavigationWhileInactive = dispatchKey(
     scrollContainer,

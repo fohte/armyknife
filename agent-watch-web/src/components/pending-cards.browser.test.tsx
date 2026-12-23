@@ -879,9 +879,9 @@ it('closes the desktop list with Escape and returns focus to the line', async ()
   })
 })
 
-it('keeps the desktop list open when Escape is pressed on a web UI tab', async () => {
+it('keeps the desktop list open when Escape is pressed on a web UI tab', () => {
   render(props({ defaultOpen: true }), true)
-  await selectWebUiTab(container)
+  selectWebUiTab(container)
 
   const event = new KeyboardEvent('keydown', {
     key: 'Escape',

@@ -748,9 +748,9 @@ it('selects a numbered option and sends it with the comment on Command-Enter', a
   })
 })
 
-it('does not select a proposal option while a web UI session tab is selected', async () => {
+it('does not select a proposal option while a web UI session tab is selected', () => {
   renderCard(props(), true)
-  await selectWebUiTab(container)
+  selectWebUiTab(container)
 
   const event = dispatchKey(window, '2')
   const selected = Array.from(

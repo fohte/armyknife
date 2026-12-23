@@ -1,5 +1,4 @@
 import { act, type ReactNode, useState } from 'react'
-import { userEvent } from 'vitest/browser'
 
 import { SessionViewPanelStack } from '#components/session-view-panel-stack'
 
@@ -21,12 +20,12 @@ export function SessionTabHarness({ children }: { children: ReactNode }) {
   )
 }
 
-export async function selectWebUiTab(container: ParentNode) {
+export function selectWebUiTab(container: ParentNode) {
   const tab = container.querySelector<HTMLButtonElement>(
     '#session-view-tab-web-ui-1',
   )
   if (tab === null) throw new Error('Expected the web UI session tab')
-  await act(async () => {
-    await userEvent.click(tab)
+  act(() => {
+    tab.click()
   })
 }

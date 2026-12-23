@@ -549,7 +549,7 @@ it('does not synthesize a legacy Crit tab outside needs_action', () => {
     ),
   })
 
-  expect(snapshot()).toEqual({ tabs: ['Conversation'] })
+  expect(snapshot()).toEqual({ tabs: [] })
 })
 
 it('fetches and renders the review document when the status panel opens', async () => {

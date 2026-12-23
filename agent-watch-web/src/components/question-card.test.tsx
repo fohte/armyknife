@@ -733,10 +733,10 @@ it('answers a desktop single-choice question with its number shortcut', async ()
   })
 })
 
-it('does not answer a question while a web UI session tab is selected', async () => {
+it('does not answer a question while a web UI session tab is selected', () => {
   const onAnswer = vi.fn(() => Promise.resolve(true))
   renderQuestion(props({ questions: singleChoiceQuestions, onAnswer }), true)
-  await selectWebUiTab(container)
+  selectWebUiTab(container)
 
   const event = dispatchKey(window, '1')
 
