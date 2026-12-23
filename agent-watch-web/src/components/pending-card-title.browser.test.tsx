@@ -274,6 +274,26 @@ function shownExcerpt() {
       }
 }
 
+it('resolves a shorthand on the folded line as the session that wrote the card', async () => {
+  render(
+    <ReferencedItemsContext.Provider value={childItems}>
+      <MarkdownSessionLinksProvider sessions={[]}>
+        {pendingCards(todo('proposal-3', child))}
+      </MarkdownSessionLinksProvider>
+    </ReferencedItemsContext.Provider>,
+  )
+
+  await expect
+    .poll(() => shownTitle(lineTitle))
+    .toEqual({
+      text: 'proposal-3Choose the retry limit',
+      code: [],
+      icons: ['Waiting for you'],
+      links: [],
+      underlines: ['none'],
+    })
+})
+
 it('resolves what a title names as the session that wrote the card', async () => {
   vi.stubGlobal('fetch', (url: string) =>
     Promise.resolve(
