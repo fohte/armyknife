@@ -201,15 +201,13 @@ pub struct Session {
     /// `status == Stopped`; other statuses ignore it.
     #[serde(default)]
     pub read_at: Option<DateTime<Utc>>,
-    /// Set by sweep after requesting shutdown for a `Stopped` session whose
-    /// agent process is still live. It is also set for a `Paused` session
-    /// after sweep finds a live process, giving a resume hook one sweep
-    /// interval to update the status before sweep requests shutdown.
+    /// Set when sweep records a shutdown request for a live `Stopped` or
+    /// `Paused` session.
     ///
-    /// While a `Stopped` session has this flag, a `SessionEnd` hook means the
-    /// process exited in response to sweep's request rather than because the
-    /// user ended it. Any other hook event clears the flag because the process
-    /// is still responding. `sweep::pause::confirm_paused` also clears it.
+    /// For `Stopped`, a `SessionEnd` hook means the process exited in response
+    /// to sweep's request rather than because the user ended it. Any other hook
+    /// event clears the flag because the process is still responding.
+    /// `sweep::pause::confirm_paused` also clears it.
     #[serde(default)]
     pub sweep_signaled: bool,
     /// Set when armyknife blocks a Stop for a missing status, so the next
