@@ -62,7 +62,16 @@
   min-width: 0;
   flex: 1 1 auto;
   padding: 0 var(--nav-row-padding) 0
-    calc(var(--nav-row-padding) + var(--nav-depth, 0) * 18px);
+    calc(var(--nav-row-padding) + var(--nav-indent, 0px));
+}
+
+.repository-nav :is(.nav-session-row, .nav-more-row) {
+  --nav-indent: calc(12px + var(--nav-depth) * 14px);
+}
+
+/* Keeps a row focused by the keyboard out from under the sticky heading. */
+.repository-nav :is(.nav-session-row, .nav-more-row) > button {
+  scroll-margin-top: var(--nav-row-height);
 }
 
 .nav-row-button:hover {
@@ -72,7 +81,7 @@
 /* Reaches from the edge of the row to the status icon. */
 .nav-fold-button {
   flex: none;
-  padding: 0 8px 0 calc(var(--nav-row-padding) + var(--nav-depth, 0) * 18px);
+  padding: 0 8px 0 calc(var(--nav-row-padding) + var(--nav-indent, 0px));
 }
 
 .nav-fold-button > span,
@@ -120,6 +129,11 @@
 }
 
 .nav-repository-row {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  margin-top: 8px;
+  background: var(--aw-bg-nav);
   color: var(--aw-text-primary);
   font-weight: 700;
 }
