@@ -68,7 +68,7 @@ export function useConversationPaneData({
           messageHasId(message, linkedMessageId),
         )),
   )
-  // The link request whose card a fetch has since shown to be pending.
+  // The link request that the messages have been fetched for.
   const [checkedLinkRequestId, setCheckedLinkRequestId] = useState<
     number | null
   >(null)

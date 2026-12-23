@@ -23,7 +23,8 @@ export type ReferencedGithubItem = {
   | { kind: 'issue'; state: 'open' | 'closed' }
 )
 
-// A proposal or to-do of a session, keyed `<session-id>/proposal-<number>`.
+// A proposal or to-do of a session, keyed `<session-id>/proposal-<number>` or
+// `<session-id>/todo-<number>`.
 export type ReferencedCard = {
   reference: string
   title: string
