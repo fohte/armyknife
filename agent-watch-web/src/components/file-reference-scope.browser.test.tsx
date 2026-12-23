@@ -355,7 +355,12 @@ it('links a file, a session, a task and a pull request of one message', async ()
 
   await expect
     .poll(() => texts('.reference-link'))
-    .toEqual(['src/notify/retry.ts', id, 'tq-2048', pullRequest])
+    .toEqual([
+      'src/notify/retry.ts',
+      id,
+      'tq-2048',
+      `${pullRequest}Move notification retries into retry()`,
+    ])
 })
 
 it("opens a file of another session's waiting card and keeps the list on Esc", async () => {
