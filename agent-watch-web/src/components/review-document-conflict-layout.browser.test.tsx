@@ -56,6 +56,14 @@ it.each([
     flexGrow: '1',
     flexBasis: '100%',
   },
+  {
+    name: 'the widest phone layout',
+    width: 760,
+    height: '44px',
+    fontSize: '14px',
+    flexGrow: '1',
+    flexBasis: '100%',
+  },
 ])(
   'draws the Compare button of the rewrite band on $name',
   async ({ width, height, fontSize, flexGrow, flexBasis }) => {
