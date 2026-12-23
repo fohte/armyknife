@@ -800,6 +800,28 @@ it('keeps a parent unfolded by hand across a remount', () => {
   })
 })
 
+it.each([
+  {
+    choice: 'folded and then unfolded',
+    sessions: familySessions(),
+    rows: ['▾repository2', '▾Parent0s', 'Child0s'],
+  },
+  {
+    choice: 'unfolded and then folded',
+    sessions: quietSessions(),
+    rows: ['▾repository1', '▸Parent0s'],
+  },
+])('keeps the last choice for a parent $choice', ({ sessions, rows }) => {
+  renderNav({ sessions })
+  click('.repository-nav [aria-label="Child sessions of Parent"]')
+  click('.repository-nav [aria-label="Child sessions of Parent"]')
+  act(() => root?.unmount())
+
+  renderNav({ sessions })
+
+  expect(readRows('.repository-nav')).toEqual(rows)
+})
+
 it('keeps a parent folded by hand when a child comes to need action', () => {
   renderNav({ sessions: familySessions() })
   click('.repository-nav [aria-label="Child sessions of Parent"]')
