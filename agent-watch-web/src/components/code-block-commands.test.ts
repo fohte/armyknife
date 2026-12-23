@@ -68,6 +68,72 @@ describe('codeBlockCommands', () => {
       commands: [lines('cat <<"END OF A" <<B-2', 'a', 'END OF A', 'b', 'B-2')],
     },
     {
+      name: 'keeps the line closing a substitution after a heredoc',
+      language: undefined,
+      code: lines(
+        "! git commit -m \"$(cat <<'EOF'",
+        'feat: sample',
+        '',
+        'body',
+        'EOF',
+        ')"',
+      ),
+      commands: [
+        lines(
+          "git commit -m \"$(cat <<'EOF'",
+          'feat: sample',
+          '',
+          'body',
+          'EOF',
+          ')"',
+        ),
+      ],
+    },
+    {
+      name: 'continues from the line closing a substitution to its end only',
+      language: undefined,
+      code: lines(
+        '$ gh pr create --body "$(cat <<EOF',
+        'body',
+        'EOF',
+        '  )" --title sample \\',
+        '  --label sample',
+        '$ ls',
+      ),
+      commands: [
+        lines(
+          'gh pr create --body "$(cat <<EOF',
+          'body',
+          'EOF',
+          '  )" --title sample \\',
+          '  --label sample',
+        ),
+        'ls',
+      ],
+    },
+    {
+      name: 'keeps the body of a heredoc started on the closing line',
+      language: undefined,
+      code: lines(
+        '! echo "$(cat <<A',
+        'first',
+        'A',
+        ')" && cat <<B > "b.txt"',
+        'second',
+        'B',
+      ),
+      commands: [
+        lines(
+          'echo "$(cat <<A',
+          'first',
+          'A',
+          ')" && cat <<B > "b.txt"',
+          'second',
+          'B',
+        ),
+      ],
+    },
+    {
       name: 'runs a bash block with a heredoc as one script',
       language: 'bash',
       code: lines('cat <<EOF', 'first', '', 'EOF', ''),

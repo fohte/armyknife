@@ -14,6 +14,9 @@ const CONTINUES = /(?<!\\)(?:\\\\)*\\$/
 const HEREDOC =
   /\\.|\$'(?:\\.|[^'\\])*'|'[^']*'|"(?:\\.|[^"\\])*"|\(\(.*?\)\)|(?<![^\s;|&()])#.*|<<<|<<(-?)[ \t]*(?:'([^']*)'|"([^"]*)"|\\?([A-Za-z_][^\s;|&<>()'"`\\]*))/g
 
+// The start of a line that closes a command substitution.
+const CLOSING = /^\s*\)"?/
+
 const ASSIGNMENT = /^[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|[^\s"'])*\s*/
 
 function isBlankOrComment(line: string): boolean {
@@ -28,26 +31,39 @@ function markedCommands(lines: readonly string[]): string[] | null {
     const line = lines[index] ?? ''
     if (!line.startsWith('! ') && !line.startsWith('$ ')) continue
     marked = true
+    const command: string[] = []
     let last = line.slice(2).trim()
-    const command = [last]
-    while (CONTINUES.test(last) && index + 1 < lines.length) {
+    for (;;) {
+      const start = command.length
+      command.push(last)
+      while (CONTINUES.test(last) && index + 1 < lines.length) {
+        index += 1
+        last = lines[index] ?? ''
+        command.push(last)
+      }
+      // The quote of `)"` would otherwise pair with a later one and hide `<<`.
+      const source = command.slice(start).join('\n').replace(CLOSING, '')
+      let heredoc = false
+      for (const match of source.matchAll(HEREDOC)) {
+        const [, dash, single, double, bare] = match
+        const delimiter = single ?? double ?? bare
+        if (delimiter === undefined) continue
+        heredoc = true
+        let closed = false
+        while (!closed && index + 1 < lines.length) {
+          index += 1
+          const body = lines[index] ?? ''
+          command.push(body)
+          closed =
+            (dash === '-' ? body.replace(/^\t+/, '') : body) === delimiter
+        }
+        // Running a heredoc without its end would write less than it says.
+        if (!closed) return []
+      }
+      // `"$(cat <<EOF` is closed only after the end of the body.
+      if (!heredoc || !CLOSING.test(lines[index + 1] ?? '')) break
       index += 1
       last = lines[index] ?? ''
-      command.push(last)
-    }
-    for (const match of command.join('\n').matchAll(HEREDOC)) {
-      const [, dash, single, double, bare] = match
-      const delimiter = single ?? double ?? bare
-      if (delimiter === undefined) continue
-      let closed = false
-      while (!closed && index + 1 < lines.length) {
-        index += 1
-        const body = lines[index] ?? ''
-        command.push(body)
-        closed = (dash === '-' ? body.replace(/^\t+/, '') : body) === delimiter
-      }
-      // Running a heredoc without its end would write less than it says.
-      if (!closed) return []
     }
     if (!isBlankOrComment(command[0] ?? '')) commands.push(command.join('\n'))
   }
