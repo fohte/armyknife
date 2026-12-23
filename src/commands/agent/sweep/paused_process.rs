@@ -8,38 +8,17 @@ use crate::commands::agent::signal::SignalSender;
 use crate::commands::agent::types::{Session, SessionStatus};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PausedReapPreparation {
-    Armed,
-    Ready,
-    SessionChanged,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PausedProcessSignalOutcome {
     Signaled,
     ProcessChanged,
     SessionChanged,
 }
 
-/// Gives a resume hook one sweep interval to move a live process out of Paused.
-fn prepare_paused_reap(sessions_dir: &Path, session: &Session) -> Result<PausedReapPreparation> {
-    let mut preparation = PausedReapPreparation::SessionChanged;
-    super::super::store::update_session_in(sessions_dir, &session.session_id, |current| {
-        if current.status != SessionStatus::Paused || current.updated_at != session.updated_at {
-            return false;
-        }
-        if current.sweep_signaled {
-            preparation = PausedReapPreparation::Ready;
-            return false;
-        }
-        current.sweep_signaled = true;
-        preparation = PausedReapPreparation::Armed;
-        true
-    })?;
-    Ok(preparation)
-}
-
 pub(super) fn clear_paused_reap_marker(sessions_dir: &Path, session: &Session) -> Result<()> {
+    super::paused_reap_grace::clear(sessions_dir, &session.session_id)?;
+    if !session.sweep_signaled {
+        return Ok(());
+    }
     super::super::store::update_session_in(sessions_dir, &session.session_id, |current| {
         if current.status != SessionStatus::Paused
             || current.updated_at != session.updated_at
@@ -83,7 +62,7 @@ fn defer_for_recent_redelivery<P: SessionProbe>(
             dry_run,
         );
     }
-    if should_defer && !dry_run && session.sweep_signaled {
+    if should_defer && !dry_run {
         clear_paused_reap_marker(sessions_dir, session)?;
     }
     Ok(should_defer)
@@ -102,10 +81,7 @@ fn signal_paused_process<S: SignalSender, P: SessionProbe>(
     let Some(current) = lock.load()? else {
         return Ok(PausedProcessSignalOutcome::SessionChanged);
     };
-    if current.status != SessionStatus::Paused
-        || current.updated_at != session.updated_at
-        || !current.sweep_signaled
-    {
+    if current.status != SessionStatus::Paused || current.updated_at != session.updated_at {
         return Ok(PausedProcessSignalOutcome::SessionChanged);
     }
 
@@ -116,6 +92,12 @@ fn signal_paused_process<S: SignalSender, P: SessionProbe>(
             pid,
         );
         return Ok(PausedProcessSignalOutcome::ProcessChanged);
+    }
+
+    if !current.sweep_signaled {
+        let mut current = current;
+        current.sweep_signaled = true;
+        lock.save(&current)?;
     }
 
     if let Err(error) = sender.send(pid, libc::SIGTERM)
@@ -146,30 +128,33 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
     };
     if session.has_pending_bg_tasks() {
         report.active += 1;
-        if !dry_run && session.sweep_signaled {
+        if !dry_run {
             clear_paused_reap_marker(sessions_dir, session)?;
         }
-        return Ok(Wait::default());
+        return Ok(retry);
     }
 
     match probe.resolve_pids_for_paused(session) {
         Ok(None) => {
             if defer_for_recent_redelivery(sessions_dir, session, probe, dry_run)? {
                 report.active += 1;
-                return Ok(Wait::default());
+                return Ok(retry);
+            }
+            if !dry_run {
+                clear_paused_reap_marker(sessions_dir, session)?;
             }
             tracing::warn!(
                 event = "agent.sweep.process_unresolved",
                 session = %session.session_id,
             );
             report.active += 1;
-            return Ok(Wait::default());
+            return Ok(retry);
         }
         Ok(Some(pids)) if pids.is_empty() => {
-            if !dry_run && session.sweep_signaled {
+            if !dry_run {
                 clear_paused_reap_marker(sessions_dir, session)?;
             }
-            return Ok(Wait::default());
+            return Ok(retry);
         }
         Ok(Some(pids)) => {
             if defer_for_recent_redelivery(sessions_dir, session, probe, dry_run)? {
@@ -179,7 +164,7 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
             let mut active_reported = false;
             if probe.observe_draft(session, now).observed_at.is_some() {
                 count_active_once(report, &mut active_reported);
-                if !dry_run && session.sweep_signaled {
+                if !dry_run {
                     clear_paused_reap_marker(sessions_dir, session)?;
                 }
                 return Ok(retry);
@@ -210,7 +195,7 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
             }
             if protected_process {
                 count_active_once(report, &mut active_reported);
-                if !dry_run && session.sweep_signaled {
+                if !dry_run {
                     clear_paused_reap_marker(sessions_dir, session)?;
                 }
                 return Ok(retry);
@@ -244,8 +229,8 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                     return Ok(retry);
                 }
             } else {
-                match prepare_paused_reap(sessions_dir, session)? {
-                    PausedReapPreparation::Armed => {
+                match super::paused_reap_grace::prepare(sessions_dir, session, now)? {
+                    super::paused_reap_grace::Grace::Armed => {
                         tracing::info!(
                             event = "agent.sweep.paused_process_waiting_for_hook",
                             session = %session.session_id,
@@ -253,7 +238,14 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                         count_active_once(report, &mut active_reported);
                         return Ok(retry);
                     }
-                    PausedReapPreparation::Ready => {
+                    super::paused_reap_grace::Grace::Waiting(deadline) => {
+                        count_active_once(report, &mut active_reported);
+                        return Ok(Wait {
+                            at: Some(deadline),
+                            exit: None,
+                        });
+                    }
+                    super::paused_reap_grace::Grace::Ready => {
                         let mut first_signaled_pid = None;
                         let mut session_changed = false;
                         let mut process_changed = false;
@@ -288,12 +280,11 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                             return Ok(Wait::default());
                         }
                         if process_changed {
-                            if session.sweep_signaled {
-                                clear_paused_reap_marker(sessions_dir, session)?;
-                            }
+                            clear_paused_reap_marker(sessions_dir, session)?;
                             return Ok(retry);
                         }
                         if let Some(pid) = first_signaled_pid {
+                            super::paused_reap_grace::clear(sessions_dir, &session.session_id)?;
                             report.signaled += 1;
                             return Ok(Wait {
                                 at: retry.at,
@@ -302,7 +293,9 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                         }
                         return Ok(retry);
                     }
-                    PausedReapPreparation::SessionChanged => return Ok(Wait::default()),
+                    super::paused_reap_grace::Grace::SessionChanged => {
+                        return Ok(Wait::default());
+                    }
                 }
             }
         }

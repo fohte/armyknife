@@ -22,8 +22,8 @@
 //! a process exiting in response to sweep's own shutdown request
 //! and confirm it as `Paused` there and then, rather than misreading the
 //! still-`Stopped` status as the user manually ending the session.
-//! For a live process whose record is already `Paused`, the flag instead gives
-//! a resume hook one sweep interval to update the status before reaping.
+//! Reaping a process whose record is already `Paused` keeps its grace marker
+//! outside this flag so notifications remain deliverable during the interval.
 //!
 //! Auto-pause only considers Stopped sessions. An earlier pass records active
 //! sessions whose process is gone as `Paused`. A separate pass closes idle
@@ -59,6 +59,7 @@ mod lock;
 mod merged_close;
 mod pause;
 mod paused_process;
+mod paused_reap_grace;
 mod pending_tasks;
 mod probe;
 mod review_marker_cleanup;

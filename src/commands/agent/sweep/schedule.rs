@@ -68,35 +68,7 @@ impl Schedule {
         let kept = previous
             .filter(|tracked| tracked.waits_on_the_tasks_of(&session))
             .map(|tracked| tracked.pause);
-        // The marker write wakes the daemon, so preserve a full hook interval
-        // before checking the process again.
-        let paused_reap_grace = previous
-            .filter(|tracked| {
-                if tracked.record.status != SessionStatus::Paused
-                    || tracked.record.sweep_signaled
-                    || session.status != SessionStatus::Paused
-                    || !session.sweep_signaled
-                {
-                    return false;
-                }
-                let mut previous_record = tracked.record.clone();
-                previous_record.sweep_signaled = true;
-                previous_record == session
-            })
-            .map(|_| Wait {
-                at: after(now, RETRY_AFTER),
-                exit: None,
-            })
-            .or_else(|| {
-                (previous.is_none()
-                    && session.status == SessionStatus::Paused
-                    && session.sweep_signaled)
-                    .then_some(Wait {
-                        at: after(now, RETRY_AFTER),
-                        exit: None,
-                    })
-            });
-        let pause = kept.or(paused_reap_grace).unwrap_or_else(|| {
+        let pause = kept.unwrap_or_else(|| {
             let at = match session.status {
                 SessionStatus::Paused => Some(now),
                 SessionStatus::Stopped => pause_timeout.and_then(|timeout| {
@@ -313,34 +285,22 @@ mod tests {
     }
 
     #[rstest]
-    fn gives_a_paused_process_a_sweep_interval_after_arming_reap() {
+    fn retries_a_paused_process_when_evaluation_cannot_resolve_it() {
         let paused = session(SessionStatus::Paused, Engine::Claude);
         let mut schedule = Schedule::default();
-        schedule.observe(paused.clone(), minutes(30), TIMEOUT);
+        schedule.observe(paused.clone(), minutes(30), None);
+        assert_eq!(schedule.take_due_pause(minutes(30)), ids(true));
 
-        let armed = Session {
-            sweep_signaled: true,
-            ..paused
-        };
-        schedule.observe(armed, minutes(30), TIMEOUT);
-
-        assert_eq!(
-            (
-                schedule.next_deadline(),
-                schedule.take_due_pause(minutes(34)),
-                schedule.take_due_pause(minutes(35)),
-            ),
-            (Some(minutes(35)), Vec::new(), ids(true)),
+        schedule.evaluated(
+            ID,
+            Some(Evaluation {
+                session: paused,
+                wait: Wait {
+                    at: Some(minutes(35)),
+                    exit: None,
+                },
+            }),
         );
-    }
-
-    #[rstest]
-    fn gives_a_marked_paused_process_a_grace_after_daemon_restart() {
-        let mut marked = session(SessionStatus::Paused, Engine::Claude);
-        marked.sweep_signaled = true;
-        let mut schedule = Schedule::default();
-
-        schedule.observe(marked, minutes(30), TIMEOUT);
 
         assert_eq!(
             (

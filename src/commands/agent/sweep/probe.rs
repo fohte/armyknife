@@ -314,21 +314,19 @@ impl<A: DraftProbe> SessionProbe for TmuxSessionProbe<'_, A> {
         let excluded_forked_pids =
             match resume_pid_action(self.resume_pid_lookup(session, snapshot)) {
                 ResumePidAction::UseResumePid(pid) => return Ok(Some(pid)),
-                ResumePidAction::Reject => {
-                    return Err(anyhow::anyhow!(
-                        "Could not confirm that a resume process belongs to the session"
-                    ));
-                }
+                ResumePidAction::Reject => return Ok(None),
                 ResumePidAction::LookupPane(excluded_forked_pids) => excluded_forked_pids,
             };
         let forked_resume = !excluded_forked_pids.is_empty();
         let Some(tmux_info) = session.tmux_info.as_ref() else {
-            return no_tmux_pid_resolution(session.sweep_signaled, forked_resume);
+            return resolve_pid_without_tmux_info(session, forked_resume, || {
+                super::super::claude_registry::running_pid(&session.session_id)
+            });
         };
         let Some(pane_process) = self.pane_process_info(tmux_info)? else {
-            return Err(anyhow::anyhow!(
-                "Could not find the recorded tmux pane or a matching resume process"
-            ));
+            return resolve_pid_without_recorded_pane(session, forked_resume, || {
+                super::super::claude_registry::running_pid(&session.session_id)
+            });
         };
         let Some(pids) = snapshot.find_self_and_descendants_by_command_excluding(
             pane_process.pane_pid,
@@ -395,13 +393,9 @@ impl<A: DraftProbe> SessionProbe for TmuxSessionProbe<'_, A> {
             }
         }
 
-        if rejected && pids.is_empty() {
-            return Ok(None);
-        }
-        if pids.is_empty() && session.tmux_info.is_none() && !session.sweep_signaled {
-            return Ok(None);
-        }
-        Ok(Some(pids))
+        resolve_paused_pids_after_resume_lookup(session, pids, rejected, || {
+            super::super::claude_registry::running_pid(&session.session_id)
+        })
     }
 
     fn pid_is_in_session_pane(&self, session: &Session, pid: u32) -> bool {
@@ -495,6 +489,58 @@ fn no_tmux_pid_resolution<T>(sweep_signaled: bool, forked_resume: bool) -> Resul
             "Could not resolve an agent process without a tmux pane or matching resume command"
         ))
     }
+}
+
+fn resolve_pid_without_tmux_info(
+    session: &Session,
+    forked_resume: bool,
+    registered_pid: impl FnOnce() -> Result<Option<u32>>,
+) -> Result<Option<u32>> {
+    if forked_resume {
+        return no_tmux_pid_resolution(session.sweep_signaled, true);
+    }
+    if session.engine == Engine::Claude
+        && let Some(pid) = registered_pid()?
+    {
+        return Ok(Some(pid));
+    }
+    no_tmux_pid_resolution(session.sweep_signaled, false)
+}
+
+fn resolve_pid_without_recorded_pane(
+    session: &Session,
+    forked_resume: bool,
+    registered_pid: impl FnOnce() -> Result<Option<u32>>,
+) -> Result<Option<u32>> {
+    if session.engine == Engine::Claude
+        && let Some(pid) = registered_pid()?
+    {
+        return Ok(Some(pid));
+    }
+    unresolved_pane_lookup(
+        forked_resume,
+        "the recorded tmux pane and a matching resume process were not found",
+    )
+}
+
+fn resolve_paused_pids_after_resume_lookup(
+    session: &Session,
+    mut pids: Vec<u32>,
+    rejected: bool,
+    registered_pid: impl FnOnce() -> Result<Option<u32>>,
+) -> Result<Option<Vec<u32>>> {
+    if pids.is_empty() && session.engine == Engine::Claude {
+        if let Some(pid) = registered_pid()? {
+            pids.push(pid);
+        } else if rejected || session.tmux_info.is_none() {
+            return Ok(None);
+        }
+    } else if rejected && pids.is_empty() {
+        return Ok(None);
+    } else if pids.is_empty() && session.tmux_info.is_none() && !session.sweep_signaled {
+        return Ok(None);
+    }
+    Ok(Some(pids))
 }
 
 #[cfg(test)]
@@ -672,6 +718,79 @@ mod tests {
         assert_eq!(
             no_tmux_pid_resolution(sweep_signaled, forked_resume)
                 .map_err(|error| error.to_string()),
+            expected,
+        );
+    }
+
+    #[rstest]
+    #[case::registry_finds_claude(false, Ok(Some(4242)), Ok(Some(4242)))]
+    #[case::registry_has_no_process(false, Ok(None), Err("Could not resolve an agent process without a tmux pane or matching resume command".to_string()))]
+    #[case::shutdown_request_confirms_no_process(true, Ok(None), Ok(None))]
+    #[case::registry_read_failed_after_shutdown_request(true, Err("registry unavailable"), Err("registry unavailable".to_string()))]
+    fn resolves_a_stopped_claude_without_tmux_info_from_the_registry(
+        #[case] sweep_signaled: bool,
+        #[case] registered_pid: Result<Option<u32>, &'static str>,
+        #[case] expected: Result<Option<u32>, String>,
+    ) {
+        let mut session = crate::commands::agent::test_support::deferred_stop_delegate();
+        session.engine = Engine::Claude;
+        session.tmux_info = None;
+        session.sweep_signaled = sweep_signaled;
+
+        assert_eq!(
+            resolve_pid_without_tmux_info(&session, false, || {
+                registered_pid.map_err(anyhow::Error::msg)
+            })
+            .map_err(|error| error.to_string()),
+            expected,
+        );
+    }
+
+    #[rstest]
+    #[case::registry_finds_claude(false, Ok(Some(4242)), Ok(Some(4242)))]
+    #[case::missing_pane_confirms_absence(false, Ok(None), Ok(None))]
+    #[case::registry_read_failed(false, Err("registry unavailable"), Err("registry unavailable".to_string()))]
+    #[case::forked_resume_stays_unresolved(true, Ok(None), Err("Could not resolve a forked resume safely: the recorded tmux pane and a matching resume process were not found".to_string()))]
+    fn resolves_a_missing_recorded_pane_after_checking_claude_registry(
+        #[case] forked_resume: bool,
+        #[case] registered_pid: Result<Option<u32>, &'static str>,
+        #[case] expected: Result<Option<u32>, String>,
+    ) {
+        let mut session = crate::commands::agent::test_support::deferred_stop_delegate();
+        session.engine = Engine::Claude;
+        session.tmux_info = Some(TmuxInfo {
+            session_name: "fixture".to_string(),
+            window_name: "fixture".to_string(),
+            window_index: 0,
+            pane_id: "%1".to_string(),
+            socket_path: None,
+        });
+
+        assert_eq!(
+            resolve_pid_without_recorded_pane(&session, forked_resume, || {
+                registered_pid.map_err(anyhow::Error::msg)
+            })
+            .map_err(|error| error.to_string()),
+            expected,
+        );
+    }
+
+    #[rstest]
+    #[case::registry_finds_claude(Ok(Some(4242)), Ok(Some(vec![4242])))]
+    #[case::registry_confirms_no_live_process(Ok(None), Ok(Some(vec![])))]
+    #[case::registry_read_failed(Err("registry unavailable"), Err("registry unavailable".to_string()))]
+    fn resolves_paused_claude_without_resume_arguments_from_the_registry(
+        #[case] registered_pid: Result<Option<u32>, &'static str>,
+        #[case] expected: Result<Option<Vec<u32>>, String>,
+    ) {
+        let mut session = crate::commands::agent::test_support::deferred_stop_delegate();
+        session.engine = Engine::Claude;
+
+        assert_eq!(
+            resolve_paused_pids_after_resume_lookup(&session, Vec::new(), false, || {
+                registered_pid.map_err(anyhow::Error::msg)
+            })
+            .map_err(|error| error.to_string()),
             expected,
         );
     }

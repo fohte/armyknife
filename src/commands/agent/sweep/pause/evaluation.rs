@@ -134,7 +134,7 @@ where
     ));
 
     if probe.has_pending_bg_run(session) {
-        if session.status == SessionStatus::Paused && session.sweep_signaled && !dry_run {
+        if session.status == SessionStatus::Paused && !dry_run {
             paused_process::clear_paused_reap_marker(sessions_dir, session)?;
         }
         tracing::info!(
@@ -146,6 +146,39 @@ where
     }
 
     if session.status == SessionStatus::Paused {
+        if session.has_pending_bg_tasks() {
+            let pid = match probe.resolve_pid(session) {
+                Ok(pid) => pid,
+                Err(error) => {
+                    tracing::warn!(
+                        event = "agent.sweep.pane_query_failed",
+                        session = %session.session_id,
+                        error = %error,
+                    );
+                    report.active += 1;
+                    return Ok(retry);
+                }
+            };
+            let process = pid.map_or(pending_tasks::PendingTaskProcess::Missing, |pid| {
+                pending_tasks::PendingTaskProcess::Running(probe.process_started_at(pid))
+            });
+            if matches!(
+                pending_tasks::clear_if_stale(sessions_dir, session, process, dry_run)?,
+                pending_tasks::ClearPendingTasksOutcome::SessionChanged,
+            ) {
+                return Ok(Wait::default());
+            }
+            if session.has_pending_bg_tasks() {
+                if !dry_run {
+                    paused_process::clear_paused_reap_marker(sessions_dir, session)?;
+                }
+                report.active += 1;
+                return Ok(Wait {
+                    at: retry.at,
+                    exit: pid,
+                });
+            }
+        }
         return paused_process::reap_paused_session(
             sessions_dir,
             session,
