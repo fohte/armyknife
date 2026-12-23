@@ -1648,7 +1648,7 @@ it.each([
     heading.querySelector('strong'),
   ).getBoundingClientRect()
   const noteBox = requireElement(
-    heading.querySelector('span'),
+    heading.querySelector(':scope > span'),
   ).getBoundingClientRect()
 
   expect(noteBox.top >= titleBox.bottom ? 'below' : 'beside').toBe(placement)
