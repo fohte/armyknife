@@ -8,7 +8,7 @@ import type { SavedInboxViewSummary } from '#saved-inbox-views'
 type InboxFilterSavedViewsProps = {
   views: readonly SavedInboxViewSummary[]
   highlightedRow: number | null
-  // Prefixes each row's element id with this, followed by the view id.
+  // The parent rebuilds `${idPrefix}${view.id}` for aria-activedescendant.
   idPrefix: string
   onSelect: (id: string) => void
   onDelete: (id: string) => void

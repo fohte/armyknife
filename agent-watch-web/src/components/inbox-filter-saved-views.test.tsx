@@ -30,13 +30,15 @@ const views: SavedInboxViewSummary[] = [
 
 function Harness({
   initialQuery,
+  initialViews,
   mobile,
 }: {
   initialQuery: string
+  initialViews: SavedInboxViewSummary[]
   mobile: boolean
 }) {
   const [query, setQuery] = useState(initialQuery)
-  const [savedViews, setSavedViews] = useState(views)
+  const [savedViews, setSavedViews] = useState(initialViews)
   return (
     <InboxFilterDialog
       mobile={mobile}
@@ -58,11 +60,21 @@ function Harness({
   )
 }
 
-function renderDialog({ initialQuery = '', mobile = false } = {}) {
+function renderDialog({
+  initialQuery = '',
+  initialViews = views,
+  mobile = false,
+} = {}) {
   const dialogRoot = createRoot(container)
   root = dialogRoot
   act(() => {
-    dialogRoot.render(<Harness initialQuery={initialQuery} mobile={mobile} />)
+    dialogRoot.render(
+      <Harness
+        initialQuery={initialQuery}
+        initialViews={initialViews}
+        mobile={mobile}
+      />,
+    )
   })
 }
 
@@ -193,6 +205,34 @@ it('applies the input on Enter after the input was cleared', async () => {
 
   const snapshot = () => ({ selected, applied })
   expect(snapshot()).toEqual({ selected: [], applied: [''] })
+})
+
+it('applies typed text on Enter instead of picking a view', async () => {
+  renderDialog()
+  await type('sam')
+  await press('{Enter}')
+
+  const snapshot = () => ({ selected, applied })
+  expect(snapshot()).toEqual({ selected: [], applied: ['sam'] })
+})
+
+it('keeps the highlight on its view when a row above it is deleted', async () => {
+  renderDialog({
+    initialViews: [
+      ...views,
+      {
+        id: '2',
+        name: 'Service tasks',
+        query: 'repo:sample-org/service',
+        count: 0,
+        countTone: null,
+      },
+    ],
+  })
+  await press('{ArrowDown}')
+  click('[aria-label="Delete Sample reviews view"]')
+
+  expect(highlightedName()).toEqual('Worker errors')
 })
 
 it('ignores Enter and the arrow keys during an IME conversion', () => {
