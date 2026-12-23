@@ -1,10 +1,11 @@
-use std::fs::File;
 use std::path::Path;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
+
+use crate::shared::file_lock::LockedFile;
 
 use super::{increment_revision, open_connection};
 
@@ -54,7 +55,7 @@ pub(crate) struct WatchWebUntilDoneWait {
 pub(crate) fn lock_watch_web_until_done_delivery(
     sessions_dir: &Path,
     session_id: &str,
-) -> Result<File> {
+) -> Result<LockedFile> {
     super::validate_session_id(session_id)?;
     super::resolution_lock::lock_resolution_file(
         sessions_dir,
@@ -63,7 +64,10 @@ pub(crate) fn lock_watch_web_until_done_delivery(
     )
 }
 
-pub(crate) fn lock_watch_web_until_done_task(sessions_dir: &Path, task_id: &str) -> Result<File> {
+pub(crate) fn lock_watch_web_until_done_task(
+    sessions_dir: &Path,
+    task_id: &str,
+) -> Result<LockedFile> {
     super::resolution_lock::lock_resolution_file(
         sessions_dir,
         "watch-web-until-done-task-locks",

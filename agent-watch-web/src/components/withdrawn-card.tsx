@@ -1,5 +1,6 @@
 import '#components/withdrawn-card.css'
 
+import { MarkdownMessage } from '#components/markdown-message'
 import { formatMessageTime } from '#components/message-time'
 
 type WithdrawnCardProps = {
@@ -36,7 +37,9 @@ export function WithdrawnCard({
           </span>
         )}
       </h2>
-      <h3>{title}</h3>
+      <h3>
+        <MarkdownMessage asTitle="link">{title}</MarkdownMessage>
+      </h3>
     </article>
   )
 }

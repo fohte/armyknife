@@ -130,6 +130,81 @@ function getPhoneExpansionButtonState(container: HTMLDivElement) {
   }
 }
 
+function getOutputOpenState(
+  container: HTMLDivElement,
+  button: HTMLButtonElement,
+) {
+  const region = container.querySelector<HTMLPreElement>(
+    '[role="region"][aria-label="Output"]',
+  )
+  const outputLines =
+    region === null
+      ? []
+      : [...region.querySelectorAll<HTMLElement>('.chat-tool-output-line')]
+  const outputLineRects = outputLines.map((line) =>
+    line.getBoundingClientRect(),
+  )
+  return {
+    buttonText: button.textContent,
+    expanded: button.getAttribute('aria-expanded'),
+    output:
+      region === null
+        ? null
+        : outputLines.map((line) => line.textContent).join('\n'),
+    maxLineGap: outputLineRects.slice(1).reduce((maximum, rect, index) => {
+      const previous = outputLineRects[index]
+      return previous === undefined
+        ? maximum
+        : Math.max(maximum, Math.round(rect.top - previous.bottom))
+    }, 0),
+    atEnd:
+      region !== null &&
+      region.scrollTop + region.clientHeight >= region.scrollHeight - 1,
+    maxHeight: region === null ? null : getComputedStyle(region).maxHeight,
+  }
+}
+
+function getOutputClosedState(
+  container: HTMLDivElement,
+  button: HTMLButtonElement,
+) {
+  return {
+    buttonText: button.textContent,
+    expanded: button.getAttribute('aria-expanded'),
+    outputHidden:
+      container.querySelector<HTMLPreElement>('[aria-label="Output"]')
+        ?.hidden ?? null,
+  }
+}
+
+function getPhoneOutputLayout(container: HTMLDivElement) {
+  const details = container.querySelector<HTMLElement>(
+    '.chat-tool-failure-details',
+  )
+  const region = container.querySelector<HTMLElement>('[aria-label="Output"]')
+  const row = details?.closest<HTMLElement>('.chat-tool-operations li')
+  const status = row?.querySelector<HTMLElement>('.chat-tool-operation-status')
+  return {
+    outputFillsRow:
+      row !== undefined &&
+      row !== null &&
+      region !== null &&
+      Math.round(region.getBoundingClientRect().width) ===
+        Math.round(row.getBoundingClientRect().width),
+    detailsStayBeforeStatus:
+      details !== null &&
+      status !== undefined &&
+      status !== null &&
+      details.getBoundingClientRect().right <=
+        status.getBoundingClientRect().left,
+    maxHeight: region === null ? null : getComputedStyle(region).maxHeight,
+    toggleHeight:
+      container
+        .querySelector<HTMLElement>('.chat-tool-output-toggle')
+        ?.getBoundingClientRect().height ?? null,
+  }
+}
+
 function getToolNameColumnWidths(container: HTMLDivElement) {
   return [
     ...container.querySelectorAll('.chat-tool-operations .chat-tool-name'),
@@ -228,6 +303,92 @@ it('recognizes the supported shell command tool names', () => {
     { tool: 'commandExecution', codeCommand: 'true' },
     { tool: 'Read', codeCommand: null },
   ])
+})
+
+it('opens the failed output at its end and closes it from the same button', async () => {
+  const output = Array.from(
+    { length: 40 },
+    (_, index) => `fixture line ${String(index + 1)}`,
+  ).join('\n')
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ToolSummary
+        summary="Bash ×1 · 1 failed"
+        operations={[
+          {
+            tool: 'Bash',
+            failed: true,
+            failure: {
+              type: 'failed',
+              title: 'Failed',
+              reason: 'fixture command reported an error',
+              output,
+            },
+          },
+        ]}
+        open
+      />,
+    )
+  })
+
+  const button = container.querySelector<HTMLButtonElement>(
+    '.chat-tool-output-toggle',
+  )
+  if (button === null) throw new Error('Expected an output toggle')
+
+  await act(async () => userEvent.click(button))
+
+  expect(getOutputOpenState(container, button)).toEqual({
+    buttonText: 'Hide output',
+    expanded: 'true',
+    output,
+    maxLineGap: 0,
+    atEnd: true,
+    maxHeight: '320px',
+  })
+
+  await act(async () => userEvent.click(button))
+
+  expect(getOutputClosedState(container, button)).toEqual({
+    buttonText: 'Show output',
+    expanded: 'false',
+    outputHidden: true,
+  })
+})
+
+it('uses the phone output height and full row width', () => {
+  container.className = 'conversation-pane'
+  container.dataset['mobile'] = 'true'
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ToolSummary
+        summary="Read ×1 · 1 failed"
+        operations={[
+          {
+            tool: 'Read',
+            failed: true,
+            failure: {
+              type: 'failed',
+              title: 'Timed out',
+              reason: 'after 30 seconds',
+              output: 'Command timed out after 30 seconds',
+            },
+          },
+        ]}
+        open
+        openOutput
+      />,
+    )
+  })
+
+  expect(getPhoneOutputLayout(container)).toEqual({
+    outputFillsRow: true,
+    detailsStayBeforeStatus: true,
+    maxHeight: '280px',
+    toggleHeight: 44,
+  })
 })
 
 it('keeps exec input intact and uses JavaScript highlighting for it', () => {

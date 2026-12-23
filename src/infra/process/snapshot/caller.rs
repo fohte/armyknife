@@ -10,8 +10,8 @@ use super::{ProcessSnapshot, list_process_cwds};
 /// caller's pane are ignored when every process from the caller to that pane
 /// has a known cwd outside `path` and no caller ancestor has a known cwd inside.
 ///
-/// Returns `None` if `lsof` or `ps` is unavailable, so callers can refuse to
-/// act instead of assuming the caller is elsewhere.
+/// Returns `None` if `lsof` or the process table is unavailable, so callers can
+/// refuse to act instead of assuming the caller is elsewhere.
 pub fn find_caller_pids_in_path(path: &Path, roots: &[u32]) -> Option<Vec<u32>> {
     let cwds = list_process_cwds()?;
     let snapshot = ProcessSnapshot::capture()?;

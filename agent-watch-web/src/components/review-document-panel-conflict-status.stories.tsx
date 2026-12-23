@@ -5,12 +5,11 @@ import { ReviewDocumentPanelConflictStatus } from '#components/review-document-p
 const meta = {
   component: ReviewDocumentPanelConflictStatus,
   args: {
-    conflict: 'band',
-    syncedAt: null,
-    conflictUpdatedAt: '2026-11-29T09:35:00.000Z',
-    newerVersionAvailable: false,
-    refreshError: null,
-    onCompare: () => undefined,
+    status: {
+      type: 'band',
+      conflictUpdatedAt: '2026-11-29T09:35:00.000Z',
+      onCompare: () => undefined,
+    },
   },
 } satisfies Meta<typeof ReviewDocumentPanelConflictStatus>
 
@@ -29,8 +28,16 @@ export const AgentRewriteKeepsTheEditsOnIPhone: Story = {
 export const DraftSyncedToTheLatest: Story = {
   name: 'The notice shows when the panel synced to the agent’s latest draft.',
   args: {
-    conflict: 'synced',
-    syncedAt: '2026-11-29T09:35:00.000Z',
-    conflictUpdatedAt: null,
+    status: { type: 'synced', syncedAt: '2026-11-29T09:35:00.000Z' },
+  },
+}
+
+export const LatestDraftCouldNotBeChecked: Story = {
+  name: 'The notice shows that checking for a newer draft failed.',
+  args: {
+    status: {
+      type: 'refresh-error',
+      message: 'The server could not be reached.',
+    },
   },
 }

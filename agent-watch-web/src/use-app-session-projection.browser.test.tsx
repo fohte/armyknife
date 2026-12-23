@@ -11,7 +11,6 @@ const projectedByTime = new Map<number, readonly Session[]>()
 const setError = () => undefined
 const setShowAllInProgress = () => undefined
 const setShowAllWaiting = () => undefined
-const elapsedStartedAtForSession = () => null
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -53,14 +52,12 @@ const optimisticSessions = [expiredSession, unchangedSession]
 function ProjectionProbe({ nowMs }: { nowMs: number }) {
   const projection = useAppSessionProjection({
     optimisticSessions,
-    elapsedStartedAtForSession,
     nowMs,
     inboxFilterQuery: '',
     laterExpanded: true,
     selectedId: null,
     setShowAllInProgress,
     setShowAllWaiting,
-    view: 'board',
     setError,
   })
   projectedByTime.set(nowMs, projection.sessionsWithElapsedTime)

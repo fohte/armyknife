@@ -158,12 +158,17 @@ export function AsyncActionItem({
         ) : null}
         {action.status === 'commandTimedOut' && form !== 'line' ? (
           <span className="async-action-command-timeout">
-            Stopped after 30 s.
+            Stopped after 10 min.
           </span>
         ) : null}
         {action.kind !== 'until_done' && action.message !== undefined ? (
           <span>{action.message}</span>
         ) : null}
+        {action.notes?.map(({ tone, text }) => (
+          <span key={tone + text} className={`async-action-note--${tone}`}>
+            {text}
+          </span>
+        ))}
         {closeSummary !== undefined && form !== 'row' ? (
           <span className="async-action-close-summary">{closeSummary}</span>
         ) : action.kind !== 'until_done' &&

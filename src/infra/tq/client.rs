@@ -160,10 +160,15 @@ pub struct TqTaskSummary {
     pub title: String,
     #[serde(default)]
     pub status: Option<String>,
+    /// Why a completed task was closed.
+    #[serde(default)]
+    pub status_reason: Option<String>,
     #[serde(default)]
     pub updated_at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub priority: Option<i32>,
+    #[serde(default)]
+    pub labels: Vec<String>,
     #[serde(default)]
     pub project_id: Option<String>,
     #[serde(default)]
@@ -233,6 +238,23 @@ impl TqClient {
             Err(e) => Err(TqError::command_failed(
                 &args,
                 format!("task panicked: {e}"),
+                None,
+            )),
+        }
+    }
+
+    /// Lists the IDs of the agent sessions linked to a task. Fails for a task that does not
+    /// exist.
+    pub async fn list_task_session_ids(&self, number: u32) -> Result<Vec<String>> {
+        let args = task_query::build_task_sessions_args(number);
+        let command_args = args.clone();
+        let join_result =
+            tokio::task::spawn_blocking(move || task_query::run_task_sessions(&command_args)).await;
+        match join_result {
+            Ok(result) => result,
+            Err(error) => Err(TqError::command_failed(
+                &args,
+                format!("task panicked: {error}"),
                 None,
             )),
         }
@@ -503,7 +525,7 @@ mod tests {
     fn parses_task_priorities_without_requiring_tq_process() {
         let json = indoc! {r#"
             [
-              { "id": "task-one", "number": 1, "title": "First task", "status": "in_progress", "updatedAt": "2026-10-01T00:00:00Z", "priority": 0, "projectId": "project-one", "githubLinks": [{ "id": "link-one", "kind": "pull_request", "owner": "example-owner", "repo": "example-repository", "number": 29 }] },
+              { "id": "task-one", "number": 1, "title": "First task", "status": "completed", "statusReason": "not_planned", "updatedAt": "2026-10-01T00:00:00Z", "priority": 0, "labels": ["sample-label"], "projectId": "project-one", "githubLinks": [{ "id": "link-one", "kind": "pull_request", "owner": "example-owner", "repo": "example-repository", "number": 29 }] },
               { "id": "task-two", "number": 2, "title": "Second task" }
             ]
         "#};
@@ -515,13 +537,15 @@ mod tests {
                     id: "task-one".to_string(),
                     number: 1,
                     title: "First task".to_string(),
-                    status: Some("in_progress".to_string()),
+                    status: Some("completed".to_string()),
+                    status_reason: Some("not_planned".to_string()),
                     updated_at: Some(
                         DateTime::parse_from_rfc3339("2026-10-01T00:00:00Z")
                             .expect("valid timestamp")
                             .with_timezone(&Utc),
                     ),
                     priority: Some(0),
+                    labels: vec!["sample-label".to_string()],
                     project_id: Some("project-one".to_string()),
                     github_links: vec![TqGithubLink {
                         id: "link-one".to_string(),
@@ -539,8 +563,10 @@ mod tests {
                     number: 2,
                     title: "Second task".to_string(),
                     status: None,
+                    status_reason: None,
                     updated_at: None,
                     priority: None,
+                    labels: Vec::new(),
                     project_id: None,
                     github_links: Vec::new(),
                 },

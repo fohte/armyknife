@@ -8,9 +8,9 @@ use axum::extract::{Path as RoutePath, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use super::approved_document::{approved_document_hash, snapshot_approved_document};
 use super::metadata::{ReviewDocumentKind, ReviewDocumentTarget};
 use super::related_issue_titles::IssueTitleLookup;
 use super::{
@@ -23,7 +23,7 @@ use crate::commands::ai::pr_draft::{ExpectedPullRequestTarget, ExpectedPullReque
 pub(super) use crate::shared::human_in_the_loop::ReviewDocumentAction;
 use crate::shared::human_in_the_loop::{
     LockGuard, ReviewDocumentActionResult, ReviewDocumentMarker, clear_action_result,
-    document_hash, save_action_document_snapshot, save_action_result,
+    document_hash, save_action_result,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,7 +45,6 @@ pub(super) struct ActionRecord {
     body: String,
     status: ActionStatus,
     revision: String,
-    retry_started_at: Option<DateTime<Utc>>,
     document_hash: String,
 }
 
@@ -142,7 +141,7 @@ pub(super) async fn execute_review_document(
     let key = (session_id.clone(), request.id.clone());
     let existing = actions.lock().await.records.get(&key).cloned();
 
-    let (mut record, revision, retrying) = match existing {
+    let (mut record, revision) = match existing {
         Some(record) => {
             if record.action != request.action {
                 return Err(StatusCode::CONFLICT.into());
@@ -194,10 +193,8 @@ pub(super) async fn execute_review_document(
                     Some(finish),
                 )
                 .await?;
-                let document_hash = document_hash(&marker.path).map_err(|error| {
-                    tracing::warn!(%error, "failed to hash approved review document");
-                    StatusCode::INTERNAL_SERVER_ERROR
-                })?;
+                let document_hash =
+                    approved_document_hash(&marker.path, &saved_revision, &request.body);
                 let updated = ActionRecord {
                     action: request.action,
                     expected_pr_target: request.expected_pull_request_target,
@@ -208,12 +205,10 @@ pub(super) async fn execute_review_document(
                     body: request.body,
                     status: ActionStatus::Running,
                     revision: saved_revision.clone(),
-                    retry_started_at: None,
                     document_hash,
                 };
-                (updated, saved_revision, false)
+                (updated, saved_revision)
             } else {
-                let retrying = record.status == ActionStatus::Failed;
                 let frontmatter =
                     approved_frontmatter(record.summary.kind, request.action, request.frontmatter)?;
                 clear_previous_action_result(&record.path)?;
@@ -223,7 +218,7 @@ pub(super) async fn execute_review_document(
                     &frontmatter,
                     &request.body,
                 ) {
-                    (record.clone(), record.revision.clone(), retrying)
+                    (record.clone(), record.revision.clone())
                 } else {
                     // The first attempt normally closes the editor and removes its marker, and
                     // saving alone would answer 409 for that instead of 404.
@@ -240,19 +235,17 @@ pub(super) async fn execute_review_document(
                         Some(finish),
                     )
                     .await?;
+                    let document_hash =
+                        approved_document_hash(&record.path, &saved_revision, &request.body);
                     let updated = ActionRecord {
                         frontmatter,
                         body: request.body,
                         status: ActionStatus::Running,
                         revision: saved_revision.clone(),
-                        retry_started_at: None,
-                        document_hash: document_hash(&record.path).map_err(|error| {
-                            tracing::warn!(%error, "failed to hash approved review document");
-                            StatusCode::INTERNAL_SERVER_ERROR
-                        })?,
+                        document_hash,
                         ..record
                     };
-                    (updated, saved_revision, retrying)
+                    (updated, saved_revision)
                 }
             }
         }
@@ -277,10 +270,8 @@ pub(super) async fn execute_review_document(
                 Some(finish),
             )
             .await?;
-            let document_hash = document_hash(&marker.path).map_err(|error| {
-                tracing::warn!(%error, "failed to hash approved review document");
-                StatusCode::INTERNAL_SERVER_ERROR
-            })?;
+            let document_hash =
+                approved_document_hash(&marker.path, &saved_revision, &request.body);
             let record = ActionRecord {
                 action: request.action,
                 expected_pr_target: request.expected_pull_request_target,
@@ -291,23 +282,17 @@ pub(super) async fn execute_review_document(
                 body: request.body,
                 status: ActionStatus::Running,
                 revision: saved_revision.clone(),
-                retry_started_at: None,
                 document_hash,
             };
-            (record, saved_revision, false)
+            (record, saved_revision)
         }
     };
 
-    let snapshot_result = std::fs::read_to_string(&record.path).and_then(|approved_document| {
-        save_action_document_snapshot(&record.path, &approved_document)
-    });
-    if let Err(error) = snapshot_result {
-        tracing::warn!(%error, "failed to save approved review document snapshot");
-        let message = "Could not save the approved review document snapshot.";
+    if let Err(refusal) = snapshot_approved_document(&record.path, &record.document_hash) {
         let action_result = ReviewDocumentActionResult::new(
             record.action,
             false,
-            message.to_owned(),
+            refusal.message.to_owned(),
             record.document_hash.clone(),
             document_hash(&record.path).ok(),
         );
@@ -324,19 +309,11 @@ pub(super) async fn execute_review_document(
         return Ok(Json(ReviewDocumentActionResponse {
             success: false,
             revision,
-            error: Some(message.to_owned()),
-            retryable: None,
+            error: Some(refusal.message.to_owned()),
+            retryable: refusal.retryable,
         }));
     }
 
-    if retrying {
-        crate::shared::human_in_the_loop::ApprovalManager::new(&record.path)
-            .save()
-            .map_err(|error| {
-                tracing::warn!(%error, "failed to restore review document approval");
-                StatusCode::INTERNAL_SERVER_ERROR
-            })?;
-    }
     record.status = ActionStatus::Running;
     actions
         .lock()
@@ -348,14 +325,12 @@ pub(super) async fn execute_review_document(
 
     let result = async {
         wait_for_review_child_exit(&record.path).await?;
-        let mut action_record = record.clone();
-        action_record.retry_started_at.get_or_insert_with(Utc::now);
         actions
             .lock()
             .await
             .records
-            .insert(key.clone(), action_record.clone());
-        executor(action_record).await
+            .insert(key.clone(), record.clone());
+        executor(record.clone()).await
     }
     .await;
     let (succeeded, message) = match &result {
@@ -555,9 +530,6 @@ pub(super) async fn run_action(record: &ActionRecord) -> anyhow::Result<String> 
                 repo,
                 crate::commands::gh::issue_agent::commands::push::ReviewDocumentPushScope::Comment {
                     path: record.path.clone(),
-                    retry_started_at: record
-                        .retry_started_at
-                        .ok_or_else(|| anyhow::anyhow!("Action start time is unavailable"))?,
                 },
             )
             .await?;
@@ -601,14 +573,7 @@ pub(super) async fn run_action(record: &ActionRecord) -> anyhow::Result<String> 
                 .repository
                 .clone()
                 .ok_or_else(|| anyhow::anyhow!("Repository is unavailable"))?;
-            crate::commands::gh::pr_review::push_review_replies(
-                pr_number,
-                repo,
-                record
-                    .retry_started_at
-                    .ok_or_else(|| anyhow::anyhow!("Action start time is unavailable"))?,
-            )
-            .await?;
+            crate::commands::gh::pr_review::push_review_replies(pr_number, repo).await?;
             Ok("Pull request replies posted.".to_owned())
         }
     }

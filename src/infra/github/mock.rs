@@ -37,6 +37,10 @@
 //! ```
 
 use serde_json::json;
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
 use wiremock::matchers::{body_json, body_string_contains, method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -731,38 +735,71 @@ impl<'a> MockRepoContext<'a> {
         updated_at: &str,
         max_matches: Option<u64>,
     ) {
-        let nodes: Vec<serde_json::Value> = comments
-            .iter()
-            .map(|c| {
-                json!({
-                    "id": c.id,
-                    "databaseId": c.database_id,
-                    "author": {"login": c.author},
-                    "createdAt": "2024-01-01T12:00:00Z",
-                    "updatedAt": updated_at,
-                    "body": c.body
-                })
-            })
-            .collect();
+        self.graphql_comments_with_created_at_options(
+            comments,
+            "2024-01-01T12:00:00Z",
+            updated_at,
+            max_matches,
+        )
+        .await;
+    }
 
-        let mut mock = Mock::given(method("POST"))
-            .and(path("/graphql"))
-            .and(body_string_contains("comments(first:"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": {
-                    "repository": {
-                        "issue": {
-                            "comments": {
-                                "nodes": nodes
+    pub async fn graphql_comments_with_created_at_options(
+        &self,
+        comments: &[RemoteComment<'_>],
+        created_at: &str,
+        updated_at: &str,
+        max_matches: Option<u64>,
+    ) {
+        let page_count = comments.len().div_ceil(100).max(1);
+        for page_index in 0..page_count {
+            let request_cursor = if page_index == 0 {
+                "\"cursor\":null".to_string()
+            } else {
+                format!("\"cursor\":\"comments-cursor-{page_index}\"")
+            };
+            let end_cursor = (page_index + 1 < page_count)
+                .then(|| format!("comments-cursor-{}", page_index + 1));
+            let page_start = page_index * 100;
+            let page_end = (page_start + 100).min(comments.len());
+            let nodes: Vec<serde_json::Value> = comments[page_start..page_end]
+                .iter()
+                .map(|comment| {
+                    json!({
+                        "id": comment.id,
+                        "databaseId": comment.database_id,
+                        "author": {"login": comment.author},
+                        "createdAt": created_at,
+                        "updatedAt": updated_at,
+                        "body": comment.body
+                    })
+                })
+                .collect();
+
+            let mut mock = Mock::given(method("POST"))
+                .and(path("/graphql"))
+                .and(body_string_contains("comments(first: 100, after: $cursor)"))
+                .and(body_string_contains(request_cursor))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "data": {
+                        "repository": {
+                            "issue": {
+                                "comments": {
+                                    "nodes": nodes,
+                                    "pageInfo": {
+                                        "hasNextPage": page_index + 1 < page_count,
+                                        "endCursor": end_cursor
+                                    }
+                                }
                             }
                         }
                     }
-                }
-            })));
-        if let Some(max_matches) = max_matches {
-            mock = mock.up_to_n_times(max_matches);
+                })));
+            if let Some(max_matches) = max_matches {
+                mock = mock.up_to_n_times(max_matches);
+            }
+            mock.mount(self.server).await;
         }
-        mock.mount(self.server).await;
     }
 
     /// Mock GraphQL endpoint for fetching timeline events.
@@ -1172,6 +1209,22 @@ impl<'a> MockIssueBuilder<'a> {
             .mount(self.server)
             .await;
     }
+
+    /// Mock a comment creation response that fails after the request may have reached GitHub.
+    pub async fn create_comment_error(self, status: u16) {
+        let owner = self.owner;
+        let repo = self.repo;
+        let number = self.number;
+        Mock::given(method("POST"))
+            .and(path(format!(
+                "/repos/{owner}/{repo}/issues/{number}/comments"
+            )))
+            .respond_with(ResponseTemplate::new(status).set_body_json(json!({
+                "message": "comment response was lost"
+            })))
+            .mount(self.server)
+            .await;
+    }
 }
 
 /// Builder for mocking comment update/delete endpoints.
@@ -1362,6 +1415,45 @@ fn mock_stack(number: u64, pull_requests: &[u64]) -> serde_json::Value {
 }
 
 impl<'a> MockPullRequestBuilder<'a> {
+    /// Mount a successful reply endpoint response.
+    pub async fn reply_comment(self) {
+        self.reply_comment_status_sequence(vec![201]).await;
+    }
+
+    /// Mount a reply endpoint response with the requested status.
+    pub async fn reply_comment_error(self, status: u16) {
+        self.reply_comment_status_sequence(vec![status]).await;
+    }
+
+    /// Mount reply endpoint responses in request order, repeating the last status if needed.
+    pub async fn reply_comment_status_sequence(self, statuses: Vec<u16>) {
+        let owner = self.owner;
+        let repo = self.repo;
+        let statuses = Arc::new(statuses);
+        let calls = Arc::new(AtomicUsize::new(0));
+        Mock::given(method("POST"))
+            .and(path(format!(
+                "/repos/{owner}/{repo}/pulls/{}/comments",
+                self.number
+            )))
+            .respond_with(move |_request: &wiremock::Request| {
+                let index = calls.fetch_add(1, Ordering::SeqCst);
+                let status = statuses
+                    .get(index)
+                    .or_else(|| statuses.last())
+                    .copied()
+                    .unwrap_or(500);
+                let body = if status < 300 {
+                    json!({})
+                } else {
+                    json!({ "message": "reply response was lost" })
+                };
+                ResponseTemplate::new(status).set_body_json(body)
+            })
+            .mount(self.server)
+            .await;
+    }
+
     /// Mount mock for POST /repos/{owner}/{repo}/pulls.
     pub async fn create(self) {
         let owner = self.owner;

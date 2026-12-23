@@ -1,0 +1,75 @@
+.session-view-panel-stack {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+
+.session-view-panel-stack-row {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+.conversation-pane:not([data-mobile='true']) .session-view-panel-stack-row {
+  container-type: inline-size;
+}
+
+.session-view-panel-stack-body {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+.session-view-panel-stack-aside {
+  display: flex;
+  box-sizing: border-box;
+  width: 324px;
+  min-height: 0;
+  flex: none;
+  padding-left: 24px;
+}
+
+.session-view-panel-stack-aside > * {
+  width: 100%;
+  min-height: 0;
+}
+
+@container (max-width: 547px) {
+  .session-view-panel-stack-aside {
+    position: absolute;
+    z-index: 2;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(324px, 100%);
+    background: var(--aw-bg-app);
+    box-shadow: var(--aw-shadow);
+  }
+}
+
+.conversation-pane-body,
+.session-view-panel-content {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+
+.session-view-panel-stack-body > [data-active='false'] {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.session-view-panel-stack-body > [data-active='true'] {
+  position: relative;
+  flex: 1 1 auto;
+}

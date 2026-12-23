@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use sha2::{Digest, Sha256};
 
+use crate::shared::file_lock::LockedFile;
+
 #[derive(Debug)]
 pub(super) enum WorktreeLockError {
     Busy,
@@ -30,10 +32,10 @@ pub(super) fn default_lock_dir() -> Result<PathBuf> {
 pub(super) fn try_lock_shared(
     lock_dir: &Path,
     worktree_path: &Path,
-) -> std::result::Result<File, WorktreeLockError> {
+) -> std::result::Result<LockedFile, WorktreeLockError> {
     let file = open_lock_file(lock_dir, worktree_path, "lock").map_err(WorktreeLockError::Io)?;
     match file.try_lock_shared() {
-        Ok(()) => Ok(file),
+        Ok(()) => Ok(LockedFile::new(file)),
         Err(std::fs::TryLockError::WouldBlock) => Err(WorktreeLockError::Busy),
         Err(std::fs::TryLockError::Error(error)) => Err(WorktreeLockError::Io(error.into())),
     }
@@ -42,11 +44,11 @@ pub(super) fn try_lock_shared(
 pub(super) fn try_lock_deletion(
     lock_dir: &Path,
     worktree_path: &Path,
-) -> std::result::Result<File, WorktreeLockError> {
+) -> std::result::Result<LockedFile, WorktreeLockError> {
     let file =
         open_lock_file(lock_dir, worktree_path, "deletion.lock").map_err(WorktreeLockError::Io)?;
     match file.try_lock() {
-        Ok(()) => Ok(file),
+        Ok(()) => Ok(LockedFile::new(file)),
         Err(std::fs::TryLockError::WouldBlock) => Err(WorktreeLockError::Busy),
         Err(std::fs::TryLockError::Error(error)) => Err(WorktreeLockError::Io(error.into())),
     }
@@ -56,16 +58,16 @@ pub(super) fn lock_exclusive(
     lock_dir: &Path,
     worktree_path: &Path,
     on_wait: impl FnOnce(),
-) -> Result<File> {
+) -> Result<LockedFile> {
     let file = open_lock_file(lock_dir, worktree_path, "lock")?;
     match file.try_lock() {
-        Ok(()) => Ok(file),
+        Ok(()) => Ok(LockedFile::new(file)),
         Err(std::fs::TryLockError::WouldBlock) => {
             on_wait();
             file.lock().with_context(|| {
                 format!("locking worktree for deletion: {}", worktree_path.display())
             })?;
-            Ok(file)
+            Ok(LockedFile::new(file))
         }
         Err(std::fs::TryLockError::Error(error)) => Err(error)
             .with_context(|| format!("locking worktree for deletion: {}", worktree_path.display())),

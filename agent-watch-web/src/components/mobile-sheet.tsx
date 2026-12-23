@@ -14,7 +14,8 @@ type MobileSheetProps = {
   focusContainer?: boolean | undefined
   presentation?: 'bottom' | 'fullscreen' | undefined
   canDismiss?: boolean | undefined
-  portal?: boolean | undefined
+  // The element to portal into, or true for the body.
+  portal?: boolean | Element | undefined
   stopPropagation?: boolean | undefined
 }
 
@@ -44,19 +45,36 @@ export function MobileSheet({
   useEffect(() => {
     if (!canDismiss) return
 
+    // A sheet opened from this one, a dialog such as the full view of a file,
+    // and the toasts are outside this one's DOM.
+    const isInAnotherLayer = (target: EventTarget | null) => {
+      const layer =
+        target instanceof Element
+          ? target.closest(
+              'dialog, .mobile-sheet-overlay, .async-action-toast-stack, .async-action-activity-backdrop',
+            )
+          : null
+      return layer !== null && !layer.contains(overlayRef.current)
+    }
+
     const handlePointerDown = (event: PointerEvent) => {
       const overlay = overlayRef.current
       if (
         event.target instanceof Node &&
         overlay !== null &&
-        !overlay.contains(event.target)
+        !overlay.contains(event.target) &&
+        !isInAnotherLayer(event.target)
       ) {
         onClose()
       }
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) {
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        isInAnotherLayer(event.target)
+      ) {
         return
       }
       event.preventDefault()
@@ -109,7 +127,7 @@ export function MobileSheet({
     </div>
   )
 
-  return portal && typeof document !== 'undefined'
-    ? createPortal(sheet, document.body)
+  return portal !== false && typeof document !== 'undefined'
+    ? createPortal(sheet, portal === true ? document.body : portal)
     : sheet
 }

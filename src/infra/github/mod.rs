@@ -6,8 +6,10 @@
 mod client;
 pub(crate) mod error;
 mod event_streams;
+mod issue_or_pr;
 #[cfg(test)]
 pub(crate) mod mock;
+pub(crate) mod post_attempt;
 mod pr;
 mod pr_merge;
 mod pr_number;
@@ -15,10 +17,12 @@ mod pr_stack;
 mod repo;
 mod repository_labels;
 mod retry_timestamp;
+mod review_state;
 
 pub use client::GitHubClient;
 pub use error::GitHubError;
 pub use event_streams::{EventStream, StreamEvent};
+pub use issue_or_pr::{IssueOrPr, IssueOrPrKind, IssueOrPrState};
 #[cfg(test)]
 pub use mock::{GitHubMockServer, RemoteComment, RemoteTimelineEvent};
 pub use pr::{
@@ -31,3 +35,4 @@ pub use pr_number::PrNumberQuery;
 pub use pr_stack::{PrStackClient, PullRequestStack, PullRequestStackEntry};
 pub use repo::RepoClient;
 pub(crate) use retry_timestamp::created_at_is_at_or_after_attempt;
+pub use review_state::IssueOrPrProgress;

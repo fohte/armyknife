@@ -15,6 +15,7 @@ mod limits;
 mod messages;
 mod model_options;
 mod paths;
+mod references;
 mod repository_component;
 mod repository_labels;
 mod restart;
@@ -58,6 +59,7 @@ use crate::commands::agent::types::Session;
 use crate::commands::agent::watch_web::session_enrichment::SessionEnrichmentCache;
 use crate::infra::tq::{TqEvent, TqEventSubscription};
 use crate::shared::env_var::EnvVars;
+use crate::shared::executable_replacement::{ExecutableIdentity, ReplacementWatch};
 use session_store_watcher::SessionStoreWatcher;
 
 #[derive(Args, Clone, PartialEq, Eq)]
@@ -302,11 +304,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
     let session_store_watcher_available = session_store_watcher.is_some();
 
     let executable = std::env::current_exe()?;
-    let mut executable_identity = restart::ExecutableIdentity::read(&executable)?;
-    let mut executable_watcher =
-        restart::create_watcher_or_warn(|| restart::ExecutableWatcher::new(&executable));
-    let mut startup_replacement_pending = executable_watcher.is_some()
-        && restart::ExecutableIdentity::read(&executable)? != executable_identity;
+    let mut replacement = ReplacementWatch::start(&executable)?;
     let (listener, address) = bind_listener(args.port).await?;
     ensure_port_allowed(address.port(), own_session_id.as_deref())?;
     let restart_args = restart_args_with_port(std::env::args_os().skip(1), address.port());
@@ -321,6 +319,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
 
     let mut listener = listener;
     let session_action_locks = actions::SessionActionLocks::default();
+    let command_runs = actions::CommandRuns::default();
     loop {
         let (restart_sender, restart_receiver) = watch::channel(false);
         let mut shutdown_receiver = restart_sender.subscribe();
@@ -331,6 +330,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
         let relay_session_store_events = session_store_events.resubscribe();
         let server_read_store = read_store.clone();
         let server_session_action_locks = session_action_locks.clone();
+        let server_command_runs = command_runs.clone();
         let watch_web_server = async move {
             let (relay_shutdown_sender, relay_shutdown_receiver) = watch::channel(false);
             // Relay registrations are shared, so a development process must not reconcile them.
@@ -355,6 +355,7 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
                     output_shutdown_receiver,
                     crate::infra::tq::subscribe_events(),
                     server_session_action_locks,
+                    server_command_runs,
                 ),
             )
             .with_graceful_shutdown(async move {
@@ -377,34 +378,31 @@ pub async fn run(args: &WatchWebArgs) -> Result<()> {
             result
         };
         let server = watch_web_server;
-        match restart::wait_for_server_or_restart(
+        let outcome = restart::wait_for_server_or_restart(
             server,
-            restart::wait_for_replacement(
-                &executable,
-                executable_identity,
-                &mut startup_replacement_pending,
-                executable_watcher
-                    .as_mut()
-                    .map(|watcher| &mut watcher.events),
-            ),
+            async {
+                replacement.replaced().await;
+                command_runs.close_when_idle().await;
+            },
             restart_sender,
             restart::SERVER_SHUTDOWN_TIMEOUT,
         )
-        .await?
-        {
+        .await?;
+        match outcome {
             restart::ServerOutcome::Exited => return Ok(()),
             restart::ServerOutcome::Restart => {
                 crate::shared::run_journal::clear_watch_web_signal_handlers_ready();
-                match restart::exec_replacement(&executable, executable_identity, &restart_args) {
+                match restart::exec_replacement(&executable, replacement.identity, &restart_args) {
                     Ok(_) => {}
                     Err(error) => {
                         eprintln!("Could not restart the Agent Watch Web UI: {error}");
-                        if let Ok(identity) = restart::ExecutableIdentity::read(&executable) {
-                            executable_identity = identity;
+                        if let Ok(identity) = ExecutableIdentity::read(&executable) {
+                            replacement.identity = identity;
                         }
                     }
                 }
                 listener = bind_listener(address.port()).await?.0;
+                command_runs.reopen();
             }
         }
     }
@@ -417,6 +415,7 @@ fn app(
     output_shutdown_signal: watch::Receiver<bool>,
     tq_events: Option<TqEventSubscription>,
     session_action_locks: actions::SessionActionLocks,
+    command_runs: actions::CommandRuns,
 ) -> Router {
     let session_store = read_store.clone();
     let user_marker_store = read_store.clone();
@@ -492,6 +491,7 @@ fn app(
         output_shutdown_signal,
         tq_events,
         session_action_locks,
+        command_runs,
     )
 }
 
@@ -549,6 +549,7 @@ fn app_with_assets_and_loader_and_restart_signal(
         watch::channel(false).1,
         None,
         actions::SessionActionLocks::default(),
+        actions::CommandRuns::default(),
     )
 }
 
@@ -567,6 +568,7 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
     output_shutdown_signal: watch::Receiver<bool>,
     tq_events: Option<TqEventSubscription>,
     session_action_locks: actions::SessionActionLocks,
+    command_runs: actions::CommandRuns,
 ) -> Router {
     let SessionStoreWatch {
         events: session_store_events,
@@ -604,12 +606,21 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
             resume_pending,
             session_enrichment.clone(),
             session_action_locks.clone(),
+            command_runs,
             restart_retries,
             Some(output_shutdown_signal.clone()),
         ))
         .merge(session_state::router(
             session_enrichment.clone(),
             session_action_locks.clone(),
+        ))
+        .merge(references::router(
+            sessions::ReferencedSessions::new(
+                read_store.clone(),
+                session_enrichment.clone(),
+                loaders.clone(),
+            ),
+            read_store.clone(),
         ))
         .merge(sessions::router(
             read_store.clone(),
@@ -1037,6 +1048,7 @@ mod tests {
             watch::channel(false).1,
             None,
             super::actions::SessionActionLocks::default(),
+            super::actions::CommandRuns::default(),
         )
         .oneshot(request(method, uri, host, origin))
         .await
@@ -1048,6 +1060,48 @@ mod tests {
                 expected_status,
                 expected_content_type.map(str::to_owned),
                 expected_body.to_owned(),
+            )
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn references_route_answers_a_request_for_nothing(
+        isolated_read_store: IsolatedReadStore,
+    ) {
+        let request = Request::builder()
+            .method("POST")
+            .uri("/api/references")
+            .header(HOST, "localhost")
+            .header(ORIGIN, "http://localhost")
+            .header(CONTENT_TYPE, "application/json")
+            .body(Body::from("{}"))
+            .unwrap();
+
+        let response = app(
+            isolated_read_store.store,
+            watch::channel(false).1,
+            SessionStoreWatch {
+                events: tokio::sync::broadcast::channel(1).1,
+                available: true,
+                sessions_dir: None,
+            },
+            watch::channel(false).1,
+            None,
+            super::actions::SessionActionLocks::default(),
+            super::actions::CommandRuns::default(),
+        )
+        .oneshot(request)
+        .await
+        .unwrap();
+
+        assert_eq!(
+            response_snapshot(response).await,
+            (
+                StatusCode::OK,
+                Some("application/json".to_owned()),
+                r#"{"sessions":[],"files":[],"tasks":{"found":[],"failed":[]},"taskSessions":{"found":[],"failed":[]},"github":{"found":[],"failed":[]},"cards":{"found":[],"failed":[]}}"#
+                    .to_owned(),
             )
         );
     }
@@ -1147,6 +1201,7 @@ mod tests {
             shutdown_signal,
             None,
             super::actions::SessionActionLocks::default(),
+            super::actions::CommandRuns::default(),
         );
         let response = router
             .oneshot(request(
@@ -1354,6 +1409,7 @@ mod tests {
             watch::channel(false).1,
             None,
             super::actions::SessionActionLocks::default(),
+            super::actions::CommandRuns::default(),
         )
         .oneshot(
             Request::builder()

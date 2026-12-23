@@ -13,10 +13,33 @@ impl GitHubMockServer {
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": {
                     "repo0": {
-                        "pr0": pull_request
+                        "item0": pull_request
                     }
                 }
             })))
+            .mount(&self.server)
+            .await;
+    }
+
+    /// Mock a batched `issueOrPullRequest` lookup with the given response body.
+    pub async fn graphql_issues_or_pull_requests(&self, response: serde_json::Value) {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("issueOrPullRequest(number:"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(response))
+            .mount(&self.server)
+            .await;
+    }
+
+    /// Like `graphql_issues_or_pull_requests`, but answers only a query that
+    /// leaves out the reviews of those without write access.
+    pub async fn graphql_writer_reviews(&self, response: serde_json::Value) {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains(
+                "latestOpinionatedReviews(first: 100, writersOnly: true)",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(response))
             .mount(&self.server)
             .await;
     }
@@ -32,7 +55,7 @@ impl GitHubMockServer {
             .enumerate()
             .map(|(index, pull_request)| {
                 (
-                    format!("pr{index}"),
+                    format!("item{index}"),
                     pull_request.unwrap_or(serde_json::Value::Null),
                 )
             })
@@ -42,7 +65,7 @@ impl GitHubMockServer {
             .map(|index| {
                 json!({
                     "message": "Could not resolve pull request",
-                    "path": ["repo0", format!("pr{index}")],
+                    "path": ["repo0", format!("item{index}")],
                 })
             })
             .collect::<Vec<_>>();

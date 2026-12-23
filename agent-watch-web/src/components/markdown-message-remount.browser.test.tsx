@@ -12,6 +12,7 @@ import {
 let container: HTMLDivElement
 let root: Root | null = null
 let resolvePreview: ((response: Response) => void) | null = null
+const onCommandExecuted = vi.fn()
 
 function ConversationHarness() {
   const { pendingOperations } = useSessionOperations()
@@ -21,7 +22,7 @@ function ConversationHarness() {
         {pendingOperations.map(({ status }) => status).join(',')}
       </output>
       <MarkdownMessage
-        onCommandExecuted={() => undefined}
+        onCommandExecuted={onCommandExecuted}
         sessionId="sample-session"
       >
         {'Run `! printf safe`.'}
@@ -32,6 +33,7 @@ function ConversationHarness() {
 
 beforeEach(() => {
   resolvePreview = null
+  onCommandExecuted.mockClear()
   vi.stubGlobal(
     'fetch',
     vi.fn((input: RequestInfo | URL) => {
@@ -47,9 +49,15 @@ beforeEach(() => {
         })
       }
       return Promise.resolve(
-        new Response(
-          JSON.stringify({ exitCode: 0, succeeded: true, timedOut: false }),
-          { headers: { 'Content-Type': 'application/json' } },
+        Response.json(
+          url.endsWith('/commands/execute')
+            ? { runId: 'run-1' }
+            : {
+                status: 'finished',
+                exitCode: 0,
+                succeeded: true,
+                timedOut: false,
+              },
         ),
       )
     }),
@@ -112,7 +120,12 @@ it('keeps the command dialog available when provider state rerenders its parent'
     throw new Error('Expected the confirmation button')
   }
 
-  await act(async () => userEvent.click(confirmButton))
+  await act(async () => {
+    await userEvent.click(confirmButton)
+    await vi.waitFor(() => {
+      expect(onCommandExecuted).toHaveBeenCalled()
+    })
+  })
 
   const getSnapshot = () => ({
     dialog: dialogSnapshot,

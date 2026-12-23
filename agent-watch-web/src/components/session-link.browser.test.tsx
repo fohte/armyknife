@@ -4,10 +4,16 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
 import { getCommandPaletteShortcut } from '#command-palette-shortcut'
+import { MarkdownSessionLinksProvider } from '#components/markdown-session-links'
 import { SessionElapsedStartedAtProvider } from '#components/session-elapsed-context'
 import { SessionLink } from '#components/session-link'
 import { SessionLinkElapsedSecondsContext } from '#components/session-link-elapsed-seconds'
-import type { SessionLinkTarget } from '#types'
+import type { ReferenceEntry } from '#reference-store'
+import {
+  createReferencedSessionStore,
+  ReferencedSessionsContext,
+} from '#referenced-sessions'
+import type { Session, SessionLinkTarget } from '#types'
 
 const linkedSession: SessionLinkTarget = {
   id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
@@ -175,6 +181,41 @@ it('hides unavailable session details', () => {
   expect(cardText()).toBe(
     ['aaaaaaaa', 'Inspect an example workflow', 'Stopped', clickHint].join(''),
   )
+})
+
+// The pointer pauses beside the link, in the gap before the card, where Base UI
+// takes it to be heading elsewhere.
+it('keeps the card open while the pointer pauses on its way to it', async () => {
+  container.style.padding = '300px'
+  render(<SessionLink session={linkedSession}>sample-session</SessionLink>)
+  const link = renderedLink()
+  await hover(link, 250)
+  const card = document.querySelector('.reference-card')
+  if (card === null) throw new Error('Expected the session detail card')
+
+  const linkRect = link.getBoundingClientRect()
+  const containerRect = container.getBoundingClientRect()
+  const gapY =
+    card.getBoundingClientRect().bottom <= linkRect.top
+      ? linkRect.top - 4
+      : linkRect.bottom + 4
+  await act(async () => {
+    await userEvent.hover(container, {
+      position: {
+        x: linkRect.right + 40 - containerRect.left,
+        y: gapY - containerRect.top,
+      },
+    })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  })
+  const inGap = cardText()
+  await hover(document.querySelector('.reference-card') ?? container, 400)
+
+  const getActual = () => ({ inGap, onCard: cardText() })
+  expect(getActual()).toEqual({
+    inGap: expectedCardText,
+    onCard: expectedCardText,
+  })
 })
 
 it('shortens a long repository owner while keeping its name visible', async () => {
@@ -365,4 +406,158 @@ it('shows the card when a keyboard user focuses the link', async () => {
   await act(async () => userEvent.tab())
 
   expect(cardText()).toBe(expectedCardText)
+})
+
+const referencedId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+
+const closedSession: Session = {
+  id: referencedId,
+  category: 'done',
+  isEnded: true,
+  isClosed: true,
+  isPaused: false,
+  kind: null,
+  title: 'Rotate an example bucket',
+  preview: null,
+  elapsedSeconds: 0,
+  updatedAt: '2026-11-09T22:00:00.000Z',
+  unread: false,
+  task: { id: 'sample-task', number: 51, title: 'Rotate logs', priority: 3 },
+  repo: 'sample-org/example-service',
+  project: 'example-service',
+  parent: null,
+  ancestorSessionIds: [],
+  pullRequest: null,
+}
+
+// A reference in text to a session the list does not show.
+function renderReference(
+  lookup: ReferenceEntry<Session>,
+  {
+    open = () => undefined,
+    retry = () => undefined,
+  }: { open?: (id: string) => void; retry?: (id: string) => void } = {},
+) {
+  render(
+    <ReferencedSessionsContext.Provider
+      value={{
+        store: { ...createReferencedSessionStore(), get: () => lookup, retry },
+        open,
+      }}
+    >
+      <SessionLink sessionId={referencedId} titled>
+        {referencedId}
+      </SessionLink>
+    </ReferencedSessionsContext.Provider>,
+  )
+}
+
+it('describes a closed session as a conversation to read', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-11-10T00:00:00.000Z'))
+  renderReference({ status: 'found', value: closedSession })
+
+  await hover(renderedLink(), 250)
+
+  const getActual = () => ({
+    state: renderedLink().querySelector('svg')?.getAttribute('aria-label'),
+    text: renderedLink().textContent,
+    card: cardText(),
+  })
+  expect(getActual()).toEqual({
+    state: 'Closed',
+    text: 'Rotate an example bucket',
+    card: [
+      'P3 tq-51',
+      'sample-org/example-service',
+      'sample-org/example-service',
+      'Rotate an example bucket',
+      'Closed',
+      '2h ago',
+      'Click to read the conversation',
+    ].join(''),
+  })
+})
+
+it('opens a referenced session through the app', () => {
+  const open = vi.fn()
+  renderReference({ status: 'found', value: closedSession }, { open })
+
+  act(() => {
+    renderedLink().click()
+  })
+
+  expect(open.mock.calls).toEqual([[referencedId]])
+})
+
+// The view also closes what covers the conversation, such as a new session form,
+// but it opens only the sessions of its Inbox, which has no ended ones.
+it.each([
+  {
+    name: 'a listed running session through the view',
+    session: linkedSession,
+    opened: { app: [], view: [[linkedSession.id]] },
+  },
+  {
+    name: 'a listed session that has ended through the app',
+    session: { ...linkedSession, isEnded: true },
+    opened: { app: [[linkedSession.id]], view: [] },
+  },
+])('opens $name', ({ session, opened }) => {
+  const open = vi.fn()
+  const onSelectSession = vi.fn()
+  render(
+    <ReferencedSessionsContext.Provider
+      value={{ store: createReferencedSessionStore(), open }}
+    >
+      <MarkdownSessionLinksProvider sessions={[session]}>
+        <SessionLink sessionId={session.id} onSelectSession={onSelectSession}>
+          {session.id}
+        </SessionLink>
+      </MarkdownSessionLinksProvider>
+    </ReferencedSessionsContext.Provider>,
+  )
+
+  act(() => {
+    renderedLink().click()
+  })
+
+  const getActual = () => ({
+    app: open.mock.calls,
+    view: onSelectSession.mock.calls,
+  })
+  expect(getActual()).toEqual(opened)
+})
+
+it('looks up a failed session again when its card is shown', async () => {
+  const retry = vi.fn()
+  renderReference({ status: 'failed' }, { retry })
+
+  await hover(renderedLink(), 250)
+
+  const getActual = () => ({
+    retried: retry.mock.calls,
+    text: renderedLink().textContent,
+    card: cardText(),
+  })
+  expect(getActual()).toEqual({
+    retried: [[referencedId]],
+    text: 'bbbbbbbb',
+    card: [
+      'bbbbbbbb',
+      'Could not load the details',
+      'Hover again to retry. The link still works.',
+      clickHint,
+    ].join(''),
+  })
+})
+
+it('leaves a reference with no record as written', () => {
+  renderReference({ status: 'missing' })
+
+  const getActual = () => ({
+    links: container.querySelectorAll('a').length,
+    text: container.textContent,
+  })
+  expect(getActual()).toEqual({ links: 0, text: referencedId })
 })

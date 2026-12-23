@@ -181,12 +181,14 @@ fn is_close_eligible(
         SessionStatus::Stopped | SessionStatus::Paused
     ) && !session.has_pending_bg_tasks()
         && !session.agent_status.as_ref().is_some_and(|status| {
-            agent_config.status_state(&status.kind) == AgentStatusState::Waiting
-                && status
-                    .set_at
-                    .as_ref()
-                    .zip(merged_at)
-                    .is_some_and(|(set_at, merged_at)| set_at > merged_at)
+            // A session with registered targets has work left once they settle.
+            status.wait.is_some()
+                || agent_config.status_state(&status.kind) == AgentStatusState::Waiting
+                    && status
+                        .set_at
+                        .as_ref()
+                        .zip(merged_at)
+                        .is_some_and(|(set_at, merged_at)| set_at > merged_at)
         })
 }
 
@@ -417,6 +419,7 @@ mod tests {
                     .expect("status timestamp should be valid")
                     .with_timezone(&Utc)
             }),
+            wait: None,
         }
     }
 
@@ -468,7 +471,15 @@ mod tests {
             make_session("waiting-after-merge", SessionStatus::Stopped),
             make_session("waiting-legacy-status", SessionStatus::Stopped),
             make_session("done-agent-status", SessionStatus::Stopped),
+            make_session("notified-of-settled-wait", SessionStatus::Stopped),
         ];
+        sessions[15].agent_status = Some(crate::commands::agent::types::AgentStatus {
+            wait: Some(crate::commands::agent::types::AgentWait {
+                targets: vec![crate::commands::agent::types::WaitTarget::TqTask { number: 1 }],
+                notified: true,
+            }),
+            ..make_agent_status("finished_for_sweep", None)
+        });
         sessions[11].agent_status = Some(make_agent_status(
             "waiting_for_remote",
             Some("2025-12-31T23:59:00Z"),
@@ -550,6 +561,11 @@ mod tests {
         prs.insert(
             done_query.key(),
             Some(make_merged_pr(19, "2026-01-01T00:00:00Z")),
+        );
+        let notified_query = &queries_by_session["notified-of-settled-wait"];
+        prs.insert(
+            notified_query.key(),
+            Some(make_merged_pr(20, "2026-01-01T00:00:00Z")),
         );
 
         assert_eq!(

@@ -1,13 +1,6 @@
 import '#components/markdown-message.css'
 
-import {
-  Children,
-  createContext,
-  isValidElement,
-  memo,
-  type ReactNode,
-  useContext,
-} from 'react'
+import { createContext, memo, useContext, useEffect } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 
@@ -16,10 +9,12 @@ import type {
   CommandOutputRefresh,
   CommandOutputStart,
 } from '#components/command-result-message'
+import { FileLink } from '#components/file-link'
 import { ImageLightbox } from '#components/image-lightbox'
 import {
   InlineMarkdownAnchor,
   MarkdownAnchor,
+  StillMarkdownAnchor,
 } from '#components/markdown-anchor'
 import { useMarkdownCommandContext } from '#components/markdown-command-context'
 import {
@@ -32,89 +27,30 @@ import {
   getMappedImageSource,
   isUnmappedLocalImagePath,
 } from '#components/markdown-image-source'
-import type {
-  MarkdownFile,
-  MarkdownNode,
-  MarkdownRoot,
-} from '#components/markdown-message-types'
-import { useReferenceLinks } from '#components/markdown-reference-links'
+import {
+  remarkHtmlBreaks,
+  remarkInlineOnly,
+  remarkTrimNonAsciiAutolinks,
+} from '#components/markdown-inline-plugins'
+import {
+  ReferencesAsWritten,
+  useReferenceLinks,
+  useReferenceWriter,
+  useWithoutLinkedTitle,
+} from '#components/markdown-reference-links'
+import { findSessionIds } from '#components/markdown-references'
 import { useMarkdownSessionLinks } from '#components/markdown-session-links'
+import { StillReferences } from '#components/reference-link'
+import { rehypeHighlightLines } from '#components/rehype-highlight-lines'
 import { remarkMarkdownDetails } from '#components/remark-markdown-details'
+import { RunnableCodeBlock } from '#components/runnable-code-block'
 import { SyntaxCodeBlock } from '#components/syntax-code-block'
 import { unwrapTaggedMessage } from '#components/unwrap-tagged-message'
+import { type LineRange, parseFileReference } from '#file-reference'
 
 export { MarkdownSessionLinksProvider } from '#components/markdown-session-links'
 
 const CodeBlockContext = createContext(false)
-
-function remarkHtmlBreaks() {
-  return (tree: MarkdownRoot) => {
-    function visit(node: MarkdownNode) {
-      if (
-        node.type === 'html' &&
-        /^<br\s*\/?>$/i.test(node.value?.trim() ?? '')
-      ) {
-        node.type = 'break'
-        delete node.value
-        return
-      }
-
-      node.children?.forEach(visit)
-    }
-
-    visit(tree)
-  }
-}
-
-function remarkTrimNonAsciiAutolinks() {
-  return (tree: MarkdownRoot, file: MarkdownFile) => {
-    const source =
-      typeof file.value === 'string'
-        ? file.value
-        : new TextDecoder().decode(file.value)
-
-    function visit(node: MarkdownNode) {
-      const children = node.children
-      if (children === undefined) return
-
-      for (let index = 0; index < children.length; index += 1) {
-        const child = children[index]
-        if (child === undefined) continue
-
-        const text = child.children?.[0]
-        const start = child.position?.start.offset
-        const end = child.position?.end.offset
-        const raw =
-          start === undefined || end === undefined
-            ? undefined
-            : source.slice(start, end)
-
-        if (
-          child.type === 'link' &&
-          child.url !== undefined &&
-          child.children?.length === 1 &&
-          text?.type === 'text' &&
-          text.value === child.url &&
-          raw === child.url
-        ) {
-          // Source equality excludes explicit Markdown links, whose source includes link syntax.
-          const splitAt = child.url.search(/[^\x00-\x7F]/)
-          if (splitAt !== -1) {
-            const suffix = child.url.slice(splitAt)
-            child.url = child.url.slice(0, splitAt)
-            text.value = child.url
-            children.splice(index + 1, 0, { type: 'text', value: suffix })
-            index += 1
-          }
-        }
-
-        visit(child)
-      }
-    }
-
-    visit(tree)
-  }
-}
 
 type MarkdownMessageProps = {
   children: string
@@ -122,23 +58,16 @@ type MarkdownMessageProps = {
   imageSources?: Readonly<Record<string, string | null>>
   unmappedImagePathsAreLocal?: boolean
   inline?: boolean
+  // Shows the text as the title of a card, with inline syntax only. The links
+  // of a `still` title cannot be pressed, so that it can go inside a button.
+  asTitle?: 'link' | 'still'
   mobile?: boolean
   sessionId?: string
   onCommandExecuted?: CommandOutputRefresh
   onCommandStarted?: CommandOutputStart
-}
-
-function textContent(value: ReactNode): string | undefined {
-  if (typeof value === 'string') return value
-  const parts = Children.toArray(value).map((child) => {
-    if (typeof child === 'string' || typeof child === 'number')
-      return String(child)
-    if (isValidElement<{ children?: ReactNode }>(child)) {
-      return textContent(child.props.children) ?? ''
-    }
-    return ''
-  })
-  return parts.length === 0 ? undefined : parts.join('')
+  // Given for the content of a file, which is shown as it is, with the blocks
+  // of these lines of it marked.
+  highlightedLines?: LineRange | null
 }
 
 function inlineBangCommand(code: string): string | null {
@@ -146,23 +75,28 @@ function inlineBangCommand(code: string): string | null {
   return command.length === 0 ? null : command
 }
 
-function blockBangCommands(code: string): string[] {
-  return code.split(/\r?\n/).flatMap((line) => {
-    const command = line.startsWith('! ') ? line.slice(2).trim() : ''
-    return command.length === 0 ? [] : [command]
-  })
-}
-
 const MarkdownCode: NonNullable<Components['code']> = ({ node, ...props }) => {
   const isCodeBlock = useContext(CodeBlockContext)
   const { commandContext, mobile } = useContext(MarkdownComponentContext)
   const { linkInlineCode, linkCodeBlock } = useReferenceLinks()
+  const asWritten = useContext(ReferencesAsWritten)
   if (node?.tagName !== 'code') return props.children
   const { className, children, ...codeProps } = props
+  // Code in the label of a GitHub link gets no links of its own.
+  if (node.properties['data-plain'] !== undefined) {
+    return <code className={className}>{children}</code>
+  }
   const text = typeof children === 'string' ? children : null
   const language = className?.match(/(?:^|\s)language-([\w-]+)/)?.[1]
-  const code =
-    isCodeBlock && text !== null ? (
+  const fileReference =
+    isCodeBlock || asWritten || text === null ? null : parseFileReference(text)
+  const inlineCode = (
+    <code className={className} {...codeProps}>
+      {text === null ? children : linkInlineCode(text)}
+    </code>
+  )
+  if (isCodeBlock && text !== null) {
+    return commandContext === undefined ? (
       <SyntaxCodeBlock
         code={text}
         language={language ?? 'text'}
@@ -170,9 +104,19 @@ const MarkdownCode: NonNullable<Components['code']> = ({ node, ...props }) => {
         copyable
       />
     ) : (
-      <code className={className} {...codeProps}>
-        {text === null ? children : linkInlineCode(text)}
-      </code>
+      <RunnableCodeBlock
+        code={text}
+        language={language}
+        {...linkCodeBlock(text)}
+        context={commandContext}
+      />
+    )
+  }
+  const code =
+    fileReference === null ? (
+      inlineCode
+    ) : (
+      <FileLink reference={fileReference}>{inlineCode}</FileLink>
     )
   if (commandContext === undefined || text === null || isCodeBlock) return code
   const command = inlineBangCommand(text)
@@ -181,7 +125,7 @@ const MarkdownCode: NonNullable<Components['code']> = ({ node, ...props }) => {
     <span className="bang-command-inline">
       {code}
       <BangCommandActions
-        commands={[command]}
+        command={command}
         messageText={commandContext.messageText}
         sessionTitle={commandContext.sessionTitle}
         {...(mobile === undefined ? {} : { mobile })}
@@ -197,36 +141,9 @@ const MarkdownCode: NonNullable<Components['code']> = ({ node, ...props }) => {
   )
 }
 
-const MarkdownPre: NonNullable<Components['pre']> = ({ children }) => {
-  const { commandContext, mobile } = useContext(MarkdownComponentContext)
-  const codeText = Children.toArray(children).flatMap((child) => {
-    if (!isValidElement<{ children?: ReactNode }>(child)) return []
-    return [textContent(child.props.children)]
-  })[0]
-  const commands = codeText === undefined ? [] : blockBangCommands(codeText)
-  const codeBlock = (
-    <CodeBlockContext.Provider value>{children}</CodeBlockContext.Provider>
-  )
-  if (commandContext === undefined || commands.length === 0) return codeBlock
-  return (
-    <div className="markdown-code-block">
-      {codeBlock}
-      <BangCommandActions
-        commands={commands}
-        messageText={commandContext.messageText}
-        sessionTitle={commandContext.sessionTitle}
-        {...(mobile === undefined ? {} : { mobile })}
-        {...(commandContext.onCommandExecuted === undefined
-          ? {}
-          : { onCommandExecuted: commandContext.onCommandExecuted })}
-        {...(commandContext.onCommandStarted === undefined
-          ? {}
-          : { onCommandStarted: commandContext.onCommandStarted })}
-        sessionId={commandContext.sessionId}
-      />
-    </div>
-  )
-}
+const MarkdownPre: NonNullable<Components['pre']> = ({ children }) => (
+  <CodeBlockContext.Provider value>{children}</CodeBlockContext.Provider>
+)
 
 const MarkdownParagraph: NonNullable<Components['p']> = ({ children }) => (
   <span>{children}</span>
@@ -277,33 +194,63 @@ const inlineMarkdownComponents: Components = {
   a: InlineMarkdownAnchor,
 }
 
+const titleMarkdownComponents: Components = {
+  ...markdownComponents,
+  p: MarkdownParagraph,
+}
+
+const stillTitleMarkdownComponents: Components = {
+  ...titleMarkdownComponents,
+  a: StillMarkdownAnchor,
+}
+
 export const MarkdownMessage = memo(function MarkdownMessage({
   children,
   className,
   imageSources,
   unmappedImagePathsAreLocal,
   inline = false,
+  asTitle,
   mobile = false,
   sessionId,
   onCommandExecuted,
   onCommandStarted,
+  highlightedLines,
 }: MarkdownMessageProps) {
   const sessionLinks = useMarkdownSessionLinks()
   const { remarkReferenceLinks } = useReferenceLinks()
   const inheritedMarkdownContext = useContext(MarkdownComponentContext)
   const inheritedCommandContext = useMarkdownCommandContext()
-  const commandSessionId = sessionId ?? inheritedCommandContext?.sessionId
+  // A title offers no `! command` to run.
+  const commandSessionId =
+    asTitle === undefined
+      ? (sessionId ?? inheritedCommandContext?.sessionId)
+      : undefined
+  const isInline = inline || asTitle !== undefined
   const commandSessionTitle = inheritedCommandContext?.sessionTitle ?? 'Session'
   const commandExecutedCallback =
     onCommandExecuted ?? inheritedCommandContext?.onCommandExecuted
   const commandStartedCallback =
     onCommandStarted ?? inheritedCommandContext?.onCommandStarted
-  const rootClassName =
-    className === undefined
-      ? 'markdown-message'
-      : `markdown-message ${className}`
+  const rootClassName = [
+    'markdown-message',
+    ...(asTitle === undefined ? [] : ['markdown-title']),
+    ...(className === undefined ? [] : [className]),
+  ].join(' ')
 
-  const markdownSource = inline ? children : unwrapTaggedMessage(children)
+  const markdownSource =
+    isInline || highlightedLines !== undefined
+      ? children
+      : unwrapTaggedMessage(children)
+  const shownSource = useWithoutLinkedTitle(markdownSource)
+  const writerId = useReferenceWriter()
+  const { requestReferences, requestItems } = sessionLinks
+  useEffect(() => {
+    requestReferences?.(findSessionIds(markdownSource))
+  }, [markdownSource, requestReferences])
+  useEffect(() => {
+    requestItems?.(markdownSource, writerId)
+  }, [markdownSource, writerId, requestItems])
   const componentContext: MarkdownComponentContextValue = {
     webUis: sessionLinks.webUis ?? [],
     ...(imageSources === undefined ? {} : { imageSources }),
@@ -334,25 +281,42 @@ export const MarkdownMessage = memo(function MarkdownMessage({
           },
         }),
   }
+  const components =
+    asTitle === 'still'
+      ? stillTitleMarkdownComponents
+      : asTitle === 'link'
+        ? titleMarkdownComponents
+        : inline
+          ? inlineMarkdownComponents
+          : markdownComponents
   const message = (
     <MarkdownComponentContext.Provider value={componentContext}>
       <ReactMarkdown
-        components={inline ? inlineMarkdownComponents : markdownComponents}
+        components={components}
         remarkPlugins={[
           remarkGfm,
-          remarkMarkdownDetails,
+          // A title has no blocks, so it has no `<details>` either.
+          asTitle === undefined ? remarkMarkdownDetails : remarkInlineOnly,
           remarkHtmlBreaks,
-          remarkReferenceLinks,
+          // Before the references, which read the URL of a link.
           remarkTrimNonAsciiAutolinks,
+          remarkReferenceLinks,
         ]}
+        rehypePlugins={
+          highlightedLines === undefined || highlightedLines === null
+            ? []
+            : [[rehypeHighlightLines, highlightedLines]]
+        }
       >
-        {markdownSource}
+        {shownSource}
       </ReactMarkdown>
     </MarkdownComponentContext.Provider>
   )
 
-  return inline ? (
-    <span className={rootClassName}>{message}</span>
+  return isInline ? (
+    <StillReferences.Provider value={asTitle === 'still'}>
+      <span className={rootClassName}>{message}</span>
+    </StillReferences.Provider>
   ) : (
     <div className={rootClassName}>{message}</div>
   )

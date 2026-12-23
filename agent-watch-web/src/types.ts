@@ -83,6 +83,8 @@ export type Session = {
   isEnded?: boolean
   isArchived?: boolean
   isClosed?: boolean
+  // Set by the app on a session looked up because the session list lacks it.
+  isUnlisted?: boolean
   isSweepSignaled?: boolean
   isPaused: boolean
   restartWhenIdle?: boolean
@@ -96,7 +98,6 @@ export type Session = {
   preview: string | null
   updatedAt?: string
   elapsedSeconds: number
-  lastPromptedAt?: string | null
   unread: boolean
   task: SessionTask | null
   tasks?: SessionTask[]
@@ -108,6 +109,8 @@ export type Session = {
   project: string
   parent: ParentSession | null
   hasSessionTree?: boolean
+  // Has a parent and may not launch child sessions of its own.
+  isDelegate?: boolean
   ancestorSessionIds: string[]
   pullRequest: PullRequest | null
   pullRequests?: PullRequest[]
@@ -154,6 +157,10 @@ export type SessionLinkTarget = Pick<Session, 'id' | 'repo'> & {
   kind?: Session['kind'] | undefined
   preview?: Session['preview'] | undefined
   elapsedSeconds?: Session['elapsedSeconds'] | undefined
+  isEnded?: Session['isEnded'] | undefined
+  // Present only for a closed or finished session: its last update, or null if
+  // that time is unknown.
+  endedAt?: string | null | undefined
 }
 
 export type ChatItem =
@@ -266,6 +273,7 @@ export type ChatItem =
       answer: ProposalAnswer | null
       resolved: boolean
       resolution: 'withdrawn' | null
+      createdAt?: string
       sessionEndedAt?: string
       comment: string | null
       sourceSession?: { id: string; title: string }
@@ -279,6 +287,7 @@ export type ChatItem =
       addedFolded?: boolean
       completed: boolean
       resolution: 'completed' | 'rejected' | 'withdrawn' | null
+      createdAt?: string
       sessionEndedAt?: string
       comment: string | null
       sourceSession?: { id: string; title: string }
@@ -339,7 +348,12 @@ export type ToolOperation = {
   tool: string
   target?: string
   failed?: boolean
+  failure?: ToolFailure
 }
+
+export type ToolFailure =
+  | { type: 'failed'; title: string; reason?: string; output?: string }
+  | { type: 'denied'; title: string; reason?: string }
 
 export type ToolGroupItem =
   | { type: 'thinking'; text: string; thinkingDurationMs?: number }
@@ -348,6 +362,7 @@ export type ToolGroupItem =
       tool: string
       target?: string
       failed: boolean
+      failure?: ToolFailure
     }
 
 export type BackgroundTask = {
@@ -365,7 +380,7 @@ export type SkillSuggestion = {
 
 export type ConversationResponse = {
   messages: ChatItem[]
-  pendingDescendantCards?: PendingDescendantCard[]
+  pendingDescendantCards?: PendingCard[]
   messageImageSources?: Record<string, Record<string, string | null>>
   confirmedQueuedPromptIds?: string[]
   backgroundTasks: BackgroundTask[]
@@ -384,10 +399,13 @@ export type ConversationResponse = {
   activeQuestionIndex: number | null
 }
 
-export type PendingDescendantCard = {
+export type PendingCard = {
   sessionId: string
   sessionTitle: string
-  item: Extract<ChatItem, { type: 'proposal' | 'todo' }>
+  own?: boolean
+  item: Extract<ChatItem, { type: 'proposal' | 'todo' }> & {
+    createdAt: string
+  }
   imageSources?: Record<string, string | null>
 }
 

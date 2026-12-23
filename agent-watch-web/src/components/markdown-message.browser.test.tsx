@@ -974,6 +974,9 @@ it('confirms the cwd before execution and shows the returned status', async () =
       ) as unknown
       requests.push({ url, body })
       if (url.endsWith('/commands/execute')) {
+        return Promise.resolve(Response.json({ runId: 'run-1' }))
+      }
+      if (url.includes('/commands/runs/')) {
         return new Promise<Response>((resolve) => {
           execution.resolve = resolve
         })
@@ -1024,18 +1027,25 @@ it('confirms the cwd before execution and shows the returned status', async () =
   }
   await act(async () => userEvent.click(confirmButton))
   const disabledWhileRunning = runButton.disabled
+  await vi.waitFor(() => {
+    expect(execution.resolve).toBeDefined()
+  })
   const completeExecution = execution.resolve
   if (completeExecution === undefined) {
     throw new Error('Expected the execution request to start')
   }
   await act(async () => {
     completeExecution(
-      new Response(
-        JSON.stringify({ exitCode: 0, succeeded: true, timedOut: false }),
-        { headers: { 'Content-Type': 'application/json' } },
-      ),
+      Response.json({
+        status: 'finished',
+        exitCode: 0,
+        succeeded: true,
+        timedOut: false,
+      }),
     )
-    await new Promise((resolve) => window.setTimeout(resolve, 0))
+    await vi.waitFor(() => {
+      expect(onCommandExecuted).toHaveBeenCalled()
+    })
   })
 
   const getSnapshot = () => ({
@@ -1073,6 +1083,7 @@ it('confirms the cwd before execution and shows the returned status', async () =
           commands: ['printf safe'],
         },
       },
+      { url: '/api/sessions/sample-session/commands/runs/run-1', body: {} },
     ],
     operations: [
       {

@@ -29,7 +29,7 @@ function issueMetadata(Story: ComponentType) {
 
 const desktopViewport = (Story: ComponentType) => (
   <div
-    className="session-status-panel"
+    className="session-review-panel"
     data-size="desktop"
     style={{ width: '640px', height: '620px', display: 'flex' }}
   >
@@ -41,7 +41,7 @@ const desktopViewport = (Story: ComponentType) => (
 
 const phoneViewport = (Story: ComponentType) => (
   <div
-    className="session-status-panel"
+    className="session-review-panel"
     data-size="phone"
     style={{ width: '390px', height: '844px', display: 'flex' }}
   >
@@ -79,6 +79,12 @@ export const Closed: Story = {
   name: 'The Labels field shows selected labels with an empty input',
   args: { initialInputValue: '' },
   decorators: [desktopViewport],
+}
+
+export const PhoneClosed: Story = {
+  name: 'The phone Labels field shows selected labels with an empty input',
+  args: { initialInputValue: '' },
+  decorators: [phoneViewport],
 }
 
 export const Disabled: Story = {

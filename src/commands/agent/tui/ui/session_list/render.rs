@@ -616,6 +616,7 @@ mod tests {
             kind: "needs_attention".to_string(),
             note: "choose an option".to_string(),
             set_at: None,
+            wait: None,
         });
         session
     }
@@ -679,6 +680,7 @@ mod tests {
             kind: "needs_attention".to_string(),
             note: "choose an option".to_string(),
             set_at: None,
+            wait: None,
         });
 
         let buffer = render_buffer(&[session], Some(1), now, 55, 5);

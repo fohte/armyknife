@@ -65,6 +65,18 @@ export const ShowsWhichVersionKeepPreserves: Story = {
   },
 }
 
+export const MarksAFieldTheAgentRemoved: Story = {
+  name: 'The comparison says a field was removed in the latest draft.',
+  args: {
+    frontmatter: openedDocument.frontmatter,
+    body: openedDocument.body,
+    latestDocument: {
+      ...latestDocument,
+      frontmatter: { title: 'Original title' },
+    },
+  },
+}
+
 export const WaitsForTheLatestDraft: Story = {
   name: 'The comparison waits while the latest draft loads.',
   args: { latestDocument: null },

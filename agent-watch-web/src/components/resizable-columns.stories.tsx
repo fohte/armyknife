@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import { AgentWatchNav } from '#components/agent-watch-nav'
+import { noNavFolds } from '#components/nav-folds-fixtures.test'
 import { ResizableColumns } from '#components/resizable-columns'
 import type { Session } from '#types'
 
@@ -34,34 +35,9 @@ function navigation(activeView: 'inbox' | 'board') {
         ariaLabel: 'Command K',
       }}
       needsActionCount={3}
-      savedViews={[
-        {
-          id: 'needs-review',
-          name: 'Needs review',
-          query: 'kind:review',
-          count: 2,
-          countTone: 'needs-action',
-        },
-        {
-          id: 'errors',
-          name: 'Errors',
-          query: 'kind:error',
-          count: 1,
-          countTone: 'error',
-        },
-      ]}
-      selectedSavedViewId="needs-review"
-      todaySessions={[todaySession]}
-      workTypeNavGroups={[
-        {
-          label: 'PM',
-          sessions: [todaySession],
-        },
-      ]}
+      sessions={[todaySession]}
+      folds={noNavFolds}
       onViewChange={() => undefined}
-      onSelectSavedView={() => undefined}
-      onDeleteSavedView={() => undefined}
-      onSelectToday={() => undefined}
       onSelectSession={() => undefined}
       onOpenPalette={() => undefined}
     />
@@ -109,7 +85,7 @@ export const NavigationHasAnAdjustableBoundary: Story = {
         <div style={{ padding: '16px' }}>Inbox and conversation panes</div>
       </main>
     ),
-    firstSize: 240,
+    firstSize: 280,
     firstMinSize: 160,
     secondMinSize: 508,
     label: 'Resize navigation and content',
@@ -125,7 +101,7 @@ export const BoardHasTheSameNavigationBoundary: Story = {
         <div style={{ padding: '16px' }}>Board</div>
       </main>
     ),
-    firstSize: 240,
+    firstSize: 280,
     firstMinSize: 160,
     secondMinSize: 508,
     label: 'Resize navigation and Board',

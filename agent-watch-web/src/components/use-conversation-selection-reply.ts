@@ -9,12 +9,14 @@ type SelectionReply = {
 
 type UseConversationSelectionReplyOptions = {
   draft: string
+  isConversationTabActive: boolean
   isMobile: boolean
   updateDraft: (draft: string) => void
 }
 
 export function useConversationSelectionReply({
   draft,
+  isConversationTabActive,
   isMobile,
   updateDraft,
 }: UseConversationSelectionReplyOptions) {
@@ -24,6 +26,7 @@ export function useConversationSelectionReply({
   )
 
   const updateSelectionReply = useCallback(() => {
+    if (!isConversationTabActive) return
     const selection = window.getSelection()
     if (
       selection === null ||
@@ -110,9 +113,13 @@ export function useConversationSelectionReply({
           )
 
     setSelectionReply({ text, position: { left, top } })
-  }, [isMobile])
+  }, [isConversationTabActive, isMobile])
 
   useEffect(() => {
+    if (!isConversationTabActive) {
+      setSelectionReply(null)
+      return
+    }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setSelectionReply(null)
     }
@@ -122,7 +129,7 @@ export function useConversationSelectionReply({
       document.removeEventListener('selectionchange', updateSelectionReply)
       document.removeEventListener('keydown', onKeyDown)
     }
-  }, [updateSelectionReply])
+  }, [isConversationTabActive, updateSelectionReply])
 
   const dismiss = useCallback(() => {
     setSelectionReply(null)

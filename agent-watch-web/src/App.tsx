@@ -16,12 +16,17 @@ import {
   createSessionElapsedStore,
   SessionElapsedStoreProvider,
 } from '#components/session-elapsed-context'
-import { useMobileLayout, useSessionMobileNavigation } from '#mobile-layout'
+import { useMobileLayout } from '#mobile-layout'
+import {
+  createReferencedItemStores,
+  ReferencedItemsContext,
+} from '#referenced-items'
+import { ReferencedSessionsContext } from '#referenced-sessions'
 import { useSessionHistory } from '#session-history'
 import { SessionOperationProvider } from '#session-operation-context'
 import type { Session } from '#types'
-import { useAppInboxRowSelection } from '#use-app-inbox-row-selection'
 import { useAppNavigationActions } from '#use-app-navigation-actions'
+import { useAppSelectedSession } from '#use-app-selected-session'
 import { useAppSessionClose } from '#use-app-session-close'
 import { useAppSessionFeed } from '#use-app-session-feed'
 import { useAppSessionNavigationEffects } from '#use-app-session-navigation-effects'
@@ -36,6 +41,7 @@ import { useNewSessionNavigation } from '#use-new-session-navigation'
 import { usePendingMergeRetryNavigation } from '#use-pending-merge-retry-navigation'
 import { useSessionLaunch } from '#use-session-launch'
 import { useSessionRefreshRevisions } from '#use-session-refresh-revisions'
+import { useSessionViewLayout } from '#use-session-view-layout'
 import { useWaitPalette } from '#use-wait-palette'
 
 export function App() {
@@ -68,6 +74,7 @@ function AppContent() {
   } = useMobileLayout()
   const [sessions, setSessions] = useState<Session[]>([])
   const [sessionElapsedStore] = useState(createSessionElapsedStore)
+  const [referencedItems] = useState(createReferencedItemStores)
   const {
     pendingOperations,
     optimisticSessions,
@@ -107,11 +114,19 @@ function AppContent() {
     null,
   )
   const [inboxFilterQuery, setInboxFilterQuery] = useState('')
-  const [statusPanelOpen, setStatusPanelOpen] = useState(false)
+  const [sessionInfoOpen, setSessionInfoOpen] = useState(false)
+  const {
+    activeSessionView,
+    setActiveSessionView,
+    sessionTabRequest,
+    setSessionTabRequest,
+    inboxCollapsed,
+    toggleInbox,
+  } = useSessionViewLayout({
+    selectedSessionId: selectedId,
+    sessionInfoOpen,
+  })
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
-  const [manualInboxCollapsed, setManualInboxCollapsed] = useState<
-    boolean | null
-  >(null)
   const [showAllInProgress, setShowAllInProgress] = useState(false)
   const [showAllWaiting, setShowAllWaiting] = useState(false)
   const [laterExpanded, setLaterExpanded] = useState(false)
@@ -123,12 +138,8 @@ function AppContent() {
   })
   const [loaded, setLoaded] = useState(false)
   const newSession = useNewSession(newSessionMode !== null)
-  const inboxCollapsed = manualInboxCollapsed ?? statusPanelOpen
-  const toggleInbox = useCallback(() => {
-    setManualInboxCollapsed((manual) => !(manual ?? statusPanelOpen))
-  }, [statusPanelOpen])
-  const toggleStatusPanel = useCallback(() => {
-    setStatusPanelOpen((open) => !open)
+  const toggleSessionInfo = useCallback(() => {
+    setSessionInfoOpen((open) => !open)
   }, [])
   const {
     sessionsWithElapsedTime,
@@ -139,19 +150,16 @@ function AppContent() {
     toggleLaterGroup,
     savedViews,
     projects,
-    workTypeNavGroups,
     needsActionCount,
     inboxSort,
   } = useAppSessionProjection({
     optimisticSessions,
-    elapsedStartedAtForSession: sessionElapsedStore.getStartedAt,
     nowMs,
     inboxFilterQuery,
     laterExpanded,
     selectedId,
     setShowAllInProgress,
     setShowAllWaiting,
-    view,
     setError,
   })
   const {
@@ -196,6 +204,7 @@ function AppContent() {
     restartAllDialogState,
     cancelRestartAllDialog,
     changeRestartAllEngine,
+    changeRestartAllUpdateToLatestModel,
     confirmRestartAll,
     toggleToday,
   } = useCommandPaletteController({
@@ -248,28 +257,26 @@ function AppContent() {
     selectedGroupId,
     selectedVisibleGroupId,
     setSelectedInboxRow,
-  } = useAppInboxRowSelection({
+    showMobileConversation,
+    referencedSessions,
+  } = useAppSelectedSession({
     sessions: sessionsWithElapsedTime,
     selectedId,
+    loaded,
     navigationRows: inboxSort.navigationRows,
+    navigableSessions: inboxSort.navigableSessions,
+    isMobile,
+    view,
+    conversationOpen: mobileConversationOpen,
+    navigate,
+    selectSession,
   })
-  const { showConversation: showMobileConversation } =
-    useSessionMobileNavigation({
-      isMobile,
-      conversationOpen: mobileConversationOpen,
-      navigableSessions: inboxSort.navigableSessions,
-      selectedId,
-      selectedSessionExists: selectedSession !== undefined,
-      sessionsLoaded: loaded,
-      navigate,
-    })
   const {
     closeMobileNav,
     openMobilePalette,
     openSessionFromNavigation,
     openMessageFromNavigation,
     selectInboxSavedView,
-    selectSavedViewFromNavigation,
   } = useAppNavigationActions({
     isMobile,
     navigate,
@@ -349,7 +356,7 @@ function AppContent() {
     openLater,
     navigate,
     toggleInbox,
-    toggleStatusPanel,
+    toggleSessionInfo,
     focusComposer,
     newSessionMode,
     openNewSession,
@@ -365,131 +372,138 @@ function AppContent() {
   })
   return (
     <SessionElapsedStoreProvider store={sessionElapsedStore}>
-      <AppWorkspace
-        state={{
-          isMobile,
-          view,
-          selectedId,
-          selectedGroupId,
-          selectedVisibleGroupId,
-          messageId,
-          linkedMessageRequestId,
-          selectedSession,
-          showMobileConversation,
-          newSessionMode,
-          mobileNavOpen,
-          inboxCollapsed,
-          sessions: sessionsWithElapsedTime,
-          inboxSessions,
-          todaySessions,
-          sessionRefreshRevisions: sessionRevisions,
-          sessionsReceivedAt,
-          loaded,
-          error,
-          inboxFilterQuery,
-          inboxSort: inboxSort.sort,
-          inboxSortStorageAvailable: inboxSort.storageAvailable,
-          showAllInProgress,
-          showAllWaiting,
-          laterExpanded,
-          collapsedLaterGroupIds,
-          inProgressExpanded,
-          waitingExpanded,
-          doneExpanded,
-          statusPanelOpen,
-          pendingLaunch,
-          projects,
-          focusedProjectName,
-          hideQuietProjects,
-          workTypeNavGroups,
-          needsActionCount,
-          composerFocusRequest,
-          laterSession,
-          waitPaletteOpen,
-          waitPalette,
-          waitPaletteSubmissionError,
-          laterTimes,
-          laterTimesError,
-          laterMutationPending,
-          commandPaletteOpen,
-          recentSessionIds,
-          pendingFocusSessionId,
-          closeConfirmationSession,
-          closeConfirmationChildren,
-          discardConfirmation,
-          restartAllDialogState,
-        }}
-        updateNoticeVersion={
-          availableVersion === dismissedVersion ? null : availableVersion
-        }
-        actions={{
-          setInboxFilterQuery,
-          setInboxSort: inboxSort.setSort,
-          setShowAllInProgress,
-          setShowAllWaiting,
-          setLaterExpanded,
-          toggleLaterGroup,
-          setInProgressExpanded,
-          setWaitingExpanded,
-          setDoneExpanded,
-          setMobileNavOpen,
-          setStatusPanelOpen,
-          setHideQuietProjects,
-          setCommandPaletteOpen,
-          setFocusedProjectName,
-          onStart: startSessionLaunch,
-          toggleInbox,
-          toggleStatusPanel,
-          toggleToday,
-          selectInboxSavedView,
-          selectSavedViewFromNavigation,
-          setSelectedInboxRow,
-          openSessionFromNavigation,
-          openMessageFromNavigation,
-          openMobilePalette,
-          openNewSession,
-          closeNewSession,
-          switchFromNewSessionToSession,
-          openConversation,
-          openTodaySession,
-          openSessionInInbox,
-          closeDoneSessions: (doneSessions) => {
-            void closeDoneSessions(doneSessions)
-          },
-          closeDoneSession,
-          requestCloseSession,
-          cancelCloseConfirmation,
-          confirmCloseSession,
-          cancelDiscardConfirmation,
-          confirmDiscardChanges,
-          onLater: openLater,
-          closeLater,
-          closeWaitPalette,
-          laterSubmissionInFlight,
-          submitLater,
-          submitBackNow,
-          openWaitPalette,
-          submitWaitForTargets,
-          dispatchSessionOperation,
-          restartSession,
-          selectSession,
-          orderedSessions,
-          onBack: backToInbox,
-          onComposerFocusRequestHandled: handleComposerFocusRequest,
-          focusSession,
-          runPaletteCommand,
-          cancelRestartAllDialog,
-          changeRestartAllEngine,
-          confirmRestartAll,
-          navigate,
-          clearLinkedMessage,
-          closeMobileNav,
-          dismissUpdateNotice: setDismissedVersion,
-        }}
-        savedViews={savedViews}
-        newSession={newSession}
-        paletteShortcut={getCommandPaletteShortcut(navigator.platform)}
-      />
+      <ReferencedSessionsContext.Provider value={referencedSessions}>
+        <ReferencedItemsContext.Provider value={referencedItems}>
+          <AppWorkspace
+            state={{
+              isMobile,
+              view,
+              selectedId,
+              selectedGroupId,
+              selectedVisibleGroupId,
+              messageId,
+              linkedMessageRequestId,
+              selectedSession,
+              showMobileConversation,
+              newSessionMode,
+              mobileNavOpen,
+              inboxCollapsed,
+              sessions: sessionsWithElapsedTime,
+              inboxSessions,
+              todaySessions,
+              sessionRefreshRevisions: sessionRevisions,
+              sessionsReceivedAt,
+              loaded,
+              error,
+              inboxFilterQuery,
+              inboxSort: inboxSort.sort,
+              inboxSortStorageAvailable: inboxSort.storageAvailable,
+              showAllInProgress,
+              showAllWaiting,
+              laterExpanded,
+              collapsedLaterGroupIds,
+              inProgressExpanded,
+              waitingExpanded,
+              doneExpanded,
+              sessionInfoOpen,
+              activeSessionView,
+              sessionTabRequest,
+              pendingLaunch,
+              projects,
+              focusedProjectName,
+              hideQuietProjects,
+              needsActionCount,
+              composerFocusRequest,
+              laterSession,
+              waitPaletteOpen,
+              waitPalette,
+              waitPaletteSubmissionError,
+              laterTimes,
+              laterTimesError,
+              laterMutationPending,
+              commandPaletteOpen,
+              recentSessionIds,
+              pendingFocusSessionId,
+              closeConfirmationSession,
+              closeConfirmationChildren,
+              discardConfirmation,
+              restartAllDialogState,
+            }}
+            updateNoticeVersion={
+              availableVersion === dismissedVersion ? null : availableVersion
+            }
+            actions={{
+              setInboxFilterQuery,
+              setInboxSort: inboxSort.setSort,
+              setShowAllInProgress,
+              setShowAllWaiting,
+              setLaterExpanded,
+              toggleLaterGroup,
+              setInProgressExpanded,
+              setWaitingExpanded,
+              setDoneExpanded,
+              setMobileNavOpen,
+              setSessionInfoOpen,
+              setActiveSessionView,
+              setSessionTabRequest,
+              setHideQuietProjects,
+              setCommandPaletteOpen,
+              setFocusedProjectName,
+              onStart: startSessionLaunch,
+              toggleInbox,
+              toggleSessionInfo,
+              toggleToday,
+              selectInboxSavedView,
+              setSelectedInboxRow,
+              openSessionFromNavigation,
+              openMessageFromNavigation,
+              openMobilePalette,
+              openNewSession,
+              closeNewSession,
+              switchFromNewSessionToSession,
+              openConversation,
+              openTodaySession,
+              openSessionInInbox,
+              closeDoneSessions: (doneSessions) => {
+                void closeDoneSessions(doneSessions)
+              },
+              closeDoneSession,
+              requestCloseSession,
+              cancelCloseConfirmation,
+              confirmCloseSession,
+              cancelDiscardConfirmation,
+              confirmDiscardChanges,
+              onLater: openLater,
+              closeLater,
+              closeWaitPalette,
+              laterSubmissionInFlight,
+              submitLater,
+              submitBackNow,
+              openWaitPalette,
+              submitWaitForTargets,
+              dispatchSessionOperation,
+              restartSession,
+              selectSession,
+              orderedSessions,
+              onBack: backToInbox,
+              onComposerFocusRequestHandled: handleComposerFocusRequest,
+              focusSession,
+              runPaletteCommand,
+              cancelRestartAllDialog,
+              changeRestartAllEngine,
+              changeRestartAllUpdateToLatestModel,
+              confirmRestartAll,
+              navigate,
+              clearLinkedMessage,
+              closeMobileNav,
+              dismissUpdateNotice: setDismissedVersion,
+            }}
+            savedViews={savedViews}
+            newSession={newSession}
+            paletteShortcut={getCommandPaletteShortcut(navigator.platform)}
+          />
+        </ReferencedItemsContext.Provider>
+      </ReferencedSessionsContext.Provider>
     </SessionElapsedStoreProvider>
   )
 }

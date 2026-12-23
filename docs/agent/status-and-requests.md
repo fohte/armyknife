@@ -24,6 +24,29 @@ Status names saved on existing sessions resolve to `user` when they are absent f
 
 The note must be one line. A status remains visible through the Stop event and is cleared when the main thread resumes work, normally on the next human prompt or tool use. Peer messages and task notifications preserve it when their turn ends without tool use. Subagent activity, resuming a session, compaction (including idle compaction), a model switch, and notifications do not clear it. A Codex subagent thread shares the root session record, so setting status from that thread succeeds without changing the root session's status.
 
+### Wait targets
+
+A status whose state is `waiting` can name what it waits for, and armyknife then resumes the session by itself:
+
+```sh
+a agent status set waiting_for_ci "Rebase once the dependency lands" --until example-org/sample#123 --until tq-1234
+```
+
+| Flag               | Target       | Settles when       |
+| ------------------ | ------------ | ------------------ |
+| `--until`          | Pull request | Merged             |
+| `--until`          | Issue        | Closed             |
+| `--until`          | tq task      | Completed          |
+| `--until-approved` | Pull request | Approved or merged |
+
+A target is written as `owner/repo#123`, a GitHub pull request or issue URL, or `tq-<number>`; `--until-approved` takes pull requests only. A pull request counts as approved when GitHub's review decision is approved. Where no review decision exists, only reviews from users with write access are read: it counts when a user other than a bot approved it and no review still requests changes.
+
+The command fails without saving the status when a target cannot be read, every target has already settled, or a pull request was closed without merging. It also says when an unanswered proposal or an open todo will keep the session listed as needing attention.
+
+[Sweep](sweep.md) resumes the session once every target has settled, or as soon as one no longer can: a pull request closed without merging, or a target that no longer exists. The message gives each target's outcome and repeats the note. Only a stopped or paused session is resumed, and an archived one is not. This needs the sweep [resident process](sweep.md#resident-process) or a one-shot `a agent sweep`. The resumed turn clears the status even if it uses no tool; a status set during that turn stays.
+
+A session with targets is not closed when its own pull request merges, whether by sweep, `a gh pr-merge` or watch-web's Merge button.
+
 ### Stop hook instruction
 
 `agent.stop_hook_instruction` can return a reminder when a Stop event has no recognized stop reason and at least one status name is configured. For example, the instruction can ask the agent to summarize its result and set an appropriate status before stopping.

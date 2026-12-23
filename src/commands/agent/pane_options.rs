@@ -149,6 +149,7 @@ mod tests {
             kind: "review_pending".to_string(),
             note: "inspect the result".to_string(),
             set_at: None,
+            wait: None,
         });
 
         assert_eq!(
@@ -283,6 +284,7 @@ mod tests {
                 kind: "handoff_required".to_string(),
                 note: "continue elsewhere".to_string(),
                 set_at: None,
+                wait: None,
             });
         }
 

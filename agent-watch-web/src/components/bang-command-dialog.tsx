@@ -4,7 +4,7 @@ import { ConfirmDialog } from '#components/confirm-dialog'
 
 type BangCommandDialogProps = {
   open: boolean
-  commands: readonly string[]
+  command: string
   cwd: string
   running?: boolean
   mobile?: boolean
@@ -14,7 +14,7 @@ type BangCommandDialogProps = {
 
 export function BangCommandDialog({
   open,
-  commands,
+  command,
   cwd,
   running = false,
   mobile = false,
@@ -43,7 +43,7 @@ export function BangCommandDialog({
         </dd>
         <dt>Command</dt>
         <dd>
-          <pre>{commands.join('\n')}</pre>
+          <pre>{command}</pre>
         </dd>
       </dl>
     </ConfirmDialog>

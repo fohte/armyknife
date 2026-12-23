@@ -12,6 +12,7 @@ import {
 import { CollapsibleText } from '#components/collapsible-text'
 import { ConversationParentLink } from '#components/conversation-parent-link'
 import { FileDropIndicator } from '#components/file-drop-indicator'
+import { WithoutMarkdownCommands } from '#components/markdown-command-context'
 import { MarkdownMessage } from '#components/markdown-message'
 import type { EncodedAttachment } from '#components/use-attachments'
 import { useAttachments } from '#components/use-attachments'
@@ -32,6 +33,7 @@ type TodoCardProps = {
   resolution: 'completed' | 'rejected' | 'withdrawn' | null
   sessionEndedAt?: string
   now?: Date
+  presentation?: 'conversation' | 'pending'
   defaultComment?: string
   onResolve: (
     resolution: 'completed' | 'rejected',
@@ -93,10 +95,12 @@ export function TodoCard({
   resolution,
   sessionEndedAt,
   now,
+  presentation = 'conversation',
   defaultComment = '',
   onResolve,
   onFold,
 }: TodoCardProps) {
+  const isPending = presentation === 'pending'
   const [draftSessionId] = useState(() => sessionId ?? crypto.randomUUID())
   const conversationCardId = JSON.stringify([draftSessionId, 'todo', seq])
   const commentId = useId()
@@ -228,14 +232,18 @@ export function TodoCard({
             ? {}
             : { sourceSession, onSelectSession })}
         />
-        <h3>{title}</h3>
+        <h3>
+          <MarkdownMessage asTitle="link">{title}</MarkdownMessage>
+        </h3>
         {completionComment !== '' ? (
-          <MarkdownMessage
-            className="chat-todo-completed-comment"
-            {...(imageSources === undefined ? {} : { imageSources })}
-          >
-            {completionComment}
-          </MarkdownMessage>
+          <WithoutMarkdownCommands>
+            <MarkdownMessage
+              className="chat-todo-completed-comment"
+              {...(imageSources === undefined ? {} : { imageSources })}
+            >
+              {completionComment}
+            </MarkdownMessage>
+          </WithoutMarkdownCommands>
         ) : null}
         {resolution === null && canAttach ? (
           <AttachmentPreviewList attachments={attachmentState.attachments} />
@@ -244,7 +252,7 @@ export function TodoCard({
     )
   }
 
-  if (folded) {
+  if (folded && !isPending) {
     return (
       <article
         className="chat-todo-card chat-todo-card--folded"
@@ -275,10 +283,12 @@ export function TodoCard({
         >
           <span className="chat-todo-folded-label">
             <span>To-do · later</span>
-            {addedFolded ? <span> · added folded</span> : null}
+            {addedFolded ? <span> · set by the session</span> : null}
           </span>
           <span className="chat-todo-folded-title-row">
-            <strong className="chat-todo-folded-title">{title}</strong>
+            <strong className="chat-todo-folded-title">
+              <MarkdownMessage asTitle="still">{title}</MarkdownMessage>
+            </strong>
             <ChevronDown aria-hidden="true" className="chat-todo-chevron" />
           </span>
         </Button>
@@ -288,7 +298,7 @@ export function TodoCard({
 
   return (
     <article
-      className="chat-todo-card"
+      className={`chat-todo-card${isPending ? ' chat-todo-card--pending' : ''}`}
       aria-label="User task"
       aria-busy={
         isSubmitting ||
@@ -298,30 +308,36 @@ export function TodoCard({
       data-resolution="pending"
       data-mobile={isMobile ? 'true' : undefined}
     >
-      <header className="chat-todo-heading">
-        <TodoCardHeading
-          isMobile={isMobile}
-          status="pending"
-          {...(sourceSession === undefined
-            ? {}
-            : { sourceSession, onSelectSession })}
-        />
-        <Button
-          type="button"
-          variant="plain"
-          className="chat-todo-fold-button cursor-pointer"
-          aria-label="Fold this to-do"
-          title="Fold"
-          aria-expanded={true}
-          disabled={isFoldPending}
-          onClick={() => {
-            void foldTodo(true)
-          }}
-        >
-          <ChevronUp aria-hidden="true" />
-        </Button>
-      </header>
-      <h3>{title}</h3>
+      {isPending ? null : (
+        <>
+          <header className="chat-todo-heading">
+            <TodoCardHeading
+              isMobile={isMobile}
+              status="pending"
+              {...(sourceSession === undefined
+                ? {}
+                : { sourceSession, onSelectSession })}
+            />
+            <Button
+              type="button"
+              variant="plain"
+              className="chat-todo-fold-button cursor-pointer"
+              aria-label="Fold this to-do"
+              title="Fold"
+              aria-expanded={true}
+              disabled={isFoldPending}
+              onClick={() => {
+                void foldTodo(true)
+              }}
+            >
+              <ChevronUp aria-hidden="true" />
+            </Button>
+          </header>
+          <h3>
+            <MarkdownMessage asTitle="link">{title}</MarkdownMessage>
+          </h3>
+        </>
+      )}
       {detailContent !== null ? (
         <CollapsibleText
           className="chat-todo-detail"
@@ -331,7 +347,10 @@ export function TodoCard({
           {detailContent}
         </CollapsibleText>
       ) : null}
-      <label className="chat-todo-comment-label" htmlFor={commentId}>
+      <label
+        className={`chat-todo-comment-label${isPending ? ' pending-card-comment-label' : ''}`}
+        htmlFor={commentId}
+      >
         Comment (optional)
       </label>
       {!commentDraft.storageAvailable ? (
@@ -346,8 +365,10 @@ export function TodoCard({
         <textarea
           id={commentId}
           className="chat-todo-comment"
-          rows={2}
+          rows={isPending && !isMobile && comment === '' ? 1 : 2}
           value={comment}
+          {...(isPending ? { placeholder: 'Comment (optional)' } : {})}
+          aria-label={isPending ? 'Comment (optional)' : undefined}
           disabled={isSubmitting}
           onPaste={
             canAttach
@@ -406,6 +427,20 @@ export function TodoCard({
         >
           Reject
         </Button>
+        {isPending ? (
+          <Button
+            type="button"
+            variant="plain"
+            className="aw-button chat-todo-later"
+            aria-pressed={folded}
+            disabled={isFoldPending}
+            onClick={() => {
+              void foldTodo(!folded)
+            }}
+          >
+            {folded ? '✓ Later' : 'Later'}
+          </Button>
+        ) : null}
       </footer>
     </article>
   )

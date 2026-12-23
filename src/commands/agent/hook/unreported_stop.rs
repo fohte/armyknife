@@ -197,6 +197,7 @@ mod tests {
             kind: "finished_work".to_string(),
             note: "The sample work is complete.".to_string(),
             set_at: None,
+            wait: None,
         });
         if has_pending_work {
             session

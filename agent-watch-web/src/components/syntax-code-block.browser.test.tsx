@@ -88,8 +88,8 @@ it('copies the full code and returns the button to its ready state after 1.5 sec
   })
 
   expect(states).toEqual([
-    { clipboardCalls: [[code]], buttonText: '✓ Copied' },
-    { clipboardCalls: [[code]], buttonText: '✓ Copied' },
+    { clipboardCalls: [[code]], buttonText: 'Copied' },
+    { clipboardCalls: [[code]], buttonText: 'Copied' },
     { clipboardCalls: [[code]], buttonText: 'Copy' },
   ])
 })

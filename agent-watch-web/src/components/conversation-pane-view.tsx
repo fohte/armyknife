@@ -9,7 +9,6 @@ import {
   useOptionalAsyncActionFeedback,
 } from '#async-action-feedback'
 import { useAgentUsageContext } from '#components/agent-usage-context'
-import { ChildCritReviews } from '#components/child-crit-reviews'
 import { ConversationLinkMissingNotice } from '#components/conversation-link-missing-notice'
 import { ConversationPaneHeader } from '#components/conversation-pane-header'
 import type { ConversationPaneViewProps } from '#components/conversation-pane-view-props'
@@ -18,9 +17,12 @@ import { ConversationStatusBand } from '#components/conversation-status-band'
 import { ConversationTimeline } from '#components/conversation-timeline'
 import { FileDropIndicator } from '#components/file-drop-indicator'
 import { MessageComposer } from '#components/message-composer'
+import { PendingCards } from '#components/pending-cards'
 import { scrollToConversationStatusCard } from '#components/scroll-to-conversation-status-card'
+import { SessionInfoSheet } from '#components/session-info-sheet'
 import { SessionLinkElapsedSecondsContext } from '#components/session-link-elapsed-seconds'
 import { SessionUsageRow } from '#components/session-usage-row'
+import { SessionViewPanelStack } from '#components/session-view-panel-stack'
 import { useConversationLifecycleBand } from '#components/use-conversation-lifecycle-band'
 import { useConversationPaneComposer } from '#components/use-conversation-pane-composer'
 import { useConversationPaneInput } from '#components/use-conversation-pane-input'
@@ -52,6 +54,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     backgroundTasks = [],
     skills = [],
     actions,
+    actionsReady = true,
     actionsSettled = true,
     isResuming = false,
     openInTerminalStatus = null,
@@ -66,15 +69,20 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     onRewind,
     onOpenInTerminal,
     onSelectSession,
+    onOpenSessionTab,
     onReviewInCrit,
     onOpenDrafts,
     isMobile = false,
-    statusPanelOpen = false,
-    mobileStatusPanel = null,
+    sessionInfoOpen = false,
+    sessionInfo = null,
     pullRequestListTarget = null,
-    mobileWebUi = null,
+    sessionTabs = [],
+    activeSessionTabId = 'conversation',
+    visitedSessionTabIds = new Set(['conversation']),
+    sessionTabPanels = [],
+    onSessionTabChange = () => undefined,
     mobileUpdateNotice,
-    onToggleStatusPanel = () => undefined,
+    onToggleSessionInfo = () => undefined,
     onOpenTasks = () => undefined,
     fileDropActive = false,
     onBack,
@@ -101,6 +109,8 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
   const [mergeBandTarget, setMergeBandTarget] = useState<HTMLDivElement | null>(
     null,
   )
+  const [pendingCardEditing, setPendingCardEditing] = useState(false)
+  const [pendingCardsOpen, setPendingCardsOpen] = useState(false)
   const {
     activeIndex: mobileMessageActionsIndex,
     toggle: toggleMobileMessageActions,
@@ -165,7 +175,12 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     position: selectionReplyPosition,
     dismiss: dismissSelectionReply,
     reply: replyToSelection,
-  } = useConversationSelectionReply({ draft, isMobile, updateDraft })
+  } = useConversationSelectionReply({
+    draft,
+    isConversationTabActive: activeSessionTabId === 'conversation',
+    isMobile,
+    updateDraft,
+  })
   const {
     loadOlder,
     onScroll,
@@ -207,8 +222,6 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     activeTool,
     conversationMessageCount,
     conversationTimelineMessages,
-    descendantTimelineMessages,
-    hasUnansweredProposal,
     newerGapCount,
     newerTimelineMessages,
     statusBandState,
@@ -222,6 +235,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
     mobileMessageActionsIndex,
     onMobileMessageTap: toggleMobileMessageActions,
     onRewind: rewindMessage,
+    questionKeyboardActive: !pendingCardsOpen,
   })
   const returnToRequestCard = () => {
     scrollToConversationStatusCard(
@@ -289,14 +303,14 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
         vibeMode={vibeMode}
         actions={actions}
         isMobile={isMobile}
-        statusPanelOpen={statusPanelOpen}
+        sessionInfoOpen={sessionInfoOpen}
         backgroundTasks={backgroundTasks}
         openInTerminalStatus={openInTerminalStatus}
         isToday={isToday}
         onAction={onAction}
         onOpenInTerminal={openInTerminal}
         onSelectSession={selectLinkedSession}
-        onToggleStatusPanel={onToggleStatusPanel}
+        onToggleSessionInfo={onToggleSessionInfo}
         onOpenTasks={onOpenTasks}
         {...(onToggleToday === undefined ? {} : { onToggleToday })}
         {...(onBack === undefined ? {} : { onBack })}
@@ -311,153 +325,179 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
         {...(onSelectWorkType === undefined ? {} : { onSelectWorkType })}
       />
       {isMobile ? mobileUpdateNotice : null}
-
-      <div
-        className="conversation-timeline-area"
-        data-linked-message-missing={linkedMessageMissing ? 'true' : undefined}
+      <SessionViewPanelStack
+        tabs={sessionTabs}
+        activeTabId={activeSessionTabId}
+        visitedTabIds={visitedSessionTabIds}
+        panels={sessionTabPanels}
+        onSelect={onSessionTabChange}
+        aside={isMobile ? null : sessionInfo}
       >
-        {linkedMessageMissing ? (
-          <ConversationLinkMissingNotice
-            onDismiss={onDismissLinkedMessageMissing}
-          />
-        ) : null}
-        <ConversationTimeline
-          actions={actionFeedback?.actions ?? []}
-          hasActiveTool={activeTool != null}
-          hasOlderMessages={
-            linkedWindow
-              ? linkedWindowOlderCursor != null
-              : start > 0 || (epoch !== undefined && olderCursor != null)
+        <div
+          className="conversation-timeline-area"
+          data-linked-message-missing={
+            linkedMessageMissing ? 'true' : undefined
           }
-          loading={loading}
-          loadingOlder={loadingOlder}
+        >
+          {linkedMessageMissing ? (
+            <ConversationLinkMissingNotice
+              onDismiss={onDismissLinkedMessageMissing}
+            />
+          ) : null}
+          <ConversationTimeline
+            actions={actionFeedback?.actions ?? []}
+            hasActiveTool={activeTool != null}
+            hasOlderMessages={
+              linkedWindow
+                ? linkedWindowOlderCursor != null
+                : start > 0 || (epoch !== undefined && olderCursor != null)
+            }
+            loading={loading}
+            loadingOlder={loadingOlder}
+            isMobile={isMobile}
+            messageCount={conversationMessageCount}
+            messages={conversationTimelineMessages}
+            newerMessages={newerTimelineMessages}
+            gapCount={newerGapCount}
+            gapStart={linkedWindow ? latestStart : 0}
+            gapLoading={gapLoading}
+            {...(gapLoadingCount === undefined ? {} : { gapLoadingCount })}
+            onLoadNewer={onLoadNewer}
+            onLoadOlder={loadOlder}
+            onScroll={() => {
+              dismissSelectionReply()
+              onScroll()
+            }}
+            {...(linkedMessageMissing
+              ? { onUserScroll: onDismissLinkedMessageMissing }
+              : {})}
+            scrollRef={conversationScrollRef}
+            sessionId={session.id}
+            sessionTitle={session.title}
+            {...(onCommandExecuted === undefined ? {} : { onCommandExecuted })}
+            {...(onCommandStarted === undefined ? {} : { onCommandStarted })}
+            {...(actionFeedback === null
+              ? {}
+              : { actionHandlers: actionFeedback })}
+          />
+          {linkedWindow ? (
+            <Button
+              className="conversation-back-to-latest"
+              type="button"
+              variant="outline"
+              onClick={handleBackToLatest}
+            >
+              Back to latest ↓
+            </Button>
+          ) : null}
+        </div>
+
+        <div
+          className="conversation-merge-band-slot"
+          ref={setMergeBandTarget}
+        />
+        {lifecycleBand}
+        <PendingCards
+          session={session}
+          sessions={sessions}
+          cards={props.pendingDescendantCards ?? []}
+          {...(props.pendingCardOperationKeys === undefined
+            ? {}
+            : { pendingCardOperationKeys: props.pendingCardOperationKeys })}
+          requestedKey={props.requestedCardKey ?? null}
+          {...(props.onRequestedCardKeyHandled === undefined
+            ? {}
+            : { onRequestedKeyHandled: props.onRequestedCardKeyHandled })}
           isMobile={isMobile}
-          messageCount={conversationMessageCount}
-          messages={conversationTimelineMessages}
-          trailingMessages={descendantTimelineMessages}
-          newerMessages={newerTimelineMessages}
-          gapCount={newerGapCount}
-          gapStart={linkedWindow ? latestStart : 0}
-          gapLoading={gapLoading}
-          {...(gapLoadingCount === undefined ? {} : { gapLoadingCount })}
-          onLoadNewer={onLoadNewer}
-          onLoadOlder={loadOlder}
-          onScroll={() => {
-            dismissSelectionReply()
-            onScroll()
-          }}
-          {...(linkedMessageMissing
-            ? { onUserScroll: onDismissLinkedMessageMissing }
-            : {})}
-          scrollRef={conversationScrollRef}
-          sessionId={session.id}
-          sessionTitle={session.title}
+          hiddenReviews={isEnded || actions?.startup === 'stuck'}
+          onOpenChange={setPendingCardsOpen}
+          actions={actions}
+          actionsReady={actionsReady}
+          onAction={onAction}
+          onSelectSession={selectLinkedSession}
+          {...(onOpenSessionTab === undefined ? {} : { onOpenSessionTab })}
+          onCardEditingChange={setPendingCardEditing}
           {...(onCommandExecuted === undefined ? {} : { onCommandExecuted })}
           {...(onCommandStarted === undefined ? {} : { onCommandStarted })}
-          {...(actionFeedback === null
-            ? {}
-            : { actionHandlers: actionFeedback })}
         />
-        {linkedWindow ? (
-          <Button
-            className="conversation-back-to-latest"
-            type="button"
-            variant="outline"
-            onClick={handleBackToLatest}
-          >
-            Back to latest ↓
-          </Button>
+        {lifecycleBand === null ? (
+          <>
+            <ConversationStatusBand
+              state={statusBandState}
+              elapsedSeconds={session.elapsedSeconds}
+              sessionId={session.id}
+              activeTool={activeTool}
+              backgroundTasks={backgroundTasks}
+              isMobile={isMobile}
+              {...(onReviewInCrit === undefined ? {} : { onReviewInCrit })}
+              {...(onOpenDrafts === undefined ? {} : { onOpenDrafts })}
+              {...(statusBandState?.kind === 'question' ||
+              statusBandState?.kind === 'permission'
+                ? { onReturnToCard: returnToRequestCard }
+                : {})}
+            />
+
+            {!storageAvailable ? (
+              <p className="conversation-error" role="status">
+                Browser storage is unavailable. Drafts may not survive a page
+                reload.
+              </p>
+            ) : null}
+            {isMobile && pendingCardEditing ? null : (
+              <MessageComposer
+                draft={draft}
+                focusDraft={focusDraft}
+                focusRequestId={composerFocusRequestId}
+                onFocusRequestHandled={onComposerFocusRequestHandled}
+                actionsSettled={actionsSettled}
+                engine={session.engine}
+                skills={skills}
+                placeholder={
+                  session.pullRequest
+                    ? `Message PR ${String(session.pullRequest.number)}`
+                    : 'Message session'
+                }
+                disabled={actions?.message === false}
+                isSending={isSending}
+                isProcessingAttachments={isProcessingAttachments}
+                isMobile={isMobile}
+                canInterrupt={actions?.interrupt === true}
+                isInterrupting={isInterrupting || interruptPending}
+                attachments={attachments}
+                onDraftChange={updateDraft}
+                onKeyDown={onComposerKeyDown}
+                onPasteFiles={handlePasteFiles}
+                onRemoveAttachment={removeAttachment}
+                onSend={() => {
+                  void sendMessage()
+                }}
+                onInterrupt={() => {
+                  interrupt()
+                }}
+              />
+            )}
+          </>
         ) : null}
-      </div>
-
-      <div className="conversation-merge-band-slot" ref={setMergeBandTarget} />
-      {lifecycleBand}
-      <ChildCritReviews
-        // The header already uses the bare session ID as its sibling key.
-        key={`child-crit-reviews-${session.id}`}
-        sessionId={session.id}
-        sessions={sessions}
-        isMobile={isMobile}
-        hidden={isEnded || actions?.startup === 'stuck'}
-        onSelectSession={selectLinkedSession}
-      />
-      {lifecycleBand === null ? (
-        <>
-          <ConversationStatusBand
-            state={statusBandState}
-            elapsedSeconds={session.elapsedSeconds}
-            sessionId={session.id}
-            activeTool={activeTool}
-            backgroundTasks={backgroundTasks}
-            isMobile={isMobile}
-            {...(onReviewInCrit === undefined ? {} : { onReviewInCrit })}
-            {...(onOpenDrafts === undefined ? {} : { onOpenDrafts })}
-            {...(statusBandState?.kind === 'question' ||
-            statusBandState?.kind === 'permission'
-              ? { onReturnToCard: returnToRequestCard }
-              : {})}
-          />
-
-          {!storageAvailable ? (
-            <p className="conversation-error" role="status">
-              Browser storage is unavailable. Drafts may not survive a page
-              reload.
-            </p>
-          ) : null}
-          <MessageComposer
-            draft={draft}
-            focusDraft={focusDraft}
-            focusRequestId={composerFocusRequestId}
-            onFocusRequestHandled={onComposerFocusRequestHandled}
-            actionsSettled={actionsSettled}
-            engine={session.engine}
-            skills={skills}
-            placeholder={
-              hasUnansweredProposal
-                ? 'Choose an option above, or message the session'
-                : session.pullRequest
-                  ? `Message PR ${String(session.pullRequest.number)}`
-                  : 'Message session'
-            }
-            disabled={actions?.message === false}
-            isSending={isSending}
-            isProcessingAttachments={isProcessingAttachments}
-            isMobile={isMobile}
-            canInterrupt={actions?.interrupt === true}
-            isInterrupting={isInterrupting || interruptPending}
-            attachments={attachments}
-            onDraftChange={updateDraft}
-            onKeyDown={onComposerKeyDown}
-            onPasteFiles={handlePasteFiles}
-            onRemoveAttachment={removeAttachment}
-            onSend={() => {
-              void sendMessage()
-            }}
-            onInterrupt={() => {
-              interrupt()
-            }}
-          />
-        </>
-      ) : null}
-      {displayedError != null && displayedError !== '' ? (
-        <p className="conversation-error" role="alert">
-          {displayedError}
-        </p>
-      ) : null}
-      <SessionUsageRow
-        isMobile={isMobile}
-        skillModifiedAt={skillModifiedAt}
-        usage={sessionUsage}
-        workTypeStatus={workTypeStatus}
-      />
-      <ConversationSelectionReply
-        position={selectionReplyPosition}
-        onReply={replyToSelection}
-      />
-      {isMobile && mobileWebUi !== null ? (
-        <div className="mobile-session-status-overlay">{mobileWebUi}</div>
-      ) : isMobile && statusPanelOpen && mobileStatusPanel !== null ? (
-        <div className="mobile-session-status-overlay">{mobileStatusPanel}</div>
+        {displayedError != null && displayedError !== '' ? (
+          <p className="conversation-error" role="alert">
+            {displayedError}
+          </p>
+        ) : null}
+        <SessionUsageRow
+          isMobile={isMobile}
+          skillModifiedAt={skillModifiedAt}
+          usage={sessionUsage}
+          workTypeStatus={workTypeStatus}
+        />
+        <ConversationSelectionReply
+          position={selectionReplyPosition}
+          onReply={replyToSelection}
+        />
+      </SessionViewPanelStack>
+      {isMobile && sessionInfo !== null ? (
+        <SessionInfoSheet title={session.title} onClose={onToggleSessionInfo}>
+          {sessionInfo}
+        </SessionInfoSheet>
       ) : null}
     </section>
   )

@@ -1,22 +1,16 @@
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Utc};
 
 use super::ChatItem;
-use crate::commands::agent::proposal::{ProposalAnswer, ProposalBody};
+use super::items::is_pending_card;
+use crate::commands::agent::proposal::{ProposalAnswer, ProposalBody, ProposalOption};
 use crate::commands::agent::store::AgentProposal;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ProposalItem {
     pub(super) seq: i64,
     pub(super) created_at: DateTime<Utc>,
-    pub(super) resolved_at: Option<DateTime<Utc>>,
     pub(super) item: ChatItem,
-}
-
-impl ProposalItem {
-    pub(super) fn position_timestamp(&self) -> DateTime<Utc> {
-        self.resolved_at.unwrap_or(self.created_at)
-    }
 }
 
 pub(super) fn proposal_chat_item(proposal: &AgentProposal) -> Result<ProposalItem> {
@@ -31,7 +25,6 @@ pub(super) fn proposal_chat_item(proposal: &AgentProposal) -> Result<ProposalIte
     Ok(ProposalItem {
         seq: proposal.seq,
         created_at: proposal.created_at,
-        resolved_at: proposal.resolved_at,
         item: ChatItem::Proposal {
             seq: proposal.seq,
             title: body.title,
@@ -46,6 +39,36 @@ pub(super) fn proposal_chat_item(proposal: &AgentProposal) -> Result<ProposalIte
             ),
             comment: proposal.comment.clone(),
         },
+    })
+}
+
+/// What a reference to a proposal shows.
+pub(in crate::commands::agent::watch_web) struct ProposalSummary {
+    pub(in crate::commands::agent::watch_web) title: String,
+    pub(in crate::commands::agent::watch_web) options: Vec<ProposalOption>,
+    pub(in crate::commands::agent::watch_web) choice: Option<usize>,
+    pub(in crate::commands::agent::watch_web) waiting: bool,
+}
+
+pub(in crate::commands::agent::watch_web) fn proposal_summary(
+    proposal: &AgentProposal,
+) -> Result<ProposalSummary> {
+    let item = proposal_chat_item(proposal)?.item;
+    let waiting = is_pending_card(&item);
+    let ChatItem::Proposal {
+        title,
+        options,
+        answer,
+        ..
+    } = item
+    else {
+        bail!("proposal {} is not a proposal item", proposal.seq);
+    };
+    Ok(ProposalSummary {
+        title,
+        options,
+        choice: answer.and_then(|answer| answer.choice),
+        waiting,
     })
 }
 
@@ -132,7 +155,7 @@ mod tests {
     }
 
     #[test]
-    fn proposal_chat_item_preserves_resolution_time_for_timeline_placement() {
+    fn proposal_chat_item_keeps_creation_time_for_timeline_placement() {
         let proposal = AgentProposal {
             session_id: "fixture-session".to_string(),
             seq: 1,
@@ -152,7 +175,6 @@ mod tests {
             ProposalItem {
                 seq: 1,
                 created_at: timestamp("2026-06-01T12:01:00Z"),
-                resolved_at: Some(timestamp("2026-06-01T12:06:00Z")),
                 item: ChatItem::Proposal {
                     seq: 1,
                     title: "Choose a response".to_string(),

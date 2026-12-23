@@ -23,6 +23,7 @@ export function useConversationPaneScrolling(props: ConversationPaneViewProps) {
     linkedMessageLookupPending = false,
     linkedMessageLookupFailed = false,
     linkedMessage = null,
+    activeSessionTabId = 'conversation',
     loadingOlder = false,
     onLoadOlder = () => undefined,
     onPruneOldMessages = () => undefined,
@@ -67,6 +68,7 @@ export function useConversationPaneScrolling(props: ConversationPaneViewProps) {
     olderCursor: linkedWindow ? linkedWindowOlderCursor : olderCursor,
   })
   useConversationMessageHighlight({
+    sessionId: session.id,
     loading,
     linkedMessageLookupPending,
     linkedMessageLookupFailed,
@@ -81,10 +83,12 @@ export function useConversationPaneScrolling(props: ConversationPaneViewProps) {
     sessionId: session.id,
   })
   useConversationMessageKeyboardNavigation({
+    isConversationTabActive: activeSessionTabId === 'conversation',
     isMobile,
     scrollRef: conversationScroll.scrollRef,
   })
   useOwnMessageKeyboardNavigation({
+    isConversationTabActive: activeSessionTabId === 'conversation',
     isMobile,
     scrollRef: conversationScroll.scrollRef,
   })

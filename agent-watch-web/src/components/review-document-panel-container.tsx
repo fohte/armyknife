@@ -36,7 +36,6 @@ type ReviewDocumentPanelContainerProps = {
   isMobile: boolean
   onSelectDocument: (id: string) => void
   onOpenConflict: () => void
-  onOpenFocus: () => void
 }
 
 export function ReviewDocumentPanelContainer({
@@ -53,7 +52,6 @@ export function ReviewDocumentPanelContainer({
   isMobile,
   onSelectDocument,
   onOpenConflict,
-  onOpenFocus,
 }: ReviewDocumentPanelContainerProps) {
   const document = state.document
   const labelSuggestions = useReviewDocumentLabels(
@@ -183,7 +181,6 @@ export function ReviewDocumentPanelContainer({
           }
         })
       }}
-      onOpenFocus={onOpenFocus}
       onFrontmatterChange={(frontmatter) => {
         updateState((current) =>
           updateReviewDocumentFrontmatter(current, frontmatter),

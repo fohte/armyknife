@@ -4,24 +4,17 @@ import { filterInboxSessions, parseInboxFilterQuery } from '#inbox-filter'
 import {
   readSavedInboxViews,
   SAVED_INBOX_VIEWS_STORAGE_KEY,
-  type SavedInboxView,
+  type SavedInboxViewSummary,
   writeSavedInboxViews,
 } from '#saved-inbox-views'
 import type { Session } from '#types'
 
-type SavedViewNavItem = SavedInboxView & {
-  count: number
-  countTone: 'needs-action' | 'error' | null
-}
-
 export function useSavedInboxViews(
   sessions: readonly Session[],
   normalizedQuery: string,
-  isInbox: boolean,
   setError: (error: string | null) => void,
 ) {
   const [storageState, setStorageState] = useState(readSavedInboxViews)
-  const [selectedViewId, setSelectedViewId] = useState<string | null>(null)
   const [saveViewOpen, setSaveViewOpen] = useState(false)
   const [saveViewName, setSaveViewName] = useState('')
   const savedViews = storageState.views
@@ -32,7 +25,6 @@ export function useSavedInboxViews(
         return
       }
       setStorageState(readSavedInboxViews())
-      setSelectedViewId(null)
     }
     window.addEventListener('storage', onStorage)
     return () => {
@@ -40,7 +32,7 @@ export function useSavedInboxViews(
     }
   }, [])
 
-  const savedViewsForNav = useMemo<SavedViewNavItem[]>(
+  const savedViewSummaries = useMemo<SavedInboxViewSummary[]>(
     () =>
       savedViews.map((savedView) => {
         const matchingSessions = filterInboxSessions(
@@ -65,16 +57,6 @@ export function useSavedInboxViews(
       }),
     [savedViews, sessions],
   )
-  const activeSavedViewId = isInbox
-    ? (savedViews.find(
-        (savedView) =>
-          savedView.id === selectedViewId &&
-          savedView.query === normalizedQuery,
-      )?.id ??
-      savedViews.find((savedView) => savedView.query === normalizedQuery)?.id ??
-      null)
-    : null
-
   const saveView = useCallback(
     (name: string) => {
       const trimmedName = name.trim()
@@ -96,7 +78,6 @@ export function useSavedInboxViews(
         return
       }
       setStorageState({ views: nextViews, storageAvailable: true })
-      setSelectedViewId(savedView.id)
       setSaveViewName('')
       setSaveViewOpen(false)
       setError(null)
@@ -108,12 +89,12 @@ export function useSavedInboxViews(
     (id: string) => {
       const targetIndex = savedViews.findIndex((view) => view.id === id)
       const target = savedViews[targetIndex]
-      if (target === undefined) return
+      if (target === undefined) return false
 
       const current = readSavedInboxViews()
       if (!current.storageAvailable) {
         setError('Could not delete the view.')
-        return
+        return false
       }
       const occurrence = savedViews
         .slice(0, targetIndex)
@@ -126,18 +107,18 @@ export function useSavedInboxViews(
       const indexToDelete = matchingIndexes[occurrence]
       if (indexToDelete === undefined) {
         setStorageState(current)
-        return
+        return false
       }
       const nextViews = current.views
         .filter((_, index) => index !== indexToDelete)
         .map((view, index) => ({ ...view, id: String(index) }))
       if (!writeSavedInboxViews(nextViews)) {
         setError('Could not delete the view.')
-        return
+        return false
       }
       setStorageState({ views: nextViews, storageAvailable: true })
-      setSelectedViewId(null)
       setError(null)
+      return true
     },
     [savedViews, setError],
   )
@@ -146,7 +127,6 @@ export function useSavedInboxViews(
     (id: string) => {
       const savedView = savedViews.find((view) => view.id === id)
       if (savedView === undefined) return null
-      setSelectedViewId(id)
       setSaveViewOpen(false)
       return savedView.query
     },
@@ -154,13 +134,12 @@ export function useSavedInboxViews(
   )
 
   return {
-    activeSavedViewId,
     deleteView,
     saveView,
     saveViewName,
     saveViewOpen,
     savedViews,
-    savedViewsForNav,
+    savedViewSummaries,
     selectView,
     setSaveViewName,
     setSaveViewOpen,

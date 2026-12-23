@@ -2,7 +2,12 @@ use std::path::Path;
 
 use chrono::{DateTime, Utc};
 
-use super::super::{ChatItem, ToolGroupItem, ToolOperation};
+mod failure;
+pub(super) use failure::{
+    denial_title_from_output, denied_tool_result, failed_tool_result, last_script_error_body,
+};
+
+use super::super::{ChatItem, ToolFailure, ToolGroupItem, ToolOperation};
 
 #[derive(Clone, Default)]
 pub(in crate::commands::agent::watch_web::messages) struct ToolSummary {
@@ -16,24 +21,26 @@ pub(in crate::commands::agent::watch_web::messages) struct ToolSummary {
 }
 
 impl ToolSummary {
-    pub(super) fn record(
+    pub(super) fn record_failure(
         &mut self,
         name: &str,
         input: Option<&serde_json::Value>,
-        failed: bool,
+        failure: Option<ToolFailure>,
         started_at: Option<DateTime<Utc>>,
     ) {
         self.actions += 1;
         let operation = ToolOperation {
             tool: name.to_owned(),
             target: operation_target(name, input),
-            failed,
+            failed: failure.is_some(),
+            failure: failure.clone(),
         };
         self.push_group_item(
             ToolGroupItem::ToolUse {
                 tool: operation.tool.clone(),
                 target: operation.target.clone(),
                 failed: operation.failed,
+                failure: operation.failure.clone(),
             },
             started_at,
         );
@@ -59,6 +66,7 @@ impl ToolSummary {
                 tool: action.operation.tool.clone(),
                 target: action.operation.target.clone(),
                 failed: action.operation.failed,
+                failure: action.operation.failure.clone(),
             },
             action.started_at.or(record_timestamp),
         );
@@ -180,12 +188,17 @@ impl ToolSummary {
         } else {
             format!("{} · {failed_count} failed", summary_parts.join(separator))
         };
-        let operations = std::mem::take(&mut self.operations);
+        let mut operations = std::mem::take(&mut self.operations);
         let group_items = std::mem::take(&mut self.group_items);
-        if group_items
+        let has_thoughts = group_items
             .iter()
-            .any(|item| matches!(item, ToolGroupItem::Thinking { .. }))
-        {
+            .any(|item| matches!(item, ToolGroupItem::Thinking { .. }));
+        if has_thoughts {
+            // The same calls are represented in both arrays for thought groups.
+            // Keep result text in the rendered items only.
+            for operation in &mut operations {
+                operation.failure = None;
+            }
             items.push(ChatItem::ToolSummaryWithThinking {
                 summary,
                 operations,
@@ -221,7 +234,7 @@ impl CodexToolSummaryRecord {
 pub(super) fn codex_tool_summary_record(
     name: &str,
     detail: Option<&serde_json::Value>,
-    failed: bool,
+    failure: Option<ToolFailure>,
 ) -> CodexToolSummaryRecord {
     let tool = if matches!(name, "McpToolCall" | "mcpToolCall") {
         detail
@@ -235,7 +248,8 @@ pub(super) fn codex_tool_summary_record(
         operation: ToolOperation {
             tool: tool.to_owned(),
             target: operation_target(tool, detail),
-            failed,
+            failed: failure.is_some(),
+            failure,
         },
         edited_files: codex_edited_file_paths(name, detail),
         started_at: None,
@@ -364,11 +378,14 @@ pub(super) fn tool_target(name: &str, input: Option<&serde_json::Value>) -> Opti
 #[cfg(test)]
 mod tests {
     use chrono::{DateTime, Utc};
+    use indoc::indoc;
     use rstest::rstest;
     use serde_json::json;
 
     use super::{ToolSummary, operation_target};
-    use crate::commands::agent::watch_web::messages::{ChatItem, ToolGroupItem, ToolOperation};
+    use crate::commands::agent::watch_web::messages::{
+        ChatItem, ToolFailure, ToolGroupItem, ToolOperation,
+    };
 
     fn time(value: &str) -> DateTime<Utc> {
         value.parse().unwrap()
@@ -397,8 +414,8 @@ mod tests {
         #[case] expected: Option<&str>,
     ) {
         let mut summary = ToolSummary::default();
-        summary.record("Read", None, false, first.map(time));
-        summary.record("Grep", None, false, second.map(time));
+        summary.record_failure("Read", None, None, first.map(time));
+        summary.record_failure("Grep", None, None, second.map(time));
         let mut items = Vec::new();
 
         summary.flush_into(&mut items);
@@ -412,11 +429,13 @@ mod tests {
                         tool: "Read".to_string(),
                         target: None,
                         failed: false,
+                        failure: None,
                     },
                     ToolOperation {
                         tool: "Grep".to_string(),
                         target: None,
                         failed: false,
+                        failure: None,
                     },
                 ],
                 timestamp: expected.map(str::to_string),
@@ -433,7 +452,7 @@ mod tests {
             Some(time("2026-06-01T12:00:00Z")),
         );
         summary.take_pending_thinking();
-        summary.record("Read", None, false, Some(time("2026-06-01T12:05:00Z")));
+        summary.record_failure("Read", None, None, Some(time("2026-06-01T12:05:00Z")));
         let mut items = Vec::new();
 
         summary.flush_into(&mut items);
@@ -446,6 +465,7 @@ mod tests {
                     tool: "Read".to_string(),
                     target: None,
                     failed: false,
+                    failure: None,
                 }],
                 timestamp: Some("2026-06-01T12:05:00+00:00".to_string()),
             }]
@@ -455,7 +475,7 @@ mod tests {
     #[test]
     fn taking_trailing_thoughts_keeps_the_time_of_completed_tools() {
         let mut summary = ToolSummary::default();
-        summary.record("Read", None, false, Some(time("2026-06-01T12:00:00Z")));
+        summary.record_failure("Read", None, None, Some(time("2026-06-01T12:00:00Z")));
         summary.record_thinking(
             "Review the fixture.".to_string(),
             None,
@@ -474,6 +494,7 @@ mod tests {
                     tool: "Read".to_string(),
                     target: None,
                     failed: false,
+                    failure: None,
                 }],
                 timestamp: Some("2026-06-01T12:00:00+00:00".to_string()),
             }]
@@ -486,7 +507,7 @@ mod tests {
     fn summary_groups_repeated_tool_calls_by_count(#[case] count: usize, #[case] expected: &str) {
         let mut summary = ToolSummary::default();
         for _ in 0..count {
-            summary.record("Read", None, false, None);
+            summary.record_failure("Read", None, None, None);
         }
         let mut items = Vec::new();
 
@@ -501,6 +522,7 @@ mod tests {
                         tool: "Read".to_string(),
                         target: None,
                         failed: false,
+                        failure: None,
                     })
                     .collect(),
                 timestamp: None,
@@ -511,23 +533,28 @@ mod tests {
     #[test]
     fn summarizes_edited_files_tool_counts_and_failed_calls() {
         let mut summary = ToolSummary::default();
-        summary.record(
+        summary.record_failure(
             "Edit",
             Some(&json!({"file_path": "src/queue.rs"})),
-            false,
+            None,
             None,
         );
-        summary.record(
+        summary.record_failure(
             "Edit",
             Some(&json!({"file_path": "src/mod.rs"})),
-            false,
+            None,
             None,
         );
         for _ in 0..3 {
-            summary.record("Read", None, false, None);
+            summary.record_failure("Read", None, None, None);
         }
-        summary.record("Grep", None, false, None);
-        summary.record("Bash", None, true, None);
+        summary.record_failure("Grep", None, None, None);
+        summary.record_failure(
+            "Bash",
+            None,
+            Some(super::failed_tool_result(None, None)),
+            None,
+        );
         let mut items = Vec::new();
 
         summary.flush_into(&mut items);
@@ -541,36 +568,43 @@ mod tests {
                         tool: "Edit".to_string(),
                         target: Some("src/queue.rs".to_string()),
                         failed: false,
+                        failure: None,
                     },
                     ToolOperation {
                         tool: "Edit".to_string(),
                         target: Some("src/mod.rs".to_string()),
                         failed: false,
+                        failure: None,
                     },
                     ToolOperation {
                         tool: "Read".to_string(),
                         target: None,
                         failed: false,
+                        failure: None,
                     },
                     ToolOperation {
                         tool: "Read".to_string(),
                         target: None,
                         failed: false,
+                        failure: None,
                     },
                     ToolOperation {
                         tool: "Read".to_string(),
                         target: None,
                         failed: false,
+                        failure: None,
                     },
                     ToolOperation {
                         tool: "Grep".to_string(),
                         target: None,
                         failed: false,
+                        failure: None,
                     },
                     ToolOperation {
                         tool: "Bash".to_string(),
                         target: None,
                         failed: true,
+                        failure: Some(super::failed_tool_result(None, None)),
                     },
                 ],
                 timestamp: None,
@@ -581,10 +615,10 @@ mod tests {
     #[test]
     fn tool_failure_count_uses_operation_flags_instead_of_command_text() {
         let mut summary = ToolSummary::default();
-        summary.record(
+        summary.record_failure(
             "Bash",
             Some(&json!({"command": "printf 'failed'"})),
-            false,
+            None,
             None,
         );
         let mut items = Vec::new();
@@ -599,6 +633,7 @@ mod tests {
                     tool: "Bash".to_string(),
                     target: Some("printf 'failed'".to_string()),
                     failed: false,
+                    failure: None,
                 }],
                 timestamp: None,
             }],
@@ -646,7 +681,7 @@ mod tests {
     fn puts_thought_count_before_grouped_tool_activity() {
         let mut summary = ToolSummary::default();
         summary.record_thinking("Review the fictional request.".to_string(), None, None);
-        summary.record("Read", None, false, None);
+        summary.record_failure("Read", None, None, None);
         let mut items = Vec::new();
 
         summary.flush_into(&mut items);
@@ -659,6 +694,7 @@ mod tests {
                     tool: "Read".to_string(),
                     target: None,
                     failed: false,
+                    failure: None,
                 }],
                 items: vec![
                     ToolGroupItem::Thinking {
@@ -669,6 +705,56 @@ mod tests {
                         tool: "Read".to_string(),
                         target: None,
                         failed: false,
+                        failure: None,
+                    },
+                ],
+                timestamp: None,
+            }],
+        );
+    }
+
+    #[test]
+    fn keeps_failure_output_once_in_thought_group_items() {
+        let output = indoc! {"\
+            Exit code 3
+            fixture command failed"};
+        let failure = ToolFailure::Failed {
+            title: "Exit 3".to_string(),
+            reason: Some("fixture command failed".to_string()),
+            output: Some(output.to_string()),
+        };
+        let mut summary = ToolSummary::default();
+        summary.record_thinking("Review the fixture.".to_string(), None, None);
+        summary.record_failure(
+            "Bash",
+            Some(&json!({"command": "echo fixture"})),
+            Some(failure.clone()),
+            None,
+        );
+        let mut items = Vec::new();
+
+        summary.flush_into(&mut items);
+
+        assert_eq!(
+            items,
+            vec![ChatItem::ToolSummaryWithThinking {
+                summary: "Thought ×1 · Bash ×1 · 1 failed".to_string(),
+                operations: vec![ToolOperation {
+                    tool: "Bash".to_string(),
+                    target: Some("echo fixture".to_string()),
+                    failed: true,
+                    failure: None,
+                }],
+                items: vec![
+                    ToolGroupItem::Thinking {
+                        text: "Review the fixture.".to_string(),
+                        thinking_duration_ms: None,
+                    },
+                    ToolGroupItem::ToolUse {
+                        tool: "Bash".to_string(),
+                        target: Some("echo fixture".to_string()),
+                        failed: true,
+                        failure: Some(failure),
                     },
                 ],
                 timestamp: None,

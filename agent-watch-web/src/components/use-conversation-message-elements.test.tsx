@@ -73,7 +73,7 @@ function MessageImageSourceProbe({
   onSnapshot({
     indices: conversation.conversationMessageIndices,
     imageSources: conversation.elements.map(
-      (element) => element.props.imageSources ?? null,
+      (element) => element?.props.imageSources ?? null,
     ),
   })
   return null
@@ -128,11 +128,11 @@ function UndeliveredMessageGroupingProbe({
 
   onSnapshot(
     conversation.elements.map((element) => ({
-      state: element.props.undelivered?.state ?? 'no',
-      count: element.props.undelivered?.count ?? null,
-      messageIds: element.props.undelivered?.messageIds ?? [],
-      actionsReady: element.props.undelivered?.actionsReady ?? null,
-      canResume: element.props.undelivered?.canResume ?? null,
+      state: element?.props.undelivered?.state ?? 'no',
+      count: element?.props.undelivered?.count ?? null,
+      messageIds: element?.props.undelivered?.messageIds ?? [],
+      actionsReady: element?.props.undelivered?.actionsReady ?? null,
+      canResume: element?.props.undelivered?.canResume ?? null,
     })),
   )
   return null

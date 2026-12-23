@@ -381,6 +381,7 @@ mod tests {
             kind: kind.to_string(),
             note: "sample note".to_string(),
             set_at: None,
+            wait: None,
         });
         session
     }
@@ -707,6 +708,7 @@ mod tests {
             kind: kind.to_string(),
             note: "sample note".to_string(),
             set_at: None,
+            wait: None,
         });
         if has_bg_task {
             session.pending_bg_task_ids.insert("bg-1".to_string());

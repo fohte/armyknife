@@ -1,5 +1,6 @@
-//! GitHub Event Streams subscriptions to the open pull requests that idle
-//! sessions wait on, one for each pull request.
+//! GitHub Event Streams subscriptions to the pull requests that idle sessions
+//! wait on, one for each pull request. A session waits on one for a pass, which
+//! is run when the pull request changes.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -11,13 +12,14 @@ use tokio::task::JoinHandle;
 use tracing::Instrument;
 
 use super::Event;
+use super::jobs::Pass;
 use crate::commands::agent::store;
 use crate::infra::github::{GitHubClient, StreamEvent};
 
 struct Watch {
     /// Tells it from the other watches the same pull request has had.
     generation: u64,
-    session_ids: BTreeSet<String>,
+    watchers: BTreeSet<(Pass, String)>,
     /// Dropping it ends `task`, which then deletes the subscription.
     cancel: Option<oneshot::Sender<()>>,
     task: JoinHandle<()>,
@@ -42,22 +44,29 @@ impl Subscriptions {
         }
     }
 
-    /// Has the session wait on the pull request at `url`, subscribing to it
-    /// unless that is done already.
-    pub(super) fn watch(&mut self, client: &'static GitHubClient, session_id: &str, url: &str) {
+    /// Has the session wait on the pull request at `url` for `pass`, subscribing
+    /// to it unless that is done already.
+    pub(super) fn watch(
+        &mut self,
+        client: &'static GitHubClient,
+        pass: Pass,
+        session_id: &str,
+        url: &str,
+    ) {
+        let watcher = (pass, session_id.to_string());
         if let Some(watch) = self.watches.get_mut(url)
             && watch.cancel.is_some()
             && !watch.task.is_finished()
         {
-            watch.session_ids.insert(session_id.to_string());
+            watch.watchers.insert(watcher);
             return;
         }
         // One that failed or is being cancelled is replaced.
-        let (mut session_ids, previous) = match self.watches.remove(url) {
-            Some(watch) => (watch.session_ids, Some(watch.task)),
+        let (mut watchers, previous) = match self.watches.remove(url) {
+            Some(watch) => (watch.watchers, Some(watch.task)),
             None => (BTreeSet::new(), None),
         };
-        session_ids.insert(session_id.to_string());
+        watchers.insert(watcher);
         self.generation += 1;
         let (cancel, cancelled) = oneshot::channel();
         let task = tokio::spawn(
@@ -74,18 +83,19 @@ impl Subscriptions {
         );
         let watch = Watch {
             generation: self.generation,
-            session_ids,
+            watchers,
             cancel: Some(cancel),
             task,
         };
         self.watches.insert(url.to_string(), watch);
     }
 
-    /// Stops the session waiting, and unsubscribes from a pull request that no
-    /// session waits on any more.
-    pub(super) fn unwatch(&mut self, session_id: &str) {
-        for watch in self.watches.values_mut() {
-            if watch.session_ids.remove(session_id) && watch.session_ids.is_empty() {
+    /// Stops the session waiting for `pass` on the pull requests other than
+    /// `kept`, and unsubscribes from those that nothing waits on any more.
+    pub(super) fn unwatch_except(&mut self, pass: Pass, session_id: &str, kept: &[String]) {
+        let watcher = (pass, session_id.to_string());
+        for (url, watch) in &mut self.watches {
+            if !kept.contains(url) && watch.watchers.remove(&watcher) && watch.watchers.is_empty() {
                 watch.cancel = None;
             }
         }
@@ -95,16 +105,17 @@ impl Subscriptions {
             .retain(|_, watch| watch.cancel.is_some() || !watch.task.is_finished());
     }
 
-    pub(super) fn sessions_of(&self, url: &str) -> Vec<String> {
-        self.watches.get(url).map_or_else(Vec::new, |watch| {
-            watch.session_ids.iter().cloned().collect()
-        })
+    /// What waits on the pull request at `url`.
+    pub(super) fn watchers_of(&self, url: &str) -> Vec<(Pass, String)> {
+        self.watches
+            .get(url)
+            .map_or_else(Vec::new, |watch| watch.watchers.iter().cloned().collect())
     }
 
-    /// Drops the pull request whose subscription GitHub ended, and returns the
-    /// sessions that waited on it. Does nothing when another watch has replaced
-    /// the one of `generation`.
-    pub(super) fn end(&mut self, url: &str, generation: u64) -> BTreeSet<String> {
+    /// Drops the pull request whose subscription GitHub ended, and returns what
+    /// waited on it. Does nothing when another watch has replaced the one of
+    /// `generation`.
+    pub(super) fn end(&mut self, url: &str, generation: u64) -> BTreeSet<(Pass, String)> {
         if self
             .watches
             .get(url)
@@ -114,7 +125,7 @@ impl Subscriptions {
         }
         self.watches
             .remove(url)
-            .map_or_else(BTreeSet::new, |watch| watch.session_ids)
+            .map_or_else(BTreeSet::new, |watch| watch.watchers)
     }
 }
 
@@ -382,7 +393,7 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
-    async fn sessions_share_a_subscription_that_is_deleted_with_the_last_of_them(harness: Harness) {
+    async fn waits_share_a_subscription_that_is_deleted_with_the_last_of_them(harness: Harness) {
         let Harness {
             sessions_dir,
             mut received,
@@ -400,13 +411,14 @@ mod tests {
         .await;
         let client = client_for(&server);
 
-        subscriptions.watch(client, "fixture-first", PR_URL);
-        subscriptions.watch(client, "fixture-second", PR_URL);
+        subscriptions.watch(client, Pass::MergedClose, "fixture-first", PR_URL);
+        subscriptions.watch(client, Pass::WaitCheck, "fixture-first", PR_URL);
         let reported = [receive(&mut received).await, receive(&mut received).await];
         let recorded = records(&sessions_dir);
-        subscriptions.unwatch("fixture-first");
-        let waiting = subscriptions.sessions_of(PR_URL);
-        subscriptions.unwatch("fixture-second");
+        subscriptions.unwatch_except(Pass::MergedClose, "fixture-first", &[]);
+        subscriptions.unwatch_except(Pass::WaitCheck, "fixture-first", &[PR_URL.to_string()]);
+        let waiting = subscriptions.watchers_of(PR_URL);
+        subscriptions.unwatch_except(Pass::WaitCheck, "fixture-first", &[]);
         settle(&mut subscriptions).await;
 
         assert_eq!(
@@ -420,7 +432,7 @@ mod tests {
             (
                 [check(), check()],
                 vec!["sub_1".to_string()],
-                vec!["fixture-second".to_string()],
+                vec![(Pass::WaitCheck, "fixture-first".to_string())],
                 vec![
                     "POST /event-subscriptions".to_string(),
                     "DELETE /event-subscriptions/sub_1".to_string(),
@@ -452,7 +464,12 @@ mod tests {
         } = harness;
         let server = mock_github(created(), first_stream, ResponseTemplate::new(404)).await;
 
-        subscriptions.watch(client_for(&server), "fixture-first", PR_URL);
+        subscriptions.watch(
+            client_for(&server),
+            Pass::MergedClose,
+            "fixture-first",
+            PR_URL,
+        );
         let reported = [receive(&mut received).await, receive(&mut received).await];
         settle(&mut subscriptions).await;
 
@@ -502,7 +519,7 @@ mod tests {
         let client = client_for(&server);
 
         for _ in 0..2 {
-            subscriptions.watch(client, "fixture-first", PR_URL);
+            subscriptions.watch(client, Pass::MergedClose, "fixture-first", PR_URL);
             settle(&mut subscriptions).await;
         }
 
@@ -521,14 +538,17 @@ mod tests {
         } = harness;
         let server = mock_github(ResponseTemplate::new(422), sse(""), sse("")).await;
         let client = client_for(&server);
-        subscriptions.watch(client, "fixture-first", PR_URL);
+        subscriptions.watch(client, Pass::MergedClose, "fixture-first", PR_URL);
         settle(&mut subscriptions).await;
 
-        subscriptions.watch(client, "fixture-second", PR_URL);
+        subscriptions.watch(client, Pass::MergedClose, "fixture-second", PR_URL);
 
         assert_eq!(
-            subscriptions.sessions_of(PR_URL),
-            vec!["fixture-first".to_string(), "fixture-second".to_string()],
+            subscriptions.watchers_of(PR_URL),
+            vec![
+                (Pass::MergedClose, "fixture-first".to_string()),
+                (Pass::MergedClose, "fixture-second".to_string()),
+            ],
         );
     }
 
@@ -546,10 +566,15 @@ mod tests {
             .with_priority(1)
             .mount(&server)
             .await;
-        subscriptions.watch(client_for(&server), "fixture-first", PR_URL);
+        subscriptions.watch(
+            client_for(&server),
+            Pass::MergedClose,
+            "fixture-first",
+            PR_URL,
+        );
         receive(&mut received).await;
 
-        subscriptions.unwatch("fixture-first");
+        subscriptions.unwatch_except(Pass::MergedClose, "fixture-first", &[]);
         settle(&mut subscriptions).await;
 
         assert_eq!(records(&sessions_dir), vec!["sub_1".to_string()]);
@@ -582,11 +607,11 @@ mod tests {
             .mount(&server)
             .await;
         let client = client_for(&server);
-        subscriptions.watch(client, "fixture-first", PR_URL);
+        subscriptions.watch(client, Pass::MergedClose, "fixture-first", PR_URL);
         receive(&mut received).await;
 
-        subscriptions.unwatch("fixture-first");
-        subscriptions.watch(client, "fixture-first", PR_URL);
+        subscriptions.unwatch_except(Pass::MergedClose, "fixture-first", &[]);
+        subscriptions.watch(client, Pass::MergedClose, "fixture-first", PR_URL);
         let reported = receive(&mut received).await;
 
         // The first one is still recorded unless its deletion was waited for.
@@ -605,7 +630,7 @@ mod tests {
         let server = mock_github(ResponseTemplate::new(422), sse(""), sse("")).await;
         let client = client_for(&server);
         for _ in 0..2 {
-            subscriptions.watch(client, "fixture-first", PR_URL);
+            subscriptions.watch(client, Pass::MergedClose, "fixture-first", PR_URL);
             settle(&mut subscriptions).await;
         }
 
@@ -613,7 +638,7 @@ mod tests {
             [subscriptions.end(PR_URL, 1), subscriptions.end(PR_URL, 2)],
             [
                 BTreeSet::new(),
-                BTreeSet::from(["fixture-first".to_string()])
+                BTreeSet::from([(Pass::MergedClose, "fixture-first".to_string())])
             ],
         );
     }
@@ -625,12 +650,17 @@ mod tests {
             mut subscriptions, ..
         } = harness;
         let server = mock_github(created(), sse(""), sse("")).await;
-        subscriptions.watch(client_for(&server), "fixture-first", PR_URL);
-        subscriptions.unwatch("fixture-first");
+        subscriptions.watch(
+            client_for(&server),
+            Pass::MergedClose,
+            "fixture-first",
+            PR_URL,
+        );
+        subscriptions.unwatch_except(Pass::MergedClose, "fixture-first", &[]);
         settle(&mut subscriptions).await;
 
         // Any session leaving clears out what has finished since.
-        subscriptions.unwatch("fixture-second");
+        subscriptions.unwatch_except(Pass::MergedClose, "fixture-second", &[]);
 
         assert_eq!(subscriptions.watches.len(), 0);
     }

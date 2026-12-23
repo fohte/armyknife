@@ -8,6 +8,7 @@ import type {
 } from '#components/command-result-message'
 import { EndedQuestionCard } from '#components/ended-question-card'
 import { FileAttachmentCard } from '#components/file-attachment-card'
+import { WithoutMarkdownCommands } from '#components/markdown-command-context'
 import { MarkdownMessage } from '#components/markdown-message'
 import { MessageActions } from '#components/message-actions'
 import { formatMessageTime } from '#components/message-time'
@@ -90,6 +91,7 @@ export type ConversationMessageRowProps = {
   actionsReady: boolean
   isMobile: boolean
   message: ChatItem
+  cardPresentation?: 'conversation' | 'pending'
   imageSources?: Readonly<Record<string, string | null>>
   pendingAction: PendingPermissionActionState
   openInTerminalStatus: OpenInTerminalStatus
@@ -113,17 +115,37 @@ export type ConversationMessageRowProps = {
   sessionEngine: Session['engine']
   sessionId?: string
   now?: Date
+  questionKeyboardActive?: boolean
   messageActionsOpen?: boolean
   messageActionsIndex?: number
   onMobileMessageTap?: (index: number | null) => void
   undelivered?: UndeliveredMessageProps
 }
 
-export function renderConversationMessage({
+// Commands can be run only from what the agent says and the cards it asks the
+// user with.
+export function renderConversationMessage(
+  props: ConversationMessageRowProps,
+): ReactNode {
+  const content = renderMessageContent(props)
+  switch (props.message.type) {
+    case 'assistant':
+    case 'narration':
+    case 'question':
+    case 'proposal':
+    case 'todo':
+      return content
+    default:
+      return <WithoutMarkdownCommands>{content}</WithoutMarkdownCommands>
+  }
+}
+
+function renderMessageContent({
   actions,
   actionsReady,
   isMobile,
   message,
+  cardPresentation = 'conversation',
   imageSources,
   conversationIndex,
   pendingAction,
@@ -137,6 +159,7 @@ export function renderConversationMessage({
   sessionEngine,
   sessionId,
   now,
+  questionKeyboardActive = true,
   messageActionsOpen = false,
   messageActionsIndex,
   onMobileMessageTap,
@@ -299,6 +322,7 @@ export function renderConversationMessage({
           : { requestId: message.requestId })}
         questions={message.questions}
         canAnswer={canAnswer}
+        keyboardActive={questionKeyboardActive}
         isMobile={isMobile}
         showTerminalFallback={unanswered && actionsReady && !canAnswer}
         canOpenInTerminal={actions?.openInTerminal === true}
@@ -337,6 +361,7 @@ export function renderConversationMessage({
         {...(now === undefined ? {} : { now })}
         {...(imageSources === undefined ? {} : { imageSources })}
         isMobile={isMobile}
+        presentation={cardPresentation}
         onAnswer={(answer, attachments) =>
           onAction(
             `proposals/${String(message.seq)}/answer`,
@@ -365,6 +390,7 @@ export function renderConversationMessage({
         seq={message.seq}
         {...(cardSessionId === undefined ? {} : { sessionId: cardSessionId })}
         isMobile={isMobile}
+        presentation={cardPresentation}
         {...(message.sourceSession === undefined
           ? {}
           : {

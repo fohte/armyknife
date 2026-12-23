@@ -30,11 +30,15 @@ import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { formatMessageTime } from '#components/message-time'
 import { SessionConversationCacheProvider } from '#components/session-conversation-cache'
 import { UNTITLED_SESSION_TITLE } from '#components/session-heading'
-import { SessionStatusPanel } from '#components/session-status-panel'
 import { clearSessionAttachments } from '#components/use-composer-message'
 import { useConversationMessageHighlight } from '#components/use-conversation-message-highlight'
+import { useConversationPaneActionsData } from '#components/use-conversation-pane-actions-data'
 import { useConversationPaneResumeRetry } from '#components/use-conversation-pane-resume-retry'
-import { useConversationStatusPanel } from '#components/use-conversation-status-panel'
+import { useConversationPanels } from '#components/use-conversation-panels'
+import {
+  createReferencedItemStores,
+  ReferencedItemsContext,
+} from '#referenced-items'
 import { useSessionLinkTargets } from '#session-link-targets'
 import {
   SessionOperationProvider,
@@ -43,7 +47,8 @@ import {
 import type {
   BackgroundTask,
   ChatItem,
-  PendingDescendantCard,
+  ConversationResponse,
+  PendingCard,
   RewindMode,
   Session,
   SessionActions,
@@ -131,6 +136,115 @@ const actions: SessionActions = {
   openInTerminal: true,
   rewind: false,
 }
+
+it('does not confirm pending operations from another session during an actions refresh', async () => {
+  const foreignSessionId = 'other-session'
+  const pendingOperations = [
+    {
+      id: 1,
+      operation: {
+        type: 'permission',
+        sessionId: foreignSessionId,
+        action: 'approve',
+        requestId: 'foreign-permission',
+      },
+      status: 'sent',
+    },
+    {
+      id: 2,
+      operation: {
+        type: 'answer',
+        sessionId: foreignSessionId,
+        requestId: 'foreign-question',
+        answers: { 'Which option?': 'First option' },
+      },
+      status: 'sent',
+    },
+    {
+      id: 3,
+      operation: {
+        type: 'proposal_answer',
+        sessionId: foreignSessionId,
+        seq: 5,
+        choice: 0,
+        comment: null,
+      },
+      status: 'sent',
+    },
+    {
+      id: 4,
+      operation: {
+        type: 'todo_resolve',
+        sessionId: foreignSessionId,
+        seq: 6,
+        resolution: 'completed',
+        comment: null,
+      },
+      status: 'sent',
+    },
+  ] satisfies ReturnType<typeof useSessionOperations>['pendingOperations']
+  const emptyConversation: ConversationResponse = {
+    messages: [],
+    backgroundTasks: [],
+    start: 0,
+    total: 0,
+    hasUnansweredProposal: false,
+    activeQuestionIndex: null,
+  }
+  const fetcher = vi.fn<typeof fetch>(() =>
+    Promise.resolve(jsonResponse(actions)),
+  )
+  const confirm = vi.fn<ReturnType<typeof useSessionOperations>['confirm']>()
+  const refreshFinished = vi.fn()
+  const setError = vi.fn<(message: string | null) => void>()
+  vi.stubGlobal('fetch', fetcher)
+
+  function ActionsRefreshHarness() {
+    const currentSessionId = useRef(session.id)
+    const conversationRef = useRef(emptyConversation)
+    const messageError = useRef<string | null>(null)
+    const { refreshActions } = useConversationPaneActionsData({
+      sessionId: session.id,
+      currentSessionId,
+      conversationRef,
+      pendingOperations,
+      messageError,
+      confirm,
+      setError,
+    })
+    useEffect(() => {
+      void refreshActions().then(refreshFinished)
+    }, [refreshActions])
+    return null
+  }
+
+  root = createRoot(container)
+  act(() => {
+    root?.render(<ActionsRefreshHarness />)
+  })
+  const refreshCompleted = await waitForState(
+    () => refreshFinished.mock.calls.length === 1,
+  )
+  if (!refreshCompleted)
+    throw new Error('Expected the actions refresh to finish')
+
+  function getRefreshResult() {
+    return {
+      requests: fetcher.mock.calls.map(([input, init]) => ({
+        url: requestUrl(input),
+        method: init?.method ?? 'GET',
+      })),
+      confirmedOperations: confirm.mock.calls.map(([operation]) => ({
+        type: operation.type,
+        sessionId: operation.sessionId,
+      })),
+    }
+  }
+  expect(getRefreshResult()).toEqual({
+    requests: [{ url: '/api/sessions/sample-session/actions', method: 'GET' }],
+    confirmedOperations: [],
+  })
+})
 
 it('retries a stuck resume through the session operation and Activity flow', async () => {
   let startup: 'stuck' | 'pending' = 'stuck'
@@ -413,7 +527,7 @@ function messagesResponse(
     hasUnansweredProposal?: boolean
     activeQuestionIndex?: number | null
     messageImageSources?: Record<string, Record<string, string | null>>
-    pendingDescendantCards?: PendingDescendantCard[]
+    pendingDescendantCards?: PendingCard[]
   } = { start: 0, total: messages.length },
 ) {
   const activeQuestionIndex = messages.findLastIndex(
@@ -539,21 +653,24 @@ function requireElement<T extends Element>(element: T | null): T {
 function LinkedMessageHighlightHarness({
   messages,
   onConsumed,
+  linkedMessageId = 'fixture-linked-message',
   linkedMessageLookupFailed = false,
   linkedMessageLookupPending = false,
 }: {
   messages: readonly ChatItem[]
   onConsumed: () => void
+  linkedMessageId?: string
   linkedMessageLookupFailed?: boolean
   linkedMessageLookupPending?: boolean
 }) {
   const scrollRef = useRef<HTMLDivElement>(null)
   useConversationMessageHighlight({
+    sessionId: 'fixture-session',
     loading: false,
     linkedMessageLookupFailed,
     linkedMessageLookupPending,
     linkedMessage: {
-      id: 'fixture-linked-message',
+      id: linkedMessageId,
       onConsumed,
     },
     messages,
@@ -564,6 +681,15 @@ function LinkedMessageHighlightHarness({
       {messages.map((message) =>
         'id' in message ? (
           <article key={message.id} data-message-id={message.id} />
+        ) : message.type === 'todo' ? (
+          <article
+            key={message.seq}
+            data-conversation-card-id={JSON.stringify([
+              'fixture-session',
+              'todo',
+              message.seq,
+            ])}
+          />
         ) : null,
       )}
     </div>
@@ -675,6 +801,45 @@ function mockScrollDimensions(
   }
 }
 
+function mockConversationChildRects(scroll: HTMLDivElement) {
+  const originalGetBoundingClientRect: (this: HTMLElement) => DOMRect =
+    Reflect.get(HTMLElement.prototype, 'getBoundingClientRect')
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+    function (this: HTMLElement) {
+      if (this === scroll) return new DOMRect(0, 0, 900, 100)
+      const index = Array.from(scroll.children).indexOf(this)
+      return index >= 0
+        ? new DOMRect(0, 24 + index * 74 - scroll.scrollTop, 900, 60)
+        : Reflect.apply(originalGetBoundingClientRect, this, [])
+    },
+  )
+}
+
+function mockAssistantMessageLayout(scroll: HTMLDivElement) {
+  Object.defineProperties(scroll, {
+    scrollHeight: {
+      configurable: true,
+      get: () =>
+        100 + container.querySelectorAll('.chat-assistant-message').length * 40,
+    },
+    clientHeight: { configurable: true, value: 100 },
+    scrollTop: { configurable: true, writable: true, value: 0 },
+  })
+  const originalGetBoundingClientRect: (this: HTMLElement) => DOMRect =
+    Reflect.get(HTMLElement.prototype, 'getBoundingClientRect')
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+    function (this: HTMLElement) {
+      if (this === scroll) return new DOMRect(0, 0, 900, 100)
+      const index = Array.from(
+        container.querySelectorAll('.chat-assistant-message'),
+      ).indexOf(this)
+      return index >= 0
+        ? new DOMRect(0, 24 + index * 40 - scroll.scrollTop, 900, 40)
+        : Reflect.apply(originalGetBoundingClientRect, this, [])
+    },
+  )
+}
+
 function scrollToPosition(scroll: HTMLDivElement, scrollTop: number) {
   act(() => {
     scroll.scrollTop = scrollTop
@@ -709,6 +874,18 @@ async function waitForState(condition: () => boolean) {
     })
   }
   return condition()
+}
+
+async function openPendingCards() {
+  const rowReady = await waitForState(
+    () => container.querySelector('.pending-card-row-trigger') !== null,
+  )
+  if (!rowReady) throw new Error('Expected a pending card row')
+  await userEvent.click(
+    requireElement(
+      container.querySelector<HTMLButtonElement>('.pending-card-row-trigger'),
+    ),
+  )
 }
 
 async function waitForMessagePage(
@@ -772,14 +949,13 @@ function renderView(
   isMobile = false,
   viewBackgroundTasks: readonly BackgroundTask[] = [],
   viewSessions: readonly Session[] = [],
-  statusPanelOpen = false,
-  onToggleStatusPanel?: () => void,
+  sessionInfoOpen = false,
+  onToggleSessionInfo?: () => void,
   pendingPermissionAction?: PendingPermissionAction | null,
   today: {
     isToday: boolean
     onToggleToday: (isToday: boolean) => void
   } = { isToday: false, onToggleToday: () => undefined },
-  mobileStatusPanel?: ReactNode,
   onRewind?: (
     messageId: string,
     mode: RewindMode,
@@ -817,11 +993,10 @@ function renderView(
           isMobile={isMobile}
           isToday={today.isToday}
           onToggleToday={today.onToggleToday}
-          statusPanelOpen={statusPanelOpen}
-          mobileStatusPanel={mobileStatusPanel}
-          {...(onToggleStatusPanel === undefined
+          sessionInfoOpen={sessionInfoOpen}
+          {...(onToggleSessionInfo === undefined
             ? {}
-            : { onToggleStatusPanel })}
+            : { onToggleSessionInfo })}
         />
       </SessionLinkContextHarness>,
     )
@@ -1436,6 +1611,7 @@ function renderConversationMessages(
   messages: readonly ChatItem[],
   start: number,
   isMobile = false,
+  loadingOlder = false,
 ) {
   root ??= createRoot(container)
   act(() => {
@@ -1446,6 +1622,7 @@ function renderConversationMessages(
         start={start}
         actions={actions}
         loading={false}
+        loadingOlder={loadingOlder}
         error={null}
         onAction={() => Promise.resolve(true)}
         onSelectSession={() => undefined}
@@ -1545,7 +1722,7 @@ function renderInboxPanes(
           sessionRefreshRevisions={sessionRefreshRevisions}
           isMobile={false}
           showMobileConversation={false}
-          statusPanelOpen
+          sessionInfoOpen
           onBack={() => undefined}
           onLater={() => undefined}
           onCloseSession={() => undefined}
@@ -1908,7 +2085,7 @@ it.each([
   { description: 'desktop', isMobile: false },
   { description: 'mobile', isMobile: true },
 ])(
-  'opens the Tasks tab from the header count on $description',
+  'opens the Tasks section from the header count on $description',
   async ({ isMobile }) => {
     const primaryTask: SessionTask = {
       id: 'fixture-primary-task',
@@ -1932,6 +2109,15 @@ it.each([
       ...session,
       task: primaryTask,
       tasks: [primaryTask, secondaryTask],
+      pullRequest: {
+        number: 42,
+        state: 'Open',
+        owner: 'example-org',
+        repo: 'example-project',
+        ciState: 'Successful',
+        headSha: 'fixture-head-sha',
+        isCurrentBranch: true,
+      },
     }
     vi.stubGlobal(
       'fetch',
@@ -1949,7 +2135,7 @@ it.each([
       }),
     )
     function TaskPanelHarness() {
-      const [statusPanelOpen, setStatusPanelOpen] = useState(false)
+      const [sessionInfoOpen, setSessionInfoOpen] = useState(false)
       return (
         <ConversationPane
           session={sessionWithLinkedTasks}
@@ -1959,17 +2145,29 @@ it.each([
           sessionTreeRefreshKey={0}
           onSelectSession={() => undefined}
           isMobile={isMobile}
-          statusPanelOpen={statusPanelOpen}
-          onToggleStatusPanel={() => {
-            setStatusPanelOpen((open) => !open)
+          sessionInfoOpen={sessionInfoOpen}
+          onToggleSessionInfo={() => {
+            setSessionInfoOpen((open) => !open)
           }}
-          onCloseStatusPanel={() => {
-            setStatusPanelOpen(false)
+          onCloseSessionInfo={() => {
+            setSessionInfoOpen(false)
           }}
         />
       )
     }
 
+    // The rows above Tasks must be in place by the time it is scrolled to.
+    const scrolls: { section: string; pullRequestRows: number }[] = []
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (
+      this: Element,
+    ) {
+      if (!this.classList.contains('session-info-section')) return
+      scrolls.push({
+        section: this.querySelector('h2')?.textContent.trim() ?? '',
+        pullRequestRows: container.querySelectorAll('.session-pr-rows li')
+          .length,
+      })
+    })
     root = createRoot(container)
     act(() => root?.render(<TaskPanelHarness />))
     const headerCount = await waitForState(
@@ -1990,22 +2188,28 @@ it.each([
 
     const snapshot = () => ({
       count: container.querySelector('.session-task-links')?.textContent,
-      statusPanel: container.querySelector('.session-status-panel') !== null,
-      activeTab: container.querySelector('[role="tab"][aria-selected="true"]')
-        ?.textContent,
+      sections: sessionInfoHeadings(),
       taskCount: container.querySelectorAll('.session-tasks-panel-list li')
         .length,
       headerPopover: document.body.querySelector('.session-task-links-menu'),
+      scrolls,
     })
     expect(snapshot()).toEqual({
       count: '+1',
-      statusPanel: true,
-      activeTab: 'Tasks2',
+      sections: ['Pull requests 1', 'Running 1', 'Tasks 2'],
       taskCount: 2,
       headerPopover: null,
+      scrolls: [{ section: 'Tasks 2', pullRequestRows: 1 }],
     })
   },
 )
+
+function sessionInfoHeadings() {
+  return Array.from(
+    container.querySelectorAll('.session-info-section h2'),
+    (heading) => heading.textContent.trim(),
+  )
+}
 
 function dispatchKey(
   target: EventTarget,
@@ -2072,6 +2276,434 @@ beforeEach(() => {
   window.localStorage.clear()
   container = document.createElement('div')
   document.body.append(container)
+})
+
+it('opens the pending list on the card that a link leads to', async () => {
+  const todo: ChatItem = {
+    type: 'todo',
+    seq: 2,
+    title: 'Check the sample result',
+    detail: 'Open the sample result and review it.',
+    completed: false,
+    resolution: null,
+    comment: null,
+  }
+  // The to-do is newer, so the list would open on the proposal by itself.
+  const cards: PendingCard[] = [
+    {
+      sessionId: session.id,
+      sessionTitle: session.title,
+      own: true,
+      item: { ...proposal, createdAt: '2026-01-01T00:00:00Z' },
+    },
+    {
+      sessionId: session.id,
+      sessionTitle: session.title,
+      own: true,
+      item: { ...todo, createdAt: '2026-01-01T00:01:00Z' },
+    },
+  ]
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('/messages?')) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse([proposal, todo], [], {
+            start: 0,
+            total: 2,
+            pendingDescendantCards: cards,
+          }),
+        ),
+      )
+    }
+    if (url.endsWith('/actions')) {
+      return Promise.resolve(jsonResponse(actions))
+    }
+    return Promise.resolve(jsonResponse({}))
+  })
+  const onConsumed = vi.fn()
+  vi.stubGlobal('fetch', fetcher)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPane
+        session={session}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        linkedMessage={{ id: 'todo-2', onConsumed }}
+        onSelectSession={() => undefined}
+      />,
+    )
+  })
+  const expandedTitle = () =>
+    container.querySelector(
+      '.pending-card-row-trigger[aria-expanded="true"] + * strong',
+    )?.textContent
+
+  await waitForState(() => expandedTitle() === 'Check the sample result')
+
+  const snapshot = () => ({
+    expanded: expandedTitle(),
+    consumed: onConsumed.mock.calls.length > 0,
+    missingNotice: container.querySelector('[data-linked-message-missing]'),
+  })
+  expect(snapshot()).toEqual({
+    expanded: 'Check the sample result',
+    consumed: true,
+    missingNotice: null,
+  })
+})
+
+it('updates the state of a card link once the card stops waiting', async () => {
+  const todo: ChatItem = {
+    type: 'todo',
+    seq: 2,
+    title: 'Check the sample result',
+    detail: 'Open the sample result and review it.',
+    completed: false,
+    resolution: null,
+    comment: null,
+  }
+  const message: ChatItem = { type: 'assistant', text: 'I added todo-2.' }
+  let done = false
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url === '/api/references') {
+      const card = {
+        reference: `${session.id}/todo-2`,
+        title: todo.title,
+        state: done ? 'done' : 'waiting',
+      }
+      return Promise.resolve(
+        jsonResponse({ cards: { found: [card], failed: [] } }),
+      )
+    }
+    if (url.includes('/messages?')) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse([message], [], {
+            start: 0,
+            total: 1,
+            // The server leaves an empty list out.
+            ...(done
+              ? {}
+              : {
+                  pendingDescendantCards: [
+                    {
+                      sessionId: session.id,
+                      sessionTitle: session.title,
+                      own: true,
+                      item: { ...todo, createdAt: '2026-01-01T00:00:00Z' },
+                    },
+                  ],
+                }),
+          }),
+        ),
+      )
+    }
+    if (url.endsWith('/actions')) {
+      return Promise.resolve(jsonResponse(actions))
+    }
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  const items = createReferencedItemStores()
+  const render = (refreshKey: number) => {
+    act(() => {
+      root?.render(
+        <ReferencedItemsContext.Provider value={items}>
+          <ConversationPane
+            session={session}
+            refreshKey={refreshKey}
+            sessionTreeRefreshKey={0}
+            onSelectSession={() => undefined}
+          />
+        </ReferencedItemsContext.Provider>,
+      )
+    })
+  }
+  const linkState = () =>
+    container
+      .querySelector('.chat-assistant-message .reference-link svg')
+      ?.getAttribute('aria-label')
+  root = createRoot(container)
+  render(0)
+  await waitForState(() => linkState() === 'Waiting for you')
+  const before = linkState()
+
+  done = true
+  render(1)
+  await waitForState(() => linkState() === 'Done')
+
+  const snapshot = () => ({ before, after: linkState() })
+  expect(snapshot()).toEqual({ before: 'Waiting for you', after: 'Done' })
+})
+
+it('goes from a card link to its row in the pending list, or else to its card', async () => {
+  const todo: ChatItem = {
+    type: 'todo',
+    seq: 2,
+    title: 'Check the sample result',
+    detail: 'Open the sample result and review it.',
+    completed: false,
+    resolution: null,
+    comment: null,
+  }
+  const message: ChatItem = {
+    type: 'assistant',
+    text: 'I added todo-2 after todo-1.',
+  }
+  // The to-do is newer, so the list would open on the proposal by itself.
+  const cards: PendingCard[] = [
+    {
+      sessionId: session.id,
+      sessionTitle: session.title,
+      own: true,
+      item: { ...proposal, createdAt: '2026-01-01T00:00:00Z' },
+    },
+    {
+      sessionId: session.id,
+      sessionTitle: session.title,
+      own: true,
+      item: { ...todo, createdAt: '2026-01-01T00:01:00Z' },
+    },
+  ]
+  const references = [
+    {
+      reference: `${session.id}/todo-1`,
+      title: 'Check the sample page',
+      state: 'done',
+    },
+    {
+      reference: `${session.id}/todo-2`,
+      title: todo.title,
+      state: 'waiting',
+    },
+  ]
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url === '/api/references') {
+      return Promise.resolve(
+        jsonResponse({ cards: { found: references, failed: [] } }),
+      )
+    }
+    if (url.includes('/messages?')) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse([message], [], {
+            start: 0,
+            total: 1,
+            pendingDescendantCards: cards,
+          }),
+        ),
+      )
+    }
+    if (url.endsWith('/actions')) {
+      return Promise.resolve(jsonResponse(actions))
+    }
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  const onSelectMessage =
+    vi.fn<(sessionId: string, messageId: string) => void>()
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ReferencedItemsContext.Provider value={createReferencedItemStores()}>
+        <ConversationPane
+          session={session}
+          refreshKey={0}
+          sessionTreeRefreshKey={0}
+          onSelectSession={() => undefined}
+          onSelectMessage={onSelectMessage}
+        />
+      </ReferencedItemsContext.Provider>,
+    )
+  })
+  const link = (id: string) =>
+    container.querySelector<HTMLAnchorElement>(
+      `.chat-assistant-message a[href="?session=${session.id}&message=${id}"]`,
+    )
+  const linkState = (id: string) =>
+    link(id)?.querySelector('svg')?.getAttribute('aria-label')
+  const expandedTitle = () =>
+    container.querySelector(
+      '.pending-card-row-trigger[aria-expanded="true"] + * strong',
+    )?.textContent
+  await waitForState(
+    () =>
+      linkState('todo-1') === 'Done' &&
+      linkState('todo-2') === 'Waiting for you',
+  )
+
+  act(() => {
+    link('todo-2')?.click()
+  })
+  await waitForState(() => expandedTitle() === todo.title)
+  act(() => {
+    link('todo-1')?.click()
+  })
+
+  const snapshot = () => ({
+    expanded: expandedTitle(),
+    selectedMessages: onSelectMessage.mock.calls,
+  })
+  expect(snapshot()).toEqual({
+    expanded: 'Check the sample result',
+    selectedMessages: [[session.id, 'todo-1']],
+  })
+})
+
+it('highlights a linked card that was still waiting when the conversation was cached', async () => {
+  const todo: ChatItem = {
+    type: 'todo',
+    seq: 2,
+    title: 'Check the sample result',
+    detail: null,
+    completed: false,
+    resolution: null,
+    comment: null,
+  }
+  let done = false
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('/messages?')) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse(
+            [
+              done
+                ? { ...todo, completed: true, resolution: 'completed' }
+                : todo,
+            ],
+            [],
+            {
+              start: 0,
+              total: 1,
+              ...(done
+                ? {}
+                : {
+                    pendingDescendantCards: [
+                      {
+                        sessionId: session.id,
+                        sessionTitle: session.title,
+                        own: true,
+                        item: { ...todo, createdAt: '2026-01-01T00:00:00Z' },
+                      },
+                    ],
+                  }),
+            },
+          ),
+        ),
+      )
+    }
+    if (url.endsWith('/actions')) {
+      return Promise.resolve(jsonResponse(actions))
+    }
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  const onConsumed = vi.fn<() => void>()
+  const render = (
+    paneKey: string,
+    linkedMessage: { id: string; onConsumed: () => void } | null,
+  ) => {
+    act(() => {
+      root?.render(
+        <SessionConversationCacheProvider>
+          <ConversationPane
+            key={paneKey}
+            session={session}
+            refreshKey={0}
+            sessionTreeRefreshKey={0}
+            linkedMessage={linkedMessage}
+            onSelectSession={() => undefined}
+          />
+        </SessionConversationCacheProvider>,
+      )
+    })
+  }
+  root = createRoot(container)
+  render('first', null)
+  await waitForState(
+    () => container.querySelector('.pending-cards-line') !== null,
+  )
+
+  done = true
+  render('second', { id: 'todo-2', onConsumed })
+  const highlighted = () =>
+    Array.from(
+      container.querySelectorAll('[data-conversation-message-highlighted]'),
+      (element) => element.getAttribute('data-conversation-card-id'),
+    )
+  await waitForState(() => highlighted().length > 0)
+
+  const snapshot = () => ({
+    highlighted: highlighted(),
+    consumedCalls: onConsumed.mock.calls,
+  })
+  expect(snapshot()).toEqual({
+    highlighted: [JSON.stringify([session.id, 'todo', 2])],
+    consumedCalls: [[]],
+  })
+})
+
+it('highlights a linked card that only the lookup around it returns', async () => {
+  const todo: ChatItem = {
+    type: 'todo',
+    seq: 2,
+    title: 'Check the sample result',
+    detail: null,
+    completed: true,
+    resolution: 'completed',
+    comment: null,
+  }
+  const message: ChatItem = { type: 'assistant', text: 'A later message.' }
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('/messages?around=todo-2')) {
+      return Promise.resolve(
+        jsonResponse(messagesResponse([todo], [], { start: 0, total: 2 })),
+      )
+    }
+    if (url.includes('/messages?')) {
+      return Promise.resolve(
+        jsonResponse(messagesResponse([message], [], { start: 1, total: 2 })),
+      )
+    }
+    if (url.endsWith('/actions')) {
+      return Promise.resolve(jsonResponse(actions))
+    }
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPane
+        session={session}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        linkedMessage={{ id: 'todo-2', onConsumed: () => undefined }}
+        onSelectSession={() => undefined}
+      />,
+    )
+  })
+  const highlighted = () =>
+    Array.from(
+      container.querySelectorAll('[data-conversation-message-highlighted]'),
+      (element) => element.getAttribute('data-conversation-card-id'),
+    )
+  await waitForState(() => highlighted().length > 0)
+
+  const snapshot = () => ({
+    highlighted: highlighted(),
+    missingNotice: container.querySelector('[data-linked-message-missing]'),
+  })
+  expect(snapshot()).toEqual({
+    highlighted: [JSON.stringify([session.id, 'todo', 2])],
+    missingNotice: null,
+  })
 })
 
 it('provides session links to cards through the conversation pane context', async () => {
@@ -2232,7 +2864,7 @@ it('keeps session IDs as written in a draft under review', async () => {
   vi.stubGlobal('fetch', fetcher)
 
   function ReviewHarness() {
-    const [statusPanelOpen, setStatusPanelOpen] = useState(false)
+    const [sessionInfoOpen, setSessionInfoOpen] = useState(false)
     return (
       <ConversationPane
         session={{
@@ -2247,12 +2879,12 @@ it('keeps session IDs as written in a draft under review', async () => {
         refreshKey={0}
         sessionTreeRefreshKey={0}
         onSelectSession={() => undefined}
-        statusPanelOpen={statusPanelOpen}
-        onToggleStatusPanel={() => {
-          setStatusPanelOpen((open) => !open)
+        sessionInfoOpen={sessionInfoOpen}
+        onToggleSessionInfo={() => {
+          setSessionInfoOpen((open) => !open)
         }}
-        onCloseStatusPanel={() => {
-          setStatusPanelOpen(false)
+        onCloseSessionInfo={() => {
+          setSessionInfoOpen(false)
         }}
       />
     )
@@ -2269,26 +2901,17 @@ it('keeps session IDs as written in a draft under review', async () => {
     })
   }
 
+  container.style.height = '100dvh'
   root = createRoot(container)
   act(() => root?.render(<ReviewHarness />))
   await clickButton('.conversation-status-band-review')
   await waitForState(
     () => linkText('.review-document-issue-comment-body') !== null,
   )
-  const panel = linkText('.review-document-issue-comment-body')
-  await clickButton(
-    '.review-document-full-width[aria-label="Open draft full width"]',
-  )
-  await waitForState(() => linkText('.review-document-focus') !== null)
 
-  const getActual = () => ({
-    panel,
-    fullWidth: linkText('.review-document-focus'),
-  })
-  expect(getActual()).toEqual({
-    panel: linkedSession.id,
-    fullWidth: linkedSession.id,
-  })
+  expect(linkText('.review-document-issue-comment-body')).toEqual(
+    linkedSession.id,
+  )
 })
 
 it('posts a message when randomUUID is unavailable', async () => {
@@ -4028,7 +4651,7 @@ it('updates latest-side status and proposal state while a linked window is open'
       'Review the fixture output · <elapsed>',
     ],
     vibeMode: 'Vibe on',
-    proposalPlaceholder: 'Choose an option above, or message the session',
+    proposalPlaceholder: 'Message session',
     unansweredQuestionCount: 1,
   })
 })
@@ -5162,7 +5785,7 @@ it.each([
     name: 'timeout',
     response: { exitCode: 124, succeeded: false, timedOut: true },
     buttonLabel: 'Failed',
-    toast: 'Command timed outprintf safeStopped after 30 s.Show output',
+    toast: 'Command timed outprintf safeStopped after 10 min.Show output',
     conversationLine: 'Command timed out · <time>',
   },
 ])(
@@ -5185,14 +5808,14 @@ it.each([
       resolution: null,
       comment: null,
     }
-    const commandRequests: Array<{ url: string; body: unknown }> = []
+    const commandRequests: Array<{ url: string; body?: unknown }> = []
     let messageFetchCount = 0
     let commandOutputAvailable = false
     const commandResult: ChatItem = {
       type: 'user',
       // Recorded after the command starts, so it has to be later than the click.
       timestamp: '2099-01-01T00:00:00Z',
-      text: `${response.timedOut ? 'Command timed out after 30 seconds' : `Command exited with code ${String(response.exitCode)}`} in /workspace/example.
+      text: `${response.timedOut ? 'Command timed out after 10 minutes' : `Command exited with code ${String(response.exitCode)}`} in /workspace/example.
 
 Command:
 \`\`\`text
@@ -5243,6 +5866,10 @@ stderr:
           url,
           body: JSON.parse(body),
         })
+        return Promise.resolve(jsonResponse({ runId: 'run-1' }))
+      }
+      if (url.includes('/commands/runs/')) {
+        commandRequests.push({ url })
         return new Promise((resolve) => {
           finishExecute = resolve
         })
@@ -5302,7 +5929,8 @@ stderr:
     const commandStarted = await waitForState(
       () =>
         document.body.querySelector('[role="dialog"]') === null &&
-        Boolean(document.body.querySelector('.async-action-item--running')),
+        Boolean(document.body.querySelector('.async-action-item--running')) &&
+        commandRequests.some(({ url }) => url.includes('/commands/runs/')),
     )
     const runningState = {
       dialogOpen: document.body.querySelector('[role="dialog"]') !== null,
@@ -5315,7 +5943,7 @@ stderr:
     }
     await act(async () => {
       commandOutputAvailable = true
-      finishExecute(jsonResponse(response))
+      finishExecute(jsonResponse({ status: 'finished', ...response }))
       await Promise.resolve()
     })
     const completed = await waitForState(
@@ -5399,6 +6027,7 @@ stderr:
           url: '/api/sessions/sample-session/commands/execute',
           body: { messageText: markdown, commands: ['printf safe'] },
         },
+        { url: '/api/sessions/sample-session/commands/runs/run-1' },
       ],
     })
   },
@@ -5536,6 +6165,72 @@ stderr:
   })
 })
 
+it('drops a request for the output of a failure that has no result', async () => {
+  function FailedCommandHarness() {
+    const startAsyncAction = useAsyncActionStarter(() => undefined)
+    const feedback = useOptionalAsyncActionFeedback()
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => {
+            startAsyncAction({
+              kind: 'command',
+              sessionId: session.id,
+              sessionTitle: session.title,
+              command: "printf 'sample output'",
+              run: () =>
+                Promise.resolve({ status: 'commandFailed', exitCode: 1 }),
+            })
+          }}
+        >
+          Create failed command
+        </button>
+        <output
+          data-pending-outputs={JSON.stringify(
+            feedback?.pendingCommandOutputActionIds,
+          )}
+        />
+        <ConversationPaneView
+          session={session}
+          messages={[]}
+          start={0}
+          actions={actions}
+          loading={false}
+          error={null}
+          onAction={() => Promise.resolve(true)}
+          onSelectSession={() => undefined}
+        />
+      </>
+    )
+  }
+
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <AsyncActionFeedbackProvider>
+        <FailedCommandHarness />
+      </AsyncActionFeedbackProvider>,
+    )
+  })
+
+  await act(async () =>
+    userEvent.click(
+      requireElement(container.querySelector<HTMLButtonElement>('button')),
+    ),
+  )
+  const showOutputButton = () =>
+    Array.from(
+      document.body.querySelectorAll<HTMLButtonElement>('button'),
+    ).find((button) => button.textContent === 'Show output') ?? null
+  await waitForState(() => showOutputButton() !== null)
+  await act(async () => userEvent.click(requireElement(showOutputButton())))
+
+  expect(
+    container.querySelector('output')?.getAttribute('data-pending-outputs'),
+  ).toEqual('[]')
+})
+
 it('loads and shows the session tree from the tree endpoint', async () => {
   const treeSession = { ...session, hasSessionTree: true }
   const tree: SessionTreeNode[] = [
@@ -5589,38 +6284,33 @@ it('loads and shows the session tree from the tree endpoint', async () => {
         session={treeSession}
         refreshKey={0}
         sessionTreeRefreshKey={0}
-        statusPanelOpen
+        sessionInfoOpen
         onSelectSession={() => undefined}
       />,
     )
   })
 
   await waitForState(
-    () =>
-      container.querySelector('#session-status-tab-tree') !== null &&
-      container.querySelector('#session-tree-row-child-session') !== null,
+    () => container.querySelector('#session-tree-row-child-session') !== null,
   )
   const snapshot = () => ({
     treeRequest: fetcher.mock.calls
       .map(([input]) => requestUrl(input))
       .filter((url) => url.endsWith('/tree')),
-    tab: container.querySelector('[role="tab"]')?.textContent,
-    countTone: container.querySelector('.session-status-panel-count')
-      ?.className,
+    sections: sessionInfoHeadings(),
     rows: Array.from(
-      container.querySelectorAll('.session-tree-row .session-title'),
+      container.querySelectorAll('.session-tree-row .session-tree-title'),
       (row) => row.textContent,
     ),
   })
   expect(snapshot()).toEqual({
     treeRequest: ['/api/sessions/sample-session/tree'],
-    tab: 'Tree1',
-    countTone: 'session-status-panel-count session-status-panel-count--warning',
+    sections: ['Tree 2'],
     rows: ['Choose a retry policy', 'Child session'],
   })
 })
 
-it('shows a tree request error instead of hiding the tree tab', async () => {
+it('shows a tree request error instead of hiding the Tree section', async () => {
   const treeSession = { ...session, hasSessionTree: true }
   const fetcher = vi.fn<typeof fetch>((input) => {
     const url = requestUrl(input)
@@ -5643,7 +6333,7 @@ it('shows a tree request error instead of hiding the tree tab', async () => {
         session={treeSession}
         refreshKey={0}
         sessionTreeRefreshKey={0}
-        statusPanelOpen
+        sessionInfoOpen
         onSelectSession={() => undefined}
       />,
     )
@@ -5654,12 +6344,12 @@ it('shows a tree request error instead of hiding the tree tab', async () => {
     treeRequest: fetcher.mock.calls
       .map(([input]) => requestUrl(input))
       .filter((url) => url.endsWith('/tree')),
-    tab: container.querySelector('[role="tab"]')?.textContent,
+    sections: sessionInfoHeadings(),
     alert: container.querySelector('[role="alert"]')?.textContent,
   })
   expect(snapshot()).toEqual({
     treeRequest: ['/api/sessions/sample-session/tree'],
-    tab: 'Tree',
+    sections: ['Tree'],
     alert: 'Could not load the session tree: Sample tree error',
   })
 })
@@ -5721,7 +6411,7 @@ it('shows an error when the returned tree omits the selected session', async () 
         session={treeSession}
         refreshKey={0}
         sessionTreeRefreshKey={0}
-        statusPanelOpen
+        sessionInfoOpen
         onSelectSession={() => undefined}
       />,
     )
@@ -5732,13 +6422,13 @@ it('shows an error when the returned tree omits the selected session', async () 
     treeRequest: fetcher.mock.calls
       .map(([input]) => requestUrl(input))
       .filter((url) => url.endsWith('/tree')),
-    tab: container.querySelector('[role="tab"]')?.textContent,
+    sections: sessionInfoHeadings(),
     alert: container.querySelector('[role="alert"]')?.textContent,
     rows: container.querySelectorAll('.session-tree-row').length,
   })
   expect(snapshot()).toEqual({
     treeRequest: ['/api/sessions/sample-session/tree'],
-    tab: 'Tree',
+    sections: ['Tree'],
     alert:
       'Could not load the session tree: The session tree does not contain the selected session.',
     rows: 0,
@@ -6040,7 +6730,7 @@ it('removes sessions dropped by a refreshed tree from the cache', async () => {
   await waitForState(
     () =>
       container.querySelector(
-        '#session-tree-row-sibling-session .session-title',
+        '#session-tree-row-sibling-session .session-tree-title',
       )?.textContent === 'Updated sibling session',
   )
   renderInboxPanes(sessions, grandchildSession, sessionRefreshRevisions)
@@ -6049,7 +6739,7 @@ it('removes sessions dropped by a refreshed tree from the cache', async () => {
   const snapshot = () => ({
     currentRow: container.querySelector('.session-tree-row.is-current')?.id,
     siblingTitle: container.querySelector(
-      '#session-tree-row-sibling-session .session-title',
+      '#session-tree-row-sibling-session .session-tree-title',
     )?.textContent,
     alert: container.querySelector('[role="alert"]')?.textContent,
     treeRequests: fetcher.mock.calls
@@ -6719,7 +7409,7 @@ it('keeps the message composer available while a proposal waits for a choice', (
   })
 
   expect(snapshot()).toEqual({
-    placeholder: 'Choose an option above, or message the session',
+    placeholder: 'Message session',
     composerDisabled: false,
   })
 })
@@ -7255,6 +7945,46 @@ it.each([{ source: 'poll' }, { source: 'older load' }])(
     })
   },
 )
+
+it('scrolls to the linked card and highlights it', () => {
+  const onConsumed = vi.fn<() => void>()
+  const scrollIntoView = vi
+    .spyOn(HTMLElement.prototype, 'scrollIntoView')
+    .mockImplementation(() => undefined)
+  const todo = (seq: number): ChatItem => ({
+    type: 'todo',
+    seq,
+    title: 'Check the sample page',
+    detail: null,
+    completed: true,
+    resolution: 'completed',
+    comment: null,
+  })
+  root ??= createRoot(container)
+  act(() => {
+    root?.render(
+      <LinkedMessageHighlightHarness
+        messages={[todo(1), todo(2)]}
+        onConsumed={onConsumed}
+        linkedMessageId="todo-2"
+      />,
+    )
+  })
+
+  const getActual = () => ({
+    highlighted: Array.from(
+      container.querySelectorAll('[data-conversation-message-highlighted]'),
+      (element) => element.getAttribute('data-conversation-card-id'),
+    ),
+    scrollOptions: scrollIntoView.mock.calls.map(([options]) => options),
+    consumedCalls: onConsumed.mock.calls,
+  })
+  expect(getActual()).toEqual({
+    highlighted: [JSON.stringify(['fixture-session', 'todo', 2])],
+    scrollOptions: [{ block: 'center', behavior: 'instant' }],
+    consumedCalls: [[]],
+  })
+})
 
 it('keeps the linked message pending after a transient lookup failure', () => {
   const onConsumed = vi.fn<() => void>()
@@ -8371,6 +9101,19 @@ it('renders file attachments returned by the messages endpoint', async () => {
 })
 it('posts a proposal answer to its sequence route and refreshes the conversation', async () => {
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:proposal-action-image')
+  const pendingCard: PendingCard = {
+    sessionId: session.id,
+    sessionTitle: session.title,
+    own: true,
+    item: { ...proposal, createdAt: '2026-01-01T00:00:00Z' },
+  }
+  const answeredProposal: ChatItem = {
+    ...proposal,
+    answer: { choice: 1, comment: null },
+    resolved: true,
+  }
+  let proposalAnswered = false
+  let resolveAnswerPost: ((response: Response) => void) | undefined
   const jsonResponse = (body: unknown) =>
     new Response(JSON.stringify(body), {
       headers: { 'Content-Type': 'application/json' },
@@ -8393,13 +9136,30 @@ it('posts a proposal answer to its sequence route and refreshes the conversation
       method,
       body: typeof init?.body === 'string' ? init.body : null,
     })
-    return Promise.resolve(
-      method === 'POST'
-        ? new Response(null, { status: 204 })
-        : url.split('?')[0]?.endsWith('/messages') === true
-          ? jsonResponse(messagesResponse([proposal]))
-          : jsonResponse(actions),
-    )
+    if (method === 'POST') {
+      return new Promise<Response>((resolve) => {
+        resolveAnswerPost = resolve
+      })
+    }
+    if (url.split('?')[0]?.endsWith('/messages') === true) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse(
+            [proposalAnswered ? answeredProposal : proposal],
+            [],
+            {
+              start: 0,
+              total: 1,
+              hasUnansweredProposal: !proposalAnswered,
+              ...(proposalAnswered
+                ? {}
+                : { pendingDescendantCards: [pendingCard] }),
+            },
+          ),
+        ),
+      )
+    }
+    return Promise.resolve(jsonResponse(actions))
   })
   vi.stubGlobal('fetch', fetcher)
   root = createRoot(container)
@@ -8417,6 +9177,7 @@ it('posts a proposal answer to its sequence route and refreshes the conversation
     for (let index = 0; index < 6; index += 1) await Promise.resolve()
   })
 
+  await openPendingCards()
   const comment = requireElement(
     container.querySelector<HTMLTextAreaElement>('.chat-proposal-comment'),
   )
@@ -8453,6 +9214,20 @@ it('posts a proposal answer to its sequence route and refreshes the conversation
   await waitForState(() =>
     requests.some((request) => request.method === 'POST'),
   )
+  expect(
+    container.querySelector('.conversation-scroll .chat-proposal-card'),
+  ).toBeNull()
+  expect(container.querySelector('.pending-cards-line')).toBeNull()
+  proposalAnswered = true
+  await act(async () => {
+    resolveAnswerPost?.(new Response(null, { status: 204 }))
+    await Promise.resolve()
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.conversation-scroll .chat-proposal-card h2')
+        ?.textContent === 'Proposal · chose Show the choice earlier',
+  )
 
   const snapshot = () => ({
     post: requests.find((request) => request.method === 'POST') ?? null,
@@ -8472,14 +9247,95 @@ it('posts a proposal answer to its sequence route and refreshes the conversation
   })
 })
 
+it('moves the parent pending proposal above the composer without duplicating it', async () => {
+  const ownProposal: ChatItem = {
+    type: 'proposal',
+    seq: 2,
+    title: 'Pick a sample route',
+    summary: null,
+    options: [
+      {
+        label: 'Use the direct route',
+        description: null,
+        pros: [],
+        cons: [],
+        recommended: true,
+      },
+    ],
+    answer: null,
+    resolved: false,
+    resolution: null,
+    comment: null,
+  }
+  const pendingCard: PendingCard = {
+    sessionId: session.id,
+    sessionTitle: session.title,
+    own: true,
+    item: { ...ownProposal, createdAt: '2026-01-01T00:00:00Z' },
+  }
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    return Promise.resolve(
+      jsonResponse(
+        url.split('?')[0]?.endsWith('/messages') === true
+          ? messagesResponse([ownProposal], [], {
+              start: 0,
+              total: 1,
+              hasUnansweredProposal: true,
+              pendingDescendantCards: [pendingCard],
+            })
+          : actions,
+      ),
+    )
+  })
+  vi.stubGlobal('fetch', fetcher)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPane
+        session={session}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        onSelectSession={() => undefined}
+      />,
+    )
+  })
+  const lineReady = await waitForState(
+    () => container.querySelector('.pending-cards-line') !== null,
+  )
+  if (!lineReady) throw new Error('Expected the pending cards line')
+  async function getRenderedPendingState() {
+    const beforeOpen = {
+      proposalCardCount: container.querySelectorAll('.chat-proposal-card')
+        .length,
+      placeholder: container
+        .querySelector<HTMLTextAreaElement>(
+          'form.conversation-composer:not(.chat-question-composer) textarea',
+        )
+        ?.getAttribute('placeholder'),
+    }
+    await openPendingCards()
+    return {
+      beforeOpen,
+      afterOpen: container.querySelectorAll('.chat-proposal-card').length,
+    }
+  }
+
+  expect(await getRenderedPendingState()).toEqual({
+    beforeOpen: { proposalCardCount: 0, placeholder: 'Message session' },
+    afterOpen: 1,
+  })
+})
+
 it('answers a descendant proposal through its owning session and removes it after refresh', async () => {
-  const childProposal: PendingDescendantCard = {
+  const childProposal: PendingCard = {
     sessionId: 'child-session',
     sessionTitle: 'Update retry strategy',
-    item: proposal,
+    item: { ...proposal, createdAt: '2026-01-01T00:00:00Z' },
   }
   let proposalAnswered = false
   let selectedSessionId: string | null = null
+  container.style.height = '100dvh'
   const requests: Array<{ url: string; method: string }> = []
   const fetcher = vi.fn<typeof fetch>((input, init) => {
     const url = requestUrl(input)
@@ -8516,17 +9372,16 @@ it('answers a descendant proposal through its owning session and removes it afte
       />,
     )
   })
+  await openPendingCards()
   const sourceLinkReady = await waitForState(
     () =>
-      container
-        .querySelector('.chat-proposal-heading a')
-        ?.getAttribute('aria-label') ===
-      `Open session: ${childProposal.sessionTitle}`,
+      container.querySelector('.pending-cards-group-link')?.textContent ===
+      `${childProposal.sessionTitle}↗`,
   )
-  if (!sourceLinkReady) throw new Error('Expected the child session label')
+  if (!sourceLinkReady) throw new Error('Expected the child session heading')
   await userEvent.click(
     requireElement(
-      container.querySelector<HTMLAnchorElement>('.chat-proposal-heading a'),
+      container.querySelector<HTMLAnchorElement>('.pending-cards-group-link'),
     ),
   )
   const selectFirstOption = requireElement(
@@ -8572,7 +9427,7 @@ it('answers a descendant proposal through its owning session and removes it afte
 })
 
 it('resolves a descendant to-do through its owning session and removes it after refresh', async () => {
-  const childTodo: PendingDescendantCard = {
+  const childTodo: PendingCard = {
     sessionId: 'child-session',
     sessionTitle: 'Update retry strategy',
     item: {
@@ -8584,6 +9439,7 @@ it('resolves a descendant to-do through its owning session and removes it after 
       addedFolded: false,
       completed: false,
       resolution: null,
+      createdAt: '2026-01-01T00:00:00Z',
       comment: null,
     },
   }
@@ -8621,6 +9477,7 @@ it('resolves a descendant to-do through its owning session and removes it after 
       />,
     )
   })
+  await openPendingCards()
   const todoReady = await waitForState(
     () => container.querySelector('.chat-todo-card') !== null,
   )
@@ -8658,9 +9515,172 @@ it('resolves a descendant to-do through its owning session and removes it after 
   })
 })
 
+it.each([
+  { owner: 'own', targetSessionId: session.id, isOwn: true },
+  { owner: 'child', targetSessionId: 'child-session', isOwn: false },
+])(
+  'optimistically removes the $owner proposal and restores its draft on failure',
+  async ({ targetSessionId, isOwn }) => {
+    const proposalItem: Extract<PendingCard['item'], { type: 'proposal' }> = {
+      type: 'proposal',
+      seq: 21,
+      title: 'Choose the sample retry mode',
+      summary: 'Select the retry mode for this sample.',
+      options: [
+        {
+          label: 'Retry once',
+          description: null,
+          pros: [],
+          cons: [],
+          recommended: true,
+        },
+        {
+          label: 'Skip the retry',
+          description: null,
+          pros: [],
+          cons: [],
+          recommended: false,
+        },
+      ],
+      answer: null,
+      resolved: false,
+      resolution: null,
+      createdAt: '2026-01-01T00:00:00Z',
+      comment: null,
+    }
+    const pendingCard: PendingCard = {
+      sessionId: targetSessionId,
+      sessionTitle: isOwn ? session.title : 'Check the sample retry mode',
+      ...(isOwn ? { own: true } : {}),
+      item: proposalItem,
+    }
+    container.style.height = '100dvh'
+    let resolvePostResponse: ((response: Response) => void) | undefined
+    const pendingPost = new Promise<Response>((resolve) => {
+      resolvePostResponse = resolve
+    })
+    const requests: Array<{ url: string; method: string }> = []
+    const fetcher = vi.fn<typeof fetch>((input, init) => {
+      const url = requestUrl(input)
+      const method = init?.method ?? 'GET'
+      requests.push({ url, method })
+      if (method === 'POST') return pendingPost
+      return Promise.resolve(
+        jsonResponse(
+          url.split('?')[0]?.endsWith('/messages') === true
+            ? messagesResponse(isOwn ? [proposalItem] : [], [], {
+                start: 0,
+                total: isOwn ? 1 : 0,
+                pendingDescendantCards: [pendingCard],
+              })
+            : actions,
+        ),
+      )
+    })
+    vi.stubGlobal('fetch', fetcher)
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <ConversationPane
+          session={session}
+          refreshKey={0}
+          sessionTreeRefreshKey={0}
+          onSelectSession={() => undefined}
+        />,
+      )
+    })
+    await openPendingCards()
+    await act(async () => {
+      await userEvent.type(
+        requireElement(
+          container.querySelector<HTMLTextAreaElement>(
+            '.chat-proposal-comment',
+          ),
+        ),
+        'Keep this answer after a failed request.',
+      )
+    })
+    await userEvent.click(
+      requireElement(
+        container.querySelector<HTMLInputElement>(
+          '.chat-proposal-option input',
+        ),
+      ),
+    )
+    await userEvent.click(
+      requireElement(
+        container.querySelector<HTMLButtonElement>(
+          '.chat-proposal-actions .aw-button--primary',
+        ),
+      ),
+    )
+    const removedWhileSending = await waitForState(
+      () =>
+        requests.some(({ method }) => method === 'POST') &&
+        container.querySelector('.pending-cards .chat-proposal-card') === null,
+    )
+    if (!removedWhileSending)
+      throw new Error(
+        'Expected the pending proposal to disappear while sending',
+      )
+
+    function getOptimisticState() {
+      return {
+        pendingCardVisible:
+          container.querySelector('.pending-cards .chat-proposal-card') !==
+          null,
+        answeredOwnCardVisible:
+          container.querySelector(
+            '.conversation-scroll .chat-proposal-card:not([data-answerable])',
+          ) !== null,
+      }
+    }
+    expect(getOptimisticState()).toEqual({
+      pendingCardVisible: false,
+      answeredOwnCardVisible: false,
+    })
+
+    if (resolvePostResponse === undefined) {
+      throw new Error('Expected the proposal request to be pending')
+    }
+    const finishPost = resolvePostResponse
+    await act(async () => {
+      finishPost(jsonResponse({ error: 'Sample request failed.' }, 409))
+      await new Promise((resolve) => window.setTimeout(resolve, 0))
+    })
+    const lineRestored = await waitForState(
+      () => container.querySelector('.pending-cards-line') !== null,
+    )
+    if (!lineRestored) throw new Error('Expected the pending line to return')
+
+    function getRestoredState() {
+      return {
+        pendingCardVisible:
+          container.querySelector('.pending-cards .chat-proposal-card') !==
+          null,
+        answeredOwnCardVisible:
+          container.querySelector(
+            '.conversation-scroll .chat-proposal-card:not([data-answerable])',
+          ) !== null,
+        comment: container.querySelector<HTMLTextAreaElement>(
+          '.pending-cards .chat-proposal-comment',
+        )?.value,
+        errorVisible: container.querySelector('.conversation-error') !== null,
+      }
+    }
+
+    expect(getRestoredState()).toEqual({
+      pendingCardVisible: true,
+      answeredOwnCardVisible: false,
+      comment: 'Keep this answer after a failed request.',
+      errorVisible: true,
+    })
+  },
+)
+
 it('runs a descendant to-do command in its owning session', async () => {
   const markdown = 'Check `! printf child-only`.'
-  const childTodo: PendingDescendantCard = {
+  const childTodo: PendingCard = {
     sessionId: 'child-session',
     sessionTitle: 'Update retry strategy',
     item: {
@@ -8672,9 +9692,11 @@ it('runs a descendant to-do command in its owning session', async () => {
       addedFolded: false,
       completed: false,
       resolution: null,
+      createdAt: '2026-01-01T00:00:00Z',
       comment: null,
     },
   }
+  container.style.height = '100dvh'
   const requests: Array<{ url: string; method: string; body?: unknown }> = []
   const fetcher = vi.fn<typeof fetch>((input, init) => {
     const url = requestUrl(input)
@@ -8687,8 +9709,15 @@ it('runs a descendant to-do command in its owning session', async () => {
     if (url.endsWith('/commands/preview'))
       return Promise.resolve(jsonResponse({ cwd: '/workspace/child' }))
     if (url.endsWith('/commands/execute'))
+      return Promise.resolve(jsonResponse({ runId: 'run-1' }))
+    if (url.includes('/commands/runs/'))
       return Promise.resolve(
-        jsonResponse({ exitCode: 0, succeeded: true, timedOut: false }),
+        jsonResponse({
+          status: 'finished',
+          exitCode: 0,
+          succeeded: true,
+          timedOut: false,
+        }),
       )
     if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
     return Promise.resolve(
@@ -8715,6 +9744,7 @@ it('runs a descendant to-do command in its owning session', async () => {
       />,
     )
   })
+  await openPendingCards()
 
   const runButton = requireElement(
     (await waitForState(() =>
@@ -8739,10 +9769,10 @@ it('runs a descendant to-do command in its owning session', async () => {
   }
   await userEvent.click(confirmButton)
   const commandRequestsSent = await waitForState(
-    () => requests.filter(({ url }) => url.includes('/commands/')).length === 2,
+    () => requests.filter(({ url }) => url.includes('/commands/')).length === 3,
   )
   if (!commandRequestsSent)
-    throw new Error('Expected preview and execution requests')
+    throw new Error('Expected preview, execution, and result requests')
 
   expect(requests.filter(({ url }) => url.includes('/commands/'))).toEqual([
     {
@@ -8755,6 +9785,10 @@ it('runs a descendant to-do command in its owning session', async () => {
       method: 'POST',
       body: { messageText: markdown, commands: ['printf child-only'] },
     },
+    {
+      url: '/api/sessions/child-session/commands/runs/run-1',
+      method: 'GET',
+    },
   ])
 })
 
@@ -8762,7 +9796,7 @@ it('shows images attached to a descendant proposal', async () => {
   const imagePath = '/fixture/child-proposal.png'
   const servedImagePath =
     '/api/sessions/child-session/answer-images/fixture-child-image'
-  const childProposal: PendingDescendantCard = {
+  const childProposal: PendingCard = {
     sessionId: 'child-session',
     sessionTitle: 'Prepare the service overview',
     item: {
@@ -8782,6 +9816,7 @@ it('shows images attached to a descendant proposal', async () => {
       answer: null,
       resolved: false,
       resolution: null,
+      createdAt: '2026-01-01T00:00:00Z',
       comment: null,
     },
     imageSources: { [imagePath]: servedImagePath },
@@ -8813,6 +9848,7 @@ it('shows images attached to a descendant proposal', async () => {
       />,
     )
   })
+  await openPendingCards()
 
   const imageReady = await waitForState(
     () =>
@@ -8838,7 +9874,7 @@ it('shows images attached to a descendant proposal', async () => {
 })
 
 it('keeps descendant cards after async actions without counting them as messages', async () => {
-  const childProposal: PendingDescendantCard = {
+  const childProposal: PendingCard = {
     sessionId: 'child-session',
     sessionTitle: 'Sample child session',
     item: {
@@ -8858,6 +9894,7 @@ it('keeps descendant cards after async actions without counting them as messages
       answer: null,
       resolved: false,
       resolution: null,
+      createdAt: '2026-01-01T00:00:00Z',
       comment: null,
     },
   }
@@ -8914,6 +9951,7 @@ it('keeps descendant cards after async actions without counting them as messages
       </AsyncActionFeedbackProvider>,
     )
   })
+  await openPendingCards()
   const descendantReady = await waitForState(
     () => container.querySelector('.chat-proposal-card') !== null,
   )
@@ -8955,8 +9993,8 @@ it('keeps descendant cards after async actions without counting them as messages
   })
 })
 
-it('keeps the parent composer hint when only a descendant proposal is pending', async () => {
-  const childProposal: PendingDescendantCard = {
+it('keeps the generic composer placeholder when only a descendant proposal is pending', async () => {
+  const childProposal: PendingCard = {
     sessionId: 'child-session',
     sessionTitle: 'Sample child session',
     item: {
@@ -8976,6 +10014,7 @@ it('keeps the parent composer hint when only a descendant proposal is pending', 
       answer: null,
       resolved: false,
       resolution: null,
+      createdAt: '2026-01-01T00:00:00Z',
       comment: null,
     },
   }
@@ -9008,9 +10047,9 @@ it('keeps the parent composer hint when only a descendant proposal is pending', 
   })
 
   const descendantReady = await waitForState(
-    () => container.querySelector('.chat-proposal-card') !== null,
+    () => container.querySelector('.pending-cards-line') !== null,
   )
-  if (!descendantReady) throw new Error('Expected the descendant proposal')
+  if (!descendantReady) throw new Error('Expected the pending cards line')
 
   const snapshot = () => ({
     composerPlaceholder: container
@@ -9018,8 +10057,13 @@ it('keeps the parent composer hint when only a descendant proposal is pending', 
         'form.conversation-composer:not(.chat-question-composer) textarea',
       )
       ?.getAttribute('placeholder'),
+    proposalInConversation:
+      container.querySelector('.chat-proposal-card') !== null,
   })
-  expect(snapshot()).toEqual({ composerPlaceholder: 'Message session' })
+  expect(snapshot()).toEqual({
+    composerPlaceholder: 'Message session',
+    proposalInConversation: false,
+  })
 })
 
 it('posts a todo rejection to its resolution route with the comment', async () => {
@@ -9666,7 +10710,7 @@ it('accepts classified messages and the active tool from messages endpoint', asy
       '.conversation-status-band-tasks summary',
     )?.textContent,
     headerRunningCount: container.querySelector(
-      '.conversation-status-panel-count',
+      '.conversation-session-info-count',
     )?.textContent,
   })
   expect(snapshot()).toEqual({
@@ -9682,7 +10726,7 @@ it('accepts classified messages and the active tool from messages endpoint', asy
   })
 })
 
-it('shows running tasks in the desktop status panel and counts them in the header', async () => {
+it('shows running tasks in the desktop session info and counts them in the header', async () => {
   const jsonResponse = (body: unknown) =>
     new Response(JSON.stringify(body), {
       headers: { 'Content-Type': 'application/json' },
@@ -9725,7 +10769,7 @@ it('shows running tasks in the desktop status panel and counts them in the heade
         refreshKey={0}
         sessionTreeRefreshKey={0}
         onSelectSession={() => undefined}
-        statusPanelOpen
+        sessionInfoOpen
       />,
     )
   })
@@ -9734,27 +10778,18 @@ it('shows running tasks in the desktop status panel and counts them in the heade
   })
 
   const snapshot = () => ({
-    tabs: Array.from(container.querySelectorAll('[role="tab"]'), (tab) => ({
-      label: tab.textContent,
-      selected: tab.getAttribute('aria-selected'),
-    })),
-    selectedTab: container.querySelector('[role="tab"][aria-selected="true"]')
-      ?.textContent,
-    descriptionTitles: Array.from(
-      container.querySelectorAll<HTMLElement>(
-        '.running-task-subagent-description, .running-task-description',
+    sections: sessionInfoHeadings(),
+    titles: Array.from(
+      container.querySelectorAll(
+        '.running-tasks-panel .session-info-row-title',
       ),
-      (description) => description.getAttribute('title'),
-    ),
-    sections: Array.from(
-      container.querySelectorAll('.running-tasks-group h2'),
-      (heading) => heading.textContent,
+      (title) => title.getAttribute('title'),
     ),
     tasks: Array.from(
-      container.querySelectorAll('.running-task'),
+      container.querySelectorAll('.running-tasks-panel li'),
       (task) => task.textContent,
     ),
-    panelToggle: container.querySelector('.conversation-status-panel-toggle')
+    headerCount: container.querySelector('.conversation-session-info-toggle')
       ?.textContent,
     workingStatus: container.querySelector('.conversation-status-band-label')
       ?.textContent,
@@ -9765,18 +10800,16 @@ it('shows running tasks in the desktop status panel and counts them in the heade
       container.querySelector('.conversation-status-band-tasks') !== null,
   })
   expect(snapshot()).toEqual({
-    tabs: [{ label: 'Running2', selected: 'true' }],
-    selectedTab: 'Running2',
-    descriptionTitles: [
-      'Inspect the fictional module',
+    sections: ['Running 2'],
+    titles: [
+      'FixtureExplorer: Inspect the fictional module',
       'cargo test -p fictional-crate',
     ],
-    sections: ['SUBAGENTS', 'BACKGROUND TASKS'],
     tasks: [
-      '◐FixtureExplorerInspect the fictional module2h 0m',
-      '▶cargo test -p fictional-crate2h 0mOutput',
+      'Inspect the fictional module2h 0m',
+      'cargo test -p fictional-crate2h 0m',
     ],
-    panelToggle: '2',
+    headerCount: '2',
     workingStatus: 'Waiting',
     backgroundTaskCount: 'Background tasks (2)',
     legacyTaskList: false,
@@ -9821,14 +10854,16 @@ it('updates running task elapsed time from the loaded conversation timestamp', a
         refreshKey={0}
         sessionTreeRefreshKey={0}
         onSelectSession={() => undefined}
-        statusPanelOpen
+        sessionInfoOpen
       />,
     )
   })
   await act(async () => {
     for (let index = 0; index < 6; index += 1) await Promise.resolve()
   })
-  const before = container.querySelector('.running-task-elapsed')?.textContent
+  const before = container.querySelector(
+    '.running-tasks-panel .session-info-row-meta',
+  )?.textContent
 
   await act(async () => {
     await vi.advanceTimersByTimeAsync(1_000)
@@ -9836,12 +10871,14 @@ it('updates running task elapsed time from the loaded conversation timestamp', a
 
   const snapshot = () => ({
     before,
-    after: container.querySelector('.running-task-elapsed')?.textContent,
+    after: container.querySelector(
+      '.running-tasks-panel .session-info-row-meta',
+    )?.textContent,
   })
   expect(snapshot()).toEqual({ before: '1m 1s', after: '1m 2s' })
 })
 
-it('opens a registered web UI when other status tabs are available', () => {
+it('keeps web UIs out of the session info and unopened by default', () => {
   const runningTask: BackgroundTask = {
     id: 'fixture-running-subagent',
     description: 'Inspect the synthetic module',
@@ -9849,8 +10886,8 @@ it('opens a registered web UI when other status tabs are available', () => {
     kind: 'subagent',
     agentType: 'FixtureExplorer',
   }
-  function StatusPanelHarness() {
-    const statusPanel = useConversationStatusPanel({
+  function SessionInfoHarness() {
+    const panels = useConversationPanels({
       session: {
         ...session,
         category: 'needs_action',
@@ -9863,45 +10900,29 @@ it('opens a registered web UI when other status tabs are available', () => {
         ],
       },
       backgroundTasks: [runningTask],
+      sessionInfoOpen: true,
       onAction: () => Promise.resolve(true),
-      onCloseStatusPanel: () => undefined,
     })
-    return (
-      <SessionStatusPanel
-        tabs={statusPanel.tabs}
-        activeTabId={statusPanel.activeTabId}
-        onTabChange={statusPanel.onTabChange}
-        onClose={() => undefined}
-      />
-    )
+    return panels.sessionInfo
   }
   root = createRoot(container)
   act(() => {
-    root?.render(<StatusPanelHarness />)
+    root?.render(<SessionInfoHarness />)
   })
 
   const snapshot = () => ({
-    tabs: Array.from(container.querySelectorAll('[role="tab"]'), (tab) => ({
-      label: tab.textContent,
-      selected: tab.getAttribute('aria-selected'),
-    })),
-    selectedTab: container.querySelector('[role="tab"][aria-selected="true"]')
-      ?.textContent,
+    sections: sessionInfoHeadings(),
     webUiPane: container.querySelector('.web-ui-pane') !== null,
-    iframe: container.querySelector('iframe')?.getAttribute('src'),
+    iframe: container.querySelector('iframe')?.getAttribute('src') ?? null,
   })
   expect(snapshot()).toEqual({
-    tabs: [
-      { label: 'Running1', selected: 'false' },
-      { label: 'Design editor', selected: 'true' },
-    ],
-    selectedTab: 'Design editor',
-    webUiPane: true,
-    iframe: 'http://localhost:5000/design/sample/',
+    sections: ['Running 1'],
+    webUiPane: false,
+    iframe: null,
   })
 })
 
-it('opens a registered deep link when the desktop status panel starts closed', async () => {
+it('opens a registered deep link in the session web UI tab', async () => {
   const webUi = {
     name: 'Canvas editor',
     url: 'http://localhost:43123/studio/',
@@ -9910,12 +10931,17 @@ it('opens a registered deep link when the desktop status panel starts closed', a
     type: 'assistant',
     text: '[canvas page](http://localhost:43123/studio/pages/sample#page-fakehash)',
   }
+  const messages: ChatItem[] = [
+    { type: 'user', text: 'First message.' },
+    { type: 'user', text: 'Second message.' },
+    message,
+  ]
   vi.stubGlobal(
     'fetch',
     vi.fn<typeof fetch>((input) => {
       const url = requestUrl(input)
       if (url.endsWith('/messages?limit=100')) {
-        return Promise.resolve(jsonResponse(messagesResponse([message])))
+        return Promise.resolve(jsonResponse(messagesResponse(messages)))
       }
       if (url.endsWith('/actions')) {
         return Promise.resolve(jsonResponse(actions))
@@ -9924,7 +10950,7 @@ it('opens a registered deep link when the desktop status panel starts closed', a
     }),
   )
   function ConversationHarness() {
-    const [statusPanelOpen, setStatusPanelOpen] = useState(false)
+    const [sessionInfoOpen, setSessionInfoOpen] = useState(false)
     return (
       <ConversationPane
         session={{ ...session, webUis: [webUi] }}
@@ -9933,12 +10959,12 @@ it('opens a registered deep link when the desktop status panel starts closed', a
         refreshKey={0}
         sessionTreeRefreshKey={0}
         onSelectSession={() => undefined}
-        statusPanelOpen={statusPanelOpen}
-        onToggleStatusPanel={() => {
-          setStatusPanelOpen((open) => !open)
+        sessionInfoOpen={sessionInfoOpen}
+        onToggleSessionInfo={() => {
+          setSessionInfoOpen((open) => !open)
         }}
-        onCloseStatusPanel={() => {
-          setStatusPanelOpen(false)
+        onCloseSessionInfo={() => {
+          setSessionInfoOpen(false)
         }}
       />
     )
@@ -9949,30 +10975,133 @@ it('opens a registered deep link when the desktop status panel starts closed', a
   await waitForState(
     () => container.querySelector('.markdown-web-ui-link a') !== null,
   )
+  const composer = requireElement(
+    container.querySelector<HTMLTextAreaElement>(
+      '.conversation-composer textarea',
+    ),
+  )
+  await act(async () => {
+    await userEvent.clear(composer)
+    await userEvent.type(composer, 'Keep this reply')
+  })
   const link = requireElement(
     container.querySelector<HTMLAnchorElement>('.markdown-web-ui-link a'),
   )
   await act(async () => userEvent.click(link))
+  const iframe = requireElement(
+    container.querySelector<HTMLIFrameElement>('iframe'),
+  )
+  const scrollContainer = requireElement(
+    container.querySelector<HTMLElement>('.conversation-scroll'),
+  )
+  const ownMessages = Array.from(
+    container.querySelectorAll<HTMLElement>('[data-own-message="true"]'),
+  )
+  const scrollIntoView = vi
+    .spyOn(HTMLElement.prototype, 'scrollIntoView')
+    .mockImplementation(() => undefined)
+  mockConversationMessageBounds(scrollContainer, ownMessages, [
+    { top: 120, height: 30 },
+    { top: 180, height: 30 },
+  ])
+  const hiddenConversationArrow = dispatchKeyInAct(window, 'ArrowDown', {
+    altKey: true,
+  })
+  const hiddenConversationScrollTargets = [...scrollIntoView.mock.contexts]
+  await act(async () => {
+    await userEvent.click(
+      requireElement(
+        [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+          (tab) => tab.textContent === 'Conversation',
+        ) ?? null,
+      ),
+    )
+  })
+  const selectedText = container.querySelector(
+    '.chat-assistant-message .markdown-web-ui-link a',
+  )?.firstChild
+  if (selectedText === null || selectedText === undefined) {
+    throw new Error('Expected the web UI link text')
+  }
+  const selectionRange = document.createRange()
+  selectionRange.selectNodeContents(selectedText)
+  act(() => {
+    const selection = window.getSelection()
+    selection?.removeAllRanges()
+    selection?.addRange(selectionRange)
+    document.dispatchEvent(new Event('selectionchange'))
+  })
+  const selectionReplyWhileConversation =
+    container.querySelector('.conversation-selection-reply') !== null
+  const webUiTab = requireElement(
+    [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+      (tab) => tab.textContent === 'Canvas editor',
+    ) ?? null,
+  )
+  act(() => {
+    webUiTab.click()
+  })
+  const selectionReplyAfterLeavingConversation =
+    container.querySelector('.conversation-selection-reply') !== null
+  const conversationTab = requireElement(
+    [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+      (tab) => tab.textContent === 'Conversation',
+    ) ?? null,
+  )
+  act(() => {
+    conversationTab.click()
+  })
+  const webUiPanelAriaHidden = iframe
+    .closest('.session-view-panel-content')
+    ?.getAttribute('aria-hidden')
+  const retainedComposer = requireElement(
+    container.querySelector<HTMLTextAreaElement>(
+      '.conversation-composer textarea',
+    ),
+  )
+  const optionDigitTwo = new KeyboardEvent('keydown', {
+    key: '™',
+    code: 'Digit2',
+    altKey: true,
+    bubbles: true,
+    cancelable: true,
+  })
+  act(() => {
+    retainedComposer.dispatchEvent(optionDigitTwo)
+  })
 
   const snapshot = () => ({
-    statusPanel: container.querySelector('.session-status-panel') !== null,
+    sessionInfo: container.querySelector('.session-info') !== null,
     selectedTab: container.querySelector('[role="tab"][aria-selected="true"]')
       ?.textContent,
-    fullscreen: container
-      .querySelector('.web-ui-pane')
-      ?.classList.contains('is-fullscreen'),
     iframe: container.querySelector('iframe')?.getAttribute('src') ?? null,
+    retainedFrame: container.querySelector('iframe') === iframe,
+    composerDraft: retainedComposer.value,
+    hiddenConversationArrowPreventedDefault:
+      hiddenConversationArrow.defaultPrevented,
+    hiddenConversationScrollTargets,
+    selectionReplyWhileConversation,
+    selectionReplyAfterLeavingConversation,
+    webUiPanelAriaHidden,
+    keyboardPreventedDefault: optionDigitTwo.defaultPrevented,
   })
   expect(snapshot()).toEqual({
-    statusPanel: true,
+    sessionInfo: false,
     selectedTab: 'Canvas editor',
-    fullscreen: true,
     iframe: 'http://localhost:43123/studio/pages/sample#page-fakehash',
+    retainedFrame: true,
+    composerDraft: 'Keep this reply',
+    hiddenConversationArrowPreventedDefault: false,
+    hiddenConversationScrollTargets: [],
+    selectionReplyWhileConversation: true,
+    selectionReplyAfterLeavingConversation: false,
+    webUiPanelAriaHidden: 'true',
+    keyboardPreventedDefault: true,
   })
 })
 
-it('shows the status panel toggle and reports its open state', () => {
-  const onToggleStatusPanel = vi.fn<() => void>()
+it('shows the session info toggle and reports its open state', () => {
+  const onToggleSessionInfo = vi.fn<() => void>()
   renderView(
     vi.fn(() => Promise.resolve(true)),
     session,
@@ -9983,11 +11112,11 @@ it('shows the status panel toggle and reports its open state', () => {
     [],
     [],
     true,
-    onToggleStatusPanel,
+    onToggleSessionInfo,
   )
   const toggle = requireElement(
     container.querySelector<HTMLButtonElement>(
-      '.conversation-status-panel-toggle',
+      '.conversation-session-info-toggle',
     ),
   )
   act(() => {
@@ -9999,22 +11128,22 @@ it('shows the status panel toggle and reports its open state', () => {
     icon: toggle.querySelector('svg')?.getAttribute('class'),
     expanded: toggle.getAttribute('aria-expanded'),
     controls: toggle.getAttribute('aria-controls'),
-    calls: onToggleStatusPanel.mock.calls,
+    calls: onToggleSessionInfo.mock.calls,
   })
   expect(snapshot()).toEqual({
-    label: 'Close session status panel',
+    label: 'Close session info',
     icon: 'lucide lucide-panel-right-close',
     expanded: 'true',
-    controls: 'session-status-panel',
+    controls: 'session-info',
     calls: [[]],
   })
 })
 
-it('shows the open action when the status panel is closed', () => {
+it('shows the open action when the session info is closed', () => {
   renderView(vi.fn(() => Promise.resolve(true)))
   const toggle = requireElement(
     container.querySelector<HTMLButtonElement>(
-      '.conversation-status-panel-toggle',
+      '.conversation-session-info-toggle',
     ),
   )
 
@@ -10024,7 +11153,7 @@ it('shows the open action when the status panel is closed', () => {
     expanded: toggle.getAttribute('aria-expanded'),
   })
   expect(snapshot()).toEqual({
-    label: 'Open session status panel',
+    label: 'Open session info',
     icon: 'lucide lucide-panel-right-open',
     expanded: 'false',
   })
@@ -10108,7 +11237,7 @@ it('removes a session from Starred from the desktop header', () => {
   })
 })
 
-it('opens and closes the existing status panel over the mobile conversation', async () => {
+it('opens and closes the session info sheet over the mobile conversation', async () => {
   const jsonResponse = (body: unknown) =>
     new Response(JSON.stringify(body), {
       headers: { 'Content-Type': 'application/json' },
@@ -10148,7 +11277,7 @@ it('opens and closes the existing status panel over the mobile conversation', as
       .mockResolvedValueOnce(jsonResponse(actions)),
   )
   function ToggleHarness() {
-    const [statusPanelOpen, setStatusPanelOpen] = useState(false)
+    const [sessionInfoOpen, setSessionInfoOpen] = useState(false)
     return (
       <ConversationPane
         session={sessionWithPullRequests}
@@ -10156,12 +11285,12 @@ it('opens and closes the existing status panel over the mobile conversation', as
         sessionTreeRefreshKey={0}
         onSelectSession={() => undefined}
         isMobile
-        statusPanelOpen={statusPanelOpen}
-        onToggleStatusPanel={() => {
-          setStatusPanelOpen((open) => !open)
+        sessionInfoOpen={sessionInfoOpen}
+        onToggleSessionInfo={() => {
+          setSessionInfoOpen((open) => !open)
         }}
-        onCloseStatusPanel={() => {
-          setStatusPanelOpen(false)
+        onCloseSessionInfo={() => {
+          setSessionInfoOpen(false)
         }}
       />
     )
@@ -10172,9 +11301,7 @@ it('opens and closes the existing status panel over the mobile conversation', as
     for (let index = 0; index < 12; index += 1) await Promise.resolve()
   })
   const toggle = requireElement(
-    container.querySelector<HTMLButtonElement>(
-      '.mobile-conversation-status-toggle',
-    ),
+    container.querySelector<HTMLButtonElement>('.session-heading-info-button'),
   )
   toggle.focus()
   act(() => {
@@ -10182,85 +11309,41 @@ it('opens and closes the existing status panel over the mobile conversation', as
   })
 
   const opened = {
-    overlay: container.querySelector('.mobile-session-status-overlay') !== null,
-    dialogFocused:
-      document.activeElement ===
-      container.querySelector('.mobile-session-status-overlay [role="dialog"]'),
-    selectedTab: container.querySelector('[role="tab"][aria-selected="true"]')
-      ?.textContent,
-    backButtonFocused:
-      document.activeElement ===
-      container.querySelector('.session-status-panel-back'),
-    pullRequestTabs: Array.from(
-      container.querySelectorAll<HTMLButtonElement>(
-        '.mobile-session-status-overlay [role="tab"]',
-      ),
-      (tab) => tab.textContent,
-    ),
+    sheetFocused:
+      document.activeElement === container.querySelector('.session-info-sheet'),
+    sections: sessionInfoHeadings(),
     pullRequestRows: Array.from(
-      container.querySelectorAll<HTMLElement>(
-        '.mobile-session-status-overlay .session-pr-list--panel .session-pr-row',
-      ),
+      container.querySelectorAll('.session-info-sheet .session-pr-rows li'),
       (row) => ({
-        title: row.querySelector('.session-pr-row-title')?.textContent ?? null,
-        action: row.querySelector('.pr-merge-entry')?.textContent ?? null,
+        title: row.querySelector('.session-info-row-title')?.textContent,
+        action: row.querySelector('.pr-merge-entry')?.textContent,
       }),
     ),
   }
   act(() => {
     requireElement(
       container.querySelector<HTMLButtonElement>(
-        '.mobile-session-status-overlay #session-status-tab-pull-requests',
-      ),
-    ).click()
-  })
-  const pullRequestTab = {
-    selectedTab: container.querySelector('[role="tab"][aria-selected="true"]')
-      ?.textContent,
-    pullRequestRows: Array.from(
-      container.querySelectorAll<HTMLElement>(
-        '.mobile-session-status-overlay .session-pr-list--panel .session-pr-row',
-      ),
-      (row) => ({
-        title: row.querySelector('.session-pr-row-title')?.textContent ?? null,
-        action: row.querySelector('.pr-merge-entry')?.textContent ?? null,
-      }),
-    ),
-  }
-  act(() => {
-    requireElement(
-      container.querySelector<HTMLButtonElement>(
-        '.mobile-session-status-overlay .session-status-panel-back',
+        '.session-info-sheet [aria-label="Close session info"]',
       ),
     ).click()
   })
   const closed = {
-    overlay: container.querySelector('.mobile-session-status-overlay') !== null,
+    sheet: container.querySelector('.session-info-sheet') !== null,
     conversation: container.querySelector('.conversation-pane') !== null,
     focusRestored: document.activeElement === toggle,
   }
 
-  const snapshot = () => ({ opened, pullRequestTab, closed })
+  const snapshot = () => ({ opened, closed })
   expect(snapshot()).toEqual({
     opened: {
-      overlay: true,
-      dialogFocused: true,
-      selectedTab: 'PRs2',
-      backButtonFocused: false,
-      pullRequestTabs: ['PRs2'],
+      sheetFocused: true,
+      sections: ['Pull requests 2'],
       pullRequestRows: [
         { title: '#42 Allow a bounded retry policy', action: 'Merge' },
         { title: '#43 Record retry outcomes', action: 'CI failing' },
       ],
     },
-    pullRequestTab: {
-      selectedTab: 'PRs2',
-      pullRequestRows: [
-        { title: '#42 Allow a bounded retry policy', action: 'Merge' },
-        { title: '#43 Record retry outcomes', action: 'CI failing' },
-      ],
-    },
-    closed: { overlay: false, conversation: true, focusRestored: true },
+    closed: { sheet: false, conversation: true, focusRestored: true },
   })
 })
 
@@ -10926,8 +12009,8 @@ it.each([
   },
 )
 
-it('offers the status panel from the mobile header without a task count', () => {
-  const onToggleStatusPanel = vi.fn<() => void>()
+it('opens the session info from the mobile title', () => {
+  const onToggleSessionInfo = vi.fn<() => void>()
   renderView(
     vi.fn(() => Promise.resolve(true)),
     session,
@@ -10946,12 +12029,10 @@ it('offers the status panel from the mobile header without a task count', () => 
     ],
     [],
     false,
-    onToggleStatusPanel,
+    onToggleSessionInfo,
   )
   const toggle = requireElement(
-    container.querySelector<HTMLButtonElement>(
-      '.mobile-conversation-status-toggle',
-    ),
+    container.querySelector<HTMLButtonElement>('.session-heading-info-button'),
   )
 
   act(() => {
@@ -10960,16 +12041,15 @@ it('offers the status panel from the mobile header without a task count', () => 
 
   const snapshot = () => ({
     expanded: toggle.getAttribute('aria-expanded'),
-    controls: toggle.getAttribute('aria-controls'),
-    count: toggle.querySelector('.conversation-status-panel-count')
-      ?.textContent,
-    calls: onToggleStatusPanel.mock.calls,
+    popup: toggle.getAttribute('aria-haspopup'),
+    text: toggle.textContent,
+    calls: onToggleSessionInfo.mock.calls.length,
   })
   expect(snapshot()).toEqual({
     expanded: 'false',
-    controls: 'session-status-panel',
-    count: undefined,
-    calls: [[]],
+    popup: 'dialog',
+    text: session.title,
+    calls: 1,
   })
 })
 
@@ -10989,7 +12069,7 @@ it('does not tell mobile review sessions to open crit on a Mac', () => {
   expect(snapshot()).toEqual({ mobileNotice: undefined })
 })
 
-it('keeps the status panel toggle available without a waiting crit URL', () => {
+it('keeps the session info toggle available without a waiting crit URL', () => {
   renderView(
     vi.fn(() => Promise.resolve(true)),
     {
@@ -11000,7 +12080,7 @@ it('keeps the status panel toggle available without a waiting crit URL', () => {
     },
   )
   const missingUrl =
-    container.querySelector('.conversation-status-panel-toggle') !== null
+    container.querySelector('.conversation-session-info-toggle') !== null
 
   renderView(
     vi.fn(() => Promise.resolve(true)),
@@ -11012,7 +12092,7 @@ it('keeps the status panel toggle available without a waiting crit URL', () => {
     },
   )
   const notWaiting =
-    container.querySelector('.conversation-status-panel-toggle') !== null
+    container.querySelector('.conversation-session-info-toggle') !== null
 
   const snapshot = () => ({ missingUrl, notWaiting })
   expect(snapshot()).toEqual({
@@ -11021,7 +12101,7 @@ it('keeps the status panel toggle available without a waiting crit URL', () => {
   })
 })
 
-it('opens the Crit review fullscreen from the status band in one click', async () => {
+it('opens the crit session tab from the status band in one click', async () => {
   const fetcher = vi.fn<typeof fetch>((input) => {
     const url = requestUrl(input)
     if (url.endsWith('/messages?limit=100')) {
@@ -11031,8 +12111,8 @@ it('opens the Crit review fullscreen from the status band in one click', async (
     return Promise.resolve(jsonResponse({}))
   })
   vi.stubGlobal('fetch', fetcher)
-  function StatusPanelHarness() {
-    const [statusPanelOpen, setStatusPanelOpen] = useState(false)
+  function SessionInfoHarness() {
+    const [sessionInfoOpen, setSessionInfoOpen] = useState(false)
     return (
       <ConversationPane
         session={{
@@ -11047,15 +12127,15 @@ it('opens the Crit review fullscreen from the status band in one click', async (
         refreshKey={0}
         sessionTreeRefreshKey={0}
         onSelectSession={() => undefined}
-        statusPanelOpen={statusPanelOpen}
-        onToggleStatusPanel={() => {
-          setStatusPanelOpen((open) => !open)
+        sessionInfoOpen={sessionInfoOpen}
+        onToggleSessionInfo={() => {
+          setSessionInfoOpen((open) => !open)
         }}
       />
     )
   }
   root = createRoot(container)
-  act(() => root?.render(<StatusPanelHarness />))
+  act(() => root?.render(<SessionInfoHarness />))
   await act(async () => {
     for (let index = 0; index < 12; index += 1) await Promise.resolve()
   })
@@ -11076,30 +12156,26 @@ it('opens the Crit review fullscreen from the status band in one click', async (
       ),
     )
   })
-  const fullscreen = await waitForState(
-    () => container.querySelector('.web-ui-pane.is-fullscreen') !== null,
+  const opened = await waitForState(
+    () => container.querySelector('.web-ui-pane iframe') !== null,
   )
 
   const snapshot = () => ({
-    fullscreen,
+    opened,
     selectedTab: container.querySelector('[role="tab"][aria-selected="true"]')
       ?.textContent,
-    fullscreenControl: container
-      .querySelector('.web-ui-pane-header button[aria-label*="fullscreen"]')
-      ?.getAttribute('aria-label'),
     reviewUrl: container
       .querySelector<HTMLIFrameElement>('.web-ui-pane iframe')
       ?.getAttribute('src'),
   })
   expect(snapshot()).toEqual({
-    fullscreen: true,
+    opened: true,
     selectedTab: 'crit',
-    fullscreenControl: 'Exit crit fullscreen',
     reviewUrl: 'https://crit.example.test/review/fixture',
   })
 })
 
-it('opens the Review tab from the draft review band in one click', async () => {
+it('opens the draft session tab from the review band in one click', async () => {
   const fetcher = vi.fn<typeof fetch>((input) => {
     const url = requestUrl(input)
     if (url.endsWith('/messages?limit=100')) {
@@ -11132,8 +12208,8 @@ it('opens the Review tab from the draft review band in one click', async () => {
     return Promise.resolve(jsonResponse({}))
   })
   vi.stubGlobal('fetch', fetcher)
-  function StatusPanelHarness() {
-    const [statusPanelOpen, setStatusPanelOpen] = useState(false)
+  function SessionInfoHarness() {
+    const [sessionInfoOpen, setSessionInfoOpen] = useState(false)
     return (
       <ConversationPane
         session={{
@@ -11144,15 +12220,15 @@ it('opens the Review tab from the draft review band in one click', async () => {
         refreshKey={0}
         sessionTreeRefreshKey={0}
         onSelectSession={() => undefined}
-        statusPanelOpen={statusPanelOpen}
-        onToggleStatusPanel={() => {
-          setStatusPanelOpen((open) => !open)
+        sessionInfoOpen={sessionInfoOpen}
+        onToggleSessionInfo={() => {
+          setSessionInfoOpen((open) => !open)
         }}
       />
     )
   }
   root = createRoot(container)
-  act(() => root?.render(<StatusPanelHarness />))
+  act(() => root?.render(<SessionInfoHarness />))
   await act(async () => {
     for (let index = 0; index < 12; index += 1) await Promise.resolve()
   })
@@ -11176,7 +12252,7 @@ it('opens the Review tab from the draft review band in one click', async () => {
   const reviewTab = await waitForState(
     () =>
       container.querySelector('[role="tab"][aria-selected="true"]')
-        ?.textContent === 'Review1',
+        ?.textContent === 'Issue comment',
   )
 
   const snapshot = () => ({
@@ -11188,7 +12264,7 @@ it('opens the Review tab from the draft review band in one click', async () => {
   })
   expect(snapshot()).toEqual({
     reviewTab: true,
-    selectedTab: 'Review1',
+    selectedTab: 'Issue comment',
     reviewAction: 'Open drafts →',
   })
 })
@@ -11290,7 +12366,7 @@ it('keeps a review action result where it started after an epoch reset renumbers
   })
   vi.stubGlobal('fetch', fetcher)
 
-  function StatusPanelHarness() {
+  function SessionInfoHarness() {
     const [refreshKey, setRefreshKey] = useState(0)
     return (
       <>
@@ -11314,7 +12390,7 @@ it('keeps a review action result where it started after an epoch reset renumbers
           refreshKey={refreshKey}
           sessionTreeRefreshKey={0}
           onSelectSession={() => undefined}
-          statusPanelOpen
+          sessionInfoOpen={false}
         />
       </>
     )
@@ -11324,14 +12400,14 @@ it('keeps a review action result where it started after an epoch reset renumbers
   act(() => {
     root?.render(
       <AsyncActionFeedbackProvider>
-        <StatusPanelHarness />
+        <SessionInfoHarness />
       </AsyncActionFeedbackProvider>,
     )
   })
   expect(
     await waitForState(() =>
       [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].some(
-        (button) => button.textContent === 'Review1',
+        (button) => button.textContent === 'Issue comment',
       ),
     ),
   ).toBe(true)
@@ -11339,7 +12415,7 @@ it('keeps a review action result where it started after an epoch reset renumbers
     await userEvent.click(
       requireElement(
         [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
-          (button) => button.textContent === 'Review1',
+          (button) => button.textContent === 'Issue comment',
         ) ?? null,
       ),
     )
@@ -11417,131 +12493,7 @@ it('keeps a review action result where it started after an epoch reset renumbers
   ])
 })
 
-it('returns from DraftFocus with the Back to conversation button', async () => {
-  const reviewDocuments = [
-    {
-      id: 'fixture-focus-document',
-      kind: 'issue_comment' as const,
-      target: {
-        repository: 'example/web-app',
-        issueNumber: 412,
-        title: 'Delivery checks fail on the fourth attempt',
-      },
-      canSave: true,
-      canFinish: true,
-    },
-  ]
-  const fetcher = vi.fn<typeof fetch>((input) => {
-    const url = requestUrl(input)
-    if (url.endsWith('/messages?limit=100')) {
-      return Promise.resolve(jsonResponse(messagesResponse([])))
-    }
-    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
-    if (url.endsWith('/review-documents')) {
-      return Promise.resolve(jsonResponse(reviewDocuments))
-    }
-    if (url.endsWith('/review-documents/fixture-focus-document')) {
-      return Promise.resolve(
-        jsonResponse({
-          id: 'fixture-focus-document',
-          revision: 'fixture-focus-revision',
-          frontmatter: { priority: 'normal' },
-          body: 'Readable fixture draft',
-        }),
-      )
-    }
-    return Promise.resolve(jsonResponse({}))
-  })
-  vi.stubGlobal('fetch', fetcher)
-
-  function FocusConversationHarness() {
-    const [statusPanelOpen, setStatusPanelOpen] = useState(false)
-    return (
-      <ConversationPane
-        session={{
-          ...session,
-          kind: 'Review',
-          reviewDocumentIds: ['fixture-focus-document'],
-          webUis: [],
-        }}
-        shouldSkipSessionTreeFetch
-        initialSessionTree={[]}
-        refreshKey={0}
-        sessionTreeRefreshKey={0}
-        onSelectSession={() => undefined}
-        statusPanelOpen={statusPanelOpen}
-        onToggleStatusPanel={() => {
-          setStatusPanelOpen((open) => !open)
-        }}
-        onCloseStatusPanel={() => {
-          setStatusPanelOpen(false)
-        }}
-      />
-    )
-  }
-
-  root = createRoot(container)
-  act(() => root?.render(<FocusConversationHarness />))
-  const reviewActionReady = await waitForState(
-    () =>
-      container.querySelector<HTMLButtonElement>(
-        '.conversation-status-band-review',
-      ) !== null,
-  )
-  expect(reviewActionReady).toBe(true)
-  await act(async () => {
-    await userEvent.click(
-      requireElement(
-        container.querySelector<HTMLButtonElement>(
-          '.conversation-status-band-review',
-        ),
-      ),
-    )
-  })
-  const reviewLoaded = await waitForState(
-    () =>
-      container.querySelector('.review-document-issue-comment-body')
-        ?.textContent === 'Readable fixture draft',
-  )
-  expect(reviewLoaded).toBe(true)
-  await act(async () => {
-    await userEvent.click(
-      requireElement(
-        container.querySelector<HTMLButtonElement>(
-          '.review-document-full-width[aria-label="Open draft full width"]',
-        ),
-      ),
-    )
-  })
-  const fullFocusReady = await waitForState(
-    () => container.querySelector('.review-document-focus') !== null,
-  )
-  expect(fullFocusReady).toBe(true)
-  await act(async () => {
-    await userEvent.click(
-      requireElement(
-        container.querySelector<HTMLButtonElement>(
-          '.review-document-focus-back[aria-label="Back to conversation"]',
-        ),
-      ),
-    )
-  })
-
-  const snapshot = () => ({
-    focusCount: container.querySelectorAll('.review-document-focus').length,
-    reviewPanelCount: container.querySelectorAll('.review-document-panel')
-      .length,
-    statusPanelCount: container.querySelectorAll('.session-status-panel')
-      .length,
-  })
-  expect(snapshot()).toEqual({
-    focusCount: 0,
-    reviewPanelCount: 1,
-    statusPanelCount: 1,
-  })
-})
-
-it('opens DraftFocus and exits Review after a draft load failure', async () => {
+it('exits Review after a draft load failure', async () => {
   const reviewDocuments = [
     {
       id: 'fixture-review-a',
@@ -11589,7 +12541,7 @@ it('opens DraftFocus and exits Review after a draft load failure', async () => {
   vi.stubGlobal('fetch', fetcher)
 
   function ReviewConversationHarness() {
-    const [statusPanelOpen, setStatusPanelOpen] = useState(false)
+    const [sessionInfoOpen, setSessionInfoOpen] = useState(false)
     return (
       <ConversationPane
         session={{
@@ -11603,12 +12555,12 @@ it('opens DraftFocus and exits Review after a draft load failure', async () => {
         refreshKey={0}
         sessionTreeRefreshKey={0}
         onSelectSession={() => undefined}
-        statusPanelOpen={statusPanelOpen}
-        onToggleStatusPanel={() => {
-          setStatusPanelOpen((open) => !open)
+        sessionInfoOpen={sessionInfoOpen}
+        onToggleSessionInfo={() => {
+          setSessionInfoOpen((open) => !open)
         }}
-        onCloseStatusPanel={() => {
-          setStatusPanelOpen(false)
+        onCloseSessionInfo={() => {
+          setSessionInfoOpen(false)
         }}
       />
     )
@@ -11638,56 +12590,6 @@ it('opens DraftFocus and exits Review after a draft load failure', async () => {
         ?.textContent === 'Readable fixture draft',
   )
   expect(reviewLoaded).toBe(true)
-  await act(async () => {
-    await userEvent.click(
-      requireElement(
-        container.querySelector<HTMLButtonElement>(
-          '.review-document-full-width[aria-label="Open draft full width"]',
-        ),
-      ),
-    )
-  })
-  const fullFocusReady = await waitForState(
-    () => container.querySelector('.review-document-focus') !== null,
-  )
-  expect(fullFocusReady).toBe(true)
-  const focusSnapshot = () => ({
-    sessionTitle: container.querySelector('.review-document-focus-session')
-      ?.textContent,
-    draftTitle: container.querySelector('.review-document-focus-header strong')
-      ?.textContent,
-    columns: Array.from(
-      container.querySelectorAll('.review-document-focus-column h2'),
-      (heading) => heading.textContent,
-    ),
-    markdown: container.querySelector('.review-document-focus-markdown pre')
-      ?.textContent,
-    preview: container.querySelector(
-      '.review-document-focus-preview .review-document-body',
-    )?.textContent,
-    statusPanelCount: container.querySelectorAll('.session-status-panel')
-      .length,
-    metadataCount: container.querySelectorAll('.review-document-frontmatter')
-      .length,
-    actionCount: container.querySelectorAll('.review-document-actions').length,
-  })
-  expect(focusSnapshot()).toEqual({
-    sessionTitle: 'Choose a retry policy',
-    draftTitle: 'Draft',
-    columns: ['MARKDOWN', 'PREVIEW'],
-    markdown: 'Readable fixture draft',
-    preview: 'Readable fixture draft',
-    statusPanelCount: 0,
-    metadataCount: 0,
-    actionCount: 0,
-  })
-  await act(async () => {
-    await userEvent.keyboard('{Escape}')
-  })
-  const reviewRestored = await waitForState(
-    () => container.querySelector('.review-document-panel') !== null,
-  )
-  expect(reviewRestored).toBe(true)
   const nextDraft = requireElement(
     container.querySelector<HTMLButtonElement>('[aria-label="Next draft"]'),
   )
@@ -11702,16 +12604,27 @@ it('opens DraftFocus and exits Review after a draft load failure', async () => {
   expect(failureSnapshot()).toEqual({
     alert: 'Could not load the draft: Request failed (503)Retry draft',
   })
-  const closeReviewPanel = requireElement(
+  const conversationTab = requireElement(
     container.querySelector<HTMLButtonElement>(
-      '.session-status-panel-close[aria-label="Close session status panel"]',
+      '#session-view-tab-conversation',
     ),
   )
-  await act(async () => userEvent.click(closeReviewPanel))
-  const reviewClosed = await waitForState(
-    () => container.querySelector('.session-status-panel') === null,
-  )
-  expect(reviewClosed).toBe(true)
+  await act(async () => userEvent.click(conversationTab))
+  const conversationSnapshot = () => ({
+    selected: conversationTab.getAttribute('aria-selected'),
+    draftPanelHidden: container
+      .querySelector('#session-view-panel-review-document')
+      ?.getAttribute('aria-hidden'),
+  })
+  const conversationRestored = await waitForState(() => {
+    const state = conversationSnapshot()
+    return state.selected === 'true' && state.draftPanelHidden === 'true'
+  })
+  expect(conversationRestored).toBe(true)
+  expect(conversationSnapshot()).toEqual({
+    selected: 'true',
+    draftPanelHidden: 'true',
+  })
 })
 
 it('directs Codex questions and permissions to the terminal', () => {
@@ -13940,6 +14853,242 @@ it.each([
   },
 )
 
+it.each([
+  { position: 'mid-conversation', atBottom: false, nativeAnchoring: false },
+  { position: 'mid-conversation', atBottom: false, nativeAnchoring: true },
+  { position: 'latest', atBottom: true, nativeAnchoring: false },
+  { position: 'latest', atBottom: true, nativeAnchoring: true },
+])(
+  'keeps a visible row in place when a resolved card is inserted above $position with nativeAnchoring=$nativeAnchoring',
+  ({ atBottom, nativeAnchoring }) => {
+    stubResizeObserver()
+    const visibleIndex = atBottom ? 7 : 3
+    const messages: ChatItem[] = Array.from({ length: 8 }, (_, index) => ({
+      type: 'assistant',
+      id: `fixture-visible-row-${String(index)}`,
+      text: `Fixture visible row ${String(index)}`,
+    }))
+    const resolvedCard: ChatItem = {
+      ...proposal,
+      answer: { choice: 0, comment: null },
+      resolved: true,
+    }
+    renderConversationMessages(messages, 0)
+    const scroll = requireElement(
+      container.querySelector<HTMLDivElement>('.conversation-scroll'),
+    )
+    const setHeight = mockScrollDimensions(scroll, 640, 100)
+    mockConversationChildRects(scroll)
+    renderConversationMessages(messages.slice(), 0)
+    const visibleRow = Array.from(scroll.children).find(
+      (child) =>
+        child.getAttribute('data-message-id') ===
+        `fixture-visible-row-${String(visibleIndex)}`,
+    )
+    if (!(visibleRow instanceof HTMLElement)) {
+      throw new Error('Expected the visible conversation row')
+    }
+    const initialScrollTop = atBottom ? 540 : 180
+    scrollToPosition(scroll, initialScrollTop)
+    const visibleRowTop = visibleRow.getBoundingClientRect().top
+
+    setHeight(714)
+    if (nativeAnchoring) scroll.scrollTop += 74
+    renderConversationMessages(
+      [...messages.slice(0, 1), resolvedCard, ...messages.slice(1)],
+      0,
+    )
+
+    const actual = () => ({
+      scrollTop: scroll.scrollTop,
+      visibleRowTop: visibleRow.getBoundingClientRect().top,
+      atBottom:
+        scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= 24,
+    })
+    const expected = {
+      scrollTop: initialScrollTop + 74,
+      visibleRowTop,
+      atBottom,
+    }
+    expect(actual()).toEqual(expected)
+  },
+)
+
+it('keeps following the bottom when a reply appears before a queued user message', () => {
+  const messages: ChatItem[] = [
+    ...Array.from({ length: 7 }, (_, index) => ({
+      type: 'assistant' as const,
+      id: `fixture-queued-row-${String(index)}`,
+      text: `Fixture queued row ${String(index)}`,
+    })),
+    {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Queued fixture prompt' }],
+      queuedPromptId: 'fixture-queued-prompt',
+    },
+  ]
+  const reply: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-queued-reply',
+    text: 'Fixture reply',
+  }
+  renderConversationMessages(messages, 0)
+  const scroll = requireElement(
+    container.querySelector<HTMLDivElement>('.conversation-scroll'),
+  )
+  const setHeight = mockScrollDimensions(scroll, 640, 150)
+  mockConversationChildRects(scroll)
+  renderConversationMessages(messages.slice(), 0)
+  scrollToPosition(scroll, 490)
+
+  setHeight(714)
+  renderConversationMessages(
+    [...messages.slice(0, 7), reply, ...messages.slice(7)],
+    0,
+  )
+
+  const actual = () => ({
+    scrollTop: scroll.scrollTop,
+    atBottom:
+      scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= 24,
+  })
+  const expected = { scrollTop: 564, atBottom: true }
+  expect(actual()).toEqual(expected)
+})
+
+it('keeps following the bottom when a resolved card and reply arrive together', () => {
+  const messages: ChatItem[] = Array.from({ length: 8 }, (_, index) => ({
+    type: 'assistant',
+    id: `fixture-follow-row-${String(index)}`,
+    text: `Fixture follow row ${String(index)}`,
+  }))
+  const resolvedCard: ChatItem = {
+    ...proposal,
+    answer: { choice: 0, comment: null },
+    resolved: true,
+  }
+  const firstReply: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-first-reply',
+    text: 'Fixture first reply',
+  }
+  const nextReply: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-next-reply',
+    text: 'Fixture next reply',
+  }
+  renderConversationMessages(messages, 0)
+  const scroll = requireElement(
+    container.querySelector<HTMLDivElement>('.conversation-scroll'),
+  )
+  const setHeight = mockScrollDimensions(scroll, 640, 100)
+  mockConversationChildRects(scroll)
+  renderConversationMessages(messages.slice(), 0)
+  scrollToPosition(scroll, 540)
+
+  setHeight(788)
+  renderConversationMessages(
+    [...messages.slice(0, 1), resolvedCard, ...messages.slice(1), firstReply],
+    0,
+  )
+  const afterFirstReply = {
+    scrollTop: scroll.scrollTop,
+    atBottom:
+      scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= 24,
+  }
+
+  setHeight(862)
+  renderConversationMessages(
+    [
+      ...messages.slice(0, 1),
+      resolvedCard,
+      ...messages.slice(1),
+      firstReply,
+      nextReply,
+    ],
+    0,
+  )
+
+  const actual = () => ({
+    afterFirstReply,
+    afterNextReply: scroll.scrollTop,
+  })
+  expect(actual()).toEqual({
+    afterFirstReply: { scrollTop: 688, atBottom: true },
+    afterNextReply: 762,
+  })
+})
+
+it('keeps a visible row anchored while the older button is visible during card insertion', () => {
+  const messages: ChatItem[] = Array.from({ length: 8 }, (_, index) => ({
+    type: 'assistant',
+    id: `fixture-older-row-${String(index)}`,
+    text: `Fixture older row ${String(index)}`,
+  }))
+  const olderMessages: ChatItem[] = Array.from({ length: 10 }, (_, index) => ({
+    type: 'assistant',
+    id: `fixture-prepended-row-${String(index)}`,
+    text: `Fixture prepended row ${String(index)}`,
+  }))
+  const resolvedCard: ChatItem = {
+    ...proposal,
+    answer: { choice: 0, comment: null },
+    resolved: true,
+  }
+  renderConversationMessages(messages, 50)
+  const scroll = requireElement(
+    container.querySelector<HTMLDivElement>('.conversation-scroll'),
+  )
+  const setHeight = mockScrollDimensions(scroll, 1000, 100)
+  mockConversationChildRects(scroll)
+  renderConversationMessages(messages.slice(), 50)
+  scrollToPosition(scroll, 50)
+  const visibleRow = requireElement(
+    Array.from(scroll.children).find(
+      (child) =>
+        child.getAttribute('data-message-id') === 'fixture-older-row-0',
+    ) ?? null,
+  )
+  const visibleRowTop = visibleRow.getBoundingClientRect().top
+  const olderButton = requireElement(
+    scroll.querySelector<HTMLButtonElement>('.conversation-load-older'),
+  )
+  const scrollBounds = scroll.getBoundingClientRect()
+  const olderButtonVisible =
+    olderButton.getBoundingClientRect().top < scrollBounds.bottom &&
+    olderButton.getBoundingClientRect().bottom > scrollBounds.top
+  act(() => {
+    olderButton.click()
+  })
+  renderConversationMessages(messages.slice(), 50, false, true)
+
+  setHeight(1074)
+  renderConversationMessages([resolvedCard, ...messages], 50, false, true)
+  const afterCardInsertion = {
+    scrollTop: scroll.scrollTop,
+    visibleRowTop: visibleRow.getBoundingClientRect().top,
+  }
+
+  setHeight(1814)
+  renderConversationMessages([...olderMessages, resolvedCard, ...messages], 40)
+
+  const actual = () => ({
+    olderButtonVisible,
+    afterCardInsertion,
+    afterOlderPage: {
+      scrollTop: scroll.scrollTop,
+      visibleRowTop: visibleRow.getBoundingClientRect().top,
+    },
+    initialVisibleRowTop: visibleRowTop,
+  })
+  expect(actual()).toEqual({
+    olderButtonVisible: true,
+    afterCardInsertion: { scrollTop: 124, visibleRowTop },
+    afterOlderPage: { scrollTop: 864, visibleRowTop },
+    initialVisibleRowTop: visibleRowTop,
+  })
+})
+
 it('keeps following the bottom when a message grows after it is added', async () => {
   const notifyResize = stubResizeObserver()
   const onAction = vi.fn(() => Promise.resolve(true))
@@ -14942,7 +16091,7 @@ it('clears a todo error after a retry with an edited comment succeeds', async ()
   const todo: ChatItem = {
     type: 'todo',
     seq: 4,
-    title: 'Check a status panel',
+    title: 'Check a side column',
     detail: 'Confirm the panel closes after resolution.',
     completed: false,
     resolution: null,
@@ -15365,7 +16514,47 @@ it('reloads the selected conversation when the session feed changes', async () =
   })
 })
 
-it('keeps conversation DOM connected while toggling the status panel', async () => {
+it.each([
+  {
+    name: 'overlays the conversation in a narrow pane',
+    paneWidth: 500,
+    position: 'absolute',
+  },
+  {
+    name: 'sits beside the conversation in a wide pane',
+    paneWidth: 900,
+    position: 'static',
+  },
+])('the desktop session info column $name', ({ paneWidth, position }) => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(() => new Promise<Response>(() => undefined)),
+  )
+  container.style.width = `${String(paneWidth)}px`
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPane
+        session={session}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        onSelectSession={() => undefined}
+        sessionInfoOpen
+      />,
+    )
+  })
+  const column = requireElement(
+    container.querySelector('.session-view-panel-stack-aside'),
+  )
+
+  const snapshot = () => ({
+    position: window.getComputedStyle(column).position,
+    width: column.getBoundingClientRect().width,
+  })
+  expect(snapshot()).toEqual({ position, width: 324 })
+})
+
+it('keeps conversation DOM connected while toggling the session info', async () => {
   const jsonResponse = (body: unknown) =>
     new Response(JSON.stringify(body), {
       headers: { 'Content-Type': 'application/json' },
@@ -15386,14 +16575,14 @@ it('keeps conversation DOM connected while toggling the status panel', async () 
     .mockResolvedValueOnce(jsonResponse(stableActions))
   vi.stubGlobal('fetch', fetcher)
   root = createRoot(container)
-  const renderConversation = (statusPanelOpen: boolean, refreshKey: number) => {
+  const renderConversation = (sessionInfoOpen: boolean, refreshKey: number) => {
     root?.render(
       <ConversationPane
         session={session}
         refreshKey={refreshKey}
         sessionTreeRefreshKey={0}
         onSelectSession={() => undefined}
-        statusPanelOpen={statusPanelOpen}
+        sessionInfoOpen={sessionInfoOpen}
       />,
     )
   }
@@ -16662,15 +17851,7 @@ it('prepends an older page without moving existing messages in the viewport', as
   const scroll = requireElement(
     container.querySelector<HTMLDivElement>('.conversation-scroll'),
   )
-  Object.defineProperties(scroll, {
-    scrollHeight: {
-      configurable: true,
-      get: () =>
-        100 + container.querySelectorAll('.chat-assistant-message').length * 40,
-    },
-    clientHeight: { configurable: true, value: 100 },
-    scrollTop: { configurable: true, writable: true, value: 0 },
-  })
+  mockAssistantMessageLayout(scroll)
   act(() => {
     scroll.scrollTop = 30
     scroll.dispatchEvent(new Event('scroll'))
@@ -16775,21 +17956,8 @@ it('loads older messages from a tail cursor and anchors when the epoch changes',
   const scroll = requireElement(
     container.querySelector<HTMLDivElement>('.conversation-scroll'),
   )
-  Object.defineProperties(scroll, {
-    scrollHeight: {
-      configurable: true,
-      get: () =>
-        100 + container.querySelectorAll('.chat-assistant-message').length * 40,
-    },
-    clientHeight: { configurable: true, value: 100 },
-    scrollTop: { configurable: true, writable: true, value: 0 },
-  })
-  act(() => {
-    scroll.scrollTop = 12
-    container
-      .querySelector<HTMLButtonElement>('.conversation-load-older')
-      ?.click()
-  })
+  mockAssistantMessageLayout(scroll)
+  scrollToPosition(scroll, 12)
   await waitForState(
     () => container.querySelectorAll('.chat-assistant-message').length === 2,
   )
@@ -17886,7 +19054,7 @@ it('prunes to the latest 200 messages at the bottom and can load the discarded r
         refreshKey={refreshKey}
         sessionTreeRefreshKey={0}
         onSelectSession={() => undefined}
-        statusPanelOpen
+        sessionInfoOpen
       />,
     )
   }
@@ -17978,7 +19146,7 @@ it('prunes to the latest 200 messages at the bottom and can load the discarded r
       startOfMessages: 'Message 101.',
       endOfMessages: 'Message 299.',
       questionChoicesDisabled: [false, false],
-      composerPlaceholder: 'Choose an option above, or message the session',
+      composerPlaceholder: 'Message session',
     },
     reloadedFirstMessage: 'Message 1.',
     retainedMessageReused: true,
@@ -18381,7 +19549,7 @@ it('uses full conversation metadata for questions and proposals', async () => {
         refreshKey={0}
         sessionTreeRefreshKey={0}
         onSelectSession={() => undefined}
-        statusPanelOpen
+        sessionInfoOpen
       />,
     )
   })
@@ -18410,7 +19578,7 @@ it('uses full conversation metadata for questions and proposals', async () => {
       '/api/sessions/sample-session/actions',
     ],
     questionChoicesDisabled: [false, false, true, true],
-    composerPlaceholder: 'Choose an option above, or message the session',
+    composerPlaceholder: 'Message session',
   })
 })
 

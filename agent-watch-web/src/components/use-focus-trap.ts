@@ -3,6 +3,10 @@ import { type RefObject, useEffect } from 'react'
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), iframe:not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])'
 
+// Containers of the active traps, the one activated last at the end. Only that
+// one acts, so that a dialog opened over another does not fight it for focus.
+const activeContainers: HTMLElement[] = []
+
 type UseFocusTrapOptions<T extends HTMLElement> = {
   containerRef: RefObject<T | null>
   initialFocusRef?: RefObject<HTMLElement | null>
@@ -20,12 +24,21 @@ export function useFocusTrap<T extends HTMLElement>({
     if (container === null) return
 
     const previouslyFocused = document.activeElement
+    // Before the initial focus, so that the trap underneath lets it happen.
+    activeContainers.push(container)
+    // A modal dialog, such as the full view of a file, makes what is outside it
+    // inert without being a trap.
+    const isOnTop = () =>
+      activeContainers.at(-1) === container &&
+      [...document.querySelectorAll('dialog:modal')].every((dialog) =>
+        dialog.contains(container),
+      )
     const getFocusableElements = () =>
       Array.from(
         container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
       ).filter((element) => element.getClientRects().length > 0)
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Tab') return
+      if (event.key !== 'Tab' || !isOnTop()) return
       const focusableElements = getFocusableElements()
       const first = focusableElements[0]
       const last = focusableElements.at(-1)
@@ -55,7 +68,11 @@ export function useFocusTrap<T extends HTMLElement>({
       }
     }
     const onFocusIn = (event: FocusEvent) => {
-      if (!(event.target instanceof Node) || container.contains(event.target)) {
+      if (
+        !isOnTop() ||
+        !(event.target instanceof Node) ||
+        container.contains(event.target)
+      ) {
         return
       }
       const firstFocusableElement = getFocusableElements()[0]
@@ -70,6 +87,7 @@ export function useFocusTrap<T extends HTMLElement>({
     document.addEventListener('keydown', onKeyDown)
     document.addEventListener('focusin', onFocusIn)
     return () => {
+      activeContainers.splice(activeContainers.indexOf(container), 1)
       document.removeEventListener('keydown', onKeyDown)
       document.removeEventListener('focusin', onFocusIn)
       if (

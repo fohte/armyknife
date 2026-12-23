@@ -188,10 +188,9 @@ pub(super) async fn cancel_restart_when_idle_for_session(
     let sessions_dir =
         resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
     super::support::run_blocking(move || {
-        crate::commands::agent::store::set_watch_web_restart_when_idle(
+        crate::commands::agent::store::cancel_watch_web_restart_when_idle(
             &sessions_dir,
             &current_id,
-            false,
         )?;
         Ok(())
     })

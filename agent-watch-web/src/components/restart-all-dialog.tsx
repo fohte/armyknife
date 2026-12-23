@@ -1,6 +1,7 @@
 import '#components/restart-all-dialog.css'
 
 import { ConfirmDialog } from '#components/confirm-dialog'
+import { restartAllSelection } from '#restart-all-selection'
 import type {
   RestartAllDialogState,
   RestartAllEngine,
@@ -12,6 +13,7 @@ type RestartAllDialogProps = {
   onCancel: () => void
   onConfirm: () => void
   onEngineChange: (engine: RestartAllEngine) => void
+  onUpdateToLatestModelChange: (updateToLatestModel: boolean) => void
 }
 
 function isRestartAllEngine(value: string): value is RestartAllEngine {
@@ -24,6 +26,7 @@ export function RestartAllDialog({
   onCancel,
   onConfirm,
   onEngineChange,
+  onUpdateToLatestModelChange,
 }: RestartAllDialogProps) {
   if (state.kind === 'loading-preview') {
     return (
@@ -58,6 +61,42 @@ export function RestartAllDialog({
   const { mode, preview } = state
   const isImmediate = mode === 'immediate'
   const previewLoading = state.previewLoading === true
+  const isCodex = state.engine === 'codex'
+  const { update, onlyStopped, blocked } = restartAllSelection(state)
+  const restart = isImmediate ? 'Restart now' : 'Restart when idle'
+  const runningRow = (
+    name: string,
+    engine: 'claude' | 'codex',
+    latest: boolean,
+  ) => {
+    const count = preview.targets.filter(
+      (target) => target.engine === engine,
+    ).length
+    return {
+      name,
+      count,
+      effect:
+        count === 0
+          ? 'Nothing to restart'
+          : `${restart} on the ${latest ? 'latest' : 'same'} model`,
+      changes: latest && count > 0,
+    }
+  }
+  const claudeRow = runningRow('Running Claude Code', 'claude', update)
+  const codexRow = runningRow('Running Codex', 'codex', false)
+  const stoppedRow = {
+    name: 'Stopped Claude Code',
+    count: preview.stopped.length,
+    effect: update
+      ? 'Stay stopped. Latest model the next time they resume'
+      : 'No change',
+    changes: update,
+  }
+  const rows = isCodex
+    ? [codexRow]
+    : state.engine === 'claude'
+      ? [claudeRow, stoppedRow]
+      : [claudeRow, codexRow, stoppedRow]
   return (
     <ConfirmDialog
       title={
@@ -70,9 +109,15 @@ export function RestartAllDialog({
           ? 'Immediate restart stops each current turn, background task, and subagent before resuming the same conversation.'
           : 'Each live session restarts after its current turn, background tasks, and subagents finish.'
       }
-      confirmLabel={isImmediate ? 'Restart all now' : 'Restart all when idle'}
-      confirmDisabled={preview.targets.length === 0 || previewLoading}
-      confirmVariant={isImmediate ? 'danger' : 'default'}
+      confirmLabel={
+        onlyStopped
+          ? `Update ${String(preview.stopped.length)} stopped`
+          : isImmediate
+            ? 'Restart all now'
+            : 'Restart all when idle'
+      }
+      confirmDisabled={blocked || previewLoading}
+      confirmVariant={isImmediate && !onlyStopped ? 'danger' : 'default'}
       mobile={mobile}
       className="restart-all-dialog"
       onCancel={onCancel}
@@ -94,14 +139,48 @@ export function RestartAllDialog({
           <option value="codex">Codex</option>
         </select>
       </label>
-      <p className="restart-all-dialog-summary">
-        {previewLoading
-          ? 'Checking session targets…'
-          : `${String(preview.targets.length)} to restart · ${String(preview.excluded.length)} excluded · ${String(preview.unknown.length)} unknown`}
-      </p>
-      {preview.targets.length === 0 && !previewLoading ? (
-        <p>No live sessions can be restarted.</p>
-      ) : null}
+      <div className="restart-all-dialog-latest">
+        <label>
+          <input
+            type="checkbox"
+            checked={update}
+            disabled={isCodex}
+            onChange={(event) => {
+              onUpdateToLatestModelChange(event.currentTarget.checked)
+            }}
+          />
+          Update to the latest model
+        </label>
+        <p>
+          {isCodex
+            ? 'Not available for Codex. Codex sessions keep their model.'
+            : 'Opus stays Opus, and Sonnet stays Sonnet.'}
+        </p>
+      </div>
+      {previewLoading ? (
+        <p className="restart-all-dialog-summary">Checking session targets…</p>
+      ) : (
+        <>
+          <table className="restart-all-dialog-sessions">
+            <caption className="sr-only">What happens to each session</caption>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.name}>
+                  <th scope="row">{row.name}</th>
+                  <td>{row.count}</td>
+                  <td className={row.changes ? 'is-changing' : undefined}>
+                    {row.effect}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="restart-all-dialog-summary">
+            {`${String(preview.excluded.length)} excluded · ${String(preview.unknown.length)} unknown`}
+          </p>
+          {blocked ? <p>No live sessions can be restarted.</p> : null}
+        </>
+      )}
     </ConfirmDialog>
   )
 }

@@ -6,10 +6,12 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::thread;
+use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use tokio::sync::mpsc;
+use tokio::time::Instant;
 use tracing::Instrument;
 
 use super::super::bg_tasks;
@@ -22,14 +24,20 @@ use super::pause::{self, PauseContext, RETRY_AFTER, SweepReport, after};
 use super::schedule::Schedule;
 use super::{SweepArgs, codex_turn_status, deferred_stop, lock, recover_sweep_pass};
 use crate::infra::github::GitHubClient;
-use crate::infra::process::{process_start_time, wait_for_process_exit_event};
+use crate::infra::process::{exec_replace, process_start_time, wait_for_process_exit_event};
 use crate::shared::config::{self, Config};
+use crate::shared::executable_replacement::ReplacementWatch;
 use crate::shared::log::short_run_id;
+use crate::shared::run_journal;
 use followups::{Dirs, Followups};
 
 mod followups;
 mod jobs;
 mod subscriptions;
+
+/// The hooks write the session store several times a second, and each wake has
+/// a cost of its own, however few changes it takes in.
+const STORE_CHANGE_WINDOW: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Event {
@@ -41,6 +49,7 @@ enum Event {
     /// GitHub ended the subscription to the pull request at this URL, which the
     /// watch of this generation followed.
     SubscriptionEnded(String, u64),
+    ExecutableReplaced,
 }
 
 struct Daemon {
@@ -48,7 +57,7 @@ struct Daemon {
     config: Config,
     dry_run: bool,
     /// `None` when auto-pause is off.
-    pause_timeout: Option<std::time::Duration>,
+    pause_timeout: Option<Duration>,
     /// Session store revision that `schedule` is up to date with.
     revision: i64,
     /// Set while the store may hold changes that `schedule` has not taken in.
@@ -62,8 +71,15 @@ struct Daemon {
 
 pub(super) async fn run(args: &SweepArgs) -> Result<()> {
     let sessions_dir = store::sessions_dir()?;
-    let _daemon_lock = lock::lock_daemon(&sessions_dir)?;
     let (events, mut received) = mpsc::unbounded_channel();
+    let startup = tracing::info_span!("agent.sweep", run_id = %short_run_id());
+    // Before the wait for the lock and the startup pass, so that a replacement
+    // during either is noticed.
+    let executable = std::env::current_exe()?;
+    startup.in_scope(|| report_replacement(&executable, events.clone()))?;
+    let daemon_lock = lock::lock_daemon(&sessions_dir)
+        .instrument(startup.clone())
+        .await?;
     // Watching and reading the revision both precede the startup pass, so that
     // nothing written while it runs is missed.
     let store_events = events.clone();
@@ -91,7 +107,6 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
 
     let config = config::load_config_or_default();
     let (auto_pause_on, value) = super::pause_setting(args, &config);
-    let startup = tracing::info_span!("agent.sweep", run_id = %short_run_id());
     let pause_timeout = if auto_pause_on {
         startup.in_scope(|| {
             recover_sweep_pass(
@@ -139,7 +154,8 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
 
     let mut woken_by = Vec::new();
     loop {
-        // No failure here may end the daemon: nothing would restart it.
+        // No failure of a pass may end the daemon: a restart would lose its
+        // schedule and retry counts.
         let wake_at = match lock::lock_pass(&daemon.sessions_dir).await {
             Ok(_pass_lock) => {
                 let wake_at = daemon.wake(&woken_by).await;
@@ -157,23 +173,72 @@ pub(super) async fn run(args: &SweepArgs) -> Result<()> {
                 after(Utc::now(), RETRY_AFTER)
             }
         };
-        // The daemon holds a sender, so the channel never closes.
-        let first = match wake_at {
-            // shortcut: this timer stops while the machine sleeps, so a
-            // deadline can be acted on late; wait on a wall-clock timer if
-            // that starts to matter.
-            Some(wake_at) => tokio::time::timeout(
-                (wake_at - Utc::now()).to_std().unwrap_or_default(),
-                received.recv(),
-            )
-            .await
-            .ok()
-            .flatten(),
+        woken_by.extend(next_events(&mut received, wake_at).await);
+        // Here, between passes, so that none is cut off.
+        if woken_by.contains(&Event::ExecutableReplaced) {
+            let span = tracing::info_span!("agent.sweep", run_id = %short_run_id());
+            span.in_scope(|| tracing::info!(event = "agent.sweep.executable_replaced"));
+            run_journal::record_exec_handoff();
+            // The new daemon takes this lock, and exec alone would leave it held
+            // while a child that has not exec'd yet shares the file.
+            drop(daemon_lock);
+            let error = exec_replace(&executable, std::env::args_os().skip(1));
+            span.in_scope(|| tracing::warn!(event = "agent.sweep.restart_failed", %error));
+            return Err(error).context("restarting as the replaced executable");
+        }
+    }
+}
+
+/// Waits until there is a reason to wake, and returns the events received by
+/// then, which are none when `wake_at` came first. Store changes are gathered
+/// for up to `STORE_CHANGE_WINDOW`; `wake_at` or any other event ends the wait
+/// at once.
+async fn next_events(
+    received: &mut mpsc::UnboundedReceiver<Event>,
+    wake_at: Option<DateTime<Utc>>,
+) -> Vec<Event> {
+    // shortcut: this timer stops while the machine sleeps, so a deadline can be
+    // acted on late; wait on a wall-clock timer if that starts to matter.
+    let deadline =
+        wake_at.map(|at| Instant::now() + (at - Utc::now()).to_std().unwrap_or_default());
+    let mut until = deadline;
+    let mut events = Vec::new();
+    loop {
+        let event = match until {
+            Some(until) => tokio::time::timeout_at(until, received.recv())
+                .await
+                .ok()
+                .flatten(),
+            // The daemon holds a sender, so the channel never closes.
             None => received.recv().await,
         };
-        woken_by.extend(first);
-        woken_by.extend(std::iter::from_fn(|| received.try_recv().ok()));
+        let Some(event) = event else { break };
+        let store_changed = event == Event::StoreChanged;
+        events.push(event);
+        if !store_changed {
+            break;
+        }
+        if events.len() == 1 {
+            let window_end = Instant::now() + STORE_CHANGE_WINDOW;
+            until = Some(deadline.map_or(window_end, |deadline| deadline.min(window_end)));
+        }
     }
+    events.extend(std::iter::from_fn(|| received.try_recv().ok()));
+    events
+}
+
+/// Sends `Event::ExecutableReplaced` once the file at `executable` is replaced,
+/// unless it cannot be watched.
+fn report_replacement(executable: &Path, events: mpsc::UnboundedSender<Event>) -> Result<()> {
+    let mut replacement = ReplacementWatch::start(executable)?;
+    tokio::spawn(
+        async move {
+            replacement.replaced().await;
+            let _ = events.send(Event::ExecutableReplaced);
+        }
+        .in_current_span(),
+    );
+    Ok(())
 }
 
 /// Marks the Codex sessions among `ids` whose turn failed or was interrupted.
@@ -219,6 +284,8 @@ impl Daemon {
                     &Event::SubscriptionEnded(ref url, generation) => {
                         self.followups.subscription_ended(url, generation, now);
                     }
+                    // `run` acts on it before it gets here.
+                    Event::ExecutableReplaced => {}
                 }
             }
             let mut read_again_at = None;
@@ -431,7 +498,6 @@ impl Daemon {
 mod tests {
     use std::fs;
     use std::path::Path;
-    use std::time::Duration;
 
     use chrono::TimeZone;
     use rstest::rstest;
@@ -445,6 +511,7 @@ mod tests {
     use crate::commands::agent::sweep::pause::{Evaluation, Wait};
     use crate::commands::agent::test_support::deferred_stop_delegate;
     use crate::commands::agent::types::{Session, SessionStatus};
+    use crate::shared::testing::{ExecutableReplacement, executable_replacement};
 
     fn stopped(session_id: &str) -> Session {
         Session {
@@ -497,6 +564,86 @@ mod tests {
     /// Whole minutes from `start`, to compare times taken from the clock.
     fn minutes_from(start: DateTime<Utc>, at: Option<DateTime<Utc>>) -> Option<i64> {
         at.map(|at| (at - start).num_minutes())
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn reports_the_replacement_of_its_executable(
+        executable_replacement: ExecutableReplacement,
+    ) {
+        let ExecutableReplacement {
+            directory: _directory,
+            executable,
+            replacement,
+            ..
+        } = executable_replacement;
+        let (events, mut received) = mpsc::unbounded_channel();
+
+        report_replacement(&executable, events).expect("watch the executable");
+        fs::rename(&replacement, &executable).expect("replace the executable");
+        let event = tokio::time::timeout(Duration::from_secs(10), received.recv()).await;
+
+        assert_eq!(event.ok().flatten(), Some(Event::ExecutableReplaced));
+    }
+
+    #[rstest]
+    #[case::only_store_changes(None, None, vec![Event::StoreChanged; 4], 5)]
+    #[case::deadline_during_the_window(Some(2), None, vec![Event::StoreChanged; 2], 2)]
+    #[case::deadline_after_the_window(Some(60), None, vec![Event::StoreChanged; 4], 5)]
+    #[case::other_event_during_the_window(
+        None,
+        Some(Event::Exited(4242)),
+        vec![Event::StoreChanged, Event::Exited(4242)],
+        1
+    )]
+    #[tokio::test(start_paused = true)]
+    async fn gathers_a_burst_of_store_changes_into_one_wake(
+        #[case] deadline_secs: Option<i64>,
+        #[case] other: Option<Event>,
+        #[case] expected: Vec<Event>,
+        #[case] expected_secs: u64,
+    ) {
+        let (events, mut received) = mpsc::unbounded_channel();
+        let start = Instant::now();
+        let wake_at = deadline_secs.map(|secs| Utc::now() + chrono::Duration::seconds(secs));
+        // The sender is returned to keep the channel open, as the daemon does.
+        let _sender = tokio::spawn(async move {
+            let _ = events.send(Event::StoreChanged);
+            if let Some(other) = other {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                let _ = events.send(other);
+            } else {
+                for _ in 0..3 {
+                    tokio::time::sleep(Duration::from_millis(1500)).await;
+                    let _ = events.send(Event::StoreChanged);
+                }
+            }
+            events
+        });
+
+        let woken_by = next_events(&mut received, wake_at).await;
+
+        // Rounded, as the deadline is taken from the wall clock, which is not
+        // paused.
+        let secs = start.elapsed().as_secs_f64().round() as u64;
+        assert_eq!((woken_by, secs), (expected, expected_secs));
+    }
+
+    #[rstest]
+    #[case::exit(Event::Exited(4242))]
+    #[case::exit_watch_failure(Event::ExitWatchFailed(4242))]
+    #[case::pull_request(Event::CheckPullRequest("https://example.com/pr/1".to_string()))]
+    #[case::subscription_end(Event::SubscriptionEnded("https://example.com/pr/1".to_string(), 1))]
+    #[case::replacement(Event::ExecutableReplaced)]
+    #[tokio::test(start_paused = true)]
+    async fn does_not_hold_back_an_event_that_is_not_a_store_change(#[case] event: Event) {
+        let (events, mut received) = mpsc::unbounded_channel();
+        events.send(event.clone()).expect("send event");
+        let start = Instant::now();
+
+        let woken_by = next_events(&mut received, None).await;
+
+        assert_eq!((woken_by, start.elapsed()), (vec![event], Duration::ZERO));
     }
 
     #[rstest]

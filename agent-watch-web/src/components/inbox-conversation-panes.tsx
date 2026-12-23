@@ -5,6 +5,7 @@ import { ConversationPane } from '#components/conversation-pane'
 import { InboxView } from '#components/inbox-view'
 import { ResizableColumns } from '#components/resizable-columns'
 import { useSessionConversationCache } from '#components/session-conversation-cache'
+import type { SessionTabReference } from '#components/session-view-tabs'
 import type { LinkedConversationMessage } from '#components/use-conversation-message-highlight'
 import type { SessionOperation } from '#session-operations'
 import {
@@ -83,9 +84,13 @@ type InboxConversationPanesProps = {
   isMobile: boolean
   showMobileConversation: boolean
   inboxCollapsed?: boolean
-  statusPanelOpen?: boolean
-  onToggleStatusPanel?: () => void
-  onCloseStatusPanel?: () => void
+  sessionInfoOpen?: boolean
+  onToggleSessionInfo?: () => void
+  onCloseSessionInfo?: () => void
+  sessionTabRequest?: SessionTabReference | null
+  onSessionViewChange?: (sessionId: string, tabId: string) => void
+  onSessionTabRequestHandled?: () => void
+  onOpenSessionTab?: (sessionId: string, tabId: string) => void
   onOpenNavigation?: () => void
   mobileNavOpen?: boolean
   onBack: () => void
@@ -116,9 +121,13 @@ export function InboxConversationPanes({
   isMobile,
   showMobileConversation,
   inboxCollapsed = false,
-  statusPanelOpen = false,
-  onToggleStatusPanel = () => undefined,
-  onCloseStatusPanel = () => undefined,
+  sessionInfoOpen = false,
+  onToggleSessionInfo = () => undefined,
+  onCloseSessionInfo = () => undefined,
+  sessionTabRequest = null,
+  onSessionViewChange,
+  onSessionTabRequestHandled,
+  onOpenSessionTab,
   onOpenNavigation,
   mobileNavOpen = false,
   onBack,
@@ -373,9 +382,15 @@ export function InboxConversationPanes({
         refreshKey={sessionRefreshRevisions.get(selectedSession.id) ?? 0}
         isMobile={isMobile}
         mobileUpdateNotice={isMobile ? mobileUpdateNotice : undefined}
-        statusPanelOpen={statusPanelOpen}
-        onToggleStatusPanel={onToggleStatusPanel}
-        onCloseStatusPanel={onCloseStatusPanel}
+        sessionInfoOpen={sessionInfoOpen}
+        onToggleSessionInfo={onToggleSessionInfo}
+        onCloseSessionInfo={onCloseSessionInfo}
+        sessionTabRequest={sessionTabRequest}
+        {...(onSessionViewChange === undefined ? {} : { onSessionViewChange })}
+        {...(onSessionTabRequestHandled === undefined
+          ? {}
+          : { onSessionTabRequestHandled })}
+        {...(onOpenSessionTab === undefined ? {} : { onOpenSessionTab })}
         {...(onOpenNavigation === undefined ? {} : { onOpenNavigation })}
         mobileNavOpen={mobileNavOpen}
         {...(onOptimisticSessionOperation === undefined

@@ -1,6 +1,7 @@
 import { useRef } from 'react'
 
 import { AppWorkspaceLaterOverlays } from '#app-workspace-later-overlays'
+import { openMessageFromWorkspace } from '#app-workspace-message-navigation'
 import { AppWorkspaceSessionConfirmations } from '#app-workspace-session-confirmations'
 import type { AppWorkspaceProps } from '#app-workspace-types'
 import { AgentWatchNav } from '#components/agent-watch-nav'
@@ -14,6 +15,7 @@ import { ResizableColumns } from '#components/resizable-columns'
 import { RestartAllDialog } from '#components/restart-all-dialog'
 import { UpdateNotice } from '#components/update-notice'
 import { useAppWorkspaceSessionCallbacks } from '#use-app-workspace-session-callbacks'
+import { useNavFolds } from '#use-nav-folds'
 
 function reloadPage() {
   window.location.reload()
@@ -35,6 +37,13 @@ export function AppWorkspace({
     openConversation: actions.openConversation,
   })
   const closeConfirmationSession = state.closeConfirmationSession
+  const openSession =
+    state.view === 'inbox' &&
+    state.newSessionMode !== 'form' &&
+    (!state.isMobile || state.showMobileConversation)
+      ? state.selectedSession
+      : undefined
+  const navFolds = useNavFolds(state.sessions, openSession?.id, state.loaded)
   const mobileUpdateNotice =
     state.isMobile && updateNoticeVersion !== null ? (
       <UpdateNotice
@@ -64,8 +73,7 @@ export function AppWorkspace({
     onSaveViewOpenChange: savedViews.setSaveViewOpen,
     onSaveViewNameChange: savedViews.setSaveViewName,
     onSaveView: savedViews.saveView,
-    savedViews: savedViews.savedViewsForNav,
-    selectedSavedViewId: savedViews.activeSavedViewId,
+    savedViews: savedViews.savedViewSummaries,
     onSelectSavedView: actions.selectInboxSavedView,
     onDeleteSavedView: savedViews.deleteView,
     showAllInProgress: state.showAllInProgress,
@@ -115,11 +123,9 @@ export function AppWorkspace({
       isMobile={state.isMobile}
       paletteShortcut={paletteShortcut}
       needsActionCount={state.needsActionCount}
-      savedViews={savedViews.savedViewsForNav}
-      selectedSavedViewId={savedViews.activeSavedViewId}
-      todaySessions={state.todaySessions}
       sessions={state.sessions}
-      workTypeNavGroups={state.workTypeNavGroups}
+      openSession={openSession}
+      folds={navFolds}
       onViewChange={(nextView) => {
         actions.navigate((current) => ({
           ...current,
@@ -128,9 +134,6 @@ export function AppWorkspace({
         }))
         actions.closeMobileNav()
       }}
-      onSelectSavedView={actions.selectSavedViewFromNavigation}
-      onDeleteSavedView={savedViews.deleteView}
-      onSelectToday={actions.openSessionFromNavigation}
       onSelectSession={actions.openSessionFromNavigation}
       onOpenPalette={actions.openMobilePalette}
       onNewSession={() => {
@@ -155,14 +158,25 @@ export function AppWorkspace({
           isMobile={state.isMobile}
           showMobileConversation={state.showMobileConversation}
           inboxCollapsed={state.inboxCollapsed}
-          statusPanelOpen={state.statusPanelOpen}
+          sessionInfoOpen={state.sessionInfoOpen}
+          sessionTabRequest={state.sessionTabRequest}
+          onSessionViewChange={(sessionId, tabId) => {
+            actions.setActiveSessionView((current) =>
+              current?.sessionId === sessionId && current.tabId === tabId
+                ? current
+                : { sessionId, tabId },
+            )
+          }}
+          onSessionTabRequestHandled={() => {
+            actions.setSessionTabRequest(null)
+          }}
           mobileNavOpen={state.mobileNavOpen}
           onOpenNavigation={() => {
             actions.setMobileNavOpen(true)
           }}
-          onToggleStatusPanel={actions.toggleStatusPanel}
-          onCloseStatusPanel={() => {
-            actions.setStatusPanelOpen(false)
+          onToggleSessionInfo={actions.toggleSessionInfo}
+          onCloseSessionInfo={() => {
+            actions.setSessionInfoOpen(false)
           }}
           onBack={actions.onBack}
           newSessionPane={
@@ -192,7 +206,25 @@ export function AppWorkspace({
             }
             actions.selectSession(id)
           }}
-          onSelectMessage={actions.openMessageFromNavigation}
+          onOpenSessionTab={(id, tabId) => {
+            if (!actions.orderedSessions.some((session) => session.id === id)) {
+              return
+            }
+            actions.setSessionTabRequest({ sessionId: id, tabId })
+            if (state.newSessionMode === 'form') {
+              actions.switchFromNewSessionToSession(id, false)
+              return
+            }
+            actions.selectSession(id)
+          }}
+          onSelectMessage={(sessionId, messageId) => {
+            openMessageFromWorkspace(
+              sessionId,
+              messageId,
+              actions.setSessionTabRequest,
+              actions.openMessageFromNavigation,
+            )
+          }}
           composerFocusRequest={state.composerFocusRequest}
           onComposerFocusRequestHandled={actions.onComposerFocusRequestHandled}
           mobileUpdateNotice={mobileUpdateNotice}
@@ -251,7 +283,7 @@ export function AppWorkspace({
             first={navigation}
             second={main}
             storageKey="agent-watch:navigation-width"
-            firstSize={240}
+            firstSize={280}
             firstMinSize={160}
             secondMinSize={508}
             label="Resize navigation and content"
@@ -361,6 +393,9 @@ export function AppWorkspace({
             onEngineChange={(engine) => {
               void actions.changeRestartAllEngine(engine)
             }}
+            onUpdateToLatestModelChange={
+              actions.changeRestartAllUpdateToLatestModel
+            }
             onConfirm={() => {
               actions.confirmRestartAll()
             }}

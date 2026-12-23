@@ -18,6 +18,7 @@ use crate::shared::human_in_the_loop::{
     finish_request_fifo_path, review_document_marker,
 };
 
+mod approved_document;
 mod displayable;
 mod execute;
 mod metadata;
@@ -476,7 +477,7 @@ mod tests {
     use tower::ServiceExt;
 
     use crate::commands::agent::types::{Engine, Session, SessionStatus};
-    use crate::shared::human_in_the_loop::LockGuard;
+    use crate::shared::human_in_the_loop::{ApprovalManager, LockGuard};
 
     use super::metadata::{ReviewDocumentKind, ReviewDocumentTarget};
     use super::pull_request_number::{PullRequestNumberLookup, no_pull_request_number_lookup};
@@ -2183,6 +2184,19 @@ mod tests {
         document_path: &Path,
         review_lock: LockGuard,
     ) -> (StatusCode, serde_json::Value) {
+        let request = create_pr_request(document_path, "Approved fixture document.");
+        act_on_running_review(app, request, document_path, review_lock, || {}).await
+    }
+
+    /// Like `create_pr_on_running_review`, running `before_ack` after the document is saved.
+    #[cfg(unix)]
+    async fn act_on_running_review(
+        app: axum::Router,
+        request: Request<Body>,
+        document_path: &Path,
+        review_lock: LockGuard,
+        before_ack: impl FnOnce(),
+    ) -> (StatusCode, serde_json::Value) {
         use std::os::unix::fs::OpenOptionsExt;
 
         let finish_fifo = finish_request_fifo_path(document_path);
@@ -2191,7 +2205,6 @@ mod tests {
             .custom_flags(libc::O_NONBLOCK)
             .open(&finish_fifo)
             .expect("finish request reader should be opened");
-        let request = create_pr_request(document_path, "Approved fixture document.");
         let action_task = tokio::spawn(async move { app.oneshot(request).await });
         let started_at = std::time::Instant::now();
         let mut signal = [0_u8; 1];
@@ -2209,6 +2222,7 @@ mod tests {
             .expect("review process should acquire the operation lock");
         std::fs::remove_file(&finish_fifo).expect("finish FIFO should be removed");
         drop(operation_lock);
+        before_ack();
         crate::shared::human_in_the_loop::signal_fifo_with_byte(
             &finish_ack_fifo_path(document_path),
             b'0',
@@ -2218,6 +2232,13 @@ mod tests {
             .await
             .expect("action task should not panic")
             .expect("action request should complete");
+        read_json_response(response).await
+    }
+
+    #[cfg(unix)]
+    async fn read_json_response(
+        response: axum::response::Response,
+    ) -> (StatusCode, serde_json::Value) {
         let status = response.status();
         let body = to_bytes(response.into_body(), usize::MAX)
             .await
@@ -2226,6 +2247,201 @@ mod tests {
             status,
             serde_json::from_slice(&body).expect("action response should be JSON"),
         )
+    }
+
+    /// The comment as the review command leaves it when it opens the editor.
+    const OPENED_COMMENT: &str = indoc! {"
+        ---
+        submit: false
+        ---
+        Approved fixture document."};
+    const SAVED_COMMENT: &str = indoc! {"
+        ---
+        submit: true
+        ---
+        Approved fixture document."};
+    const STRIPPED_COMMENT: &str = "Approved fixture document.";
+    const CHANGED_COMMENT: &str = "Written outside the review.";
+
+    /// A running review of an issue comment, which may carry a temporary frontmatter.
+    #[cfg(unix)]
+    #[fixture]
+    fn running_comment_draft() -> (TempDir, ReviewDocumentRoots, PathBuf, Session, LockGuard) {
+        crate::shared::testing::init_approval_dir();
+        let temp_dir = TempDir::new().expect("fixture directory should be created");
+        let roots = ReviewDocumentRoots {
+            pr_draft: temp_dir.path().join("pr-body-draft"),
+            issue_agent: temp_dir.path().join("gh-issue-agent"),
+            pr_review: temp_dir.path().join("gh-pr-review"),
+        };
+        let document_path = roots
+            .issue_agent
+            .join("owner/repository/7319/comments/new_example.md");
+        std::fs::create_dir_all(document_path.parent().expect("document has a parent"))
+            .expect("document directory should be created");
+        create_review_files(&document_path, OPENED_COMMENT);
+        let review_lock =
+            LockGuard::acquire(&document_path).expect("review lock should be acquired");
+        let mut session = session_with_review(&document_path);
+        session.cwd = temp_dir.path().to_path_buf();
+        (temp_dir, roots, document_path, session, review_lock)
+    }
+
+    #[cfg(unix)]
+    fn post_comment_request_body(document_path: &Path) -> serde_json::Value {
+        serde_json::json!({
+            "id": "fixture-review",
+            "revision": current_revision(document_path),
+            "frontmatter": { "submit": false },
+            "body": "Approved fixture document.",
+            "action": "post_comment",
+        })
+    }
+
+    #[cfg(unix)]
+    fn post_comment_request(body: &serde_json::Value) -> Request<Body> {
+        Request::post("/sessions/fixture-session/review-document/action")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .expect("action request should be valid")
+    }
+
+    /// Verifies the approval as posting does, then fails the first execution only.
+    #[cfg(unix)]
+    fn app_failing_once(
+        roots: ReviewDocumentRoots,
+        session: Session,
+        document_path: &Path,
+        executions: Arc<AtomicUsize>,
+    ) -> axum::Router {
+        let document_path = document_path.to_path_buf();
+        router_with_injected_action_executor(
+            move |_| Ok(Some(session.clone())),
+            roots,
+            Arc::new(move |_| {
+                let execution = executions.fetch_add(1, Ordering::SeqCst);
+                let result = ApprovalManager::new(&document_path)
+                    .verify()
+                    .map_err(anyhow::Error::from)
+                    .and_then(|()| {
+                        if execution == 0 {
+                            Err(anyhow::anyhow!("Fixture failure."))
+                        } else {
+                            Ok("Issue comment posted.".to_owned())
+                        }
+                    });
+                Box::pin(async move { result })
+            }),
+        )
+    }
+
+    #[cfg(unix)]
+    fn comment_response(error: Option<&str>) -> (StatusCode, serde_json::Value) {
+        let mut body = serde_json::json!({
+            "success": error.is_none(),
+            "revision": review_document_revision(SAVED_COMMENT.as_bytes()),
+        });
+        if let Some(error) = error {
+            body["error"] = error.into();
+        }
+        (StatusCode::OK, body)
+    }
+
+    #[cfg(unix)]
+    fn draft_changed_response() -> (StatusCode, serde_json::Value) {
+        (
+            StatusCode::OK,
+            serde_json::json!({
+                "success": false,
+                "revision": review_document_revision(SAVED_COMMENT.as_bytes()),
+                "error": "The draft changed after you approved it. Review the latest draft. If it isn’t open, ask the session to open it.",
+                "retryable": false,
+            }),
+        )
+    }
+
+    #[cfg(unix)]
+    #[rstest]
+    #[tokio::test]
+    async fn does_not_post_a_draft_written_between_the_save_and_the_execution(
+        running_comment_draft: (TempDir, ReviewDocumentRoots, PathBuf, Session, LockGuard),
+    ) {
+        let (_temp_dir, roots, document_path, session, review_lock) = running_comment_draft;
+        let executions = Arc::new(AtomicUsize::new(0));
+        let app = app_failing_once(roots, session, &document_path, executions.clone());
+
+        let request = post_comment_request(&post_comment_request_body(&document_path));
+        let response = act_on_running_review(app, request, &document_path, review_lock, || {
+            std::fs::write(&document_path, CHANGED_COMMENT).expect("draft should be changed");
+        })
+        .await;
+
+        assert_eq!(
+            (response, executions.load(Ordering::SeqCst)),
+            (draft_changed_response(), 0),
+        );
+    }
+
+    #[cfg(unix)]
+    #[rstest]
+    #[case::kept_as_saved(SAVED_COMMENT, None, comment_response(None), 2)]
+    #[case::temporary_frontmatter_stripped(STRIPPED_COMMENT, None, comment_response(None), 2)]
+    #[case::changed_after_the_failure(
+        SAVED_COMMENT,
+        Some(CHANGED_COMMENT),
+        draft_changed_response(),
+        1
+    )]
+    #[case::stripped_then_changed(
+        STRIPPED_COMMENT,
+        Some(CHANGED_COMMENT),
+        draft_changed_response(),
+        1
+    )]
+    #[tokio::test]
+    async fn retries_only_the_approved_document(
+        running_comment_draft: (TempDir, ReviewDocumentRoots, PathBuf, Session, LockGuard),
+        #[case] left_by_review: &str,
+        #[case] changed_to: Option<&str>,
+        #[case] expected_retry: (StatusCode, serde_json::Value),
+        #[case] expected_executions: usize,
+    ) {
+        let (_temp_dir, roots, document_path, session, review_lock) = running_comment_draft;
+        let executions = Arc::new(AtomicUsize::new(0));
+        let app = app_failing_once(roots, session, &document_path, executions.clone());
+        let body = post_comment_request_body(&document_path);
+
+        let failed = act_on_running_review(
+            app.clone(),
+            post_comment_request(&body),
+            &document_path,
+            review_lock,
+            || {
+                std::fs::write(&document_path, left_by_review).expect("draft should be written");
+                ApprovalManager::new(&document_path)
+                    .save()
+                    .expect("approval should be saved");
+            },
+        )
+        .await;
+        if let Some(content) = changed_to {
+            std::fs::write(&document_path, content).expect("draft should be changed");
+        }
+        let retried = read_json_response(
+            app.oneshot(post_comment_request(&body))
+                .await
+                .expect("action request should complete"),
+        )
+        .await;
+
+        assert_eq!(
+            (failed, retried, executions.load(Ordering::SeqCst)),
+            (
+                comment_response(Some("Fixture failure.")),
+                expected_retry,
+                expected_executions,
+            ),
+        );
     }
 
     #[cfg(unix)]
@@ -3097,6 +3313,81 @@ mod tests {
                 (StatusCode::CONFLICT, expected_body),
                 0,
                 saved_after_opening.unwrap_or("Fixture draft.").to_string(),
+            ),
+        );
+    }
+
+    #[cfg(unix)]
+    #[rstest]
+    #[tokio::test]
+    async fn finish_returns_conflict_when_review_process_rejects_unsaved_input(
+        running_pr_draft: (TempDir, ReviewDocumentRoots, PathBuf, Session, LockGuard),
+    ) {
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let (_temp_dir, roots, document_path, session, _review_lock) = running_pr_draft;
+        let mut finish_reader = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(finish_request_fifo_path(&document_path))
+            .expect("finish request FIFO reader should be opened");
+        let app = router_with_action_executor(
+            move |_| Ok(Some(session.clone())),
+            roots,
+            Arc::new(|_| Box::pin(async { anyhow::bail!("no action should run") })),
+            no_issue_title_lookup(),
+            no_pull_request_number_lookup(),
+            Arc::new(|_: &Path| false),
+        );
+        let request = Request::post("/sessions/fixture-session/review-document/finish")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "id": "fixture-review",
+                    "revision": current_revision(&document_path),
+                    "frontmatter": {"steps": {"submit": false}},
+                    "body": "Saved before the finish was rejected.",
+                })
+                .to_string(),
+            ))
+            .expect("request should be valid");
+        let finish_task = tokio::spawn(async move { send(&app, request).await });
+        let started_at = std::time::Instant::now();
+        let mut finish_signal = [0_u8; 1];
+        let finish_bytes_read = loop {
+            let bytes_read = read_fifo_signal_or_pending(&mut finish_reader, &mut finish_signal)
+                .expect("finish request FIFO read should succeed");
+            if bytes_read > 0 || started_at.elapsed() >= Duration::from_secs(2) {
+                break bytes_read;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        if finish_bytes_read > 0 {
+            crate::shared::human_in_the_loop::signal_fifo_with_byte(
+                &finish_ack_fifo_path(&document_path),
+                b'2',
+            );
+        }
+        let response = finish_task.await.expect("finish task should not panic");
+
+        assert_eq!(
+            (
+                finish_bytes_read,
+                finish_signal,
+                response,
+                std::fs::read_to_string(&document_path).expect("saved document should be readable"),
+            ),
+            (
+                1,
+                *b"0",
+                (StatusCode::CONFLICT, unsaved_input_body(),),
+                indoc! {"
+                    ---
+                    steps:
+                      submit: false
+                    ---
+                    Saved before the finish was rejected."}
+                .to_string(),
             ),
         );
     }

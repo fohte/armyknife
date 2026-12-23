@@ -8,7 +8,6 @@ use crate::commands::ai::pr_series::{
 use crate::commands::ai::pr_series_aftercare::{
     SubmitSyncFailure, SubmitSyncOutcome, SubmitSyncStage, link_and_sync_after_submit,
 };
-use crate::infra::git::cmd::run_git_optional;
 use crate::infra::github::{GitHubClient, PrBodyClient};
 use crate::infra::tq::TqClient;
 use crate::shared::env_var::EnvVars;
@@ -44,15 +43,60 @@ pub(super) struct SubmitEffects<'a, P, R> {
     pub(super) record_created_pr_url: R,
 }
 
-pub(super) struct PrSeriesPostSubmitProcessor<'a> {
+/// The part of post-submit processing that talks to tq and GitHub.
+pub(super) trait SeriesSync {
+    async fn saved_plan(&self, metadata: &TqBranchMetadata) -> Option<SavedPrSeriesPlan>;
+
+    async fn link_and_sync(
+        &self,
+        metadata: &TqBranchMetadata,
+        target: &PrTarget,
+        pr_url: &str,
+        saved_plan: Option<SavedPrSeriesPlan>,
+    ) -> std::result::Result<SubmitSyncOutcome, SubmitSyncFailure>;
+}
+
+pub(super) struct PrSeriesPostSubmitProcessor<'a, G, S> {
+    pub(super) base_dir: &'a Path,
+    pub(super) run_git: &'a G,
+    pub(super) series_sync: &'a S,
+}
+
+impl<G, S> PostSubmitProcessor for PrSeriesPostSubmitProcessor<'_, G, S>
+where
+    G: Fn(&Path, &[&str]) -> anyhow::Result<String>,
+    S: SeriesSync,
+{
+    fn metadata_for_branch(&self, branch: &str) -> Option<TqBranchMetadata> {
+        let read = |name: &str| {
+            let key = format!("branch.{branch}.{name}");
+            (self.run_git)(self.base_dir, &["config", "--local", "--get", &key]).ok()
+        };
+        tq_branch_metadata(read("x-tq-task-id"), read("x-tq-checklist-item-id"))
+    }
+
+    async fn saved_plan(&self, metadata: &TqBranchMetadata) -> Option<SavedPrSeriesPlan> {
+        self.series_sync.saved_plan(metadata).await
+    }
+
+    async fn link_and_sync(
+        &self,
+        metadata: &TqBranchMetadata,
+        target: &PrTarget,
+        pr_url: &str,
+        saved_plan: Option<SavedPrSeriesPlan>,
+    ) -> std::result::Result<SubmitSyncOutcome, SubmitSyncFailure> {
+        self.series_sync
+            .link_and_sync(metadata, target, pr_url, saved_plan)
+            .await
+    }
+}
+
+pub(super) struct GitHubSeriesSync<'a> {
     pub(super) github: &'a GitHubClient,
 }
 
-impl PostSubmitProcessor for PrSeriesPostSubmitProcessor<'_> {
-    fn metadata_for_branch(&self, branch: &str) -> Option<TqBranchMetadata> {
-        read_current_branch_tq_metadata(branch)
-    }
-
+impl SeriesSync for GitHubSeriesSync<'_> {
     async fn saved_plan(&self, metadata: &TqBranchMetadata) -> Option<SavedPrSeriesPlan> {
         match load_plan_if_present(&metadata.task_id) {
             Ok(Some(plan)) => Some(SavedPrSeriesPlan {
@@ -238,13 +282,6 @@ fn warn_pr_series_body_fallback(
     );
 }
 
-fn read_current_branch_tq_metadata(branch: &str) -> Option<TqBranchMetadata> {
-    tq_branch_metadata(
-        read_branch_config_value(branch, "x-tq-task-id"),
-        read_branch_config_value(branch, "x-tq-checklist-item-id"),
-    )
-}
-
 fn tq_branch_metadata(
     task_id: Option<String>,
     checklist_item_id: Option<String>,
@@ -255,12 +292,6 @@ fn tq_branch_metadata(
         task_id,
         checklist_item_id,
     })
-}
-
-fn read_branch_config_value(branch: &str, name: &str) -> Option<String> {
-    let key = format!("branch.{branch}.{name}");
-    run_git_optional(Path::new("."), ["config", "--local", "--get", &key])
-        .filter(|value| !value.trim().is_empty())
 }
 
 pub(super) fn format_post_submit_failure(

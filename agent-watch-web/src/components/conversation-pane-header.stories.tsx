@@ -97,14 +97,14 @@ const meta = {
     session,
     actions,
     isMobile: false,
-    statusPanelOpen: false,
+    sessionInfoOpen: false,
     backgroundTasks: [],
     openInTerminalStatus: null,
     isToday: false,
     onAction: () => Promise.resolve(true),
     onOpenInTerminal: () => undefined,
     onSelectSession: () => undefined,
-    onToggleStatusPanel: () => undefined,
+    onToggleSessionInfo: () => undefined,
     onToggleToday: () => undefined,
     onClose: () => undefined,
   },
@@ -223,6 +223,35 @@ export const EditingTheSessionTitleOnMobile: Story = {
     isMobile: true,
     titleEditing: true,
     session: { ...session, title: 'Edit' },
+  },
+}
+
+export const UnlistedSession: Story = {
+  name: 'The desktop header of an unlisted session has the Work type menu but no Star, Vibe mode, or Close',
+  args: {
+    onSelectWorkType: () => undefined,
+    session: {
+      ...session,
+      category: 'done',
+      isUnlisted: true,
+      vibeMode: { mode: 'enabled' },
+    },
+  },
+}
+
+export const UnlistedSessionOnPhone: Story = {
+  name: 'The phone menu of an unlisted session offers Work type, title, and ID actions',
+  args: {
+    onSelectWorkType: () => undefined,
+    isMobile: true,
+    isToday: true,
+    mobileActionsMenuOpen: true,
+    session: {
+      ...session,
+      category: 'done',
+      isUnlisted: true,
+      vibeMode: { mode: 'enabled' },
+    },
   },
 }
 
@@ -461,32 +490,6 @@ export const PhoneTitleTruncatesAfterTwoLines: Story = {
     isMobile: true,
     isToday: true,
     session: { ...phoneSession },
-  },
-}
-
-export const PhoneHeaderShowsNoPullRequests: Story = {
-  name: 'The phone header has no pull request status badge',
-  args: {
-    isMobile: true,
-    isToday: true,
-    session: {
-      ...phoneSession,
-      vibeMode: {
-        mode: 'inherited',
-        ancestorSessionId: 'sample-parent-session',
-      },
-      pullRequest: null,
-      pullRequests: [],
-    },
-  },
-}
-
-export const PhoneHeaderShowsPullRequestStatus: Story = {
-  name: 'The phone header shows pull request count and CI status',
-  args: {
-    isMobile: true,
-    isToday: true,
-    session: phoneSession,
   },
 }
 

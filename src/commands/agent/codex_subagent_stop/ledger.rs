@@ -1,4 +1,4 @@
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 
 use super::HookInput;
 use crate::shared::cache;
+use crate::shared::file_lock::LockedFile;
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub(super) struct EventKey {
@@ -81,6 +82,7 @@ impl EventLedger for FileEventLedger {
             return Err(std::io::Error::last_os_error())
                 .with_context(|| format!("failed to lock SubagentStop event {}", digest));
         }
+        let lock_file = LockedFile::new(lock_file);
 
         if processed_path.try_exists().with_context(|| {
             format!(
@@ -100,7 +102,7 @@ impl EventLedger for FileEventLedger {
 }
 
 struct FileEventLease {
-    _lock_file: File,
+    _lock_file: LockedFile,
     processed_path: PathBuf,
     processed: bool,
 }

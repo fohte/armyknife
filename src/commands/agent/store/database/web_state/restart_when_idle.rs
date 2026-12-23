@@ -52,6 +52,24 @@ pub(crate) fn set_watch_web_restart_when_idle(
     })
 }
 
+/// Also drops the latest-model update of a session whose restart is still reserved.
+pub(crate) fn cancel_watch_web_restart_when_idle(
+    sessions_dir: &Path,
+    session_id: &str,
+) -> Result<bool> {
+    super::update_session_state(sessions_dir, session_id, |transaction| {
+        transaction.execute(
+            "UPDATE watch_web_session_state
+             SET latest_model_update =
+                     CASE WHEN restart_when_idle THEN NULL ELSE latest_model_update END,
+                 restart_when_idle = 0
+             WHERE session_id = ?1",
+            [session_id],
+        )?;
+        Ok(())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::test_support::{session, temp_dir};

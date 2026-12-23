@@ -1,13 +1,15 @@
 import '#index.css'
 
+import { EditorView } from '@codemirror/view'
 import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 
+import { MarkdownSessionLinksProvider } from '#components/markdown-session-links'
+import { replaceDraftBody } from '#components/replace-draft-body.test'
 import { ReviewDocumentPanel } from '#components/review-document-panel'
 import type { ReviewDocumentSummary } from '#components/review-document-summary'
-import { SessionStatusPanel } from '#components/session-status-panel'
 import type { JsonValue } from '#types'
 
 let container: HTMLDivElement
@@ -37,7 +39,7 @@ function ReviewDocumentHarness({
 
   return (
     <div
-      className="session-status-panel"
+      className="session-review-panel"
       data-size="phone"
       style={{ width: '390px', height: '844px', display: 'flex' }}
     >
@@ -94,12 +96,490 @@ function DismissibleReeditPanel({ onDismiss }: { onDismiss: () => void }) {
   )
 }
 
+function IssueMetadataHarness({
+  initialFrontmatter,
+  initialView = 'edit',
+  body = 'Sample issue body.',
+}: {
+  initialFrontmatter: JsonValue
+  initialView?: 'edit' | 'preview'
+  body?: string
+}) {
+  const [frontmatter, setFrontmatter] = useState(initialFrontmatter)
+  const [view, setView] = useState(initialView)
+
+  return (
+    <div
+      style={{
+        width: '640px',
+        height: '900px',
+        display: 'flex',
+        flexDirection: 'column',
+      }}
+    >
+      <ReviewDocumentPanel
+        summary={{
+          id: 'fixture-issue-draft',
+          kind: 'draft',
+          target: { repository: 'sample-owner/sample-repo' },
+          canSave: true,
+          canFinish: true,
+        }}
+        frontmatter={frontmatter}
+        body={body}
+        labelSuggestions={['sample-ops']}
+        view={view}
+        onFrontmatterChange={setFrontmatter}
+        onViewChange={setView}
+      />
+    </div>
+  )
+}
+
+function queryRequiredElement(selector: string): HTMLElement {
+  const element = container.querySelector<HTMLElement>(selector)
+  if (element === null) throw new Error(`Missing test element: ${selector}`)
+  return element
+}
+
+function issueLabelValues(): string[] {
+  return Array.from(
+    container.querySelectorAll(
+      '.review-document-issue-labels .review-document-issue-chip',
+    ),
+    (chip) => chip.textContent.replace('×', '').trim(),
+  )
+}
+
 beforeEach(() => {
   actionSnapshots.length = 0
   directActions.length = 0
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   container = document.createElement('div')
   document.body.append(container)
+})
+
+async function captureIssueMetadataDimensions(
+  summary: ReviewDocumentSummary,
+  size: 'desktop' | 'phone',
+) {
+  const render = () => {
+    root = createRoot(container)
+    act(() =>
+      root?.render(
+        <div
+          className="session-review-panel"
+          data-size={size}
+          style={{
+            width: size === 'phone' ? '390px' : '640px',
+            height: size === 'phone' ? '844px' : '900px',
+            display: 'flex',
+          }}
+        >
+          <ReviewDocumentPanel
+            summary={summary}
+            frontmatter={{
+              title: 'Sample issue title',
+              labels: ['sample-label'],
+              assignees: ['sample-user'],
+              parentIssue: 'example/web-app#41',
+              subIssues: ['example/web-app#43'],
+              submit: false,
+            }}
+            relatedIssueTitles={{
+              'example/web-app#41': 'Sample parent issue',
+              'example/web-app#43': 'Sample sub-issue',
+            }}
+            body="Sample issue body."
+            view="edit"
+            isMobile={size === 'phone'}
+          />
+        </div>,
+      ),
+    )
+  }
+  render()
+
+  const height = (element: Element | null) =>
+    element?.getBoundingClientRect().height ?? null
+  const width = (element: Element | null) =>
+    element?.getBoundingClientRect().width ?? null
+  const toggleToInput = async (selector: string) => {
+    act(() => root?.unmount())
+    root = null
+    container.replaceChildren()
+    render()
+    const row = container.querySelector(selector)
+    const button = row?.querySelector('.review-document-issue-add-button')
+    const buttonHeight = height(button ?? null)
+    const beforeHeight = height(row)
+    if (button !== null && button !== undefined) {
+      await act(async () => {
+        await userEvent.click(button)
+      })
+    }
+    const input = row?.querySelector('input.review-document-issue-add-field')
+    const dimensions = {
+      buttonHeight,
+      inputHeight: height(input ?? null),
+      rowHeightUnchanged:
+        size === 'phone' ? beforeHeight === height(row) : null,
+    }
+    act(() => root?.unmount())
+    root = null
+    container.replaceChildren()
+    return dimensions
+  }
+
+  const labels = container.querySelector('.review-document-issue-labels')
+  const assignees = container.querySelector('.review-document-issue-assignees')
+  const parent = container.querySelector('.review-document-issue-parent')
+  const subIssues = container.querySelector('.review-document-issue-sub-items')
+  const milestone = container.querySelector('input[aria-label="Milestone"]')
+  const dimensions = {
+    milestone:
+      milestone === null
+        ? null
+        : {
+            inputHeight: height(milestone),
+            fillsValueColumn:
+              width(milestone) === width(milestone.parentElement),
+          },
+    fieldLabelHeights: Array.from(
+      container.querySelectorAll('.review-document-issue-fields > dt'),
+    ).map(height),
+    label: {
+      chipHeight: height(
+        labels?.querySelector('.review-document-issue-chip') ?? null,
+      ),
+      removeButtonWidth: width(
+        labels?.querySelector('.review-document-issue-chip button') ?? null,
+      ),
+      addInputHeight: height(
+        labels?.querySelector('input.review-document-issue-add-field') ?? null,
+      ),
+    },
+    assignee: {
+      chipHeight: height(
+        assignees?.querySelector('.review-document-issue-chip') ?? null,
+      ),
+      removeButtonWidth: width(
+        assignees?.querySelector('.review-document-issue-chip button') ?? null,
+      ),
+    },
+    parent: {
+      referenceHeight: height(
+        parent?.querySelector('.review-document-issue-reference') ?? null,
+      ),
+      removeButtonWidth: width(
+        parent?.querySelector('.review-document-issue-reference button') ??
+          null,
+      ),
+    },
+    subIssue: {
+      referenceHeight: height(
+        subIssues?.querySelector('.review-document-issue-reference') ?? null,
+      ),
+      removeButtonWidth: width(
+        subIssues?.querySelector('.review-document-issue-reference button') ??
+          null,
+      ),
+    },
+    addAssignee: await toggleToInput('.review-document-issue-assignees'),
+    setParent: await toggleToInput('.review-document-issue-parent'),
+    addSubIssue: await toggleToInput('.review-document-issue-sub-items'),
+  }
+  return dimensions
+}
+
+const issueMetadataDimensionExpected = {
+  desktop: {
+    milestone: null,
+    fieldLabelHeights: [28, 28, 28, 28],
+    label: { chipHeight: 28, removeButtonWidth: 24, addInputHeight: 28 },
+    assignee: { chipHeight: 28, removeButtonWidth: 24 },
+    parent: { referenceHeight: 28, removeButtonWidth: 24 },
+    subIssue: { referenceHeight: 28, removeButtonWidth: 24 },
+    addAssignee: {
+      buttonHeight: 28,
+      inputHeight: 28,
+      rowHeightUnchanged: null,
+    },
+    setParent: {
+      buttonHeight: 28,
+      inputHeight: 28,
+      rowHeightUnchanged: null,
+    },
+    addSubIssue: {
+      buttonHeight: 28,
+      inputHeight: 28,
+      rowHeightUnchanged: null,
+    },
+  },
+  phone: {
+    milestone: null,
+    fieldLabelHeights: [44, 44, 44, 44],
+    label: { chipHeight: 44, removeButtonWidth: 44, addInputHeight: 44 },
+    assignee: { chipHeight: 44, removeButtonWidth: 44 },
+    parent: { referenceHeight: 44, removeButtonWidth: 44 },
+    subIssue: { referenceHeight: 44, removeButtonWidth: 44 },
+    addAssignee: {
+      buttonHeight: 44,
+      inputHeight: 44,
+      rowHeightUnchanged: true,
+    },
+    setParent: {
+      buttonHeight: 44,
+      inputHeight: 44,
+      rowHeightUnchanged: true,
+    },
+    addSubIssue: {
+      buttonHeight: 44,
+      inputHeight: 44,
+      rowHeightUnchanged: true,
+    },
+  },
+}
+
+const existingIssueMetadataDimensionExpected = {
+  desktop: {
+    ...issueMetadataDimensionExpected.desktop,
+    milestone: { inputHeight: 28, fillsValueColumn: true },
+    fieldLabelHeights: [28, 28, 28, 28, 28],
+  },
+  phone: {
+    ...issueMetadataDimensionExpected.phone,
+    milestone: { inputHeight: 44, fillsValueColumn: true },
+    fieldLabelHeights: [44, 44, 44, 44, 44],
+  },
+}
+
+const existingIssueDimensionSummary: ReviewDocumentSummary = {
+  id: 'fixture-existing-issue',
+  kind: 'issue_body',
+  target: { repository: 'example/web-app', issueNumber: 42 },
+  canSave: true,
+  canFinish: true,
+}
+
+const newIssueDimensionSummary: ReviewDocumentSummary = {
+  id: 'fixture-new-issue',
+  kind: 'draft',
+  target: { repository: 'example/web-app' },
+  canSave: true,
+  canFinish: true,
+}
+
+it.each([
+  {
+    name: 'an existing issue on desktop',
+    summary: existingIssueDimensionSummary,
+    size: 'desktop',
+    expected: existingIssueMetadataDimensionExpected.desktop,
+  },
+  {
+    name: 'an existing issue on phone',
+    summary: existingIssueDimensionSummary,
+    size: 'phone',
+    expected: existingIssueMetadataDimensionExpected.phone,
+  },
+  {
+    name: 'a new issue on phone',
+    summary: newIssueDimensionSummary,
+    size: 'phone',
+    expected: issueMetadataDimensionExpected.phone,
+  },
+] as const)(
+  'matches issue metadata dimensions for $name',
+  async ({ summary, size, expected }) => {
+    expect(await captureIssueMetadataDimensions(summary, size)).toEqual(
+      expected,
+    )
+  },
+)
+
+function captureReviewDocumentHeadingLayout(size: 'desktop' | 'phone') {
+  const summary: ReviewDocumentSummary = {
+    id: 'fixture-issue-comment',
+    kind: 'issue_comment',
+    target: {
+      repository: 'example/web-app',
+      issueNumber: 42,
+      title:
+        'AnUnbrokenIssueTitleThatKeepsGoingAcrossTheViewportWithoutClippingOrEllipsisInBothDesktopAndPhoneLayouts',
+    },
+    canSave: true,
+    canFinish: true,
+  }
+  const render = (conflict: 'synced' | 'reedit') => {
+    root = createRoot(container)
+    act(() =>
+      root?.render(
+        <div
+          className="session-review-panel"
+          data-size={size}
+          style={{
+            width: size === 'phone' ? '390px' : '640px',
+            display: 'flex',
+          }}
+        >
+          <ReviewDocumentPanel
+            summary={summary}
+            frontmatter={{ title: 'Fixture title' }}
+            body="Fixture body"
+            conflict={conflict}
+            syncedAt="2026-11-29T09:35:00.000Z"
+            conflictUpdatedAt="2026-11-29T09:35:00.000Z"
+            newerVersionAvailable
+            previousEdits={[{ field: 'Issue title', value: 'Earlier title' }]}
+          />
+        </div>,
+      ),
+    )
+  }
+  const cleanup = () => {
+    act(() => root?.unmount())
+    root = null
+    container.replaceChildren()
+  }
+
+  render('synced')
+  const header = container.querySelector('.review-document-header')
+  const context = container.querySelector('.review-document-heading-context')
+  const title = container.querySelector('.review-document-title')
+  const description = container.querySelector('.review-document-description')
+  const synced = container.querySelector('.review-document-synced')
+  const content = container.querySelector('.review-document-content')
+  const titleStyle = title === null ? null : getComputedStyle(title)
+  const titleRange = document.createRange()
+  if (title !== null) titleRange.selectNodeContents(title)
+  const syncedIcon = synced?.querySelector('svg')
+  const headingLayout = {
+    paddingTop: header === null ? null : getComputedStyle(header).paddingTop,
+    paddingBottom:
+      header === null ? null : getComputedStyle(header).paddingBottom,
+    contextFontSize:
+      context === null ? null : getComputedStyle(context).fontSize,
+    contextPaddingInline:
+      context === null
+        ? null
+        : `${getComputedStyle(context).paddingLeft} ${getComputedStyle(context).paddingRight}`,
+    titleFontSize: titleStyle?.fontSize ?? null,
+    titlePaddingInline:
+      title === null
+        ? null
+        : `${getComputedStyle(title).paddingLeft} ${getComputedStyle(title).paddingRight}`,
+    titleFits: title === null ? null : title.scrollWidth <= title.clientWidth,
+    titleWraps: title === null ? null : titleRange.getClientRects().length > 1,
+    descriptionFontSize:
+      description === null ? null : getComputedStyle(description).fontSize,
+    descriptionOverflowWrap:
+      description === null ? null : getComputedStyle(description).overflowWrap,
+    synced: {
+      insideHeader: synced?.parentElement === header,
+      lastInHeader:
+        synced?.parentElement === header && header?.lastElementChild === synced,
+      insideContent: content?.contains(synced) ?? false,
+      fontSize: synced === null ? null : getComputedStyle(synced).fontSize,
+      paddingInline:
+        synced === null
+          ? null
+          : `${getComputedStyle(synced).paddingLeft} ${getComputedStyle(synced).paddingRight}`,
+      paddingTop: synced === null ? null : getComputedStyle(synced).paddingTop,
+      role: synced?.getAttribute('role'),
+      borderBottomWidth:
+        synced === null ? null : getComputedStyle(synced).borderBottomWidth,
+      icon: {
+        hiddenFromAssistiveTechnology: syncedIcon?.getAttribute('aria-hidden'),
+        width: syncedIcon?.getAttribute('width'),
+        strokeWidth: syncedIcon?.getAttribute('stroke-width'),
+      },
+    },
+  }
+  cleanup()
+
+  render('reedit')
+  const reeditHeader = container.querySelector('.review-document-header')
+  const noticesList = Array.from(
+    container.querySelectorAll('.review-document-navigation-notices'),
+  )
+  const notices = noticesList[0] ?? null
+  const band = container.querySelector('.review-document-conflict-band')
+  const previousEdits = container.querySelector(
+    '.review-document-previous-edits',
+  )
+  const reeditContent = container.querySelector('.review-document-content')
+  const result = {
+    heading: headingLayout,
+    notices: {
+      count: noticesList.length,
+      adjacentToHeader:
+        reeditHeader !== null &&
+        notices !== null &&
+        reeditHeader.getBoundingClientRect().bottom ===
+          notices.getBoundingClientRect().top,
+      bothOutsideHeader:
+        notices !== null &&
+        reeditHeader !== null &&
+        !reeditHeader.contains(notices) &&
+        band?.parentElement === notices &&
+        previousEdits?.parentElement === notices,
+      bandBeforePreviousEdits:
+        band !== null &&
+        previousEdits !== null &&
+        (band.compareDocumentPosition(previousEdits) &
+          Node.DOCUMENT_POSITION_FOLLOWING) !==
+          0,
+      outsideContent: !(reeditContent?.contains(notices) ?? false),
+    },
+  }
+  cleanup()
+  return result
+}
+
+it.each([
+  { name: 'desktop', size: 'desktop' as const },
+  { name: 'phone', size: 'phone' as const },
+])('matches draft heading layout on $name', ({ size }) => {
+  const fontSize = size === 'phone' ? '12.5px' : '12px'
+  const titleFontSize = size === 'phone' ? '16px' : '15px'
+  const horizontalPadding = size === 'phone' ? '16px 16px' : '24px 24px'
+  expect(captureReviewDocumentHeadingLayout(size)).toEqual({
+    heading: {
+      paddingTop: '10px',
+      paddingBottom: '12px',
+      contextFontSize: fontSize,
+      contextPaddingInline: horizontalPadding,
+      titleFontSize,
+      titlePaddingInline: '0px 0px',
+      titleFits: true,
+      titleWraps: true,
+      descriptionFontSize: fontSize,
+      descriptionOverflowWrap: 'anywhere',
+      synced: {
+        insideHeader: true,
+        lastInHeader: true,
+        insideContent: false,
+        fontSize,
+        paddingInline: horizontalPadding,
+        paddingTop: '0px',
+        role: 'status',
+        borderBottomWidth: '0px',
+        icon: {
+          hiddenFromAssistiveTechnology: 'true',
+          width: '12',
+          strokeWidth: '2.25',
+        },
+      },
+    },
+    notices: {
+      count: 1,
+      adjacentToHeader: true,
+      bothOutsideHeader: true,
+      bandBeforePreviousEdits: true,
+      outsideContent: true,
+    },
+  })
 })
 
 it('posts an issue comment through its action button and preserves Send back', async () => {
@@ -158,7 +638,7 @@ it('shows a save conflict error in the desktop direct action footer', () => {
   act(() =>
     root?.render(
       <div
-        className="session-status-panel"
+        className="session-review-panel"
         data-size="desktop"
         style={{ width: '640px', height: '900px', display: 'flex' }}
       >
@@ -437,6 +917,168 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+function EditViewHarness({
+  size,
+  initialBody,
+  summary,
+}: {
+  size: 'desktop' | 'phone'
+  initialBody: string
+  summary?: ReviewDocumentSummary
+}) {
+  const [body, setBody] = useState(initialBody)
+
+  return (
+    <div
+      className="session-review-panel"
+      data-size={size}
+      style={{ width: '800px', height: '400px', display: 'flex' }}
+    >
+      <ReviewDocumentPanel
+        {...(summary === undefined ? {} : { summary })}
+        frontmatter={null}
+        body={body}
+        view="edit"
+        isMobile={size === 'phone'}
+        onBodyChange={setBody}
+      />
+    </div>
+  )
+}
+
+it.each([
+  {
+    size: 'desktop' as const,
+    columns: [
+      { display: 'flex', width: 364 },
+      { display: 'block', width: 364 },
+    ],
+  },
+  {
+    size: 'phone' as const,
+    columns: [
+      { display: 'flex', width: 768 },
+      { display: 'none', width: 0 },
+    ],
+  },
+])(
+  'lays out the $size editor and preview, reflecting typed text',
+  async ({ size, columns }) => {
+    await page.viewport(1280, 800)
+    root = createRoot(container)
+    act(() =>
+      root?.render(<EditViewHarness size={size} initialBody="Fixture body." />),
+    )
+    act(() => {
+      replaceDraftBody(container, 'Typed body.')
+    })
+
+    const snapshot = () => ({
+      columns: [
+        queryRequiredElement('.review-document-edit-column'),
+        queryRequiredElement('.review-document-preview-column'),
+      ].map((column) => ({
+        display: getComputedStyle(column).display,
+        width: column.getBoundingClientRect().width,
+      })),
+      preview: queryRequiredElement('.review-document-preview-column')
+        .textContent,
+    })
+
+    expect(snapshot()).toEqual({ columns, preview: 'Typed body.' })
+  },
+)
+
+it('keeps the editor scroll position when the preview beside it changes the body', async () => {
+  await page.viewport(1280, 800)
+  const reply = Array.from(
+    { length: 60 },
+    (_, index) => `Fixture paragraph ${String(index + 1)}`,
+  ).join('\n\n')
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <EditViewHarness
+        size="desktop"
+        summary={{
+          id: 'fixture-review-replies',
+          kind: 'review_replies',
+          target: { repository: 'example/web-app', pullRequestNumber: 2049 },
+          canSave: true,
+          canFinish: true,
+        }}
+        initialBody={`<!-- thread: THREAD_sample_1 path: src/sample.rs:15 author: @sample-reviewer -->
+- [ ] resolve
+<!-- diff -->
+\`\`\`diff
+@@ -15 +15 @@
+ fn sample() {}
+\`\`\`
+<!-- /diff -->
+${reply}`}
+      />,
+    ),
+  )
+  const nextFrame = () =>
+    new Promise((resolve) => window.requestAnimationFrame(resolve))
+  const scroller = queryRequiredElement('.review-document-editor .cm-scroller')
+  const preview = queryRequiredElement('.review-document-preview-column')
+  // CodeMirror shifts scrollTop when its first measure replaces estimated line
+  // heights, so scroll only after that frame
+  await act(async () => {
+    await nextFrame()
+    await nextFrame()
+  })
+  await act(async () => {
+    scroller.scrollTop = 200
+    await nextFrame()
+    await nextFrame()
+  })
+  const previewScrollTop = preview.scrollTop
+  const scrollTopBeforeClick = Math.round(scroller.scrollTop)
+  await act(async () => {
+    await userEvent.click(
+      queryRequiredElement(
+        '.review-document-preview-column input[type="checkbox"]',
+      ),
+    )
+    await nextFrame()
+    await nextFrame()
+  })
+
+  const snapshot = () => ({
+    previewScrollTop,
+    editorWasScrolled: scrollTopBeforeClick > 0,
+    editorScrollTop: Math.round(scroller.scrollTop),
+    resolveLine: EditorView.findFromDOM(
+      queryRequiredElement('.review-document-editor .cm-content'),
+    )?.state.doc.line(2).text,
+  })
+
+  expect(snapshot()).toEqual({
+    previewScrollTop: 0,
+    editorWasScrolled: true,
+    editorScrollTop: scrollTopBeforeClick,
+    resolveLine: '- [x] resolve',
+  })
+})
+
+it('reports a body with CRLF line endings back with LF line endings', () => {
+  const onBodyChange = vi.fn()
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        frontmatter={null}
+        body={'First line.\r\nSecond line.'}
+        onBodyChange={onBodyChange}
+      />,
+    ),
+  )
+
+  expect(onBodyChange.mock.calls).toEqual([['First line.\nSecond line.']])
+})
+
 it('edits typed fields and the mobile Markdown editor before saving or finishing', async () => {
   const markdownBody = Array.from(
     { length: 80 },
@@ -446,7 +1088,6 @@ it('edits typed fields and the mobile Markdown editor before saving or finishing
   root = createRoot(container)
   act(() => root?.render(<ReviewDocumentHarness />))
 
-  const markdownEditor = page.getByRole('textbox', { name: 'Markdown body' })
   await act(async () => {
     await page.getByRole('textbox', { name: 'title' }).fill('Edited title')
     await page.getByRole('checkbox', { name: 'enabled' }).click()
@@ -455,7 +1096,9 @@ it('edits typed fields and the mobile Markdown editor before saving or finishing
     await page.getByRole('textbox', { name: 'limit' }).fill('5')
     await page.getByRole('checkbox', { name: 'notify' }).click()
     await page.getByRole('button', { name: 'Edit' }).click()
-    await markdownEditor.fill(markdownBody)
+  })
+  act(() => {
+    replaceDraftBody(container, markdownBody)
   })
   const editorContent = container.querySelector('.cm-content')
   const range = document.createRange()
@@ -1003,7 +1646,7 @@ it.each([
         parentIssue: true,
         subIssues: true,
       },
-      extraFrontmatter: 'Frontmatter',
+      extraFrontmatter: 'FRONTMATTER',
       submit: false,
     },
   },
@@ -1258,68 +1901,213 @@ it('saves pending issue metadata when Save is clicked', async () => {
   ])
 })
 
-it('keeps the issue milestone available in Edit mode', () => {
-  const summary = {
-    id: 'fixture-issue-body-milestone',
-    kind: 'issue_body' as const,
-    target: { repository: 'example/web-app', issueNumber: 412 },
+const milestoneSummary: ReviewDocumentSummary = {
+  id: 'fixture-issue-body-milestone',
+  kind: 'issue_body',
+  target: { repository: 'example/web-app', issueNumber: 412 },
+  canSave: true,
+  canFinish: true,
+}
+
+it.each(['preview', 'edit'] as const)(
+  'shows the issue milestone in the only frontmatter section in %s',
+  (view) => {
+    root = createRoot(container)
+    act(() =>
+      root?.render(
+        <ReviewDocumentPanel
+          summary={milestoneSummary}
+          frontmatter={{ milestone: 'Quarterly maintenance', submit: false }}
+          body="Fixture issue body."
+          view={view}
+        />,
+      ),
+    )
+
+    const snapshot = () => ({
+      sections: container.querySelectorAll('.review-document-frontmatter')
+        .length,
+      rows: Array.from(
+        container.querySelectorAll('.review-document-issue-fields > dt'),
+        (item) => item.textContent,
+      ),
+      milestone: container.querySelector<HTMLInputElement>(
+        'input[aria-label="Milestone"]',
+      )?.value,
+    })
+
+    expect(snapshot()).toEqual({
+      sections: 1,
+      rows: ['Labels', 'Assignees', 'Milestone', 'Parent issue', 'Sub-issues'],
+      milestone: 'Quarterly maintenance',
+    })
+  },
+)
+
+it.each([
+  {
+    name: 'the draft cannot be saved',
+    canSave: false,
+    status: 'idle' as const,
+  },
+  {
+    name: 'the draft is being saved',
     canSave: true,
-    canFinish: true,
-  }
-  const frontmatter = {
-    title: 'Fixture issue',
-    labels: [],
-    assignees: [],
-    parentIssue: '',
-    subIssues: [],
-    milestone: 'Quarterly maintenance',
-    submit: false,
-    readonly: { number: 412, author: 'sample-reporter' },
-  }
-  const renderPanel = (view: 'preview' | 'edit') => (
-    <ReviewDocumentPanel
-      summary={summary}
-      frontmatter={frontmatter}
-      body="Fixture issue body."
-      view={view}
-    />
+    status: 'saving' as const,
+  },
+])('disables the empty milestone while $name', ({ canSave, status }) => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={milestoneSummary}
+        frontmatter={{ submit: false }}
+        body="Fixture issue body."
+        canSave={canSave}
+        status={status}
+      />,
+    ),
   )
 
-  root = createRoot(container)
-  act(() => root?.render(renderPanel('preview')))
-  const previewFields = [
-    ...container.querySelectorAll(
-      '.review-document-fields .review-document-field-key',
-    ),
-  ].map((item) => item.textContent)
-  act(() => root?.render(renderPanel('edit')))
+  const milestone = container.querySelector<HTMLInputElement>(
+    'input[aria-label="Milestone"]',
+  )
 
   const snapshot = () => ({
-    previewFields,
-    editFields: [
-      ...container.querySelectorAll(
-        '.review-document-fields .review-document-field-key',
-      ),
-    ].map((item) => item.textContent),
-    milestone: container.querySelector<HTMLInputElement>(
-      '.review-document-fields input[aria-label="milestone"]',
-    )?.value,
+    value: milestone?.value,
+    placeholder: milestone?.placeholder,
+    disabled: milestone?.disabled,
   })
 
   expect(snapshot()).toEqual({
-    previewFields: [],
-    editFields: ['milestone', 'submit'],
-    milestone: 'Quarterly maintenance',
+    value: '',
+    placeholder: 'No milestone',
+    disabled: true,
   })
+})
+
+it('shows no milestone for a new issue draft', () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <IssueMetadataHarness initialFrontmatter={{ submit: false }} />,
+    ),
+  )
+
+  expect(
+    Array.from(
+      container.querySelectorAll('.review-document-issue-fields > dt'),
+      (item) => item.textContent,
+    ),
+  ).toEqual(['Labels', 'Assignees', 'Parent issue', 'Sub-issues'])
+})
+
+/** Renders an editable existing issue and returns what each Save sends. */
+function renderMilestoneEditor(initialMilestone: string | null) {
+  const savedFrontmatter: JsonValue[] = []
+
+  function Harness() {
+    const [frontmatter, setFrontmatter] = useState<JsonValue>({
+      milestone: initialMilestone,
+      submit: false,
+    })
+    return (
+      <ReviewDocumentPanel
+        summary={milestoneSummary}
+        frontmatter={frontmatter}
+        body="Fixture issue body."
+        onFrontmatterChange={setFrontmatter}
+        onSave={() => savedFrontmatter.push(frontmatter)}
+      />
+    )
+  }
+
+  root = createRoot(container)
+  act(() => root?.render(<Harness />))
+  return savedFrontmatter
+}
+
+it.each([
+  { name: 'a name', typed: 'Next release', milestone: 'Next release' },
+  { name: 'nothing', typed: '', milestone: null },
+  { name: 'only spaces', typed: '   ', milestone: null },
+  {
+    name: 'a padded name',
+    typed: '  Next release  ',
+    milestone: 'Next release',
+  },
+])('saves the milestone when $name is typed', async ({ typed, milestone }) => {
+  const savedFrontmatter = renderMilestoneEditor('Quarterly maintenance')
+
+  await act(async () => {
+    await page.getByRole('textbox', { name: 'Milestone' }).fill(typed)
+  })
+  await act(async () => {
+    await page.getByRole('button', { name: 'Save' }).click()
+  })
+
+  expect(savedFrontmatter).toEqual([{ milestone, submit: false }])
+})
+
+it('keeps a typed space in the milestone until the field is left', async () => {
+  const savedFrontmatter = renderMilestoneEditor(null)
+  const input = queryRequiredElement('input[aria-label="Milestone"]')
+
+  await act(async () => {
+    await userEvent.type(input, 'Next release ')
+  })
+  const typedValue = container.querySelector<HTMLInputElement>(
+    'input[aria-label="Milestone"]',
+  )?.value
+  await act(async () => {
+    await page.getByRole('button', { name: 'Save' }).click()
+  })
+
+  const snapshot = () => ({ typedValue, savedFrontmatter })
+
+  expect(snapshot()).toEqual({
+    typedValue: 'Next release ',
+    savedFrontmatter: [{ milestone: 'Next release', submit: false }],
+  })
+})
+
+it('leaves a draft without a milestone unchanged when the field is only visited', async () => {
+  const changes: JsonValue[] = []
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={milestoneSummary}
+        frontmatter={{ submit: false }}
+        body="Fixture issue body."
+        onFrontmatterChange={(value) => changes.push(value)}
+      />,
+    ),
+  )
+  const input = queryRequiredElement('input[aria-label="Milestone"]')
+
+  await act(async () => {
+    await userEvent.click(input)
+  })
+  const focused = document.activeElement === input
+  act(() => {
+    input.blur()
+  })
+
+  const snapshot = () => ({ focused, changes })
+
+  expect(snapshot()).toEqual({ focused: true, changes: [] })
 })
 
 const approvalDocumentCases: {
   name: string
   summary: ReviewDocumentSummary
   frontmatter: { [key: string]: JsonValue }
+  sections: number
 }[] = [
   {
     name: 'issue body',
+    sections: 1,
     summary: {
       id: 'fixture-issue-body',
       kind: 'issue_body',
@@ -1339,6 +2127,7 @@ const approvalDocumentCases: {
   },
   {
     name: 'review replies',
+    sections: 0,
     summary: {
       id: 'fixture-review-replies',
       kind: 'review_replies',
@@ -1355,8 +2144,8 @@ const approvalDocumentCases: {
 ]
 
 it.each(approvalDocumentCases)(
-  'keeps $name approval editable in Edit',
-  async ({ summary, frontmatter }) => {
+  'hides the $name approval field and saves it unchanged',
+  async ({ summary, frontmatter, sections }) => {
     const savedFrontmatter: JsonValue[] = []
 
     function Harness() {
@@ -1377,14 +2166,27 @@ it.each(approvalDocumentCases)(
     root = createRoot(container)
     act(() => root?.render(<Harness />))
 
-    await act(async () => {
-      await page.getByRole('checkbox', { name: 'submit' }).click()
-    })
+    const renderedSections = container.querySelectorAll(
+      '.review-document-frontmatter',
+    ).length
+    const submitFields = container.querySelectorAll(
+      'input[aria-label="submit"]',
+    ).length
     await act(async () => {
       await page.getByRole('button', { name: 'Save' }).click()
     })
 
-    expect(savedFrontmatter).toEqual([{ ...frontmatter, submit: true }])
+    const snapshot = () => ({
+      renderedSections,
+      submitFields,
+      savedFrontmatter,
+    })
+
+    expect(snapshot()).toEqual({
+      renderedSections: sections,
+      submitFields: 0,
+      savedFrontmatter: [frontmatter],
+    })
   },
 )
 
@@ -1502,6 +2304,469 @@ it('updates parent issue using the issue frontmatter camelCase key', async () =>
       readonly: { number: 412, author: 'sample-reporter' },
     },
   ])
+})
+
+it('opens a sub-issue field after opening the parent issue field at desktop width', async () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <IssueMetadataHarness
+        initialFrontmatter={{
+          title: 'Sample issue',
+          labels: [],
+          assignees: [],
+          parentIssue: 'sample-owner/sample-repo#41',
+          subIssues: [],
+        }}
+      />,
+    ),
+  )
+
+  await act(async () => {
+    await userEvent.click(
+      queryRequiredElement('button[aria-label="Set parent issue"]'),
+    )
+    await userEvent.click(
+      queryRequiredElement('button[aria-label="Add sub-issue"]'),
+    )
+  })
+
+  const parentInputOpen =
+    container.querySelector('input[aria-label="Set parent issue"]') !== null
+  const subIssueInputOpen =
+    container.querySelector('input[aria-label="Add sub-issue"]') !== null
+  const snapshot = () => ({ parentInputOpen, subIssueInputOpen })
+  expect(snapshot()).toEqual({
+    parentInputOpen: false,
+    subIssueInputOpen: true,
+  })
+})
+
+it('commits a parent issue value while opening the sub-issue field', async () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <IssueMetadataHarness
+        initialFrontmatter={{
+          title: 'Sample issue',
+          labels: [],
+          assignees: [],
+          parentIssue: 'sample-owner/sample-repo#41',
+          subIssues: [],
+        }}
+      />,
+    ),
+  )
+
+  await act(async () => {
+    await userEvent.click(
+      queryRequiredElement('button[aria-label="Set parent issue"]'),
+    )
+    await userEvent.fill(
+      queryRequiredElement('input[aria-label="Set parent issue"]'),
+      'sample-owner/sample-repo#42',
+    )
+    await userEvent.click(
+      queryRequiredElement('button[aria-label="Add sub-issue"]'),
+    )
+  })
+
+  const parentReference = container.querySelector(
+    '.review-document-issue-parent a',
+  )?.textContent
+  const subIssueInputOpen =
+    container.querySelector('input[aria-label="Add sub-issue"]') !== null
+  const snapshot = () => ({ parentReference, subIssueInputOpen })
+  expect(snapshot()).toEqual({
+    parentReference: 'sample-owner/sample-repo#42',
+    subIssueInputOpen: true,
+  })
+})
+
+it('ignores a non-primary mouse down before the next click', async () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <IssueMetadataHarness
+        initialFrontmatter={{
+          title: 'Sample issue',
+          labels: [],
+          assignees: [],
+          parentIssue: 'sample-owner/sample-repo#41',
+          subIssues: [],
+        }}
+      />,
+    ),
+  )
+
+  await act(async () => {
+    await userEvent.click(
+      queryRequiredElement('button[aria-label="Set parent issue"]'),
+    )
+    await userEvent.fill(
+      queryRequiredElement('input[aria-label="Set parent issue"]'),
+      'sample-owner/sample-repo#42',
+    )
+    queryRequiredElement('button[aria-label="Add sub-issue"]').dispatchEvent(
+      new MouseEvent('mousedown', {
+        bubbles: true,
+        cancelable: true,
+        button: 2,
+      }),
+    )
+    await userEvent.click(
+      queryRequiredElement('input[aria-label="Set parent issue"]'),
+    )
+  })
+
+  const parentReference = container.querySelector(
+    '.review-document-issue-parent a',
+  )?.textContent
+  const parentInputValue = container.querySelector<HTMLInputElement>(
+    'input[aria-label="Set parent issue"]',
+  )?.value
+  const parentInputOpen = parentInputValue !== undefined
+  const snapshot = () => ({
+    parentReference,
+    parentInputOpen,
+    parentInputValue,
+  })
+  expect(snapshot()).toEqual({
+    parentReference: 'sample-owner/sample-repo#41',
+    parentInputOpen: true,
+    parentInputValue: 'sample-owner/sample-repo#42',
+  })
+})
+
+it('commits a label suggestion while opening the assignee field', async () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <IssueMetadataHarness
+        initialFrontmatter={{
+          title: 'Sample issue',
+          labels: [],
+          assignees: [],
+          parentIssue: '',
+          subIssues: [],
+        }}
+      />,
+    ),
+  )
+
+  await act(async () => {
+    await userEvent.fill(
+      queryRequiredElement('input[aria-label="Add label"]'),
+      'sample',
+    )
+    await userEvent.click(
+      queryRequiredElement('button[aria-label="Add assignee"]'),
+    )
+  })
+
+  const labelValues = issueLabelValues()
+  const assigneeInputOpen =
+    container.querySelector('input[aria-label="Add assignee"]') !== null
+  const snapshot = () => ({ labelValues, assigneeInputOpen })
+  expect(snapshot()).toEqual({
+    labelValues: ['sample'],
+    assigneeInputOpen: true,
+  })
+})
+
+it('adds only the selected label suggestion', async () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <IssueMetadataHarness
+        initialFrontmatter={{
+          title: 'Sample issue',
+          labels: [],
+          assignees: [],
+          parentIssue: '',
+          subIssues: [],
+        }}
+      />,
+    ),
+  )
+
+  await act(async () => {
+    await userEvent.fill(
+      queryRequiredElement('input[aria-label="Add label"]'),
+      'sample',
+    )
+    await userEvent.click(
+      queryRequiredElement('.review-document-label-suggestion'),
+    )
+  })
+
+  const labelValues = issueLabelValues()
+  const labelInputValue = container.querySelector<HTMLInputElement>(
+    'input[aria-label="Add label"]',
+  )?.value
+  const suggestionOpen = container
+    .querySelector<HTMLInputElement>('input[aria-label="Add label"]')
+    ?.getAttribute('aria-expanded')
+  const snapshot = () => ({ labelValues, labelInputValue, suggestionOpen })
+  expect(snapshot()).toEqual({
+    labelValues: ['sample-ops'],
+    labelInputValue: '',
+    suggestionOpen: 'false',
+  })
+})
+
+it('commits a label when switching the body to Edit', async () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <IssueMetadataHarness
+        initialFrontmatter={{
+          title: 'Sample issue',
+          labels: [],
+          assignees: [],
+          parentIssue: '',
+          subIssues: [],
+        }}
+        initialView="preview"
+      />,
+    ),
+  )
+
+  await act(async () => {
+    await userEvent.fill(
+      queryRequiredElement('input[aria-label="Add label"]'),
+      'sample',
+    )
+    await userEvent.click(
+      queryRequiredElement('.review-document-view-toggle button:nth-child(2)'),
+    )
+  })
+
+  const editSelected = container
+    .querySelector('.review-document-view-toggle button:nth-child(2)')
+    ?.getAttribute('aria-pressed')
+  const labelValues = issueLabelValues()
+  const labelInputValue = container.querySelector<HTMLInputElement>(
+    'input[aria-label="Add label"]',
+  )?.value
+  const suggestionOpen = container
+    .querySelector<HTMLInputElement>('input[aria-label="Add label"]')
+    ?.getAttribute('aria-expanded')
+  const snapshot = () => ({
+    editSelected,
+    labelValues,
+    labelInputValue,
+    suggestionOpen,
+  })
+  expect(snapshot()).toEqual({
+    editSelected: 'true',
+    labelValues: ['sample'],
+    labelInputValue: '',
+    suggestionOpen: 'false',
+  })
+})
+
+it('commits a label while removing a sub-issue', async () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <IssueMetadataHarness
+        initialFrontmatter={{
+          title: 'Sample issue',
+          labels: [],
+          assignees: [],
+          parentIssue: '',
+          subIssues: ['sample-owner/sample-repo#43'],
+        }}
+      />,
+    ),
+  )
+
+  await act(async () => {
+    await userEvent.fill(
+      queryRequiredElement('input[aria-label="Add label"]'),
+      'sample',
+    )
+    await userEvent.click(
+      queryRequiredElement(
+        'button[aria-label="Remove sub-issue sample-owner/sample-repo#43"]',
+      ),
+    )
+  })
+
+  const subIssueCount = container.querySelectorAll(
+    '.review-document-issue-sub-items .review-document-issue-reference',
+  ).length
+  const labelValues = issueLabelValues()
+  const suggestionOpen = container
+    .querySelector<HTMLInputElement>('input[aria-label="Add label"]')
+    ?.getAttribute('aria-expanded')
+  const snapshot = () => ({ subIssueCount, labelValues, suggestionOpen })
+  expect(snapshot()).toEqual({
+    subIssueCount: 0,
+    labelValues: ['sample'],
+    suggestionOpen: 'false',
+  })
+})
+
+it('opens body details and commits a label', async () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <IssueMetadataHarness
+        initialFrontmatter={{
+          title: 'Sample issue',
+          labels: [],
+          assignees: [],
+          parentIssue: '',
+          subIssues: [],
+        }}
+        initialView="preview"
+        body={`<details>
+<summary>Sample section</summary>
+
+Sample body.
+
+</details>`}
+      />,
+    ),
+  )
+
+  await act(async () => {
+    await userEvent.fill(
+      queryRequiredElement('input[aria-label="Add label"]'),
+      'sample',
+    )
+    await userEvent.click(
+      queryRequiredElement(
+        '.review-document-preview-column .markdown-details-summary',
+      ),
+    )
+  })
+
+  const detailsExpanded = container
+    .querySelector('.review-document-preview-column .markdown-details-summary')
+    ?.getAttribute('aria-expanded')
+  const detailsBodyVisible =
+    container.querySelector(
+      '.review-document-preview-column .markdown-details-body',
+    ) !== null
+  const labelValues = issueLabelValues()
+  const labelSuggestionsOpen = container
+    .querySelector<HTMLInputElement>('input[aria-label="Add label"]')
+    ?.getAttribute('aria-expanded')
+  const snapshot = () => ({
+    detailsExpanded,
+    detailsBodyVisible,
+    labelValues,
+    labelSuggestionsOpen,
+  })
+  expect(snapshot()).toEqual({
+    detailsExpanded: 'true',
+    detailsBodyVisible: true,
+    labelValues: ['sample'],
+    labelSuggestionsOpen: 'false',
+  })
+})
+
+it('opens a body web UI link and commits a label', async () => {
+  const webUi = {
+    name: 'Sample editor',
+    url: 'https://example.test/editor/',
+  }
+  const openedLinks: { name: string; url: string; labels: string[] }[] = []
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <MarkdownSessionLinksProvider
+        sessions={[]}
+        webUis={[webUi]}
+        onOpenWebUi={(selectedWebUi, url) => {
+          openedLinks.push({
+            name: selectedWebUi.name,
+            url,
+            labels: issueLabelValues(),
+          })
+        }}
+      >
+        <IssueMetadataHarness
+          initialFrontmatter={{
+            title: 'Sample issue',
+            labels: [],
+            assignees: [],
+            parentIssue: '',
+            subIssues: [],
+          }}
+          initialView="preview"
+          body="[Sample link](https://example.test/editor/page)"
+        />
+      </MarkdownSessionLinksProvider>,
+    ),
+  )
+
+  await act(async () => {
+    await userEvent.fill(
+      queryRequiredElement('input[aria-label="Add label"]'),
+      'sample',
+    )
+    await userEvent.click(queryRequiredElement('.markdown-web-ui-link a'))
+  })
+
+  const labelValues = issueLabelValues()
+  const suggestionOpen = container
+    .querySelector<HTMLInputElement>('input[aria-label="Add label"]')
+    ?.getAttribute('aria-expanded')
+  const snapshot = () => ({ openedLinks, labelValues, suggestionOpen })
+  expect(snapshot()).toEqual({
+    openedLinks: [
+      {
+        name: 'Sample editor',
+        url: 'https://example.test/editor/page',
+        labels: ['sample'],
+      },
+    ],
+    labelValues: ['sample'],
+    suggestionOpen: 'false',
+  })
+})
+
+it('commits a parent issue value when another control is clicked', async () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <IssueMetadataHarness
+        initialFrontmatter={{
+          title: 'Sample issue',
+          labels: [],
+          assignees: [],
+          parentIssue: 'sample-owner/sample-repo#41',
+          subIssues: [],
+        }}
+      />,
+    ),
+  )
+
+  await act(async () => {
+    await userEvent.click(
+      queryRequiredElement('button[aria-label="Set parent issue"]'),
+    )
+    await userEvent.fill(
+      queryRequiredElement('input[aria-label="Set parent issue"]'),
+      'sample-owner/sample-repo#42',
+    )
+    await page.getByRole('button', { name: 'Preview' }).click()
+  })
+
+  const parentReference = container.querySelector(
+    '.review-document-issue-parent a',
+  )?.textContent
+  const parentInputOpen =
+    container.querySelector('input[aria-label="Set parent issue"]') !== null
+  const snapshot = () => ({ parentReference, parentInputOpen })
+  expect(snapshot()).toEqual({
+    parentReference: 'sample-owner/sample-repo#42',
+    parentInputOpen: false,
+  })
 })
 
 it('shows an issue comment body without its file metadata', () => {
@@ -1771,7 +3036,7 @@ Please close the handle.
     const [body, setBody] = useState(originalBody)
     return (
       <div
-        className="session-status-panel"
+        className="session-review-panel"
         data-size="desktop"
         style={{ width: '640px', height: '900px', display: 'flex' }}
       >
@@ -1885,7 +3150,7 @@ This reply remains readable when its lines wrap on a phone.`
     const [body, setBody] = useState(initialBody)
     return (
       <div
-        className="session-status-panel"
+        className="session-review-panel"
         data-size="phone"
         style={{ width: '390px', height: '844px', display: 'flex' }}
       >
@@ -1946,7 +3211,7 @@ This reply remains readable when its lines wrap on a phone.`
   }
 })
 
-it('places the Full width action before Preview and Edit without framing the preview', () => {
+it('offers Preview and Edit without framing the preview', () => {
   root = createRoot(container)
   act(() =>
     root?.render(
@@ -1967,21 +3232,13 @@ it('places the Full width action before Preview and Edit without framing the pre
   const preview = container.querySelector<HTMLElement>(
     '.review-document-preview-column',
   )
-  const fullWidthButton = container.querySelector<HTMLButtonElement>(
-    '.review-document-full-width',
-  )
-  if (preview === null || fullWidthButton === null) {
-    throw new Error('The draft body toolbar was not rendered.')
+  if (preview === null) {
+    throw new Error('The draft preview was not rendered.')
   }
   const snapshot = () => ({
     buttons: Array.from(
-      container.querySelectorAll<HTMLButtonElement>(
-        '.review-document-body-toolbar button',
-      ),
-      (button) => ({
-        label: button.getAttribute('aria-label'),
-        text: button.textContent,
-      }),
+      container.querySelectorAll('.review-document-body-heading button'),
+      (button) => button.textContent,
     ),
     previewPadding: getComputedStyle(preview).padding,
     previewBorderWidth: getComputedStyle(preview).borderWidth,
@@ -1990,18 +3247,87 @@ it('places the Full width action before Preview and Edit without framing the pre
       ?.getAttribute('aria-pressed'),
   })
   expect(snapshot()).toEqual({
-    buttons: [
-      { label: 'Open draft full width', text: 'Full width' },
-      { label: null, text: 'Preview' },
-      { label: null, text: 'Edit' },
-    ],
+    buttons: ['Preview', 'Edit'],
     previewPadding: '0px',
     previewBorderWidth: '0px',
     previewSelected: 'true',
   })
 })
 
-it('omits the frontmatter section when a PR draft has only its title', () => {
+it.each(['preview', 'edit'] as const)(
+  'shows a PR title at the start of frontmatter in %s mode when it has no other fields',
+  (view) => {
+    root = createRoot(container)
+    act(() =>
+      root?.render(
+        <ReviewDocumentPanel
+          summary={{
+            id: 'fixture-pr-draft',
+            kind: 'pr_draft',
+            target: { repository: 'example/service', branch: 'retry-policy' },
+            canSave: true,
+            canFinish: true,
+          }}
+          frontmatter={{ title: 'Fixture title' }}
+          body="Fixture body."
+          view={view}
+        />,
+      ),
+    )
+
+    const snapshot = () => ({
+      frontmatterHeading: container.querySelector(
+        '.review-document-frontmatter h2',
+      )?.textContent,
+      title: container.querySelector<HTMLTextAreaElement>(
+        'textarea[aria-label="Draft title"]',
+      )?.value,
+      titleIsInFrontmatter: (() => {
+        const frontmatter = container.querySelector(
+          '.review-document-frontmatter',
+        )
+        const title = container.querySelector(
+          'textarea[aria-label="Draft title"]',
+        )
+        return (
+          frontmatter !== null && title !== null && frontmatter.contains(title)
+        )
+      })(),
+    })
+    expect(snapshot()).toEqual({
+      frontmatterHeading: 'FRONTMATTER',
+      title: 'Fixture title',
+      titleIsInFrontmatter: true,
+    })
+  },
+)
+
+it('omits frontmatter and the PR title when frontmatter is null', () => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={{
+          id: 'fixture-pr-draft-without-frontmatter',
+          kind: 'pr_draft',
+          target: { repository: 'example/service', branch: 'retry-policy' },
+          canSave: true,
+          canFinish: true,
+        }}
+        frontmatter={null}
+        body="Fixture body."
+      />,
+    ),
+  )
+
+  const snapshot = () => ({
+    frontmatter: container.querySelector('.review-document-frontmatter'),
+    title: container.querySelector('textarea[aria-label="Draft title"]'),
+  })
+  expect(snapshot()).toEqual({ frontmatter: null, title: null })
+})
+
+it('places additional PR frontmatter fields after the title', () => {
   root = createRoot(container)
   act(() =>
     root?.render(
@@ -2013,6 +3339,48 @@ it('omits the frontmatter section when a PR draft has only its title', () => {
           canSave: true,
           canFinish: true,
         }}
+        frontmatter={{ title: 'Fixture title', summary: 'Fixture summary' }}
+        body="Fixture body."
+      />,
+    ),
+  )
+
+  const frontmatter = container.querySelector('.review-document-frontmatter')
+  const snapshot = () => ({
+    children: Array.from(frontmatter?.children ?? [], (child) => child.tagName),
+    title: frontmatter?.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Draft title"]',
+    )?.value,
+    summary: frontmatter?.querySelector<HTMLInputElement>(
+      'input[aria-label="summary"]',
+    )?.value,
+  })
+  expect(snapshot()).toEqual({
+    children: ['H2', 'LABEL', 'DL'],
+    title: 'Fixture title',
+    summary: 'Fixture summary',
+  })
+})
+
+it.each([
+  { name: 'cannot be saved', canSave: false, status: 'idle' as const },
+  { name: 'is being saved', canSave: true, status: 'saving' as const },
+  { name: 'is being finished', canSave: true, status: 'finishing' as const },
+  { name: 'is being submitted', canSave: true, status: 'submitting' as const },
+])('disables a PR title while it $name', ({ canSave, status }) => {
+  root = createRoot(container)
+  act(() =>
+    root?.render(
+      <ReviewDocumentPanel
+        summary={{
+          id: 'fixture-pr-draft',
+          kind: 'pr_draft',
+          target: { repository: 'example/service', branch: 'retry-policy' },
+          canSave: true,
+          canFinish: true,
+        }}
+        canSave={canSave}
+        status={status}
         frontmatter={{ title: 'Fixture title' }}
         body="Fixture body."
       />,
@@ -2020,17 +3388,11 @@ it('omits the frontmatter section when a PR draft has only its title', () => {
   )
 
   const snapshot = () => ({
-    frontmatterHeading: container.querySelector(
-      '.review-document-frontmatter h2',
-    )?.textContent,
-    title: container.querySelector<HTMLInputElement>(
-      'input[aria-label="Draft title"]',
-    )?.value,
+    disabled: container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Draft title"]',
+    )?.disabled,
   })
-  expect(snapshot()).toEqual({
-    frontmatterHeading: undefined,
-    title: 'Fixture title',
-  })
+  expect(snapshot()).toEqual({ disabled: true })
 })
 
 it('starts the comparison below the draft status row without the title input', () => {
@@ -2071,7 +3433,8 @@ it('starts the comparison below the draft status row without the title input', (
     )
     const comparison = container.querySelector('.review-document-conflict')
     return {
-      draftTitle: container.querySelector('input[aria-label="Draft title"]'),
+      draftTitle: container.querySelector('textarea[aria-label="Draft title"]'),
+      conflictBand: container.querySelector('.review-document-conflict-band'),
       comparisonFollowsStatusRow:
         statusRow !== null &&
         comparison !== null &&
@@ -2082,6 +3445,7 @@ it('starts the comparison below the draft status row without the title input', (
   }
   expect(snapshot()).toEqual({
     draftTitle: null,
+    conflictBand: null,
     comparisonFollowsStatusRow: true,
   })
 })
@@ -2545,32 +3909,24 @@ it('keeps the mobile preview usable when metadata fills the viewport', async () 
   root = createRoot(container)
   act(() =>
     root?.render(
-      <SessionStatusPanel
-        tabs={[
-          {
-            id: 'review-document',
-            label: 'Review',
-            count: 0,
-            visible: true,
-            showCount: false,
-            content: (
-              <ReviewDocumentPanel
-                frontmatter={Object.fromEntries(
-                  Array.from({ length: 20 }, (_, index) => [
-                    `field-${String(index + 1)}`,
-                    `value-${String(index + 1)}`,
-                  ]),
-                )}
-                body="A review document with a long body."
-              />
-            ),
-          },
-        ]}
-        activeTabId="review-document"
-        onTabChange={() => undefined}
-        onClose={() => undefined}
-        size="phone"
-      />,
+      <div
+        style={{
+          width: '390px',
+          height: '844px',
+          display: 'flex',
+          flexDirection: 'column',
+        }}
+      >
+        <ReviewDocumentPanel
+          frontmatter={Object.fromEntries(
+            Array.from({ length: 20 }, (_, index) => [
+              `field-${String(index + 1)}`,
+              `value-${String(index + 1)}`,
+            ]),
+          )}
+          body="A review document with a long body."
+        />
+      </div>,
     ),
   )
 
@@ -2643,7 +3999,7 @@ it.each([
     act(() =>
       root?.render(
         <div
-          className="session-status-panel"
+          className="session-review-panel"
           data-size="phone"
           style={{ width: '390px', height: '844px', display: 'flex' }}
         >
@@ -2711,7 +4067,7 @@ it('keeps overflowing issue preview content horizontally reachable on mobile', (
     act(() => {
       localRoot.render(
         <div
-          className="session-status-panel"
+          className="session-review-panel"
           data-size="phone"
           style={{ width: '390px', height: '844px', display: 'flex' }}
         >
@@ -2777,7 +4133,7 @@ it('keeps new issue draft controls reachable in a short desktop panel', async ()
   act(() =>
     root?.render(
       <div
-        className="session-status-panel"
+        className="session-review-panel"
         data-size="desktop"
         style={{ width: '100%', height: '100%', display: 'flex' }}
       >
@@ -2811,7 +4167,7 @@ it('keeps new issue draft controls reachable in a short desktop panel', async ()
     '.review-document-issue-sub-items > button',
   )
   const bodyToolbar = container.querySelector<HTMLElement>(
-    '.review-document-body-toolbar',
+    '.review-document-view-toggle',
   )
   if (content === null || lastField === null || bodyToolbar === null) {
     throw new Error('The short desktop issue draft layout was not rendered.')
@@ -2942,7 +4298,7 @@ it.each([
     act(() =>
       root?.render(
         <div
-          className="session-status-panel"
+          className="session-review-panel"
           data-size={width === 390 ? 'phone' : 'desktop'}
           style={{ width: '100%', height: '100%', display: 'flex' }}
         >
@@ -3099,6 +4455,24 @@ it('shows a new rewrite band while keeping previous edits in re-edit mode', () =
   const snapshot = () => ({
     band: container.querySelector('.review-document-conflict-band')
       ?.textContent,
+    noticesCount: container.querySelectorAll(
+      '.review-document-navigation-notices',
+    ).length,
+    noticesOutsideHeader:
+      container.querySelector('.review-document-navigation-notices')
+        ?.parentElement === container.querySelector('.review-document-panel'),
+    noticesImmediatelyAfterHeader: (() => {
+      const header = container.querySelector('.review-document-header')
+      const notices = container.querySelector(
+        '.review-document-navigation-notices',
+      )
+      return (
+        header !== null &&
+        notices !== null &&
+        header.getBoundingClientRect().bottom ===
+          notices.getBoundingClientRect().top
+      )
+    })(),
     noticesBeforeTitle: (() => {
       const notices = container.querySelector(
         '.review-document-navigation-notices',
@@ -3119,6 +4493,9 @@ it('shows a new rewrite band while keeping previous edits in re-edit mode', () =
   })
   expect(snapshot()).toEqual({
     band: 'Updated by the agent · your edits are keptCompare',
+    noticesCount: 1,
+    noticesOutsideHeader: true,
+    noticesImmediatelyAfterHeader: true,
     noticesBeforeTitle: true,
     previousEdits: ['PR titleMy first editCopy'],
   })

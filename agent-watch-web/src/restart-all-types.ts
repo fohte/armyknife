@@ -9,14 +9,17 @@ type RestartAllSessionReason = {
 }
 
 export type RestartAllPreview = {
-  targets: { sessionId: string }[]
+  targets: { sessionId: string; engine: SessionEngine }[]
+  // Paused Claude Code sessions whose process has exited; they can only take a
+  // model update.
+  stopped: { sessionId: string }[]
   excluded: RestartAllSessionReason[]
   unknown: RestartAllSessionReason[]
 }
 
 type RestartAllResult = {
   sessionId: string
-  outcome: 'restarted' | 'scheduled' | 'excluded' | 'failed'
+  outcome: 'restarted' | 'scheduled' | 'excluded' | 'failed' | 'updatesOnResume'
   reason?: string
 }
 
@@ -35,5 +38,6 @@ export type RestartAllDialogState =
       engine: RestartAllEngine
       preview: RestartAllPreview
       previewLoading?: boolean
+      updateToLatestModel?: boolean
     }
   | { kind: 'error'; message: string }

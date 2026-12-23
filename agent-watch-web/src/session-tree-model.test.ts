@@ -2,7 +2,6 @@ import { expect, it } from 'vitest'
 
 import {
   defaultExpandedSessionIds,
-  needsActionDescendantCount,
   visibleSessionTreeRows,
 } from '#session-tree-model'
 import type { SessionTreeNode } from '#types'
@@ -80,7 +79,7 @@ const sessions: SessionTreeNode[] = [
   },
 ]
 
-it('opens the selected path and its descendants while counting action descendants', () => {
+it('opens the selected path and its descendants', () => {
   const expanded = defaultExpandedSessionIds(sessions, 'selected')
 
   const actual = () => [
@@ -89,24 +88,16 @@ it('opens the selected path and its descendants while counting action descendant
       id: row.session.id,
       depth: row.depth,
       expanded: row.isExpanded,
-      actionDescendants: row.needsActionDescendantCount,
     })),
-    needsActionDescendantCount(sessions, 'selected'),
   ]
   expect(actual()).toEqual([
     ['action-child', 'root', 'selected'],
     [
-      { id: 'root', depth: 0, expanded: true, actionDescendants: 1 },
-      { id: 'selected', depth: 1, expanded: true, actionDescendants: 1 },
-      { id: 'action-child', depth: 2, expanded: true, actionDescendants: 0 },
-      {
-        id: 'finished-grandchild',
-        depth: 3,
-        expanded: false,
-        actionDescendants: 0,
-      },
-      { id: 'other-branch', depth: 1, expanded: false, actionDescendants: 0 },
+      { id: 'root', depth: 0, expanded: true },
+      { id: 'selected', depth: 1, expanded: true },
+      { id: 'action-child', depth: 2, expanded: true },
+      { id: 'finished-grandchild', depth: 3, expanded: false },
+      { id: 'other-branch', depth: 1, expanded: false },
     ],
-    1,
   ])
 })

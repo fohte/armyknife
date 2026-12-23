@@ -8,9 +8,10 @@ import type {
   ChatItem,
   ConversationResponse,
   JsonValue,
-  PendingDescendantCard,
+  PendingCard,
   SessionActions,
   SkillSuggestion,
+  ToolFailure,
   ToolGroupItem,
   UntilDone,
   UntilDoneResult,
@@ -99,8 +100,23 @@ function isToolGroupItem(value: unknown): value is ToolGroupItem {
     value['type'] === 'tool_use' &&
     typeof value['tool'] === 'string' &&
     (value['target'] === undefined || typeof value['target'] === 'string') &&
-    typeof value['failed'] === 'boolean'
+    typeof value['failed'] === 'boolean' &&
+    (value['failure'] === undefined || isToolFailure(value['failure']))
   )
+}
+
+function isToolFailure(value: unknown): value is ToolFailure {
+  if (
+    !isRecord(value) ||
+    (value['type'] !== 'failed' && value['type'] !== 'denied') ||
+    typeof value['title'] !== 'string' ||
+    (value['reason'] !== undefined && typeof value['reason'] !== 'string')
+  ) {
+    return false
+  }
+  return value['type'] === 'denied'
+    ? value['output'] === undefined
+    : value['output'] === undefined || typeof value['output'] === 'string'
 }
 
 function hasValidOptionalToolGroupItems(
@@ -267,7 +283,9 @@ function isChatItem(value: unknown): value is ChatItem {
                 (operation['target'] === undefined ||
                   typeof operation['target'] === 'string') &&
                 (operation['failed'] === undefined ||
-                  typeof operation['failed'] === 'boolean'),
+                  typeof operation['failed'] === 'boolean') &&
+                (operation['failure'] === undefined ||
+                  isToolFailure(operation['failure'])),
             )))
       )
     case 'tool_in_progress':
@@ -390,15 +408,16 @@ function isSkillSuggestion(value: unknown): value is SkillSuggestion {
   )
 }
 
-function isPendingDescendantCard(
-  value: unknown,
-): value is PendingDescendantCard {
+function isPendingCard(value: unknown): value is PendingCard {
   return (
     isRecord(value) &&
     typeof value['sessionId'] === 'string' &&
     typeof value['sessionTitle'] === 'string' &&
+    (value['own'] === undefined || typeof value['own'] === 'boolean') &&
     isChatItem(value['item']) &&
     (value['item'].type === 'proposal' || value['item'].type === 'todo') &&
+    typeof value['item'].createdAt === 'string' &&
+    Number.isFinite(Date.parse(value['item'].createdAt)) &&
     (value['imageSources'] === undefined ||
       (isRecord(value['imageSources']) &&
         Object.values(value['imageSources']).every(
@@ -421,7 +440,7 @@ export function isConversationResponse(
     value['messages'].every(isChatItem) &&
     (value['pendingDescendantCards'] === undefined ||
       (Array.isArray(value['pendingDescendantCards']) &&
-        value['pendingDescendantCards'].every(isPendingDescendantCard))) &&
+        value['pendingDescendantCards'].every(isPendingCard))) &&
     (value['messageImageSources'] === undefined ||
       isMessageImageSources(value['messageImageSources'])) &&
     (value['confirmedQueuedPromptIds'] === undefined ||

@@ -2,8 +2,8 @@
 //!
 //! Scans session records to mark terminal Codex turns and pause sessions that
 //! have been `Stopped` for longer than the configured timeout. Runs as a
-//! one-shot pass, which a launchd agent starts periodically, or as a resident
-//! process (see `daemon`) that acts on session changes and deadlines. Neither
+//! one-shot pass, or as a resident process (see `daemon`), which a launchd
+//! agent keeps running, that acts on session changes and deadlines. Neither
 //! is spawned on demand from the Stop hook.
 //!
 //! Claude Code (Node.js) can keep running for a long time after receiving
@@ -25,9 +25,10 @@
 //!
 //! Auto-pause only considers Stopped sessions. An earlier pass records active
 //! sessions whose process is gone as `Paused`. A separate pass closes idle
-//! Stopped or Paused sessions after their linked-worktree pull request merges.
-//! Another retries recent background completion notifications that could not be
-//! delivered, waking the session when it is Paused.
+//! Stopped or Paused sessions after their linked-worktree pull request merges,
+//! and another saves a message for the sessions whose registered wait is over.
+//! The last retries recent notifications that could not be delivered, waking
+//! the session when it is Paused.
 
 use std::future::Future;
 use std::path::Path;
@@ -60,6 +61,7 @@ mod probe;
 mod review_marker_cleanup;
 mod schedule;
 mod service;
+mod settled_waits;
 mod tmpdir_cleanup;
 mod undelivered_redelivery;
 
@@ -80,6 +82,12 @@ pub struct SweepArgs {
     pub dry_run: bool,
 }
 
+impl SweepArgs {
+    pub fn is_daemon(&self) -> bool {
+        matches!(self.command, Some(SweepCommands::Daemon))
+    }
+}
+
 #[derive(Subcommand, Clone, PartialEq, Eq)]
 pub enum SweepCommands {
     /// Run a single sweep pass (default when no subcommand is given).
@@ -89,13 +97,13 @@ pub enum SweepCommands {
     /// deadlines instead of on an interval.
     Daemon,
 
-    /// Install the launchd agent that runs sweep periodically (macOS).
+    /// Install the launchd agent that keeps `daemon` running (macOS).
     Install,
 
     /// Remove the launchd agent installed by `install`.
     Uninstall,
 
-    /// Print the launchd agent status (plist path, bootstrapped state).
+    /// Print the launchd agent status (plist path, bootstrapped state, pid).
     Status,
 }
 
@@ -209,26 +217,33 @@ async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
             )
         })
     };
-    let (report, codex_updates, merged_closed, redelivery_started) = run_sweep_passes(
-        pause_enabled,
-        pause_pass,
-        || codex_result,
-        || async {
-            if daemon_startup {
-                return Ok(0);
-            }
-            merged_close::close_merged_sessions(args.dry_run, &config.agent).await
-        },
-        // A session about to be closed must not be resumed by a redelivery.
-        || {
-            if daemon_startup {
-                return Ok(0);
-            }
-            undelivered_redelivery::spawn_recent(&sessions_dir, args.dry_run)
-        },
-        |warning| eprintln!("{warning}"),
-    )
-    .await;
+    let (report, codex_updates, merged_closed, waits_resumed, redelivery_started) =
+        run_sweep_passes(
+            pause_enabled,
+            pause_pass,
+            || codex_result,
+            || async {
+                if daemon_startup {
+                    return Ok(0);
+                }
+                merged_close::close_merged_sessions(args.dry_run, &config.agent).await
+            },
+            || async {
+                if daemon_startup {
+                    return Ok(0);
+                }
+                settled_waits::check_all_waits(&sessions_dir, args.dry_run).await
+            },
+            // A session about to be closed must not be resumed by a redelivery.
+            || {
+                if daemon_startup {
+                    return Ok(0);
+                }
+                undelivered_redelivery::spawn_recent(&sessions_dir, args.dry_run)
+            },
+            |warning| eprintln!("{warning}"),
+        )
+        .await;
     let agent_tmpdir_cleanup = recover_sweep_pass(
         tmpdir_cleanup::remove_stale_agent_tmpdirs(Path::new("/tmp"), &sessions_dir, args.dry_run),
         "agent.sweep.agent_tmpdir_cleanup_failed",
@@ -262,6 +277,7 @@ async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
         codex_interrupted = codex_updates.interrupted,
         codex_orphaned = codex_updates.orphaned,
         merged_closed,
+        waits_resumed,
         agent_tmpdirs_removed = agent_tmpdir_cleanup.removed,
         agent_tmpdirs_would_remove = agent_tmpdir_cleanup.would_remove,
         bg_task_dirs_removed = bg_task_dir_cleanup.removed,
@@ -285,6 +301,7 @@ async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
     if report.paused > 0
         || codex_updates.total() > 0
         || merged_closed > 0
+        || waits_resumed > 0
         || agent_tmpdir_cleanup.removed > 0
         || bg_task_dir_cleanup.removed > 0
         || crit_links_cleared > 0
@@ -294,7 +311,7 @@ async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
         || args.dry_run
     {
         eprintln!(
-            "[armyknife] agent sweep: scanned={} paused={} dead_sessions_paused={} codex_failed={} codex_interrupted={} codex_orphaned={} merged_closed={} agent_tmpdirs_removed={} agent_tmpdirs_would_remove={} bg_task_dirs_removed={} bg_task_dirs_would_remove={} crit_links_cleared={} review_markers_cleared={} redelivery_started={} deferred_stop_notifications={} signaled={} waiting={} active={} (timeout={})",
+            "[armyknife] agent sweep: scanned={} paused={} dead_sessions_paused={} codex_failed={} codex_interrupted={} codex_orphaned={} merged_closed={} waits_resumed={} agent_tmpdirs_removed={} agent_tmpdirs_would_remove={} bg_task_dirs_removed={} bg_task_dirs_would_remove={} crit_links_cleared={} review_markers_cleared={} redelivery_started={} deferred_stop_notifications={} signaled={} waiting={} active={} (timeout={})",
             report.scanned,
             report.paused,
             dead_sessions_paused,
@@ -302,6 +319,7 @@ async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
             codex_updates.interrupted,
             codex_updates.orphaned,
             merged_closed,
+            waits_resumed,
             agent_tmpdir_cleanup.removed,
             agent_tmpdir_cleanup.would_remove,
             bg_task_dir_cleanup.removed,
@@ -320,16 +338,18 @@ async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
     Ok(())
 }
 
-async fn run_sweep_passes<P, C, M, Fut, R, W>(
+async fn run_sweep_passes<P, C, M, Fut, S, WaitFut, R, W>(
     pause_enabled: bool,
     pause_pass: P,
     codex_status_pass: C,
     merged_close_pass: M,
+    wait_check_pass: S,
     redelivery_pass: R,
     mut on_pass_failure: W,
 ) -> (
     SweepReport,
     codex_turn_status::CodexTurnUpdates,
+    usize,
     usize,
     usize,
 )
@@ -338,6 +358,8 @@ where
     C: FnOnce() -> Result<codex_turn_status::CodexTurnUpdates>,
     M: FnOnce() -> Fut,
     Fut: Future<Output = Result<usize>>,
+    S: FnOnce() -> WaitFut,
+    WaitFut: Future<Output = Result<usize>>,
     R: FnOnce() -> Result<usize>,
     W: FnMut(&str),
 {
@@ -363,6 +385,12 @@ where
         "merged-session close failed",
         &mut on_pass_failure,
     );
+    let waits_resumed = recover_sweep_pass(
+        wait_check_pass().await,
+        "agent.sweep.wait_check_failed",
+        "wait check failed",
+        &mut on_pass_failure,
+    );
     // Runs last so it sees the sessions the other passes signaled or closed.
     let redelivery_started = recover_sweep_pass(
         redelivery_pass(),
@@ -370,7 +398,13 @@ where
         "undelivered notification redelivery failed",
         &mut on_pass_failure,
     );
-    (report, codex_updates, merged_closed, redelivery_started)
+    (
+        report,
+        codex_updates,
+        merged_closed,
+        waits_resumed,
+        redelivery_started,
+    )
 }
 
 fn recover_sweep_pass<T, W>(
@@ -453,6 +487,7 @@ mod tests {
                 close_calls.set(close_calls.get() + 1);
                 Ok(2)
             },
+            || async { Ok(3) },
             || Ok(4),
             |warning| *warning_output.borrow_mut() = Some(warning.to_string()),
         )
@@ -478,6 +513,7 @@ mod tests {
                         orphaned: 0,
                     },
                     2,
+                    3,
                     4,
                 ),
                 expected_pause_calls,
@@ -514,6 +550,7 @@ mod tests {
                     close_calls.set(close_calls.get() + 1);
                     Ok(2)
                 },
+                || async { Ok(3) },
                 || Ok(4),
                 |warning| warning_output.borrow_mut().push(warning.to_string()),
             ));
@@ -537,6 +574,7 @@ mod tests {
                     SweepReport::default(),
                     codex_turn_status::CodexTurnUpdates::default(),
                     2,
+                    3,
                     4,
                 )),
                 vec![serde_json::json!({
@@ -585,6 +623,7 @@ mod tests {
                         .map(|check| check.closed)
                     }
                 },
+                || async { Ok(3) },
                 || Ok(4),
                 |warning| warning_output.borrow_mut().push(warning.to_string()),
             ));
@@ -608,6 +647,7 @@ mod tests {
                     SweepReport::default(),
                     codex_turn_status::CodexTurnUpdates::default(),
                     0,
+                    3,
                     4,
                 )),
                 vec![serde_json::json!({
@@ -639,6 +679,10 @@ mod tests {
                 calls.borrow_mut().push("merged_close");
                 Ok(2)
             },
+            || async {
+                calls.borrow_mut().push("wait_check");
+                Ok(3)
+            },
             || {
                 calls.borrow_mut().push("redelivery");
                 Err(anyhow::anyhow!("fixture scan failure"))
@@ -654,9 +698,16 @@ mod tests {
                     SweepReport::default(),
                     codex_turn_status::CodexTurnUpdates::default(),
                     2,
+                    3,
                     0,
                 ),
-                vec!["pause", "codex_status", "merged_close", "redelivery"],
+                vec![
+                    "pause",
+                    "codex_status",
+                    "merged_close",
+                    "wait_check",
+                    "redelivery"
+                ],
                 vec![
                     "[armyknife] agent sweep: undelivered notification redelivery failed: fixture scan failure"
                         .to_string()

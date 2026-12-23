@@ -1,10 +1,14 @@
 import '#components/syntax-code-block.css'
 
-import { Fragment, type ReactNode, useEffect, useState } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import type { TokensResult } from 'shiki/types'
 
-import { CodeBlockCopyButton } from '#components/code-block-copy-button'
+import {
+  type CodeBlockRun,
+  CodeBlockToolbar,
+} from '#components/code-block-toolbar'
 import { useCopyToClipboard } from '#components/use-copy-to-clipboard'
+import { useHighlightedCode } from '#components/use-highlighted-code'
 
 type SyntaxCodeBlockSharedProps = {
   code: string
@@ -13,6 +17,8 @@ type SyntaxCodeBlockSharedProps = {
   className?: string
   highlightingEnabled?: boolean
   copyable?: boolean
+  // Shown in the toolbar, so only with `copyable`.
+  run?: CodeBlockRun | undefined
   preserveTrailingEmptyLine?: boolean
 }
 
@@ -57,12 +63,6 @@ function renderLines(
         : []),
     ]
   })
-}
-
-type HighlightedCode = {
-  code: string
-  language: string
-  result: TokensResult
 }
 
 type HighlightToken = {
@@ -190,16 +190,15 @@ export function SyntaxCodeBlock({
   children,
   links = [],
   copyable = false,
+  run,
 }: SyntaxCodeBlockProps) {
   const { status, copy } = useCopyToClipboard(code)
   const visibleCode = displayCode ?? code
-  const [highlightedCode, setHighlightedCode] =
-    useState<HighlightedCode | null>(null)
-  const highlighted =
-    highlightedCode?.code === visibleCode &&
-    highlightedCode.language === language
-      ? highlightedCode.result
-      : null
+  const highlighted = useHighlightedCode(
+    visibleCode,
+    language,
+    highlightingEnabled,
+  )
   const highlightedContent =
     highlighted === null
       ? null
@@ -211,31 +210,6 @@ export function SyntaxCodeBlock({
             lineClassName,
             preserveTrailingEmptyLine,
           )
-
-  useEffect(() => {
-    if (!highlightingEnabled) return
-
-    let active = true
-    void import('./syntax-highlighter')
-      .then(({ highlightCode }) => highlightCode(visibleCode, language))
-      .then((result) => {
-        if (active && result !== null) {
-          setHighlightedCode({ code: visibleCode, language, result })
-        }
-      })
-      .catch((error: unknown) => {
-        if (active) {
-          console.error(
-            'Syntax highlighting failed; showing plain text.',
-            error,
-          )
-        }
-      })
-
-    return () => {
-      active = false
-    }
-  }, [visibleCode, language, highlightingEnabled])
 
   const plainContent =
     lineClassName === undefined
@@ -262,10 +236,12 @@ export function SyntaxCodeBlock({
 
   return (
     <div className="syntax-code-block-container">
-      <div className="syntax-code-block-toolbar">
-        <span className="syntax-code-block-language">{language}</span>
-        <CodeBlockCopyButton onCopy={copy} status={status} />
-      </div>
+      <CodeBlockToolbar
+        language={language}
+        copyStatus={status}
+        onCopy={copy}
+        run={run}
+      />
       {pre}
     </div>
   )

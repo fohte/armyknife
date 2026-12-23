@@ -34,6 +34,7 @@ use super::types::{Engine, Session, SessionStatus, TmuxInfo};
 use crate::infra::process;
 use crate::infra::tmux;
 use crate::shared::env_var::EnvVars;
+use crate::shared::file_lock::LockedFile;
 use crate::shared::worktree_delete;
 
 const SIGTERM_GRACE_PERIOD: Duration = Duration::from_secs(5);
@@ -166,7 +167,7 @@ fn close_tracked_session_with_runtime_and_stop_locked<R: CloseRuntime>(
     force: bool,
     stop_and_close: bool,
     runtime: &R,
-    _delivery_lock: Option<std::fs::File>,
+    _delivery_lock: Option<LockedFile>,
 ) -> Result<()> {
     let mut session = session.clone();
     super::session_status::include_pending_status(&mut session);
@@ -226,10 +227,7 @@ impl SessionLifecyclePersistenceError {
 }
 
 trait CloseRuntime {
-    fn lock_watch_web_until_done_delivery(
-        &self,
-        _session_id: &str,
-    ) -> Result<Option<std::fs::File>> {
+    fn lock_watch_web_until_done_delivery(&self, _session_id: &str) -> Result<Option<LockedFile>> {
         Ok(None)
     }
     fn pane_exists(&self, tmux_info: &TmuxInfo) -> Result<bool>;
@@ -259,10 +257,7 @@ trait CloseRuntime {
 struct LiveCloseRuntime;
 
 impl CloseRuntime for LiveCloseRuntime {
-    fn lock_watch_web_until_done_delivery(
-        &self,
-        session_id: &str,
-    ) -> Result<Option<std::fs::File>> {
+    fn lock_watch_web_until_done_delivery(&self, session_id: &str) -> Result<Option<LockedFile>> {
         let sessions_dir = super::store::sessions_dir()?;
         Ok(Some(super::store::lock_watch_web_until_done_delivery_from(
             &sessions_dir,

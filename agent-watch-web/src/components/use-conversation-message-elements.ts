@@ -26,7 +26,7 @@ export type UseConversationMessageElementsOptions = {
     Record<string, Readonly<Record<string, string | null>>>
   >
   start: number
-  hasUnansweredProposal?: boolean
+  questionKeyboardActive?: boolean
   sessionCategory: Session['category']
   sessionId?: string
   isCompacting: boolean
@@ -63,6 +63,7 @@ export type UseConversationMessageElementsOptions = {
     ) => 'resend' | 'discard' | null
     getError: (messageIds: readonly string[]) => string | undefined
   }
+  hiddenPendingCardKeys?: readonly string[]
 }
 
 function contentIdentity(content: readonly UserContentPart[]): string[] {
@@ -76,14 +77,6 @@ function contentIdentity(content: readonly UserContentPart[]): string[] {
         return ['file', part.name]
     }
   })
-}
-
-function isPendingProposal(
-  message: Extract<ChatItem, { type: 'proposal' }>,
-): boolean {
-  return (
-    message.answer === null && !message.resolved && message.resolution === null
-  )
 }
 
 function getConversationMessageIdentity(message: ChatItem): string {
@@ -178,7 +171,7 @@ export function useConversationMessageElements({
   messages,
   messageImageSources,
   start,
-  hasUnansweredProposal: proposalPending,
+  questionKeyboardActive = true,
   sessionCategory,
   sessionId,
   isCompacting,
@@ -200,6 +193,7 @@ export function useConversationMessageElements({
   messageActionsOpenAt = null,
   onMobileMessageTap,
   undeliveredPromptActions,
+  hiddenPendingCardKeys = [],
 }: UseConversationMessageElementsOptions) {
   return useMemo(() => {
     const activeTool = messages.findLast(
@@ -210,12 +204,8 @@ export function useConversationMessageElements({
       sessionCategory,
       isCompacting,
     )
-    const hasUnansweredProposal =
-      proposalPending ??
-      messages.some(
-        (message) => message.type === 'proposal' && isPendingProposal(message),
-      )
     const keyOccurrences = new Map<string, number>()
+    const hiddenPendingCardKeySet = new Set(hiddenPendingCardKeys)
     const undeliveredStateByIndex = new Map<number, UndeliveredMessageProps>()
     for (let index = 0; index < conversationMessages.length;) {
       const entry = conversationMessages[index]
@@ -299,44 +289,53 @@ export function useConversationMessageElements({
 
       return {
         message,
-        element: createElement(ConversationMessageRow, {
-          key: `${identity}:${String(occurrence)}`,
-          actions,
-          actionsReady,
-          isMobile,
-          message,
-          ...(supportsMessageActions && isMobile
-            ? {
-                messageActionsOpen:
-                  messageActionsOpenAt === messageActionsIndex,
-                messageActionsIndex,
-                ...(onMobileMessageTap === undefined
+        element:
+          (message.type === 'proposal' || message.type === 'todo') &&
+          hiddenPendingCardKeySet.has(`${message.type}:${String(message.seq)}`)
+            ? null
+            : createElement(ConversationMessageRow, {
+                key: `${identity}:${String(occurrence)}`,
+                actions,
+                actionsReady,
+                isMobile,
+                ...(message.type === 'question'
+                  ? { questionKeyboardActive }
+                  : {}),
+                message,
+                ...(supportsMessageActions && isMobile
+                  ? {
+                      messageActionsOpen:
+                        messageActionsOpenAt === messageActionsIndex,
+                      messageActionsIndex,
+                      ...(onMobileMessageTap === undefined
+                        ? {}
+                        : { onMobileMessageTap }),
+                    }
+                  : {}),
+                ...(undelivered === undefined ? {} : { undelivered }),
+                ...((message.type === 'assistant' ||
+                  message.type === 'todo' ||
+                  message.type === 'proposal') &&
+                messageImageSources?.[String(start + index)] !== undefined
+                  ? {
+                      imageSources: messageImageSources[String(start + index)],
+                    }
+                  : {}),
+                onAction,
+                ...(onCommandExecuted === undefined
                   ? {}
-                  : { onMobileMessageTap }),
-              }
-            : {}),
-          ...(undelivered === undefined ? {} : { undelivered }),
-          ...((message.type === 'assistant' ||
-            message.type === 'todo' ||
-            message.type === 'proposal') &&
-          messageImageSources?.[String(start + index)] !== undefined
-            ? {
-                imageSources: messageImageSources[String(start + index)],
-              }
-            : {}),
-          onAction,
-          ...(onCommandExecuted === undefined ? {} : { onCommandExecuted }),
-          ...(onCommandStarted === undefined ? {} : { onCommandStarted }),
-          conversationIndex: start + index,
-          onOpenInTerminal,
-          onSelectSession,
-          ...(onRewind === undefined ? {} : { onRewind }),
-          pendingAction: messagePendingAction,
-          openInTerminalStatus,
-          sessionEngine,
-          ...(sessionId === undefined ? {} : { sessionId }),
-          now,
-        }),
+                  : { onCommandExecuted }),
+                ...(onCommandStarted === undefined ? {} : { onCommandStarted }),
+                conversationIndex: start + index,
+                onOpenInTerminal,
+                onSelectSession,
+                ...(onRewind === undefined ? {} : { onRewind }),
+                pendingAction: messagePendingAction,
+                openInTerminalStatus,
+                sessionEngine,
+                ...(sessionId === undefined ? {} : { sessionId }),
+                now,
+              }),
       }
     })
 
@@ -350,7 +349,6 @@ export function useConversationMessageElements({
         'timestamp' in message ? message.timestamp : undefined,
       ),
       elements: rows.map(({ element }) => element),
-      hasUnansweredProposal,
     }
   }, [
     actions,
@@ -374,9 +372,10 @@ export function useConversationMessageElements({
     openInTerminalStatus,
     onMobileMessageTap,
     pendingActions,
-    proposalPending,
+    questionKeyboardActive,
     sessionCategory,
     sessionEngine,
     sessionId,
+    hiddenPendingCardKeys,
   ])
 }
