@@ -172,8 +172,6 @@ fn push_prompts(items: &mut Vec<WaitingItem>, context: &WaitingContext<'_>) {
         .iter()
         .all(|agent_key| agent_key == MAIN_THREAD_AGENT_KEY);
     let is_current_tool = |name| only_main_waits && session.is_current_tool_named(name);
-    // shortcut: a request answered in watch-web stays listed until the next hook event, as `kind`
-    // does; clear it from the session when the decision is consumed to drop it sooner.
     for agent_key in &session.pending_permission_agent_ids {
         let request_id = session.pending_permission_request_ids.get(agent_key);
         let data = request_id.and_then(|id| context.permission_requests.get(id));
