@@ -205,6 +205,11 @@ export function useMarkdownSessionLinks() {
   return useContext(MarkdownSessionLinksContext)
 }
 
+// Keyed by lowercased session ID.
+export function useCurrentSessionLinkTargets() {
+  return useContext(CurrentSessionLinkTargetsContext)
+}
+
 export function useCurrentSessionLinkTarget(id: string) {
-  return useContext(CurrentSessionLinkTargetsContext).get(id.toLowerCase())
+  return useCurrentSessionLinkTargets().get(id.toLowerCase())
 }

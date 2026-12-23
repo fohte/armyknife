@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 
+import type { MarkdownNode } from '#components/markdown-message-types'
 import {
   findCardKeys,
   leadingCardKey,
@@ -168,6 +169,115 @@ it('marks the tasks and GitHub items that a message mentions again', () => {
       },
     ],
   })
+})
+
+const pullUrl = 'https://github.com/Example-Org/sample/pull/12'
+const textNode = (value: string) => ({ type: 'text', value })
+const linkNode = (url: string, ...children: MarkdownNode[]) => ({
+  type: 'link',
+  url,
+  children,
+})
+const replacement = linkNode(
+  'https://watch-reference.invalid/Example-Org/sample#12',
+  textNode('Example-Org/sample#12'),
+)
+
+function transform(node: MarkdownNode, { asWritten = false } = {}) {
+  const tree = {
+    type: 'root',
+    children: [{ type: 'paragraph', children: [structuredClone(node)] }],
+  }
+  remarkLinkReferences({ ...itemScope, asWritten })(tree)
+  return tree.children[0]?.children
+}
+
+it('leaves a link around an image in a document as it is', () => {
+  const node = linkNode(pullUrl, {
+    type: 'strong',
+    children: [{ type: 'image', url: 'https://example.invalid/badge.png' }],
+  })
+
+  expect(transform(node, { asWritten: true })).toEqual([node])
+})
+
+it.each([
+  '#12',
+  '12',
+  'PR #12',
+  'sample #12',
+  'sample の PR 12',
+  'PR 12 (example-org/sample)',
+  'Issue（#12）',
+  'pull request example-org/sample#12',
+  pullUrl,
+])('replaces a link labeled %s with the reference', (label) => {
+  expect(transform(linkNode(pullUrl, textNode(label)))).toEqual([replacement])
+})
+
+it.each([
+  { name: 'other words', label: textNode('the fix in #12') },
+  { name: 'another number', label: textNode('#123') },
+  {
+    name: 'an image',
+    label: { type: 'image', url: 'https://example.invalid/badge.png' },
+  },
+])('keeps a label with $name before the reference', ({ label }) => {
+  expect(transform(linkNode(pullUrl, label))).toEqual([
+    label,
+    textNode(' '),
+    replacement,
+  ])
+})
+
+it('keeps the code in a label that stays as code with no link', () => {
+  const code = { type: 'inlineCode', value: 'retry()' }
+
+  expect(transform(linkNode(pullUrl, code))).toEqual([
+    { ...code, data: { hProperties: { 'data-plain': true } } },
+    textNode(' '),
+    replacement,
+  ])
+})
+
+it.each([
+  {
+    name: 'a link to a comment',
+    node: linkNode(`${pullUrl}#issuecomment-1`, textNode('#12')),
+  },
+  {
+    name: 'a link to the changed files',
+    node: linkNode(`${pullUrl}/files`, textNode('#12')),
+  },
+  {
+    name: 'a link with a query',
+    node: linkNode(`${pullUrl}?tab=files`, textNode('#12')),
+  },
+  {
+    name: 'a link to an unknown pull request',
+    node: linkNode(
+      'https://github.com/example-org/sample/pull/999',
+      textNode('#999'),
+    ),
+  },
+  {
+    name: 'a reference-style link',
+    node: {
+      type: 'linkReference',
+      identifier: 'pr',
+      children: [textNode('#12')],
+    },
+  },
+  {
+    name: 'inline code with other characters',
+    node: { type: 'inlineCode', value: 'see example-org/sample#12' },
+  },
+  {
+    name: 'inline code with a task',
+    node: { type: 'inlineCode', value: 'tq-12' },
+  },
+])('leaves $name as it is', ({ node }) => {
+  expect(transform(node)).toEqual([node])
 })
 
 it.each([

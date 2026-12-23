@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import type { ComponentProps } from 'react'
 
 import { ItemLink } from '#components/item-link'
+import { fewSessions } from '#components/task-sessions-fixtures.test'
 import type { ReferenceEntry } from '#reference-store'
 import {
   createReferencedItemStores,
@@ -81,6 +82,12 @@ function cardArgs(type: 'proposal' | 'todo', seq: number) {
   } satisfies Partial<ComponentProps<typeof ItemLink>>
 }
 
+// One object for every read: a new one each time would render forever.
+const taskSessions = {
+  status: 'found' as const,
+  value: { number: task.number, sessions: fewSessions() },
+}
+
 // Stands in for what the stores know about the item.
 function withLookups(lookups: {
   task?: ReferenceEntry<ReferencedTask>
@@ -93,6 +100,7 @@ function withLookups(lookups: {
       <ReferencedItemsContext.Provider
         value={{
           tasks: { ...stores.tasks, get: () => lookups.task },
+          taskSessions: { ...stores.taskSessions, get: () => taskSessions },
           github: { ...stores.github, get: () => lookups.github },
           cards: { ...stores.cards, get: () => lookups.card },
         }}
@@ -208,7 +216,7 @@ export const Missing: Story = {
 
 export const TaskCardIsOpen: Story = {
   args: { open: true },
-  name: 'The card of a task shows its state, priority and labels',
+  name: 'The card of a task shows its state, priority, labels and sessions',
 }
 
 export const TaskWithoutPriorityOrLabels: Story = {

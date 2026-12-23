@@ -10,13 +10,18 @@ import {
   MarkdownMessage,
   MarkdownSessionLinksProvider,
 } from '#components/markdown-message'
+import { ReferencesAsWritten } from '#components/markdown-reference-links'
+import {
+  fewSessions,
+  relatedSession,
+} from '#components/task-sessions-fixtures.test'
 import {
   createReferencedItemStores,
   type ReferencedGithubItem,
   ReferencedItemsContext,
   type ReferencedTask,
 } from '#referenced-items'
-import type { ChatItem } from '#types'
+import type { ChatItem, Session, SessionLinkTarget } from '#types'
 
 const task: ReferencedTask = {
   number: 2048,
@@ -58,11 +63,16 @@ afterEach(() => {
 // Answers each lookup with the next response prepared for its kind.
 function stubReferences(responses: {
   tasks?: Response[]
+  taskSessions?: (Response | Promise<Response>)[]
   github?: Response[]
 }) {
   const fetcher = vi.fn<typeof fetch>((_, init) => {
     const body = typeof init?.body === 'string' ? init.body : ''
-    const kind = body.startsWith('{"tasks"') ? 'tasks' : 'github'
+    const kind = body.startsWith('{"taskSessions"')
+      ? 'taskSessions'
+      : body.startsWith('{"tasks"')
+        ? 'tasks'
+        : 'github'
     const response = responses[kind]?.shift()
     return Promise.resolve(response ?? new Response(null, { status: 500 }))
   })
@@ -81,13 +91,26 @@ async function settle() {
   })
 }
 
-async function renderMessage(markdown: string, { isMobile = false } = {}) {
+async function renderMessage(
+  markdown: string,
+  {
+    isMobile = false,
+    sessions = [],
+    asWritten = false,
+  }: {
+    isMobile?: boolean
+    sessions?: SessionLinkTarget[]
+    asWritten?: boolean
+  } = {},
+) {
   const items = createReferencedItemStores()
   act(() => {
     root.render(
       <ReferencedItemsContext.Provider value={items}>
-        <MarkdownSessionLinksProvider sessions={[]} isMobile={isMobile}>
-          <MarkdownMessage>{markdown}</MarkdownMessage>
+        <MarkdownSessionLinksProvider sessions={sessions} isMobile={isMobile}>
+          <ReferencesAsWritten.Provider value={asWritten}>
+            <MarkdownMessage>{markdown}</MarkdownMessage>
+          </ReferencesAsWritten.Provider>
         </MarkdownSessionLinksProvider>
       </ReferencedItemsContext.Provider>,
     )
@@ -138,6 +161,173 @@ it('gives the first mention in a message its title and keeps code as written', a
   ])
 })
 
+const reference = 'sample-org/example-service#2061'
+const writtenPullUrl = 'https://github.com/sample-org/example-service/pull/2061'
+
+const codeTexts = () =>
+  Array.from(container.querySelectorAll('code'), (code) => code.textContent)
+
+function stubPullRequest() {
+  return stubReferences({
+    github: [answer({ github: { found: [pullRequest], failed: [] } })],
+  })
+}
+
+it('shows a link and inline code as the bare reference, with one title', async () => {
+  stubPullRequest()
+
+  await renderMessage(
+    `[PR #2061](${writtenPullUrl}), \`${reference}\`, ${reference}`,
+  )
+
+  const getActual = () => ({
+    text: container.textContent,
+    links: links(),
+    code: codeTexts(),
+  })
+  const link = (text: string) => ({
+    href: pullRequestUrl,
+    text,
+    state: 'Open',
+    target: '_blank',
+  })
+  expect(getActual()).toEqual({
+    text: `${reference}${pullRequest.title}, ${reference}, ${reference}`,
+    links: [
+      link(`${reference}${pullRequest.title}`),
+      link(reference),
+      link(reference),
+    ],
+    code: [],
+  })
+})
+
+it.each([
+  {
+    name: 'an emphasized number',
+    markdown: `[**#2061**](${writtenPullUrl})`,
+    text: `${reference}${pullRequest.title}`,
+  },
+  {
+    name: 'a bare URL that Japanese text follows',
+    markdown: `${writtenPullUrl}を確認`,
+    text: `${reference}${pullRequest.title}を確認`,
+  },
+  {
+    name: 'a link with other words',
+    markdown: `[通知の修正](${writtenPullUrl})`,
+    text: `通知の修正 ${reference}${pullRequest.title}`,
+  },
+])('looks up a reference from $name', async ({ markdown, text }) => {
+  const fetcher = stubPullRequest()
+
+  await renderMessage(markdown)
+
+  const getActual = () => ({
+    text: container.textContent,
+    links: links(),
+    requests: fetcher.mock.calls.map(([, init]) => init?.body),
+  })
+  expect(getActual()).toEqual({
+    text,
+    links: [
+      {
+        href: pullRequestUrl,
+        text: `${reference}${pullRequest.title}`,
+        state: 'Open',
+        target: '_blank',
+      },
+    ],
+    requests: [JSON.stringify({ github: [reference], wait: true })],
+  })
+})
+
+it('leaves links and inline code to what does not exist as written', async () => {
+  stubPullRequest()
+  const missingUrl = 'https://github.com/sample-org/example-service/pull/9999'
+  const missing = 'sample-org/example-service#9999'
+  const commentUrl = `${writtenPullUrl}#issuecomment-1`
+
+  await renderMessage(
+    `[#9999](${missingUrl}) \`${missing}\` [#2061](${commentUrl})`,
+  )
+
+  const link = (href: string, text: string) => ({
+    href,
+    text,
+    state: null,
+    target: '_blank',
+  })
+  const getActual = () => ({ links: links(), code: codeTexts() })
+  expect(getActual()).toEqual({
+    links: [link(missingUrl, '#9999'), link(commentUrl, '#2061')],
+    code: [missing],
+  })
+})
+
+it.each([
+  {
+    place: 'a conversation',
+    asWritten: false,
+    text: `tq-2048 の修正 ${reference}${pullRequest.title}`,
+    link: { text: `${reference}${pullRequest.title}`, state: 'Open' },
+  },
+  {
+    place: 'a document',
+    asWritten: true,
+    text: 'tq-2048 の修正',
+    link: { text: 'tq-2048 の修正', state: null },
+  },
+])(
+  'gives the code in a link label no link of its own in $place',
+  async ({ asWritten, text, link }) => {
+    stubReferences({
+      tasks: [answer({ tasks: { found: [task], failed: [] } })],
+      github: [answer({ github: { found: [pullRequest], failed: [] } })],
+    })
+
+    await renderMessage(`[\`tq-2048\` の修正](${writtenPullUrl})`, {
+      asWritten,
+    })
+
+    const getActual = () => ({
+      text: container.textContent,
+      links: links(),
+      code: codeTexts(),
+    })
+    expect(getActual()).toEqual({
+      text,
+      links: [{ href: pullRequestUrl, target: '_blank', ...link }],
+      code: ['tq-2048'],
+    })
+  },
+)
+
+it('keeps the characters of a link and inline code in a document', async () => {
+  stubPullRequest()
+
+  await renderMessage(`[通知の修正](${writtenPullUrl}) と \`${reference}\``, {
+    asWritten: true,
+  })
+
+  const link = (text: string) => ({
+    href: pullRequestUrl,
+    text,
+    state: null,
+    target: '_blank',
+  })
+  const getActual = () => ({
+    text: container.textContent,
+    links: links(),
+    code: codeTexts(),
+  })
+  expect(getActual()).toEqual({
+    text: `通知の修正 と ${reference}`,
+    links: [link('通知の修正'), link(reference)],
+    code: [reference],
+  })
+})
+
 it('keeps a missing task as text and a failed lookup as a gray link', async () => {
   const message =
     'tq-9999 does not exist, and sample-org/example-service#2061 cannot be read.'
@@ -163,6 +353,31 @@ it('keeps a missing task as text and a failed lookup as a gray link', async () =
         target: '_blank',
       },
     ],
+  })
+})
+
+it('shows a link and inline code with a failed lookup as gray links', async () => {
+  stubReferences({
+    github: [answer({ github: { found: [], failed: [reference] } })],
+  })
+
+  await renderMessage(`[#2061](${writtenPullUrl}) \`${reference}\``)
+
+  const link = {
+    href: pullRequestUrl,
+    text: reference,
+    state: 'GitHub',
+    target: '_blank',
+  }
+  const getActual = () => ({
+    text: container.textContent,
+    links: links(),
+    code: codeTexts(),
+  })
+  expect(getActual()).toEqual({
+    text: `${reference} ${reference}`,
+    links: [link, link],
+    code: [],
   })
 })
 
@@ -309,10 +524,12 @@ it.each([
 it('shows the card in a sheet on a tap, with a button that opens tq', async () => {
   stubReferences({
     tasks: [answer({ tasks: { found: [task], failed: [] } })],
+    taskSessions: [taskSessionsAnswer([])],
   })
   await renderMessage('tq-2048', { isMobile: true })
 
   await act(async () => userEvent.click(firstLink()))
+  await settle()
 
   const sheet = document.querySelector('[role="dialog"]')
   const button = sheet?.querySelector<HTMLAnchorElement>(
@@ -328,7 +545,166 @@ it('shows the card in a sheet on a tap, with a button that opens tq', async () =
   })
   expect(getActual()).toEqual({
     sheet: 'Reference',
-    card: `tq-2048${task.title}To doP2notifyconfigOpen in tq ↗`,
+    card: `tq-2048${task.title}To doP2notifyconfigSessionsNo open or recently closed sessionsOpen in tq ↗`,
     button: { href: taskUrl, target: '_blank' },
+  })
+})
+
+function taskSessionsAnswer(sessions: Session[]) {
+  return answer({
+    taskSessions: {
+      found: [{ number: task.number, sessions }],
+      failed: [],
+    },
+  })
+}
+
+function sessionsSection() {
+  const section = document.querySelector('section[aria-label="Sessions"]')
+  const status = section?.querySelector('[role="status"]')
+  return {
+    status:
+      status?.getAttribute('aria-label') ?? status?.textContent ?? undefined,
+    rows: Array.from(section?.querySelectorAll('li') ?? [], (row) => [
+      row.querySelector('svg')?.getAttribute('aria-label'),
+      ...Array.from(row.querySelectorAll('span'), (span) => span.textContent),
+    ]),
+    more: section?.querySelector('.task-sessions-more')?.textContent,
+  }
+}
+
+async function tapFirstLink() {
+  await act(async () => userEvent.click(firstLink()))
+  await settle()
+}
+
+it('asks for the sessions of a task only once its card is shown', async () => {
+  let respond: (response: Response) => void = () => undefined
+  const fetcher = stubReferences({
+    tasks: [answer({ tasks: { found: [task], failed: [] } })],
+    taskSessions: [
+      new Promise<Response>((resolve) => {
+        respond = resolve
+      }),
+    ],
+  })
+  const requests = () => fetcher.mock.calls.map(([, init]) => init?.body)
+  await renderMessage('tq-2048')
+  const requestsBefore = requests()
+
+  await act(async () => {
+    await userEvent.hover(firstLink())
+    await new Promise((resolve) => setTimeout(resolve, 250))
+  })
+  const loading = sessionsSection()
+  respond(taskSessionsAnswer([]))
+  await settle()
+
+  const getActual = () => ({
+    requestsBefore,
+    requests: requests(),
+    loading,
+  })
+  const tasksRequest = JSON.stringify({ tasks: [2048], wait: true })
+  expect(getActual()).toEqual({
+    requestsBefore: [tasksRequest],
+    requests: [
+      tasksRequest,
+      JSON.stringify({ taskSessions: [2048], wait: true }),
+    ],
+    loading: { status: 'Loading sessions', rows: [], more: undefined },
+  })
+})
+
+it('lists open sessions first, with what the session list says about them', async () => {
+  stubReferences({
+    tasks: [answer({ tasks: { found: [task], failed: [] } })],
+    taskSessions: [taskSessionsAnswer(fewSessions())],
+  })
+  // The list has this one as closed, under a newer title.
+  await renderMessage('tq-2048', {
+    isMobile: true,
+    sessions: [
+      {
+        id: 'question-1',
+        title: 'Pick a new retry limit',
+        repo: '',
+        task: null,
+        endedAt: null,
+      },
+    ],
+  })
+
+  await tapFirstLink()
+
+  expect(sessionsSection()).toEqual({
+    status: undefined,
+    rows: [
+      [
+        'Working',
+        'Read the retry limit and the wait from the config file',
+        '12m',
+      ],
+      ['Closed', 'Pick a new retry limit', '4m'],
+      ['Closed', 'Count the retries', '3h'],
+    ],
+    more: undefined,
+  })
+})
+
+it.each([
+  { open: 6, closed: 2, more: '3 more' },
+  { open: 1, closed: 11, more: '7 more, all closed' },
+])(
+  'lists five sessions and counts the rest as "$more"',
+  async ({ open, closed, more }) => {
+    const sessions = Array.from({ length: open + closed }, (_, index) =>
+      relatedSession(
+        `0000000${index.toString(16)}-untitled`,
+        '',
+        index < open ? 'working' : 'closed',
+        index + 1,
+      ),
+    )
+    stubReferences({
+      tasks: [answer({ tasks: { found: [task], failed: [] } })],
+      taskSessions: [taskSessionsAnswer(sessions.toReversed())],
+    })
+    await renderMessage('tq-2048', { isMobile: true })
+
+    await tapFirstLink()
+
+    expect(sessionsSection()).toEqual({
+      status: undefined,
+      rows: Array.from({ length: 5 }, (_, index) => [
+        index < open ? 'Working' : 'Closed',
+        `0000000${String(index)}`,
+        `${String(index + 1)}m`,
+      ]),
+      more,
+    })
+  },
+)
+
+it('asks again for sessions that could not be loaded when the card is shown again', async () => {
+  stubReferences({
+    tasks: [answer({ tasks: { found: [task], failed: [] } })],
+    taskSessions: [new Response(null, { status: 500 }), taskSessionsAnswer([])],
+  })
+  await renderMessage('tq-2048', { isMobile: true })
+
+  await tapFirstLink()
+  const first = sessionsSection()
+  await act(async () => userEvent.keyboard('{Escape}'))
+  await tapFirstLink()
+
+  const getActual = () => ({ first, second: sessionsSection() })
+  expect(getActual()).toEqual({
+    first: { status: 'Could not load the sessions', rows: [], more: undefined },
+    second: {
+      status: 'No open or recently closed sessions',
+      rows: [],
+      more: undefined,
+    },
   })
 })
