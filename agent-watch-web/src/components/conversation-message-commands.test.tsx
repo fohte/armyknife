@@ -3,9 +3,34 @@ import { describe, expect, it } from 'vitest'
 
 import { renderConversationMessage } from '#components/conversation-message'
 import { MarkdownCommandContextProvider } from '#components/markdown-command-context'
+import { ReviewDocumentPreview } from '#components/review-document-preview'
 import type { ChatItem, ProposalOption } from '#types'
 
 const TEXT = '```sh\necho sample\n```\n\nRun `! echo inline`.'
+
+const COMMAND_RESULT = `Command exited with code 1 in /workspace/example.
+
+Command:
+\`\`\`text
+$ echo sample
+\`\`\`
+
+stdout:
+\`\`\`text
+! echo output
+\`\`\`
+
+stderr:
+\`\`\`text
+(empty)
+\`\`\``
+
+function countControls(markup: string) {
+  return {
+    run: markup.split('code-block-run-button').length - 1,
+    inline: markup.split('bang-command-inline').length - 1,
+  }
+}
 
 function commandControls(message: ChatItem) {
   const markup = renderToStaticMarkup(
@@ -28,10 +53,7 @@ function commandControls(message: ChatItem) {
       })}
     </MarkdownCommandContextProvider>,
   )
-  return {
-    run: markup.split('code-block-run-button').length - 1,
-    inline: markup.split('bang-command-inline').length - 1,
-  }
+  return countControls(markup)
 }
 
 const todo = {
@@ -87,6 +109,10 @@ describe('commands in conversation messages', () => {
   it.each<{ name: string; message: ChatItem }>([
     { name: 'a user message', message: { type: 'user', text: TEXT } },
     {
+      name: 'the result of a command',
+      message: { type: 'user', text: COMMAND_RESULT },
+    },
+    {
       name: 'a queued user message',
       message: {
         type: 'queued_user',
@@ -132,5 +158,11 @@ describe('commands in conversation messages', () => {
     },
   ])('cannot be run from $name', ({ message }) => {
     expect(commandControls(message)).toEqual({ run: 0, inline: 0 })
+  })
+
+  it('cannot be run from the preview of a draft', () => {
+    const markup = renderToStaticMarkup(<ReviewDocumentPreview body={TEXT} />)
+
+    expect(countControls(markup)).toEqual({ run: 0, inline: 0 })
   })
 })
