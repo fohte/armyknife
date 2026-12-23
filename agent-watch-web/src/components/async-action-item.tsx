@@ -158,7 +158,7 @@ export function AsyncActionItem({
         ) : null}
         {action.status === 'commandTimedOut' && form !== 'line' ? (
           <span className="async-action-command-timeout">
-            Stopped after 30 s.
+            Stopped after 10 min.
           </span>
         ) : null}
         {action.kind !== 'until_done' && action.message !== undefined ? (
