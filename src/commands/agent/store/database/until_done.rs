@@ -360,9 +360,21 @@ mod tests {
 
         assert_eq!(
             store::watch_web_session_state_from(dir, &session.session_id)
-                .expect("state should load")
-                .and_then(|state| state.until_done_registered_at),
-            restore.then_some(registered_at),
+                .expect("state should load"),
+            Some(store::WatchWebSessionState {
+                session_id: session.session_id,
+                later_until: None,
+                activity_snapshot: restore.then_some(session.updated_at),
+                until_activity: false,
+                blocker_later_disabled: false,
+                until_done_task_id: restore.then(|| "task-fixture".to_owned()),
+                until_done_targets: restore.then_some(targets),
+                until_done_registered_at: restore.then_some(registered_at),
+                is_today: false,
+                is_compacting: false,
+                restart_when_idle: false,
+                primary_task_id: None,
+            }),
         );
     }
 
