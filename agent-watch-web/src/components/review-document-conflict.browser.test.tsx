@@ -93,7 +93,7 @@ async function renderPanel(
   withFeedback = false,
   isMobile = false,
   statusPanelOpen = false,
-  onCloseStatusPanel = () => undefined,
+  onCloseStatusPanel: () => void = () => undefined,
 ) {
   act(() => {
     root?.render(

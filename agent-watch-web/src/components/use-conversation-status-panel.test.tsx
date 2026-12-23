@@ -2301,7 +2301,7 @@ it('does not remount a web UI tab that was registered again', () => {
     url: 'http://localhost:43123/review/sample',
   }
   function RegistrationHarness() {
-    const [webUis, setWebUis] = useState<readonly WebUiLinkTarget[]>([webUi])
+    const [webUis, setWebUis] = useState<WebUiLinkTarget[]>([webUi])
     const panel = useConversationStatusPanel({
       session: { ...session, webUis },
       backgroundTasks: [],

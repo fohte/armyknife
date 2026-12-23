@@ -386,9 +386,11 @@ export function InboxConversationPanes({
         onToggleStatusPanel={onToggleStatusPanel}
         onCloseStatusPanel={onCloseStatusPanel}
         sessionTabRequest={sessionTabRequest}
-        onSessionViewChange={onSessionViewChange}
-        onSessionTabRequestHandled={onSessionTabRequestHandled}
-        onOpenSessionTab={onOpenSessionTab}
+        {...(onSessionViewChange === undefined ? {} : { onSessionViewChange })}
+        {...(onSessionTabRequestHandled === undefined
+          ? {}
+          : { onSessionTabRequestHandled })}
+        {...(onOpenSessionTab === undefined ? {} : { onOpenSessionTab })}
         {...(onOpenNavigation === undefined ? {} : { onOpenNavigation })}
         mobileNavOpen={mobileNavOpen}
         {...(onOptimisticSessionOperation === undefined

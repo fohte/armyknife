@@ -386,8 +386,10 @@ export function ConversationPane({
     statusPanelOpen,
     onCloseStatusPanel,
     sessionTabRequest,
-    onSessionTabRequestHandled,
-    onSessionViewChange,
+    ...(onSessionTabRequestHandled === undefined
+      ? {}
+      : { onSessionTabRequestHandled }),
+    ...(onSessionViewChange === undefined ? {} : { onSessionViewChange }),
     onOpenCrit,
     onOpenWebUi,
   })
@@ -469,7 +471,7 @@ export function ConversationPane({
       onRewind={onRewind}
       onOpenInTerminal={onOpenInTerminal}
       onSelectSession={selectLinkedSession}
-      onOpenSessionTab={onOpenSessionTab}
+      {...(onOpenSessionTab === undefined ? {} : { onOpenSessionTab })}
       onReviewInCrit={openCrit}
       reviewDocumentSummaries={reviewDocumentSummaries}
       onOpenDrafts={() => {

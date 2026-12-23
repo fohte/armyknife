@@ -409,7 +409,7 @@ export function ConversationPaneView(props: ConversationPaneViewProps) {
           actionsReady={actionsReady}
           onAction={onAction}
           onSelectSession={selectLinkedSession}
-          onOpenSessionTab={onOpenSessionTab}
+          {...(onOpenSessionTab === undefined ? {} : { onOpenSessionTab })}
           onCardEditingChange={setPendingCardEditing}
           {...(onCommandExecuted === undefined ? {} : { onCommandExecuted })}
           {...(onCommandStarted === undefined ? {} : { onCommandStarted })}

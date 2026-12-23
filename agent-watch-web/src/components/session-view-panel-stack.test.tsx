@@ -162,9 +162,12 @@ it('stops message keyboard navigation and own-message scrolling after leaving Co
 
 it('clears a selection reply after leaving Conversation', () => {
   render()
-  const selectedText = requireElement(
-    container.querySelector('.chat-assistant-message span')?.firstChild ?? null,
-  )
+  const selectedText = container.querySelector(
+    '.chat-assistant-message span',
+  )?.firstChild
+  if (selectedText === null || selectedText === undefined) {
+    throw new Error('Expected the assistant message text')
+  }
   const range = document.createRange()
   range.selectNodeContents(selectedText)
   act(() => {

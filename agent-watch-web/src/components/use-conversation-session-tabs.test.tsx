@@ -32,9 +32,11 @@ function ShortcutHarness({
     isMobile: false,
     statusPanelOpen: false,
     onCloseStatusPanel: noop,
-    onSessionViewChange,
+    ...(onSessionViewChange === undefined ? {} : { onSessionViewChange }),
     sessionTabRequest,
-    onSessionTabRequestHandled,
+    ...(onSessionTabRequestHandled === undefined
+      ? {}
+      : { onSessionTabRequestHandled }),
     onOpenCrit: () => undefined,
     onOpenWebUi: () => undefined,
   })

@@ -10436,10 +10436,12 @@ it('opens a registered deep link in the session web UI tab', async () => {
       ),
     )
   })
-  const selectedText = requireElement(
-    container.querySelector('.chat-assistant-message .markdown-web-ui-link a')
-      ?.firstChild ?? null,
-  )
+  const selectedText = container.querySelector(
+    '.chat-assistant-message .markdown-web-ui-link a',
+  )?.firstChild
+  if (selectedText === null || selectedText === undefined) {
+    throw new Error('Expected the web UI link text')
+  }
   const selectionRange = document.createRange()
   selectionRange.selectNodeContents(selectedText)
   act(() => {
