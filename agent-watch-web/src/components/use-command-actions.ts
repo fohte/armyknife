@@ -46,8 +46,9 @@ function isCommandPreview(value: unknown): value is { cwd: string } {
 
 const commandLabel = (commands: readonly string[]) => commands.join('\n')
 
-// The running record of these commands of this message, or else the newest one.
-// A run started elsewhere can be older than a refused start of this page.
+// The running record of these commands of this message, or else the one that
+// finished last. A refused start of this page finishes before the run that
+// caused it.
 export function findCommandAction(
   actions: readonly AsyncAction[],
   { sessionId, messageText, commands }: Omit<CommandRequest, 'sessionTitle'>,
@@ -61,7 +62,7 @@ export function findCommandAction(
   )
   return (
     records.find((action) => isAsyncActionRunningStatus(action.status)) ??
-    records[0]
+    records.toSorted((a, b) => (b.completedAt ?? 0) - (a.completedAt ?? 0))[0]
   )
 }
 
