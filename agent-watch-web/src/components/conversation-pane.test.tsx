@@ -30,12 +30,11 @@ import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { formatMessageTime } from '#components/message-time'
 import { SessionConversationCacheProvider } from '#components/session-conversation-cache'
 import { UNTITLED_SESSION_TITLE } from '#components/session-heading'
-import { SessionStatusPanel } from '#components/session-status-panel'
 import { clearSessionAttachments } from '#components/use-composer-message'
 import { useConversationMessageHighlight } from '#components/use-conversation-message-highlight'
 import { useConversationPaneActionsData } from '#components/use-conversation-pane-actions-data'
 import { useConversationPaneResumeRetry } from '#components/use-conversation-pane-resume-retry'
-import { useConversationStatusPanel } from '#components/use-conversation-status-panel'
+import { useConversationPanels } from '#components/use-conversation-panels'
 import {
   createReferencedItemStores,
   ReferencedItemsContext,
@@ -950,14 +949,13 @@ function renderView(
   isMobile = false,
   viewBackgroundTasks: readonly BackgroundTask[] = [],
   viewSessions: readonly Session[] = [],
-  statusPanelOpen = false,
-  onToggleStatusPanel?: () => void,
+  sessionInfoOpen = false,
+  onToggleSessionInfo?: () => void,
   pendingPermissionAction?: PendingPermissionAction | null,
   today: {
     isToday: boolean
     onToggleToday: (isToday: boolean) => void
   } = { isToday: false, onToggleToday: () => undefined },
-  mobileStatusPanel?: ReactNode,
   onRewind?: (
     messageId: string,
     mode: RewindMode,
@@ -995,11 +993,10 @@ function renderView(
           isMobile={isMobile}
           isToday={today.isToday}
           onToggleToday={today.onToggleToday}
-          statusPanelOpen={statusPanelOpen}
-          mobileStatusPanel={mobileStatusPanel}
-          {...(onToggleStatusPanel === undefined
+          sessionInfoOpen={sessionInfoOpen}
+          {...(onToggleSessionInfo === undefined
             ? {}
-            : { onToggleStatusPanel })}
+            : { onToggleSessionInfo })}
         />
       </SessionLinkContextHarness>,
     )
@@ -1725,7 +1722,7 @@ function renderInboxPanes(
           sessionRefreshRevisions={sessionRefreshRevisions}
           isMobile={false}
           showMobileConversation={false}
-          statusPanelOpen
+          sessionInfoOpen
           onBack={() => undefined}
           onLater={() => undefined}
           onCloseSession={() => undefined}
@@ -2088,7 +2085,7 @@ it.each([
   { description: 'desktop', isMobile: false },
   { description: 'mobile', isMobile: true },
 ])(
-  'opens the Tasks tab from the header count on $description',
+  'opens the Tasks section from the header count on $description',
   async ({ isMobile }) => {
     const primaryTask: SessionTask = {
       id: 'fixture-primary-task',
@@ -2112,6 +2109,15 @@ it.each([
       ...session,
       task: primaryTask,
       tasks: [primaryTask, secondaryTask],
+      pullRequest: {
+        number: 42,
+        state: 'Open',
+        owner: 'example-org',
+        repo: 'example-project',
+        ciState: 'Successful',
+        headSha: 'fixture-head-sha',
+        isCurrentBranch: true,
+      },
     }
     vi.stubGlobal(
       'fetch',
@@ -2129,7 +2135,7 @@ it.each([
       }),
     )
     function TaskPanelHarness() {
-      const [statusPanelOpen, setStatusPanelOpen] = useState(false)
+      const [sessionInfoOpen, setSessionInfoOpen] = useState(false)
       return (
         <ConversationPane
           session={sessionWithLinkedTasks}
@@ -2139,17 +2145,29 @@ it.each([
           sessionTreeRefreshKey={0}
           onSelectSession={() => undefined}
           isMobile={isMobile}
-          statusPanelOpen={statusPanelOpen}
-          onToggleStatusPanel={() => {
-            setStatusPanelOpen((open) => !open)
+          sessionInfoOpen={sessionInfoOpen}
+          onToggleSessionInfo={() => {
+            setSessionInfoOpen((open) => !open)
           }}
-          onCloseStatusPanel={() => {
-            setStatusPanelOpen(false)
+          onCloseSessionInfo={() => {
+            setSessionInfoOpen(false)
           }}
         />
       )
     }
 
+    // The rows above Tasks must be in place by the time it is scrolled to.
+    const scrolls: { section: string; pullRequestRows: number }[] = []
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (
+      this: Element,
+    ) {
+      if (!this.classList.contains('session-info-section')) return
+      scrolls.push({
+        section: this.querySelector('h2')?.textContent.trim() ?? '',
+        pullRequestRows: container.querySelectorAll('.session-pr-rows li')
+          .length,
+      })
+    })
     root = createRoot(container)
     act(() => root?.render(<TaskPanelHarness />))
     const headerCount = await waitForState(
@@ -2170,22 +2188,28 @@ it.each([
 
     const snapshot = () => ({
       count: container.querySelector('.session-task-links')?.textContent,
-      statusPanel: container.querySelector('.session-status-panel') !== null,
-      activeTab: container.querySelector('[role="tab"][aria-selected="true"]')
-        ?.textContent,
+      sections: sessionInfoHeadings(),
       taskCount: container.querySelectorAll('.session-tasks-panel-list li')
         .length,
       headerPopover: document.body.querySelector('.session-task-links-menu'),
+      scrolls,
     })
     expect(snapshot()).toEqual({
       count: '+1',
-      statusPanel: true,
-      activeTab: 'Tasks2',
+      sections: ['Pull requests 1', 'Running 1', 'Tasks 2'],
       taskCount: 2,
       headerPopover: null,
+      scrolls: [{ section: 'Tasks 2', pullRequestRows: 1 }],
     })
   },
 )
+
+function sessionInfoHeadings() {
+  return Array.from(
+    container.querySelectorAll('.session-info-section h2'),
+    (heading) => heading.textContent.trim(),
+  )
+}
 
 function dispatchKey(
   target: EventTarget,
@@ -2840,7 +2864,7 @@ it('keeps session IDs as written in a draft under review', async () => {
   vi.stubGlobal('fetch', fetcher)
 
   function ReviewHarness() {
-    const [statusPanelOpen, setStatusPanelOpen] = useState(false)
+    const [sessionInfoOpen, setSessionInfoOpen] = useState(false)
     return (
       <ConversationPane
         session={{
@@ -2855,12 +2879,12 @@ it('keeps session IDs as written in a draft under review', async () => {
         refreshKey={0}
         sessionTreeRefreshKey={0}
         onSelectSession={() => undefined}
-        statusPanelOpen={statusPanelOpen}
-        onToggleStatusPanel={() => {
-          setStatusPanelOpen((open) => !open)
+        sessionInfoOpen={sessionInfoOpen}
+        onToggleSessionInfo={() => {
+          setSessionInfoOpen((open) => !open)
         }}
-        onCloseStatusPanel={() => {
-          setStatusPanelOpen(false)
+        onCloseSessionInfo={() => {
+          setSessionInfoOpen(false)
         }}
       />
     )
@@ -2884,20 +2908,10 @@ it('keeps session IDs as written in a draft under review', async () => {
   await waitForState(
     () => linkText('.review-document-issue-comment-body') !== null,
   )
-  const panel = linkText('.review-document-issue-comment-body')
-  await clickButton(
-    '.review-document-full-width[aria-label="Open draft full width"]',
-  )
-  await waitForState(() => linkText('.review-document-focus') !== null)
 
-  const getActual = () => ({
-    panel,
-    fullWidth: linkText('.review-document-focus'),
-  })
-  expect(getActual()).toEqual({
-    panel: linkedSession.id,
-    fullWidth: linkedSession.id,
-  })
+  expect(linkText('.review-document-issue-comment-body')).toEqual(
+    linkedSession.id,
+  )
 })
 
 it('posts a message when randomUUID is unavailable', async () => {
@@ -6198,38 +6212,33 @@ it('loads and shows the session tree from the tree endpoint', async () => {
         session={treeSession}
         refreshKey={0}
         sessionTreeRefreshKey={0}
-        statusPanelOpen
+        sessionInfoOpen
         onSelectSession={() => undefined}
       />,
     )
   })
 
   await waitForState(
-    () =>
-      container.querySelector('#session-status-tab-tree') !== null &&
-      container.querySelector('#session-tree-row-child-session') !== null,
+    () => container.querySelector('#session-tree-row-child-session') !== null,
   )
   const snapshot = () => ({
     treeRequest: fetcher.mock.calls
       .map(([input]) => requestUrl(input))
       .filter((url) => url.endsWith('/tree')),
-    tab: container.querySelector('[role="tab"]')?.textContent,
-    countTone: container.querySelector('.session-status-panel-count')
-      ?.className,
+    sections: sessionInfoHeadings(),
     rows: Array.from(
-      container.querySelectorAll('.session-tree-row .session-title'),
+      container.querySelectorAll('.session-tree-row .session-tree-title'),
       (row) => row.textContent,
     ),
   })
   expect(snapshot()).toEqual({
     treeRequest: ['/api/sessions/sample-session/tree'],
-    tab: 'Tree1',
-    countTone: 'session-status-panel-count session-status-panel-count--warning',
+    sections: ['Tree 2'],
     rows: ['Choose a retry policy', 'Child session'],
   })
 })
 
-it('shows a tree request error instead of hiding the tree tab', async () => {
+it('shows a tree request error instead of hiding the Tree section', async () => {
   const treeSession = { ...session, hasSessionTree: true }
   const fetcher = vi.fn<typeof fetch>((input) => {
     const url = requestUrl(input)
@@ -6252,7 +6261,7 @@ it('shows a tree request error instead of hiding the tree tab', async () => {
         session={treeSession}
         refreshKey={0}
         sessionTreeRefreshKey={0}
-        statusPanelOpen
+        sessionInfoOpen
         onSelectSession={() => undefined}
       />,
     )
@@ -6263,12 +6272,12 @@ it('shows a tree request error instead of hiding the tree tab', async () => {
     treeRequest: fetcher.mock.calls
       .map(([input]) => requestUrl(input))
       .filter((url) => url.endsWith('/tree')),
-    tab: container.querySelector('[role="tab"]')?.textContent,
+    sections: sessionInfoHeadings(),
     alert: container.querySelector('[role="alert"]')?.textContent,
   })
   expect(snapshot()).toEqual({
     treeRequest: ['/api/sessions/sample-session/tree'],
-    tab: 'Tree',
+    sections: ['Tree'],
     alert: 'Could not load the session tree: Sample tree error',
   })
 })
@@ -6330,7 +6339,7 @@ it('shows an error when the returned tree omits the selected session', async () 
         session={treeSession}
         refreshKey={0}
         sessionTreeRefreshKey={0}
-        statusPanelOpen
+        sessionInfoOpen
         onSelectSession={() => undefined}
       />,
     )
@@ -6341,13 +6350,13 @@ it('shows an error when the returned tree omits the selected session', async () 
     treeRequest: fetcher.mock.calls
       .map(([input]) => requestUrl(input))
       .filter((url) => url.endsWith('/tree')),
-    tab: container.querySelector('[role="tab"]')?.textContent,
+    sections: sessionInfoHeadings(),
     alert: container.querySelector('[role="alert"]')?.textContent,
     rows: container.querySelectorAll('.session-tree-row').length,
   })
   expect(snapshot()).toEqual({
     treeRequest: ['/api/sessions/sample-session/tree'],
-    tab: 'Tree',
+    sections: ['Tree'],
     alert:
       'Could not load the session tree: The session tree does not contain the selected session.',
     rows: 0,
@@ -6649,7 +6658,7 @@ it('removes sessions dropped by a refreshed tree from the cache', async () => {
   await waitForState(
     () =>
       container.querySelector(
-        '#session-tree-row-sibling-session .session-title',
+        '#session-tree-row-sibling-session .session-tree-title',
       )?.textContent === 'Updated sibling session',
   )
   renderInboxPanes(sessions, grandchildSession, sessionRefreshRevisions)
@@ -6658,7 +6667,7 @@ it('removes sessions dropped by a refreshed tree from the cache', async () => {
   const snapshot = () => ({
     currentRow: container.querySelector('.session-tree-row.is-current')?.id,
     siblingTitle: container.querySelector(
-      '#session-tree-row-sibling-session .session-title',
+      '#session-tree-row-sibling-session .session-tree-title',
     )?.textContent,
     alert: container.querySelector('[role="alert"]')?.textContent,
     treeRequests: fetcher.mock.calls
@@ -10618,7 +10627,7 @@ it('accepts classified messages and the active tool from messages endpoint', asy
       '.conversation-status-band-tasks summary',
     )?.textContent,
     headerRunningCount: container.querySelector(
-      '.conversation-status-panel-count',
+      '.conversation-session-info-count',
     )?.textContent,
   })
   expect(snapshot()).toEqual({
@@ -10634,7 +10643,7 @@ it('accepts classified messages and the active tool from messages endpoint', asy
   })
 })
 
-it('shows running tasks in the desktop status panel and counts them in the header', async () => {
+it('shows running tasks in the desktop session info and counts them in the header', async () => {
   const jsonResponse = (body: unknown) =>
     new Response(JSON.stringify(body), {
       headers: { 'Content-Type': 'application/json' },
@@ -10677,7 +10686,7 @@ it('shows running tasks in the desktop status panel and counts them in the heade
         refreshKey={0}
         sessionTreeRefreshKey={0}
         onSelectSession={() => undefined}
-        statusPanelOpen
+        sessionInfoOpen
       />,
     )
   })
@@ -10686,27 +10695,18 @@ it('shows running tasks in the desktop status panel and counts them in the heade
   })
 
   const snapshot = () => ({
-    tabs: Array.from(container.querySelectorAll('[role="tab"]'), (tab) => ({
-      label: tab.textContent,
-      selected: tab.getAttribute('aria-selected'),
-    })),
-    selectedTab: container.querySelector('[role="tab"][aria-selected="true"]')
-      ?.textContent,
-    descriptionTitles: Array.from(
-      container.querySelectorAll<HTMLElement>(
-        '.running-task-subagent-description, .running-task-description',
+    sections: sessionInfoHeadings(),
+    titles: Array.from(
+      container.querySelectorAll(
+        '.running-tasks-panel .session-info-row-title',
       ),
-      (description) => description.getAttribute('title'),
-    ),
-    sections: Array.from(
-      container.querySelectorAll('.running-tasks-group h2'),
-      (heading) => heading.textContent,
+      (title) => title.getAttribute('title'),
     ),
     tasks: Array.from(
-      container.querySelectorAll('.running-task'),
+      container.querySelectorAll('.running-tasks-panel li'),
       (task) => task.textContent,
     ),
-    panelToggle: container.querySelector('.conversation-status-panel-toggle')
+    headerCount: container.querySelector('.conversation-session-info-toggle')
       ?.textContent,
     workingStatus: container.querySelector('.conversation-status-band-label')
       ?.textContent,
@@ -10717,18 +10717,16 @@ it('shows running tasks in the desktop status panel and counts them in the heade
       container.querySelector('.conversation-status-band-tasks') !== null,
   })
   expect(snapshot()).toEqual({
-    tabs: [{ label: 'Running2', selected: 'true' }],
-    selectedTab: 'Running2',
-    descriptionTitles: [
-      'Inspect the fictional module',
+    sections: ['Running 2'],
+    titles: [
+      'FixtureExplorer: Inspect the fictional module',
       'cargo test -p fictional-crate',
     ],
-    sections: ['SUBAGENTS', 'BACKGROUND TASKS'],
     tasks: [
-      '◐FixtureExplorerInspect the fictional module2h 0m',
-      '▶cargo test -p fictional-crate2h 0mOutput',
+      'Inspect the fictional module2h 0m',
+      'cargo test -p fictional-crate2h 0m',
     ],
-    panelToggle: '2',
+    headerCount: '2',
     workingStatus: 'Waiting',
     backgroundTaskCount: 'Background tasks (2)',
     legacyTaskList: false,
@@ -10773,14 +10771,16 @@ it('updates running task elapsed time from the loaded conversation timestamp', a
         refreshKey={0}
         sessionTreeRefreshKey={0}
         onSelectSession={() => undefined}
-        statusPanelOpen
+        sessionInfoOpen
       />,
     )
   })
   await act(async () => {
     for (let index = 0; index < 6; index += 1) await Promise.resolve()
   })
-  const before = container.querySelector('.running-task-elapsed')?.textContent
+  const before = container.querySelector(
+    '.running-tasks-panel .session-info-row-meta',
+  )?.textContent
 
   await act(async () => {
     await vi.advanceTimersByTimeAsync(1_000)
@@ -10788,12 +10788,14 @@ it('updates running task elapsed time from the loaded conversation timestamp', a
 
   const snapshot = () => ({
     before,
-    after: container.querySelector('.running-task-elapsed')?.textContent,
+    after: container.querySelector(
+      '.running-tasks-panel .session-info-row-meta',
+    )?.textContent,
   })
   expect(snapshot()).toEqual({ before: '1m 1s', after: '1m 2s' })
 })
 
-it('keeps web UI tabs out of the status panel and unopened by default', () => {
+it('keeps web UIs out of the session info and unopened by default', () => {
   const runningTask: BackgroundTask = {
     id: 'fixture-running-subagent',
     description: 'Inspect the synthetic module',
@@ -10801,8 +10803,8 @@ it('keeps web UI tabs out of the status panel and unopened by default', () => {
     kind: 'subagent',
     agentType: 'FixtureExplorer',
   }
-  function StatusPanelHarness() {
-    const statusPanel = useConversationStatusPanel({
+  function SessionInfoHarness() {
+    const panels = useConversationPanels({
       session: {
         ...session,
         category: 'needs_action',
@@ -10815,35 +10817,23 @@ it('keeps web UI tabs out of the status panel and unopened by default', () => {
         ],
       },
       backgroundTasks: [runningTask],
+      sessionInfoOpen: true,
       onAction: () => Promise.resolve(true),
     })
-    return (
-      <SessionStatusPanel
-        tabs={statusPanel.tabs}
-        activeTabId={statusPanel.activeTabId}
-        onTabChange={statusPanel.onTabChange}
-        onClose={() => undefined}
-      />
-    )
+    return panels.sessionInfo
   }
   root = createRoot(container)
   act(() => {
-    root?.render(<StatusPanelHarness />)
+    root?.render(<SessionInfoHarness />)
   })
 
   const snapshot = () => ({
-    tabs: Array.from(container.querySelectorAll('[role="tab"]'), (tab) => ({
-      label: tab.textContent,
-      selected: tab.getAttribute('aria-selected'),
-    })),
-    selectedTab: container.querySelector('[role="tab"][aria-selected="true"]')
-      ?.textContent,
+    sections: sessionInfoHeadings(),
     webUiPane: container.querySelector('.web-ui-pane') !== null,
     iframe: container.querySelector('iframe')?.getAttribute('src') ?? null,
   })
   expect(snapshot()).toEqual({
-    tabs: [{ label: 'Running1', selected: 'true' }],
-    selectedTab: 'Running1',
+    sections: ['Running 1'],
     webUiPane: false,
     iframe: null,
   })
@@ -10877,7 +10867,7 @@ it('opens a registered deep link in the session web UI tab', async () => {
     }),
   )
   function ConversationHarness() {
-    const [statusPanelOpen, setStatusPanelOpen] = useState(false)
+    const [sessionInfoOpen, setSessionInfoOpen] = useState(false)
     return (
       <ConversationPane
         session={{ ...session, webUis: [webUi] }}
@@ -10886,12 +10876,12 @@ it('opens a registered deep link in the session web UI tab', async () => {
         refreshKey={0}
         sessionTreeRefreshKey={0}
         onSelectSession={() => undefined}
-        statusPanelOpen={statusPanelOpen}
-        onToggleStatusPanel={() => {
-          setStatusPanelOpen((open) => !open)
+        sessionInfoOpen={sessionInfoOpen}
+        onToggleSessionInfo={() => {
+          setSessionInfoOpen((open) => !open)
         }}
-        onCloseStatusPanel={() => {
-          setStatusPanelOpen(false)
+        onCloseSessionInfo={() => {
+          setSessionInfoOpen(false)
         }}
       />
     )
@@ -10998,7 +10988,7 @@ it('opens a registered deep link in the session web UI tab', async () => {
   })
 
   const snapshot = () => ({
-    statusPanel: container.querySelector('.session-status-panel') !== null,
+    sessionInfo: container.querySelector('.session-info') !== null,
     selectedTab: container.querySelector('[role="tab"][aria-selected="true"]')
       ?.textContent,
     iframe: container.querySelector('iframe')?.getAttribute('src') ?? null,
@@ -11013,7 +11003,7 @@ it('opens a registered deep link in the session web UI tab', async () => {
     keyboardPreventedDefault: optionDigitTwo.defaultPrevented,
   })
   expect(snapshot()).toEqual({
-    statusPanel: false,
+    sessionInfo: false,
     selectedTab: 'Canvas editor',
     iframe: 'http://localhost:43123/studio/pages/sample#page-fakehash',
     retainedFrame: true,
@@ -11027,8 +11017,8 @@ it('opens a registered deep link in the session web UI tab', async () => {
   })
 })
 
-it('shows the status panel toggle and reports its open state', () => {
-  const onToggleStatusPanel = vi.fn<() => void>()
+it('shows the session info toggle and reports its open state', () => {
+  const onToggleSessionInfo = vi.fn<() => void>()
   renderView(
     vi.fn(() => Promise.resolve(true)),
     session,
@@ -11039,11 +11029,11 @@ it('shows the status panel toggle and reports its open state', () => {
     [],
     [],
     true,
-    onToggleStatusPanel,
+    onToggleSessionInfo,
   )
   const toggle = requireElement(
     container.querySelector<HTMLButtonElement>(
-      '.conversation-status-panel-toggle',
+      '.conversation-session-info-toggle',
     ),
   )
   act(() => {
@@ -11055,22 +11045,22 @@ it('shows the status panel toggle and reports its open state', () => {
     icon: toggle.querySelector('svg')?.getAttribute('class'),
     expanded: toggle.getAttribute('aria-expanded'),
     controls: toggle.getAttribute('aria-controls'),
-    calls: onToggleStatusPanel.mock.calls,
+    calls: onToggleSessionInfo.mock.calls,
   })
   expect(snapshot()).toEqual({
-    label: 'Close session status panel',
+    label: 'Close session info',
     icon: 'lucide lucide-panel-right-close',
     expanded: 'true',
-    controls: 'session-status-panel',
+    controls: 'session-info',
     calls: [[]],
   })
 })
 
-it('shows the open action when the status panel is closed', () => {
+it('shows the open action when the session info is closed', () => {
   renderView(vi.fn(() => Promise.resolve(true)))
   const toggle = requireElement(
     container.querySelector<HTMLButtonElement>(
-      '.conversation-status-panel-toggle',
+      '.conversation-session-info-toggle',
     ),
   )
 
@@ -11080,7 +11070,7 @@ it('shows the open action when the status panel is closed', () => {
     expanded: toggle.getAttribute('aria-expanded'),
   })
   expect(snapshot()).toEqual({
-    label: 'Open session status panel',
+    label: 'Open session info',
     icon: 'lucide lucide-panel-right-open',
     expanded: 'false',
   })
@@ -11164,7 +11154,7 @@ it('removes a session from Starred from the desktop header', () => {
   })
 })
 
-it('opens and closes the existing status panel over the mobile conversation', async () => {
+it('opens and closes the session info sheet over the mobile conversation', async () => {
   const jsonResponse = (body: unknown) =>
     new Response(JSON.stringify(body), {
       headers: { 'Content-Type': 'application/json' },
@@ -11204,7 +11194,7 @@ it('opens and closes the existing status panel over the mobile conversation', as
       .mockResolvedValueOnce(jsonResponse(actions)),
   )
   function ToggleHarness() {
-    const [statusPanelOpen, setStatusPanelOpen] = useState(false)
+    const [sessionInfoOpen, setSessionInfoOpen] = useState(false)
     return (
       <ConversationPane
         session={sessionWithPullRequests}
@@ -11212,12 +11202,12 @@ it('opens and closes the existing status panel over the mobile conversation', as
         sessionTreeRefreshKey={0}
         onSelectSession={() => undefined}
         isMobile
-        statusPanelOpen={statusPanelOpen}
-        onToggleStatusPanel={() => {
-          setStatusPanelOpen((open) => !open)
+        sessionInfoOpen={sessionInfoOpen}
+        onToggleSessionInfo={() => {
+          setSessionInfoOpen((open) => !open)
         }}
-        onCloseStatusPanel={() => {
-          setStatusPanelOpen(false)
+        onCloseSessionInfo={() => {
+          setSessionInfoOpen(false)
         }}
       />
     )
@@ -11228,9 +11218,7 @@ it('opens and closes the existing status panel over the mobile conversation', as
     for (let index = 0; index < 12; index += 1) await Promise.resolve()
   })
   const toggle = requireElement(
-    container.querySelector<HTMLButtonElement>(
-      '.mobile-conversation-status-toggle',
-    ),
+    container.querySelector<HTMLButtonElement>('.session-heading-info-button'),
   )
   toggle.focus()
   act(() => {
@@ -11238,85 +11226,41 @@ it('opens and closes the existing status panel over the mobile conversation', as
   })
 
   const opened = {
-    overlay: container.querySelector('.mobile-session-status-overlay') !== null,
-    dialogFocused:
-      document.activeElement ===
-      container.querySelector('.mobile-session-status-overlay [role="dialog"]'),
-    selectedTab: container.querySelector('[role="tab"][aria-selected="true"]')
-      ?.textContent,
-    backButtonFocused:
-      document.activeElement ===
-      container.querySelector('.session-status-panel-back'),
-    pullRequestTabs: Array.from(
-      container.querySelectorAll<HTMLButtonElement>(
-        '.mobile-session-status-overlay [role="tab"]',
-      ),
-      (tab) => tab.textContent,
-    ),
+    sheetFocused:
+      document.activeElement === container.querySelector('.session-info-sheet'),
+    sections: sessionInfoHeadings(),
     pullRequestRows: Array.from(
-      container.querySelectorAll<HTMLElement>(
-        '.mobile-session-status-overlay .session-pr-list--panel .session-pr-row',
-      ),
+      container.querySelectorAll('.session-info-sheet .session-pr-rows li'),
       (row) => ({
-        title: row.querySelector('.session-pr-row-title')?.textContent ?? null,
-        action: row.querySelector('.pr-merge-entry')?.textContent ?? null,
+        title: row.querySelector('.session-info-row-title')?.textContent,
+        action: row.querySelector('.pr-merge-entry')?.textContent,
       }),
     ),
   }
   act(() => {
     requireElement(
       container.querySelector<HTMLButtonElement>(
-        '.mobile-session-status-overlay #session-status-tab-pull-requests',
-      ),
-    ).click()
-  })
-  const pullRequestTab = {
-    selectedTab: container.querySelector('[role="tab"][aria-selected="true"]')
-      ?.textContent,
-    pullRequestRows: Array.from(
-      container.querySelectorAll<HTMLElement>(
-        '.mobile-session-status-overlay .session-pr-list--panel .session-pr-row',
-      ),
-      (row) => ({
-        title: row.querySelector('.session-pr-row-title')?.textContent ?? null,
-        action: row.querySelector('.pr-merge-entry')?.textContent ?? null,
-      }),
-    ),
-  }
-  act(() => {
-    requireElement(
-      container.querySelector<HTMLButtonElement>(
-        '.mobile-session-status-overlay .session-status-panel-back',
+        '.session-info-sheet [aria-label="Close session info"]',
       ),
     ).click()
   })
   const closed = {
-    overlay: container.querySelector('.mobile-session-status-overlay') !== null,
+    sheet: container.querySelector('.session-info-sheet') !== null,
     conversation: container.querySelector('.conversation-pane') !== null,
     focusRestored: document.activeElement === toggle,
   }
 
-  const snapshot = () => ({ opened, pullRequestTab, closed })
+  const snapshot = () => ({ opened, closed })
   expect(snapshot()).toEqual({
     opened: {
-      overlay: true,
-      dialogFocused: true,
-      selectedTab: 'PRs2',
-      backButtonFocused: false,
-      pullRequestTabs: ['PRs2'],
+      sheetFocused: true,
+      sections: ['Pull requests 2'],
       pullRequestRows: [
         { title: '#42 Allow a bounded retry policy', action: 'Merge' },
         { title: '#43 Record retry outcomes', action: 'CI failing' },
       ],
     },
-    pullRequestTab: {
-      selectedTab: 'PRs2',
-      pullRequestRows: [
-        { title: '#42 Allow a bounded retry policy', action: 'Merge' },
-        { title: '#43 Record retry outcomes', action: 'CI failing' },
-      ],
-    },
-    closed: { overlay: false, conversation: true, focusRestored: true },
+    closed: { sheet: false, conversation: true, focusRestored: true },
   })
 })
 
@@ -11982,8 +11926,8 @@ it.each([
   },
 )
 
-it('offers the status panel from the mobile header without a task count', () => {
-  const onToggleStatusPanel = vi.fn<() => void>()
+it('opens the session info from the mobile title', () => {
+  const onToggleSessionInfo = vi.fn<() => void>()
   renderView(
     vi.fn(() => Promise.resolve(true)),
     session,
@@ -12002,12 +11946,10 @@ it('offers the status panel from the mobile header without a task count', () => 
     ],
     [],
     false,
-    onToggleStatusPanel,
+    onToggleSessionInfo,
   )
   const toggle = requireElement(
-    container.querySelector<HTMLButtonElement>(
-      '.mobile-conversation-status-toggle',
-    ),
+    container.querySelector<HTMLButtonElement>('.session-heading-info-button'),
   )
 
   act(() => {
@@ -12016,16 +11958,15 @@ it('offers the status panel from the mobile header without a task count', () => 
 
   const snapshot = () => ({
     expanded: toggle.getAttribute('aria-expanded'),
-    controls: toggle.getAttribute('aria-controls'),
-    count: toggle.querySelector('.conversation-status-panel-count')
-      ?.textContent,
-    calls: onToggleStatusPanel.mock.calls,
+    popup: toggle.getAttribute('aria-haspopup'),
+    text: toggle.textContent,
+    calls: onToggleSessionInfo.mock.calls.length,
   })
   expect(snapshot()).toEqual({
     expanded: 'false',
-    controls: 'session-status-panel',
-    count: undefined,
-    calls: [[]],
+    popup: 'dialog',
+    text: session.title,
+    calls: 1,
   })
 })
 
@@ -12045,7 +11986,7 @@ it('does not tell mobile review sessions to open crit on a Mac', () => {
   expect(snapshot()).toEqual({ mobileNotice: undefined })
 })
 
-it('keeps the status panel toggle available without a waiting crit URL', () => {
+it('keeps the session info toggle available without a waiting crit URL', () => {
   renderView(
     vi.fn(() => Promise.resolve(true)),
     {
@@ -12056,7 +11997,7 @@ it('keeps the status panel toggle available without a waiting crit URL', () => {
     },
   )
   const missingUrl =
-    container.querySelector('.conversation-status-panel-toggle') !== null
+    container.querySelector('.conversation-session-info-toggle') !== null
 
   renderView(
     vi.fn(() => Promise.resolve(true)),
@@ -12068,7 +12009,7 @@ it('keeps the status panel toggle available without a waiting crit URL', () => {
     },
   )
   const notWaiting =
-    container.querySelector('.conversation-status-panel-toggle') !== null
+    container.querySelector('.conversation-session-info-toggle') !== null
 
   const snapshot = () => ({ missingUrl, notWaiting })
   expect(snapshot()).toEqual({
@@ -12087,8 +12028,8 @@ it('opens the crit session tab from the status band in one click', async () => {
     return Promise.resolve(jsonResponse({}))
   })
   vi.stubGlobal('fetch', fetcher)
-  function StatusPanelHarness() {
-    const [statusPanelOpen, setStatusPanelOpen] = useState(false)
+  function SessionInfoHarness() {
+    const [sessionInfoOpen, setSessionInfoOpen] = useState(false)
     return (
       <ConversationPane
         session={{
@@ -12103,15 +12044,15 @@ it('opens the crit session tab from the status band in one click', async () => {
         refreshKey={0}
         sessionTreeRefreshKey={0}
         onSelectSession={() => undefined}
-        statusPanelOpen={statusPanelOpen}
-        onToggleStatusPanel={() => {
-          setStatusPanelOpen((open) => !open)
+        sessionInfoOpen={sessionInfoOpen}
+        onToggleSessionInfo={() => {
+          setSessionInfoOpen((open) => !open)
         }}
       />
     )
   }
   root = createRoot(container)
-  act(() => root?.render(<StatusPanelHarness />))
+  act(() => root?.render(<SessionInfoHarness />))
   await act(async () => {
     for (let index = 0; index < 12; index += 1) await Promise.resolve()
   })
@@ -12184,8 +12125,8 @@ it('opens the draft session tab from the review band in one click', async () => 
     return Promise.resolve(jsonResponse({}))
   })
   vi.stubGlobal('fetch', fetcher)
-  function StatusPanelHarness() {
-    const [statusPanelOpen, setStatusPanelOpen] = useState(false)
+  function SessionInfoHarness() {
+    const [sessionInfoOpen, setSessionInfoOpen] = useState(false)
     return (
       <ConversationPane
         session={{
@@ -12196,15 +12137,15 @@ it('opens the draft session tab from the review band in one click', async () => 
         refreshKey={0}
         sessionTreeRefreshKey={0}
         onSelectSession={() => undefined}
-        statusPanelOpen={statusPanelOpen}
-        onToggleStatusPanel={() => {
-          setStatusPanelOpen((open) => !open)
+        sessionInfoOpen={sessionInfoOpen}
+        onToggleSessionInfo={() => {
+          setSessionInfoOpen((open) => !open)
         }}
       />
     )
   }
   root = createRoot(container)
-  act(() => root?.render(<StatusPanelHarness />))
+  act(() => root?.render(<SessionInfoHarness />))
   await act(async () => {
     for (let index = 0; index < 12; index += 1) await Promise.resolve()
   })
@@ -12342,7 +12283,7 @@ it('keeps a review action result where it started after an epoch reset renumbers
   })
   vi.stubGlobal('fetch', fetcher)
 
-  function StatusPanelHarness() {
+  function SessionInfoHarness() {
     const [refreshKey, setRefreshKey] = useState(0)
     return (
       <>
@@ -12366,7 +12307,7 @@ it('keeps a review action result where it started after an epoch reset renumbers
           refreshKey={refreshKey}
           sessionTreeRefreshKey={0}
           onSelectSession={() => undefined}
-          statusPanelOpen={false}
+          sessionInfoOpen={false}
         />
       </>
     )
@@ -12376,7 +12317,7 @@ it('keeps a review action result where it started after an epoch reset renumbers
   act(() => {
     root?.render(
       <AsyncActionFeedbackProvider>
-        <StatusPanelHarness />
+        <SessionInfoHarness />
       </AsyncActionFeedbackProvider>,
     )
   })
@@ -12469,131 +12410,7 @@ it('keeps a review action result where it started after an epoch reset renumbers
   ])
 })
 
-it('returns from DraftFocus with the Back to conversation button', async () => {
-  const reviewDocuments = [
-    {
-      id: 'fixture-focus-document',
-      kind: 'issue_comment' as const,
-      target: {
-        repository: 'example/web-app',
-        issueNumber: 412,
-        title: 'Delivery checks fail on the fourth attempt',
-      },
-      canSave: true,
-      canFinish: true,
-    },
-  ]
-  const fetcher = vi.fn<typeof fetch>((input) => {
-    const url = requestUrl(input)
-    if (url.endsWith('/messages?limit=100')) {
-      return Promise.resolve(jsonResponse(messagesResponse([])))
-    }
-    if (url.endsWith('/actions')) return Promise.resolve(jsonResponse(actions))
-    if (url.endsWith('/review-documents')) {
-      return Promise.resolve(jsonResponse(reviewDocuments))
-    }
-    if (url.endsWith('/review-documents/fixture-focus-document')) {
-      return Promise.resolve(
-        jsonResponse({
-          id: 'fixture-focus-document',
-          revision: 'fixture-focus-revision',
-          frontmatter: { priority: 'normal' },
-          body: 'Readable fixture draft',
-        }),
-      )
-    }
-    return Promise.resolve(jsonResponse({}))
-  })
-  vi.stubGlobal('fetch', fetcher)
-
-  function FocusConversationHarness() {
-    const [statusPanelOpen, setStatusPanelOpen] = useState(false)
-    return (
-      <ConversationPane
-        session={{
-          ...session,
-          kind: 'Review',
-          reviewDocumentIds: ['fixture-focus-document'],
-          webUis: [],
-        }}
-        shouldSkipSessionTreeFetch
-        initialSessionTree={[]}
-        refreshKey={0}
-        sessionTreeRefreshKey={0}
-        onSelectSession={() => undefined}
-        statusPanelOpen={statusPanelOpen}
-        onToggleStatusPanel={() => {
-          setStatusPanelOpen((open) => !open)
-        }}
-        onCloseStatusPanel={() => {
-          setStatusPanelOpen(false)
-        }}
-      />
-    )
-  }
-
-  root = createRoot(container)
-  act(() => root?.render(<FocusConversationHarness />))
-  const reviewActionReady = await waitForState(
-    () =>
-      container.querySelector<HTMLButtonElement>(
-        '.conversation-status-band-review',
-      ) !== null,
-  )
-  expect(reviewActionReady).toBe(true)
-  await act(async () => {
-    await userEvent.click(
-      requireElement(
-        container.querySelector<HTMLButtonElement>(
-          '.conversation-status-band-review',
-        ),
-      ),
-    )
-  })
-  const reviewLoaded = await waitForState(
-    () =>
-      container.querySelector('.review-document-issue-comment-body')
-        ?.textContent === 'Readable fixture draft',
-  )
-  expect(reviewLoaded).toBe(true)
-  await act(async () => {
-    await userEvent.click(
-      requireElement(
-        container.querySelector<HTMLButtonElement>(
-          '.review-document-full-width[aria-label="Open draft full width"]',
-        ),
-      ),
-    )
-  })
-  const fullFocusReady = await waitForState(
-    () => container.querySelector('.review-document-focus') !== null,
-  )
-  expect(fullFocusReady).toBe(true)
-  await act(async () => {
-    await userEvent.click(
-      requireElement(
-        container.querySelector<HTMLButtonElement>(
-          '.review-document-focus-back[aria-label="Back to conversation"]',
-        ),
-      ),
-    )
-  })
-
-  const snapshot = () => ({
-    focusCount: container.querySelectorAll('.review-document-focus').length,
-    reviewPanelCount: container.querySelectorAll('.review-document-panel')
-      .length,
-    statusPanelCount: container.querySelectorAll('.session-status-panel')
-      .length,
-  })
-  expect(snapshot()).toEqual({
-    focusCount: 0,
-    reviewPanelCount: 1,
-    statusPanelCount: 0,
-  })
-})
-
-it('opens DraftFocus and exits Review after a draft load failure', async () => {
+it('exits Review after a draft load failure', async () => {
   const reviewDocuments = [
     {
       id: 'fixture-review-a',
@@ -12641,7 +12458,7 @@ it('opens DraftFocus and exits Review after a draft load failure', async () => {
   vi.stubGlobal('fetch', fetcher)
 
   function ReviewConversationHarness() {
-    const [statusPanelOpen, setStatusPanelOpen] = useState(false)
+    const [sessionInfoOpen, setSessionInfoOpen] = useState(false)
     return (
       <ConversationPane
         session={{
@@ -12655,12 +12472,12 @@ it('opens DraftFocus and exits Review after a draft load failure', async () => {
         refreshKey={0}
         sessionTreeRefreshKey={0}
         onSelectSession={() => undefined}
-        statusPanelOpen={statusPanelOpen}
-        onToggleStatusPanel={() => {
-          setStatusPanelOpen((open) => !open)
+        sessionInfoOpen={sessionInfoOpen}
+        onToggleSessionInfo={() => {
+          setSessionInfoOpen((open) => !open)
         }}
-        onCloseStatusPanel={() => {
-          setStatusPanelOpen(false)
+        onCloseSessionInfo={() => {
+          setSessionInfoOpen(false)
         }}
       />
     )
@@ -12690,56 +12507,6 @@ it('opens DraftFocus and exits Review after a draft load failure', async () => {
         ?.textContent === 'Readable fixture draft',
   )
   expect(reviewLoaded).toBe(true)
-  await act(async () => {
-    await userEvent.click(
-      requireElement(
-        container.querySelector<HTMLButtonElement>(
-          '.review-document-full-width[aria-label="Open draft full width"]',
-        ),
-      ),
-    )
-  })
-  const fullFocusReady = await waitForState(
-    () => container.querySelector('.review-document-focus') !== null,
-  )
-  expect(fullFocusReady).toBe(true)
-  const focusSnapshot = () => ({
-    sessionTitle: container.querySelector('.review-document-focus-session')
-      ?.textContent,
-    draftTitle: container.querySelector('.review-document-focus-header strong')
-      ?.textContent,
-    columns: Array.from(
-      container.querySelectorAll('.review-document-focus-column h2'),
-      (heading) => heading.textContent,
-    ),
-    markdown: container.querySelector('.review-document-focus-markdown pre')
-      ?.textContent,
-    preview: container.querySelector(
-      '.review-document-focus-preview .review-document-body',
-    )?.textContent,
-    statusPanelCount: container.querySelectorAll('.session-status-panel')
-      .length,
-    metadataCount: container.querySelectorAll('.review-document-frontmatter')
-      .length,
-    actionCount: container.querySelectorAll('.review-document-actions').length,
-  })
-  expect(focusSnapshot()).toEqual({
-    sessionTitle: 'Choose a retry policy',
-    draftTitle: 'Draft',
-    columns: ['MARKDOWN', 'PREVIEW'],
-    markdown: 'Readable fixture draft',
-    preview: 'Readable fixture draft',
-    statusPanelCount: 0,
-    metadataCount: 0,
-    actionCount: 0,
-  })
-  await act(async () => {
-    await userEvent.keyboard('{Escape}')
-  })
-  const reviewRestored = await waitForState(
-    () => container.querySelector('.review-document-panel') !== null,
-  )
-  expect(reviewRestored).toBe(true)
   const nextDraft = requireElement(
     container.querySelector<HTMLButtonElement>('[aria-label="Next draft"]'),
   )
@@ -16241,7 +16008,7 @@ it('clears a todo error after a retry with an edited comment succeeds', async ()
   const todo: ChatItem = {
     type: 'todo',
     seq: 4,
-    title: 'Check a status panel',
+    title: 'Check a side column',
     detail: 'Confirm the panel closes after resolution.',
     completed: false,
     resolution: null,
@@ -16664,7 +16431,47 @@ it('reloads the selected conversation when the session feed changes', async () =
   })
 })
 
-it('keeps conversation DOM connected while toggling the status panel', async () => {
+it.each([
+  {
+    name: 'overlays the conversation in a narrow pane',
+    paneWidth: 500,
+    position: 'absolute',
+  },
+  {
+    name: 'sits beside the conversation in a wide pane',
+    paneWidth: 900,
+    position: 'static',
+  },
+])('the desktop session info column $name', ({ paneWidth, position }) => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(() => new Promise<Response>(() => undefined)),
+  )
+  container.style.width = `${String(paneWidth)}px`
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPane
+        session={session}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        onSelectSession={() => undefined}
+        sessionInfoOpen
+      />,
+    )
+  })
+  const column = requireElement(
+    container.querySelector('.session-view-panel-stack-aside'),
+  )
+
+  const snapshot = () => ({
+    position: window.getComputedStyle(column).position,
+    width: column.getBoundingClientRect().width,
+  })
+  expect(snapshot()).toEqual({ position, width: 324 })
+})
+
+it('keeps conversation DOM connected while toggling the session info', async () => {
   const jsonResponse = (body: unknown) =>
     new Response(JSON.stringify(body), {
       headers: { 'Content-Type': 'application/json' },
@@ -16685,14 +16492,14 @@ it('keeps conversation DOM connected while toggling the status panel', async () 
     .mockResolvedValueOnce(jsonResponse(stableActions))
   vi.stubGlobal('fetch', fetcher)
   root = createRoot(container)
-  const renderConversation = (statusPanelOpen: boolean, refreshKey: number) => {
+  const renderConversation = (sessionInfoOpen: boolean, refreshKey: number) => {
     root?.render(
       <ConversationPane
         session={session}
         refreshKey={refreshKey}
         sessionTreeRefreshKey={0}
         onSelectSession={() => undefined}
-        statusPanelOpen={statusPanelOpen}
+        sessionInfoOpen={sessionInfoOpen}
       />,
     )
   }
@@ -19164,7 +18971,7 @@ it('prunes to the latest 200 messages at the bottom and can load the discarded r
         refreshKey={refreshKey}
         sessionTreeRefreshKey={0}
         onSelectSession={() => undefined}
-        statusPanelOpen
+        sessionInfoOpen
       />,
     )
   }
@@ -19659,7 +19466,7 @@ it('uses full conversation metadata for questions and proposals', async () => {
         refreshKey={0}
         sessionTreeRefreshKey={0}
         onSelectSession={() => undefined}
-        statusPanelOpen
+        sessionInfoOpen
       />,
     )
   })

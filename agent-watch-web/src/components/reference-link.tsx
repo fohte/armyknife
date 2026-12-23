@@ -31,7 +31,7 @@ type ReferenceLinkText =
       children?: undefined
       state: ReferenceState
       identifier?: string | undefined
-      title?: string | undefined
+      title?: ReactNode
     }
 
 export type ReferenceLinkProps = ReferenceLinkText & {

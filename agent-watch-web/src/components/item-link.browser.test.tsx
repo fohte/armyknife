@@ -976,3 +976,41 @@ it.each([
     ])
   },
 )
+
+it('shows a proposal title with code and reference IDs, written once, in its link and sheet', async () => {
+  const reference = '11111111-1111-4111-8111-111111111111/proposal-4'
+  const title =
+    '`retry()` limit in https://github.com/sample-org/example-service/pull/2061 or tq-2048'
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(() =>
+      Promise.resolve(
+        answer({
+          cards: {
+            found: [{ reference, title, state: 'waiting' }],
+            failed: [],
+          },
+        }),
+      ),
+    ),
+  )
+  await renderMessage(`${reference} ${title} chose the config file`, {
+    isMobile: true,
+  })
+
+  await act(async () => userEvent.click(firstLink()))
+  await settle()
+
+  const shown =
+    '<span class="markdown-message markdown-title"><code>retry()</code> limit in sample-org/example-service#2061 or tq-2048</span>'
+  const getActual = () => ({
+    message: container.querySelector('.markdown-message p')?.textContent,
+    link: container.querySelector('.reference-link-title')?.innerHTML,
+    sheet: document.querySelector('.reference-card-title')?.innerHTML,
+  })
+  expect(getActual()).toEqual({
+    message: `${reference}retry() limit in sample-org/example-service#2061 or tq-2048 chose the config file`,
+    link: shown,
+    sheet: shown,
+  })
+})

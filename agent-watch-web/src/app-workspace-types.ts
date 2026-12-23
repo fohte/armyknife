@@ -50,7 +50,7 @@ type AppWorkspaceState = {
   inProgressExpanded: boolean
   waitingExpanded: boolean
   doneExpanded: boolean
-  statusPanelOpen: boolean
+  sessionInfoOpen: boolean
   activeSessionView: SessionTabReference | null
   sessionTabRequest: SessionTabReference | null
   pendingLaunch: PendingLaunchView | null
@@ -92,7 +92,7 @@ type AppWorkspaceActions = {
   setWaitingExpanded: Dispatch<SetStateAction<boolean>>
   setDoneExpanded: Dispatch<SetStateAction<boolean>>
   setMobileNavOpen: Dispatch<SetStateAction<boolean>>
-  setStatusPanelOpen: Dispatch<SetStateAction<boolean>>
+  setSessionInfoOpen: Dispatch<SetStateAction<boolean>>
   setActiveSessionView: Dispatch<SetStateAction<SessionTabReference | null>>
   setSessionTabRequest: Dispatch<SetStateAction<SessionTabReference | null>>
   onStart: (request: LaunchSessionRequest) => void
@@ -100,7 +100,7 @@ type AppWorkspaceActions = {
   setCommandPaletteOpen: Dispatch<SetStateAction<boolean>>
   setFocusedProjectName: Dispatch<SetStateAction<string | null>>
   toggleInbox: () => void
-  toggleStatusPanel: () => void
+  toggleSessionInfo: () => void
   toggleToday: (id: string, isToday: boolean) => void
   selectInboxSavedView: (id: string) => void
   openSessionFromNavigation: (id: string) => void

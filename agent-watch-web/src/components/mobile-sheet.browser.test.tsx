@@ -178,6 +178,33 @@ it('closes when a pointerdown lands outside the overlay', async () => {
   })
 })
 
+it.each([
+  { layer: 'a toast', className: 'async-action-toast-stack' },
+  {
+    layer: 'the Activity backdrop',
+    className: 'async-action-activity-backdrop',
+  },
+])('stays open when $layer over it is pressed', async ({ className }) => {
+  const onClose = vi.fn()
+  await openSheet({ onClose })
+  const overlay = document.createElement('div')
+  overlay.className = className
+  const target = document.createElement('button')
+  target.type = 'button'
+  overlay.append(target)
+  container.append(overlay)
+
+  act(() => {
+    target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+  })
+
+  const snapshot = () => ({
+    closeCalls: onClose.mock.calls,
+    dialogIsOpen: container.querySelector('[role="dialog"]') !== null,
+  })
+  expect(snapshot()).toEqual({ closeCalls: [], dialogIsOpen: true })
+})
+
 function NestedSheets() {
   const [innerOpen, setInnerOpen] = useState(false)
   const [outerOpen, setOuterOpen] = useState(true)

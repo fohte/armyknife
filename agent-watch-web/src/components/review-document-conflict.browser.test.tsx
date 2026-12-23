@@ -7,7 +7,7 @@ import { AsyncActionFeedbackProvider } from '#async-action-feedback'
 import { replaceDraftBody } from '#components/replace-draft-body.test'
 import type { ReviewDocumentSummary } from '#components/review-document-summary'
 import { SessionViewTabs } from '#components/session-view-tabs'
-import { useConversationStatusPanel } from '#components/use-conversation-status-panel'
+import { useConversationPanels } from '#components/use-conversation-panels'
 import type { Session } from '#types'
 
 const session: Session = {
@@ -56,20 +56,20 @@ let restoreClipboard: (() => void) | null = null
 
 function ConflictHarness({
   isMobile = false,
-  statusPanelOpen = false,
-  onCloseStatusPanel = () => undefined,
+  sessionInfoOpen = false,
+  onCloseSessionInfo = () => undefined,
 }: {
   isMobile?: boolean
-  statusPanelOpen?: boolean
-  onCloseStatusPanel?: () => void
+  sessionInfoOpen?: boolean
+  onCloseSessionInfo?: () => void
 }) {
-  const panel = useConversationStatusPanel({
+  const panel = useConversationPanels({
     session,
     reviewDocumentSummaries: { status: 'ready', summaries: [summary] },
     backgroundTasks: [],
     isMobile,
-    statusPanelOpen,
-    onCloseStatusPanel,
+    sessionInfoOpen,
+    onCloseSessionInfo,
     onAction: () => Promise.resolve(true),
   })
   return (
@@ -93,8 +93,8 @@ function ConflictHarness({
 async function renderPanel(
   withFeedback = false,
   isMobile = false,
-  statusPanelOpen = false,
-  onCloseStatusPanel: () => void = () => undefined,
+  sessionInfoOpen = false,
+  onCloseSessionInfo: () => void = () => undefined,
 ) {
   act(() => {
     root?.render(
@@ -102,15 +102,15 @@ async function renderPanel(
         <AsyncActionFeedbackProvider>
           <ConflictHarness
             isMobile={isMobile}
-            statusPanelOpen={statusPanelOpen}
-            onCloseStatusPanel={onCloseStatusPanel}
+            sessionInfoOpen={sessionInfoOpen}
+            onCloseSessionInfo={onCloseSessionInfo}
           />
         </AsyncActionFeedbackProvider>
       ) : (
         <ConflictHarness
           isMobile={isMobile}
-          statusPanelOpen={statusPanelOpen}
-          onCloseStatusPanel={onCloseStatusPanel}
+          sessionInfoOpen={sessionInfoOpen}
+          onCloseSessionInfo={onCloseSessionInfo}
         />
       ),
     )
@@ -720,7 +720,7 @@ it('keeps edits from each re-edit available after another rewrite', async () => 
 it('opens the phone draft comparison from a PR conflict toast', async () => {
   let documentRequests = 0
   let actionRequested = false
-  const onCloseStatusPanel = vi.fn<() => void>()
+  const onCloseSessionInfo = vi.fn<() => void>()
   const conflictBaseDocument = {
     ...baseDocument,
     body: 'Opening line.\nOriginal middle line.\nClosing line.',
@@ -755,7 +755,7 @@ it('opens the phone draft comparison from a PR conflict toast', async () => {
       )
     }),
   )
-  await renderPanel(true, true, true, onCloseStatusPanel)
+  await renderPanel(true, true, true, onCloseSessionInfo)
   await waitForState(() => documentRequests === 1)
   await waitForState(
     () =>
@@ -802,7 +802,7 @@ it('opens the phone draft comparison from a PR conflict toast', async () => {
     panelOpen: container.querySelector('.session-review-panel') !== null,
     activeTab: container.querySelector('[role="tab"][aria-selected="true"]')
       ?.textContent,
-    statusPanelCloseCalls: onCloseStatusPanel.mock.calls,
+    sessionInfoCloseCalls: onCloseSessionInfo.mock.calls,
     comparison: {
       title: container.querySelector('.review-document-conflict h2')
         ?.textContent,
@@ -845,11 +845,11 @@ it('opens the phone draft comparison from a PR conflict toast', async () => {
     },
     panelOpen: true,
     activeTab: 'PR draft',
-    statusPanelCloseCalls: [[]],
+    sessionInfoCloseCalls: [[]],
     comparison: {
       title: 'Compare with the latest',
       subtitle:
-        'Yours is what you have in this panel. Latest is the file the agent saved at <time>.',
+        'Yours is what you have here. Latest is the file the agent saved at <time>.',
       rows: [
         {
           field: 'title',
@@ -1038,7 +1038,7 @@ it('keeps a loaded comparison visible when a focus refresh fails', async () => {
   expect(snapshot()).toEqual({
     title: 'Compare with the latest',
     subtitle:
-      'Yours is what you have in this panel. Latest is the file the agent saved at <time>.',
+      'Yours is what you have here. Latest is the file the agent saved at <time>.',
     rows: ['title', 'unchanged', 'Body'],
     status:
       'Could not refresh the latest draft. Showing the last successfully loaded version: The latest draft request failed.',

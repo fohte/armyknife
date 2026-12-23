@@ -30,8 +30,8 @@ function ShortcutHarness({
     selectedSessionTabId: selectedTabId,
     selectSessionTab: setSelectedTabId,
     isMobile: false,
-    statusPanelOpen: false,
-    onCloseStatusPanel: noop,
+    sessionInfoOpen: false,
+    onCloseSessionInfo: noop,
     ...(onSessionViewChange === undefined ? {} : { onSessionViewChange }),
     sessionTabRequest,
     ...(onSessionTabRequestHandled === undefined
@@ -218,9 +218,9 @@ it('does not consume Alt+1 when Conversation is the only tab', () => {
 })
 
 it.each(['session', 'crit', 'web UI'] as const)(
-  'closes the phone status panel when opening a %s tab',
+  'closes the phone session info when opening a %s tab',
   (action) => {
-    const onCloseStatusPanel = vi.fn<() => void>()
+    const onCloseSessionInfo = vi.fn<() => void>()
     function MobileHarness() {
       const [selectedTabId, setSelectedTabId] = useState('conversation')
       const selectCrit = () => {
@@ -233,8 +233,8 @@ it.each(['session', 'crit', 'web UI'] as const)(
           selectedSessionTabId: selectedTabId,
           selectSessionTab: setSelectedTabId,
           isMobile: true,
-          statusPanelOpen: true,
-          onCloseStatusPanel,
+          sessionInfoOpen: true,
+          onCloseSessionInfo,
           sessionTabRequest: null,
           onOpenCrit: selectCrit,
           onOpenWebUi: selectCrit,
@@ -268,11 +268,11 @@ it.each(['session', 'crit', 'web UI'] as const)(
 
     const result = () => ({
       selectedTabId: container.querySelector('output')?.textContent,
-      statusPanelCloseCalls: onCloseStatusPanel.mock.calls,
+      sessionInfoCloseCalls: onCloseSessionInfo.mock.calls,
     })
     expect(result()).toEqual({
       selectedTabId: 'crit',
-      statusPanelCloseCalls: [[]],
+      sessionInfoCloseCalls: [[]],
     })
   },
 )

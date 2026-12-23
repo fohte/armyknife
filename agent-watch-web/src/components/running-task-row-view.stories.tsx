@@ -24,15 +24,15 @@ const meta = {
   decorators: [
     (Story) => (
       <div
-        className="session-status-panel"
+        className="session-info"
         data-size="phone"
-        style={{ width: '390px', height: '844px', display: 'flex' }}
+        style={{ width: '390px', height: '844px' }}
       >
         <ul
           style={{
             width: '100%',
             margin: 0,
-            padding: '16px',
+            padding: 0,
             listStyle: 'none',
           }}
         >

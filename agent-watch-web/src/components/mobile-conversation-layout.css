@@ -68,53 +68,6 @@
   width: 44px;
 }
 
-.mobile-conversation-status-toggle {
-  position: relative;
-  display: inline-flex;
-  width: 44px;
-  min-width: 44px;
-  height: 44px;
-  min-height: 44px;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  padding: 0 5px;
-  border: 1px solid var(--aw-border-control);
-  color: var(--aw-color-working);
-}
-
-.mobile-conversation-status-toggle[aria-expanded='true'] {
-  border-color: var(--aw-border-emphasis);
-  background: var(--aw-bg-pressed);
-}
-
-.mobile-conversation-status-toggle.is-merge-failed {
-  border-color: var(--aw-color-error);
-}
-
-.mobile-session-status-overlay {
-  position: absolute;
-  z-index: 5;
-  display: flex;
-  box-sizing: border-box;
-  inset: 0;
-  padding-block: env(safe-area-inset-top, 0px) env(safe-area-inset-bottom, 0px);
-  background: var(--aw-bg-nav);
-}
-
-.mobile-session-status-overlay .session-status-panel {
-  width: 100%;
-  min-width: 0;
-}
-
-.mobile-session-status-overlay .session-status-panel-close {
-  width: 44px;
-  min-width: 44px;
-  height: 44px;
-  min-height: 44px;
-}
-
 .mobile-conversation-back svg {
   width: 30px;
   height: 30px;
@@ -368,18 +321,41 @@
 }
 
 .conversation-pane[data-mobile='true'] .mobile-conversation-title h1 {
-  display: -webkit-box;
-  overflow: hidden;
   min-width: 0;
   flex: 1;
   margin: 0;
   font-size: 13px;
   font-weight: 700;
   line-height: 1.3;
-  text-overflow: ellipsis;
+}
+
+.mobile-conversation-title .session-heading-info-button {
+  display: flex;
+  max-width: 100%;
+  min-height: 22px;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mobile-conversation-title .session-heading-info-button > span {
+  display: -webkit-box;
+  overflow: hidden;
+  min-width: 0;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow-wrap: anywhere;
+}
+
+.mobile-conversation-title .session-heading-info-button > svg {
+  flex: none;
+  color: var(--aw-text-muted);
 }
 
 .mobile-conversation-parent {

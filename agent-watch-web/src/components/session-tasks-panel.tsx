@@ -1,33 +1,52 @@
 import '#components/session-tasks-panel.css'
+import '#components/session-info.css'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 
-import { formatCompactAge } from '#components/format-compact-age'
 import type { SessionTask } from '#types'
 
 const INITIAL_COMPLETED_TASKS = 4
 
 export function SessionTasksPanel({
   tasks,
-  repo,
   primaryTaskId,
+  completedOpen,
+  onOpenCompleted,
   onMakePrimary,
 }: {
   tasks: readonly SessionTask[]
-  repo: string
   primaryTaskId: string | null
+  completedOpen: boolean
+  onOpenCompleted: () => void
   onMakePrimary?: (taskId: string) => Promise<boolean>
 }) {
+  const listRef = useRef<HTMLUListElement>(null)
   const [showAllCompleted, setShowAllCompleted] = useState(false)
   const [pendingTaskId, setPendingTaskId] = useState<string | null>(null)
   const inProgressTasks = tasks.filter((task) => task.isClosed !== true)
   const completedTasks = tasks.filter((task) => task.isClosed === true)
-  const visibleCompletedTasks = showAllCompleted
-    ? completedTasks
-    : completedTasks.slice(0, INITIAL_COMPLETED_TASKS)
-  const remainingCompletedCount =
+  const visibleCompletedTasks = !completedOpen
+    ? []
+    : showAllCompleted
+      ? completedTasks
+      : completedTasks.slice(0, INITIAL_COMPLETED_TASKS)
+  const hiddenCompletedCount =
     completedTasks.length - visibleCompletedTasks.length
-  const shortRepo = repo.split('/').at(-1) ?? repo
+
+  const showCompleted = () => {
+    const firstNewIndex = inProgressTasks.length + visibleCompletedTasks.length
+    const showsAll =
+      completedOpen || completedTasks.length <= INITIAL_COMPLETED_TASKS
+    flushSync(() => {
+      setShowAllCompleted(completedOpen)
+      onOpenCompleted()
+    })
+    // The pressed row is gone once everything shows, so focus moves on.
+    if (showsAll) {
+      listRef.current?.querySelectorAll('a')[firstNewIndex]?.focus()
+    }
+  }
 
   const makePrimary = async (taskId: string) => {
     if (onMakePrimary === undefined) return
@@ -39,9 +58,10 @@ export function SessionTasksPanel({
   const primaryControl = (task: SessionTask) => {
     if (onMakePrimary === undefined) return null
     return task.id === primaryTaskId ? (
-      <span className="session-tasks-panel-primary">Primary</span>
+      <span className="session-info-row-meta">Primary</span>
     ) : (
       <button
+        aria-label={`Make #${String(task.number)} primary`}
         className="session-tasks-panel-primary-action"
         type="button"
         disabled={pendingTaskId !== null}
@@ -53,115 +73,42 @@ export function SessionTasksPanel({
   }
 
   return (
-    <div className="session-tasks-panel">
-      {inProgressTasks.length === 0 ? null : (
-        <section aria-labelledby="session-tasks-in-progress-heading">
-          <h3
-            id="session-tasks-in-progress-heading"
-            className="session-tasks-panel-heading"
-          >
-            IN PROGRESS
-          </h3>
-          <ul className="session-tasks-panel-list">
-            {inProgressTasks.map((task) => (
-              <li
-                key={task.id}
-                className="session-tasks-panel-row session-tasks-panel-row--open"
-              >
-                <a
-                  className="session-tasks-panel-item session-tasks-panel-item--open"
-                  href={`https://tq.fohte.net/tasks/${encodeURIComponent(task.id)}`}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  <span className="session-tasks-panel-icon" aria-hidden="true">
-                    ●
-                  </span>
-                  <span className="session-tasks-panel-copy">
-                    <span className="session-tasks-panel-title">
-                      <span className="session-task-link-id">
-                        #{String(task.number)}
-                      </span>{' '}
-                      {task.title}
-                    </span>
-                    <span className="session-tasks-panel-meta">
-                      {task.priority === null
-                        ? shortRepo
-                        : `P${String(task.priority)} · ${shortRepo}`}
-                    </span>
-                  </span>
-                </a>
-                {primaryControl(task)}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-      {completedTasks.length === 0 ? null : (
-        <section aria-labelledby="session-tasks-completed-heading">
-          <h3
-            id="session-tasks-completed-heading"
-            className="session-tasks-panel-heading session-tasks-panel-heading--completed"
-          >
-            COMPLETED <span>{completedTasks.length}</span>
-          </h3>
-          <ul className="session-tasks-panel-list">
-            {visibleCompletedTasks.map((task) => {
-              const age =
-                task.updatedAt == null ? null : formatCompactAge(task.updatedAt)
-              return (
-                <li
-                  key={task.id}
-                  className="session-tasks-panel-row session-tasks-panel-row--completed"
-                >
-                  <a
-                    className="session-tasks-panel-item session-tasks-panel-item--completed"
-                    href={`https://tq.fohte.net/tasks/${encodeURIComponent(task.id)}`}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    <span
-                      className="session-tasks-panel-icon"
-                      aria-hidden="true"
-                    >
-                      ✓
-                    </span>
-                    <span className="session-tasks-panel-copy">
-                      <span className="session-tasks-panel-title">
-                        <span className="session-task-link-id">
-                          #{String(task.number)}
-                        </span>{' '}
-                        {task.title}
-                      </span>
-                      {age === null ? null : ' '}
-                      {age === null ? null : (
-                        <time
-                          className="session-tasks-panel-age"
-                          dateTime={task.updatedAt ?? undefined}
-                        >
-                          {age}
-                        </time>
-                      )}
-                    </span>
-                  </a>
-                  {primaryControl(task)}
-                </li>
-              )
-            })}
-          </ul>
-          {remainingCompletedCount === 0 ? null : (
-            <button
-              className="session-tasks-panel-show-more"
-              type="button"
-              onClick={() => {
-                setShowAllCompleted(true)
-              }}
+    <>
+      <ul className="session-tasks-panel-list" ref={listRef}>
+        {[...inProgressTasks, ...visibleCompletedTasks].map((task) => {
+          const title = `#${String(task.number)} ${task.title}`
+          return (
+            <li
+              key={task.id}
+              className={`session-info-row${task.isClosed === true ? ' is-completed' : ''}`}
             >
-              Show {remainingCompletedCount} more
-            </button>
-          )}
-        </section>
+              <span className="session-info-mark" aria-hidden="true" />
+              <a
+                className="session-info-row-title"
+                href={`https://tq.fohte.net/tasks/${encodeURIComponent(task.id)}`}
+                target="_blank"
+                rel="noreferrer"
+                title={title}
+              >
+                {title}
+              </a>
+              {primaryControl(task)}
+            </li>
+          )
+        })}
+      </ul>
+      {hiddenCompletedCount === 0 ? null : (
+        <button
+          aria-expanded={completedOpen}
+          className="session-info-row session-tasks-panel-completed-toggle"
+          type="button"
+          onClick={showCompleted}
+        >
+          {completedOpen
+            ? `Show ${String(hiddenCompletedCount)} more`
+            : `${String(hiddenCompletedCount)} completed ›`}
+        </button>
       )}
-    </div>
+    </>
   )
 }

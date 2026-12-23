@@ -323,3 +323,27 @@ export const ProposalSheetIsOpen: Story = {
   args: { ...cardArgs('proposal', 4), open: true, sheet: true },
   name: 'On a phone the card of a proposal has a button that goes to it',
 }
+
+const markedProposal = {
+  ...proposal,
+  title:
+    'Raise the limit of `retry()` in https://github.com/sample-org/example-service/pull/2061, or split it into tq-2048',
+} satisfies ReferencedCard
+
+export const ProposalTitleWithMarks: Story = {
+  render: foundCard(markedProposal),
+  args: cardArgs('proposal', 4),
+  name: 'A proposal link shows the code and reference IDs of its title',
+}
+
+export const ProposalTitleWithMarksCardIsOpen: Story = {
+  render: foundCard(markedProposal),
+  args: { ...cardArgs('proposal', 4), open: true },
+  name: 'The card of a proposal shows the code and reference IDs of its title',
+}
+
+export const ProposalTitleWithMarksSheetIsOpen: Story = {
+  render: foundCard(markedProposal),
+  args: { ...cardArgs('proposal', 4), open: true, sheet: true },
+  name: 'On a phone the sheet shows the code and reference IDs of a proposal title',
+}

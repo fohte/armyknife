@@ -10,14 +10,14 @@
   max-height: none;
   color: #e1e4e8;
   background: transparent;
-  font-family: 'JetBrains Mono', monospace;
   font-size: 12.5px;
-  line-height: 1.6;
 }
 
 .review-document-editor .cm-scroller {
   height: 100%;
   overflow: auto;
+  font-family: 'JetBrains Mono', monospace;
+  line-height: 1.6;
 }
 
 .review-document-editor .cm-content {
@@ -26,6 +26,7 @@
 }
 
 .review-document-editor .cm-line {
+  padding: 0;
   overflow-wrap: anywhere;
 }
 

@@ -131,11 +131,6 @@ export const CompactSessionRow: Story = {
   args: { density: 'compact' },
 }
 
-export const CompactPhoneSessionRow: Story = {
-  name: 'A phone compact row keeps the task and repository on separate lines',
-  args: { density: 'compact-phone' },
-}
-
 export const LongRepositoryAndBranchNames: Story = {
   name: 'Long repository and branch names shorten while task details remain',
   decorators: [
@@ -171,21 +166,6 @@ export const LongNamesInPhoneInboxRow: Story = {
   args: {
     density: 'full',
     isMobile: true,
-    session: longNameSession,
-  },
-}
-
-export const LongNamesInCompactPhoneRow: Story = {
-  name: 'A compact phone row shortens long repository and branch names',
-  decorators: [
-    (Story) => (
-      <div style={{ width: 390 }}>
-        <Story />
-      </div>
-    ),
-  ],
-  args: {
-    density: 'compact-phone',
     session: longNameSession,
   },
 }

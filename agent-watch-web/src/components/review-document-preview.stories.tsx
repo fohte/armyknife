@@ -59,30 +59,6 @@ export const IssueCommentPreview: Story = {
   },
 }
 
-export const IssueFrontmatterFields: Story = {
-  name: 'An issue shows its title and metadata fields',
-  args: {
-    summary: {
-      ...commentSummary,
-      id: 'fixture-issue-body',
-      kind: 'issue_body',
-    },
-    mode: 'frontmatter',
-    frontmatter: {
-      title: 'Notifications stop after several deliveries',
-      labels: ['bug', 'notifications'],
-      assignees: ['sample-maintainer'],
-      parentIssue: 'example/web-app#390',
-      subIssues: ['example/web-app#413', 'example/web-app#414'],
-    },
-    relatedIssueTitles: {
-      'example/web-app#390': 'Retry notifications after a delivery failure',
-      'example/web-app#413': 'Retry pending notification deliveries',
-      'example/web-app#414': 'Record notification delivery attempts',
-    },
-  },
-}
-
 export const MultipleReviewThreads: Story = {
   name: 'Two review threads show their diff and reply fields',
   args: {

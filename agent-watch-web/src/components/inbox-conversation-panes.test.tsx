@@ -125,7 +125,7 @@ function renderInboxPanes(
           sessionRefreshRevisions={sessionRefreshRevisions}
           isMobile={false}
           showMobileConversation={false}
-          statusPanelOpen
+          sessionInfoOpen
           onBack={() => undefined}
           onLater={() => undefined}
           onCloseSession={() => undefined}

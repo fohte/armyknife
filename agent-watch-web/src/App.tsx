@@ -114,7 +114,7 @@ function AppContent() {
     null,
   )
   const [inboxFilterQuery, setInboxFilterQuery] = useState('')
-  const [statusPanelOpen, setStatusPanelOpen] = useState(false)
+  const [sessionInfoOpen, setSessionInfoOpen] = useState(false)
   const {
     activeSessionView,
     setActiveSessionView,
@@ -124,7 +124,7 @@ function AppContent() {
     toggleInbox,
   } = useSessionViewLayout({
     selectedSessionId: selectedId,
-    statusPanelOpen,
+    sessionInfoOpen,
   })
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [showAllInProgress, setShowAllInProgress] = useState(false)
@@ -138,8 +138,8 @@ function AppContent() {
   })
   const [loaded, setLoaded] = useState(false)
   const newSession = useNewSession(newSessionMode !== null)
-  const toggleStatusPanel = useCallback(() => {
-    setStatusPanelOpen((open) => !open)
+  const toggleSessionInfo = useCallback(() => {
+    setSessionInfoOpen((open) => !open)
   }, [])
   const {
     sessionsWithElapsedTime,
@@ -355,7 +355,7 @@ function AppContent() {
     openLater,
     navigate,
     toggleInbox,
-    toggleStatusPanel,
+    toggleSessionInfo,
     focusComposer,
     newSessionMode,
     openNewSession,
@@ -404,7 +404,7 @@ function AppContent() {
               inProgressExpanded,
               waitingExpanded,
               doneExpanded,
-              statusPanelOpen,
+              sessionInfoOpen,
               activeSessionView,
               sessionTabRequest,
               pendingLaunch,
@@ -442,7 +442,7 @@ function AppContent() {
               setWaitingExpanded,
               setDoneExpanded,
               setMobileNavOpen,
-              setStatusPanelOpen,
+              setSessionInfoOpen,
               setActiveSessionView,
               setSessionTabRequest,
               setHideQuietProjects,
@@ -450,7 +450,7 @@ function AppContent() {
               setFocusedProjectName,
               onStart: startSessionLaunch,
               toggleInbox,
-              toggleStatusPanel,
+              toggleSessionInfo,
               toggleToday,
               selectInboxSavedView,
               setSelectedInboxRow,
