@@ -1643,7 +1643,7 @@ const conversationReducerCases: [
     },
   ],
   [
-    'answers a proposal',
+    'keeps an own proposal hidden while its answer is pending',
     {
       type: 'proposal_answer',
       sessionId: session.id,
@@ -1651,23 +1651,10 @@ const conversationReducerCases: [
       choice: 0,
       comment: null,
     },
-    {
-      ...conversation,
-      messages: [
-        questionMessage,
-        {
-          ...proposalMessage,
-          answer: { choice: 0, comment: null },
-          resolved: true,
-        },
-        todoMessage,
-        deniedMessage,
-      ],
-      hasUnansweredProposal: false,
-    },
+    conversation,
   ],
   [
-    'completes a todo',
+    'keeps an own to-do hidden while its completion is pending',
     {
       type: 'todo_resolve',
       sessionId: session.id,
@@ -1675,23 +1662,10 @@ const conversationReducerCases: [
       resolution: 'completed',
       comment: 'Done',
     },
-    {
-      ...conversation,
-      messages: [
-        questionMessage,
-        proposalMessage,
-        {
-          ...todoMessage,
-          completed: true,
-          resolution: 'completed',
-          comment: 'Done',
-        },
-        deniedMessage,
-      ],
-    },
+    conversation,
   ],
   [
-    'rejects a todo',
+    'keeps an own to-do hidden while its rejection is pending',
     {
       type: 'todo_resolve',
       sessionId: session.id,
@@ -1699,21 +1673,7 @@ const conversationReducerCases: [
       resolution: 'rejected',
       comment: 'Not needed',
     },
-    {
-      ...conversation,
-      messages: [
-        questionMessage,
-        proposalMessage,
-        {
-          ...todoMessage,
-          completed: true,
-          resolution: 'rejected',
-          comment: 'Not needed',
-        },
-        deniedMessage,
-      ],
-      hasUnansweredProposal: true,
-    },
+    conversation,
   ],
   [
     'folds a todo',
@@ -1762,7 +1722,7 @@ const conversationReducerCases: [
 ]
 
 it.each(conversationReducerCases)(
-  '%s immediately changes the conversation view',
+  '%s applies its optimistic conversation state',
   (_name, operation, expected) => {
     expect(applyConversationOperation(conversation, operation)).toEqual(
       expected,
@@ -1791,7 +1751,7 @@ it('confirms a todo fold after the server returns its saved state', () => {
   })
 })
 
-it('answers an own pending proposal without removing a same-sequence child card', () => {
+it('keeps an own pending proposal hidden without changing a same-sequence child card', () => {
   const childCard: PendingCard = {
     sessionId: 'child-session',
     sessionTitle: 'Child task',
@@ -1819,19 +1779,32 @@ it('answers an own pending proposal without removing a same-sequence child card'
     applyConversationOperation(conversationWithCards, operation, session.id),
   ).toEqual({
     ...conversationWithCards,
-    messages: [
-      questionMessage,
-      {
-        ...proposalMessage,
-        answer: { choice: 0, comment: 'Use the first option.' },
-        resolved: true,
-      },
-      todoMessage,
-      deniedMessage,
-    ],
-    pendingDescendantCards: [childCard],
-    hasUnansweredProposal: false,
+    pendingDescendantCards: [ownCard, childCard],
   })
+})
+
+it('keeps an own pending to-do hidden until its resolution is confirmed', () => {
+  const ownCard: PendingCard = {
+    sessionId: session.id,
+    sessionTitle: session.title,
+    own: true,
+    item: { ...todoMessage, createdAt: '2026-01-01T00:01:00Z' },
+  }
+  const conversationWithCards = {
+    ...conversation,
+    pendingDescendantCards: [ownCard],
+  }
+  const operation: SessionOperation = {
+    type: 'todo_resolve',
+    sessionId: session.id,
+    seq: todoMessage.seq,
+    resolution: 'completed',
+    comment: 'Finished the fixture task.',
+  }
+
+  expect(
+    applyConversationOperation(conversationWithCards, operation, session.id),
+  ).toEqual(conversationWithCards)
 })
 
 it('answers a child proposal without changing an own proposal with the same sequence', () => {
@@ -2534,6 +2507,18 @@ const answeredProposal = {
   answer: { choice: 0, comment: 'Use the first option.' },
   resolved: true,
 }
+const ownProposalPendingCard: PendingCard = {
+  sessionId: session.id,
+  sessionTitle: session.title,
+  own: true,
+  item: { ...proposalMessage, createdAt: '2026-01-01T00:00:00Z' },
+}
+const ownTodoPendingCard: PendingCard = {
+  sessionId: session.id,
+  sessionTitle: session.title,
+  own: true,
+  item: { ...todoMessage, createdAt: '2026-01-01T00:00:00Z' },
+}
 const completedTodo = {
   ...todoMessage,
   completed: true,
@@ -2608,6 +2593,26 @@ const conversationConfirmationCases: [
     false,
   ],
   [
+    'keeps an own proposal answer pending while its card remains',
+    {
+      type: 'proposal_answer',
+      sessionId: session.id,
+      seq: proposalMessage.seq,
+      choice: 0,
+      comment: 'Use the first option.',
+    },
+    {
+      ...conversation,
+      messages: conversation.messages.filter(
+        (message) =>
+          message.type !== 'proposal' || message.seq !== proposalMessage.seq,
+      ),
+      pendingDescendantCards: [ownProposalPendingCard],
+    },
+    allowedActions,
+    false,
+  ],
+  [
     'confirms a proposal answer from the resolved proposal',
     {
       type: 'proposal_answer',
@@ -2629,6 +2634,25 @@ const conversationConfirmationCases: [
     true,
   ],
   [
+    'confirms an own proposal answer when its pending card disappears outside the loaded range',
+    {
+      type: 'proposal_answer',
+      sessionId: session.id,
+      seq: proposalMessage.seq,
+      choice: 0,
+      comment: 'Use the first option.',
+    },
+    {
+      ...conversation,
+      messages: conversation.messages.filter(
+        (message) =>
+          message.type !== 'proposal' || message.seq !== proposalMessage.seq,
+      ),
+    },
+    allowedActions,
+    true,
+  ],
+  [
     'keeps a todo completion pending while the todo is open',
     {
       type: 'todo_resolve',
@@ -2638,6 +2662,25 @@ const conversationConfirmationCases: [
       comment: 'Done.',
     },
     conversation,
+    allowedActions,
+    false,
+  ],
+  [
+    'keeps an own to-do resolution pending while its card remains',
+    {
+      type: 'todo_resolve',
+      sessionId: session.id,
+      seq: todoMessage.seq,
+      resolution: 'completed',
+      comment: 'Done.',
+    },
+    {
+      ...conversation,
+      messages: conversation.messages.filter(
+        (message) => message.type !== 'todo' || message.seq !== todoMessage.seq,
+      ),
+      pendingDescendantCards: [ownTodoPendingCard],
+    },
     allowedActions,
     false,
   ],
@@ -2653,10 +2696,28 @@ const conversationConfirmationCases: [
     {
       ...conversation,
       messages: [
-        ...conversation.messages.slice(0, 3),
+        ...conversation.messages.slice(0, 2),
         completedTodo,
         deniedMessage,
       ],
+    },
+    allowedActions,
+    true,
+  ],
+  [
+    'confirms an own to-do resolution when its pending card disappears outside the loaded range',
+    {
+      type: 'todo_resolve',
+      sessionId: session.id,
+      seq: todoMessage.seq,
+      resolution: 'completed',
+      comment: 'Done.',
+    },
+    {
+      ...conversation,
+      messages: conversation.messages.filter(
+        (message) => message.type !== 'todo' || message.seq !== todoMessage.seq,
+      ),
     },
     allowedActions,
     true,
@@ -2686,7 +2747,7 @@ const conversationConfirmationCases: [
     {
       ...conversation,
       messages: [
-        ...conversation.messages.slice(0, 3),
+        ...conversation.messages.slice(0, 2),
         rejectedTodo,
         deniedMessage,
       ],

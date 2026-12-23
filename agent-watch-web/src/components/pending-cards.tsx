@@ -38,6 +38,7 @@ type PendingCardsProps = {
   session: Session
   sessions: readonly Session[]
   cards: readonly PendingCard[]
+  pendingCardOperationKeys?: readonly string[]
   isMobile: boolean
   hiddenReviews?: boolean
   defaultOpen?: boolean
@@ -130,6 +131,7 @@ export function PendingCards({
   session,
   sessions,
   cards,
+  pendingCardOperationKeys = [],
   isMobile,
   hiddenReviews = false,
   defaultOpen = false,
@@ -153,13 +155,16 @@ export function PendingCards({
   const rootRef = useRef<HTMLDivElement>(null)
   const lineRef = useRef<HTMLButtonElement>(null)
   const [editingKey, setEditingKey] = useState<string | null>(null)
+  const pendingCardOperationKeySet = new Set(pendingCardOperationKeys)
   const items: PendingItem[] = [
-    ...cards.map((card) => ({
-      kind: 'card' as const,
-      key: itemKey(card),
-      card,
-      waitingSince: Date.parse(card.item.createdAt) || 0,
-    })),
+    ...cards
+      .filter((card) => !pendingCardOperationKeySet.has(itemKey(card)))
+      .map((card) => ({
+        kind: 'card' as const,
+        key: itemKey(card),
+        card,
+        waitingSince: Date.parse(card.item.createdAt) || 0,
+      })),
     ...reviews.map((review) => ({
       kind: 'review' as const,
       key: `review:${review.id}`,

@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.1.1187](https://github.com/fohte/armyknife/compare/v0.1.1186...v0.1.1187) (2026-12-23)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** show resolved cards in place ([#2945](https://github.com/fohte/armyknife/issues/2945)) ([e044c26](https://github.com/fohte/armyknife/commit/e044c260fc28795177996e0531b943ccf57dbec0))
+
+## [0.1.1186](https://github.com/fohte/armyknife/compare/v0.1.1185...v0.1.1186) (2026-12-22)
+
+
+### Bug Fixes
+
+* **gh:** fetch all issue comments ([#2943](https://github.com/fohte/armyknife/issues/2943)) ([5e7c083](https://github.com/fohte/armyknife/commit/5e7c083c87067c1f4f7c2e996cd2389c8b7e22fa))
+
+## [0.1.1185](https://github.com/fohte/armyknife/compare/v0.1.1184...v0.1.1185) (2026-12-22)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** prevent lost draft clicks ([#2941](https://github.com/fohte/armyknife/issues/2941)) ([5d02025](https://github.com/fohte/armyknife/commit/5d02025fd30552a224f8a926f90f7e7c5b730134))
+
 ## [0.1.1184](https://github.com/fohte/armyknife/compare/v0.1.1183...v0.1.1184) (2026-12-22)
 
 
