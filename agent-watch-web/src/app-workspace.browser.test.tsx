@@ -361,7 +361,6 @@ function requireWebUi() {
   return { pane, frame, document: frame.contentDocument }
 }
 
-// What the user can see of, and reach by keyboard in, the screen around the web UI.
 function screenAroundWebUi() {
   const { pane } = requireWebUi()
   const { innerWidth: width, innerHeight: height } = window
@@ -392,6 +391,7 @@ afterEach(() => {
     root = null
   }
   container.remove()
+  delete document.documentElement.dataset['agentWatchDesktop']
   titleReadsBySessionId.clear()
   vi.unstubAllGlobals()
 })
@@ -519,11 +519,25 @@ it('returns to Conversation when a message link is opened from a web UI tab', as
 })
 
 it.each([
-  { layout: 'desktop', isMobile: false, width: 1280, height: 800 },
-  { layout: 'phone', isMobile: true, width: 390, height: 844 },
+  {
+    layout: 'desktop',
+    isMobile: false,
+    width: 1280,
+    height: 800,
+    button: 32,
+    icon: 15,
+  },
+  {
+    layout: 'phone',
+    isMobile: true,
+    width: 390,
+    height: 844,
+    button: 44,
+    icon: 20,
+  },
 ])(
   'fills the $layout screen with a web UI without reloading it',
-  async ({ isMobile, width, height }) => {
+  async ({ isMobile, width, height, button, icon }) => {
     await page.viewport(width, height)
     const session = makeSession('fixture-session', 'Fixture session')
     session.webUis = [{ name: 'Preview', url: 'about:blank' }]
@@ -547,6 +561,12 @@ it.each([
     const webUiState = () => {
       const current = requireWebUi()
       return {
+        controlSizes: ['button', 'button svg'].map((selector) => {
+          const box = current.pane
+            .querySelector(selector)
+            ?.getBoundingClientRect()
+          return [box?.width, box?.height]
+        }),
         sameFrame: current.frame === opened.frame,
         typed: current.document.body.textContent,
       }
@@ -571,6 +591,10 @@ it.each([
         selectedTab: 'Preview',
         sameFrame: true,
         typed: 'unsent note',
+        controlSizes: [
+          [button, button],
+          [icon, icon],
+        ],
       },
       inTab: {
         webUiCoversScreen: false,
@@ -578,6 +602,10 @@ it.each([
         selectedTab: 'Preview',
         sameFrame: true,
         typed: 'unsent note',
+        controlSizes: [
+          [button, button],
+          [icon, icon],
+        ],
       },
     })
   },
@@ -630,5 +658,54 @@ it('does not restore the full screen when the web UI is registered again', async
       restIsReachable: true,
       selectedTab: 'Preview',
     },
+  })
+})
+
+it('lets the desktop app move the window by the full screen top row', async () => {
+  await page.viewport(1280, 800)
+  document.documentElement.dataset['agentWatchDesktop'] = 'true'
+  const session = makeSession('fixture-session', 'Fixture session')
+  session.webUis = [{ name: 'Preview', url: 'about:blank' }]
+  stubConversationServer([])
+  container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <WorkspaceProbe
+        isMobile={false}
+        sessions={[session]}
+        selectedSession={session}
+        closeDoneSessions={() => Promise.resolve()}
+      />,
+    )
+  })
+  clickElement('[role="tab"]', 'Preview')
+  clickElement('button[aria-label="Full screen"]')
+
+  const topRow = () => {
+    const { pane } = requireWebUi()
+    const style = (selector: string) => {
+      const element = pane.querySelector(selector)
+      if (element === null) throw new Error(`Expected ${selector}`)
+      return getComputedStyle(element)
+    }
+    const region = (computed: CSSStyleDeclaration) =>
+      computed.getPropertyValue('-webkit-app-region')
+    return {
+      pane: region(getComputedStyle(pane)),
+      header: region(style('.web-ui-pane-header')),
+      link: region(style('a')),
+      button: region(style('button')),
+      // Clear of the window buttons at the top left.
+      headerPaddingLeft: style('.web-ui-pane-header').paddingLeft,
+    }
+  }
+  expect(topRow()).toEqual({
+    pane: 'no-drag',
+    header: 'drag',
+    link: 'no-drag',
+    button: 'no-drag',
+    headerPaddingLeft: '72px',
   })
 })
