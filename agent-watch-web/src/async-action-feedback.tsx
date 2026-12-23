@@ -113,6 +113,8 @@ export function AsyncActionFeedbackProvider({
           delete next.error
           delete next.retryable
           delete next.message
+          delete next.title
+          delete next.notes
           delete next.checks
           delete next.completedAt
           return next
@@ -129,6 +131,10 @@ export function AsyncActionFeedbackProvider({
             completedAt,
           }
           if ('message' in outcome) next.message = outcome.message
+          if ('title' in outcome) {
+            next.title = outcome.title
+            next.notes = outcome.notes
+          }
           if ('error' in outcome) next.error = outcome.error
           else delete next.error
           if ('retryable' in outcome) {
@@ -237,6 +243,9 @@ export function AsyncActionFeedbackProvider({
           ...(options.workTypeName === undefined
             ? {}
             : { workTypeName: options.workTypeName }),
+          ...(options.runningTitle === undefined
+            ? {}
+            : { runningTitle: options.runningTitle }),
           createdAt: options.createdAt ?? Date.now(),
         },
         ...current.filter((action) => action.id !== replacedActionId),

@@ -204,6 +204,7 @@ function AppContent() {
     restartAllDialogState,
     cancelRestartAllDialog,
     changeRestartAllEngine,
+    changeRestartAllUpdateToLatestModel,
     confirmRestartAll,
     toggleToday,
   } = useCommandPaletteController({
@@ -490,6 +491,7 @@ function AppContent() {
               runPaletteCommand,
               cancelRestartAllDialog,
               changeRestartAllEngine,
+              changeRestartAllUpdateToLatestModel,
               confirmRestartAll,
               navigate,
               clearLinkedMessage,

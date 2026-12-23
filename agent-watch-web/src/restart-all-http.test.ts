@@ -13,17 +13,31 @@ afterEach(() => {
 it('uses the bulk restart endpoints and sends confirmed target IDs', async () => {
   const responses = [
     {
-      targets: [{ sessionId: 'live-session' }],
+      targets: [{ sessionId: 'live-session', engine: 'claude' }],
+      stopped: [{ sessionId: 'paused-session' }],
       excluded: [{ sessionId: 'stopped-session', reason: 'Process exited.' }],
       unknown: [{ sessionId: 'unknown-session', reason: 'Pane unavailable.' }],
     },
-    { targets: [{ sessionId: 'claude-session' }], excluded: [], unknown: [] },
-    { targets: [{ sessionId: 'codex-session' }], excluded: [], unknown: [] },
+    {
+      targets: [{ sessionId: 'claude-session', engine: 'claude' }],
+      stopped: [],
+      excluded: [],
+      unknown: [],
+    },
+    {
+      targets: [{ sessionId: 'codex-session', engine: 'codex' }],
+      stopped: [],
+      excluded: [],
+      unknown: [],
+    },
     {
       results: [
         { sessionId: 'live-session', outcome: 'restarted' },
         { sessionId: 'other-session', outcome: 'failed', reason: 'Pane busy.' },
       ],
+    },
+    {
+      results: [{ sessionId: 'paused-session', outcome: 'updatesOnResume' }],
     },
     {
       cancelled: ['scheduled-session'],
@@ -56,22 +70,29 @@ it('uses the bulk restart endpoints and sends confirmed target IDs', async () =>
   const claudePreview = await getRestartAllPreview('claude')
   const codexPreview = await getRestartAllPreview('codex')
   const restarted = await restartAllSessions('whenIdle', ['live-session'])
+  const updated = await restartAllSessions('immediate', [], ['paused-session'])
   const canceled = await cancelAllRestarts()
 
   expect(preview._unsafeUnwrap()).toEqual({
-    targets: [{ sessionId: 'live-session' }],
+    targets: [{ sessionId: 'live-session', engine: 'claude' }],
+    stopped: [{ sessionId: 'paused-session' }],
     excluded: [{ sessionId: 'stopped-session', reason: 'Process exited.' }],
     unknown: [{ sessionId: 'unknown-session', reason: 'Pane unavailable.' }],
   })
   expect(claudePreview._unsafeUnwrap()).toEqual({
-    targets: [{ sessionId: 'claude-session' }],
+    targets: [{ sessionId: 'claude-session', engine: 'claude' }],
+    stopped: [],
     excluded: [],
     unknown: [],
   })
   expect(codexPreview._unsafeUnwrap()).toEqual({
-    targets: [{ sessionId: 'codex-session' }],
+    targets: [{ sessionId: 'codex-session', engine: 'codex' }],
+    stopped: [],
     excluded: [],
     unknown: [],
+  })
+  expect(updated._unsafeUnwrap()).toEqual({
+    results: [{ sessionId: 'paused-session', outcome: 'updatesOnResume' }],
   })
   expect(restarted._unsafeUnwrap()).toEqual({
     results: [
@@ -91,6 +112,16 @@ it('uses the bulk restart endpoints and sends confirmed target IDs', async () =>
       url: '/api/restart-all',
       method: 'POST',
       body: JSON.stringify({ mode: 'whenIdle', sessionIds: ['live-session'] }),
+    },
+    {
+      url: '/api/restart-all',
+      method: 'POST',
+      body: JSON.stringify({
+        mode: 'immediate',
+        sessionIds: [],
+        updateToLatestModel: true,
+        stoppedSessionIds: ['paused-session'],
+      }),
     },
     { url: '/api/restart-all/cancel', method: 'POST', body: null },
   ])

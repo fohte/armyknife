@@ -75,6 +75,7 @@ export function useCommandPaletteController({
     cancelAllPendingRestarts,
     cancelDialog: cancelRestartAllDialog,
     changeEngine: changeRestartAllEngine,
+    changeUpdateToLatestModel: changeRestartAllUpdateToLatestModel,
     confirmRestartAll,
   } = useRestartAllController(startAsyncAction, restartAllApiOverride)
   const sessionConversationCache = useSessionConversationCache()
@@ -378,6 +379,7 @@ export function useCommandPaletteController({
     restartAllDialogState,
     cancelRestartAllDialog,
     changeRestartAllEngine,
+    changeRestartAllUpdateToLatestModel,
     confirmRestartAll,
     toggleToday,
     runCommand,

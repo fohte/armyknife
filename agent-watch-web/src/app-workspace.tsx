@@ -393,6 +393,9 @@ export function AppWorkspace({
             onEngineChange={(engine) => {
               void actions.changeRestartAllEngine(engine)
             }}
+            onUpdateToLatestModelChange={
+              actions.changeRestartAllUpdateToLatestModel
+            }
             onConfirm={() => {
               actions.confirmRestartAll()
             }}
