@@ -249,6 +249,7 @@ pub(super) async fn session_views<S: SessionSource>(
                 .map(|permission_requests| {
                     waiting_items(WaitingContext {
                         session,
+                        display_status,
                         turn,
                         category_when_not_later,
                         last_activity_at: last_conversation_activity_at,

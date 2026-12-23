@@ -117,6 +117,7 @@ pub(super) fn load_permission_requests(
 
 pub(super) struct WaitingContext<'a> {
     pub(super) session: &'a Session,
+    pub(super) display_status: DisplayStatus,
     pub(super) turn: Option<UserTurnKind>,
     pub(super) category_when_not_later: SessionCategory,
     pub(super) last_activity_at: DateTime<Utc>,
@@ -136,8 +137,7 @@ pub(super) fn waiting_items(context: WaitingContext<'_>) -> Vec<WaitingItem> {
         document: Some(document.clone()),
         ..WaitingItem::new(SessionKind::Review, document.since.unwrap_or(since))
     }));
-    if session.display_status() == DisplayStatus::WaitingInput
-        && session.is_waiting_for_crit_review()
+    if context.display_status == DisplayStatus::WaitingInput && session.is_waiting_for_crit_review()
     {
         items.push(WaitingItem::new(SessionKind::Review, since));
     }

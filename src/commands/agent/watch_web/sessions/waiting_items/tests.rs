@@ -179,6 +179,7 @@ fn lists_what_a_session_waits_for(
 ) {
     let items = waiting_items(WaitingContext {
         session: &session,
+        display_status: session.display_status(),
         turn,
         category_when_not_later,
         last_activity_at: Utc.timestamp_opt(1_000, 0).unwrap(),
