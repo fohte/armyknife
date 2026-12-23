@@ -1,6 +1,6 @@
 [package]
 name = "config-schema-gen"
-version = "0.1.1211"
+version = "0.1.1212"
 edition = "2024"
 publish = false
 description = "Dev-only generator for armyknife's Config JSON Schema"
