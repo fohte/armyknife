@@ -16644,6 +16644,68 @@ it('keeps the hovered session info while its merge confirmation is open', async 
   expect(snapshot()).toEqual({ confirmation: true, column: true })
 })
 
+it('closes only the session info on Escape while the pending list is open', async () => {
+  const pendingCard: PendingCard = {
+    sessionId: session.id,
+    sessionTitle: session.title,
+    own: true,
+    item: { ...proposal, createdAt: '2026-01-01T00:00:00Z' },
+  }
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>((input) =>
+      Promise.resolve(
+        requestUrl(input).split('?')[0]?.endsWith('/messages') === true
+          ? jsonResponse(
+              messagesResponse([proposal], [], {
+                start: 0,
+                total: 1,
+                hasUnansweredProposal: true,
+                pendingDescendantCards: [pendingCard],
+              }),
+            )
+          : jsonResponse(actions),
+      ),
+    ),
+  )
+  function SessionInfoHarness() {
+    const [sessionInfoOpen, setSessionInfoOpen] = useState(false)
+    return (
+      <ConversationPane
+        session={session}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        onSelectSession={() => undefined}
+        sessionInfoOpen={sessionInfoOpen}
+        onToggleSessionInfo={() => {
+          setSessionInfoOpen((open) => !open)
+        }}
+      />
+    )
+  }
+  root = createRoot(container)
+  act(() => root?.render(<SessionInfoHarness />))
+  await openPendingCards()
+  const state = () => ({
+    column: container.querySelector('.session-info') !== null,
+    pendingPanel: container.querySelector('.pending-cards-panel') !== null,
+  })
+
+  act(() => {
+    requireElement(
+      container.querySelector<HTMLButtonElement>('.session-info-dots'),
+    ).click()
+  })
+  const open = state()
+  dispatchKeyInAct(document.activeElement ?? document.body, 'Escape')
+
+  const snapshot = () => ({ open, escaped: state() })
+  expect(snapshot()).toEqual({
+    open: { column: true, pendingPanel: true },
+    escaped: { column: false, pendingPanel: true },
+  })
+})
+
 it('keeps conversation DOM connected while toggling the session info', async () => {
   const jsonResponse = (body: unknown) =>
     new Response(JSON.stringify(body), {
