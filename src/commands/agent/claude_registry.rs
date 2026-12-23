@@ -37,6 +37,12 @@ struct RegistryEntry {
     tmux: Option<String>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ProcessSessionInfo {
+    pub(crate) session_id: Option<String>,
+    pub(crate) remote_control: Result<bool, String>,
+}
+
 /// Parses the JSON value at the start of a registry file and ignores what
 /// follows it. Claude Code can leave stray bytes after the object (seen as a
 /// doubled closing brace after a disk-full period) and then stops rewriting
@@ -115,10 +121,20 @@ fn is_registrant_running(entry: &RegistryEntry) -> bool {
 /// The running Claude Code process that has registered `session_id`. Fails
 /// when the registry cannot be read, which does not mean that none has.
 pub(crate) fn running_pid(session_id: &str) -> anyhow::Result<Option<u32>> {
+    Ok(running_pids()?.get(session_id).copied())
+}
+
+/// The running Claude Code processes keyed by their session IDs. Loading the
+/// map once lets a sweep resolve multiple records without rereading the whole
+/// registry for each one.
+pub(crate) fn running_pids() -> anyhow::Result<HashMap<String, u32>> {
     let home = crate::shared::dirs::home_dir().context("failed to find the home directory")?;
     let entries = load_registry_entries_in(&home, is_registrant_running)
         .context("failed to read the Claude Code session registry")?;
-    Ok(entries.get(session_id).map(|entry| entry.pid))
+    Ok(entries
+        .into_iter()
+        .map(|(session_id, entry)| (session_id, entry.pid))
+        .collect())
 }
 
 /// Reads every `~/.claude/sessions/*.json` file and returns a
@@ -209,6 +225,17 @@ pub(crate) fn session_id_for_pid(pid: u32) -> Option<String> {
     session_id_for_pid_in(&home, pid)
 }
 
+/// Reads the process session ID and Remote Control state from one registry parse.
+pub(crate) fn process_session_info_for_pid(pid: u32) -> ProcessSessionInfo {
+    match crate::shared::dirs::home_dir() {
+        Some(home) => process_session_info_for_pid_in(&home, pid),
+        None => ProcessSessionInfo {
+            session_id: None,
+            remote_control: Ok(false),
+        },
+    }
+}
+
 /// Returns the session ID for a live Claude process only when the registry
 /// timestamp is consistent with the operating system's PID start time.
 pub(crate) fn session_id_for_live_pid(pid: u32) -> Option<String> {
@@ -227,6 +254,55 @@ pub(crate) fn session_id_for_live_pid(pid: u32) -> Option<String> {
 
 fn session_id_for_pid_in(home: &Path, pid: u32) -> Option<String> {
     registry_entry_for_pid_in(home, pid).map(|entry| entry.session_id)
+}
+
+fn process_session_info_for_pid_in(home: &Path, pid: u32) -> ProcessSessionInfo {
+    let path = home
+        .join(".claude")
+        .join("sessions")
+        .join(format!("{pid}.json"));
+    let content = match std::fs::read_to_string(&path) {
+        Ok(content) => content,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return ProcessSessionInfo {
+                session_id: None,
+                remote_control: Ok(false),
+            };
+        }
+        Err(error) => {
+            return ProcessSessionInfo {
+                session_id: None,
+                remote_control: Err(format!("failed to read {}: {error}", path.display())),
+            };
+        }
+    };
+    let entry = match parse_registry_file::<serde_json::Value>(&content) {
+        Ok(entry) => entry,
+        Err(error) => {
+            return ProcessSessionInfo {
+                session_id: None,
+                remote_control: Err(format!("failed to parse {}: {error}", path.display())),
+            };
+        }
+    };
+
+    let session_id = entry
+        .get("pid")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|current_pid| u32::try_from(current_pid).ok())
+        .filter(|&current_pid| current_pid == pid)
+        .and_then(|_| entry.get("sessionId"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string);
+    let remote_control = entry
+        .get("bridgeSessionId")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|id| !id.is_empty());
+
+    ProcessSessionInfo {
+        session_id,
+        remote_control: Ok(remote_control),
+    }
 }
 
 fn registry_entry_for_pid_in(home: &Path, pid: u32) -> Option<RegistryEntry> {
@@ -290,25 +366,9 @@ fn retain_session_id_for_pid_start(
 }
 
 fn has_remote_control_in(home: &Path, pid: u32) -> anyhow::Result<bool> {
-    let path = home
-        .join(".claude")
-        .join("sessions")
-        .join(format!("{pid}.json"));
-    let content = match std::fs::read_to_string(&path) {
-        Ok(content) => content,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => {
-            return Err(error).with_context(|| format!("failed to read {}", path.display()));
-        }
-    };
-    let entry: serde_json::Value = parse_registry_file(&content)
-        .with_context(|| format!("failed to parse {}", path.display()))?;
-    // Claude Code sets `bridgeSessionId` when Remote Control connects and
-    // resets it to `null` when the connection closes.
-    Ok(entry
-        .get("bridgeSessionId")
-        .and_then(serde_json::Value::as_str)
-        .is_some_and(|id| !id.is_empty()))
+    process_session_info_for_pid_in(home, pid)
+        .remote_control
+        .map_err(anyhow::Error::msg)
 }
 
 fn load_peer_connection_in(
@@ -329,7 +389,7 @@ fn load_peer_connection_in(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rstest::rstest;
+    use rstest::{fixture, rstest};
     use std::fs;
     use tempfile::TempDir;
 
@@ -341,6 +401,11 @@ mod tests {
         }
     }
 
+    #[fixture]
+    fn home() -> TempDir {
+        TempDir::new().expect("temporary directory")
+    }
+
     #[rstest]
     #[case::matching_pid(
         111,
@@ -350,19 +415,16 @@ mod tests {
     #[case::mismatched_pid(111, Some(r#"{"pid":222,"sessionId":"session-alpha"}"#), None)]
     #[case::missing_entry(111, None, None)]
     fn resolves_current_session_for_pid(
+        home: TempDir,
         #[case] pid: u32,
         #[case] registry_content: Option<&str>,
         #[case] expected: Option<&str>,
     ) {
-        let temp_dir = TempDir::new().expect("temporary directory");
         if let Some(content) = registry_content {
-            write_files(temp_dir.path(), &[("111.json", content)]);
+            write_files(home.path(), &[("111.json", content)]);
         }
 
-        assert_eq!(
-            session_id_for_pid_in(temp_dir.path(), pid).as_deref(),
-            expected,
-        );
+        assert_eq!(session_id_for_pid_in(home.path(), pid).as_deref(), expected,);
     }
 
     #[rstest]
@@ -392,11 +454,11 @@ mod tests {
         None
     )]
     fn resolves_live_session_only_for_current_pid(
+        home: TempDir,
         #[case] registry_content: &str,
         #[case] process_started_at_millis: Option<i64>,
         #[case] expected: Option<&str>,
     ) {
-        let home = TempDir::new().expect("temporary directory");
         write_files(home.path(), &[("111.json", registry_content)]);
         let process_started_at =
             process_started_at_millis.and_then(DateTime::<Utc>::from_timestamp_millis);
@@ -482,8 +544,11 @@ mod tests {
         &[("111.json", r#"{"pid":111,"sessionId":"aaa","name":"repo-1a""#)],
         &[]
     )]
-    fn load_name_map_in_cases(#[case] files: &[(&str, &str)], #[case] expected: &[(&str, &str)]) {
-        let home = TempDir::new().unwrap();
+    fn load_name_map_in_cases(
+        home: TempDir,
+        #[case] files: &[(&str, &str)],
+        #[case] expected: &[(&str, &str)],
+    ) {
         write_files(home.path(), files);
 
         let map = load_name_map_in(home.path(), |_| true);
@@ -491,10 +556,8 @@ mod tests {
         assert_eq!(map, expected_map(expected));
     }
 
-    #[test]
-    fn load_name_map_in_returns_empty_when_sessions_dir_is_missing() {
-        let home = TempDir::new().unwrap();
-
+    #[rstest]
+    fn load_name_map_in_returns_empty_when_sessions_dir_is_missing(home: TempDir) {
         let map = load_name_map_in(home.path(), |_| true);
 
         assert_eq!(map, HashMap::new());
@@ -641,11 +704,11 @@ mod tests {
         })
     )]
     fn load_peer_connection_in_cases(
+        home: TempDir,
         #[case] files: &[(&str, &str)],
         #[case] session_id: &str,
         #[case] expected: Option<PeerConnection>,
     ) {
-        let home = TempDir::new().unwrap();
         write_files(home.path(), files);
 
         let connection = load_peer_connection_in(home.path(), session_id, |_| true);
@@ -653,10 +716,8 @@ mod tests {
         assert_eq!(connection, expected);
     }
 
-    #[test]
-    fn load_peer_connection_in_returns_none_when_sessions_dir_is_missing() {
-        let home = TempDir::new().unwrap();
-
+    #[rstest]
+    fn load_peer_connection_in_returns_none_when_sessions_dir_is_missing(home: TempDir) {
         let connection = load_peer_connection_in(home.path(), "aaa", |_| true);
 
         assert_eq!(connection, None);
@@ -716,11 +777,11 @@ mod tests {
         })
     )]
     fn load_peer_connection_by_tmux_in_cases(
+        home: TempDir,
         #[case] files: &[(&str, &str)],
         #[case] tmux: &str,
         #[case] expected: Option<PeerConnection>,
     ) {
-        let home = TempDir::new().unwrap();
         write_files(home.path(), files);
 
         let connection = load_peer_connection_by_tmux_in(home.path(), tmux, |_| true);
@@ -751,16 +812,69 @@ mod tests {
         &[("111.json", r#"{"pid":111,"sessionId":"aaa","bridgeSessionId":null}}"#)],
         false
     )]
-    fn has_remote_control_in_cases(#[case] files: &[(&str, &str)], #[case] expected: bool) {
-        let home = TempDir::new().unwrap();
+    fn has_remote_control_in_cases(
+        home: TempDir,
+        #[case] files: &[(&str, &str)],
+        #[case] expected: bool,
+    ) {
         write_files(home.path(), files);
 
         assert_eq!(has_remote_control_in(home.path(), 111).unwrap(), expected);
     }
 
-    #[test]
-    fn has_remote_control_in_fails_on_unparseable_file() {
-        let home = TempDir::new().unwrap();
+    #[rstest]
+    #[case::matching_pid_and_remote_control(
+        &[("111.json", r#"{"pid":111,"sessionId":"aaa","bridgeSessionId":"session_example"}"#)],
+        Some("aaa"),
+        true,
+    )]
+    #[case::different_pid_keeps_remote_control_state(
+        &[("111.json", r#"{"pid":222,"sessionId":"bbb","bridgeSessionId":"session_example"}"#)],
+        None,
+        true,
+    )]
+    #[case::missing_registry(&[], None, false)]
+    #[case::unrecognized_registry_shape(
+        &[("111.json", r#"{"bridgeSessionId":"session_example"}"#)],
+        None,
+        true,
+    )]
+    fn process_session_info_reads_identity_and_remote_state_together(
+        home: TempDir,
+        #[case] files: &[(&str, &str)],
+        #[case] expected_session_id: Option<&str>,
+        #[case] expected_remote_control: bool,
+    ) {
+        write_files(home.path(), files);
+
+        let info = process_session_info_for_pid_in(home.path(), 111);
+
+        assert_eq!(
+            (info.session_id, info.remote_control),
+            (
+                expected_session_id.map(str::to_string),
+                Ok(expected_remote_control)
+            ),
+        );
+    }
+
+    #[rstest]
+    fn process_session_info_reports_registry_read_failure(home: TempDir) {
+        fs::create_dir_all(home.path().join(".claude/sessions/111.json")).unwrap();
+
+        let info = process_session_info_for_pid_in(home.path(), 111);
+
+        assert_eq!(
+            (
+                info.session_id,
+                info.remote_control.map_err(|_| "registry read failed"),
+            ),
+            (None, Err("registry read failed")),
+        );
+    }
+
+    #[rstest]
+    fn has_remote_control_in_fails_on_unparseable_file(home: TempDir) {
         write_files(home.path(), &[("111.json", "not json")]);
 
         let error = has_remote_control_in(home.path(), 111).unwrap_err();

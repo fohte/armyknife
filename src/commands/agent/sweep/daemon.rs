@@ -17,10 +17,9 @@ use tracing::Instrument;
 use super::super::bg_tasks;
 use super::super::crit::daemon_registry::crit_sessions_dir;
 use super::super::session_store_event::SessionStoreFileWatcher;
-use super::super::signal::LibcSignalSender;
 use super::super::store;
 use super::super::tmux_sync::LiveTmuxStatusSyncer;
-use super::pause::{self, PauseContext, RETRY_AFTER, SweepReport, after};
+use super::pause::{RETRY_AFTER, after};
 use super::schedule::Schedule;
 use super::{SweepArgs, codex_turn_status, deferred_stop, lock, recover_sweep_pass};
 use crate::infra::github::GitHubClient;
@@ -33,7 +32,10 @@ use followups::{Dirs, Followups};
 
 mod followups;
 mod jobs;
+mod pause_due;
 mod subscriptions;
+#[cfg(test)]
+mod test_support;
 
 /// The hooks write the session store several times a second, and each wake has
 /// a cost of its own, however few changes it takes in.
@@ -326,13 +328,26 @@ impl Daemon {
             let current = current_id == session.session_id;
             let listed = current && session.archived_at.is_none();
             self.followups.observe(&session, listed, now);
+            if session.status != super::super::types::SessionStatus::Paused {
+                super::paused_process::clear_grace_marker_if_not_dry_run(
+                    &self.sessions_dir,
+                    &session.session_id,
+                    self.dry_run,
+                )?;
+            }
             if current {
                 self.schedule.observe(session, now, self.pause_timeout);
             } else {
                 self.schedule.remove(&session.session_id);
             }
         }
-        self.schedule.retain(&changes.existing_session_ids);
+        for session_id in self.schedule.retain(&changes.existing_session_ids) {
+            super::paused_process::clear_grace_marker_if_not_dry_run(
+                &self.sessions_dir,
+                &session_id,
+                self.dry_run,
+            )?;
+        }
         self.followups.retain(&changes.existing_session_ids, now);
         self.revision = changes.revision;
         self.unread_changes = false;
@@ -345,73 +360,6 @@ impl Daemon {
             return;
         }
         check_codex_turns(&self.sessions_dir, self.dry_run, &self.config, &due);
-    }
-
-    /// Returns the start times of the processes that the evaluated sessions now
-    /// wait for.
-    fn pause_due(&mut self, now: DateTime<Utc>) -> HashMap<u32, String> {
-        let mut start_times = HashMap::new();
-        let Some(timeout) = self.pause_timeout else {
-            return start_times;
-        };
-        let due = self.schedule.take_due_pause(now);
-        if due.is_empty() {
-            return start_times;
-        }
-        let evaluated = super::with_live_probe(self.dry_run, |probe| {
-            let ctx = PauseContext {
-                sessions_dir: &self.sessions_dir,
-                timeout,
-                sender: &LibcSignalSender,
-                probe,
-                syncer: &LiveTmuxStatusSyncer,
-                dry_run: self.dry_run,
-            };
-            for session_id in &due {
-                match pause::evaluate(&ctx, session_id, now, &mut SweepReport::default()) {
-                    Ok(evaluation) => {
-                        // Read right after the pid was resolved, so that the
-                        // wait does not take a process that reuses it.
-                        if let Some(pid) = evaluation.as_ref().and_then(|found| found.wait.exit)
-                            && let Some(start_time) = process_start_time(pid)
-                        {
-                            start_times.insert(pid, start_time);
-                        }
-                        self.schedule.evaluated(session_id, evaluation);
-                    }
-                    Err(error) => {
-                        tracing::warn!(
-                            event = "agent.sweep.auto_pause_failed",
-                            session = %session_id,
-                            error = %format!("{error:#}"),
-                        );
-                        self.schedule.retry_pause(session_id, now);
-                    }
-                }
-            }
-            Ok(())
-        });
-        self.retry_if_not_evaluated(evaluated, &due, now);
-        start_times
-    }
-
-    /// Taking `due` cleared their deadlines, so they are set again when none of
-    /// them could be evaluated.
-    fn retry_if_not_evaluated(
-        &mut self,
-        evaluated: Result<()>,
-        due: &[String],
-        now: DateTime<Utc>,
-    ) {
-        if let Err(error) = evaluated {
-            tracing::warn!(
-                event = "agent.sweep.auto_pause_failed",
-                error = %format!("{error:#}"),
-            );
-            for session_id in due {
-                self.schedule.retry_pause(session_id, now);
-            }
-        }
     }
 
     fn watch_exits(
@@ -496,52 +444,22 @@ impl Daemon {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
     use std::fs;
-    use std::path::Path;
 
-    use chrono::TimeZone;
+    use chrono::{TimeDelta, TimeZone};
     use rstest::rstest;
     use serde_json::json;
     use tempfile::TempDir;
 
+    use super::test_support::{daemon, stopped};
     use super::*;
     use crate::commands::agent::store::{
         delete_session_from_with_storage, save_rewind_sessions, save_session_to,
     };
     use crate::commands::agent::sweep::pause::{Evaluation, Wait};
-    use crate::commands::agent::test_support::deferred_stop_delegate;
     use crate::commands::agent::types::{Session, SessionStatus};
     use crate::shared::testing::{ExecutableReplacement, executable_replacement};
-
-    fn stopped(session_id: &str) -> Session {
-        Session {
-            session_id: session_id.to_string(),
-            ..deferred_stop_delegate()
-        }
-    }
-
-    fn daemon(sessions_dir: &Path) -> (Daemon, mpsc::UnboundedReceiver<Event>) {
-        let (events, received) = mpsc::unbounded_channel();
-        let dirs = Dirs {
-            sessions: sessions_dir.to_path_buf(),
-            bg_tasks: sessions_dir.join("bg-tasks"),
-            crit_sessions: sessions_dir.join("crit-sessions"),
-            tmp: sessions_dir.join("tmp"),
-        };
-        let daemon = Daemon {
-            sessions_dir: sessions_dir.to_path_buf(),
-            config: Config::default(),
-            dry_run: false,
-            pause_timeout: Some(Duration::from_secs(30 * 60)),
-            revision: 0,
-            unread_changes: false,
-            schedule: Schedule::default(),
-            followups: Followups::new(dirs, false, events.clone()),
-            watched: HashSet::new(),
-            events,
-        };
-        (daemon, received)
-    }
 
     /// Leaves one session waiting for `pid` to exit.
     fn wait_for_exit_of(daemon: &mut Daemon, pid: u32) {
@@ -735,24 +653,6 @@ mod tests {
     }
 
     #[rstest]
-    fn keeps_the_deadlines_of_sessions_that_could_not_be_evaluated() {
-        let directory = TempDir::new().expect("temp dir");
-        let (mut daemon, _) = daemon(directory.path());
-        let now = Utc.with_ymd_and_hms(2100, 1, 1, 0, 0, 0).unwrap();
-        daemon
-            .schedule
-            .observe(stopped("fixture-waiting"), now, daemon.pause_timeout);
-        let due = daemon.schedule.take_due_pause(now);
-
-        daemon.retry_if_not_evaluated(Err(anyhow::anyhow!("no probe")), &due, now);
-
-        assert_eq!(
-            (due, daemon.schedule.next_deadline()),
-            (vec!["fixture-waiting".to_string()], after(now, RETRY_AFTER)),
-        );
-    }
-
-    #[rstest]
     #[tokio::test]
     async fn reads_the_changes_again_later_when_the_store_cannot_be_read() {
         let directory = TempDir::new().expect("temp dir");
@@ -802,5 +702,65 @@ mod tests {
                 store::session_store_revision_from(sessions_dir).expect("read revision"),
             ),
         );
+    }
+
+    #[rstest]
+    #[case::normal_clears_marker(false, 0)]
+    #[case::dry_run_keeps_marker(true, 1)]
+    fn read_changes_clears_grace_only_outside_dry_run(
+        #[case] dry_run: bool,
+        #[case] expected_markers: usize,
+    ) {
+        let directory = TempDir::new().expect("temp dir");
+        let sessions_dir = directory.path();
+        let now = Utc::now();
+        let mut paused = stopped("fixture-grace-change");
+        paused.status = SessionStatus::Paused;
+        paused.updated_at = now;
+        save_session_to(sessions_dir, &paused).expect("save paused session");
+        let (mut daemon, _) = daemon(sessions_dir);
+        daemon.dry_run = dry_run;
+        daemon.read_changes(now).expect("read initial session");
+        super::super::paused_reap_grace::prepare(sessions_dir, &paused, now, &[])
+            .expect("arm grace marker");
+
+        let mut resumed = paused;
+        resumed.status = SessionStatus::Running;
+        resumed.updated_at = now + TimeDelta::seconds(1);
+        save_session_to(sessions_dir, &resumed).expect("save resumed session");
+        daemon
+            .read_changes(resumed.updated_at)
+            .expect("read resumed session");
+        let actual_markers = std::fs::read_dir(sessions_dir.join("paused-reap-grace"))
+            .expect("read grace markers")
+            .count();
+
+        assert_eq!(actual_markers, expected_markers);
+    }
+
+    #[rstest]
+    fn read_changes_clears_grace_for_deleted_sessions() {
+        let directory = TempDir::new().expect("temp dir");
+        let sessions_dir = directory.path();
+        let now = Utc::now();
+        let mut paused = stopped("fixture-grace-deleted");
+        paused.status = SessionStatus::Paused;
+        paused.updated_at = now;
+        save_session_to(sessions_dir, &paused).expect("save paused session");
+        let (mut daemon, _) = daemon(sessions_dir);
+        daemon.read_changes(now).expect("read initial session");
+        super::super::paused_reap_grace::prepare(sessions_dir, &paused, now, &[])
+            .expect("arm grace marker");
+
+        delete_session_from_with_storage(sessions_dir, &paused.session_id, None)
+            .expect("delete session");
+        daemon
+            .read_changes(now + TimeDelta::seconds(1))
+            .expect("read deleted session");
+        let actual_markers = std::fs::read_dir(sessions_dir.join("paused-reap-grace"))
+            .expect("read grace markers")
+            .count();
+
+        assert_eq!(actual_markers, 0);
     }
 }

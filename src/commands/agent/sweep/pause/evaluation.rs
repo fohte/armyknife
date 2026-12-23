@@ -7,11 +7,8 @@ use std::time::Duration;
 use anyhow::Result;
 use chrono::{DateTime, TimeDelta, Utc};
 
-use super::super::{SessionProbe, pending_tasks};
-use super::{
-    PausedProcessStart, ShutdownOutcome, SweepReport, classify_paused_process_start,
-    confirm_paused, signal_session,
-};
+use super::super::{SessionProbe, paused_process, pending_tasks};
+use super::{ShutdownOutcome, SweepReport, confirm_paused, signal_session};
 use crate::commands::agent::auto_pause::{self, PauseDecision};
 use crate::commands::agent::graceful_quit::GracefulQuitRequester;
 use crate::commands::agent::signal::SignalSender;
@@ -63,11 +60,51 @@ pub(crate) struct Evaluation {
 /// What evaluating a session reads and acts through.
 pub(crate) struct PauseContext<'a, S, P, T> {
     pub(crate) sessions_dir: &'a Path,
-    pub(crate) timeout: Duration,
+    pub(crate) stopped_timeout: Option<Duration>,
     pub(crate) sender: &'a S,
     pub(crate) probe: &'a P,
     pub(crate) syncer: &'a T,
     pub(crate) dry_run: bool,
+}
+
+enum PendingTaskCheck {
+    Cleared,
+    Pending(Option<u32>),
+    SessionChanged,
+    Unresolved,
+}
+
+fn clear_stale_pending_tasks<P: SessionProbe>(
+    sessions_dir: &Path,
+    session: &mut Session,
+    probe: &P,
+    dry_run: bool,
+) -> Result<PendingTaskCheck> {
+    let pid = match probe.resolve_pid(session) {
+        Ok(pid) => pid,
+        Err(error) => {
+            tracing::warn!(
+                event = "agent.sweep.pane_query_failed",
+                session = %session.session_id,
+                error = %error,
+            );
+            return Ok(PendingTaskCheck::Unresolved);
+        }
+    };
+    let process = pid.map_or(pending_tasks::PendingTaskProcess::Missing, |pid| {
+        pending_tasks::PendingTaskProcess::Running(probe.process_started_at(pid))
+    });
+    if matches!(
+        pending_tasks::clear_if_stale(sessions_dir, session, process, dry_run)?,
+        pending_tasks::ClearPendingTasksOutcome::SessionChanged,
+    ) {
+        return Ok(PendingTaskCheck::SessionChanged);
+    }
+    if session.has_pending_bg_tasks() {
+        Ok(PendingTaskCheck::Pending(pid))
+    } else {
+        Ok(PendingTaskCheck::Cleared)
+    }
 }
 
 /// Pauses one session if it is due, and tells when to look at it again.
@@ -85,13 +122,30 @@ where
     T: TmuxStatusSyncer,
 {
     let Some(mut session) = store::load_session_from(ctx.sessions_dir, session_id)? else {
+        paused_process::clear_grace_marker_if_not_dry_run(
+            ctx.sessions_dir,
+            session_id,
+            ctx.dry_run,
+        )?;
         return Ok(None);
     };
     // Skip ended sessions so the scanned count lines up with `a agent list`.
     // Ended sessions are retained on disk only so that `claude -c` can
     // restore their label / ancestor chain -- they never need pausing.
     if session.archived_at.is_some() || session.status == SessionStatus::Ended {
+        paused_process::clear_grace_marker_if_not_dry_run(
+            ctx.sessions_dir,
+            session_id,
+            ctx.dry_run,
+        )?;
         return Ok(None);
+    }
+    if session.status != SessionStatus::Paused {
+        paused_process::clear_grace_marker_if_not_dry_run(
+            ctx.sessions_dir,
+            session_id,
+            ctx.dry_run,
+        )?;
     }
     report.scanned += 1;
 
@@ -120,7 +174,7 @@ where
 {
     let &PauseContext {
         sessions_dir,
-        timeout,
+        stopped_timeout,
         sender,
         probe,
         syncer,
@@ -129,9 +183,15 @@ where
     let retry = Wait::until(after(now, RETRY_AFTER));
     // For a blocker that usually lasts, such as a background command or an
     // unsent draft.
-    let blocked = Wait::until(after(now, timeout.max(RETRY_AFTER)));
+    let blocked = Wait::until(after(
+        now,
+        stopped_timeout.unwrap_or(RETRY_AFTER).max(RETRY_AFTER),
+    ));
 
     if probe.has_pending_bg_run(session) {
+        if session.status == SessionStatus::Paused && !dry_run {
+            paused_process::clear_paused_reap_marker(sessions_dir, session)?;
+        }
         tracing::info!(
             event = "agent.sweep.bg_run_pending",
             session = %session.session_id,
@@ -140,157 +200,60 @@ where
         return Ok(blocked);
     }
 
+    if session.status == SessionStatus::Paused {
+        if session.has_pending_bg_tasks() {
+            match clear_stale_pending_tasks(sessions_dir, session, probe, dry_run)? {
+                PendingTaskCheck::Unresolved => {
+                    report.active += 1;
+                    return Ok(retry);
+                }
+                PendingTaskCheck::SessionChanged => return Ok(Wait::default()),
+                PendingTaskCheck::Pending(pid) => {
+                    if !dry_run {
+                        paused_process::clear_paused_reap_marker(sessions_dir, session)?;
+                    }
+                    report.active += 1;
+                    return Ok(Wait {
+                        at: retry.at,
+                        exit: pid,
+                    });
+                }
+                PendingTaskCheck::Cleared => {}
+            }
+        }
+        return paused_process::reap_paused_session(
+            sessions_dir,
+            session,
+            now,
+            sender,
+            probe,
+            dry_run,
+            report,
+        );
+    }
+
+    let Some(timeout) = stopped_timeout else {
+        return Ok(Wait::default());
+    };
+
     // A resumed process may miss `SessionStart`, so a process started
     // after `session.updated_at` cannot own these pending task ids.
     if session.has_pending_bg_tasks() {
-        let pid = match probe.resolve_pid(session) {
-            Ok(pid) => pid,
-            Err(error) => {
-                tracing::warn!(
-                    event = "agent.sweep.pane_query_failed",
-                    session = %session.session_id,
-                    error = %error,
-                );
+        match clear_stale_pending_tasks(sessions_dir, session, probe, dry_run)? {
+            PendingTaskCheck::Unresolved => {
                 report.active += 1;
                 return Ok(retry);
             }
-        };
-        let process = pid.map_or(pending_tasks::PendingTaskProcess::Missing, |pid| {
-            pending_tasks::PendingTaskProcess::Running(probe.process_started_at(pid))
-        });
-        if matches!(
-            pending_tasks::clear_if_stale(sessions_dir, session, process, dry_run)?,
-            pending_tasks::ClearPendingTasksOutcome::SessionChanged,
-        ) {
-            return Ok(Wait::default());
-        }
-        if session.has_pending_bg_tasks() {
-            report.active += 1;
-            return Ok(Wait {
-                at: None,
-                exit: pid,
-            });
-        }
-    }
-
-    if session.status == SessionStatus::Paused {
-        if !auto_pause::has_timeout_elapsed(session.updated_at, now, timeout) {
-            tracing::info!(
-                event = "agent.sweep.paused_session_within_idle_timeout",
-                session = %session.session_id,
-            );
-            report.active += 1;
-            return Ok(Wait::until(after(session.updated_at, timeout)));
-        }
-        let pid = match probe.resolve_pid_for_paused(session) {
-            Ok(Some(pid)) => pid,
-            Ok(None) => {
+            PendingTaskCheck::SessionChanged => return Ok(Wait::default()),
+            PendingTaskCheck::Pending(pid) => {
                 report.active += 1;
-                return Ok(Wait::default());
-            }
-            Err(error) => {
-                tracing::warn!(
-                    event = "agent.sweep.pane_query_failed",
-                    session = %session.session_id,
-                    error = %error,
-                );
-                report.active += 1;
-                return Ok(retry);
-            }
-        };
-        let process_started_at = probe.process_started_at(pid);
-        let process_start_time_resolution = probe.process_start_time_resolution();
-        match classify_paused_process_start(
-            process_started_at,
-            session.updated_at,
-            process_start_time_resolution,
-        ) {
-            PausedProcessStart::BeforePause => {}
-            PausedProcessStart::AfterPause => {
-                let latest_started_at = process_started_at.and_then(|started_at| {
-                    started_at.checked_add_signed(process_start_time_resolution)
+                return Ok(Wait {
+                    at: None,
+                    exit: pid,
                 });
-                if !latest_started_at.is_some_and(|latest_started_at| {
-                    auto_pause::has_timeout_elapsed(latest_started_at, now, timeout)
-                }) {
-                    tracing::info!(
-                        event = "agent.sweep.paused_process_started_after_pause",
-                        session = %session.session_id,
-                        pid = pid,
-                    );
-                    report.active += 1;
-                    return Ok(Wait::until(
-                        latest_started_at.and_then(|started_at| after(started_at, timeout)),
-                    ));
-                }
             }
-            PausedProcessStart::Ambiguous => {
-                tracing::info!(
-                    event = "agent.sweep.paused_process_start_time_ambiguous",
-                    session = %session.session_id,
-                    pid = pid,
-                );
-                report.active += 1;
-                return Ok(Wait::default());
-            }
-            PausedProcessStart::Unknown => {
-                tracing::info!(
-                    event = "agent.sweep.paused_process_start_time_unavailable",
-                    session = %session.session_id,
-                    pid = pid,
-                );
-                report.active += 1;
-                return Ok(Wait::default());
-            }
+            PendingTaskCheck::Cleared => {}
         }
-        if probe.observe_draft(session, now).observed_at.is_some() {
-            report.active += 1;
-            return Ok(blocked);
-        }
-        if probe.has_remote_control(session, pid) {
-            tracing::info!(
-                event = "agent.sweep.remote_control_active",
-                session = %session.session_id,
-                pid = pid,
-            );
-            report.active += 1;
-            return Ok(blocked);
-        }
-        if dry_run {
-            tracing::info!(
-                event = "agent.sweep.dry_run_signal",
-                session = %session.session_id,
-                pid = pid,
-            );
-            eprintln!(
-                "[armyknife] agent sweep (dry-run): would signal {} (pid={pid})",
-                session.session_id,
-            );
-            report.signaled += 1;
-            return Ok(Wait::for_shutdown(pid, now));
-        }
-        tracing::info!(
-            event = "agent.sweep.signaled",
-            session = %session.session_id,
-            pid = pid,
-        );
-        return Ok(
-            match signal_session(sessions_dir, session, pid, probe, sender)? {
-                ShutdownOutcome::Exited => {
-                    tracing::info!(
-                        event = "agent.sweep.paused_process_exited",
-                        session = %session.session_id,
-                    );
-                    report.paused += 1;
-                    Wait::default()
-                }
-                ShutdownOutcome::StillRunning => {
-                    report.signaled += 1;
-                    Wait::for_shutdown(pid, now)
-                }
-                ShutdownOutcome::SessionChanged => Wait::default(),
-            },
-        );
     }
 
     // Use the current time while the composer contains an unsent draft,

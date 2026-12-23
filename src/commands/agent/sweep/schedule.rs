@@ -68,17 +68,21 @@ impl Schedule {
         let kept = previous
             .filter(|tracked| tracked.waits_on_the_tasks_of(&session))
             .map(|tracked| tracked.pause);
-        let pause = kept.unwrap_or_else(|| Wait {
-            at: pause_timeout.and_then(|timeout| match session.status {
-                // Stale task ids are cleared once the agent is gone, without
-                // waiting for the idle timeout.
-                SessionStatus::Stopped if session.has_pending_bg_tasks() => Some(now),
-                SessionStatus::Stopped | SessionStatus::Paused => {
-                    after(session.updated_at, timeout)
-                }
+        let pause = kept.unwrap_or_else(|| {
+            let at = match session.status {
+                SessionStatus::Paused => Some(now),
+                SessionStatus::Stopped => pause_timeout.and_then(|timeout| {
+                    // Stale task ids are cleared once the agent is gone, without
+                    // waiting for the idle timeout.
+                    if session.has_pending_bg_tasks() {
+                        Some(now)
+                    } else {
+                        after(session.updated_at, timeout)
+                    }
+                }),
                 _ => None,
-            }),
-            exit: None,
+            };
+            Wait { at, exit: None }
         });
         self.sessions.insert(
             session.session_id.clone(),
@@ -112,9 +116,16 @@ impl Schedule {
         self.sessions.remove(session_id);
     }
 
-    pub(super) fn retain(&mut self, existing_session_ids: &HashSet<String>) {
+    pub(super) fn retain(&mut self, existing_session_ids: &HashSet<String>) -> Vec<String> {
+        let removed = self
+            .sessions
+            .keys()
+            .filter(|session_id| !existing_session_ids.contains(*session_id))
+            .cloned()
+            .collect();
         self.sessions
             .retain(|session_id, _| existing_session_ids.contains(session_id));
+        removed
     }
 
     /// Takes the sessions due for a pause evaluation. Their deadlines are
@@ -220,7 +231,7 @@ mod tests {
     #[case::paused(
         session(SessionStatus::Paused, Engine::Claude),
         TIMEOUT,
-        Some(30),
+        Some(1),
         true,
         false
     )]
@@ -277,6 +288,58 @@ mod tests {
                 schedule.take_due_codex(minutes(1000)),
             ),
             (deadline.map(minutes), ids(pause), ids(codex)),
+        );
+    }
+
+    #[rstest]
+    fn retries_a_paused_process_when_evaluation_cannot_resolve_it() {
+        let paused = session(SessionStatus::Paused, Engine::Claude);
+        let mut schedule = Schedule::default();
+        schedule.observe(paused.clone(), minutes(30), None);
+        assert_eq!(schedule.take_due_pause(minutes(30)), ids(true));
+
+        schedule.evaluated(
+            ID,
+            Some(Evaluation {
+                session: paused,
+                wait: Wait {
+                    at: Some(minutes(35)),
+                    exit: None,
+                },
+            }),
+        );
+
+        assert_eq!(
+            (
+                schedule.next_deadline(),
+                schedule.take_due_pause(minutes(34)),
+                schedule.take_due_pause(minutes(35)),
+            ),
+            (Some(minutes(35)), Vec::new(), ids(true)),
+        );
+    }
+
+    #[rstest]
+    fn schedules_paused_process_reaping_when_auto_pause_is_disabled() {
+        let mut schedule = Schedule::default();
+        let mut paused = session(SessionStatus::Paused, Engine::Claude);
+        paused.session_id = "fixture-paused-session".to_string();
+        let mut stopped = session(SessionStatus::Stopped, Engine::Claude);
+        stopped.session_id = "fixture-stopped-session".to_string();
+        schedule.observe(paused, minutes(30), None);
+        schedule.observe(stopped, minutes(30), None);
+
+        assert_eq!(
+            (
+                schedule.next_deadline(),
+                schedule.take_due_pause(minutes(30)),
+                schedule.take_due_pause(minutes(30)),
+            ),
+            (
+                Some(minutes(30)),
+                vec!["fixture-paused-session".to_string()],
+                Vec::new(),
+            ),
         );
     }
 
@@ -418,8 +481,8 @@ mod tests {
             TIMEOUT,
         );
 
-        schedule.retain(&HashSet::new());
+        let removed = schedule.retain(&HashSet::new());
 
-        assert_eq!(schedule.next_deadline(), None);
+        assert_eq!((removed, schedule.next_deadline()), (ids(true), None));
     }
 }

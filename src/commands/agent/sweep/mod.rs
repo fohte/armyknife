@@ -1,10 +1,10 @@
 //! `a agent sweep` subcommand.
 //!
-//! Scans session records to mark terminal Codex turns and pause sessions that
-//! have been `Stopped` for longer than the configured timeout. Runs as a
-//! one-shot pass, or as a resident process (see `daemon`), which a launchd
-//! agent keeps running, that acts on session changes and deadlines. Neither
-//! is spawned on demand from the Stop hook.
+//! Scans session records to mark terminal Codex turns, pause sessions that have
+//! been `Stopped` for longer than the configured timeout, and reap live
+//! processes whose records are already `Paused`. It runs as a one-shot pass or
+//! as a resident process (see `daemon`) that acts on session changes and
+//! deadlines. Neither is spawned on demand from the Stop hook.
 //!
 //! Claude Code (Node.js) can keep running for a long time after receiving
 //! SIGTERM while blocked in known-flaky code paths (a stalled SSE stream, a
@@ -22,6 +22,8 @@
 //! a process exiting in response to sweep's own shutdown request
 //! and confirm it as `Paused` there and then, rather than misreading the
 //! still-`Stopped` status as the user manually ending the session.
+//! Reaping a process whose record is already `Paused` keeps its grace marker
+//! outside this flag so notifications remain deliverable during the interval.
 //!
 //! Auto-pause only considers Stopped sessions. An earlier pass records active
 //! sessions whose process is gone as `Paused`. A separate pass closes idle
@@ -43,7 +45,7 @@ use super::store;
 use super::tmux_sync::LiveTmuxStatusSyncer;
 use crate::shared::config::{self, Config};
 use crate::shared::log::short_run_id;
-use pause::{SweepReport, sweep_impl};
+use pause::SweepReport;
 pub(crate) use probe::SessionProbe;
 use probe::with_live_probe;
 
@@ -56,6 +58,8 @@ mod deferred_stop;
 mod lock;
 mod merged_close;
 mod pause;
+mod paused_process;
+mod paused_reap_grace;
 mod pending_tasks;
 mod probe;
 mod review_marker_cleanup;
@@ -165,14 +169,16 @@ async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
     let config = config::load_config_or_default();
 
     let (auto_pause_on, timeout_str) = pause_setting(args, &config);
-    let pause_enabled = !daemon_startup && auto_pause_on;
+    let run_pause_pass = !daemon_startup;
+    let auto_pause_stopped = run_pause_pass && auto_pause_on;
     let orphan_timeout = orphan_timeout(&config);
     let sessions_dir = store::sessions_dir()?;
     tracing::info!(
         event = "agent.sweep.start",
         timeout = %timeout_str,
         dry_run = args.dry_run,
-        pause_enabled,
+        pause_enabled = auto_pause_stopped,
+        paused_reaping_enabled = run_pause_pass,
     );
     let crit_links_cleared = recover_sweep_pass(
         crit_cleanup::clear_stale_links(&sessions_dir, args.dry_run, None, &[]),
@@ -205,11 +211,15 @@ async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
         &mut |warning| eprintln!("{warning}"),
     );
     let pause_pass = || -> Result<SweepReport> {
-        let timeout = parse_pause_timeout(timeout_str)?;
+        let stopped_timeout = if auto_pause_stopped {
+            Some(parse_pause_timeout(timeout_str)?)
+        } else {
+            None
+        };
         with_live_probe(args.dry_run, |probe| {
-            sweep_impl(
+            pause::sweep_impl(
                 &sessions_dir,
-                timeout,
+                stopped_timeout,
                 &LibcSignalSender,
                 probe,
                 &LiveTmuxStatusSyncer,
@@ -217,9 +227,14 @@ async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
             )
         })
     };
+    let pause_pass_mode = match (run_pause_pass, auto_pause_stopped) {
+        (false, _) => PausePassMode::Skip,
+        (true, true) => PausePassMode::AutoPause,
+        (true, false) => PausePassMode::PausedReap,
+    };
     let (report, codex_updates, merged_closed, waits_resumed, redelivery_started) =
         run_sweep_passes(
-            pause_enabled,
+            pause_pass_mode,
             pause_pass,
             || codex_result,
             || async {
@@ -338,8 +353,15 @@ async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PausePassMode {
+    Skip,
+    AutoPause,
+    PausedReap,
+}
+
 async fn run_sweep_passes<P, C, M, Fut, S, WaitFut, R, W>(
-    pause_enabled: bool,
+    pause_pass_mode: PausePassMode,
     pause_pass: P,
     codex_status_pass: C,
     merged_close_pass: M,
@@ -363,15 +385,20 @@ where
     R: FnOnce() -> Result<usize>,
     W: FnMut(&str),
 {
-    let report = if pause_enabled {
-        recover_sweep_pass(
+    let report = match pause_pass_mode {
+        PausePassMode::Skip => SweepReport::default(),
+        PausePassMode::AutoPause => recover_sweep_pass(
             pause_pass(),
             "agent.sweep.auto_pause_failed",
             "auto-pause failed",
             &mut on_pass_failure,
-        )
-    } else {
-        SweepReport::default()
+        ),
+        PausePassMode::PausedReap => recover_sweep_pass(
+            pause_pass(),
+            "agent.sweep.paused_process_reap_failed",
+            "paused-process reap failed",
+            &mut on_pass_failure,
+        ),
     };
     let codex_updates = recover_sweep_pass(
         codex_status_pass(),
@@ -438,9 +465,10 @@ mod tests {
     use super::*;
 
     #[rstest]
-    #[case::auto_pause_disabled(false, false, 0, 0, None)]
+    #[case::daemon_start_skips_pause_pass(PausePassMode::Skip, false, 0, 0, None)]
+    #[case::paused_reap_with_auto_pause_disabled(PausePassMode::PausedReap, false, 1, 1, None)]
     #[case::auto_pause_failed(
-        true,
+        PausePassMode::AutoPause,
         true,
         1,
         0,
@@ -448,10 +476,10 @@ mod tests {
             "[armyknife] agent sweep: auto-pause failed: failed to parse auto-pause timeout: invalid duration"
         )
     )]
-    #[case::auto_pause_succeeded(true, false, 1, 1, None)]
+    #[case::auto_pause_succeeded(PausePassMode::AutoPause, false, 1, 1, None)]
     #[tokio::test]
-    async fn run_sweep_passes_continues_after_auto_pause_result(
-        #[case] pause_enabled: bool,
+    async fn run_sweep_passes_continues_after_pause_pass_result(
+        #[case] pause_pass_mode: PausePassMode,
         #[case] pause_fails: bool,
         #[case] expected_pause_calls: usize,
         #[case] expected_scanned: usize,
@@ -462,7 +490,7 @@ mod tests {
         let close_calls = Cell::new(0);
         let warning_output = RefCell::new(None::<String>);
         let result = run_sweep_passes(
-            pause_enabled,
+            pause_pass_mode,
             || {
                 pause_calls.set(pause_calls.get() + 1);
                 if pause_fails {
@@ -537,7 +565,7 @@ mod tests {
         let warning_output = RefCell::new(Vec::<String>::new());
         let (result, warning_events) = capture_json_events(tracing::Level::WARN, || {
             let mut passes = Box::pin(run_sweep_passes(
-                false,
+                PausePassMode::Skip,
                 || {
                     pause_calls.set(pause_calls.get() + 1);
                     Ok(SweepReport::default())
@@ -602,7 +630,7 @@ mod tests {
         let warning_output = RefCell::new(Vec::<String>::new());
         let (result, warning_events) = capture_json_events(tracing::Level::WARN, || {
             let mut passes = Box::pin(run_sweep_passes(
-                false,
+                PausePassMode::Skip,
                 || Ok(SweepReport::default()),
                 || {
                     codex_status_calls.set(codex_status_calls.get() + 1);
@@ -666,7 +694,7 @@ mod tests {
         let calls = RefCell::new(Vec::new());
         let warnings = RefCell::new(Vec::new());
         let result = run_sweep_passes(
-            true,
+            PausePassMode::AutoPause,
             || {
                 calls.borrow_mut().push("pause");
                 Ok(SweepReport::default())

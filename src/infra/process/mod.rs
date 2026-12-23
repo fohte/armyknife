@@ -33,8 +33,8 @@ pub(crate) use exit_wait::{
     FdWake, Wake, dir_entry_names, wait_for_exit_or_dir_change, wait_for_exit_or_readable_fd,
 };
 pub(crate) use identity::{
-    process_start_time, process_start_time_matches, process_start_time_resolution,
-    process_started_at,
+    ProcessStartInfo, process_start_info, process_start_time, process_start_time_matches,
+    process_start_time_resolution, process_started_at,
 };
 pub(crate) use signal::send_signal_to_process;
 

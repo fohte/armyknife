@@ -14,6 +14,7 @@ pub(super) enum PendingTaskProcess {
     Running(Option<DateTime<Utc>>),
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub(super) enum ClearPendingTasksOutcome {
     Unchanged,
     Cleared,
@@ -53,9 +54,14 @@ pub(super) fn clear_if_stale(
     let expected_updated_at = session.updated_at;
     let expected_pending_bg_task_ids = session.pending_bg_task_ids.clone();
     let expected_pending_agent_task_ids = session.pending_agent_task_ids.clone();
+    let expected_status = session.status;
     let mut updated_session = None;
     store::update_session_in(sessions_dir, &session.session_id, |current| {
-        if current.status != SessionStatus::Stopped
+        if current.status != expected_status
+            || !matches!(
+                current.status,
+                SessionStatus::Stopped | SessionStatus::Paused
+            )
             || current.updated_at != expected_updated_at
             || current.pending_bg_task_ids != expected_pending_bg_task_ids
             || current.pending_agent_task_ids != expected_pending_agent_task_ids
@@ -72,4 +78,83 @@ pub(super) fn clear_if_stale(
     };
     *session = updated_session;
     Ok(ClearPendingTasksOutcome::Cleared)
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{TimeDelta, Utc};
+    use rstest::{fixture, rstest};
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::commands::agent::store;
+
+    #[fixture]
+    fn sessions_dir() -> TempDir {
+        TempDir::new().expect("sessions directory")
+    }
+
+    #[derive(Debug, Clone, Copy)]
+    enum ProcessState {
+        Missing,
+        StartedAfter,
+        StartedBefore,
+        StartTimeUnavailable,
+    }
+
+    #[rstest]
+    #[case::process_missing(ProcessState::Missing, true)]
+    #[case::process_started_after_pause(ProcessState::StartedAfter, true)]
+    #[case::process_may_own_task(ProcessState::StartedBefore, false)]
+    #[case::process_start_time_unknown(ProcessState::StartTimeUnavailable, false)]
+    fn clears_only_stale_pending_ids_for_paused_sessions(
+        sessions_dir: TempDir,
+        #[case] process_state: ProcessState,
+        #[case] should_clear: bool,
+    ) {
+        let updated_at = Utc::now() - TimeDelta::minutes(10);
+        let mut session = crate::commands::agent::test_support::deferred_stop_delegate();
+        session.status = SessionStatus::Paused;
+        session.updated_at = updated_at;
+        session
+            .pending_bg_task_ids
+            .insert("fixture-task".to_string());
+        session
+            .pending_agent_task_ids
+            .insert("fixture-agent-task".to_string());
+        store::save_session_to(sessions_dir.path(), &session).expect("save paused session");
+        let process = match process_state {
+            ProcessState::Missing => PendingTaskProcess::Missing,
+            ProcessState::StartedAfter => {
+                PendingTaskProcess::Running(Some(Utc::now() + TimeDelta::minutes(2)))
+            }
+            ProcessState::StartedBefore => {
+                PendingTaskProcess::Running(Some(updated_at - TimeDelta::minutes(2)))
+            }
+            ProcessState::StartTimeUnavailable => PendingTaskProcess::Running(None),
+        };
+
+        let outcome = clear_if_stale(sessions_dir.path(), &mut session, process, false)
+            .expect("clear stale task IDs");
+        let stored = store::load_session_from(sessions_dir.path(), &session.session_id)
+            .expect("load session")
+            .expect("session should exist");
+
+        assert_eq!(
+            (
+                outcome,
+                stored.pending_bg_task_ids.is_empty(),
+                stored.pending_agent_task_ids.is_empty(),
+            ),
+            (
+                if should_clear {
+                    ClearPendingTasksOutcome::Cleared
+                } else {
+                    ClearPendingTasksOutcome::Unchanged
+                },
+                should_clear,
+                should_clear,
+            ),
+        );
+    }
 }
