@@ -89,21 +89,6 @@ export function hasUnsavedReviewDocumentChanges(
   )
 }
 
-export function reviewDocumentBodyForSession(
-  state: ReviewDocumentState | null,
-  sessionId: string,
-) {
-  if (
-    state === null ||
-    state.sessionId !== sessionId ||
-    state.error !== null ||
-    state.document === null
-  ) {
-    return null
-  }
-  return state.document.body
-}
-
 export function requestReviewDocumentAction(
   sessionId: string,
   document: ReviewDocumentResponse,
