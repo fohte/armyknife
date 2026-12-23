@@ -13,7 +13,7 @@ import {
 import type { CopyStatus } from '#components/use-copy-to-clipboard'
 
 type CommandFrameProps = Omit<ComponentProps<'div'>, 'children'> & {
-  // Null until the server has answered.
+  // Null while unknown, including when the server cannot tell it.
   cwd: string | null
   run: CodeBlockRun
   copyStatus: CopyStatus

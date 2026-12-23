@@ -7,7 +7,7 @@ import type { ComponentProps } from 'react'
 import type { CodeBlockRunState } from '#components/code-block-toolbar'
 
 type CommandCodeProps = Omit<ComponentProps<'button'>, 'children'> & {
-  // The code as it is written, with its `! ` or `$ `.
+  // The code as written, including a `! ` or `$ ` marker if it has one.
   code: string
   state: CodeBlockRunState
 }
