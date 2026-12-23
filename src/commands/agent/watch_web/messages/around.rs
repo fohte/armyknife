@@ -13,7 +13,7 @@ pub(super) fn apply(conversation: &mut ConversationResponse, message_id: &str) -
     let Some(index) = conversation
         .messages
         .iter()
-        .position(|message| item_id(message) == Some(message_id))
+        .position(|message| has_id(message, message_id))
     else {
         return false;
     };
@@ -76,12 +76,14 @@ struct MessageNotFound {
     error: &'static str,
 }
 
-fn item_id(item: &ChatItem) -> Option<&str> {
+fn has_id(item: &ChatItem, target: &str) -> bool {
     match item {
         ChatItem::User { id, .. }
         | ChatItem::UserWithContent { id, .. }
-        | ChatItem::Assistant { id, .. } => id.as_deref(),
-        _ => None,
+        | ChatItem::Assistant { id, .. } => id.as_deref() == Some(target),
+        ChatItem::Proposal { seq, .. } => target == format!("proposal-{seq}"),
+        ChatItem::Todo { seq, .. } => target == format!("todo-{seq}"),
+        _ => false,
     }
 }
 
@@ -284,6 +286,74 @@ mod tests {
                 "found": expected.found,
                 "response": expected_response,
             }),
+        );
+    }
+
+    fn proposal_card(seq: i64) -> ChatItem {
+        ChatItem::Proposal {
+            seq,
+            title: "Choose a sample option".to_owned(),
+            summary: None,
+            options: Vec::new(),
+            answer: None,
+            resolved: false,
+            resolution: None,
+            session_ended_at: None,
+            comment: None,
+        }
+    }
+
+    fn todo_card(seq: i64) -> ChatItem {
+        ChatItem::Todo {
+            seq,
+            title: "Review a sample result".to_owned(),
+            detail: None,
+            folded: false,
+            added_folded: false,
+            completed: false,
+            resolution: None,
+            session_ended_at: None,
+            comment: None,
+        }
+    }
+
+    #[rstest]
+    #[case::proposal("proposal-3", proposal_card(3))]
+    #[case::todo("todo-3", todo_card(3))]
+    fn applies_window_around_card_id(#[case] card_id: &str, #[case] card: ChatItem) {
+        let mut conversation = conversation();
+        conversation.messages[40] = card;
+        let mut expected_response = expected_middle_around_response();
+        expected_response["messages"] = messages_json(conversation.messages[20..61].to_vec());
+
+        let found = apply(&mut conversation, card_id);
+
+        assert_eq!(
+            serde_json::json!({
+                "found": found,
+                "response": response_snapshot(&conversation),
+            }),
+            serde_json::json!({
+                "found": true,
+                "response": expected_response,
+            }),
+        );
+    }
+
+    #[rstest]
+    #[case::other_kind("todo-3")]
+    #[case::other_seq("proposal-4")]
+    #[case::without_a_kind("3")]
+    fn finds_nothing_for_an_id_that_names_no_card(#[case] card_id: &str) {
+        let mut conversation = conversation();
+        conversation.messages[40] = proposal_card(3);
+        let expected_response = response_snapshot(&conversation);
+
+        let found = apply(&mut conversation, card_id);
+
+        assert_eq!(
+            (found, response_snapshot(&conversation)),
+            (false, expected_response),
         );
     }
 

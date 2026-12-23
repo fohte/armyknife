@@ -10,6 +10,7 @@ use crate::commands::gh::issue_agent::models::{
 };
 use crate::commands::gh::issue_agent::storage::IssueContent;
 use crate::infra::github::GitHubClient;
+use crate::infra::github::post_attempt;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 struct CreateAttempt {
@@ -33,16 +34,7 @@ pub(super) fn attempt_path(issue_md_path: &Path) -> PathBuf {
 }
 
 pub(super) fn remove_attempt(path: &Path) -> anyhow::Result<()> {
-    match std::fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error).with_context(|| {
-            format!(
-                "Failed to remove create attempt record at {}",
-                path.display()
-            )
-        }),
-    }
+    post_attempt::remove(path)
 }
 
 pub(super) async fn create_or_recover(
@@ -117,29 +109,11 @@ pub(super) async fn create_or_recover(
 }
 
 fn read_attempt(path: &Path) -> anyhow::Result<Option<CreateAttempt>> {
-    match std::fs::read_to_string(path) {
-        Ok(content) => serde_json::from_str(&content).map(Some).with_context(|| {
-            format!(
-                "Failed to parse create attempt record at {}",
-                path.display()
-            )
-        }),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.into()),
-    }
+    post_attempt::read(path)
 }
 
 fn write_attempt(path: &Path, attempt: &CreateAttempt) -> anyhow::Result<()> {
-    let serialized = serde_json::to_vec(attempt)?;
-    let temp_path = path.with_extension("create-attempt.tmp");
-    std::fs::write(&temp_path, serialized).with_context(|| {
-        format!(
-            "Failed to write create attempt record at {}",
-            path.display()
-        )
-    })?;
-    std::fs::rename(&temp_path, path)
-        .with_context(|| format!("Failed to save create attempt record at {}", path.display()))
+    post_attempt::write(path, attempt)
 }
 
 fn build_attempt_base_issue(attempt: &CreateAttempt, issue: &Issue) -> IssueContent {

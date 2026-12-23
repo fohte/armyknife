@@ -2,7 +2,8 @@ use std::collections::{HashMap, HashSet};
 
 use super::error::Result;
 use super::issue_storage::IssueStorage;
-use crate::commands::gh::issue_agent::body_compare::{bodies_equal, comment_bodies_equal};
+use crate::commands::gh::body_compare::comment_bodies_equal;
+use crate::commands::gh::issue_agent::body_compare::bodies_equal;
 use crate::commands::gh::issue_agent::field_comparison::compare_issue_fields;
 use crate::commands::gh::issue_agent::models::{Comment, Issue};
 

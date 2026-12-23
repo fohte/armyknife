@@ -201,7 +201,7 @@ async fn sync_draft(
         current_user: "",
         edit_others: false,
         allow_delete: false,
-        retry_started_at: None,
+        post_attempts: &std::collections::HashMap::new(),
     };
     let changeset =
         ChangeSet::detect_with_base(&local_state, &remote_state, &detect_options, base_issue)?;

@@ -42,6 +42,8 @@ import type {
 import {
   ReferencesAsWritten,
   useReferenceLinks,
+  useReferenceWriter,
+  useWithoutLinkedTitle,
 } from '#components/markdown-reference-links'
 import { findSessionIds } from '#components/markdown-references'
 import { useMarkdownSessionLinks } from '#components/markdown-session-links'
@@ -327,13 +329,15 @@ export const MarkdownMessage = memo(function MarkdownMessage({
     inline || highlightedLines !== undefined
       ? children
       : unwrapTaggedMessage(children)
+  const shownSource = useWithoutLinkedTitle(markdownSource)
+  const writerId = useReferenceWriter()
   const { requestReferences, requestItems } = sessionLinks
   useEffect(() => {
     requestReferences?.(findSessionIds(markdownSource))
   }, [markdownSource, requestReferences])
   useEffect(() => {
-    requestItems?.(markdownSource)
-  }, [markdownSource, requestItems])
+    requestItems?.(markdownSource, writerId)
+  }, [markdownSource, writerId, requestItems])
   const componentContext: MarkdownComponentContextValue = {
     webUis: sessionLinks.webUis ?? [],
     ...(imageSources === undefined ? {} : { imageSources }),
@@ -381,7 +385,7 @@ export const MarkdownMessage = memo(function MarkdownMessage({
             : [[rehypeHighlightLines, highlightedLines]]
         }
       >
-        {markdownSource}
+        {shownSource}
       </ReactMarkdown>
     </MarkdownComponentContext.Provider>
   )

@@ -5,6 +5,7 @@ import { ItemLink } from '#components/item-link'
 import type { ReferenceEntry } from '#reference-store'
 import {
   createReferencedItemStores,
+  type ReferencedCard,
   type ReferencedGithubItem,
   ReferencedItemsContext,
   type ReferencedTask,
@@ -39,10 +40,52 @@ function githubArgs({ reference }: ReferencedGithubItem) {
   } satisfies Partial<ComponentProps<typeof ItemLink>>
 }
 
+const proposal = {
+  reference: 'fixture-session/proposal-4',
+  title: 'Choose where the retry limit lives',
+  state: 'waiting',
+  options: [
+    { label: 'In the config file', chosen: false },
+    { label: 'As an argument of retry()', chosen: false },
+  ],
+} satisfies ReferencedCard
+
+const answeredProposal = {
+  ...proposal,
+  state: 'answered',
+  resolvedAt: '2026-01-15T09:30:00Z',
+  options: [
+    { label: 'In the config file', chosen: true },
+    { label: 'As an argument of retry()', chosen: false },
+  ],
+} satisfies ReferencedCard
+
+const todo = {
+  reference: 'fixture-session/todo-2',
+  title: 'Check the retry limit on staging',
+  state: 'waiting',
+  detail: 'Send a failing notification and count the attempts in the log.',
+} satisfies ReferencedCard
+
+function cardArgs(type: 'proposal' | 'todo', seq: number) {
+  const text = `${type}-${String(seq)}`
+  return {
+    reference: {
+      kind: 'card',
+      text,
+      sessionId: 'fixture-session',
+      type,
+      seq,
+    },
+    children: text,
+  } satisfies Partial<ComponentProps<typeof ItemLink>>
+}
+
 // Stands in for what the stores know about the item.
 function withLookups(lookups: {
   task?: ReferenceEntry<ReferencedTask>
   github?: ReferenceEntry<ReferencedGithubItem>
+  card?: ReferenceEntry<ReferencedCard>
 }): NonNullable<Meta<typeof ItemLink>['render']> {
   return (args) => {
     const stores = createReferencedItemStores()
@@ -51,6 +94,7 @@ function withLookups(lookups: {
         value={{
           tasks: { ...stores.tasks, get: () => lookups.task },
           github: { ...stores.github, get: () => lookups.github },
+          cards: { ...stores.cards, get: () => lookups.card },
         }}
       >
         <ItemLink {...args} />
@@ -64,6 +108,9 @@ const foundTask = (value: ReferencedTask) =>
 
 const foundGithub = (value: ReferencedGithubItem) =>
   withLookups({ github: { status: 'found', value } })
+
+const foundCard = (value: ReferencedCard) =>
+  withLookups({ card: { status: 'found', value } })
 
 const meta = {
   component: ItemLink,
@@ -197,4 +244,68 @@ export const CardFailed: Story = {
 export const SheetIsOpen: Story = {
   args: { open: true, sheet: true },
   name: 'On a phone the card has a button that opens the task',
+}
+
+export const ProposalWaiting: Story = {
+  render: foundCard(proposal),
+  args: cardArgs('proposal', 4),
+  name: 'A proposal that waits for an answer has an orange branch',
+}
+
+export const ProposalAnswered: Story = {
+  render: foundCard(answeredProposal),
+  args: cardArgs('proposal', 4),
+  name: 'An answered proposal has a white check',
+}
+
+export const TodoWaiting: Story = {
+  render: foundCard(todo),
+  args: cardArgs('todo', 2),
+  name: 'A to-do that waits for the user has an orange list',
+}
+
+export const TodoDone: Story = {
+  render: foundCard({ ...todo, state: 'done' }),
+  args: cardArgs('todo', 2),
+  name: 'A finished to-do has a green check',
+}
+
+export const TodoWithdrawn: Story = {
+  render: foundCard({ ...todo, state: 'withdrawn' }),
+  args: cardArgs('todo', 2),
+  name: 'A withdrawn to-do has a gray slash',
+}
+
+export const WaitingProposalCardIsOpen: Story = {
+  render: foundCard(proposal),
+  args: { ...cardArgs('proposal', 4), open: true },
+  name: 'The card of a waiting proposal lists its options and offers to answer',
+}
+
+export const AnsweredProposalCardIsOpen: Story = {
+  render: foundCard(answeredProposal),
+  args: { ...cardArgs('proposal', 4), open: true },
+  name: 'The card of an answered proposal marks the chosen option and says when',
+}
+
+export const TodoCardIsOpen: Story = {
+  render: foundCard(todo),
+  args: { ...cardArgs('todo', 2), open: true },
+  name: 'The card of a waiting to-do shows its detail',
+}
+
+export const DoneTodoCardIsOpen: Story = {
+  render: foundCard({
+    ...todo,
+    state: 'done',
+    resolvedAt: '2026-01-15T09:30:00Z',
+  }),
+  args: { ...cardArgs('todo', 2), open: true },
+  name: 'The card of a finished to-do offers to go to it',
+}
+
+export const ProposalSheetIsOpen: Story = {
+  render: foundCard(answeredProposal),
+  args: { ...cardArgs('proposal', 4), open: true, sheet: true },
+  name: 'On a phone the card of a proposal has a button that goes to it',
 }

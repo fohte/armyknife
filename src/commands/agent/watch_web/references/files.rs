@@ -281,7 +281,7 @@ mod tests {
             respond(&repo, request).await,
             (
                 StatusCode::OK,
-                json!({"sessions": [], "files": [found], "tasks": none, "github": none}),
+                json!({"sessions": [], "files": [found], "tasks": none, "github": none, "cards": none}),
             ),
         );
     }

@@ -8,7 +8,6 @@ use axum::extract::{Path as RoutePath, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::metadata::{ReviewDocumentKind, ReviewDocumentTarget};
@@ -45,7 +44,6 @@ pub(super) struct ActionRecord {
     body: String,
     status: ActionStatus,
     revision: String,
-    retry_started_at: Option<DateTime<Utc>>,
     document_hash: String,
 }
 
@@ -208,7 +206,6 @@ pub(super) async fn execute_review_document(
                     body: request.body,
                     status: ActionStatus::Running,
                     revision: saved_revision.clone(),
-                    retry_started_at: None,
                     document_hash,
                 };
                 (updated, saved_revision, false)
@@ -245,7 +242,6 @@ pub(super) async fn execute_review_document(
                         body: request.body,
                         status: ActionStatus::Running,
                         revision: saved_revision.clone(),
-                        retry_started_at: None,
                         document_hash: document_hash(&record.path).map_err(|error| {
                             tracing::warn!(%error, "failed to hash approved review document");
                             StatusCode::INTERNAL_SERVER_ERROR
@@ -291,7 +287,6 @@ pub(super) async fn execute_review_document(
                 body: request.body,
                 status: ActionStatus::Running,
                 revision: saved_revision.clone(),
-                retry_started_at: None,
                 document_hash,
             };
             (record, saved_revision, false)
@@ -348,14 +343,12 @@ pub(super) async fn execute_review_document(
 
     let result = async {
         wait_for_review_child_exit(&record.path).await?;
-        let mut action_record = record.clone();
-        action_record.retry_started_at.get_or_insert_with(Utc::now);
         actions
             .lock()
             .await
             .records
-            .insert(key.clone(), action_record.clone());
-        executor(action_record).await
+            .insert(key.clone(), record.clone());
+        executor(record.clone()).await
     }
     .await;
     let (succeeded, message) = match &result {
@@ -555,9 +548,6 @@ pub(super) async fn run_action(record: &ActionRecord) -> anyhow::Result<String> 
                 repo,
                 crate::commands::gh::issue_agent::commands::push::ReviewDocumentPushScope::Comment {
                     path: record.path.clone(),
-                    retry_started_at: record
-                        .retry_started_at
-                        .ok_or_else(|| anyhow::anyhow!("Action start time is unavailable"))?,
                 },
             )
             .await?;
@@ -601,14 +591,7 @@ pub(super) async fn run_action(record: &ActionRecord) -> anyhow::Result<String> 
                 .repository
                 .clone()
                 .ok_or_else(|| anyhow::anyhow!("Repository is unavailable"))?;
-            crate::commands::gh::pr_review::push_review_replies(
-                pr_number,
-                repo,
-                record
-                    .retry_started_at
-                    .ok_or_else(|| anyhow::anyhow!("Action start time is unavailable"))?,
-            )
-            .await?;
+            crate::commands::gh::pr_review::push_review_replies(pr_number, repo).await?;
             Ok("Pull request replies posted.".to_owned())
         }
     }

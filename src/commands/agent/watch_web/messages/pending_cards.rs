@@ -226,7 +226,6 @@ mod tests {
         let proposal = ProposalItem {
             seq: 1,
             created_at: proposal_created_at,
-            resolved_at: None,
             item: ChatItem::Proposal {
                 seq: 1,
                 title: "Choose the sample approach".to_owned(),

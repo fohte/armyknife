@@ -1,5 +1,54 @@
 # Changelog
 
+## [0.1.1188](https://github.com/fohte/armyknife/compare/v0.1.1187...v0.1.1188) (2026-12-23)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** keep list open after preview ([#2948](https://github.com/fohte/armyknife/issues/2948)) ([c1be8ec](https://github.com/fohte/armyknife/commit/c1be8ecdfbc6bd328b72c62a7d284be45fcd613e))
+
+## [0.1.1187](https://github.com/fohte/armyknife/compare/v0.1.1186...v0.1.1187) (2026-12-23)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** show resolved cards in place ([#2945](https://github.com/fohte/armyknife/issues/2945)) ([e044c26](https://github.com/fohte/armyknife/commit/e044c260fc28795177996e0531b943ccf57dbec0))
+
+## [0.1.1186](https://github.com/fohte/armyknife/compare/v0.1.1185...v0.1.1186) (2026-12-22)
+
+
+### Bug Fixes
+
+* **gh:** fetch all issue comments ([#2943](https://github.com/fohte/armyknife/issues/2943)) ([5e7c083](https://github.com/fohte/armyknife/commit/5e7c083c87067c1f4f7c2e996cd2389c8b7e22fa))
+
+## [0.1.1185](https://github.com/fohte/armyknife/compare/v0.1.1184...v0.1.1185) (2026-12-22)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** prevent lost draft clicks ([#2941](https://github.com/fohte/armyknife/issues/2941)) ([5d02025](https://github.com/fohte/armyknife/commit/5d02025fd30552a224f8a926f90f7e7c5b730134))
+
+## [0.1.1184](https://github.com/fohte/armyknife/compare/v0.1.1183...v0.1.1184) (2026-12-22)
+
+
+### Bug Fixes
+
+* **gh:** prevent duplicate comment and reply posts ([#2939](https://github.com/fohte/armyknife/issues/2939)) ([8b46c01](https://github.com/fohte/armyknife/commit/8b46c015f9e0479fc13b57b23c2c42a5c1b675c5))
+
+## [0.1.1183](https://github.com/fohte/armyknife/compare/v0.1.1182...v0.1.1183) (2026-12-22)
+
+
+### Bug Fixes
+
+* **agent-watch-web:** keep title caret after paste ([#2937](https://github.com/fohte/armyknife/issues/2937)) ([cac7dbd](https://github.com/fohte/armyknife/commit/cac7dbd20e5543cdd1a4ffaa8418c37305d801eb))
+
+## [0.1.1182](https://github.com/fohte/armyknife/compare/v0.1.1181...v0.1.1182) (2026-12-22)
+
+
+### Features
+
+* **agent-watch-web:** link tq and GitHub references in conversations ([#2932](https://github.com/fohte/armyknife/issues/2932)) ([0161dda](https://github.com/fohte/armyknife/commit/0161dda9d26bbeb98558f53b8115efd06f8fcd92))
+
 ## [0.1.1181](https://github.com/fohte/armyknife/compare/v0.1.1180...v0.1.1181) (2026-12-22)
 
 

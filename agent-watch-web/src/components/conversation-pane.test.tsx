@@ -36,6 +36,10 @@ import { useConversationMessageHighlight } from '#components/use-conversation-me
 import { useConversationPaneActionsData } from '#components/use-conversation-pane-actions-data'
 import { useConversationPaneResumeRetry } from '#components/use-conversation-pane-resume-retry'
 import { useConversationStatusPanel } from '#components/use-conversation-status-panel'
+import {
+  createReferencedItemStores,
+  ReferencedItemsContext,
+} from '#referenced-items'
 import { useSessionLinkTargets } from '#session-link-targets'
 import {
   SessionOperationProvider,
@@ -650,21 +654,24 @@ function requireElement<T extends Element>(element: T | null): T {
 function LinkedMessageHighlightHarness({
   messages,
   onConsumed,
+  linkedMessageId = 'fixture-linked-message',
   linkedMessageLookupFailed = false,
   linkedMessageLookupPending = false,
 }: {
   messages: readonly ChatItem[]
   onConsumed: () => void
+  linkedMessageId?: string
   linkedMessageLookupFailed?: boolean
   linkedMessageLookupPending?: boolean
 }) {
   const scrollRef = useRef<HTMLDivElement>(null)
   useConversationMessageHighlight({
+    sessionId: 'fixture-session',
     loading: false,
     linkedMessageLookupFailed,
     linkedMessageLookupPending,
     linkedMessage: {
-      id: 'fixture-linked-message',
+      id: linkedMessageId,
       onConsumed,
     },
     messages,
@@ -675,6 +682,15 @@ function LinkedMessageHighlightHarness({
       {messages.map((message) =>
         'id' in message ? (
           <article key={message.id} data-message-id={message.id} />
+        ) : message.type === 'todo' ? (
+          <article
+            key={message.seq}
+            data-conversation-card-id={JSON.stringify([
+              'fixture-session',
+              'todo',
+              message.seq,
+            ])}
+          />
         ) : null,
       )}
     </div>
@@ -784,6 +800,20 @@ function mockScrollDimensions(
   return (nextHeight: number) => {
     height = nextHeight
   }
+}
+
+function mockConversationChildRects(scroll: HTMLDivElement) {
+  const originalGetBoundingClientRect: (this: HTMLElement) => DOMRect =
+    Reflect.get(HTMLElement.prototype, 'getBoundingClientRect')
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+    function (this: HTMLElement) {
+      if (this === scroll) return new DOMRect(0, 0, 900, 100)
+      const index = Array.from(scroll.children).indexOf(this)
+      return index >= 0
+        ? new DOMRect(0, 24 + index * 74 - scroll.scrollTop, 900, 60)
+        : Reflect.apply(originalGetBoundingClientRect, this, [])
+    },
+  )
 }
 
 function scrollToPosition(scroll: HTMLDivElement, scrollTop: number) {
@@ -1559,6 +1589,7 @@ function renderConversationMessages(
   messages: readonly ChatItem[],
   start: number,
   isMobile = false,
+  loadingOlder = false,
 ) {
   root ??= createRoot(container)
   act(() => {
@@ -1569,6 +1600,7 @@ function renderConversationMessages(
         start={start}
         actions={actions}
         loading={false}
+        loadingOlder={loadingOlder}
         error={null}
         onAction={() => Promise.resolve(true)}
         onSelectSession={() => undefined}
@@ -2195,6 +2227,434 @@ beforeEach(() => {
   window.localStorage.clear()
   container = document.createElement('div')
   document.body.append(container)
+})
+
+it('opens the pending list on the card that a link leads to', async () => {
+  const todo: ChatItem = {
+    type: 'todo',
+    seq: 2,
+    title: 'Check the sample result',
+    detail: 'Open the sample result and review it.',
+    completed: false,
+    resolution: null,
+    comment: null,
+  }
+  // The to-do is newer, so the list would open on the proposal by itself.
+  const cards: PendingCard[] = [
+    {
+      sessionId: session.id,
+      sessionTitle: session.title,
+      own: true,
+      item: { ...proposal, createdAt: '2026-01-01T00:00:00Z' },
+    },
+    {
+      sessionId: session.id,
+      sessionTitle: session.title,
+      own: true,
+      item: { ...todo, createdAt: '2026-01-01T00:01:00Z' },
+    },
+  ]
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('/messages?')) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse([proposal, todo], [], {
+            start: 0,
+            total: 2,
+            pendingDescendantCards: cards,
+          }),
+        ),
+      )
+    }
+    if (url.endsWith('/actions')) {
+      return Promise.resolve(jsonResponse(actions))
+    }
+    return Promise.resolve(jsonResponse({}))
+  })
+  const onConsumed = vi.fn()
+  vi.stubGlobal('fetch', fetcher)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPane
+        session={session}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        linkedMessage={{ id: 'todo-2', onConsumed }}
+        onSelectSession={() => undefined}
+      />,
+    )
+  })
+  const expandedTitle = () =>
+    container.querySelector(
+      '.pending-card-row-trigger[aria-expanded="true"] strong',
+    )?.textContent
+
+  await waitForState(() => expandedTitle() === 'Check the sample result')
+
+  const snapshot = () => ({
+    expanded: expandedTitle(),
+    consumed: onConsumed.mock.calls.length > 0,
+    missingNotice: container.querySelector('[data-linked-message-missing]'),
+  })
+  expect(snapshot()).toEqual({
+    expanded: 'Check the sample result',
+    consumed: true,
+    missingNotice: null,
+  })
+})
+
+it('updates the state of a card link once the card stops waiting', async () => {
+  const todo: ChatItem = {
+    type: 'todo',
+    seq: 2,
+    title: 'Check the sample result',
+    detail: 'Open the sample result and review it.',
+    completed: false,
+    resolution: null,
+    comment: null,
+  }
+  const message: ChatItem = { type: 'assistant', text: 'I added todo-2.' }
+  let done = false
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url === '/api/references') {
+      const card = {
+        reference: `${session.id}/todo-2`,
+        title: todo.title,
+        state: done ? 'done' : 'waiting',
+      }
+      return Promise.resolve(
+        jsonResponse({ cards: { found: [card], failed: [] } }),
+      )
+    }
+    if (url.includes('/messages?')) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse([message], [], {
+            start: 0,
+            total: 1,
+            // The server leaves an empty list out.
+            ...(done
+              ? {}
+              : {
+                  pendingDescendantCards: [
+                    {
+                      sessionId: session.id,
+                      sessionTitle: session.title,
+                      own: true,
+                      item: { ...todo, createdAt: '2026-01-01T00:00:00Z' },
+                    },
+                  ],
+                }),
+          }),
+        ),
+      )
+    }
+    if (url.endsWith('/actions')) {
+      return Promise.resolve(jsonResponse(actions))
+    }
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  const items = createReferencedItemStores()
+  const render = (refreshKey: number) => {
+    act(() => {
+      root?.render(
+        <ReferencedItemsContext.Provider value={items}>
+          <ConversationPane
+            session={session}
+            refreshKey={refreshKey}
+            sessionTreeRefreshKey={0}
+            onSelectSession={() => undefined}
+          />
+        </ReferencedItemsContext.Provider>,
+      )
+    })
+  }
+  const linkState = () =>
+    container
+      .querySelector('.chat-assistant-message .reference-link svg')
+      ?.getAttribute('aria-label')
+  root = createRoot(container)
+  render(0)
+  await waitForState(() => linkState() === 'Waiting for you')
+  const before = linkState()
+
+  done = true
+  render(1)
+  await waitForState(() => linkState() === 'Done')
+
+  const snapshot = () => ({ before, after: linkState() })
+  expect(snapshot()).toEqual({ before: 'Waiting for you', after: 'Done' })
+})
+
+it('goes from a card link to its row in the pending list, or else to its card', async () => {
+  const todo: ChatItem = {
+    type: 'todo',
+    seq: 2,
+    title: 'Check the sample result',
+    detail: 'Open the sample result and review it.',
+    completed: false,
+    resolution: null,
+    comment: null,
+  }
+  const message: ChatItem = {
+    type: 'assistant',
+    text: 'I added todo-2 after todo-1.',
+  }
+  // The to-do is newer, so the list would open on the proposal by itself.
+  const cards: PendingCard[] = [
+    {
+      sessionId: session.id,
+      sessionTitle: session.title,
+      own: true,
+      item: { ...proposal, createdAt: '2026-01-01T00:00:00Z' },
+    },
+    {
+      sessionId: session.id,
+      sessionTitle: session.title,
+      own: true,
+      item: { ...todo, createdAt: '2026-01-01T00:01:00Z' },
+    },
+  ]
+  const references = [
+    {
+      reference: `${session.id}/todo-1`,
+      title: 'Check the sample page',
+      state: 'done',
+    },
+    {
+      reference: `${session.id}/todo-2`,
+      title: todo.title,
+      state: 'waiting',
+    },
+  ]
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url === '/api/references') {
+      return Promise.resolve(
+        jsonResponse({ cards: { found: references, failed: [] } }),
+      )
+    }
+    if (url.includes('/messages?')) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse([message], [], {
+            start: 0,
+            total: 1,
+            pendingDescendantCards: cards,
+          }),
+        ),
+      )
+    }
+    if (url.endsWith('/actions')) {
+      return Promise.resolve(jsonResponse(actions))
+    }
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  const onSelectMessage =
+    vi.fn<(sessionId: string, messageId: string) => void>()
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ReferencedItemsContext.Provider value={createReferencedItemStores()}>
+        <ConversationPane
+          session={session}
+          refreshKey={0}
+          sessionTreeRefreshKey={0}
+          onSelectSession={() => undefined}
+          onSelectMessage={onSelectMessage}
+        />
+      </ReferencedItemsContext.Provider>,
+    )
+  })
+  const link = (id: string) =>
+    container.querySelector<HTMLAnchorElement>(
+      `.chat-assistant-message a[href="?session=${session.id}&message=${id}"]`,
+    )
+  const linkState = (id: string) =>
+    link(id)?.querySelector('svg')?.getAttribute('aria-label')
+  const expandedTitle = () =>
+    container.querySelector(
+      '.pending-card-row-trigger[aria-expanded="true"] strong',
+    )?.textContent
+  await waitForState(
+    () =>
+      linkState('todo-1') === 'Done' &&
+      linkState('todo-2') === 'Waiting for you',
+  )
+
+  act(() => {
+    link('todo-2')?.click()
+  })
+  await waitForState(() => expandedTitle() === todo.title)
+  act(() => {
+    link('todo-1')?.click()
+  })
+
+  const snapshot = () => ({
+    expanded: expandedTitle(),
+    selectedMessages: onSelectMessage.mock.calls,
+  })
+  expect(snapshot()).toEqual({
+    expanded: 'Check the sample result',
+    selectedMessages: [[session.id, 'todo-1']],
+  })
+})
+
+it('highlights a linked card that was still waiting when the conversation was cached', async () => {
+  const todo: ChatItem = {
+    type: 'todo',
+    seq: 2,
+    title: 'Check the sample result',
+    detail: null,
+    completed: false,
+    resolution: null,
+    comment: null,
+  }
+  let done = false
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('/messages?')) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse(
+            [
+              done
+                ? { ...todo, completed: true, resolution: 'completed' }
+                : todo,
+            ],
+            [],
+            {
+              start: 0,
+              total: 1,
+              ...(done
+                ? {}
+                : {
+                    pendingDescendantCards: [
+                      {
+                        sessionId: session.id,
+                        sessionTitle: session.title,
+                        own: true,
+                        item: { ...todo, createdAt: '2026-01-01T00:00:00Z' },
+                      },
+                    ],
+                  }),
+            },
+          ),
+        ),
+      )
+    }
+    if (url.endsWith('/actions')) {
+      return Promise.resolve(jsonResponse(actions))
+    }
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  const onConsumed = vi.fn<() => void>()
+  const render = (
+    paneKey: string,
+    linkedMessage: { id: string; onConsumed: () => void } | null,
+  ) => {
+    act(() => {
+      root?.render(
+        <SessionConversationCacheProvider>
+          <ConversationPane
+            key={paneKey}
+            session={session}
+            refreshKey={0}
+            sessionTreeRefreshKey={0}
+            linkedMessage={linkedMessage}
+            onSelectSession={() => undefined}
+          />
+        </SessionConversationCacheProvider>,
+      )
+    })
+  }
+  root = createRoot(container)
+  render('first', null)
+  await waitForState(
+    () => container.querySelector('.pending-cards-line') !== null,
+  )
+
+  done = true
+  render('second', { id: 'todo-2', onConsumed })
+  const highlighted = () =>
+    Array.from(
+      container.querySelectorAll('[data-conversation-message-highlighted]'),
+      (element) => element.getAttribute('data-conversation-card-id'),
+    )
+  await waitForState(() => highlighted().length > 0)
+
+  const snapshot = () => ({
+    highlighted: highlighted(),
+    consumedCalls: onConsumed.mock.calls,
+  })
+  expect(snapshot()).toEqual({
+    highlighted: [JSON.stringify([session.id, 'todo', 2])],
+    consumedCalls: [[]],
+  })
+})
+
+it('highlights a linked card that only the lookup around it returns', async () => {
+  const todo: ChatItem = {
+    type: 'todo',
+    seq: 2,
+    title: 'Check the sample result',
+    detail: null,
+    completed: true,
+    resolution: 'completed',
+    comment: null,
+  }
+  const message: ChatItem = { type: 'assistant', text: 'A later message.' }
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('/messages?around=todo-2')) {
+      return Promise.resolve(
+        jsonResponse(messagesResponse([todo], [], { start: 0, total: 2 })),
+      )
+    }
+    if (url.includes('/messages?')) {
+      return Promise.resolve(
+        jsonResponse(messagesResponse([message], [], { start: 1, total: 2 })),
+      )
+    }
+    if (url.endsWith('/actions')) {
+      return Promise.resolve(jsonResponse(actions))
+    }
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPane
+        session={session}
+        refreshKey={0}
+        sessionTreeRefreshKey={0}
+        linkedMessage={{ id: 'todo-2', onConsumed: () => undefined }}
+        onSelectSession={() => undefined}
+      />,
+    )
+  })
+  const highlighted = () =>
+    Array.from(
+      container.querySelectorAll('[data-conversation-message-highlighted]'),
+      (element) => element.getAttribute('data-conversation-card-id'),
+    )
+  await waitForState(() => highlighted().length > 0)
+
+  const snapshot = () => ({
+    highlighted: highlighted(),
+    missingNotice: container.querySelector('[data-linked-message-missing]'),
+  })
+  expect(snapshot()).toEqual({
+    highlighted: [JSON.stringify([session.id, 'todo', 2])],
+    missingNotice: null,
+  })
 })
 
 it('provides session links to cards through the conversation pane context', async () => {
@@ -7380,6 +7840,46 @@ it.each([{ source: 'poll' }, { source: 'older load' }])(
   },
 )
 
+it('scrolls to the linked card and highlights it', () => {
+  const onConsumed = vi.fn<() => void>()
+  const scrollIntoView = vi
+    .spyOn(HTMLElement.prototype, 'scrollIntoView')
+    .mockImplementation(() => undefined)
+  const todo = (seq: number): ChatItem => ({
+    type: 'todo',
+    seq,
+    title: 'Check the sample page',
+    detail: null,
+    completed: true,
+    resolution: 'completed',
+    comment: null,
+  })
+  root ??= createRoot(container)
+  act(() => {
+    root?.render(
+      <LinkedMessageHighlightHarness
+        messages={[todo(1), todo(2)]}
+        onConsumed={onConsumed}
+        linkedMessageId="todo-2"
+      />,
+    )
+  })
+
+  const getActual = () => ({
+    highlighted: Array.from(
+      container.querySelectorAll('[data-conversation-message-highlighted]'),
+      (element) => element.getAttribute('data-conversation-card-id'),
+    ),
+    scrollOptions: scrollIntoView.mock.calls.map(([options]) => options),
+    consumedCalls: onConsumed.mock.calls,
+  })
+  expect(getActual()).toEqual({
+    highlighted: [JSON.stringify(['fixture-session', 'todo', 2])],
+    scrollOptions: [{ block: 'center', behavior: 'instant' }],
+    consumedCalls: [[]],
+  })
+})
+
 it('keeps the linked message pending after a transient lookup failure', () => {
   const onConsumed = vi.fn<() => void>()
   const scrollIntoView = vi
@@ -8495,6 +8995,19 @@ it('renders file attachments returned by the messages endpoint', async () => {
 })
 it('posts a proposal answer to its sequence route and refreshes the conversation', async () => {
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:proposal-action-image')
+  const pendingCard: PendingCard = {
+    sessionId: session.id,
+    sessionTitle: session.title,
+    own: true,
+    item: { ...proposal, createdAt: '2026-01-01T00:00:00Z' },
+  }
+  const answeredProposal: ChatItem = {
+    ...proposal,
+    answer: { choice: 1, comment: null },
+    resolved: true,
+  }
+  let proposalAnswered = false
+  let resolveAnswerPost: ((response: Response) => void) | undefined
   const jsonResponse = (body: unknown) =>
     new Response(JSON.stringify(body), {
       headers: { 'Content-Type': 'application/json' },
@@ -8517,13 +9030,30 @@ it('posts a proposal answer to its sequence route and refreshes the conversation
       method,
       body: typeof init?.body === 'string' ? init.body : null,
     })
-    return Promise.resolve(
-      method === 'POST'
-        ? new Response(null, { status: 204 })
-        : url.split('?')[0]?.endsWith('/messages') === true
-          ? jsonResponse(messagesResponse([proposal]))
-          : jsonResponse(actions),
-    )
+    if (method === 'POST') {
+      return new Promise<Response>((resolve) => {
+        resolveAnswerPost = resolve
+      })
+    }
+    if (url.split('?')[0]?.endsWith('/messages') === true) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse(
+            [proposalAnswered ? answeredProposal : proposal],
+            [],
+            {
+              start: 0,
+              total: 1,
+              hasUnansweredProposal: !proposalAnswered,
+              ...(proposalAnswered
+                ? {}
+                : { pendingDescendantCards: [pendingCard] }),
+            },
+          ),
+        ),
+      )
+    }
+    return Promise.resolve(jsonResponse(actions))
   })
   vi.stubGlobal('fetch', fetcher)
   root = createRoot(container)
@@ -8541,6 +9071,7 @@ it('posts a proposal answer to its sequence route and refreshes the conversation
     for (let index = 0; index < 6; index += 1) await Promise.resolve()
   })
 
+  await openPendingCards()
   const comment = requireElement(
     container.querySelector<HTMLTextAreaElement>('.chat-proposal-comment'),
   )
@@ -8576,6 +9107,20 @@ it('posts a proposal answer to its sequence route and refreshes the conversation
   })
   await waitForState(() =>
     requests.some((request) => request.method === 'POST'),
+  )
+  expect(
+    container.querySelector('.conversation-scroll .chat-proposal-card'),
+  ).toBeNull()
+  expect(container.querySelector('.pending-cards-line')).toBeNull()
+  proposalAnswered = true
+  await act(async () => {
+    resolveAnswerPost?.(new Response(null, { status: 204 }))
+    await Promise.resolve()
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.conversation-scroll .chat-proposal-card h2')
+        ?.textContent === 'Proposal · chose Show the choice earlier',
   )
 
   const snapshot = () => ({
@@ -8986,7 +9531,7 @@ it.each([
     }
     expect(getOptimisticState()).toEqual({
       pendingCardVisible: false,
-      answeredOwnCardVisible: isOwn,
+      answeredOwnCardVisible: false,
     })
 
     if (resolvePostResponse === undefined) {
@@ -14323,6 +14868,242 @@ it.each([
   },
 )
 
+it.each([
+  { position: 'mid-conversation', atBottom: false, nativeAnchoring: false },
+  { position: 'mid-conversation', atBottom: false, nativeAnchoring: true },
+  { position: 'latest', atBottom: true, nativeAnchoring: false },
+  { position: 'latest', atBottom: true, nativeAnchoring: true },
+])(
+  'keeps a visible row in place when a resolved card is inserted above $position with nativeAnchoring=$nativeAnchoring',
+  ({ atBottom, nativeAnchoring }) => {
+    stubResizeObserver()
+    const visibleIndex = atBottom ? 7 : 3
+    const messages: ChatItem[] = Array.from({ length: 8 }, (_, index) => ({
+      type: 'assistant',
+      id: `fixture-visible-row-${String(index)}`,
+      text: `Fixture visible row ${String(index)}`,
+    }))
+    const resolvedCard: ChatItem = {
+      ...proposal,
+      answer: { choice: 0, comment: null },
+      resolved: true,
+    }
+    renderConversationMessages(messages, 0)
+    const scroll = requireElement(
+      container.querySelector<HTMLDivElement>('.conversation-scroll'),
+    )
+    const setHeight = mockScrollDimensions(scroll, 640, 100)
+    mockConversationChildRects(scroll)
+    renderConversationMessages(messages.slice(), 0)
+    const visibleRow = Array.from(scroll.children).find(
+      (child) =>
+        child.getAttribute('data-message-id') ===
+        `fixture-visible-row-${String(visibleIndex)}`,
+    )
+    if (!(visibleRow instanceof HTMLElement)) {
+      throw new Error('Expected the visible conversation row')
+    }
+    const initialScrollTop = atBottom ? 540 : 180
+    scrollToPosition(scroll, initialScrollTop)
+    const visibleRowTop = visibleRow.getBoundingClientRect().top
+
+    setHeight(714)
+    if (nativeAnchoring) scroll.scrollTop += 74
+    renderConversationMessages(
+      [...messages.slice(0, 1), resolvedCard, ...messages.slice(1)],
+      0,
+    )
+
+    const actual = () => ({
+      scrollTop: scroll.scrollTop,
+      visibleRowTop: visibleRow.getBoundingClientRect().top,
+      atBottom:
+        scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= 24,
+    })
+    const expected = {
+      scrollTop: initialScrollTop + 74,
+      visibleRowTop,
+      atBottom,
+    }
+    expect(actual()).toEqual(expected)
+  },
+)
+
+it('keeps following the bottom when a reply appears before a queued user message', () => {
+  const messages: ChatItem[] = [
+    ...Array.from({ length: 7 }, (_, index) => ({
+      type: 'assistant' as const,
+      id: `fixture-queued-row-${String(index)}`,
+      text: `Fixture queued row ${String(index)}`,
+    })),
+    {
+      type: 'queued_user',
+      content: [{ type: 'text', text: 'Queued fixture prompt' }],
+      queuedPromptId: 'fixture-queued-prompt',
+    },
+  ]
+  const reply: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-queued-reply',
+    text: 'Fixture reply',
+  }
+  renderConversationMessages(messages, 0)
+  const scroll = requireElement(
+    container.querySelector<HTMLDivElement>('.conversation-scroll'),
+  )
+  const setHeight = mockScrollDimensions(scroll, 640, 150)
+  mockConversationChildRects(scroll)
+  renderConversationMessages(messages.slice(), 0)
+  scrollToPosition(scroll, 490)
+
+  setHeight(714)
+  renderConversationMessages(
+    [...messages.slice(0, 7), reply, ...messages.slice(7)],
+    0,
+  )
+
+  const actual = () => ({
+    scrollTop: scroll.scrollTop,
+    atBottom:
+      scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= 24,
+  })
+  const expected = { scrollTop: 564, atBottom: true }
+  expect(actual()).toEqual(expected)
+})
+
+it('keeps following the bottom when a resolved card and reply arrive together', () => {
+  const messages: ChatItem[] = Array.from({ length: 8 }, (_, index) => ({
+    type: 'assistant',
+    id: `fixture-follow-row-${String(index)}`,
+    text: `Fixture follow row ${String(index)}`,
+  }))
+  const resolvedCard: ChatItem = {
+    ...proposal,
+    answer: { choice: 0, comment: null },
+    resolved: true,
+  }
+  const firstReply: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-first-reply',
+    text: 'Fixture first reply',
+  }
+  const nextReply: ChatItem = {
+    type: 'assistant',
+    id: 'fixture-next-reply',
+    text: 'Fixture next reply',
+  }
+  renderConversationMessages(messages, 0)
+  const scroll = requireElement(
+    container.querySelector<HTMLDivElement>('.conversation-scroll'),
+  )
+  const setHeight = mockScrollDimensions(scroll, 640, 100)
+  mockConversationChildRects(scroll)
+  renderConversationMessages(messages.slice(), 0)
+  scrollToPosition(scroll, 540)
+
+  setHeight(788)
+  renderConversationMessages(
+    [...messages.slice(0, 1), resolvedCard, ...messages.slice(1), firstReply],
+    0,
+  )
+  const afterFirstReply = {
+    scrollTop: scroll.scrollTop,
+    atBottom:
+      scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= 24,
+  }
+
+  setHeight(862)
+  renderConversationMessages(
+    [
+      ...messages.slice(0, 1),
+      resolvedCard,
+      ...messages.slice(1),
+      firstReply,
+      nextReply,
+    ],
+    0,
+  )
+
+  const actual = () => ({
+    afterFirstReply,
+    afterNextReply: scroll.scrollTop,
+  })
+  expect(actual()).toEqual({
+    afterFirstReply: { scrollTop: 688, atBottom: true },
+    afterNextReply: 762,
+  })
+})
+
+it('keeps a visible row anchored while the older button is visible during card insertion', () => {
+  const messages: ChatItem[] = Array.from({ length: 8 }, (_, index) => ({
+    type: 'assistant',
+    id: `fixture-older-row-${String(index)}`,
+    text: `Fixture older row ${String(index)}`,
+  }))
+  const olderMessages: ChatItem[] = Array.from({ length: 10 }, (_, index) => ({
+    type: 'assistant',
+    id: `fixture-prepended-row-${String(index)}`,
+    text: `Fixture prepended row ${String(index)}`,
+  }))
+  const resolvedCard: ChatItem = {
+    ...proposal,
+    answer: { choice: 0, comment: null },
+    resolved: true,
+  }
+  renderConversationMessages(messages, 50)
+  const scroll = requireElement(
+    container.querySelector<HTMLDivElement>('.conversation-scroll'),
+  )
+  const setHeight = mockScrollDimensions(scroll, 1000, 100)
+  mockConversationChildRects(scroll)
+  renderConversationMessages(messages.slice(), 50)
+  scrollToPosition(scroll, 50)
+  const visibleRow = requireElement(
+    Array.from(scroll.children).find(
+      (child) =>
+        child.getAttribute('data-message-id') === 'fixture-older-row-0',
+    ) ?? null,
+  )
+  const visibleRowTop = visibleRow.getBoundingClientRect().top
+  const olderButton = requireElement(
+    scroll.querySelector<HTMLButtonElement>('.conversation-load-older'),
+  )
+  const scrollBounds = scroll.getBoundingClientRect()
+  const olderButtonVisible =
+    olderButton.getBoundingClientRect().top < scrollBounds.bottom &&
+    olderButton.getBoundingClientRect().bottom > scrollBounds.top
+  act(() => {
+    olderButton.click()
+  })
+  renderConversationMessages(messages.slice(), 50, false, true)
+
+  setHeight(1074)
+  renderConversationMessages([resolvedCard, ...messages], 50, false, true)
+  const afterCardInsertion = {
+    scrollTop: scroll.scrollTop,
+    visibleRowTop: visibleRow.getBoundingClientRect().top,
+  }
+
+  setHeight(1814)
+  renderConversationMessages([...olderMessages, resolvedCard, ...messages], 40)
+
+  const actual = () => ({
+    olderButtonVisible,
+    afterCardInsertion,
+    afterOlderPage: {
+      scrollTop: scroll.scrollTop,
+      visibleRowTop: visibleRow.getBoundingClientRect().top,
+    },
+    initialVisibleRowTop: visibleRowTop,
+  })
+  expect(actual()).toEqual({
+    olderButtonVisible: true,
+    afterCardInsertion: { scrollTop: 124, visibleRowTop },
+    afterOlderPage: { scrollTop: 864, visibleRowTop },
+    initialVisibleRowTop: visibleRowTop,
+  })
+})
+
 it('keeps following the bottom when a message grows after it is added', async () => {
   const notifyResize = stubResizeObserver()
   const onAction = vi.fn(() => Promise.resolve(true))
@@ -17054,6 +17835,19 @@ it('prepends an older page without moving existing messages in the viewport', as
     clientHeight: { configurable: true, value: 100 },
     scrollTop: { configurable: true, writable: true, value: 0 },
   })
+  const originalGetBoundingClientRect: (this: HTMLElement) => DOMRect =
+    Reflect.get(HTMLElement.prototype, 'getBoundingClientRect')
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
+    function (this: HTMLElement) {
+      if (this === scroll) return new DOMRect(0, 0, 900, 100)
+      const index = Array.from(
+        container.querySelectorAll('.chat-assistant-message'),
+      ).indexOf(this)
+      return index >= 0
+        ? new DOMRect(0, 24 + index * 40 - scroll.scrollTop, 900, 40)
+        : Reflect.apply(originalGetBoundingClientRect, this, [])
+    },
+  )
   act(() => {
     scroll.scrollTop = 30
     scroll.dispatchEvent(new Event('scroll'))

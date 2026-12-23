@@ -1,6 +1,8 @@
+use crate::commands::gh::body_compare::comment_bodies_equal;
 use crate::commands::gh::pr_review::error::PrReviewError;
 use crate::commands::gh::pr_review::markdown::ParsedThreadsFile;
 use crate::commands::gh::pr_review::models::{Comment, PrData, ReviewThread};
+use crate::infra::github::post_attempt::PostAttempt;
 use crate::infra::github::{GitHubClient, created_at_is_at_or_after_attempt};
 
 /// An action to apply to GitHub during push.
@@ -41,7 +43,13 @@ impl ReplyChangeSet {
         pulled_at: &str,
         current_user: &str,
     ) -> Self {
-        Self::detect_with_retry(local, remote, pulled_at, current_user, None)
+        Self::detect_with_retry(
+            local,
+            remote,
+            pulled_at,
+            current_user,
+            &std::collections::HashMap::new(),
+        )
     }
 
     pub fn detect_with_retry(
@@ -49,7 +57,7 @@ impl ReplyChangeSet {
         remote: &PrData,
         pulled_at: &str,
         current_user: &str,
-        retry_started_at: Option<chrono::DateTime<chrono::Utc>>,
+        post_attempts: &std::collections::HashMap<String, PostAttempt>,
     ) -> Self {
         let mut actions = Vec::new();
         let mut conflicts = Vec::new();
@@ -66,6 +74,7 @@ impl ReplyChangeSet {
             };
 
             let action_start = actions.len();
+            let attempt = post_attempts.get(&local_thread.thread_id);
 
             // Detect draft reply
             // A retry can find the reply on GitHub while the local draft is still unchanged.
@@ -74,7 +83,7 @@ impl ReplyChangeSet {
                 && !remote_thread
                     .replies()
                     .iter()
-                    .any(|reply| is_retry_reply(reply, draft, current_user, retry_started_at))
+                    .any(|reply| is_retry_reply(reply, draft, current_user, attempt))
             {
                 actions.push(ReplyAction::PostReply {
                     thread_id: local_thread.thread_id.clone(),
@@ -101,7 +110,7 @@ impl ReplyChangeSet {
                     pulled_at,
                     local_thread.draft_reply.as_deref(),
                     current_user,
-                    retry_started_at,
+                    attempt,
                 )
             {
                 conflicts.push(ThreadConflict {
@@ -123,6 +132,39 @@ impl ReplyChangeSet {
     /// Check whether there are any conflicts.
     pub fn has_conflicts(&self) -> bool {
         !self.conflicts.is_empty()
+    }
+
+    pub fn recovered_reply_threads(
+        local: &ParsedThreadsFile,
+        remote: &PrData,
+        current_user: &str,
+        post_attempts: &std::collections::HashMap<String, PostAttempt>,
+    ) -> Vec<String> {
+        local
+            .threads
+            .iter()
+            .filter(|thread| {
+                let (Some(draft), Some(attempt)) = (
+                    thread.draft_reply.as_deref(),
+                    post_attempts.get(&thread.thread_id),
+                ) else {
+                    return false;
+                };
+                comment_bodies_equal(draft, &attempt.body)
+                    && remote
+                        .threads
+                        .iter()
+                        .find(|remote_thread| {
+                            remote_thread.id.as_deref() == Some(&thread.thread_id)
+                        })
+                        .is_some_and(|remote_thread| {
+                            remote_thread.replies().iter().any(|reply| {
+                                is_retry_reply(reply, draft, current_user, Some(attempt))
+                            })
+                        })
+            })
+            .map(|thread| thread.thread_id.clone())
+            .collect()
     }
 
     /// Display the change summary to stdout.
@@ -179,6 +221,8 @@ impl ReplyChangeSet {
         owner: &str,
         repo: &str,
         pr_number: u64,
+        post_attempt_path: &std::path::Path,
+        post_attempts: &mut std::collections::HashMap<String, PostAttempt>,
     ) -> Result<(), PrReviewError> {
         // Post replies first
         for action in &self.actions {
@@ -188,6 +232,13 @@ impl ReplyChangeSet {
                 body,
             } = action
             {
+                let attempt = PostAttempt::reuse_or_start(post_attempts.get(thread_id), body);
+                post_attempts.insert(thread_id.clone(), attempt);
+                crate::infra::github::post_attempt::write(post_attempt_path, post_attempts)
+                    .map_err(|error| PrReviewError::StorageWriteError {
+                        path: post_attempt_path.display().to_string(),
+                        details: error.to_string(),
+                    })?;
                 client
                     .reply_to_pr_review_comment(owner, repo, pr_number, *in_reply_to, body)
                     .await
@@ -228,18 +279,20 @@ fn is_retry_reply(
     reply: &Comment,
     draft: &str,
     current_user: &str,
-    retry_started_at: Option<chrono::DateTime<chrono::Utc>>,
+    attempt: Option<&PostAttempt>,
 ) -> bool {
     reply.reply_to.is_some()
-        && reply.body == draft
+        && comment_bodies_equal(&reply.body, draft)
         && reply.author_login() == current_user
-        && retry_started_at.is_some_and(|started_at| {
-            chrono::DateTime::parse_from_rfc3339(&reply.created_at).is_ok_and(|created_at| {
-                created_at_is_at_or_after_attempt(
-                    &created_at.with_timezone(&chrono::Utc),
-                    &started_at,
-                )
-            })
+        && attempt.is_some_and(|attempt| {
+            comment_bodies_equal(&reply.body, &attempt.body) && {
+                chrono::DateTime::parse_from_rfc3339(&reply.created_at).is_ok_and(|created_at| {
+                    created_at_is_at_or_after_attempt(
+                        &created_at.with_timezone(&chrono::Utc),
+                        &attempt.started_at,
+                    )
+                })
+            }
         })
 }
 
@@ -248,14 +301,14 @@ fn has_new_comments_since(
     pulled_at: &str,
     retry_reply_body: Option<&str>,
     current_user: &str,
-    retry_started_at: Option<chrono::DateTime<chrono::Utc>>,
+    attempt: Option<&PostAttempt>,
 ) -> bool {
     let Ok(pulled_at_dt) = chrono::DateTime::parse_from_rfc3339(pulled_at) else {
         return false;
     };
     thread.comments.nodes.iter().any(|c| {
-        let is_retry_reply = retry_reply_body
-            .is_some_and(|body| is_retry_reply(c, body, current_user, retry_started_at));
+        let is_retry_reply =
+            retry_reply_body.is_some_and(|body| is_retry_reply(c, body, current_user, attempt));
         !is_retry_reply
             && chrono::DateTime::parse_from_rfc3339(&c.created_at).is_ok_and(|dt| dt > pulled_at_dt)
     })
@@ -397,7 +450,7 @@ mod tests {
     #[case::intentional_repeat_without_retry_is_postable("2024-01-15T09:30:00Z", None, true)]
     fn retry_suppression_only_matches_replies_created_at_or_after_the_direct_attempt(
         #[case] reply_created_at: &str,
-        #[case] retry_started_at: Option<&str>,
+        #[case] attempt_started_at: Option<&str>,
         #[case] expected_action: bool,
     ) {
         let local = make_parsed_file(vec![make_local_thread("RT_abc", false, Some("My reply"))]);
@@ -412,17 +465,25 @@ mod tests {
                 false,
             )],
         };
-        let retry_started_at = retry_started_at.map(|timestamp| {
-            chrono::DateTime::parse_from_rfc3339(timestamp)
-                .expect("fixture retry timestamp should parse")
-                .with_timezone(&chrono::Utc)
-        });
+        let post_attempts = attempt_started_at
+            .map(|timestamp| {
+                std::collections::HashMap::from([(
+                    "RT_abc".to_string(),
+                    PostAttempt {
+                        started_at: chrono::DateTime::parse_from_rfc3339(timestamp)
+                            .expect("fixture retry timestamp should parse")
+                            .with_timezone(&chrono::Utc),
+                        body: "My reply".to_string(),
+                    },
+                )])
+            })
+            .unwrap_or_default();
         let changeset = ReplyChangeSet::detect_with_retry(
             &local,
             &remote,
             "2024-01-15T10:00:00Z",
             "user",
-            retry_started_at,
+            &post_attempts,
         );
         let expected_actions = if expected_action {
             vec![ReplyAction::PostReply {
@@ -454,9 +515,15 @@ mod tests {
                 false,
             )],
         };
-        let retry_started_at = chrono::DateTime::parse_from_rfc3339("2024-01-15T10:00:00Z")
-            .expect("fixture retry timestamp should parse")
-            .with_timezone(&chrono::Utc);
+        let post_attempts = std::collections::HashMap::from([(
+            "RT_abc".to_string(),
+            PostAttempt {
+                started_at: chrono::DateTime::parse_from_rfc3339("2024-01-15T10:00:00Z")
+                    .expect("fixture retry timestamp should parse")
+                    .with_timezone(&chrono::Utc),
+                body: "My reply".to_string(),
+            },
+        )]);
 
         assert_eq!(
             ReplyChangeSet::detect_with_retry(
@@ -464,7 +531,7 @@ mod tests {
                 &remote,
                 "2024-01-15T10:00:00Z",
                 "user",
-                Some(retry_started_at),
+                &post_attempts,
             ),
             ReplyChangeSet {
                 actions: vec![ReplyAction::ResolveThread {
@@ -473,6 +540,124 @@ mod tests {
                 }],
                 conflicts: vec![],
             },
+        );
+    }
+
+    #[rstest]
+    fn retry_posts_only_threads_without_a_saved_matching_reply_attempt() {
+        let local = make_parsed_file(vec![
+            make_local_thread("RT_first", false, Some("First reply")),
+            make_local_thread("RT_second", false, Some("Second reply")),
+        ]);
+        let remote = PrData {
+            reviews: vec![],
+            threads: vec![
+                make_remote_thread(
+                    "RT_first",
+                    vec![
+                        make_comment(1, "user", "2024-01-15T09:00:00Z"),
+                        make_reply(2, "user", "2024-01-15T10:01:00Z", "First reply"),
+                    ],
+                    false,
+                ),
+                make_remote_thread(
+                    "RT_second",
+                    vec![make_comment(3, "user", "2024-01-15T09:00:00Z")],
+                    false,
+                ),
+            ],
+        };
+        let post_attempts = std::collections::HashMap::from([(
+            "RT_first".to_string(),
+            PostAttempt {
+                started_at: chrono::DateTime::parse_from_rfc3339("2024-01-15T10:00:00Z")
+                    .expect("fixture timestamp should parse")
+                    .with_timezone(&chrono::Utc),
+                body: "First reply".to_string(),
+            },
+        )]);
+
+        assert_eq!(
+            (
+                ReplyChangeSet::detect_with_retry(
+                    &local,
+                    &remote,
+                    "2024-01-15T10:00:00Z",
+                    "user",
+                    &post_attempts,
+                ),
+                ReplyChangeSet::recovered_reply_threads(&local, &remote, "user", &post_attempts,),
+            ),
+            (
+                ReplyChangeSet {
+                    actions: vec![ReplyAction::PostReply {
+                        thread_id: "RT_second".to_string(),
+                        in_reply_to: 3,
+                        body: "Second reply".to_string(),
+                    }],
+                    conflicts: vec![],
+                },
+                vec!["RT_first".to_string()],
+            ),
+        );
+    }
+
+    #[tokio::test]
+    async fn reply_attempt_is_saved_before_a_post_error() {
+        let mock = crate::infra::github::GitHubMockServer::start().await;
+        mock.repo("owner", "repo")
+            .pull_request(42)
+            .reply_comment_error(500)
+            .await;
+        let directory = tempfile::tempdir().expect("fixture directory should be created");
+        let attempt_path = directory.path().join("threads.md.post-attempt");
+        let mut post_attempts = std::collections::HashMap::new();
+        let changeset = ReplyChangeSet {
+            actions: vec![ReplyAction::PostReply {
+                thread_id: "RT_first".to_string(),
+                in_reply_to: 1,
+                body: "First reply".to_string(),
+            }],
+            conflicts: vec![],
+        };
+
+        let result = changeset
+            .apply(
+                &mock.client(),
+                "owner",
+                "repo",
+                42,
+                &attempt_path,
+                &mut post_attempts,
+            )
+            .await;
+        let saved_attempts = crate::infra::github::post_attempt::read::<
+            std::collections::HashMap<String, PostAttempt>,
+        >(&attempt_path)
+        .expect("attempt should be readable");
+        let mut saved_attempts = saved_attempts;
+        if let Some(attempts) = &mut saved_attempts {
+            for attempt in attempts.values_mut() {
+                attempt.started_at = chrono::DateTime::parse_from_rfc3339("2024-01-15T10:00:00Z")
+                    .expect("fixture timestamp should parse")
+                    .with_timezone(&chrono::Utc);
+            }
+        }
+
+        assert_eq!(
+            (result.is_err(), saved_attempts),
+            (
+                true,
+                Some(std::collections::HashMap::from([(
+                    "RT_first".to_string(),
+                    PostAttempt {
+                        started_at: chrono::DateTime::parse_from_rfc3339("2024-01-15T10:00:00Z",)
+                            .expect("fixture timestamp should parse")
+                            .with_timezone(&chrono::Utc),
+                        body: "First reply".to_string(),
+                    },
+                )])),
+            ),
         );
     }
 

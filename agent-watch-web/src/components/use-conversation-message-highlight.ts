@@ -1,8 +1,29 @@
 import { useEffect, useRef } from 'react'
 
+import { parseCardMessageId } from '#card-references'
 import type { ChatItem } from '#types'
 
 export const conversationMessageHighlightDurationMs = 1_500
+
+// The message or card that a link to `id` points at.
+function findLinkTarget(
+  container: HTMLElement | null,
+  sessionId: string,
+  id: string,
+): HTMLElement | undefined {
+  const card = parseCardMessageId(id)
+  const selector =
+    card === null ? '[data-message-id]' : '[data-conversation-card-id]'
+  const cardId =
+    card === null ? null : JSON.stringify([sessionId, card.type, card.seq])
+  return Array.from(
+    container?.querySelectorAll<HTMLElement>(selector) ?? [],
+  ).find((element) =>
+    cardId === null
+      ? element.dataset['messageId'] === id
+      : element.dataset['conversationCardId'] === cardId,
+  )
+}
 
 export type LinkedConversationMessage = {
   id: string
@@ -11,6 +32,7 @@ export type LinkedConversationMessage = {
 }
 
 type UseConversationMessageHighlightOptions = {
+  sessionId: string
   loading: boolean
   linkedMessageLookupPending: boolean
   linkedMessageLookupFailed: boolean
@@ -20,6 +42,7 @@ type UseConversationMessageHighlightOptions = {
 }
 
 export function useConversationMessageHighlight({
+  sessionId,
   loading,
   linkedMessageLookupPending,
   linkedMessageLookupFailed,
@@ -78,10 +101,11 @@ export function useConversationMessageHighlight({
       }
       return
     }
-    const target = Array.from(
-      scrollRef.current?.querySelectorAll<HTMLElement>('[data-message-id]') ??
-        [],
-    ).find((element) => element.dataset['messageId'] === linkedMessage.id)
+    const target = findLinkTarget(
+      scrollRef.current,
+      sessionId,
+      linkedMessage.id,
+    )
 
     if (
       target === undefined &&
@@ -96,6 +120,7 @@ export function useConversationMessageHighlight({
 
     linkedMessage.onConsumed()
   }, [
+    sessionId,
     loading,
     linkedMessage,
     linkedMessageLookupPending,

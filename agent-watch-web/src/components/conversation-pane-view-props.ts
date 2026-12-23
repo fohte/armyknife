@@ -29,6 +29,9 @@ export type ConversationPaneViewProps = {
   sessions?: readonly Session[]
   messages: readonly ChatItem[]
   pendingDescendantCards?: readonly PendingCard[]
+  pendingCardOperationKeys?: readonly string[]
+  requestedCardKey?: string | null
+  onRequestedCardKeyHandled?: () => void
   newerMessages?: readonly ChatItem[]
   newerMessageImageSources?:
     Record<string, Record<string, string | null>> | undefined
