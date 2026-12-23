@@ -585,6 +585,7 @@ mod tests {
             kind: "external_wait".to_string(),
             note: "waiting for delegated work".to_string(),
             set_at: None,
+            wait: None,
         });
         let delegate = delegated_session();
         let mut agent_config = AgentConfig::default();
@@ -744,6 +745,7 @@ mod tests {
             kind: "external_wait".to_string(),
             note: "waiting for delegated work".to_string(),
             set_at: None,
+            wait: None,
         });
         let peer = session("peer");
         let delegated = delegated_session();
@@ -1022,6 +1024,7 @@ mod tests {
             kind: "needs_review".to_string(),
             note: "review the example plan".to_string(),
             set_at: None,
+            wait: None,
         });
         let mut config = AgentConfig::default();
         config.statuses.insert(

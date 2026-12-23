@@ -227,12 +227,14 @@ mod tests {
             kind: "needs_attention".to_string(),
             note: "review the proposal".to_string(),
             set_at: None,
+            wait: None,
         });
         let mut older_user_turn = session("user-old", timestamp(10));
         older_user_turn.agent_status = Some(AgentStatus {
             kind: "needs_attention".to_string(),
             note: "review the proposal".to_string(),
             set_at: None,
+            wait: None,
         });
         let mut crit = session("crit", timestamp(40));
         crit.crit_urls
@@ -243,12 +245,14 @@ mod tests {
             kind: "finished_work".to_string(),
             note: "work is complete".to_string(),
             set_at: None,
+            wait: None,
         });
         let mut waiting = session("external", timestamp(2));
         waiting.agent_status = Some(AgentStatus {
             kind: "awaiting_build".to_string(),
             note: "waiting for a build".to_string(),
             set_at: None,
+            wait: None,
         });
 
         assert_eq!(
@@ -457,6 +461,7 @@ mod tests {
             kind: kind.to_string(),
             note: "describe the next step".to_string(),
             set_at: None,
+            wait: None,
         });
 
         assert_eq!(

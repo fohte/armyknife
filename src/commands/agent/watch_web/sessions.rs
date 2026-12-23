@@ -4566,6 +4566,7 @@ mod tests {
                 kind: status_kind.to_string(),
                 note: "The synthetic task is complete.".to_string(),
                 set_at: None,
+                wait: None,
             });
             source
                 .agent_statuses
@@ -4612,6 +4613,7 @@ mod tests {
             kind: "external_wait".to_string(),
             note: "waiting for an external build".to_string(),
             set_at: None,
+            wait: None,
         });
         source.agent_statuses.insert(
             "external_wait".to_string(),
@@ -4739,6 +4741,7 @@ mod tests {
                 kind: status_kind.to_string(),
                 note: "waiting for an external build".to_string(),
                 set_at: None,
+                wait: None,
             });
             source.agent_statuses.insert(
                 status_kind.to_string(),
@@ -4799,6 +4802,7 @@ mod tests {
             kind: "external_wait".to_string(),
             note: "Review the retry policy changes".to_string(),
             set_at: None,
+            wait: None,
         });
         source.agent_statuses.insert(
             "external_wait".to_string(),

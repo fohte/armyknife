@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use super::client::GitHubClient;
@@ -91,18 +92,34 @@ impl GitHubClient {
         &self,
         queries: &[PrNumberQuery],
     ) -> Result<HashMap<PrNumberQuery, Option<IssueOrPr>>> {
+        let found = self
+            .lookup_issues_or_pull_requests::<IssueOrPrNode>(queries, ISSUE_OR_PR_FIELDS)
+            .await?;
+        Ok(found
+            .into_iter()
+            .map(|(query, node)| (query, node.map(Into::into)))
+            .collect())
+    }
+
+    /// Fetches `fields` of each issue or pull request, with the same meaning of
+    /// `None` and a missing entry as `get_issues_or_pull_requests_batch`.
+    pub(super) async fn lookup_issues_or_pull_requests<T: DeserializeOwned>(
+        &self,
+        queries: &[PrNumberQuery],
+        fields: &str,
+    ) -> Result<HashMap<PrNumberQuery, Option<T>>> {
         let mut results = HashMap::new();
         for chunk in queries.chunks(BATCH_SIZE) {
             let batch = number_batch(chunk, |number| {
-                format!("issueOrPullRequest(number: {number}) {{ {ISSUE_OR_PR_FIELDS} }}")
+                format!("issueOrPullRequest(number: {number}) {{ {fields} }}")
             });
             let (data, not_found): (serde_json::Value, _) = self
                 .graphql_with_not_found_paths(&batch.query, batch.variables)
                 .await?;
 
             for (query, (repo_alias, item_alias)) in chunk.iter().zip(&batch.aliases) {
-                if let Ok(node) = IssueOrPrNode::deserialize(&data[repo_alias][item_alias]) {
-                    results.insert(query.clone(), Some(node.into()));
+                if let Ok(node) = T::deserialize(&data[repo_alias][item_alias]) {
+                    results.insert(query.clone(), Some(node));
                 } else if not_found.iter().any(|path| {
                     // The path stops at the repository when that is what is missing.
                     !path.is_empty()
