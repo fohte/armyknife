@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1213](https://github.com/fohte/armyknife/compare/v0.1.1212...v0.1.1213) (2026-12-23)
+
+
+### Features
+
+* **agent-watch-web:** fold finished PRs into one row in session info ([#3025](https://github.com/fohte/armyknife/issues/3025)) ([c3e2203](https://github.com/fohte/armyknife/commit/c3e2203ef422a96a811c151e2089cbea1dfd70d2))
+
 ## [0.1.1212](https://github.com/fohte/armyknife/compare/v0.1.1211...v0.1.1212) (2026-12-23)
 
 
