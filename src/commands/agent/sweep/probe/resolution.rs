@@ -183,12 +183,12 @@ pub(super) fn resolve_paused_pids_after_resume_lookup(
     if pids.is_empty() && session.engine == Engine::Claude {
         if let Some(pid) = registered_pid()? {
             pids.push(pid);
-        } else if rejected || session.tmux_info.is_none() {
+        } else if rejected {
             return Ok(None);
         }
-    } else if rejected && pids.is_empty() {
-        return Ok(None);
-    } else if pids.is_empty() && session.tmux_info.is_none() && !session.sweep_signaled {
+    } else if pids.is_empty()
+        && (rejected || session.tmux_info.is_none() && !session.sweep_signaled)
+    {
         return Ok(None);
     }
     Ok(Some(pids))

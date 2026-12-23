@@ -159,13 +159,13 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                 session = %session.session_id,
             );
             report.active += 1;
-            return Ok(retry);
+            Ok(retry)
         }
         Ok(Some(pids)) if pids.is_empty() => {
             if !dry_run {
                 clear_paused_reap_marker(sessions_dir, session)?;
             }
-            return Ok(retry);
+            Ok(retry)
         }
         Ok(Some(pids)) => {
             if defer_for_recent_redelivery(sessions_dir, session, probe, dry_run)? {
@@ -234,7 +234,7 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                             session = %session.session_id,
                         );
                         count_active_once(report, &mut active_reported);
-                        return Ok(retry);
+                        Ok(retry)
                     }
                     super::paused_reap_grace::Grace::Ready => {
                         for (pid, _, _) in &eligible_pids {
@@ -249,11 +249,9 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                             );
                         }
                         report.signaled += 1;
-                        return Ok(retry);
+                        Ok(retry)
                     }
-                    super::paused_reap_grace::Grace::SessionChanged => {
-                        return Ok(Wait::default());
-                    }
+                    super::paused_reap_grace::Grace::SessionChanged => Ok(Wait::default()),
                 }
             } else {
                 match super::paused_reap_grace::prepare(
@@ -268,14 +266,14 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                             session = %session.session_id,
                         );
                         count_active_once(report, &mut active_reported);
-                        return Ok(retry);
+                        Ok(retry)
                     }
                     super::paused_reap_grace::Grace::Waiting(deadline) => {
                         count_active_once(report, &mut active_reported);
-                        return Ok(Wait {
+                        Ok(Wait {
                             at: Some(deadline),
                             exit: None,
-                        });
+                        })
                     }
                     super::paused_reap_grace::Grace::Ready => {
                         let mut first_signaled_pid = None;
@@ -323,11 +321,9 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                                 exit: Some(pid),
                             });
                         }
-                        return Ok(retry);
+                        Ok(retry)
                     }
-                    super::paused_reap_grace::Grace::SessionChanged => {
-                        return Ok(Wait::default());
-                    }
+                    super::paused_reap_grace::Grace::SessionChanged => Ok(Wait::default()),
                 }
             }
         }
@@ -338,7 +334,7 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
                 error = %error,
             );
             report.active += 1;
-            return Ok(retry);
+            Ok(retry)
         }
     }
 }

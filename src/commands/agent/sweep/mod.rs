@@ -227,10 +227,14 @@ async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
             )
         })
     };
+    let pause_pass_mode = match (run_pause_pass, auto_pause_stopped) {
+        (false, _) => PausePassMode::Skip,
+        (true, true) => PausePassMode::AutoPause,
+        (true, false) => PausePassMode::PausedReap,
+    };
     let (report, codex_updates, merged_closed, waits_resumed, redelivery_started) =
         run_sweep_passes(
-            run_pause_pass,
-            auto_pause_stopped,
+            pause_pass_mode,
             pause_pass,
             || codex_result,
             || async {
@@ -349,9 +353,15 @@ async fn run_sweep(args: &SweepArgs, daemon_startup: bool) -> Result<()> {
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PausePassMode {
+    Skip,
+    AutoPause,
+    PausedReap,
+}
+
 async fn run_sweep_passes<P, C, M, Fut, S, WaitFut, R, W>(
-    run_pause_pass: bool,
-    auto_pause_stopped: bool,
+    pause_pass_mode: PausePassMode,
     pause_pass: P,
     codex_status_pass: C,
     merged_close_pass: M,
@@ -375,18 +385,20 @@ where
     R: FnOnce() -> Result<usize>,
     W: FnMut(&str),
 {
-    let report = if run_pause_pass {
-        let (event, label) = if auto_pause_stopped {
-            ("agent.sweep.auto_pause_failed", "auto-pause failed")
-        } else {
-            (
-                "agent.sweep.paused_process_reap_failed",
-                "paused-process reap failed",
-            )
-        };
-        recover_sweep_pass(pause_pass(), event, label, &mut on_pass_failure)
-    } else {
-        SweepReport::default()
+    let report = match pause_pass_mode {
+        PausePassMode::Skip => SweepReport::default(),
+        PausePassMode::AutoPause => recover_sweep_pass(
+            pause_pass(),
+            "agent.sweep.auto_pause_failed",
+            "auto-pause failed",
+            &mut on_pass_failure,
+        ),
+        PausePassMode::PausedReap => recover_sweep_pass(
+            pause_pass(),
+            "agent.sweep.paused_process_reap_failed",
+            "paused-process reap failed",
+            &mut on_pass_failure,
+        ),
     };
     let codex_updates = recover_sweep_pass(
         codex_status_pass(),
@@ -453,11 +465,10 @@ mod tests {
     use super::*;
 
     #[rstest]
-    #[case::daemon_start_skips_pause_pass(false, false, false, 0, 0, None)]
-    #[case::paused_reap_with_auto_pause_disabled(true, false, false, 1, 1, None)]
+    #[case::daemon_start_skips_pause_pass(PausePassMode::Skip, false, 0, 0, None)]
+    #[case::paused_reap_with_auto_pause_disabled(PausePassMode::PausedReap, false, 1, 1, None)]
     #[case::auto_pause_failed(
-        true,
-        true,
+        PausePassMode::AutoPause,
         true,
         1,
         0,
@@ -465,12 +476,11 @@ mod tests {
             "[armyknife] agent sweep: auto-pause failed: failed to parse auto-pause timeout: invalid duration"
         )
     )]
-    #[case::auto_pause_succeeded(true, false, true, 1, 1, None)]
+    #[case::auto_pause_succeeded(PausePassMode::AutoPause, false, 1, 1, None)]
     #[tokio::test]
     async fn run_sweep_passes_continues_after_pause_pass_result(
-        #[case] run_pause_pass: bool,
+        #[case] pause_pass_mode: PausePassMode,
         #[case] pause_fails: bool,
-        #[case] auto_pause_stopped: bool,
         #[case] expected_pause_calls: usize,
         #[case] expected_scanned: usize,
         #[case] expected_warning: Option<&str>,
@@ -480,8 +490,7 @@ mod tests {
         let close_calls = Cell::new(0);
         let warning_output = RefCell::new(None::<String>);
         let result = run_sweep_passes(
-            run_pause_pass,
-            auto_pause_stopped,
+            pause_pass_mode,
             || {
                 pause_calls.set(pause_calls.get() + 1);
                 if pause_fails {
@@ -556,8 +565,7 @@ mod tests {
         let warning_output = RefCell::new(Vec::<String>::new());
         let (result, warning_events) = capture_json_events(tracing::Level::WARN, || {
             let mut passes = Box::pin(run_sweep_passes(
-                false,
-                false,
+                PausePassMode::Skip,
                 || {
                     pause_calls.set(pause_calls.get() + 1);
                     Ok(SweepReport::default())
@@ -622,8 +630,7 @@ mod tests {
         let warning_output = RefCell::new(Vec::<String>::new());
         let (result, warning_events) = capture_json_events(tracing::Level::WARN, || {
             let mut passes = Box::pin(run_sweep_passes(
-                false,
-                false,
+                PausePassMode::Skip,
                 || Ok(SweepReport::default()),
                 || {
                     codex_status_calls.set(codex_status_calls.get() + 1);
@@ -687,8 +694,7 @@ mod tests {
         let calls = RefCell::new(Vec::new());
         let warnings = RefCell::new(Vec::new());
         let result = run_sweep_passes(
-            true,
-            true,
+            PausePassMode::AutoPause,
             || {
                 calls.borrow_mut().push("pause");
                 Ok(SweepReport::default())

@@ -216,7 +216,7 @@ fn confirm_paused<T: TmuxStatusSyncer>(
 mod tests {
     use std::cell::RefCell;
     use std::collections::{HashMap, HashSet};
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use chrono::{DateTime, TimeDelta, Utc};
     use rstest::{fixture, rstest};
@@ -244,7 +244,7 @@ mod tests {
         TestDir { temp, path }
     }
 
-    fn make_paused_reap_grace_ready(sessions_dir: &PathBuf, session_id: &str) {
+    fn make_paused_reap_grace_ready(sessions_dir: &Path, session_id: &str) {
         let session = store::load_session_from(sessions_dir, session_id)
             .expect("load paused session")
             .expect("session exists");
@@ -1247,7 +1247,6 @@ mod tests {
         false,
         false,
         false,
-        false,
     )]
     #[case::remote_control_rearms_hook_grace(
         SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
@@ -1256,13 +1255,11 @@ mod tests {
         false,
         false,
         true,
-        false,
     )]
     #[case::dry_run_waits_for_resume_hook(
         SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
         false,
         true,
-        false,
         false,
         false,
         false,
@@ -1274,14 +1271,12 @@ mod tests {
         false,
         false,
         true,
-        true,
     )]
     #[case::unknown_start_time_keeps_session_active(
         SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
         false,
         false,
         true,
-        false,
         false,
         false,
     )]
@@ -1292,7 +1287,6 @@ mod tests {
         false,
         true,
         false,
-        false,
     )]
     #[case::draft_rearms_hook_grace(
         SweepReport { scanned: 1, active: 1, ..SweepReport::default() },
@@ -1301,7 +1295,6 @@ mod tests {
         false,
         true,
         true,
-        false,
     )]
     fn preserves_paused_process_protections(
         test_dir: TestDir,
@@ -1311,7 +1304,6 @@ mod tests {
         #[case] process_start_unavailable: bool,
         #[case] draft_observed: bool,
         #[case] already_armed: bool,
-        #[case] expected_marker: bool,
     ) {
         let updated_at = Utc::now() - TimeDelta::hours(1);
         let process_started_at = updated_at - TimeDelta::minutes(1);
@@ -1334,6 +1326,9 @@ mod tests {
                 &[]
             })
             .with_remote_control(if remote_control { &[4242] } else { &[] });
+        if dry_run && expected_report.signaled > 0 {
+            make_paused_reap_grace_ready(&test_dir.path, "sess-paused-protected");
+        }
         let report = sweep_impl(
             &test_dir.path,
             Duration::from_secs(1),
@@ -1362,7 +1357,7 @@ mod tests {
                 expected_report,
                 Vec::new(),
                 Vec::new(),
-                (SessionStatus::Paused, expected_marker, updated_at),
+                (SessionStatus::Paused, dry_run && already_armed, updated_at),
             ),
         );
     }
@@ -1669,13 +1664,13 @@ mod tests {
     }
 
     #[rstest]
-    #[case::pending_notification(false, true, false, true, false, true)]
-    #[case::dry_run_pending_notification(true, true, false, false, false, false)]
+    #[case::pending_notification(false, true, false, true, false)]
+    #[case::dry_run_pending_notification(true, true, false, false, false)]
     #[case::no_pending_notification_pid_started_before_grace_boundary(
-        false, false, false, true, true, true
+        false, false, false, true, true
     )]
-    #[case::notification_scan_failed(false, false, true, true, false, false)]
-    #[case::dry_run_elapsed_grace(true, false, false, false, false, false)]
+    #[case::notification_scan_failed(false, false, true, true, false)]
+    #[case::dry_run_elapsed_grace(true, false, false, false, false)]
     fn paused_reaping_handles_recent_notifications(
         test_dir: TestDir,
         #[case] dry_run: bool,
@@ -1683,7 +1678,6 @@ mod tests {
         #[case] notification_scan_failed: bool,
         #[case] initial_sweep_signaled: bool,
         #[case] expected_sweep_signaled: bool,
-        #[case] expected_signal: bool,
     ) {
         let now = Utc::now();
         let session_id = "fixture-paused-session";
@@ -1739,7 +1733,7 @@ mod tests {
                 ..SweepReport::default()
             }
         };
-        let expected_signals = if expected_signal {
+        let expected_signals = if expected_wait.exit.is_some() {
             vec![(4242, libc::SIGTERM)]
         } else {
             Vec::new()
