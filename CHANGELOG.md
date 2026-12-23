@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1211](https://github.com/fohte/armyknife/compare/v0.1.1210...v0.1.1211) (2026-12-23)
+
+
+### Features
+
+* **agent-watch-web:** stop folding long-idle sessions in the sidebar ([#3020](https://github.com/fohte/armyknife/issues/3020)) ([eb7c91f](https://github.com/fohte/armyknife/commit/eb7c91f1513d10051560b66d37da67933fdf31ac))
+
 ## [0.1.1210](https://github.com/fohte/armyknife/compare/v0.1.1209...v0.1.1210) (2026-12-23)
 
 
