@@ -132,7 +132,6 @@ mod tests {
     };
     use super::*;
     use crate::commands::agent::store;
-    use crate::commands::agent::sweep::jobs::Pass;
     use crate::commands::agent::sweep::pause::{RETRY_AFTER, after};
     use crate::commands::agent::types::{Session, SessionStatus};
     use crate::shared::config::Config;
