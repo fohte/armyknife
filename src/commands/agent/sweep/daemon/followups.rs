@@ -507,7 +507,7 @@ mod tests {
         with_status(SessionStatus::Stopped)
     }
 
-    fn waiting() -> Session {
+    pub(super) fn waiting() -> Session {
         Session {
             agent_status: Some(AgentStatus {
                 kind: "wait".to_string(),

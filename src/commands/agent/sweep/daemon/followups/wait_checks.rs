@@ -88,12 +88,10 @@ mod tests {
     use rstest::rstest;
     use tempfile::TempDir;
 
-    use super::super::tests::{SESSION_ID, followups, stopped, with_status};
+    use super::super::tests::{SESSION_ID, followups, stopped, waiting, with_status};
     use super::*;
     use crate::commands::agent::store;
-    use crate::commands::agent::types::{
-        AgentStatus, AgentWait, Session, SessionStatus, WaitTarget,
-    };
+    use crate::commands::agent::types::{Session, SessionStatus};
 
     const PR_URL: &str = "https://github.com/owner/repo/pull/1";
 
@@ -110,19 +108,13 @@ mod tests {
         );
     }
 
-    /// `status` of `session_status`, stopped on a wait or left without one.
-    fn holding(session_status: SessionStatus, waits: bool) -> Session {
+    /// The waiting session moved to `status`, keeping its wait only if `waits`.
+    fn holding(status: SessionStatus, waits: bool) -> Session {
+        let session = waiting();
         Session {
-            agent_status: waits.then(|| AgentStatus {
-                kind: "external_wait".to_string(),
-                note: "waiting for a task".to_string(),
-                set_at: None,
-                wait: Some(AgentWait {
-                    targets: vec![WaitTarget::TqTask { number: 1 }],
-                    notified: false,
-                }),
-            }),
-            ..with_status(session_status)
+            status,
+            agent_status: session.agent_status.clone().filter(|_| waits),
+            ..session
         }
     }
 
