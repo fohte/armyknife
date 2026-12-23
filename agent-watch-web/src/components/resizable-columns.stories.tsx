@@ -51,17 +51,18 @@ function navigation(activeView: 'inbox' | 'board') {
         },
       ]}
       selectedSavedViewId="needs-review"
-      todaySessions={[todaySession]}
-      workTypeNavGroups={[
-        {
-          label: 'PM',
-          sessions: [todaySession],
-        },
-      ]}
+      sessions={[todaySession]}
+      folds={{
+        collapsedRepositories: new Set<string>(),
+        collapsedParents: new Set<string>(),
+        expandedMores: new Set<string>(),
+        toggleRepository: () => undefined,
+        toggleParent: () => undefined,
+        toggleMore: () => undefined,
+      }}
       onViewChange={() => undefined}
       onSelectSavedView={() => undefined}
       onDeleteSavedView={() => undefined}
-      onSelectToday={() => undefined}
       onSelectSession={() => undefined}
       onOpenPalette={() => undefined}
     />
@@ -109,7 +110,7 @@ export const NavigationHasAnAdjustableBoundary: Story = {
         <div style={{ padding: '16px' }}>Inbox and conversation panes</div>
       </main>
     ),
-    firstSize: 240,
+    firstSize: 280,
     firstMinSize: 160,
     secondMinSize: 508,
     label: 'Resize navigation and content',
@@ -125,7 +126,7 @@ export const BoardHasTheSameNavigationBoundary: Story = {
         <div style={{ padding: '16px' }}>Board</div>
       </main>
     ),
-    firstSize: 240,
+    firstSize: 280,
     firstMinSize: 160,
     secondMinSize: 508,
     label: 'Resize navigation and Board',

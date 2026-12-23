@@ -12,6 +12,7 @@ import {
 import { AgentWatchNav } from '#components/agent-watch-nav'
 import { MobileNavDrawer } from '#components/mobile-nav-drawer'
 import type { Session } from '#types'
+import { useNavFolds } from '#use-nav-folds'
 
 let container: HTMLDivElement
 let root: Root | null = null
@@ -37,39 +38,67 @@ const baseTodaySession: Session = {
   pullRequest: null,
 }
 
-function renderNav(
-  workTypeNavGroups: ComponentProps<typeof AgentWatchNav>['workTypeNavGroups'],
-  overrides: Partial<
-    Omit<ComponentProps<typeof AgentWatchNav>, 'workTypeNavGroups'>
-  > = {},
-) {
+type NavOverrides = Partial<Omit<ComponentProps<typeof AgentWatchNav>, 'folds'>>
+
+function Nav({ sessions = [], openSession, ...overrides }: NavOverrides) {
+  const folds = useNavFolds(sessions, openSession?.id, true)
+
+  return (
+    <AgentWatchNav
+      activeView="inbox"
+      paletteShortcut={{
+        modifier: 'ctrlKey',
+        label: 'Ctrl K',
+        ariaLabel: 'Control K',
+      }}
+      needsActionCount={0}
+      savedViews={[]}
+      selectedSavedViewId={null}
+      onViewChange={() => undefined}
+      onSelectSavedView={() => undefined}
+      onDeleteSavedView={() => undefined}
+      onSelectSession={() => undefined}
+      onOpenPalette={() => undefined}
+      {...overrides}
+      sessions={sessions}
+      openSession={openSession}
+      folds={folds}
+    />
+  )
+}
+
+function renderNav(overrides: NavOverrides = {}) {
   root = createRoot(container)
   act(() => {
-    root?.render(
-      <AgentWatchNav
-        activeView="inbox"
-        paletteShortcut={{
-          modifier: 'ctrlKey',
-          label: 'Ctrl K',
-          ariaLabel: 'Control K',
-        }}
-        needsActionCount={0}
-        savedViews={[]}
-        selectedSavedViewId={null}
-        workTypeNavGroups={workTypeNavGroups}
-        onViewChange={() => undefined}
-        onSelectSavedView={() => undefined}
-        onDeleteSavedView={() => undefined}
-        todaySessions={[]}
-        onSelectToday={() => undefined}
-        onSelectSession={() => undefined}
-        onOpenPalette={() => undefined}
-        inboxCollapsed={false}
-        onToggleInbox={() => undefined}
-        {...overrides}
-      />,
-    )
+    root?.render(<Nav {...overrides} />)
   })
+}
+
+function click(selector: string) {
+  const button = container.querySelector<HTMLButtonElement>(selector)
+  if (button === null) throw new Error(`Button not found: ${selector}`)
+  act(() => {
+    button.click()
+  })
+}
+
+function readRows(section: string) {
+  return Array.from(
+    container.querySelectorAll<HTMLElement>(`${section} .nav-row`),
+    (row) => row.textContent,
+  )
+}
+
+function familySessions(): Session[] {
+  return [
+    { ...baseTodaySession, id: 'parent', title: 'Parent', isToday: true },
+    {
+      ...baseTodaySession,
+      id: 'child',
+      title: 'Child',
+      ancestorSessionIds: ['parent'],
+    },
+  ]
 }
 
 function StartFailedAction() {
@@ -101,32 +130,13 @@ function MobileNavigationWithActivity({
 
   return (
     <MobileNavDrawer open={open} onClose={closeNavigation}>
-      <AgentWatchNav
-        activeView="inbox"
-        isMobile
-        paletteShortcut={{
-          modifier: 'ctrlKey',
-          label: 'Ctrl K',
-          ariaLabel: 'Control K',
-        }}
-        needsActionCount={0}
-        savedViews={[]}
-        selectedSavedViewId={null}
-        workTypeNavGroups={[]}
-        onViewChange={() => undefined}
-        onSelectSavedView={() => undefined}
-        onDeleteSavedView={() => undefined}
-        todaySessions={[]}
-        onSelectToday={() => undefined}
-        onSelectSession={() => undefined}
-        onOpenPalette={() => undefined}
-        onCloseNavigation={closeNavigation}
-      />
+      <Nav isMobile onCloseNavigation={closeNavigation} />
     </MobileNavDrawer>
   )
 }
 
 beforeEach(() => {
+  window.localStorage.removeItem('agent-watch-web:nav-folds')
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   document.documentElement.removeAttribute('data-agent-watch-desktop')
   titleBarFixture = null
@@ -161,7 +171,7 @@ it('drags desktop headers while preserving browser and mobile header regions', (
     </section>
   `
   document.body.append(fixture)
-  renderNav([])
+  renderNav()
 
   const brandRow = container.querySelector<HTMLElement>('.brand-row')
   const brandButton =
@@ -250,9 +260,9 @@ it('drags desktop headers while preserving browser and mobile header regions', (
   })
 
   expect(snapshot()).toEqual({
-    browserPadding: '8px',
+    browserPadding: '14px',
     browserPosition: 'static',
-    browserScrollOffset: -64,
+    browserScrollOffset: 0,
     browserRegions: [
       'none',
       'none',
@@ -267,8 +277,8 @@ it('drags desktop headers while preserving browser and mobile header regions', (
 
   document.documentElement.dataset['agentWatchDesktop'] = 'true'
   expect(desktopSnapshot()).toEqual({
-    desktopPadding: '64px',
-    desktopPosition: 'sticky',
+    desktopPadding: '72px',
+    desktopPosition: 'static',
     desktopScrollOffset: 0,
     desktopRegions: [
       'drag',
@@ -283,51 +293,9 @@ it('drags desktop headers while preserving browser and mobile header regions', (
   })
 })
 
-it('renders the configured label and opens the selected session', () => {
-  const onSelectSession = vi.fn<(id: string) => void>()
-  renderNav(
-    [
-      {
-        label: 'Guides',
-        sessions: [
-          {
-            ...baseTodaySession,
-            id: 'sample-session',
-            title: 'Sample session',
-          },
-        ],
-      },
-    ],
-    { onSelectSession },
-  )
-
-  const button = container.querySelector<HTMLButtonElement>(
-    '[aria-label="Open Sample session Guides session in Inbox"]',
-  )
-  act(() => button?.click())
-
-  const snapshot = () => ({
-    headings: Array.from(
-      container.querySelectorAll<HTMLElement>('.work-type-nav h2'),
-      (heading) => heading.textContent,
-    ),
-    buttons: Array.from(
-      container.querySelectorAll<HTMLButtonElement>('.work-type-nav button'),
-      (element) => element.getAttribute('aria-label'),
-    ),
-    selectedSessions: onSelectSession.mock.calls,
-  })
-
-  expect(snapshot()).toEqual({
-    headings: ['Guides'],
-    buttons: ['Open Sample session Guides session in Inbox'],
-    selectedSessions: [['sample-session']],
-  })
-})
-
 it('opens a new session from the desktop navigation', async () => {
   const onNewSession = vi.fn()
-  renderNav([], { onNewSession })
+  renderNav({ onNewSession })
   const newSessionButton = container.querySelector<HTMLButtonElement>(
     '[aria-label="New session"]',
   )
@@ -342,7 +310,7 @@ it('opens a new session from the desktop navigation', async () => {
 })
 
 it('places the new-session action before the palette shortcut with the designed style', () => {
-  renderNav([])
+  renderNav()
 
   const newSessionButton = container.querySelector<HTMLButtonElement>(
     '.brand-row [aria-label="New session"]',
@@ -386,219 +354,6 @@ it('places the new-session action before the palette shortcut with the designed 
   })
 })
 
-it('matches the designed section spacing and removes compact-row dividers', () => {
-  renderNav(
-    [
-      {
-        label: 'PM',
-        sessions: [baseTodaySession],
-      },
-    ],
-    {
-      savedViews: [
-        {
-          id: 'reviews',
-          name: 'Example reviews',
-          query: 'kind:review',
-          count: 1,
-          countTone: null,
-        },
-      ],
-      todaySessions: [baseTodaySession],
-      sessions: [
-        {
-          ...baseTodaySession,
-          id: 'recent-session',
-          lastPromptedAt: '2026-01-01T11:00:00.000Z',
-        },
-      ],
-    },
-  )
-
-  const savedViews = container.querySelector<HTMLElement>('.saved-views-nav')
-  const workType = container.querySelector<HTMLElement>('.work-type-nav')
-  if (savedViews === null || workType === null) {
-    throw new Error('The saved views and work type sections are missing')
-  }
-
-  const snapshot = () => ({
-    savedViewsMarginTop: getComputedStyle(savedViews).marginTop,
-    workTypeMarginTop: getComputedStyle(workType).marginTop,
-    compactRowBorders: Array.from(
-      container.querySelectorAll<HTMLElement>(
-        '.today-nav li, .recent-nav li, .work-type-nav li',
-      ),
-      (row) => getComputedStyle(row).borderBottomWidth,
-    ),
-  })
-
-  expect(snapshot()).toEqual({
-    savedViewsMarginTop: '0px',
-    workTypeMarginTop: '12px',
-    compactRowBorders: ['0px', '0px', '0px'],
-  })
-})
-
-it('renders no work type sections without configured groups', () => {
-  renderNav([])
-
-  expect(
-    Array.from(
-      container.querySelectorAll<HTMLElement>('.work-type-nav'),
-      (section) => section.getAttribute('aria-labelledby'),
-    ),
-  ).toEqual([])
-})
-
-it('uses the shared compact row without a starred marker', () => {
-  renderNav([], {
-    todaySessions: [baseTodaySession],
-  })
-
-  const snapshot = () => ({
-    heading: container.querySelector('#today-nav-title')?.textContent,
-    rows: Array.from(
-      container.querySelectorAll<HTMLElement>(
-        '.today-nav .session-row-content',
-      ),
-      (row) => ({
-        title: row.querySelector('.session-title')?.textContent,
-        role: row
-          .querySelector('.session-role-icon')
-          ?.getAttribute('aria-label'),
-        engine: row.querySelector('.session-engine')?.textContent,
-        task: row.querySelector('.session-task')?.textContent,
-        repo: row.querySelector('.session-repo-label')?.textContent,
-      }),
-    ),
-    starMarkers: container.querySelectorAll('.today-star').length,
-  })
-
-  expect(snapshot()).toEqual({
-    heading: 'Starred',
-    rows: [
-      {
-        title: 'Review the retry policy',
-        role: 'development',
-        engine: 'claude',
-        task: '— No task',
-        repo: 'sample/repository',
-      },
-    ],
-    starMarkers: 0,
-  })
-})
-
-it('shows the Waiting status for a starred session in navigation', () => {
-  renderNav([], {
-    todaySessions: [
-      {
-        ...baseTodaySession,
-        id: 'waiting-session',
-        category: 'waiting',
-        kind: null,
-        waitingReason: 'Waiting for the checks to finish',
-      },
-    ],
-  })
-
-  const row = container.querySelector('.today-nav .session-row-content')
-  const status = row?.querySelector('.session-row-status')
-  const snapshot = () => ({
-    title: row?.querySelector('.session-title')?.textContent,
-    status: status?.getAttribute('aria-label'),
-    icon: status?.querySelector('svg')?.classList.contains('lucide-hourglass'),
-    reason: row?.querySelector('.session-preview')?.textContent ?? null,
-  })
-
-  expect(snapshot()).toEqual({
-    title: 'Review the retry policy',
-    status: 'Waiting',
-    icon: true,
-    reason: null,
-  })
-})
-
-it('shows only the ten most recently prompted sessions in newest-first order', () => {
-  const promptedSessions = Array.from({ length: 12 }, (_, index) => ({
-    ...baseTodaySession,
-    id: `recent-${String(index + 1)}`,
-    title: `Prompt ${String(index + 1)}`,
-    lastPromptedAt: new Date(Date.UTC(2026, 0, 1, 0, index)).toISOString(),
-  }))
-  renderNav([], {
-    sessions: [
-      ...promptedSessions,
-      { ...baseTodaySession, id: 'not-prompted', lastPromptedAt: null },
-    ],
-  })
-
-  expect(
-    Array.from(
-      container.querySelectorAll<HTMLElement>('.recent-nav .session-title'),
-      (title) => title.textContent,
-    ),
-  ).toEqual([
-    'Prompt 12',
-    'Prompt 11',
-    'Prompt 10',
-    'Prompt 9',
-    'Prompt 8',
-    'Prompt 7',
-    'Prompt 6',
-    'Prompt 5',
-    'Prompt 4',
-    'Prompt 3',
-  ])
-})
-
-it('opens the selected session from Recent', () => {
-  const onSelectSession = vi.fn<(id: string) => void>()
-  renderNav([], {
-    sessions: [
-      {
-        ...baseTodaySession,
-        id: 'recent-session',
-        isEnded: true,
-        lastPromptedAt: '2026-01-01T00:00:00Z',
-      },
-    ],
-    onSelectSession,
-  })
-
-  const button = container.querySelector<HTMLButtonElement>(
-    '[aria-label="Open Review the retry policy recent session"]',
-  )
-  act(() => button?.click())
-
-  expect(onSelectSession.mock.calls).toEqual([['recent-session']])
-})
-
-it('shows the Recent section in the mobile navigation', () => {
-  renderNav([], {
-    isMobile: true,
-    sessions: [
-      {
-        ...baseTodaySession,
-        lastPromptedAt: '2026-01-01T00:00:00Z',
-      },
-    ],
-  })
-
-  const snapshot = () => ({
-    title: container.querySelector('#recent-nav-title')?.textContent,
-    sessions: Array.from(
-      container.querySelectorAll('.recent-nav .session-title'),
-      (title) => title.textContent,
-    ),
-  })
-
-  expect(snapshot()).toEqual({
-    title: 'Recent',
-    sessions: ['Review the retry policy'],
-  })
-})
-
 it.each([
   {
     platform: 'macOS',
@@ -623,7 +378,7 @@ it.each([
 ] as const)(
   'shows the $label shortcut on $platform',
   ({ paletteShortcut, label, ariaLabel }) => {
-    renderNav([], { paletteShortcut })
+    renderNav({ paletteShortcut })
 
     const shortcut = container.querySelector<HTMLButtonElement>(
       '.agent-watch-command-key',
@@ -638,7 +393,7 @@ it.each([
 
 it('opens the command palette when its search icon is clicked', () => {
   let paletteOpened = false
-  renderNav([], {
+  renderNav({
     onOpenPalette: () => {
       paletteOpened = true
     },
@@ -654,7 +409,7 @@ it('opens the command palette when its search icon is clicked', () => {
 
 it('selects the active saved view and shows its needs-action count color', () => {
   const onSelectSavedView = vi.fn<(id: string) => void>()
-  renderNav([], {
+  renderNav({
     savedViews: [
       {
         id: 'reviews',
@@ -691,7 +446,7 @@ it('selects the active saved view and shows its needs-action count color', () =>
 
 it('deletes a saved view from the navigation', () => {
   const onDeleteSavedView = vi.fn<(id: string) => void>()
-  renderNav([], {
+  renderNav({
     savedViews: [
       {
         id: 'reviews',
@@ -718,7 +473,7 @@ it('deletes a saved view from the navigation', () => {
 
 it('deletes a saved view through its hover-visible control', async () => {
   const onDeleteSavedView = vi.fn<(id: string) => void>()
-  renderNav([], {
+  renderNav({
     savedViews: [
       {
         id: 'reviews',
@@ -746,7 +501,7 @@ it('deletes a saved view through its hover-visible control', async () => {
 })
 
 it('keeps the hidden delete button available to keyboard focus', () => {
-  renderNav([], {
+  renderNav({
     savedViews: [
       {
         id: 'reviews',
@@ -790,39 +545,14 @@ it('keeps the hidden delete button available to keyboard focus', () => {
 })
 
 it('hides the saved views section when no views are saved', () => {
-  renderNav([])
+  renderNav()
 
   expect(container.querySelector('#saved-views-title')).toBeNull()
 })
 
 it('toggles the Inbox from the navigation and marks the collapsed state', () => {
   const onToggleInbox = vi.fn<() => void>()
-  root = createRoot(container)
-  act(() => {
-    root?.render(
-      <AgentWatchNav
-        activeView="inbox"
-        paletteShortcut={{
-          modifier: 'ctrlKey',
-          label: 'Ctrl K',
-          ariaLabel: 'Control K',
-        }}
-        needsActionCount={0}
-        savedViews={[]}
-        selectedSavedViewId={null}
-        workTypeNavGroups={[]}
-        onViewChange={() => undefined}
-        onSelectSavedView={() => undefined}
-        onDeleteSavedView={() => undefined}
-        todaySessions={[]}
-        onSelectToday={() => undefined}
-        onSelectSession={() => undefined}
-        onOpenPalette={() => undefined}
-        inboxCollapsed
-        onToggleInbox={onToggleInbox}
-      />,
-    )
-  })
+  renderNav({ inboxCollapsed: true, onToggleInbox })
   act(() => {
     container
       .querySelector<HTMLButtonElement>('[aria-label="Show Inbox"]')
@@ -839,15 +569,12 @@ it('toggles the Inbox from the navigation and marks the collapsed state', () => 
 })
 
 it('shows the failed Activity entry above quota in the mobile navigation', () => {
-  renderNav([], {
+  renderNav({
     isMobile: true,
     activityCount: 2,
     activityFailed: true,
   })
 
-  const inboxButton = container.querySelector<HTMLButtonElement>(
-    '.view-switch-inbox-button',
-  )
   const activityButton = container.querySelector<HTMLButtonElement>(
     '.async-action-activity-button',
   )
@@ -855,38 +582,27 @@ it('shows the failed Activity entry above quota in the mobile navigation', () =>
     '.agent-watch-nav-activity',
   )
   const nav = container.querySelector('nav')
-  if (
-    inboxButton === null ||
-    activityButton === null ||
-    activityEntry === null ||
-    nav === null
-  ) {
+  if (activityButton === null || activityEntry === null || nav === null) {
     throw new Error('Mobile navigation Activity state is missing')
   }
 
   const snapshot = () => ({
-    inboxLabel: inboxButton.getAttribute('aria-label'),
-    inboxFailureIndicator:
-      inboxButton.querySelector('.view-switch-inbox-failure') !== null,
     activityLabel: activityButton.getAttribute('aria-label'),
     searchIconVisible: container.querySelector('.agent-watch-command') !== null,
     navigationFooter: Array.from(nav.children, (element) => element.className),
     activityButtonClass: activityButton.className,
-    activityEntryFlex: getComputedStyle(activityEntry).flex,
     activityEntryMargin: getComputedStyle(activityEntry).margin,
   })
   expect(snapshot()).toEqual({
-    inboxLabel: 'Inbox, Activity has failed actions',
-    inboxFailureIndicator: true,
     activityLabel: 'Activity, failed actions',
     searchIconVisible: false,
     navigationFooter: [
+      'brand-row',
+      'view-switch',
       'agent-watch-nav-scroll',
-      'agent-watch-nav-activity',
-      'quota-panel',
+      'agent-watch-nav-footer',
     ],
     activityButtonClass: 'async-action-activity-button is-drawer',
-    activityEntryFlex: '0 0 auto',
     activityEntryMargin: '8px 0px 4px',
   })
 })
@@ -897,10 +613,11 @@ it('fills the phone drawer and pins Activity and quota below its scroll list', a
   container.style.width = '320px'
   container.style.height = '844px'
   container.style.overflow = 'hidden'
-  renderNav([], {
+  renderNav({
     isMobile: true,
-    todaySessions: Array.from({ length: 24 }, (_, index) => ({
+    sessions: Array.from({ length: 24 }, (_, index) => ({
       ...baseTodaySession,
+      isToday: true,
       id: `starred-${String(index)}`,
       title: `Starred session ${String(index)}`,
     })),
@@ -950,24 +667,12 @@ it('opens desktop Activity beside its row below the navigation list', async () =
   await act(async () => {
     root?.render(
       <AsyncActionFeedbackProvider>
-        <AgentWatchNav
-          activeView="inbox"
+        <Nav
           paletteShortcut={{
             modifier: 'metaKey',
             label: '⌘K',
             ariaLabel: 'Command K',
           }}
-          needsActionCount={0}
-          savedViews={[]}
-          selectedSavedViewId={null}
-          workTypeNavGroups={[]}
-          onViewChange={() => undefined}
-          onSelectSavedView={() => undefined}
-          onDeleteSavedView={() => undefined}
-          todaySessions={[]}
-          onSelectToday={() => undefined}
-          onSelectSession={() => undefined}
-          onOpenPalette={() => undefined}
         />
       </AsyncActionFeedbackProvider>,
     )
@@ -1029,13 +734,14 @@ it('opens desktop Activity beside its row below the navigation list', async () =
   }
   expect(snapshot()).toEqual({
     navigationFooter: [
+      'brand-row',
+      'view-switch',
       'agent-watch-nav-scroll',
-      'agent-watch-nav-activity',
-      'quota-panel',
+      'agent-watch-nav-footer',
     ],
     activityButtonClass: 'async-action-activity-button is-empty is-open',
     scrollToActivityGap: 8,
-    activityToQuotaGap: 4,
+    activityToQuotaGap: 8,
     quotaBottomGap: 0,
     dialogLeftGap: 16,
     dialogToActivityBottomGap: 0,
@@ -1043,7 +749,7 @@ it('opens desktop Activity beside its row below the navigation list', async () =
   })
 })
 
-it('marks Inbox when an async action in Activity fails', async () => {
+it('opens a failed action from the phone navigation as a sheet', async () => {
   await page.viewport(390, 844)
   const onCloseNavigation = vi.fn()
   root = createRoot(container)
@@ -1057,24 +763,12 @@ it('marks Inbox when an async action in Activity fails', async () => {
     return Promise.resolve()
   })
 
-  const inboxButton = container.querySelector<HTMLButtonElement>(
-    '.view-switch-inbox-button',
-  )
   const activityButton = container.querySelector<HTMLButtonElement>(
     '.async-action-activity-button',
   )
-  const snapshot = () => ({
-    inboxLabel: inboxButton?.getAttribute('aria-label'),
-    inboxFailureIndicator:
-      inboxButton !== null &&
-      inboxButton.querySelector('.view-switch-inbox-failure') !== null,
-    activityLabel: activityButton?.getAttribute('aria-label'),
-  })
-  expect(snapshot()).toEqual({
-    inboxLabel: 'Inbox, Activity has failed actions',
-    inboxFailureIndicator: true,
-    activityLabel: 'Activity, failed actions',
-  })
+  expect(activityButton?.getAttribute('aria-label')).toEqual(
+    'Activity, failed actions',
+  )
 
   if (activityButton === null) {
     throw new Error('The Activity button is missing')
@@ -1174,3 +868,119 @@ it('opens Activity as a sheet throughout the mobile layout breakpoint', async ()
     backdropColor: 'rgba(0, 0, 0, 0.55)',
   })
 })
+
+it('lists starred sessions and every live session by repository as one-line rows', () => {
+  renderNav({ sessions: familySessions() })
+
+  const snapshot = () => ({
+    views: Array.from(
+      container.querySelectorAll('.view-switch-button'),
+      (button) => button.textContent,
+    ),
+    starred: readRows('.starred-nav'),
+    repositories: readRows('.repository-nav'),
+  })
+
+  expect(snapshot()).toEqual({
+    views: ['Inbox0', 'Board'],
+    starred: ['Parent0s'],
+    repositories: ['▾repository2', '▾Parent0s', 'Child0s'],
+  })
+})
+
+it('opens a session from its row and folds its children from the caret', () => {
+  const onSelectSession = vi.fn<(id: string) => void>()
+  renderNav({ sessions: familySessions(), onSelectSession })
+
+  click('.repository-nav [aria-label="Child sessions of Parent"]')
+  const folded = readRows('.repository-nav')
+  click('.repository-nav .nav-session-row .nav-row-button')
+
+  const snapshot = () => ({ folded, opened: onSelectSession.mock.calls })
+
+  expect(snapshot()).toEqual({
+    folded: ['▾repository2', '▸Parent0s'],
+    opened: [['parent']],
+  })
+})
+
+it('keeps folds across a remount', () => {
+  renderNav({ sessions: familySessions() })
+  click('.nav-repository-row button')
+  act(() => root?.unmount())
+
+  renderNav({ sessions: familySessions() })
+
+  expect(readRows('.repository-nav')).toEqual(['▸repository2'])
+})
+
+it('forgets the fold of a session that left the list', () => {
+  renderNav({ sessions: familySessions() })
+  click('[aria-label="Child sessions of Parent"]')
+
+  act(() => {
+    root?.render(<Nav sessions={[]} />)
+  })
+
+  expect(window.localStorage.getItem('agent-watch-web:nav-folds')).toEqual(
+    '{"repositories":[],"parents":[]}',
+  )
+})
+
+it('still folds when storage is unavailable', () => {
+  vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+    throw new Error('storage unavailable')
+  })
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new Error('storage unavailable')
+  })
+  renderNav({ sessions: familySessions() })
+
+  click('.nav-repository-row button')
+
+  expect(readRows('.repository-nav')).toEqual(['▸repository2'])
+})
+
+it('shades the open session in both Starred and its repository', () => {
+  const sessions = familySessions()
+  renderNav({ sessions, openSession: sessions[0] })
+
+  const snapshot = () =>
+    Array.from(
+      container.querySelectorAll<HTMLElement>('.nav-session-row'),
+      (row) => ({
+        title: row.querySelector('.nav-row-title')?.textContent,
+        background: getComputedStyle(row).backgroundColor,
+      }),
+    )
+
+  expect(snapshot()).toEqual([
+    { title: 'Parent', background: 'rgb(38, 38, 38)' },
+    { title: 'Parent', background: 'rgb(38, 38, 38)' },
+    { title: 'Child', background: 'rgba(0, 0, 0, 0)' },
+  ])
+})
+
+it.each([
+  { device: 'desktop', isMobile: false, height: '28px', paddingRight: '14px' },
+  { device: 'phone', isMobile: true, height: '44px', paddingRight: '16px' },
+])(
+  'sizes rows for the $device navigation',
+  ({ isMobile, height, paddingRight }) => {
+    renderNav({ sessions: familySessions(), isMobile })
+
+    const row = container.querySelector<HTMLElement>(
+      '.repository-nav .nav-session-row',
+    )
+    const button = row?.querySelector<HTMLElement>('.nav-row-button')
+    if (row === null || button === null || button === undefined) {
+      throw new Error('The session row is missing')
+    }
+    const snapshot = () => ({
+      height: getComputedStyle(row).height,
+      paddingRight: getComputedStyle(button).paddingRight,
+    })
+
+    expect(snapshot()).toEqual({ height, paddingRight })
+  },
+)

@@ -54,19 +54,24 @@
   flex: 1 1 auto;
   flex-direction: column;
   overflow: hidden;
-  padding: 0 8px;
   background: var(--aw-bg-nav);
   font-size: 13px;
 }
 
 .brand-row {
   display: flex;
+  flex: none;
   align-items: center;
   height: 48px;
-  padding: 0 8px;
+  padding: 0 14px;
   font-family: var(--font-mono);
   font-size: 13px;
   font-weight: 700;
+}
+
+.agent-watch-nav[data-mobile='true'] .brand-row {
+  height: 52px;
+  padding: 0 16px;
 }
 
 html[data-agent-watch-desktop='true'] .brand-row,
@@ -78,11 +83,7 @@ html[data-agent-watch-desktop='true']
 }
 
 html[data-agent-watch-desktop='true'] .brand-row {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  padding-left: 64px;
-  background: var(--aw-bg-nav);
+  padding-left: 72px;
 }
 
 html[data-agent-watch-desktop='true']
@@ -121,13 +122,9 @@ html[data-agent-watch-desktop='true']
 }
 
 .view-switch {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0;
-  height: 28px;
-  margin: 0 4px 12px;
-  padding: 2px;
-  background: var(--aw-border-row);
+  display: flex;
+  flex: none;
+  flex-direction: column;
 }
 
 .view-switch-button,
@@ -138,13 +135,33 @@ html[data-agent-watch-desktop='true']
 
 .view-switch-button {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0;
+  width: 100%;
   min-width: 0;
-  padding: 0 8px;
+  height: var(--nav-row-height);
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  border: 0;
+  border-radius: 0;
+  padding: 0 var(--nav-row-padding);
+  color: var(--aw-text-body);
+  font-size: var(--nav-row-font-size);
+  line-height: 1.4;
+}
+
+.view-switch-button svg {
+  width: var(--nav-icon-size);
+  height: var(--nav-icon-size);
+  flex: none;
   color: var(--aw-text-muted);
-  font-size: 12.5px;
+}
+
+.view-switch-count {
+  margin-left: auto;
+  color: var(--aw-color-warning);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 400;
 }
 
 .view-switch-button:hover,
@@ -154,17 +171,9 @@ html[data-agent-watch-desktop='true']
 }
 
 .view-switch-button.is-active {
-  background: var(--aw-bg-active);
+  background: var(--aw-bg-pressed);
   color: var(--aw-text-primary);
   font-weight: 700;
-}
-
-[data-slot='chip'][data-view-count] {
-  border-color: transparent;
-  padding: 0;
-  color: var(--aw-color-warning);
-  font-family: var(--font-mono);
-  font-size: 12.5px;
 }
 
 .agent-watch-main {

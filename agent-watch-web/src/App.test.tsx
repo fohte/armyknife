@@ -266,16 +266,16 @@ const openSessionCases = [
     activation: 'keyboard',
   },
   {
-    target: 'configured work type row',
+    target: 'navigation row',
     selector:
-      '[aria-label="Open Prepare a launch checklist Guides session in Inbox"]',
+      '.repository-nav .nav-row-button:has([title="Prepare a launch checklist"])',
     expectedTitle: 'Prepare a launch checklist',
     activation: 'click',
   },
   {
-    target: 'configured work type row',
+    target: 'navigation row',
     selector:
-      '[aria-label="Open Prepare a launch checklist Guides session in Inbox"]',
+      '.repository-nav .nav-row-button:has([title="Prepare a launch checklist"])',
     expectedTitle: 'Prepare a launch checklist',
     activation: 'keyboard',
   },
@@ -430,7 +430,7 @@ it('keeps a stale result in Activity when the iPhone opens with a hidden tab', (
   expect(actual).toBe('0\nWait failed · PR #42\nReview the example rollout')
 })
 
-it('keeps ended sessions out of Board projects and work-type navigation', () => {
+it('keeps ended sessions out of Board projects and the navigation', () => {
   renderApp()
   publishSessions({
     revision: 1,
@@ -460,13 +460,13 @@ it('keeps ended sessions out of Board projects and work-type navigation', () => 
       container.querySelectorAll<HTMLElement>('.board-project'),
       (project) => project.getAttribute('aria-label'),
     ),
-    workTypeSessionTitles: Array.from(
-      container.querySelectorAll('.work-type-nav .session-title'),
+    navigationTitles: Array.from(
+      container.querySelectorAll('.repository-nav .nav-row-title'),
       (title) => title.textContent,
     ),
   })
 
-  expect(snapshot()).toEqual({ boardProjects: [], workTypeSessionTitles: [] })
+  expect(snapshot()).toEqual({ boardProjects: [], navigationTitles: [] })
 })
 
 it('hides quiet projects by default and lets the filter reveal them', () => {
@@ -652,27 +652,6 @@ it.each(openSessionCases)(
   },
 )
 
-it('omits the work type list when no display labels are configured', () => {
-  renderApp()
-  publishSessions({
-    revision: 1,
-    sessions: [
-      session(
-        'session-guide',
-        'Prepare a launch checklist',
-        'needs_action',
-        8,
-        'sample project',
-        null,
-        [],
-        'release-guide',
-      ),
-    ],
-  })
-
-  expect(container.querySelectorAll('.work-type-nav')).toHaveLength(0)
-})
-
 it('shows configured work-type sessions within the needs-action group', () => {
   setPlatform('MacIntel')
   renderApp()
@@ -717,31 +696,17 @@ it('shows configured work-type sessions within the needs-action group', () => {
   })
 })
 
-it('opens a configured Later session from Nav while Later is collapsed', () => {
+it('opens a Later session from Nav while Later is collapsed', () => {
   renderApp()
   publishSessions({
     revision: 1,
-    sessions: [
-      {
-        ...session(
-          'session-later-guide',
-          'Defer a report',
-          'later',
-          8,
-          'sample project',
-          null,
-          [],
-          'release-guide',
-        ),
-        workTypeNavLabel: 'Guides',
-      },
-    ],
+    sessions: [session('session-later-guide', 'Defer a report', 'later')],
   })
 
   act(() => {
     container
       .querySelector<HTMLButtonElement>(
-        '[aria-label="Open Defer a report Guides session in Inbox"]',
+        '.repository-nav .nav-row-button:has([title="Defer a report"])',
       )
       ?.click()
   })
@@ -993,7 +958,7 @@ it.each([
   ).toEqual([])
 })
 
-it('keeps an ended starred session in Recent instead of Today', () => {
+it('keeps an ended starred session out of the navigation until it is open', () => {
   renderApp()
   publishSessions({
     revision: 1,
@@ -1002,26 +967,17 @@ it('keeps an ended starred session in Recent instead of Today', () => {
         ...session('ended-session', 'Ended session'),
         isEnded: true,
         isToday: true,
-        lastPromptedAt: '2026-01-01T00:00:00Z',
       },
     ],
   })
 
-  const snapshot = () => ({
-    todayTitles: Array.from(
-      container.querySelectorAll('.today-nav .session-title'),
+  const titles = () =>
+    Array.from(
+      container.querySelectorAll('.agent-watch-nav .nav-row-title'),
       (title) => title.textContent,
-    ),
-    recentTitles: Array.from(
-      container.querySelectorAll('.recent-nav .session-title'),
-      (title) => title.textContent,
-    ),
-  })
+    )
 
-  expect(snapshot()).toEqual({
-    todayTitles: [],
-    recentTitles: ['Ended session'],
-  })
+  expect(titles()).toEqual([])
 })
 
 it('reveals a selected Waiting session beyond the Inbox row limit', () => {
@@ -4908,7 +4864,7 @@ it('closes the mobile navigation after selecting a saved view', () => {
   })
 })
 
-it('closes the mobile navigation after opening a session from a work type', () => {
+it('closes the mobile navigation after opening a session from its repository', () => {
   renderMobileApp()
   publishSessions({
     revision: 1,
@@ -4918,7 +4874,7 @@ it('closes the mobile navigation after opening a session from a work type', () =
   act(() => {
     container
       .querySelector<HTMLButtonElement>(
-        '[aria-label="Open Prepare a launch checklist Guides session in Inbox"]',
+        '.repository-nav .nav-row-button:has([title="Prepare a launch checklist"])',
       )
       ?.click()
   })
@@ -11060,11 +11016,16 @@ it('advances elapsed time for all rows with one shared timer', async () => {
   })
 
   expect(snapshot()).toEqual({
-    before: ['8s', '30s'],
-    afterFirstTick: ['9s', '31s'],
-    tickMutationTargets: ['session-age', 'session-age'],
-    afterUpdate: ['9s', '31s'],
-    afterSecondTick: ['10s', '32s'],
+    before: ['8s', '30s', '8s', '30s'],
+    afterFirstTick: ['9s', '31s', '9s', '31s'],
+    tickMutationTargets: [
+      'session-age',
+      'session-age',
+      'session-age',
+      'session-age',
+    ],
+    afterUpdate: ['9s', '31s', '9s', '31s'],
+    afterSecondTick: ['10s', '32s', '10s', '32s'],
     intervalCount: 1,
   })
 })
@@ -11115,8 +11076,8 @@ it('resets elapsed time only for sessions changed by a feed update', async () =>
   })
 
   expect(snapshot()).toEqual({
-    afterUpdate: ['20s', '31s'],
-    afterTick: ['21s', '33s'],
+    afterUpdate: ['20s', '31s', '20s', '31s'],
+    afterTick: ['21s', '33s', '21s', '33s'],
   })
 })
 

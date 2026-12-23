@@ -39,6 +39,15 @@ const phoneSheetPmSession: Session = {
   unread: false,
 }
 
+const noNavFolds = {
+  collapsedRepositories: new Set<string>(),
+  collapsedParents: new Set<string>(),
+  expandedMores: new Set<string>(),
+  toggleRepository: () => undefined,
+  toggleParent: () => undefined,
+  toggleMore: () => undefined,
+}
+
 const desktopNavStarredSession: Session = {
   id: 'desktop-nav-starred-session',
   engine: 'claude',
@@ -97,7 +106,7 @@ function withDesktopLayout(
       <div
         style={{
           display: 'flex',
-          width: 240,
+          width: 280,
           flex: 'none',
           background: 'var(--aw-bg-nav)',
         }}
@@ -112,12 +121,11 @@ function withDesktopLayout(
           needsActionCount={5}
           savedViews={[]}
           selectedSavedViewId={null}
-          workTypeNavGroups={[]}
+          sessions={[desktopNavStarredSession]}
+          folds={noNavFolds}
           onViewChange={() => undefined}
           onSelectSavedView={() => undefined}
           onDeleteSavedView={() => undefined}
-          todaySessions={[desktopNavStarredSession]}
-          onSelectToday={() => undefined}
           onSelectSession={() => undefined}
           onOpenPalette={() => undefined}
           activityCount={count}
@@ -330,12 +338,11 @@ function withPhoneNavigation(activityCount: number, activityFailed: boolean) {
           needsActionCount={3}
           savedViews={[]}
           selectedSavedViewId={null}
-          workTypeNavGroups={[{ label: 'PM', sessions: [phoneSheetPmSession] }]}
+          sessions={[phoneSheetStarredSession, phoneSheetPmSession]}
+          folds={noNavFolds}
           onViewChange={() => undefined}
           onSelectSavedView={() => undefined}
           onDeleteSavedView={() => undefined}
-          todaySessions={[phoneSheetStarredSession]}
-          onSelectToday={() => undefined}
           onSelectSession={() => undefined}
           onOpenPalette={() => undefined}
           isMobile

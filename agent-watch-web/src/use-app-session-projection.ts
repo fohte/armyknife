@@ -2,7 +2,7 @@ import { Result } from 'neverthrow'
 import type { Dispatch, SetStateAction } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import { buildBoardProjects, buildWorkTypeNavGroups } from '#board-model'
+import { buildBoardProjects } from '#board-model'
 import {
   filterInboxSessions,
   formatInboxFilterQuery,
@@ -19,7 +19,6 @@ import { useSavedInboxViews } from '#use-saved-inbox-views'
 
 type UseAppSessionProjectionOptions = {
   optimisticSessions: readonly Session[]
-  elapsedStartedAtForSession: (sessionId: string) => number | null
   nowMs: number
   inboxFilterQuery: string
   laterExpanded: boolean
@@ -50,7 +49,6 @@ function groupIdsFromSignature(signature: string) {
 
 export function useAppSessionProjection({
   optimisticSessions,
-  elapsedStartedAtForSession,
   nowMs,
   inboxFilterQuery,
   laterExpanded,
@@ -199,10 +197,6 @@ export function useAppSessionProjection({
     () => buildBoardProjects(inboxSessions),
     [inboxSessions],
   )
-  const workTypeNavGroups = useMemo(
-    () => buildWorkTypeNavGroups(inboxSessions, elapsedStartedAtForSession),
-    [elapsedStartedAtForSession, inboxSessions],
-  )
   const needsActionCount = filteredOrderedSessions.filter(
     (session) => session.category === 'needs_action',
   ).length
@@ -226,7 +220,6 @@ export function useAppSessionProjection({
     savedViews,
     inboxSort,
     projects,
-    workTypeNavGroups,
     needsActionCount,
   }
 }

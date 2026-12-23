@@ -1,28 +1,6 @@
 .saved-views-nav {
-  margin-top: 0;
-}
-
-.recent-nav {
   margin-top: 12px;
-}
-
-.recent-nav ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.today-nav ul,
-.work-type-nav ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.today-nav .session-row,
-.recent-nav .session-row,
-.work-type-nav .session-row {
-  border-radius: 0;
+  padding: 0 8px;
 }
 
 .agent-watch-nav h2 {
@@ -43,21 +21,21 @@
   overflow-y: auto;
 }
 
-.agent-watch-nav-activity {
+.agent-watch-nav-footer {
   flex: none;
-  margin: 8px 0 4px;
+  padding: 0 8px;
 }
 
-.view-switch-inbox-button {
-  position: relative;
+.agent-watch-nav[data-mobile='true'] .agent-watch-nav-footer {
+  padding: 0 16px;
 }
 
-.view-switch-inbox-failure {
-  width: 7px;
-  height: 7px;
-  flex: 0 0 7px;
-  border-radius: 50%;
-  background: var(--aw-color-error);
+.agent-watch-nav-activity {
+  margin: 8px 0;
+}
+
+.agent-watch-nav[data-mobile='true'] .agent-watch-nav-activity {
+  margin-bottom: 4px;
 }
 
 .saved-views-nav ul {
@@ -145,10 +123,6 @@
 .saved-view-delete:hover {
   background: var(--aw-border-control);
   color: var(--aw-text-primary);
-}
-
-.work-type-nav {
-  margin-top: 12px;
 }
 
 .agent-watch-command {

@@ -48,17 +48,18 @@ function createNavigation(sessionCount: number, waiting = false) {
         },
       ]}
       selectedSavedViewId={null}
-      workTypeNavGroups={[
-        {
-          label: 'PM',
-          sessions,
-        },
-      ]}
+      sessions={sessions}
+      folds={{
+        collapsedRepositories: new Set<string>(),
+        collapsedParents: new Set<string>(),
+        expandedMores: new Set<string>(),
+        toggleRepository: () => undefined,
+        toggleParent: () => undefined,
+        toggleMore: () => undefined,
+      }}
       onViewChange={() => undefined}
       onSelectSavedView={() => undefined}
       onDeleteSavedView={() => undefined}
-      todaySessions={[]}
-      onSelectToday={() => undefined}
       onSelectSession={() => undefined}
       onOpenPalette={() => undefined}
     />
