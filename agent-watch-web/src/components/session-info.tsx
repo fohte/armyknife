@@ -1,6 +1,13 @@
 import '#components/session-info.css'
 
-import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react'
 
 import { RunningTasksPanel } from '#components/running-tasks-panel'
 import { SessionTasksPanel } from '#components/session-tasks-panel'
@@ -48,12 +55,26 @@ export function SessionInfo({
     tasks.length === 0 &&
     tree === null
 
+  const [hasPullRequestList, setHasPullRequestList] = useState(false)
+  const attachPullRequestList = useCallback(
+    (target: HTMLDivElement | null) => {
+      setHasPullRequestList(target !== null)
+      onPullRequestListTarget(target)
+    },
+    [onPullRequestListTarget],
+  )
+  // The pull request rows arrive one render after their target is attached, and
+  // scrolling before that leaves Tasks pushed down by them.
+  const awaitsPullRequestRows = pullRequestCount > 0 && !hasPullRequestList
+
   // tasks.length reruns this once the Tasks section, absent until then, appears.
   useEffect(() => {
-    if (!revealTasks || tasksRef.current === null) return
+    if (!revealTasks || awaitsPullRequestRows || tasksRef.current === null) {
+      return
+    }
     tasksRef.current.scrollIntoView({ block: 'start' })
     onTasksRevealed?.()
-  }, [onTasksRevealed, revealTasks, tasks.length])
+  }, [awaitsPullRequestRows, onTasksRevealed, revealTasks, tasks.length])
 
   return (
     <aside
@@ -67,7 +88,7 @@ export function SessionInfo({
       ) : null}
       {pullRequestCount > 0 ? (
         <SessionInfoSection title="Pull requests" count={pullRequestCount}>
-          <div ref={onPullRequestListTarget} />
+          <div ref={attachPullRequestList} />
         </SessionInfoSection>
       ) : null}
       {backgroundTasks.length > 0 ? (

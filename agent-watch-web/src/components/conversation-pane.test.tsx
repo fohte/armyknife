@@ -2109,6 +2109,15 @@ it.each([
       ...session,
       task: primaryTask,
       tasks: [primaryTask, secondaryTask],
+      pullRequest: {
+        number: 42,
+        state: 'Open',
+        owner: 'example-org',
+        repo: 'example-project',
+        ciState: 'Successful',
+        headSha: 'fixture-head-sha',
+        isCurrentBranch: true,
+      },
     }
     vi.stubGlobal(
       'fetch',
@@ -2147,6 +2156,18 @@ it.each([
       )
     }
 
+    // The rows above Tasks must be in place by the time it is scrolled to.
+    const scrolls: { section: string; pullRequestRows: number }[] = []
+    vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (
+      this: Element,
+    ) {
+      if (!this.classList.contains('session-info-section')) return
+      scrolls.push({
+        section: this.querySelector('h2')?.textContent.trim() ?? '',
+        pullRequestRows: container.querySelectorAll('.session-pr-rows li')
+          .length,
+      })
+    })
     root = createRoot(container)
     act(() => root?.render(<TaskPanelHarness />))
     const headerCount = await waitForState(
@@ -2171,12 +2192,14 @@ it.each([
       taskCount: container.querySelectorAll('.session-tasks-panel-list li')
         .length,
       headerPopover: document.body.querySelector('.session-task-links-menu'),
+      scrolls,
     })
     expect(snapshot()).toEqual({
       count: '+1',
-      sections: ['Running 1', 'Tasks 2'],
+      sections: ['Pull requests 1', 'Running 1', 'Tasks 2'],
       taskCount: 2,
       headerPopover: null,
+      scrolls: [{ section: 'Tasks 2', pullRequestRows: 1 }],
     })
   },
 )
