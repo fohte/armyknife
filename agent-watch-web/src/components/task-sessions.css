@@ -16,15 +16,12 @@
   color: var(--aw-text-muted);
 }
 
+/* The side margins cancel the section's padding, so that rows reach the card's
+   edges. */
 .task-sessions ul {
-  margin: 0;
+  margin: 0 -12px;
   padding: 0;
   list-style: none;
-}
-
-/* Cancels the section's padding, so that rows reach the card's edges. */
-.task-sessions li {
-  margin: 0 -12px;
 }
 
 .task-sessions li + li {
