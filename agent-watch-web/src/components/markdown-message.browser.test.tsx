@@ -1043,7 +1043,9 @@ it('confirms the cwd before execution and shows the returned status', async () =
         timedOut: false,
       }),
     )
-    await new Promise((resolve) => window.setTimeout(resolve, 0))
+    await vi.waitFor(() => {
+      expect(onCommandExecuted).toHaveBeenCalled()
+    })
   })
 
   const getSnapshot = () => ({
