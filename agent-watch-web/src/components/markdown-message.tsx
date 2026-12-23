@@ -173,6 +173,10 @@ const MarkdownCode: NonNullable<Components['code']> = ({ node, ...props }) => {
   const asWritten = useContext(ReferencesAsWritten)
   if (node?.tagName !== 'code') return props.children
   const { className, children, ...codeProps } = props
+  // Code from the label of a link that a reference has taken apart.
+  if (node.properties['data-plain'] !== undefined) {
+    return <code className={className}>{children}</code>
+  }
   const text = typeof children === 'string' ? children : null
   const language = className?.match(/(?:^|\s)language-([\w-]+)/)?.[1]
   const fileReference =
@@ -376,8 +380,9 @@ export const MarkdownMessage = memo(function MarkdownMessage({
           remarkGfm,
           remarkMarkdownDetails,
           remarkHtmlBreaks,
-          remarkReferenceLinks,
+          // Before the references, which read the URL of a link.
           remarkTrimNonAsciiAutolinks,
+          remarkReferenceLinks,
         ]}
         rehypePlugins={
           highlightedLines === undefined || highlightedLines === null
