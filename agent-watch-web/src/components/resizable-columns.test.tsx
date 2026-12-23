@@ -1,4 +1,4 @@
-import { act } from 'react'
+import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -79,38 +79,41 @@ it('restores the stored width and saves keyboard resizing', () => {
   })
 })
 
-it('marks the first pane as collapsed without removing the second pane', () => {
+it('keeps the second pane mounted while the first pane is missing', () => {
   root = createRoot(container)
-  act(() => {
-    root?.render(
-      <ResizableColumns
-        first={<div>First pane</div>}
-        second={<div>Second pane</div>}
-        firstCollapsed
-        storageKey={null}
-        firstSize={400}
-        firstMinSize={240}
-        secondMinSize={320}
-        label="Resize first and second panes"
-      />,
-    )
-  })
+  const renderWithFirst = (first: ReactNode) => {
+    act(() => {
+      root?.render(
+        <ResizableColumns
+          first={first}
+          second={<div>Second pane</div>}
+          storageKey={null}
+          firstSize={400}
+          firstMinSize={240}
+          secondMinSize={320}
+          label="Resize first and second panes"
+        />,
+      )
+    })
+  }
+  renderWithFirst(<div>First pane</div>)
+  const secondPane = container.querySelector('.resizable-columns-second-pane')
+
+  renderWithFirst(null)
 
   const snapshot = () => ({
-    collapsed: container
-      .querySelector('.resizable-columns')
-      ?.getAttribute('data-first-collapsed'),
-    first: container.querySelector('.resizable-columns-first-pane')
-      ?.textContent,
-    second: container.querySelector('.resizable-columns-second-pane')
-      ?.textContent,
-    separatorCount: container.querySelectorAll('[role="separator"]').length,
+    firstPanes: container.querySelectorAll('.resizable-columns-first-pane')
+      .length,
+    separators: container.querySelectorAll('[role="separator"]').length,
+    second: secondPane?.textContent,
+    secondKept:
+      container.querySelector('.resizable-columns-second-pane') === secondPane,
   })
   expect(snapshot()).toEqual({
-    collapsed: 'true',
-    first: 'First pane',
+    firstPanes: 0,
+    separators: 0,
     second: 'Second pane',
-    separatorCount: 1,
+    secondKept: true,
   })
 })
 

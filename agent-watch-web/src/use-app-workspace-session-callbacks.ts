@@ -1,19 +1,19 @@
 import { useCallback, useRef } from 'react'
 
 type SessionSelection = {
-  newSessionMode: 'form' | 'palette' | null
+  isMobile: boolean
   setSelectedInboxRow: (row: {
     sessionId: string
     groupId: string | null
   }) => void
-  switchFromNewSessionToSession: (id: string, openConversation: boolean) => void
+  selectSession: (id: string) => void
   openConversation: (id: string) => void
 }
 
 export function useAppWorkspaceSessionCallbacks({
-  newSessionMode,
+  isMobile,
   setSelectedInboxRow,
-  switchFromNewSessionToSession,
+  selectSession,
   openConversation,
 }: SessionSelection) {
   const selectRef = useRef<(id: string, groupId: string | null) => void>(
@@ -21,11 +21,10 @@ export function useAppWorkspaceSessionCallbacks({
   )
   selectRef.current = (id, groupId) => {
     setSelectedInboxRow({ sessionId: id, groupId })
-    if (newSessionMode === 'form') {
-      switchFromNewSessionToSession(id, true)
-      return
-    }
-    openConversation(id)
+    // A phone shows one screen at a time; a desktop keeps the list beside the
+    // conversation.
+    if (isMobile) openConversation(id)
+    else selectSession(id)
   }
   return useCallback((id: string, groupId: string | null = null) => {
     selectRef.current(id, groupId)

@@ -125,7 +125,8 @@ it('shows session details on hover', async () => {
   })
   expect(getActual()).toEqual({
     linkClass: 'reference-link',
-    linkHref: '?session=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    linkHref:
+      '?session=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa&screen=conversation',
     linkText: 'sample-session',
     stateColor: 'var(--aw-color-warning)',
     card: expectedCardText,
@@ -316,7 +317,8 @@ it('opens the session when clicked while the card is visible', async () => {
     selectedIds: onSelectSession.mock.calls.map(([id]) => id),
   })
   expect(getActual()).toEqual({
-    linkHref: '?session=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    linkHref:
+      '?session=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa&screen=conversation',
     card: expectedCardText,
     selectedIds: [linkedSession.id],
   })

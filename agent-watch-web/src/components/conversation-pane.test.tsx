@@ -2779,7 +2779,7 @@ it('provides session links to cards through the conversation pane context', asyn
     selectedSessions: onSelectSession.mock.calls.map(([id]) => id),
   })
   expect(getActual()).toEqual({
-    href: `?session=${linkedSession.id}`,
+    href: `?session=${linkedSession.id}&screen=conversation`,
     selectedSessions: [linkedSession.id],
   })
 })
@@ -8661,9 +8661,9 @@ it('links known session IDs in user, rich user, and assistant messages', () => {
       'chat-assistant-message',
     ],
     linkHrefs: [
-      `?session=${linkedSession.id}`,
-      `?session=${linkedSession.id}`,
-      `?session=${linkedSession.id}`,
+      `?session=${linkedSession.id}&screen=conversation`,
+      `?session=${linkedSession.id}&screen=conversation`,
+      `?session=${linkedSession.id}&screen=conversation`,
     ],
     selectedIds: [linkedSession.id, linkedSession.id, linkedSession.id],
   }
@@ -8910,7 +8910,7 @@ it('shows peer images and supports keyboard navigation', () => {
     selectedIds: onSelectSession.mock.calls.map(([id]) => id),
   })
   const expected = {
-    sessionLinkHref: `?session=${linkedSession.id}`,
+    sessionLinkHref: `?session=${linkedSession.id}&screen=conversation`,
     items: [
       {
         className: 'chat-peer-message chat-peer-message-to',

@@ -226,15 +226,15 @@ it('links session IDs in question prompts, choice labels, and descriptions', () 
     links: [
       {
         text: linkedSession.title,
-        href: `?session=${linkedSessionId}`,
+        href: `?session=${linkedSessionId}&screen=conversation`,
       },
       {
         text: linkedSession.title,
-        href: `?session=${linkedSessionId}`,
+        href: `?session=${linkedSessionId}&screen=conversation`,
       },
       {
         text: linkedSession.title,
-        href: `?session=${linkedSessionId}`,
+        href: `?session=${linkedSessionId}&screen=conversation`,
       },
     ],
     selectedSessions: [linkedSessionId, linkedSessionId, linkedSessionId],

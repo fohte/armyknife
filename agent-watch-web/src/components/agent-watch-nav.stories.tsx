@@ -58,8 +58,6 @@ const meta = {
     onSelectSession: () => undefined,
     onOpenPalette: () => undefined,
     onNewSession: () => undefined,
-    inboxCollapsed: false,
-    onToggleInbox: () => undefined,
   },
   decorators: [
     (StoryComponent) => (
@@ -88,7 +86,13 @@ const withFullHeightPhoneDrawer = (StoryComponent: ComponentType) => (
 )
 
 export const InboxIsSelected: Story = {
-  name: 'Inbox is selected above the sessions, with the open one shaded',
+  name: 'Inbox is selected and no session row is shaded',
+  args: { openSession: undefined },
+}
+
+export const NothingIsSelected: Story = {
+  name: 'Neither Inbox nor Board is selected, with the open session shaded',
+  args: { activeView: 'none' },
 }
 
 export const BoardIsSelected: Story = {
@@ -126,9 +130,4 @@ export const PhoneDrawerShowsFailedActivity: Story = {
   },
   parameters: { layout: 'fullscreen' },
   decorators: [withFullHeightPhoneDrawer],
-}
-
-export const InboxIsCollapsed: Story = {
-  name: 'The Inbox toggle is highlighted while the Inbox is collapsed',
-  args: { inboxCollapsed: true },
 }

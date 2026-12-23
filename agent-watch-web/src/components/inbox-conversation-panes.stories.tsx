@@ -209,6 +209,19 @@ export const IPhoneShowsTheInboxBeforeSelection: Story = {
   ],
 }
 
+export const ConversationTakesTheFullWidth: Story = {
+  name: 'The conversation takes the full width without the inbox list',
+  args: { inboxHidden: true },
+}
+
+export const FullWidthConversationShowsAnError: Story = {
+  name: 'A full-width conversation shows the error above it',
+  args: {
+    inboxHidden: true,
+    inboxProps: { ...inboxProps, error: 'The session feed disconnected.' },
+  },
+}
+
 export const DesktopShowsTheInboxBeforeSelection: Story = {
   name: 'The desktop shows the inbox before a conversation is selected',
   args: {

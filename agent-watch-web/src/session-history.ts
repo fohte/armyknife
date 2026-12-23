@@ -17,6 +17,28 @@ const sessionHistoryKey = 'agentWatchSessionHistory'
 type StateUpdate =
   SessionHistoryState | ((current: SessionHistoryState) => SessionHistoryState)
 
+// Whether the Inbox view gives the whole width to something else on a desktop.
+export function isInboxListHidden({
+  conversationOpen,
+  newSessionMode,
+}: Pick<SessionHistoryState, 'conversationOpen' | 'newSessionMode'>) {
+  return conversationOpen || newSessionMode === 'form'
+}
+
+// Leaves a full-width conversation or new session form for the view itself.
+export function switchView(
+  current: SessionHistoryState,
+  view: SessionView,
+): SessionHistoryState {
+  return {
+    ...current,
+    view,
+    messageId: null,
+    conversationOpen: false,
+    newSessionMode: null,
+  }
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -222,21 +244,6 @@ export function useSessionHistory() {
     navigate((current) => ({ ...current, newSessionMode: null }), 'replace')
   }, [navigate])
 
-  const replaceNewSessionWithSession = useCallback(
-    (sessionId: string, conversationOpen: boolean) => {
-      navigate(
-        (current) => ({
-          ...current,
-          selectedId: sessionId,
-          conversationOpen,
-          newSessionMode: null,
-        }),
-        'replace',
-      )
-    },
-    [navigate],
-  )
-
   return {
     ...state,
     linkedMessageRequestId,
@@ -245,6 +252,5 @@ export function useSessionHistory() {
     clearLinkedMessage,
     navigate,
     navigateToMessage,
-    replaceNewSessionWithSession,
   }
 }

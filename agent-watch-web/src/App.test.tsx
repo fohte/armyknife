@@ -617,7 +617,7 @@ it('shows the cached conversation after switching to the Board and back', async 
 })
 
 it.each(openSessionCases)(
-  'opens $target in Inbox with $activation activation',
+  'opens $target without the Inbox list with $activation activation',
   async ({ selector, expectedTitle, activation }) => {
     renderApp()
     publishSessions({
@@ -642,15 +642,290 @@ it.each(openSessionCases)(
 
     const snapshot = () => ({
       activeView: readActiveView(),
-      selectedTitle: readSelectedTitle(),
+      inboxList: container.querySelector('.inbox-view') !== null,
+      title: readConversationTitle(),
     })
 
     expect(snapshot()).toEqual({
-      activeView: 'Inbox',
-      selectedTitle: expectedTitle,
+      activeView: '',
+      inboxList: false,
+      title: expectedTitle,
     })
   },
 )
+
+function readDesktopScreen() {
+  return {
+    activeView: readActiveView(),
+    inboxList: container.querySelector('.inbox-view') !== null,
+    conversationTitle: readConversationTitle(),
+    shadedRows: Array.from(
+      container.querySelectorAll('.nav-session-row.is-open .nav-row-title'),
+      (title) => title.textContent,
+    ),
+  }
+}
+
+it('keeps the reply draft while moving between a full-width conversation and the Inbox', async () => {
+  mockComposerActions(true)
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [session('session-a', 'First session')],
+  })
+  await waitForComposerActions()
+  const reply = container.querySelector<HTMLTextAreaElement>(
+    '.conversation-composer textarea',
+  )
+  if (reply === null) throw new Error('Reply field was not rendered')
+  await act(async () => {
+    await userEvent.fill(reply, 'Retry the sample job')
+  })
+
+  clickButton('.repository-nav .nav-row-button:has([title="First session"])')
+  const fullWidth = readDesktopScreen()
+  clickButton('.view-switch-button')
+
+  const snapshot = () => ({
+    fullWidth,
+    inbox: readDesktopScreen(),
+    draft: container.querySelector<HTMLTextAreaElement>(
+      '.conversation-composer textarea',
+    )?.value,
+  })
+  expect(snapshot()).toEqual({
+    fullWidth: {
+      activeView: '',
+      inboxList: false,
+      conversationTitle: 'First session',
+      shadedRows: ['First session'],
+    },
+    inbox: {
+      activeView: 'Inbox',
+      inboxList: true,
+      conversationTitle: 'First session',
+      shadedRows: [],
+    },
+    draft: 'Retry the sample job',
+  })
+})
+
+it('ignores j and k while the conversation takes the full width', () => {
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      session('session-a', 'First session'),
+      session('session-b', 'Second session'),
+    ],
+  })
+  clickButton('.repository-nav .nav-row-button:has([title="First session"])')
+
+  const events: KeyboardEvent[] = []
+  act(() => {
+    events.push(dispatchKey(window, 'j'))
+    events.push(dispatchKey(window, 'k'))
+  })
+
+  const snapshot = () => ({
+    prevented: events.map((event) => event.defaultPrevented),
+    title: readConversationTitle(),
+    url: window.location.search,
+  })
+  expect(snapshot()).toEqual({
+    prevented: [false, false],
+    title: 'First session',
+    url: '?session=session-a&screen=conversation',
+  })
+})
+
+it('ignores session shortcuts on the new-session screen', async () => {
+  vi.stubGlobal('fetch', createSessionLaunchFetcher(mockPendingResponse()))
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      session('session-a', 'First session'),
+      session('session-b', 'Second session'),
+    ],
+  })
+  clickButton('[aria-label="New session"]')
+  await waitForDirectoryResults()
+  const form = readDesktopScreen()
+
+  const events: KeyboardEvent[] = []
+  act(() => {
+    events.push(dispatchKey(window, 'j'))
+    events.push(dispatchKey(window, 'k'))
+    events.push(dispatchKey(window, 'l'))
+    events.push(dispatchKey(window, 'e'))
+    events.push(dispatchKey(window, '.', { metaKey: true }))
+  })
+
+  const snapshot = () => ({
+    form,
+    prevented: events.map((event) => event.defaultPrevented),
+  })
+  expect(snapshot()).toEqual({
+    form: {
+      activeView: '',
+      inboxList: false,
+      conversationTitle: null,
+      shadedRows: [],
+    },
+    prevented: [false, false, false, false, false],
+  })
+})
+
+it('returns to the Inbox list from the new-session screen', async () => {
+  vi.stubGlobal('fetch', createSessionLaunchFetcher(mockPendingResponse()))
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [session('session-a', 'First session')],
+  })
+  clickButton('[aria-label="New session"]')
+  await waitForDirectoryResults()
+
+  clickButton('.view-switch-button')
+
+  const snapshot = () => ({
+    form: container.querySelector('.new-session-view') !== null,
+    screen: readDesktopScreen(),
+  })
+  expect(snapshot()).toEqual({
+    form: false,
+    screen: {
+      activeView: 'Inbox',
+      inboxList: true,
+      conversationTitle: 'First session',
+      shadedRows: [],
+    },
+  })
+})
+
+it('opens the session info and the Later menu over a full-width conversation', async () => {
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(mockSessionActionFetch))
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [session('session-a', 'First session')],
+  })
+  clickButton('.repository-nav .nav-row-button:has([title="First session"])')
+
+  const events: KeyboardEvent[] = []
+  await act(async () => {
+    events.push(dispatchKey(window, '.', { metaKey: true }))
+    events.push(dispatchKey(window, 'l'))
+    await flushAsyncState()
+  })
+
+  const snapshot = () => ({
+    prevented: events.map((event) => event.defaultPrevented),
+    sessionInfo: container.querySelector('.session-info') !== null,
+    laterMenu: document.querySelector('.later-menu') !== null,
+  })
+  expect(snapshot()).toEqual({
+    prevented: [true, true],
+    sessionInfo: true,
+    laterMenu: true,
+  })
+})
+
+it.each([
+  { where: 'a full-width conversation', showList: false, handled: true },
+  { where: 'the Inbox list', showList: true, handled: false },
+])(
+  'lets E close a session the Inbox filter leaves out on $where: $handled',
+  async ({ showList, handled }) => {
+    renderApp()
+    publishSessions({
+      revision: 1,
+      sessions: [
+        session('session-a', 'First session'),
+        session(
+          'session-b',
+          'Worker project session',
+          'needs_action',
+          8,
+          'worker',
+        ),
+      ],
+    })
+    clickButton('.inbox-filter-open')
+    const filterInput = container.querySelector<HTMLInputElement>(
+      '[aria-label="Inbox filter query"]',
+    )
+    if (filterInput === null) throw new Error('Expected the Inbox filter input')
+    await act(async () => {
+      await userEvent.fill(filterInput, 'project:worker')
+      await userEvent.keyboard('{Enter}')
+    })
+    clickButton('.repository-nav .nav-row-button:has([title="First session"])')
+    if (showList) clickButton('.view-switch-button')
+
+    const events: KeyboardEvent[] = []
+    act(() => {
+      events.push(dispatchKey(window, 'e'))
+    })
+
+    const snapshot = () => ({
+      title: readConversationTitle(),
+      prevented: events.map((event) => event.defaultPrevented),
+      confirming:
+        document.querySelector('.session-close-confirmation') !== null,
+    })
+    expect(snapshot()).toEqual({
+      title: 'First session',
+      prevented: [handled],
+      confirming: handled,
+    })
+  },
+)
+
+it('returns to the Inbox list when the full-width session leaves the list', () => {
+  window.history.replaceState(
+    null,
+    '',
+    '/?session=session-a&screen=conversation',
+  )
+  renderApp()
+  const whileLoading = container.querySelector('.inbox-view') !== null
+  publishSessions({
+    revision: 1,
+    sessions: [
+      session('session-a', 'First session'),
+      session('session-b', 'Second session'),
+    ],
+  })
+  const loaded = readDesktopScreen()
+
+  publishSessions({
+    revision: 2,
+    sessions: [session('session-b', 'Second session')],
+  })
+
+  const snapshot = () => ({
+    whileLoading,
+    loaded,
+    closed: readDesktopScreen(),
+  })
+  expect(snapshot()).toEqual({
+    whileLoading: false,
+    loaded: {
+      activeView: '',
+      inboxList: false,
+      conversationTitle: 'First session',
+      shadedRows: ['First session'],
+    },
+    closed: {
+      activeView: 'Inbox',
+      inboxList: true,
+      conversationTitle: 'Second session',
+      shadedRows: [],
+    },
+  })
+})
 
 it('shows configured work-type sessions within the needs-action group', () => {
   setPlatform('MacIntel')
@@ -711,7 +986,7 @@ it('opens a Later session from Nav while Later is collapsed', () => {
       ?.click()
   })
 
-  expect(readSelectedTitle()).toBe('Defer a report')
+  expect(readConversationTitle()).toBe('Defer a report')
 })
 
 const laterPresetTimes = {
@@ -908,6 +1183,10 @@ function readSelectedTitle() {
       '[data-session-row][aria-current="true"] .session-title',
     )?.textContent ?? null
   )
+}
+
+function readConversationTitle() {
+  return container.querySelector('.conversation-pane h1')?.textContent ?? null
 }
 
 function readSessionTitles() {
@@ -1482,10 +1761,10 @@ it('restores the previous session with browser back and forward', async () => {
 
   expect(snapshot()).toEqual({
     previousSession: 'First session',
-    previousSessionUrl: '?session=session-a&screen=conversation',
+    previousSessionUrl: '?session=session-a',
     forwardedSession: 'Second session',
     forwardedUrl: secondSessionUrl,
-    secondSessionUrl: '?session=session-b&screen=conversation',
+    secondSessionUrl: '?session=session-b',
   })
 })
 
@@ -1496,10 +1775,14 @@ it('replaces the session URL while moving with j and k', async () => {
     sessions: [
       session('session-a', 'First session'),
       session('session-b', 'Second session'),
+      session('session-c', 'Third session'),
     ],
   })
+  // Pushes a history entry, so that Back shows whether j and k pushed more.
   act(() => {
-    container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
+    container
+      .querySelectorAll<HTMLButtonElement>('[data-session-row]')[1]
+      ?.click()
   })
   act(() => {
     dispatchKey(window, 'j')
@@ -1523,8 +1806,8 @@ it('replaces the session URL while moving with j and k', async () => {
   })
 
   expect(snapshot()).toEqual({
-    movedForwardUrl: '?session=session-b&screen=conversation',
-    movedSessionUrl: '?session=session-b&screen=conversation',
+    movedForwardUrl: '?session=session-c',
+    movedSessionUrl: '?session=session-c',
     selectedTitle: 'First session',
     returnedUrl: '?session=session-a',
   })
@@ -3514,6 +3797,7 @@ it('keeps the crit tab available on mobile without changing the desktop layout',
   act(() => {
     setMobileViewport(true)
   })
+  clickButton('[data-session-row]')
   clickButton('#session-view-tab-crit')
 
   const snapshot = () => ({
@@ -3599,10 +3883,6 @@ it('keeps the Inbox open while the session info is shown', () => {
   act(() => {
     container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
   })
-  const inboxCollapsed = () =>
-    container.querySelector(
-      '.resizable-columns[data-first-collapsed="true"]',
-    ) !== null
   const dots = container.querySelector<HTMLButtonElement>('.session-info-dots')
 
   act(() => {
@@ -3610,7 +3890,7 @@ it('keeps the Inbox open while the session info is shown', () => {
     dots?.click()
   })
   const open = {
-    inboxCollapsed: inboxCollapsed(),
+    inboxList: container.querySelector('.inbox-view') !== null,
     focused: document.activeElement?.className,
   }
   act(() => {
@@ -3625,7 +3905,7 @@ it('keeps the Inbox open while the session info is shown', () => {
     },
   })
   expect(snapshot()).toEqual({
-    open: { inboxCollapsed: false, focused: 'session-info' },
+    open: { inboxList: true, focused: 'session-info' },
     closed: { column: false, focusReturned: true },
   })
 })
@@ -3663,7 +3943,7 @@ it('closes the session info when the view switches to the Board', () => {
   })
 })
 
-it('toggles the Inbox and session info by keyboard while keeping j and k navigation', () => {
+it('opens the session info by keyboard after moving with j', () => {
   renderApp()
   publishSessions({
     revision: 1,
@@ -3681,11 +3961,9 @@ it('toggles the Inbox and session info by keyboard while keeping j and k navigat
     container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
   })
 
-  let collapseEvent: KeyboardEvent | undefined
   let moveEvent: KeyboardEvent | undefined
   let panelEvent: KeyboardEvent | undefined
   act(() => {
-    collapseEvent = dispatchKey(window, '[')
     moveEvent = dispatchKey(window, 'j')
   })
   const afterMove = readSelectedTitle()
@@ -3696,27 +3974,18 @@ it('toggles the Inbox and session info by keyboard while keeping j and k navigat
 
   const snapshot = () => ({
     afterMove,
-    inboxCollapsed:
-      container.querySelector(
-        '.resizable-columns[data-first-collapsed="true"]',
-      ) !== null,
     panelOpen: container
       .querySelector('.session-info-dots')
       ?.getAttribute('aria-expanded'),
     focusMovedToColumn:
       document.activeElement === container.querySelector('.session-info'),
-    prevented: [
-      collapseEvent?.defaultPrevented,
-      moveEvent?.defaultPrevented,
-      panelEvent?.defaultPrevented,
-    ],
+    prevented: [moveEvent?.defaultPrevented, panelEvent?.defaultPrevented],
   })
   expect(snapshot()).toEqual({
     afterMove: 'Next session',
-    inboxCollapsed: true,
     panelOpen: 'true',
     focusMovedToColumn: true,
-    prevented: [true, true, true],
+    prevented: [true, true],
   })
 })
 
@@ -4568,14 +4837,11 @@ it.each(['Inbox', 'Board'] as const)(
         container.querySelector<HTMLDialogElement>(
           '[aria-label="Mobile navigation"]',
         )?.open ?? false,
-      inboxToggle:
-        container.querySelector('[aria-label="Hide Inbox"]') !== null,
       shortcutLabel: container.querySelector('.agent-watch-command-key span')
         ?.textContent,
     })
     expect(snapshot()).toEqual({
       drawerOpen: true,
-      inboxToggle: false,
       shortcutLabel: undefined,
     })
   },
@@ -4801,7 +5067,7 @@ it('keeps Inbox filters out of the command palette', async () => {
   ).toEqual('No results found')
 })
 
-it('opens a session in the Inbox when selected from the palette on Board', async () => {
+it('opens a session full width when selected from the palette on Board', async () => {
   setPlatform('MacIntel')
   renderApp()
   publishSessions({
@@ -4824,10 +5090,10 @@ it('opens a session in the Inbox when selected from the palette on Board', async
 
   const snapshot = () => ({
     view: readActiveView(),
-    title: readSelectedTitle(),
+    title: readConversationTitle(),
   })
   expect(snapshot()).toEqual({
-    view: 'Inbox',
+    view: '',
     title: 'Distinctive review session',
   })
 })
@@ -5070,7 +5336,7 @@ it('opens an existing conversation after selecting it from the open new-session 
   })
   clickButton('[aria-label="New session"]')
   await waitForDirectoryResults()
-  clickButton('[data-session-row]')
+  clickButton('.repository-nav .nav-row-button:has([title="Existing session"])')
   await waitForComposerActions()
 
   const textarea = container.querySelector<HTMLTextAreaElement>(
@@ -5079,7 +5345,7 @@ it('opens an existing conversation after selecting it from the open new-session 
   const snapshot = () => ({
     newSessionFormOpen: container.querySelector('.new-session-view') !== null,
     conversationOpen: container.querySelector('.conversation-pane') !== null,
-    selectedTitle: readSelectedTitle(),
+    selectedTitle: readConversationTitle(),
     replyFocused: document.activeElement === textarea,
   })
   expect(snapshot()).toEqual({
@@ -5119,7 +5385,7 @@ it('opens the session when its launch ID appears in the feed', async () => {
   const launchedSession = {
     newSessionFormOpen: container.querySelector('.new-session-view') !== null,
     storedDraft: window.localStorage.getItem(NEW_SESSION_DRAFT_STORAGE_KEY),
-    selectedTitle: readSelectedTitle(),
+    selectedTitle: readConversationTitle(),
     selectedId: new URLSearchParams(window.location.search).get('session'),
     toasts: Array.from(
       container.querySelectorAll(
@@ -5136,7 +5402,7 @@ it('opens the session when its launch ID appears in the feed', async () => {
   const snapshot = () => ({
     launchedSession,
     returnedToPreviousSession: {
-      selectedTitle: readSelectedTitle(),
+      selectedTitle: readConversationTitle(),
       url: window.location.search,
     },
   })
@@ -5231,7 +5497,7 @@ it('restores a draft after switching to another session', async () => {
   await act(async () => {
     await userEvent.type(messageInput, 'Switch back to this draft.')
   })
-  clickButton('[data-session-row]')
+  clickButton('.repository-nav .nav-row-button:has([title="Previous session"])')
   clickButton('[aria-label="New session"]')
 
   const restoredTime = readNewSessionDraftTime()
@@ -5356,7 +5622,7 @@ it('opens a launch when its feed entry arrives before the POST response', async 
   const afterResponse = () => ({
     formOpen: container.querySelector('.new-session-view') !== null,
     conversationOpen: container.querySelector('.conversation-pane') !== null,
-    selectedTitle: readSelectedTitle(),
+    selectedTitle: readConversationTitle(),
     toasts: Array.from(
       container.querySelectorAll(
         '.async-action-toast-stack .async-action-item',
@@ -5399,7 +5665,7 @@ it('opens a launched session from a new-session palette on the Board', async () 
   const snapshot = () => ({
     view: readActiveView(),
     pickerOpen: container.querySelector('.new-session-picker') !== null,
-    selectedTitle: readSelectedTitle(),
+    selectedTitle: readConversationTitle(),
     selectedId: new URLSearchParams(window.location.search).get('session'),
     toasts: Array.from(
       container.querySelectorAll(
@@ -5409,7 +5675,7 @@ it('opens a launched session from a new-session palette on the Board', async () 
     ),
   })
   expect(snapshot()).toEqual({
-    view: 'Inbox',
+    view: '',
     pickerOpen: false,
     selectedTitle: 'Created session',
     selectedId: 'session-launched',
@@ -5451,7 +5717,9 @@ it.each([
         await changeHistory('back')
       })
     } else {
-      clickButton('[data-session-row]')
+      clickButton(
+        '.repository-nav .nav-row-button:has([title="Previous session"])',
+      )
       await waitForComposerActions()
     }
     publishSessions({
@@ -5468,7 +5736,7 @@ it.each([
       await flushAsyncState()
     })
     const selectionSnapshot = () => ({
-      selectedTitle: readSelectedTitle(),
+      selectedTitle: readConversationTitle(),
       selectedId: new URLSearchParams(window.location.search).get('session'),
     })
     expect(selectionSnapshot()).toEqual({
@@ -5504,7 +5772,7 @@ it.each([
     })
     const snapshot = () => ({
       newSessionFormOpen: container.querySelector('.new-session-view') !== null,
-      selectedTitle: readSelectedTitle(),
+      selectedTitle: readConversationTitle(),
       selectedId: new URLSearchParams(window.location.search).get('session'),
       activityOpen: container.querySelector('[aria-label="Activity"]') !== null,
     })
@@ -5894,7 +6162,7 @@ it('shows a background launch failure and retries the POST', async () => {
 })
 
 it.each([
-  ['desktop', false, '?session=session%2Fpalette'],
+  ['desktop', false, '?session=session%2Fpalette&screen=conversation'],
   ['mobile', true, '?session=session%2Fpalette&screen=conversation'],
 ] as const)(
   'opens a session beside on %s without navigating the current tab',
@@ -10373,7 +10641,7 @@ it('focuses the reply field after opening a Board session', async () => {
     activeView: readActiveView(),
     focused: document.activeElement === textarea,
   })
-  expect(snapshot()).toEqual({ activeView: 'Inbox', focused: true })
+  expect(snapshot()).toEqual({ activeView: '', focused: true })
 })
 
 it('does not move reply focus when navigating with j and k', async () => {
@@ -10628,7 +10896,6 @@ it('ignores shortcuts from input fields and events with modifiers', () => {
     events.push(dispatchKey(textarea, 'i'))
     events.push(dispatchKey(select, 'i'))
     events.push(dispatchKey(editable, 'i'))
-    events.push(dispatchKey(input, '['))
     events.push(dispatchKey(input, '.', { metaKey: true }))
     events.push(dispatchKey(window, 'j', { altKey: true }))
     events.push(dispatchKey(window, 'j', { ctrlKey: true }))
@@ -10646,7 +10913,6 @@ it('ignores shortcuts from input fields and events with modifiers', () => {
     selectedTitle: 'First session',
     textareaValue: 'Keep this draft',
     defaultPrevented: [
-      false,
       false,
       false,
       false,
@@ -11172,7 +11438,7 @@ it('opens a known session ID from a conversation message', async () => {
     '.conversation-composer textarea',
   )
   const snapshot = () => ({
-    selectedTitle: readSelectedTitle(),
+    selectedTitle: readConversationTitle(),
     url: window.location.search,
     replyFocused: document.activeElement === textarea,
     replyEnabled: textarea?.disabled === false,
@@ -11185,7 +11451,7 @@ it('opens a known session ID from a conversation message', async () => {
   })
   expect(snapshot()).toEqual({
     selectedTitle: 'Linked session',
-    url: `?session=${linkedId}`,
+    url: `?session=${linkedId}&screen=conversation`,
     replyFocused: true,
     replyEnabled: true,
     actionsSettled: 'true',
@@ -11393,7 +11659,7 @@ const currentSessions = () => ({
   sessions: [session('session-a', 'Current session')],
 })
 
-it('opens a closed session named in the URL without listing it', async () => {
+it('opens a closed session named in the URL full width', async () => {
   window.history.replaceState(null, '', `?session=${closedSessionId}`)
   mockReferencedSessionFetch([closedSession()])
   renderApp()
@@ -11403,8 +11669,8 @@ it('opens a closed session named in the URL without listing it', async () => {
   expect(readOpenConversation()).toEqual({
     title: 'Closed session',
     ended: 'This session has ended',
-    listedTitles: ['Current session'],
-    url: `?session=${closedSessionId}`,
+    listedTitles: [],
+    url: `?session=${closedSessionId}&screen=conversation`,
   })
 })
 
@@ -11434,8 +11700,8 @@ it('opens a closed session from a link in a conversation', async () => {
   expect(readOpenConversation()).toEqual({
     title: 'Closed session',
     ended: 'This session has ended',
-    listedTitles: ['Current session'],
-    url: `?session=${closedSessionId}`,
+    listedTitles: [],
+    url: `?session=${closedSessionId}&screen=conversation`,
   })
 })
 
@@ -11457,8 +11723,8 @@ it('opens a listed session that ended while it awaited an answer', async () => {
   expect(readOpenConversation()).toEqual({
     title: 'Ended session',
     ended: 'This session has ended',
-    listedTitles: ['Current session'],
-    url: `?session=${closedSessionId}`,
+    listedTitles: [],
+    url: `?session=${closedSessionId}&screen=conversation`,
   })
 })
 
@@ -11486,8 +11752,8 @@ it('opens a closed session clicked during its lookup once the lookup ends', asyn
     after: {
       title: 'Closed session',
       ended: 'This session has ended',
-      listedTitles: ['Current session'],
-      url: `?session=${closedSessionId}`,
+      listedTitles: [],
+      url: `?session=${closedSessionId}&screen=conversation`,
     },
   })
 })
@@ -11523,7 +11789,7 @@ it('stays on a session chosen while a clicked closed session is looked up', asyn
     title: 'Other session',
     ended: null,
     listedTitles: ['Current session', 'Other session'],
-    url: '?session=session-b&screen=conversation',
+    url: '?session=session-b',
   })
 })
 
@@ -11665,7 +11931,7 @@ it('shows the saved title of a closed session in its heading and links', async (
   })
   await settleReferencedSession()
   const heading = readOpenConversation().title
-  clickButton('[data-session-row]')
+  clickButton('.repository-nav .nav-row-button:has([title="Current session"])')
   await settleReferencedSession()
 
   const getActual = () => ({

@@ -1,14 +1,7 @@
 import '#components/agent-watch-nav.css'
 
 import { Button } from '@fohte/ui/button'
-import {
-  Inbox,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Plus,
-  Search,
-  SquareKanban,
-} from 'lucide-react'
+import { Inbox, Plus, Search, SquareKanban } from 'lucide-react'
 
 import { useOptionalAsyncActionFeedback } from '#async-action-feedback'
 import type { CommandPaletteShortcut } from '#command-palette-shortcut'
@@ -22,7 +15,8 @@ import type { NavFolds } from '#use-nav-folds'
 
 type View = 'inbox' | 'board'
 type AgentWatchNavProps = {
-  activeView: View
+  // `none` is an open conversation, or a new one.
+  activeView: View | 'none'
   paletteShortcut: CommandPaletteShortcut
   needsActionCount: number
   onViewChange: (view: View) => void
@@ -33,8 +27,6 @@ type AgentWatchNavProps = {
   onOpenPalette: () => void
   onNewSession?: () => void
   isMobile?: boolean
-  inboxCollapsed?: boolean
-  onToggleInbox?: () => void
   onCloseNavigation?: () => void
   activityCount?: number
   activityRunning?: boolean
@@ -53,8 +45,6 @@ export function AgentWatchNav({
   onOpenPalette,
   onNewSession = () => undefined,
   isMobile = false,
-  inboxCollapsed = false,
-  onToggleInbox = () => undefined,
   onCloseNavigation,
   activityCount,
   activityRunning,
@@ -96,24 +86,6 @@ export function AgentWatchNav({
           >
             <Search aria-hidden="true" size={13} />
             <span>{paletteShortcut.label}</span>
-          </button>
-        ) : null}
-        {!isMobile ? (
-          <button
-            aria-label={inboxCollapsed ? 'Show Inbox' : 'Hide Inbox'}
-            aria-pressed={inboxCollapsed}
-            className={`agent-watch-inbox-toggle${inboxCollapsed ? ' is-active' : ''}`}
-            onClick={() => {
-              onToggleInbox()
-            }}
-            title={inboxCollapsed ? 'Show Inbox' : 'Hide Inbox'}
-            type="button"
-          >
-            {inboxCollapsed ? (
-              <PanelLeftOpen aria-hidden="true" size={15} />
-            ) : (
-              <PanelLeftClose aria-hidden="true" size={15} />
-            )}
           </button>
         ) : null}
       </div>

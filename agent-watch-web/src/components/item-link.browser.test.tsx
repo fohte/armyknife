@@ -912,7 +912,7 @@ it.each(
     })
     expect(getActual()).toEqual({
       defaultPrevented: false,
-      href: '?session=row-1',
+      href: '?session=row-1&screen=conversation',
       target: '_blank',
       card: null,
       view: [],

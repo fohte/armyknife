@@ -71,9 +71,9 @@ export const TwoColumnsHaveAnAdjustableBoundary: Story = {
   name: 'The session list and conversation have an adjustable boundary',
 }
 
-export const FirstPaneIsCollapsed: Story = {
-  name: 'The first pane collapses while the second pane fills the space',
-  args: { firstCollapsed: true },
+export const FirstPaneIsMissing: Story = {
+  name: 'Without a first pane, the second pane fills the whole width',
+  args: { first: null },
 }
 
 export const NavigationHasAnAdjustableBoundary: Story = {

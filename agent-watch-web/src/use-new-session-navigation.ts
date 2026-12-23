@@ -11,23 +11,16 @@ type NewSessionNavigationOptions = {
     update: (current: SessionHistoryState) => SessionHistoryState,
     mode?: HistoryMode,
   ) => void
-  replaceNewSessionWithSession: (
-    sessionId: string,
-    conversationOpen: boolean,
-  ) => void
   setCommandPaletteOpen: (isOpen: boolean) => void
   handOffSessionLaunch: () => boolean
-  requestComposerFocus: (sessionId: string) => void
 }
 
 export function useNewSessionNavigation({
   backFromNewSession,
   closeMobileNav,
   navigate,
-  replaceNewSessionWithSession,
   setCommandPaletteOpen,
   handOffSessionLaunch,
-  requestComposerFocus,
 }: NewSessionNavigationOptions) {
   const openNewSession = useCallback(
     (mode: NewSessionMode) => {
@@ -52,14 +45,6 @@ export function useNewSessionNavigation({
     handOffSessionLaunch()
     backFromNewSession()
   }, [backFromNewSession, handOffSessionLaunch])
-  const switchFromNewSessionToSession = useCallback(
-    (sessionId: string, conversationOpen: boolean) => {
-      handOffSessionLaunch()
-      replaceNewSessionWithSession(sessionId, conversationOpen)
-      requestComposerFocus(sessionId)
-    },
-    [handOffSessionLaunch, replaceNewSessionWithSession, requestComposerFocus],
-  )
 
-  return { closeNewSession, openNewSession, switchFromNewSessionToSession }
+  return { closeNewSession, openNewSession }
 }

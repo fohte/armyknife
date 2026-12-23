@@ -42,6 +42,7 @@
 .agent-watch-command-key {
   height: 28px;
   gap: 5px;
+  margin-right: -6px;
   padding: 0 6px;
   border: 0;
   border-radius: var(--aw-radius);
@@ -70,17 +71,4 @@
 .agent-watch-new-session:hover {
   background: var(--aw-bg-pressed);
   color: var(--aw-text-primary);
-}
-
-.agent-watch-inbox-toggle {
-  display: grid;
-  width: 28px;
-  height: 28px;
-  margin-right: -6px;
-  place-items: center;
-  border: 0;
-  border-radius: var(--aw-radius);
-  background: transparent;
-  color: var(--aw-text-muted);
-  cursor: pointer;
 }

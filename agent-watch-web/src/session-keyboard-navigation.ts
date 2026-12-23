@@ -1,6 +1,11 @@
 import { useEffect } from 'react'
 
-import type { HistoryMode, SessionHistoryState } from '#session-history'
+import {
+  type HistoryMode,
+  isInboxListHidden,
+  type SessionHistoryState,
+  switchView,
+} from '#session-history'
 import {
   getLaterPresetShortcut,
   getSessionShortcutAction,
@@ -20,6 +25,7 @@ type SessionKeyboardNavigationOptions = {
   submitLater: (sessionId: string, preset: LaterPreset) => void
   openWaitPalette: (sessionId: string) => void
   navigableSessions: readonly Session[]
+  inboxSessions: readonly Session[]
   navigationRows: readonly SessionNavigationRow[]
   navigationAnchorRows: readonly SessionNavigationRow[]
   openLater: (sessionId: string) => void
@@ -32,11 +38,12 @@ type SessionKeyboardNavigationOptions = {
     } | null,
   ) => void
   view: SessionView
+  conversationOpen: boolean
+  newSessionMode: SessionHistoryState['newSessionMode']
   navigate: (
     update: (current: SessionHistoryState) => SessionHistoryState,
     mode?: HistoryMode,
   ) => void
-  toggleInbox: () => void
   toggleSessionInfo: () => void
   focusComposer: () => boolean
   openNewSession: () => void
@@ -51,6 +58,7 @@ export function useSessionKeyboardNavigation({
   submitLater,
   openWaitPalette,
   navigableSessions,
+  inboxSessions,
   navigationRows,
   navigationAnchorRows,
   openLater,
@@ -58,13 +66,19 @@ export function useSessionKeyboardNavigation({
   selectedGroupId,
   setSelectedInboxRow,
   view,
+  conversationOpen,
+  newSessionMode,
   navigate,
-  toggleInbox,
   toggleSessionInfo,
   focusComposer,
   openNewSession,
 }: SessionKeyboardNavigationOptions) {
   useEffect(() => {
+    // The new session form hides the selected session, so no key may act on it.
+    const sessionShown = view === 'inbox' && newSessionMode !== 'form'
+    const inboxListShown =
+      view === 'inbox' &&
+      !isInboxListHidden({ conversationOpen, newSessionMode })
     const onKeyDown = (event: KeyboardEvent) => {
       if (
         event.defaultPrevented ||
@@ -82,7 +96,7 @@ export function useSessionKeyboardNavigation({
         event.metaKey &&
         event.key === '.' &&
         selectedId !== null &&
-        view === 'inbox'
+        sessionShown
       ) {
         event.preventDefault()
         toggleSessionInfo()
@@ -119,17 +133,11 @@ export function useSessionKeyboardNavigation({
 
       if (event.ctrlKey || event.metaKey) return
 
-      if (event.key === '[') {
-        event.preventDefault()
-        toggleInbox()
-        return
-      }
-
       const action = getSessionShortcutAction(event.key, event.shiftKey, view)
       if (action?.type === 'view') {
         event.preventDefault()
-        navigate((current) => ({ ...current, view: action.view }))
-      } else if (action?.type === 'move' && view === 'inbox') {
+        navigate((current) => switchView(current, action.view))
+      } else if (action?.type === 'move' && inboxListShown) {
         event.preventDefault()
         const selectedRow = moveSessionNavigationRow(
           navigationRows,
@@ -161,15 +169,18 @@ export function useSessionKeyboardNavigation({
       } else if (
         action?.type === 'later' &&
         selectedId !== null &&
-        view === 'inbox'
+        sessionShown
       ) {
         event.preventDefault()
         openLater(selectedId)
       } else if (
         action?.type === 'close' &&
         selectedId !== null &&
-        view === 'inbox' &&
-        navigableSessions.some((session) => session.id === selectedId)
+        sessionShown &&
+        // Without the list, its filter and folded groups hide nothing.
+        (inboxListShown ? navigableSessions : inboxSessions).some(
+          (session) => session.id === selectedId,
+        )
       ) {
         event.preventDefault()
         closeSession(selectedId)
@@ -190,16 +201,18 @@ export function useSessionKeyboardNavigation({
     navigationRows,
     navigationAnchorRows,
     navigableSessions,
+    inboxSessions,
     openLater,
     openWaitPalette,
     selectedId,
     selectedGroupId,
     setSelectedInboxRow,
     submitLater,
-    toggleInbox,
     toggleSessionInfo,
     focusComposer,
     openNewSession,
     view,
+    conversationOpen,
+    newSessionMode,
   ])
 }

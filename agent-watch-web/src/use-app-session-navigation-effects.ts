@@ -10,12 +10,13 @@ import type { Session } from '#types'
 type UseAppSessionNavigationEffectsOptions = {
   isMobile: boolean
   navigableSessions: readonly Session[]
+  inboxSessions: readonly Session[]
   navigationRows: readonly SessionNavigationRow[]
   navigationAnchorRows: readonly SessionNavigationRow[]
   sort: InboxSort
   inboxFilterQuery: string
   inProgressExpanded: boolean
-  mobileConversationOpen: boolean
+  conversationOpen: boolean
   selectedId: string | null
   selectedGroupId: string | null
   setSelectedInboxRow: (
@@ -42,7 +43,6 @@ type UseAppSessionNavigationEffectsOptions = {
     update: (current: SessionHistoryState) => SessionHistoryState,
     mode?: 'push' | 'replace',
   ) => void
-  toggleInbox: () => void
   toggleSessionInfo: () => void
   focusComposer: () => boolean
   newSessionMode: SessionHistoryState['newSessionMode']
@@ -52,12 +52,13 @@ type UseAppSessionNavigationEffectsOptions = {
 export function useAppSessionNavigationEffects({
   isMobile,
   navigableSessions,
+  inboxSessions,
   navigationRows,
   navigationAnchorRows,
   sort,
   inboxFilterQuery,
   inProgressExpanded,
-  mobileConversationOpen,
+  conversationOpen,
   selectedId,
   selectedGroupId,
   setSelectedInboxRow,
@@ -76,7 +77,6 @@ export function useAppSessionNavigationEffects({
   openWaitPalette,
   openLater,
   navigate,
-  toggleInbox,
   toggleSessionInfo,
   focusComposer,
   newSessionMode,
@@ -152,7 +152,7 @@ export function useAppSessionNavigationEffects({
     sort,
     inboxFilterQuery,
     inProgressExpanded,
-    mobileConversationOpen,
+    conversationOpen,
     selectedId,
     selectedGroupId,
     showAllInProgress,
@@ -176,6 +176,7 @@ export function useAppSessionNavigationEffects({
     submitLater,
     openWaitPalette,
     navigableSessions,
+    inboxSessions,
     navigationRows,
     navigationAnchorRows,
     openLater,
@@ -183,8 +184,9 @@ export function useAppSessionNavigationEffects({
     selectedGroupId,
     setSelectedInboxRow,
     view,
+    conversationOpen,
+    newSessionMode,
     navigate,
-    toggleInbox,
     toggleSessionInfo,
     focusComposer,
     openNewSession: () => {

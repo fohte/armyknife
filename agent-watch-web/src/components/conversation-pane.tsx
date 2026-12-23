@@ -57,7 +57,6 @@ type ConversationPaneProps = {
   linkedMessage?: LinkedConversationMessage | null
   onSelectSession: (id: string) => void
   onOpenSessionTab?: (sessionId: string, tabId: string) => void
-  onSessionViewChange?: (sessionId: string, tabId: string) => void
   sessionTabRequest?: SessionTabReference | null
   onSessionTabRequestHandled?: () => void
   onSelectMessage?: (sessionId: string, messageId: string) => void
@@ -98,7 +97,6 @@ export function ConversationPane({
   linkedMessage = null,
   onSelectSession,
   onOpenSessionTab,
-  onSessionViewChange,
   sessionTabRequest = null,
   onSessionTabRequestHandled,
   onSelectMessage,
@@ -372,7 +370,6 @@ export function ConversationPane({
   const { openSessionView, openCrit, openWebUi } = useConversationSessionTabs({
     sessionId: session.id,
     sessionTabs,
-    selectedSessionTabId,
     selectSessionTab,
     isWebUiFullScreen,
     isMobile,
@@ -382,7 +379,6 @@ export function ConversationPane({
     ...(onSessionTabRequestHandled === undefined
       ? {}
       : { onSessionTabRequestHandled }),
-    ...(onSessionViewChange === undefined ? {} : { onSessionViewChange }),
     onOpenCrit,
     onOpenWebUi,
   })

@@ -123,7 +123,6 @@ const appTestFiles = [
   'src/components/session-view-panel-stack.test.tsx',
   'src/components/session-view-tabs.test.tsx',
   'src/components/use-conversation-session-tabs.test.tsx',
-  'src/use-session-view-layout.test.tsx',
   'src/components/use-focus-trap.browser.test.tsx',
   'src/components/review-document-labels.test.tsx',
   'src/components/use-review-document-labels.test.tsx',

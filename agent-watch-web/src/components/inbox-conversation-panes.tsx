@@ -83,12 +83,11 @@ type InboxConversationPanesProps = {
   sessionRefreshRevisions: ReadonlyMap<string, number>
   isMobile: boolean
   showMobileConversation: boolean
-  inboxCollapsed?: boolean
+  inboxHidden?: boolean
   sessionInfoOpen?: boolean
   onToggleSessionInfo?: () => void
   onCloseSessionInfo?: () => void
   sessionTabRequest?: SessionTabReference | null
-  onSessionViewChange?: (sessionId: string, tabId: string) => void
   onSessionTabRequestHandled?: () => void
   onOpenSessionTab?: (sessionId: string, tabId: string) => void
   onOpenNavigation?: () => void
@@ -120,12 +119,11 @@ export function InboxConversationPanes({
   sessionRefreshRevisions,
   isMobile,
   showMobileConversation,
-  inboxCollapsed = false,
+  inboxHidden = false,
   sessionInfoOpen = false,
   onToggleSessionInfo = () => undefined,
   onCloseSessionInfo = () => undefined,
   sessionTabRequest = null,
-  onSessionViewChange,
   onSessionTabRequestHandled,
   onOpenSessionTab,
   onOpenNavigation,
@@ -386,7 +384,6 @@ export function InboxConversationPanes({
         onToggleSessionInfo={onToggleSessionInfo}
         onCloseSessionInfo={onCloseSessionInfo}
         sessionTabRequest={sessionTabRequest}
-        {...(onSessionViewChange === undefined ? {} : { onSessionViewChange })}
         {...(onSessionTabRequestHandled === undefined
           ? {}
           : { onSessionTabRequestHandled })}
@@ -431,9 +428,21 @@ export function InboxConversationPanes({
 
   return (
     <ResizableColumns
-      first={inboxView}
-      second={conversationPane}
-      firstCollapsed={inboxCollapsed}
+      first={inboxHidden ? null : inboxView}
+      second={
+        // Beside the list, nothing to show means no pane and no separator.
+        !inboxHidden && conversationPane === null ? null : (
+          // Always wrapped, so an appearing error does not remount the pane.
+          <div className="inbox-conversation-content">
+            {inboxHidden && inboxProps.error !== null ? (
+              <p className="load-message is-error" role="status">
+                {inboxProps.error}
+              </p>
+            ) : null}
+            {conversationPane}
+          </div>
+        )
+      }
       storageKey="agent-watch:inbox-width"
       firstSize={460}
       firstMinSize={200}
