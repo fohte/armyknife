@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1199](https://github.com/fohte/armyknife/compare/v0.1.1198...v0.1.1199) (2026-12-23)
+
+
+### Features
+
+* **agent-watch-web:** list every unended session in the navigation ([#2974](https://github.com/fohte/armyknife/issues/2974)) ([553adcb](https://github.com/fohte/armyknife/commit/553adcbb5d6aafbfb6c74eac3191cefe651e0de3))
+
 ## [0.1.1198](https://github.com/fohte/armyknife/compare/v0.1.1197...v0.1.1198) (2026-12-23)
 
 
