@@ -50,7 +50,7 @@ export function sampleTodo(
       addedFolded: false,
       completed: false,
       resolution: null,
-      createdAt: `2026-01-01T00:0${String(seq)}:00Z`,
+      createdAt: `2026-01-01T00:${String(seq).padStart(2, '0')}:00Z`,
       comment: null,
     },
   }

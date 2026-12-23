@@ -14,7 +14,6 @@ import { MobileSheet } from '#components/mobile-sheet'
 import { PendingCardGroups } from '#components/pending-card-groups'
 import {
   countFor,
-  finishedReviewKeys,
   isLater,
   kindOf,
   listedCards,
@@ -105,9 +104,8 @@ export function PendingCards({
   const later = items.filter(isLater)
   const { folded, fold, unfold } = useFoldedPendingCards({
     sessionId: session.id,
-    itemKeys: items.map(({ key }) => key),
-    waitingKeys: active.map(({ key }) => key),
-    finishedKeys: finishedReviewKeys(sessions),
+    items,
+    waiting: active,
     defaultFolded,
   })
   const typing = useTextFieldFocused(isMobile)
@@ -255,7 +253,7 @@ export function PendingCards({
               onMouseDown={(event) => {
                 // Keeps the field focused, so that the click still sees the
                 // keyboard up.
-                if (typing) event.preventDefault()
+                if (typing && !isOnlyLater) event.preventDefault()
               }}
               onClick={() => {
                 changeEditing(null)

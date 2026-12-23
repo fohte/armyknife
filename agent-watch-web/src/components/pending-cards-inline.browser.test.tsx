@@ -2,7 +2,7 @@ import '#index.css'
 
 import { act, type ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
 import { PendingCards } from '#components/pending-cards'
@@ -10,6 +10,7 @@ import {
   sampleTodo,
   sessionWaitingForCritReview,
 } from '#components/pending-cards-fixtures.test'
+import { pendingCardKey } from '#components/pending-cards-model'
 import type { PendingCard } from '#types'
 
 const session = sessionWaitingForCritReview('sample-parent', {
@@ -160,6 +161,7 @@ afterEach(() => {
   root = null
   container.remove()
   window.localStorage.clear()
+  vi.restoreAllMocks()
 })
 
 it.each([
@@ -318,16 +320,70 @@ it('keeps the rows after the item that brought them back is gone', async () => {
   expect(shown()).toEqual(rowsOnly)
 })
 
-it('brings the rows back when a finished review is asked for again', async () => {
+// A review was asked for `elapsedSeconds` before now, so a smaller number than
+// the minute spent away means that it was asked for again in the meantime.
+it.each([
+  {
+    name: 'stays folded for the review request it was folded on',
+    elapsedSeconds: childReview.elapsedSeconds + 60,
+    expected: {
+      line: `|Review|crit のレビュー|From ${childReview.title}|▴`,
+      rows: [],
+      opened: 0,
+    },
+  },
+  {
+    name: 'lists a review that was asked for again while away',
+    elapsedSeconds: 10,
+    expected: {
+      line: '|1 waiting for you|1 review|▾',
+      rows: ['crit のレビュー'],
+      opened: 0,
+    },
+  },
+])('$name', async ({ elapsedSeconds, expected }) => {
+  let now = Date.UTC(2026, 0, 1)
+  vi.spyOn(Date, 'now').mockImplementation(() => now)
   render({ cards: [], sessions: [childReview] })
   await click('.pending-cards-line')
-  render({
-    cards: [],
-    sessions: [{ ...childReview, isWaitingForCritReview: false }],
-  })
-  render({ cards: [], sessions: [childReview] })
+  remount({ cards: [] })
+  now += 60_000
+  remount({ cards: [], sessions: [{ ...childReview, elapsedSeconds }] })
 
-  expect(shown().rows).toEqual(['crit のレビュー'])
+  expect(shown()).toEqual(expected)
+})
+
+it('folds the rows again after a folded item opened on request is closed', async () => {
+  render({ cards: two })
+  await click('.pending-cards-line')
+  render({
+    cards: two,
+    requestedKey: pendingCardKey(session.id, 'todo', 1),
+  })
+  const states = [shown()]
+  await click('.pending-cards-line')
+  states.push(shown())
+
+  expect(states).toEqual([opened, foldedAway])
+})
+
+it('names the single item on the line while it is open', async () => {
+  render({ cards: [todo(1)] })
+  await click('.pending-card-row-trigger')
+
+  expect(shown()).toEqual({
+    line: '|To-do|Sample to-do 1|▾',
+    rows: ['Sample to-do 1'],
+    opened: 1,
+  })
+})
+
+it('keeps the fold to the session it was made in', async () => {
+  render({ cards: two })
+  await click('.pending-cards-line')
+  remount({ cards: two, session: { ...session, id: 'sample-other' } })
+
+  expect(shown()).toEqual(rowsOnly)
 })
 
 it('leaves the focus and the typed text in the reply field when rows arrive', async () => {
@@ -378,7 +434,7 @@ it.each([
 )
 
 it('scrolls inside the rows past four tenths of the screen', () => {
-  render({ cards: Array.from({ length: 9 }, (_, index) => todo(index + 1)) })
+  render({ cards: Array.from({ length: 20 }, (_, index) => todo(index + 1)) })
 
   expect(listBox()).toEqual({
     position: 'static',
