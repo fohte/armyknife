@@ -25,7 +25,6 @@ const EXCERPT_CONTEXT = 3
 // A reference can name any number of lines, and no screen shows more than these.
 const MAX_PENDING_LINES = 100
 
-// The gray lines shown while a file loads, repeated for a longer excerpt.
 const loadingLineStyles: CSSProperties[] = [
   { width: '58%' },
   { width: '50%', marginLeft: 20 },
