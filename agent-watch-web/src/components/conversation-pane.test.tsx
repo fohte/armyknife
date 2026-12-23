@@ -2390,6 +2390,215 @@ it('updates the state of a card link once the card stops waiting', async () => {
   expect(snapshot()).toEqual({ before: 'Waiting for you', after: 'Done' })
 })
 
+it('goes from a card link to its row in the pending list, or else to its card', async () => {
+  const todo: ChatItem = {
+    type: 'todo',
+    seq: 2,
+    title: 'Check the sample result',
+    detail: 'Open the sample result and review it.',
+    completed: false,
+    resolution: null,
+    comment: null,
+  }
+  const message: ChatItem = {
+    type: 'assistant',
+    text: 'I added todo-2 after todo-1.',
+  }
+  // The to-do is newer, so the list would open on the proposal by itself.
+  const cards: PendingCard[] = [
+    {
+      sessionId: session.id,
+      sessionTitle: session.title,
+      own: true,
+      item: { ...proposal, createdAt: '2026-01-01T00:00:00Z' },
+    },
+    {
+      sessionId: session.id,
+      sessionTitle: session.title,
+      own: true,
+      item: { ...todo, createdAt: '2026-01-01T00:01:00Z' },
+    },
+  ]
+  const references = [
+    {
+      reference: `${session.id}/todo-1`,
+      title: 'Check the sample page',
+      state: 'done',
+    },
+    {
+      reference: `${session.id}/todo-2`,
+      title: todo.title,
+      state: 'waiting',
+    },
+  ]
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url === '/api/references') {
+      return Promise.resolve(
+        jsonResponse({ cards: { found: references, failed: [] } }),
+      )
+    }
+    if (url.includes('/messages?')) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse([message], [], {
+            start: 0,
+            total: 1,
+            pendingDescendantCards: cards,
+          }),
+        ),
+      )
+    }
+    if (url.endsWith('/actions')) {
+      return Promise.resolve(jsonResponse(actions))
+    }
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  const onSelectMessage =
+    vi.fn<(sessionId: string, messageId: string) => void>()
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ReferencedItemsContext.Provider value={createReferencedItemStores()}>
+        <ConversationPane
+          session={session}
+          refreshKey={0}
+          sessionTreeRefreshKey={0}
+          onSelectSession={() => undefined}
+          onSelectMessage={onSelectMessage}
+        />
+      </ReferencedItemsContext.Provider>,
+    )
+  })
+  const link = (id: string) =>
+    container.querySelector<HTMLAnchorElement>(
+      `.chat-assistant-message a[href="?session=${session.id}&message=${id}"]`,
+    )
+  const linkState = (id: string) =>
+    link(id)?.querySelector('svg')?.getAttribute('aria-label')
+  const expandedTitle = () =>
+    container.querySelector(
+      '.pending-card-row-trigger[aria-expanded="true"] strong',
+    )?.textContent
+  await waitForState(
+    () =>
+      linkState('todo-1') === 'Done' &&
+      linkState('todo-2') === 'Waiting for you',
+  )
+
+  act(() => {
+    link('todo-2')?.click()
+  })
+  await waitForState(() => expandedTitle() === todo.title)
+  act(() => {
+    link('todo-1')?.click()
+  })
+
+  const snapshot = () => ({
+    expanded: expandedTitle(),
+    selectedMessages: onSelectMessage.mock.calls,
+  })
+  expect(snapshot()).toEqual({
+    expanded: 'Check the sample result',
+    selectedMessages: [[session.id, 'todo-1']],
+  })
+})
+
+it('highlights a linked card that was still waiting when the conversation was cached', async () => {
+  const todo: ChatItem = {
+    type: 'todo',
+    seq: 2,
+    title: 'Check the sample result',
+    detail: null,
+    completed: false,
+    resolution: null,
+    comment: null,
+  }
+  let done = false
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.includes('/messages?')) {
+      return Promise.resolve(
+        jsonResponse(
+          messagesResponse(
+            [
+              done
+                ? { ...todo, completed: true, resolution: 'completed' }
+                : todo,
+            ],
+            [],
+            {
+              start: 0,
+              total: 1,
+              ...(done
+                ? {}
+                : {
+                    pendingDescendantCards: [
+                      {
+                        sessionId: session.id,
+                        sessionTitle: session.title,
+                        own: true,
+                        item: { ...todo, createdAt: '2026-01-01T00:00:00Z' },
+                      },
+                    ],
+                  }),
+            },
+          ),
+        ),
+      )
+    }
+    if (url.endsWith('/actions')) {
+      return Promise.resolve(jsonResponse(actions))
+    }
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetcher)
+  const onConsumed = vi.fn<() => void>()
+  const render = (
+    paneKey: string,
+    linkedMessage: { id: string; onConsumed: () => void } | null,
+  ) => {
+    act(() => {
+      root?.render(
+        <SessionConversationCacheProvider>
+          <ConversationPane
+            key={paneKey}
+            session={session}
+            refreshKey={0}
+            sessionTreeRefreshKey={0}
+            linkedMessage={linkedMessage}
+            onSelectSession={() => undefined}
+          />
+        </SessionConversationCacheProvider>,
+      )
+    })
+  }
+  root = createRoot(container)
+  render('first', null)
+  await waitForState(
+    () => container.querySelector('.pending-cards-line') !== null,
+  )
+
+  done = true
+  render('second', { id: 'todo-2', onConsumed })
+  const highlighted = () =>
+    Array.from(
+      container.querySelectorAll('[data-conversation-message-highlighted]'),
+      (element) => element.getAttribute('data-conversation-card-id'),
+    )
+  await waitForState(() => highlighted().length > 0)
+
+  const snapshot = () => ({
+    highlighted: highlighted(),
+    consumedCalls: onConsumed.mock.calls,
+  })
+  expect(snapshot()).toEqual({
+    highlighted: [JSON.stringify([session.id, 'todo', 2])],
+    consumedCalls: [[]],
+  })
+})
+
 it('provides session links to cards through the conversation pane context', async () => {
   const linkedSession: Session = {
     ...session,
