@@ -5,11 +5,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::EnrichmentUpdates;
+use super::approvals::{ApprovalLookup, live_lookup};
 use crate::commands::agent::tq_session_tasks::SessionTask;
 use crate::commands::agent::types::{Session, SessionStatus};
 use crate::infra::github::{PrNumberQuery, PrProgressInfo, PrState};
 use crate::infra::tq::TqGithubLink;
 
+mod approvals;
 mod cache;
 mod cache_refresh;
 mod task_metadata_fetch;
@@ -90,6 +92,8 @@ pub(super) struct SessionPullRequestInfo {
 pub(super) struct SessionEnrichmentCache {
     tq: Arc<RefreshingCache<SessionTaskMetadata, String>>,
     blockers: Arc<RefreshingCache<BlockerMetadata, String>>,
+    approvals: Arc<std::sync::Mutex<BlockerMetadata>>,
+    approval_lookup: ApprovalLookup,
     pull_requests:
         Arc<RefreshingCache<HashMap<PullRequestKey, Option<PrProgressInfo>>, PullRequestKey>>,
     task_fetcher: TaskMetadataFetcher,
@@ -205,6 +209,8 @@ impl SessionEnrichmentCache {
                 None,
                 None,
             )),
+            approvals: Arc::default(),
+            approval_lookup: live_lookup(),
             pull_requests: Arc::new(RefreshingCache::new(
                 updates.clone(),
                 fetch_timeout,
@@ -366,6 +372,7 @@ impl SessionEnrichmentCache {
         }
         let (blockers, fresh_blocker_task_ids) = self.task_blockers_with_fresh_keys(task_ids).await;
         metadata.blockers = blockers;
+        self.append_approvals(&mut metadata.blockers);
         (metadata, fresh_blocker_task_ids)
     }
 

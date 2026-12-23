@@ -1,4 +1,5 @@
 mod actions;
+mod approvals;
 mod assets;
 mod attachments;
 mod blockers;
@@ -190,8 +191,21 @@ async fn forward_tq_events<E: TqEventReceiver + 'static>(
     session_action_locks: actions::SessionActionLocks,
 ) {
     let runtime = actions::live_until_done_runtime();
+    let (approval_wakeup, approval_wakeups) = mpsc::channel(1);
+    match store::sessions_dir() {
+        Ok(sessions_dir) => {
+            tokio::spawn(approvals::run_poller(
+                sessions_dir,
+                cache.clone(),
+                approval_wakeup,
+                shutdown.clone(),
+            ));
+        }
+        Err(error) => tracing::warn!(%error, "failed to locate sessions for approval waits"),
+    }
     forward_tq_events_with_handler(
         events,
+        approval_wakeups,
         shutdown,
         cache,
         session_store_events,
@@ -216,6 +230,7 @@ async fn forward_tq_events<E: TqEventReceiver + 'static>(
 
 async fn forward_tq_events_with_handler<E, H, Fut>(
     mut events: E,
+    mut approval_wakeups: mpsc::Receiver<()>,
     mut shutdown: watch::Receiver<bool>,
     cache: SessionEnrichmentCache,
     mut session_store_events: broadcast::Receiver<()>,
@@ -259,6 +274,9 @@ async fn forward_tq_events_with_handler<E, H, Fut>(
     loop {
         tokio::select! {
             _ = shutdown.changed() => break,
+            Some(()) = approval_wakeups.recv() => {
+                let _ = until_done_wakeup.try_send(());
+            }
             event = events.recv() => match event {
                 Some(event) => {
                     cache.apply_tq_event(&event).await;
@@ -731,6 +749,7 @@ mod tests {
         let (shutdown_sender, shutdown_receiver) = tokio::sync::watch::channel(false);
         let consumer = tokio::spawn(forward_tq_events_with_handler(
             event_receiver,
+            tokio::sync::mpsc::channel(1).1,
             shutdown_receiver,
             cache,
             store_event_receiver,

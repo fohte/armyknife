@@ -42,6 +42,17 @@ pub(crate) struct WatchWebWaitTarget {
     pub(crate) title: String,
     pub(crate) url: Option<String>,
     pub(crate) state: String,
+    /// Only for pull requests. Targets saved without it waited for a merge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) condition: Option<WatchWebTargetCondition>,
+}
+
+/// What a pull request is waited on for, or in a result, what happened to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum WatchWebTargetCondition {
+    Approved,
+    Merged,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -667,6 +678,7 @@ mod tests {
                 title: "Fixture task".to_owned(),
                 url: None,
                 state: "waiting".to_owned(),
+                condition: None,
             }],
             set_at,
             attempted_question_request_ids: Vec::new(),

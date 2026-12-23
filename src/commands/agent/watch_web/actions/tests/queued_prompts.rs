@@ -408,6 +408,7 @@ async fn resend_later_until_done_sends_the_stop_message_and_preserves_the_divide
             title: "Fixture task".to_owned(),
             url: None,
             state: "waiting".to_owned(),
+            condition: None,
         }],
         set_at,
         attempted_question_request_ids: Vec::new(),

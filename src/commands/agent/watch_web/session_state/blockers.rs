@@ -147,6 +147,7 @@ fn resolve_wait_targets(
                     title: task.title.clone(),
                     url: None,
                     state: task_blocker_state(task.status).to_owned(),
+                    condition: None,
                 };
             }
 
@@ -187,6 +188,7 @@ fn resolve_wait_targets(
                         .unwrap_or_else(|| url.to_owned()),
                     url: Some(url.to_owned()),
                     state: github_blocker_state(github_target_kind(kind, url), state).to_owned(),
+                    condition: merge_condition(github_target_kind(kind, url)),
                 };
             }
 
@@ -209,6 +211,7 @@ fn fallback_wait_target(target: &str) -> store::WatchWebWaitTarget {
             title: target.to_owned(),
             url: Some(target.to_owned()),
             state: "waiting".to_owned(),
+            condition: merge_condition(kind),
         }
     } else {
         store::WatchWebWaitTarget {
@@ -218,8 +221,14 @@ fn fallback_wait_target(target: &str) -> store::WatchWebWaitTarget {
             title: target.to_owned(),
             url: None,
             state: "waiting".to_owned(),
+            condition: None,
         }
     }
+}
+
+fn merge_condition(kind: store::WatchWebWaitTargetKind) -> Option<store::WatchWebTargetCondition> {
+    (kind == store::WatchWebWaitTargetKind::GithubPullRequest)
+        .then_some(store::WatchWebTargetCondition::Merged)
 }
 
 fn task_blocker_state(status: TqTaskStatus) -> &'static str {
@@ -252,7 +261,9 @@ fn github_blocker_state(kind: store::WatchWebWaitTargetKind, state: &str) -> &'s
 #[cfg(test)]
 mod resolve_wait_targets_tests {
     use super::resolve_wait_targets;
-    use crate::commands::agent::store::{WatchWebWaitTarget, WatchWebWaitTargetKind};
+    use crate::commands::agent::store::{
+        WatchWebTargetCondition, WatchWebWaitTarget, WatchWebWaitTargetKind,
+    };
     use crate::infra::tq::TqTaskDetails;
 
     #[test]
@@ -308,6 +319,7 @@ mod resolve_wait_targets_tests {
                     title: "Complete a fixture task".to_owned(),
                     url: None,
                     state: "waiting".to_owned(),
+                    condition: None,
                 },
                 WatchWebWaitTarget {
                     id: issue_url.to_owned(),
@@ -316,6 +328,7 @@ mod resolve_wait_targets_tests {
                     title: "Resolve a fixture issue".to_owned(),
                     url: Some(issue_url.to_owned()),
                     state: "waiting".to_owned(),
+                    condition: None,
                 },
                 WatchWebWaitTarget {
                     id: pull_request_url.to_owned(),
@@ -324,6 +337,7 @@ mod resolve_wait_targets_tests {
                     title: "Merge a fixture change".to_owned(),
                     url: Some(pull_request_url.to_owned()),
                     state: "resolved".to_owned(),
+                    condition: Some(WatchWebTargetCondition::Merged),
                 },
             ],
         );
@@ -373,7 +387,7 @@ fn is_tq_task_number(target: &str) -> bool {
         .is_ok_and(|number| number > 0 && target.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
-fn is_canonical_github_blocker_url(target: &str) -> bool {
+pub(in crate::commands::agent::watch_web) fn is_canonical_github_blocker_url(target: &str) -> bool {
     let Some(path) = target.strip_prefix("https://github.com/") else {
         return false;
     };

@@ -141,6 +141,7 @@ mod tests {
                 title: "Sample pull request".to_owned(),
                 url: Some("https://github.com/sample-org/sample-repo/pull/23".to_owned()),
                 state: "failed".to_owned(),
+                condition: None,
             }],
             occurred_at,
             reason: Some(

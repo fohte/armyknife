@@ -32,6 +32,9 @@ pub(crate) struct WatchWebUntilDoneTarget {
     pub(crate) title: String,
     pub(crate) url: Option<String>,
     pub(crate) state: String,
+    /// Only for pull requests. Targets saved without it waited for a merge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) condition: Option<super::WatchWebTargetCondition>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -411,6 +414,7 @@ mod tests {
                 title: "Sample prerequisite".to_owned(),
                 url: None,
                 state: "resolved".to_owned(),
+                condition: None,
             }],
             occurred_at: Utc.timestamp_opt(1_700_000_000, 0).unwrap(),
             reason: None,
@@ -523,6 +527,7 @@ mod tests {
                     WatchWebUntilDoneOutcome::Failed => "failed",
                 }
                 .to_owned(),
+                condition: None,
             }],
             occurred_at: Utc.timestamp_opt(1_700_000_000, 0).unwrap(),
             reason: reason.map(str::to_owned),

@@ -10,9 +10,10 @@ use super::issue_or_pr::{IssueOrPrKind, IssueOrPrState};
 use super::pr_number::PrNumberQuery;
 
 /// Where an issue or pull request stands for someone waiting on it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssueOrPrProgress {
     pub kind: IssueOrPrKind,
+    pub title: String,
     /// A draft pull request is `Open`.
     pub state: IssueOrPrState,
     /// Whether reviews approve the pull request; false for an issue.
@@ -20,8 +21,8 @@ pub struct IssueOrPrProgress {
 }
 
 const PROGRESS_FIELDS: &str = "__typename \
-     ... on Issue { issueState: state } \
-     ... on PullRequest { pullRequestState: state reviewDecision \
+     ... on Issue { title issueState: state } \
+     ... on PullRequest { title pullRequestState: state reviewDecision \
      latestOpinionatedReviews(first: 100, writersOnly: true) \
      { nodes { state author { __typename } } } }";
 
@@ -29,10 +30,12 @@ const PROGRESS_FIELDS: &str = "__typename \
 #[serde(tag = "__typename")]
 enum ProgressNode {
     Issue {
+        title: String,
         #[serde(rename = "issueState")]
         state: IssueOrPrState,
     },
     PullRequest {
+        title: String,
         #[serde(rename = "pullRequestState")]
         state: IssueOrPrState,
         #[serde(rename = "reviewDecision")]
@@ -80,17 +83,20 @@ fn is_approved(review_decision: Option<&str>, reviews: &[Review]) -> bool {
 impl From<ProgressNode> for IssueOrPrProgress {
     fn from(node: ProgressNode) -> Self {
         match node {
-            ProgressNode::Issue { state } => Self {
+            ProgressNode::Issue { title, state } => Self {
                 kind: IssueOrPrKind::Issue,
+                title,
                 state,
                 approved: false,
             },
             ProgressNode::PullRequest {
+                title,
                 state,
                 review_decision,
                 reviews,
             } => Self {
                 kind: IssueOrPrKind::PullRequest,
+                title,
                 state,
                 approved: is_approved(
                     review_decision.as_deref(),
@@ -169,6 +175,7 @@ mod tests {
                 "repo0": {
                     "item0": {
                         "__typename": "PullRequest",
+                        "title": "Sample change",
                         "pullRequestState": "OPEN",
                         "reviewDecision": review_decision,
                         "latestOpinionatedReviews": { "nodes": reviews },
@@ -192,6 +199,7 @@ mod tests {
                 query,
                 Some(IssueOrPrProgress {
                     kind: IssueOrPrKind::PullRequest,
+                    title: "Sample change".to_string(),
                     state: IssueOrPrState::Open,
                     approved,
                 }),
@@ -205,7 +213,7 @@ mod tests {
         mock.graphql_issues_or_pull_requests(json!({
             "data": {
                 "repo0": {
-                    "item0": { "__typename": "Issue", "issueState": "CLOSED" },
+                    "item0": { "__typename": "Issue", "title": "Sample issue", "issueState": "CLOSED" },
                 },
             },
         }))
@@ -225,6 +233,7 @@ mod tests {
                 query,
                 Some(IssueOrPrProgress {
                     kind: IssueOrPrKind::Issue,
+                    title: "Sample issue".to_string(),
                     state: IssueOrPrState::Closed,
                     approved: false,
                 }),

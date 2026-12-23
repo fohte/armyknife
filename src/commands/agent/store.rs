@@ -44,10 +44,10 @@ pub(crate) use database::{
     PermissionRequestDecision, PermissionRequestResolution, PermissionRequestWait,
     PermissionRequestWaiter, SessionLock, SessionStoreChanges, WakeLock, WatchWebActionEventData,
     WatchWebActionEventKind, WatchWebPeerOutMessage, WatchWebQueuedAttachment,
-    WatchWebQueuedPrompt, WatchWebSessionState, WatchWebWaitTarget, WatchWebWaitTargetKind,
-    permission_request_data, permission_request_data_for_agents, resolve_permission_request,
-    resolve_permission_request_with_answers, resolve_permission_requests_with_answers,
-    serialize_session,
+    WatchWebQueuedPrompt, WatchWebSessionState, WatchWebTargetCondition, WatchWebWaitTarget,
+    WatchWebWaitTargetKind, permission_request_data, permission_request_data_for_agents,
+    resolve_permission_request, resolve_permission_request_with_answers,
+    resolve_permission_requests_with_answers, serialize_session,
 };
 pub(crate) use database::{AgentTodo, TodoResolution};
 pub(crate) use database::{

@@ -14,6 +14,7 @@ use crate::commands::agent::store;
 use crate::commands::agent::types::Session;
 use crate::commands::agent::watch_web::session_enrichment::SessionEnrichmentCache;
 mod blockers;
+pub(super) use blockers::is_canonical_github_blocker_url;
 mod until_done;
 #[cfg(test)]
 use self::blockers::{LinkedTqTask, TqOperation};
@@ -479,6 +480,8 @@ fn maximum_later_window(preset: TimedLaterPreset) -> chrono::Duration {
 
 #[cfg(test)]
 mod tests {
+    mod approval_targets;
+
     use super::*;
     use crate::commands::agent::store;
     use crate::commands::agent::tq_session_tasks::SessionTask;
@@ -759,6 +762,7 @@ mod tests {
                 },
                 url: Some(reference.to_owned()),
                 state: "waiting".to_owned(),
+                condition: is_pull_request.then_some(store::WatchWebTargetCondition::Merged),
             };
         }
         let reference = if reference == "42" {
@@ -773,6 +777,7 @@ mod tests {
             title: "Fixture task".to_owned(),
             url: None,
             state: "waiting".to_owned(),
+            condition: None,
         }
     }
 

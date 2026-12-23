@@ -469,6 +469,7 @@ mod tests {
             title: "Fixture task".to_owned(),
             url: None,
             state: "waiting".to_owned(),
+            condition: None,
         };
         WatchWebQueuedPrompt {
             id,
@@ -770,6 +771,7 @@ mod tests {
                                 title: "Fixture task".to_owned(),
                                 url: None,
                                 state: "waiting".to_owned(),
+                                condition: None,
                             }],
                             set_at: event_time,
                         },

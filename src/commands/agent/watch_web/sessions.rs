@@ -1512,6 +1512,7 @@ mod tests {
                     title: "Sample prerequisite".to_string(),
                     url: None,
                     state: SessionBlockerState::Waiting,
+                    condition: None,
                     references: vec!["sample-task-id".to_string()],
                 },
                 SessionBlockerView {
@@ -1519,6 +1520,7 @@ mod tests {
                     title: "Sample change".to_string(),
                     url: Some("https://github.com/sample-org/demo-repo/pull/18".to_string()),
                     state: SessionBlockerState::Failed,
+                    condition: None,
                     references: vec!["https://github.com/sample-org/demo-repo/pull/18".to_string()],
                 },
             ],
@@ -1599,6 +1601,7 @@ mod tests {
                     title: "Resolved issue".to_string(),
                     url: Some(target.clone()),
                     state: SessionBlockerState::Resolved,
+                    condition: None,
                     references: vec![target.clone()],
                 },
                 SessionBlockerView {
@@ -1606,6 +1609,7 @@ mod tests {
                     title: "Unrelated task prerequisite".to_string(),
                     url: None,
                     state: SessionBlockerState::Waiting,
+                    condition: None,
                     references: vec!["unrelated-task-id".to_string(), "52".to_string()],
                 },
             ],
@@ -1673,6 +1677,7 @@ mod tests {
             title: "Sample change".to_owned(),
             url: Some("https://github.com/sample-org/sample-repo/pull/18".to_owned()),
             state: "failed".to_owned(),
+            condition: None,
         };
         source.sessions[0].status = SessionStatus::Running;
         source.all_sessions[0].status = SessionStatus::Running;
