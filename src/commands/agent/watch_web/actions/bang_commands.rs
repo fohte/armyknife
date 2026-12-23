@@ -20,8 +20,8 @@ mod runs;
 mod transcript;
 
 pub(super) use process::execute_command;
-pub(in crate::commands::agent::watch_web) use runs::CommandRuns;
-use runs::RunStatus;
+pub(in crate::commands::agent::watch_web) use runs::{CommandRuns, RunningCommand};
+use runs::{NewRun, RunStatus};
 use transcript::transcript_contains_message;
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -110,12 +110,22 @@ pub(super) async fn execute(
         None
     };
 
-    let (run_id, run) = state
-        .command_runs
-        .begin(&session.session_id, lock)
-        .ok_or_else(|| {
-            ApiError::unavailable("watch-web is restarting to update; run the command again")
-        })?;
+    let titled_session = session.clone();
+    let session_title = run_blocking(move || {
+        Ok(super::super::sessions::cached_session_display_name(
+            &titled_session,
+        ))
+    })
+    .await?;
+    let new_run = NewRun {
+        session_id: session.session_id.clone(),
+        session_title,
+        message_text: request.message_text,
+        commands: request.commands.clone(),
+    };
+    let (run_id, run) = state.command_runs.begin(new_run, lock).ok_or_else(|| {
+        ApiError::unavailable("watch-web is restarting to update; run the command again")
+    })?;
     // Detached from the request so that the result reaches the session even if the client leaves.
     tokio::spawn(async move {
         let session_id = session.session_id.clone();

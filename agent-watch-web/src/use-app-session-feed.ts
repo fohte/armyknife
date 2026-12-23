@@ -7,6 +7,7 @@ import {
   useOptionalAsyncActionFeedback,
 } from '#async-action-feedback'
 import type { SessionElapsedStore } from '#components/session-elapsed-context'
+import { useCommandActions } from '#components/use-command-actions'
 import { startSessionFeed } from '#session-feed'
 import type { Session } from '#types'
 import { useUntilDoneFeedback } from '#use-until-done-feedback'
@@ -47,6 +48,8 @@ export function useAppSessionFeed({
     setError(feedbackError.message)
   })
   const feedback = useOptionalAsyncActionFeedback()
+  const commandRuns = feedback?.commandRuns
+  const { followRunningCommand } = useCommandActions()
   const onUntilDoneSessions = useUntilDoneFeedback({
     startAsyncAction,
     recordUntilDoneActions: feedback?.recordUntilDoneActions,
@@ -86,9 +89,14 @@ export function useAppSessionFeed({
           onUsage,
           onUsageError,
           onReviewDocumentsChange: notifyReviewDocumentsChanged,
+          onCommandRuns: (runs) => {
+            commandRuns?.receive(runs, followRunningCommand)
+          },
         },
       ),
     [
+      commandRuns,
+      followRunningCommand,
       onUsage,
       onUsageError,
       onUntilDoneSessions,

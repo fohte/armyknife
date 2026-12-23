@@ -57,7 +57,7 @@ mod vibe;
 mod work_type;
 
 pub(super) use api_error::ApiError;
-pub(super) use bang_commands::CommandRuns;
+pub(super) use bang_commands::{CommandRuns, RunningCommand};
 use interrupt_locks::InterruptLocks;
 use keyed_mutex_registry::KeyedMutexRegistry;
 pub(super) type SessionActionLocks = KeyedMutexRegistry<String>;

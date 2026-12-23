@@ -8,6 +8,7 @@ import {
   type StartAsyncActionOptions,
   type useOptionalAsyncActionFeedback,
 } from '#async-action-feedback'
+import { createCommandRunTracker } from '#command-runs'
 import { copyAsyncAction } from '#components/async-action-item-copy'
 import { reviewDocumentActionLabel } from '#components/review-document-action-label'
 import {
@@ -776,6 +777,7 @@ function recordingFeedback() {
     ReturnType<typeof useOptionalAsyncActionFeedback>
   > = {
     actions: [],
+    commandRuns: createCommandRunTracker(),
     toastIds: [],
     activityOpen: false,
     activityPosition: null,

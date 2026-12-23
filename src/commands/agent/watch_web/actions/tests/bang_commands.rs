@@ -755,6 +755,51 @@ async fn result_is_delivered_once_when_the_client_disconnects(action_context: Ac
     assert_eq!(message_calls(&action_context), 1);
 }
 
+/// The list of running commands, with the values that differ on every run replaced.
+fn running_commands(context: &ActionContext) -> Value {
+    let running = context.command_runs.subscribe().borrow().clone();
+    let mut running = serde_json::to_value(running).unwrap();
+    for run in running.as_array_mut().unwrap() {
+        run["runId"] = json!("[run id]");
+        run["startedAt"] = json!(run["startedAt"].as_i64().is_some_and(|at| at > 0));
+    }
+    running
+}
+
+#[rstest]
+#[tokio::test]
+async fn a_command_is_listed_while_it_runs(action_context: ActionContext) {
+    let mut session = save_command_session(&action_context, "Run `! printf safe` now.");
+    session.label = Some("Sample session".to_string());
+    action_context.save_session(&session);
+    let router = action_context.router();
+    let (command_started, release_command) = action_context.block_next_command();
+    let uri = start_command(&router, printf_safe_request()).await;
+    command_started.await.unwrap();
+
+    let while_running = running_commands(&action_context);
+    let _ = release_command.send(());
+    get_run(&router, &uri).await;
+    // The run leaves the list after its result is published.
+    let mut running = action_context.command_runs.subscribe();
+    tokio::time::timeout(Duration::from_secs(5), running.wait_for(Vec::is_empty))
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(
+        while_running,
+        json!([{
+            "runId": "[run id]",
+            "sessionId": "sample-session",
+            "sessionTitle": "Sample session",
+            "messageText": "Run `! printf safe` now.",
+            "commands": ["printf safe"],
+            "startedAt": true,
+        }]),
+    );
+}
+
 #[rstest]
 #[tokio::test]
 async fn restart_waits_for_the_running_command_and_then_refuses_new_ones(

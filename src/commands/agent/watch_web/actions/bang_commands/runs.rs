@@ -35,6 +35,26 @@ struct Record {
     status: watch::Receiver<RunStatus>,
 }
 
+/// A command that has started and not yet finished.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(in crate::commands::agent::watch_web) struct RunningCommand {
+    pub(in crate::commands::agent::watch_web) run_id: String,
+    pub(in crate::commands::agent::watch_web) session_id: String,
+    pub(in crate::commands::agent::watch_web) session_title: String,
+    pub(in crate::commands::agent::watch_web) message_text: String,
+    pub(in crate::commands::agent::watch_web) commands: Vec<String>,
+    /// Milliseconds since the Unix epoch.
+    pub(in crate::commands::agent::watch_web) started_at: i64,
+}
+
+pub(super) struct NewRun {
+    pub(super) session_id: String,
+    pub(super) session_title: String,
+    pub(super) message_text: String,
+    pub(super) commands: Vec<String>,
+}
+
 /// Commands running independently of the requests that started them.
 #[derive(Clone, Default)]
 pub(in crate::commands::agent::watch_web) struct CommandRuns {
@@ -43,6 +63,8 @@ pub(in crate::commands::agent::watch_web) struct CommandRuns {
     // if its memory use becomes noticeable.
     records: Arc<Mutex<HashMap<String, Record>>>,
     activity: Arc<watch::Sender<Activity>>,
+    // Apart from `activity`, so that only a start or an end wakes the subscribers.
+    running: Arc<watch::Sender<Vec<RunningCommand>>>,
 }
 
 impl CommandRuns {
@@ -56,7 +78,7 @@ impl CommandRuns {
     /// Returns `None` while a restart is pending.
     pub(super) fn begin(
         &self,
-        session_id: &str,
+        new: NewRun,
         lock: OwnedMutexGuard<()>,
     ) -> Option<(String, ActiveRun)> {
         let mut accepted = false;
@@ -78,12 +100,24 @@ impl CommandRuns {
             .insert(
                 run_id.clone(),
                 Record {
-                    session_id: session_id.to_owned(),
+                    session_id: new.session_id.clone(),
                     status: receiver,
                 },
             );
+        self.running.send_modify(|running| {
+            running.push(RunningCommand {
+                run_id: run_id.clone(),
+                session_id: new.session_id,
+                session_title: new.session_title,
+                message_text: new.message_text,
+                commands: new.commands,
+                started_at: chrono::Utc::now().timestamp_millis(),
+            });
+        });
         let run = ActiveRun {
             activity: Arc::clone(&self.activity),
+            running: Arc::clone(&self.running),
+            run_id: run_id.clone(),
             status,
             lock: Some(lock),
         };
@@ -101,6 +135,13 @@ impl CommandRuns {
             .get(run_id)
             .filter(|record| record.session_id == session_id)
             .map(|record| record.status.clone())
+    }
+
+    /// The running commands, in the order they started.
+    pub(in crate::commands::agent::watch_web) fn subscribe(
+        &self,
+    ) -> watch::Receiver<Vec<RunningCommand>> {
+        self.running.subscribe()
     }
 
     /// Waits until no command is running, then refuses new ones until [`Self::reopen`].
@@ -123,6 +164,8 @@ impl CommandRuns {
 
 pub(super) struct ActiveRun {
     activity: Arc<watch::Sender<Activity>>,
+    running: Arc<watch::Sender<Vec<RunningCommand>>>,
+    run_id: String,
     status: watch::Sender<RunStatus>,
     lock: Option<OwnedMutexGuard<()>>,
 }
@@ -146,6 +189,9 @@ impl Drop for ActiveRun {
             }
             unfinished
         });
+        // After the status, which clients ask for once the run leaves the list.
+        self.running
+            .send_modify(|running| running.retain(|run| run.run_id != self.run_id));
         self.activity.send_modify(|activity| activity.running -= 1);
     }
 }

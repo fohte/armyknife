@@ -1,6 +1,7 @@
 import { err, ok, Result, ResultAsync } from 'neverthrow'
 
 import { jsonFromResponse, requestBufferedResponse } from '#api-requests'
+import type { CommandRunTracker } from '#command-runs'
 import type { useSessionOperations } from '#session-operation-context'
 import { createSessionOperation } from '#session-operations'
 
@@ -44,22 +45,32 @@ function invalidResponse() {
   return new Error('The server returned an invalid response')
 }
 
-// The server holds each request until the command finishes or a while passes,
-// so only a network error needs a pause before asking again.
-async function waitForRun(
-  url: string,
-): Promise<Result<CommandExecution, Error>> {
+// The server holds each request until the command finishes or a while passes.
+async function fetchRunState(url: string): Promise<Result<RunState, Error>> {
   let failures = 0
   for (;;) {
     const received = await requestBufferedResponse(url)
-    if (received.isErr()) {
-      failures += 1
-      if (failures >= MAX_NETWORK_FAILURES) return err(received.error)
-      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS))
-      continue
+    if (received.isOk()) {
+      return await jsonFromResponse(received.value, isRunState)
     }
-    failures = 0
-    const state = await jsonFromResponse(received.value, isRunState)
+    failures += 1
+    if (failures >= MAX_NETWORK_FAILURES) return err(received.error)
+    await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS))
+  }
+}
+
+// Asks for the result only once the run leaves the list of running commands,
+// so that a long command does not keep a connection busy.
+async function waitForRun(
+  tracker: CommandRunTracker,
+  sessionId: string,
+  runId: string,
+  seenList: number,
+): Promise<Result<CommandExecution, Error>> {
+  const url = `/api/sessions/${encodeURIComponent(sessionId)}/commands/runs/${encodeURIComponent(runId)}`
+  let seen = seenList
+  for (;;) {
+    const state = await fetchRunState(url)
     if (state.isErr()) return err(state.error)
     if (state.value.status === 'failed') {
       return err(new Error(state.value.error))
@@ -68,11 +79,13 @@ async function waitForRun(
       const { exitCode, succeeded, timedOut } = state.value
       return ok({ exitCode, succeeded, timedOut })
     }
+    seen = await tracker.unlisted(runId, seen)
   }
 }
 
 export function executeCommands(
   run: ReturnType<typeof useSessionOperations>['run'],
+  tracker: CommandRunTracker,
   request: {
     sessionId: string
     messageText: string
@@ -86,15 +99,29 @@ export function executeCommands(
       commands,
     })
     if (operation.isErr()) return err(operation.error)
+    const begun = tracker.begin(request)
     const started = await run(operation.value)
+    const runId =
+      started.isOk() &&
+      isRecord(started.value) &&
+      typeof started.value['runId'] === 'string'
+        ? started.value['runId']
+        : null
+    begun(runId)
     if (started.isErr()) return err(started.error)
-    const value = started.value
-    if (!isRecord(value) || typeof value['runId'] !== 'string') {
-      return err(invalidResponse())
-    }
-    return waitForRun(
-      `/api/sessions/${encodeURIComponent(sessionId)}/commands/runs/${encodeURIComponent(value['runId'])}`,
-    )
+    if (runId === null) return err(invalidResponse())
+    return waitForRun(tracker, sessionId, runId, 0)
   }
   return new ResultAsync(execute())
+}
+
+// Follows a run that was started elsewhere, or before the page was loaded.
+export function followCommandRun(
+  tracker: CommandRunTracker,
+  sessionId: string,
+  runId: string,
+): ResultAsync<CommandExecution, Error> {
+  const follow = async () =>
+    waitForRun(tracker, sessionId, runId, await tracker.unlisted(runId, 0))
+  return new ResultAsync(follow())
 }

@@ -8,15 +8,14 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::routing::get;
 use futures_util::stream::{self, Stream, StreamExt};
 use tokio::sync::{broadcast, watch};
-use tokio::time;
 
+use self::revision_monitor::{RevisionMonitor, RevisionSubscriberGuard, RevisionSubscription};
+use super::actions::{CommandRuns, RunningCommand};
 use super::draft_document_watcher::DraftDocumentWatcher;
 use super::{EnrichmentUpdates, SERVER_INSTANCE_ID, SERVER_VERSION, usage};
 
-const WATCHER_DEBOUNCE: Duration = Duration::from_millis(150);
-const REVISION_RETRY_INITIAL_DELAY: Duration = Duration::from_millis(200);
-const REVISION_RETRY_MAX_ATTEMPTS: usize = 4;
-const REVISION_RETRY_WARNING_INTERVAL: Duration = Duration::from_secs(30);
+mod revision_monitor;
+
 const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(15);
 
 #[derive(Clone)]
@@ -26,6 +25,7 @@ struct EventUpdates {
     usage: usage::UsageMonitor,
     restart: watch::Receiver<bool>,
     draft_documents: Arc<DraftDocumentWatcher>,
+    command_runs: CommandRuns,
 }
 
 pub(super) fn router(
@@ -34,6 +34,7 @@ pub(super) fn router(
     restart: watch::Receiver<bool>,
     session_store_events: broadcast::Receiver<()>,
     session_store_watcher_available: bool,
+    command_runs: CommandRuns,
 ) -> Router {
     #[cfg(not(test))]
     let draft_documents =
@@ -56,6 +57,7 @@ pub(super) fn router(
             usage,
             restart,
             draft_documents,
+            command_runs,
         })
 }
 
@@ -70,6 +72,7 @@ async fn events(
         updates.enrichment.subscribe(),
         updates.restart,
         updates.draft_documents.subscribe(),
+        updates.command_runs.subscribe(),
     );
 
     Sse::new(stream).keep_alive(
@@ -79,6 +82,10 @@ async fn events(
     )
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Keep each source of events explicit"
+)]
 fn event_stream(
     instance_id: String,
     server_version: &'static str,
@@ -87,259 +94,30 @@ fn event_stream(
     enrichment_updates: watch::Receiver<()>,
     restart_signal: watch::Receiver<bool>,
     draft_document_updates: watch::Receiver<u64>,
+    mut command_runs: watch::Receiver<Vec<RunningCommand>>,
 ) -> impl Stream<Item = Result<Event, Infallible>> {
+    // Read before the stream starts to watch, so that no later change is missed.
+    let running = command_runs_event(&command_runs.borrow_and_update());
     stream::once(async move { Ok(Event::default().event("instance").data(instance_id)) })
         .chain(stream::once(async move {
             Ok(Event::default().event("version").data(server_version))
         }))
+        .chain(stream::once(async move { Ok(running) }))
         .chain(revision_stream(
             revisions,
             usage,
             enrichment_updates,
             restart_signal,
             draft_document_updates,
+            command_runs,
         ))
 }
 
-type RevisionReader = Arc<dyn Fn() -> anyhow::Result<i64> + Send + Sync>;
-
-#[derive(Clone)]
-struct RevisionMonitor {
-    inner: Arc<RevisionMonitorInner>,
-}
-
-struct RevisionMonitorInner {
-    revisions: watch::Sender<Option<i64>>,
-    subscribers: watch::Sender<usize>,
-    session_store_watcher_available: watch::Sender<bool>,
-}
-
-struct RevisionSubscription {
-    revisions: watch::Receiver<Option<i64>>,
-    _guard: RevisionSubscriberGuard,
-}
-
-struct RevisionSubscriberGuard {
-    subscribers: watch::Sender<usize>,
-}
-
-impl Drop for RevisionSubscriberGuard {
-    fn drop(&mut self) {
-        self.subscribers
-            .send_modify(|count| *count = count.saturating_sub(1));
-    }
-}
-
-impl RevisionMonitor {
-    fn new(
-        read_revision: impl Fn() -> anyhow::Result<i64> + Send + Sync + 'static,
-        session_store_events: broadcast::Receiver<()>,
-        session_store_watcher_available: bool,
-    ) -> Self {
-        let (revisions, _) = watch::channel(None);
-        let (subscribers, subscriber_receiver) = watch::channel(0);
-        let (session_store_watcher_available, _) = watch::channel(session_store_watcher_available);
-        let read_revision: RevisionReader = Arc::new(read_revision);
-        tokio::spawn(run_revision_monitor(
-            subscriber_receiver,
-            revisions.clone(),
-            Arc::clone(&read_revision),
-            session_store_events,
-            session_store_watcher_available.clone(),
-        ));
-        Self {
-            inner: Arc::new(RevisionMonitorInner {
-                revisions,
-                subscribers,
-                session_store_watcher_available,
-            }),
-        }
-    }
-
-    fn subscribe(&self) -> RevisionSubscription {
-        self.inner.subscribers.send_modify(|count| {
-            if *count == 0 || !*self.inner.session_store_watcher_available.borrow() {
-                self.inner.revisions.send_replace(None);
-            }
-            *count = count.saturating_add(1);
-        });
-        let revisions = self.inner.revisions.subscribe();
-        RevisionSubscription {
-            revisions,
-            _guard: RevisionSubscriberGuard {
-                subscribers: self.inner.subscribers.clone(),
-            },
-        }
-    }
-}
-
-async fn run_revision_monitor(
-    mut subscriber_receiver: watch::Receiver<usize>,
-    revision_sender: watch::Sender<Option<i64>>,
-    read_revision: RevisionReader,
-    mut session_store_events: broadcast::Receiver<()>,
-    session_store_watcher_available: watch::Sender<bool>,
-) {
-    let mut event_channel_open = true;
-    let mut last_warning_at = None;
-    let mut refresh_pending;
-    loop {
-        while *subscriber_receiver.borrow_and_update() == 0 {
-            if event_channel_open {
-                tokio::select! {
-                    changed = subscriber_receiver.changed() => {
-                        if changed.is_err() {
-                            return;
-                        }
-                    }
-                    signal = session_store_events.recv() => {
-                        if matches!(signal, Err(broadcast::error::RecvError::Closed)) {
-                            event_channel_open = false;
-                        }
-                    }
-                }
-            } else if subscriber_receiver.changed().await.is_err() {
-                return;
-            }
-        }
-
-        match publish_revision_with_retries(
-            &mut subscriber_receiver,
-            &revision_sender,
-            &read_revision,
-            &mut last_warning_at,
-        )
-        .await
-        {
-            PublishRevisionOutcome::Published => refresh_pending = false,
-            PublishRevisionOutcome::NoSubscribers => continue,
-            PublishRevisionOutcome::RetriesExhausted => refresh_pending = true,
-        }
-
-        loop {
-            if *subscriber_receiver.borrow() == 0 {
-                break;
-            }
-            // Session-store bursts are debounced; subscriber changes can interrupt this wait.
-            // ast-grep-ignore: no-polling-timer
-            tokio::select! {
-                changed = subscriber_receiver.changed() => {
-                    if changed.is_err() {
-                        return;
-                    }
-                    if *subscriber_receiver.borrow() == 0 {
-                        break;
-                    }
-                    if refresh_pending
-                        || revision_sender.borrow().is_none()
-                        || !*session_store_watcher_available.borrow()
-                    {
-                        match publish_revision_with_retries(
-                            &mut subscriber_receiver,
-                            &revision_sender,
-                            &read_revision,
-                            &mut last_warning_at,
-                        )
-                        .await
-                    {
-                            PublishRevisionOutcome::Published => refresh_pending = false,
-                            PublishRevisionOutcome::NoSubscribers => break,
-                            PublishRevisionOutcome::RetriesExhausted => refresh_pending = true,
-                        }
-                    }
-                }
-                signal = session_store_events.recv(), if event_channel_open => {
-                    if matches!(signal, Err(broadcast::error::RecvError::Closed)) {
-                        event_channel_open = false;
-                        session_store_watcher_available.send_replace(false);
-                    } else {
-                        time::sleep(WATCHER_DEBOUNCE).await;
-                        while matches!(
-                            session_store_events.try_recv(),
-                            Ok(()) | Err(broadcast::error::TryRecvError::Lagged(_))
-                        ) {}
-                        if *subscriber_receiver.borrow() > 0 {
-                            match publish_revision_with_retries(
-                                &mut subscriber_receiver,
-                                &revision_sender,
-                                &read_revision,
-                                &mut last_warning_at,
-                            )
-                            .await
-                            {
-                                PublishRevisionOutcome::Published => refresh_pending = false,
-                                PublishRevisionOutcome::NoSubscribers => break,
-                                PublishRevisionOutcome::RetriesExhausted => refresh_pending = true,
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-async fn publish_revision(
-    revision_sender: &watch::Sender<Option<i64>>,
-    read_revision: &RevisionReader,
-) -> anyhow::Result<()> {
-    let read_revision = Arc::clone(read_revision);
-    let revision = tokio::task::spawn_blocking(move || read_revision()).await??;
-    if *revision_sender.borrow() != Some(revision) {
-        revision_sender.send_replace(Some(revision));
-    }
-    Ok(())
-}
-
-enum PublishRevisionOutcome {
-    Published,
-    NoSubscribers,
-    RetriesExhausted,
-}
-
-async fn publish_revision_with_retries(
-    subscriber_receiver: &mut watch::Receiver<usize>,
-    revision_sender: &watch::Sender<Option<i64>>,
-    read_revision: &RevisionReader,
-    last_warning_at: &mut Option<time::Instant>,
-) -> PublishRevisionOutcome {
-    let mut retry_delay = REVISION_RETRY_INITIAL_DELAY;
-    for attempt in 1..=REVISION_RETRY_MAX_ATTEMPTS {
-        if *subscriber_receiver.borrow() == 0 {
-            return PublishRevisionOutcome::NoSubscribers;
-        }
-        match publish_revision(revision_sender, read_revision).await {
-            Ok(()) => return PublishRevisionOutcome::Published,
-            Err(error)
-                if last_warning_at
-                    .is_none_or(|last| last.elapsed() >= REVISION_RETRY_WARNING_INTERVAL) =>
-            {
-                tracing::warn!(%error, "failed to read session store revision");
-                *last_warning_at = Some(time::Instant::now());
-            }
-            Err(_) => {}
-        }
-        if attempt == REVISION_RETRY_MAX_ATTEMPTS {
-            return PublishRevisionOutcome::RetriesExhausted;
-        }
-
-        // A failed revision read triggers capped backoff; subscriber changes cancel the delay.
-        // ast-grep-ignore: no-polling-timer
-        let sleep = time::sleep(retry_delay);
-        tokio::pin!(sleep);
-        loop {
-            tokio::select! {
-                () = &mut sleep => break,
-                changed = subscriber_receiver.changed() => {
-                    if changed.is_err() || *subscriber_receiver.borrow() == 0 {
-                        return PublishRevisionOutcome::NoSubscribers;
-                    }
-                }
-            }
-        }
-        retry_delay = retry_delay.saturating_mul(2);
-    }
-    PublishRevisionOutcome::RetriesExhausted
+fn command_runs_event(running: &[RunningCommand]) -> Event {
+    // Strings and integers always serialize.
+    Event::default()
+        .event("command-runs")
+        .data(serde_json::to_string(running).unwrap_or_default())
 }
 
 struct RevisionStreamState {
@@ -363,6 +141,8 @@ struct RevisionStreamState {
     restart_event_sent: bool,
     draft_document_updates: watch::Receiver<u64>,
     draft_document_channel_open: bool,
+    command_runs: watch::Receiver<Vec<RunningCommand>>,
+    command_runs_channel_open: bool,
 }
 
 fn revision_stream(
@@ -371,6 +151,7 @@ fn revision_stream(
     enrichment_updates: watch::Receiver<()>,
     restart_signal: watch::Receiver<bool>,
     draft_document_updates: watch::Receiver<u64>,
+    command_runs: watch::Receiver<Vec<RunningCommand>>,
 ) -> impl Stream<Item = Result<Event, Infallible>> {
     stream::unfold(
         RevisionStreamState {
@@ -392,6 +173,8 @@ fn revision_stream(
             restart_event_sent: false,
             draft_document_updates,
             draft_document_channel_open: true,
+            command_runs,
+            command_runs_channel_open: true,
         },
         |mut state| async move {
             if *state.restart_signal.borrow() {
@@ -438,43 +221,54 @@ fn revision_stream(
                     restart_received,
                     usage_update,
                     draft_document_update,
+                    command_runs_update,
                 ) = tokio::select! {
                     update = state.revisions.changed(), if state.revision_channel_open => {
                         if update.is_err() {
                             state.revision_channel_open = false;
                         }
-                        (update.is_ok(), false, false, false, false)
+                        (update.is_ok(), false, false, false, false, false)
                     }
                     update = state.enrichment_updates.changed(), if state.enrichment_channel_open => {
                         if update.is_err() {
                             state.enrichment_channel_open = false;
                         }
-                        (false, update.is_ok(), false, false, false)
+                        (false, update.is_ok(), false, false, false, false)
                     }
                     update = state.restart_signal.changed(), if state.restart_channel_open => {
                         if update.is_err() {
                             state.restart_channel_open = false;
-                            (false, false, false, false, false)
+                            (false, false, false, false, false, false)
                         } else {
-                            (false, false, *state.restart_signal.borrow(), false, false)
+                            (false, false, *state.restart_signal.borrow(), false, false, false)
                         }
                     }
                     update = state.usage_updates.changed(), if state.usage_channel_open => {
                         if update.is_err() {
                             state.usage_channel_open = false;
                         }
-                        (false, false, false, update.is_ok(), false)
+                        (false, false, false, update.is_ok(), false, false)
                     }
                     update = state.draft_document_updates.changed(), if state.draft_document_channel_open => {
                         if update.is_err() {
                             state.draft_document_channel_open = false;
                         }
-                        (false, false, false, false, update.is_ok())
+                        (false, false, false, false, update.is_ok(), false)
+                    }
+                    update = state.command_runs.changed(), if state.command_runs_channel_open => {
+                        if update.is_err() {
+                            state.command_runs_channel_open = false;
+                        }
+                        (false, false, false, false, false, update.is_ok())
                     }
                 };
                 if restart_received {
                     state.restart_event_pending = true;
                     continue;
+                }
+                if command_runs_update {
+                    let event = command_runs_event(&state.command_runs.borrow_and_update());
+                    return Some((Ok(event), state));
                 }
                 if usage_update {
                     let snapshot = { state.usage_updates.borrow_and_update().clone() };
@@ -536,6 +330,9 @@ mod tests {
     use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
     use std::sync::{Mutex, mpsc};
     use tokio::sync::mpsc as tokio_mpsc;
+    use tokio::time;
+
+    use super::revision_monitor::{REVISION_RETRY_MAX_ATTEMPTS, WATCHER_DEBOUNCE};
 
     use super::super::session_store_watcher::SessionStoreWatcher;
 
@@ -617,12 +414,14 @@ mod tests {
             enrichment_updates,
             restart_signal,
             watch::channel(0).1,
+            watch::channel(Vec::new()).1,
         ))
         .into_response()
         .into_body()
         .into_data_stream();
         let connection = format!(
-            "{}{}{}",
+            "{}{}{}{}",
+            next_chunk(&mut chunks).await,
             next_chunk(&mut chunks).await,
             next_chunk(&mut chunks).await,
             next_chunk(&mut chunks).await,
@@ -662,6 +461,9 @@ mod tests {
                 event: version
                 data: 9.8.7
 
+                event: command-runs
+                data: []
+
                 event: sessions
                 data: 12
 
@@ -676,6 +478,9 @@ mod tests {
 
                 event: version
                 data: 9.8.7
+
+                event: command-runs
+                data: []
 
                 event: sessions
                 data: 12
@@ -694,6 +499,9 @@ mod tests {
 
                 event: version
                 data: 9.8.7
+
+                event: command-runs
+                data: []
 
                 event: sessions
                 data: 12
@@ -721,6 +529,7 @@ mod tests {
         let revisions = RevisionMonitor::new(|| Ok(12), event_receiver, true);
         let (_enrichment_tx, enrichment_rx) = watch::channel(());
         let (_restart_tx, restart_rx) = watch::channel(false);
+        let (command_runs, _) = watch::channel(Vec::new());
         let body = Sse::new(event_stream(
             "fixture-server-instance".to_string(),
             "9.8.7",
@@ -729,16 +538,37 @@ mod tests {
             enrichment_rx,
             restart_rx,
             watch::channel(0).1,
+            command_runs.subscribe(),
         ))
         .into_response()
         .into_body();
         let mut chunks = body.into_data_stream();
         let instance = next_chunk(&mut chunks).await;
         let version = next_chunk(&mut chunks).await;
+        let running_on_connect = next_chunk(&mut chunks).await;
         let sessions = next_chunk(&mut chunks).await;
 
+        command_runs.send_replace(vec![RunningCommand {
+            run_id: "run-1".to_string(),
+            session_id: "sample-session".to_string(),
+            session_title: "Sample session".to_string(),
+            message_text: "Run `! printf safe`.".to_string(),
+            commands: vec!["printf safe".to_string()],
+            started_at: 1_000,
+        }]);
+        let started = next_chunk(&mut chunks).await;
+        command_runs.send_replace(Vec::new());
+        let ended = next_chunk(&mut chunks).await;
+
         assert_eq!(
-            (instance, version, sessions),
+            (
+                instance,
+                version,
+                running_on_connect,
+                sessions,
+                started,
+                ended
+            ),
             (
                 indoc! {"
                     event: instance
@@ -753,8 +583,26 @@ mod tests {
                 "}
                 .to_string(),
                 indoc! {"
+                    event: command-runs
+                    data: []
+
+                "}
+                .to_string(),
+                indoc! {"
                     event: sessions
                     data: 12
+
+                "}
+                .to_string(),
+                indoc! {r#"
+                    event: command-runs
+                    data: [{"runId":"run-1","sessionId":"sample-session","sessionTitle":"Sample session","messageText":"Run `! printf safe`.","commands":["printf safe"],"startedAt":1000}]
+
+                "#}
+                .to_string(),
+                indoc! {"
+                    event: command-runs
+                    data: []
 
                 "}
                 .to_string(),
@@ -1190,6 +1038,7 @@ mod tests {
             enrichment_rx,
             restart_rx,
             watch::channel(0).1,
+            watch::channel(Vec::new()).1,
         );
         let body = Sse::new(stream).into_response().into_body();
         let mut chunks = body.into_data_stream();
@@ -1235,6 +1084,7 @@ mod tests {
             enrichment_rx,
             restart_rx,
             draft_update_receiver,
+            watch::channel(Vec::new()).1,
         );
         let body = Sse::new(stream).into_response().into_body();
         let mut chunks = body.into_data_stream();
@@ -1273,6 +1123,7 @@ mod tests {
             enrichment_updates,
             restart_signal,
             watch::channel(0).1,
+            watch::channel(Vec::new()).1,
         )
     }
 

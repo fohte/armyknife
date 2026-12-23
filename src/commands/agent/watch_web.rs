@@ -623,6 +623,7 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
             session_action_locks.clone(),
         ));
     }
+    let events_command_runs = command_runs.clone();
     let api = Router::new()
         .merge(actions::router_with_restart_dependencies(
             loaders.clone(),
@@ -660,6 +661,7 @@ fn app_with_assets_and_queued_prompt_loaders_and_restart_signal(
             restart_signal,
             session_store_events,
             session_store_watcher_available,
+            events_command_runs,
         ))
         .merge(messages::routes_with_proposals_and_peer_out_messages(
             load_session,

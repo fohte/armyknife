@@ -14,6 +14,7 @@ import {
   runningStatusFor,
   type StartAsyncActionOptions,
 } from '#async-action-model'
+import { createCommandRunTracker } from '#command-runs'
 import { AsyncActionFeedbackHost } from '#components/async-action-feedback-host'
 
 export {
@@ -61,6 +62,7 @@ export function AsyncActionFeedbackProvider({
     setActiveMergeRetryConfirmationActionId,
   ] = useState<number | null>(null)
   const [selectedActionId, setSelectedActionId] = useState<number | null>(null)
+  const [commandRuns] = useState(createCommandRunTracker)
   const nextId = useRef(0)
   const runs = useRef(new Map<number, () => Promise<AsyncActionOutcome>>())
   const retryHandlers = useRef(
@@ -435,6 +437,7 @@ export function AsyncActionFeedbackProvider({
     <AsyncActionFeedbackContext.Provider
       value={{
         actions,
+        commandRuns,
         toastIds,
         activityOpen,
         activityPosition,

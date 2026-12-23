@@ -6,6 +6,7 @@ import type {
   StartAsyncActionOptions,
   UntilDoneActionRecord,
 } from '#async-action-model'
+import type { CommandRunTracker } from '#command-runs'
 
 export type AsyncActionRetryUpdate = Pick<
   StartAsyncActionOptions,
@@ -14,6 +15,7 @@ export type AsyncActionRetryUpdate = Pick<
 
 export type AsyncActionFeedbackValue = {
   actions: readonly AsyncAction[]
+  commandRuns: CommandRunTracker
   toastIds: readonly number[]
   activityOpen: boolean
   activityPosition: { left: number; bottom: number } | null
