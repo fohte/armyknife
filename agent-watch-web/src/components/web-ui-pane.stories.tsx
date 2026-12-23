@@ -7,6 +7,7 @@ const meta = {
   args: {
     name: 'Preview',
     url: 'http://127.0.0.1:4100/review/sample',
+    onToggleFullScreen: () => undefined,
   },
   decorators: [
     (Story) => (
@@ -40,6 +41,20 @@ export const PhoneWebUiShowsItsUrl: Story = {
       </div>
     ),
   ],
+}
+
+export const FullScreenWebUiOffersToExit: Story = {
+  name: 'the full screen web UI shows a button to exit full screen',
+  args: {
+    isFullScreen: true,
+    previewMessage: 'The embedded page is shown here.',
+  },
+}
+
+export const PhoneFullScreenWebUiOffersToExit: Story = {
+  ...PhoneWebUiShowsItsUrl,
+  name: 'the phone full screen web UI shows a button to exit full screen',
+  args: { ...PhoneWebUiShowsItsUrl.args, isFullScreen: true },
 }
 
 export const RemoteWebUiShowsItsLocalAddress: Story = {

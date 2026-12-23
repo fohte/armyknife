@@ -7,6 +7,7 @@ type UseConversationSessionTabsOptions<TWebUi> = {
   sessionTabs: readonly { id: string }[]
   selectedSessionTabId: string
   selectSessionTab: (id: string) => void
+  isWebUiFullScreen?: boolean
   isMobile: boolean
   sessionInfoOpen: boolean
   onCloseSessionInfo: () => void
@@ -22,6 +23,7 @@ export function useConversationSessionTabs<TWebUi>({
   sessionTabs,
   selectedSessionTabId,
   selectSessionTab,
+  isWebUiFullScreen = false,
   isMobile,
   sessionInfoOpen,
   onCloseSessionInfo,
@@ -84,7 +86,7 @@ export function useConversationSessionTabs<TWebUi>({
   ])
 
   useEffect(() => {
-    if (isMobile) return
+    if (isMobile || isWebUiFullScreen) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (sessionTabs.length < 2) return
       // Some browsers clear isComposing before dispatching the IME confirmation key.
@@ -111,7 +113,7 @@ export function useConversationSessionTabs<TWebUi>({
     return () => {
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [isMobile, openSessionView, sessionTabs])
+  }, [isMobile, isWebUiFullScreen, openSessionView, sessionTabs])
 
   return { openSessionView, openCrit, openWebUi }
 }

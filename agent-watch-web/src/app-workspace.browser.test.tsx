@@ -1,7 +1,10 @@
+import '#index.css'
+
 import { ok } from 'neverthrow'
 import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { page } from 'vitest/browser'
 
 import { AppWorkspace } from '#app-workspace'
 import { getCommandPaletteShortcut } from '#command-palette-shortcut'
@@ -106,7 +109,9 @@ function WorkspaceProbe({
   closeDoneSessions,
   selectedSession,
   onMessageNavigation = noop,
+  isMobile = true,
 }: {
+  isMobile?: boolean
   sessions: readonly Session[]
   closeDoneSessions: Parameters<
     typeof useAppSessionClose
@@ -139,7 +144,7 @@ function WorkspaceProbe({
     setLaterExpanded: noop,
   })
   const state: AppWorkspaceProps['state'] = {
-    isMobile: true,
+    isMobile,
     view: 'inbox',
     selectedId: selectedSession?.id ?? null,
     selectedGroupId: null,
@@ -291,6 +296,96 @@ function dispatchPointer(
   )
 }
 
+function stubConversationServer(messages: readonly ChatItem[]) {
+  const sessionActions: SessionActions = {
+    message: true,
+    answerQuestion: true,
+    interrupt: false,
+    openInTerminal: false,
+    rewind: false,
+  }
+  const fetcher = vi.fn<typeof fetch>((input) => {
+    const url = requestUrl(input)
+    if (url.endsWith('/messages?limit=100')) {
+      return Promise.resolve(
+        jsonResponse({
+          messages,
+          backgroundTasks: [],
+          start: 0,
+          total: messages.length,
+          hasUnansweredProposal: false,
+          activeQuestionIndex: null,
+        }),
+      )
+    }
+    if (url.endsWith('/actions')) {
+      return Promise.resolve(jsonResponse(sessionActions))
+    }
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal(
+    'EventSource',
+    class {
+      static CLOSED = 2
+      readyState = 1
+
+      addEventListener() {}
+
+      removeEventListener() {}
+
+      close() {
+        this.readyState = 2
+      }
+    },
+  )
+  vi.stubGlobal('fetch', fetcher)
+  window.localStorage.clear()
+}
+
+function clickElement(selector: string, text?: string) {
+  const element = Array.from(
+    container.querySelectorAll<HTMLElement>(selector),
+  ).find((candidate) => text === undefined || candidate.textContent === text)
+  if (element === undefined) throw new Error(`Expected ${selector}`)
+  act(() => {
+    element.click()
+  })
+}
+
+function requireWebUi() {
+  const pane = container.querySelector<HTMLElement>('.web-ui-pane')
+  const frame = pane?.querySelector('iframe')
+  if (pane == null || frame?.contentDocument == null) {
+    throw new Error('Expected the web UI')
+  }
+  return { pane, frame, document: frame.contentDocument }
+}
+
+// What the user can see of, and reach by keyboard in, the screen around the web UI.
+function screenAroundWebUi() {
+  const { pane } = requireWebUi()
+  const { innerWidth: width, innerHeight: height } = window
+  const points = [1, width / 4, width / 2, width - 2].flatMap((x) =>
+    [1, height / 4, height / 2, height - 2].map((y) => [x, y] as const),
+  )
+  const focusable = Array.from(
+    container.querySelectorAll<HTMLElement>(
+      'a[href], button, input, select, textarea, [tabindex="0"]',
+    ),
+  ).filter((element) => !pane.contains(element))
+  return {
+    webUiCoversScreen: points.every(([x, y]) =>
+      pane.contains(document.elementFromPoint(x, y)),
+    ),
+    restIsReachable: focusable.some((element) => {
+      element.focus()
+      return document.activeElement === element
+    }),
+    selectedTab: container.querySelector('[role="tab"][aria-selected="true"]')
+      ?.textContent,
+  }
+}
+
 afterEach(() => {
   if (root !== null) {
     act(() => root?.unmount())
@@ -366,51 +461,9 @@ it('returns to Conversation when a message link is opened from a web UI tab', as
     type: 'assistant',
     text: '[Open message](?session=fixture-session&message=fixture-message)',
   }
-  const sessionActions: SessionActions = {
-    message: true,
-    answerQuestion: true,
-    interrupt: false,
-    openInTerminal: false,
-    rewind: false,
-  }
-  const fetcher = vi.fn<typeof fetch>((input) => {
-    const url = requestUrl(input)
-    if (url.endsWith('/messages?limit=100')) {
-      return Promise.resolve(
-        jsonResponse({
-          messages: [linkedMessage],
-          backgroundTasks: [],
-          start: 0,
-          total: 1,
-          hasUnansweredProposal: false,
-          activeQuestionIndex: null,
-        }),
-      )
-    }
-    if (url.endsWith('/actions')) {
-      return Promise.resolve(jsonResponse(sessionActions))
-    }
-    return Promise.resolve(jsonResponse({}))
-  })
+  stubConversationServer([linkedMessage])
   const onMessageNavigation =
     vi.fn<(sessionId: string, messageId: string) => void>()
-  vi.stubGlobal(
-    'EventSource',
-    class {
-      static CLOSED = 2
-      readyState = 1
-
-      addEventListener() {}
-
-      removeEventListener() {}
-
-      close() {
-        this.readyState = 2
-      }
-    },
-  )
-  vi.stubGlobal('fetch', fetcher)
-  window.localStorage.clear()
   container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
@@ -463,4 +516,119 @@ it('returns to Conversation when a message link is opened from a web UI tab', as
   expect(snapshot).toBe(
     '{"selectedTab":"Conversation","messageNavigations":[["fixture-session","fixture-message"]]}',
   )
+})
+
+it.each([
+  { layout: 'desktop', isMobile: false, width: 1280, height: 800 },
+  { layout: 'phone', isMobile: true, width: 390, height: 844 },
+])(
+  'fills the $layout screen with a web UI without reloading it',
+  async ({ isMobile, width, height }) => {
+    await page.viewport(width, height)
+    const session = makeSession('fixture-session', 'Fixture session')
+    session.webUis = [{ name: 'Preview', url: 'about:blank' }]
+    stubConversationServer([])
+    container = document.createElement('div')
+    document.body.append(container)
+    root = createRoot(container)
+    act(() => {
+      root?.render(
+        <WorkspaceProbe
+          isMobile={isMobile}
+          sessions={[session]}
+          selectedSession={session}
+          closeDoneSessions={() => Promise.resolve()}
+        />,
+      )
+    })
+    clickElement('[role="tab"]', 'Preview')
+    const opened = requireWebUi()
+    opened.document.body.textContent = 'unsent note'
+    const webUiState = () => {
+      const current = requireWebUi()
+      return {
+        sameFrame: current.frame === opened.frame,
+        typed: current.document.body.textContent,
+      }
+    }
+
+    const enterAndExit = () => {
+      clickElement('button[aria-label="Full screen"]')
+      act(() => {
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', { altKey: true, code: 'Digit1' }),
+        )
+      })
+      const fullScreen = { ...screenAroundWebUi(), ...webUiState() }
+      clickElement('button[aria-label="Exit full screen"]')
+      return { fullScreen, inTab: { ...screenAroundWebUi(), ...webUiState() } }
+    }
+
+    expect(enterAndExit()).toEqual({
+      fullScreen: {
+        webUiCoversScreen: true,
+        restIsReachable: false,
+        selectedTab: 'Preview',
+        sameFrame: true,
+        typed: 'unsent note',
+      },
+      inTab: {
+        webUiCoversScreen: false,
+        restIsReachable: true,
+        selectedTab: 'Preview',
+        sameFrame: true,
+        typed: 'unsent note',
+      },
+    })
+  },
+)
+
+it('does not restore the full screen when the web UI is registered again', async () => {
+  await page.viewport(1280, 800)
+  const session = makeSession('fixture-session', 'Fixture session')
+  const registered = {
+    ...session,
+    webUis: [{ name: 'Preview', url: 'about:blank' }],
+  }
+  stubConversationServer([])
+  container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+  const render = (current: Session) => {
+    act(() => {
+      root?.render(
+        <WorkspaceProbe
+          isMobile={false}
+          sessions={[current]}
+          selectedSession={current}
+          closeDoneSessions={() => Promise.resolve()}
+        />,
+      )
+    })
+  }
+  render(registered)
+  clickElement('[role="tab"]', 'Preview')
+  clickElement('button[aria-label="Full screen"]')
+
+  const registerAgain = () => {
+    render({ ...session, webUis: [] })
+    const removed = {
+      webUi: container.querySelector('.web-ui-pane') !== null,
+      conversationActive: container.querySelector<HTMLElement>(
+        '.conversation-pane-body',
+      )?.dataset['active'],
+    }
+    render(registered)
+    clickElement('[role="tab"]', 'Preview')
+    return { removed, registeredAgain: screenAroundWebUi() }
+  }
+
+  expect(registerAgain()).toEqual({
+    removed: { webUi: false, conversationActive: 'true' },
+    registeredAgain: {
+      webUiCoversScreen: false,
+      restIsReachable: true,
+      selectedTab: 'Preview',
+    },
+  })
 })

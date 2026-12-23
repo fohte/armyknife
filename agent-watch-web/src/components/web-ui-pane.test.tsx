@@ -6,6 +6,7 @@ import { WebUiPane } from '#components/web-ui-pane'
 
 let container: HTMLDivElement
 let root: Root | null = null
+const noop = () => undefined
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -20,7 +21,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('shows only the URL and new-tab link above an available web UI', () => {
+it('shows the URL, new-tab link and full screen button above a web UI', () => {
   const targetUrl = 'https://preview.example.test/review/sample'
   root = createRoot(container)
   act(() => {
@@ -29,6 +30,7 @@ it('shows only the URL and new-tab link above an available web UI', () => {
         name="Preview"
         url={targetUrl}
         targetUrlOverride={targetUrl}
+        onToggleFullScreen={noop}
       />,
     )
   })
@@ -37,14 +39,14 @@ it('shows only the URL and new-tab link above an available web UI', () => {
     url: container.querySelector('.web-ui-pane-url')?.textContent,
     link: container.querySelector<HTMLAnchorElement>('a')?.getAttribute('href'),
     buttons: [...container.querySelectorAll('button')].map((button) =>
-      button.textContent.trim(),
+      button.getAttribute('aria-label'),
     ),
     iframe: container.querySelector('iframe')?.getAttribute('src'),
   })
   expect(snapshot()).toEqual({
     url: targetUrl,
     link: targetUrl,
-    buttons: [],
+    buttons: ['Full screen'],
     iframe: targetUrl,
   })
 })
@@ -71,7 +73,14 @@ it.each([
 ])('$name', ({ url, hostname, expectedUrl }) => {
   root = createRoot(container)
   act(() => {
-    root?.render(<WebUiPane name="Preview" url={url} hostname={hostname} />)
+    root?.render(
+      <WebUiPane
+        name="Preview"
+        url={url}
+        hostname={hostname}
+        onToggleFullScreen={noop}
+      />,
+    )
   })
 
   const snapshot = () => ({
@@ -92,6 +101,7 @@ it('uses the exposed URL when opened from a remote watch host', () => {
         url={localUrl}
         exposedUrl={exposedUrl}
         hostname="watch.example.test"
+        onToggleFullScreen={noop}
       />,
     )
   })
@@ -112,7 +122,14 @@ it('keeps a malformed interface URL without throwing', () => {
   const url = 'not-a-url'
   root = createRoot(container)
   act(() => {
-    root?.render(<WebUiPane name="Preview" url={url} hostname="localhost" />)
+    root?.render(
+      <WebUiPane
+        name="Preview"
+        url={url}
+        hostname="localhost"
+        onToggleFullScreen={noop}
+      />,
+    )
   })
 
   const snapshot = () => ({
@@ -123,12 +140,17 @@ it('keeps a malformed interface URL without throwing', () => {
   expect(snapshot()).toEqual({ url, link: url, iframe: url })
 })
 
-it('keeps the existing local-only availability message', () => {
+it('keeps the existing local-only availability message and full screen button', () => {
   const url = 'http://127.0.0.1:4100/review/sample'
   root = createRoot(container)
   act(() => {
     root?.render(
-      <WebUiPane name="Preview" url={url} hostname="watch.example.test" />,
+      <WebUiPane
+        name="Preview"
+        url={url}
+        hostname="watch.example.test"
+        onToggleFullScreen={noop}
+      />,
     )
   })
 
@@ -136,10 +158,14 @@ it('keeps the existing local-only availability message', () => {
     iframe: container.querySelector('iframe')?.getAttribute('src') ?? null,
     status: container.querySelector('[role="status"]')?.textContent,
     url: container.querySelector('.web-ui-pane-url')?.textContent,
+    buttons: [...container.querySelectorAll('button')].map((button) =>
+      button.getAttribute('aria-label'),
+    ),
   })
   expect(snapshot()).toEqual({
     iframe: null,
     status: `This interface is unavailable outside this machine. Local URL: ${url}`,
     url,
+    buttons: ['Full screen'],
   })
 })
