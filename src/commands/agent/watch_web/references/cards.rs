@@ -1,6 +1,9 @@
 //! Proposal and to-do cards referred to as `<session-id>/proposal-<seq>` and
 //! `<session-id>/todo-<seq>`.
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+
 use anyhow::Result;
 use axum::http::StatusCode;
 use serde::Serialize;
@@ -54,8 +57,9 @@ pub(super) async fn lookup(
             found: Vec::new(),
             failed: Vec::new(),
         };
+        let mut lists = SessionLists::default();
         for key in keys {
-            match card(&store, &key) {
+            match card(&store, &mut lists, &key) {
                 Ok(Some(card)) => lookup.found.push(card),
                 Ok(None) => {}
                 Err(error) if super::super::is_invalid_session_id_error(&error) => {}
@@ -71,8 +75,30 @@ pub(super) async fn lookup(
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
+/// The lists read for one request, by session ID.
+#[derive(Default)]
+struct SessionLists {
+    proposals: HashMap<String, Vec<AgentProposal>>,
+    todos: HashMap<String, Vec<AgentTodo>>,
+}
+
+fn read_once<'a, T>(
+    lists: &'a mut HashMap<String, Vec<T>>,
+    session_id: &str,
+    read: impl FnOnce() -> Result<Vec<T>>,
+) -> Result<&'a Vec<T>> {
+    Ok(match lists.entry(session_id.to_owned()) {
+        Entry::Occupied(entry) => entry.into_mut(),
+        Entry::Vacant(entry) => entry.insert(read()?),
+    })
+}
+
 /// Returns `None` for a key that names no card.
-fn card(store: &WatchWebReadStore, key: &str) -> Result<Option<CardReference>> {
+fn card(
+    store: &WatchWebReadStore,
+    lists: &mut SessionLists,
+    key: &str,
+) -> Result<Option<CardReference>> {
     let Some((session_id, card_id)) = key.split_once('/') else {
         return Ok(None);
     };
@@ -83,23 +109,25 @@ fn card(store: &WatchWebReadStore, key: &str) -> Result<Option<CardReference>> {
         return Ok(None);
     };
     match kind {
-        "proposal" => store
-            .agent_proposals(session_id)?
-            .into_iter()
-            .find(|proposal| proposal.seq == seq)
-            .map(|proposal| proposal_card(key, proposal))
-            .transpose(),
-        "todo" => Ok(store
-            .agent_todos(session_id)?
-            .into_iter()
-            .find(|todo| todo.seq == seq)
-            .map(|todo| todo_card(key, todo))),
+        "proposal" => read_once(&mut lists.proposals, session_id, || {
+            store.agent_proposals(session_id)
+        })?
+        .iter()
+        .find(|proposal| proposal.seq == seq)
+        .map(|proposal| proposal_card(key, proposal))
+        .transpose(),
+        "todo" => Ok(read_once(&mut lists.todos, session_id, || {
+            store.agent_todos(session_id)
+        })?
+        .iter()
+        .find(|todo| todo.seq == seq)
+        .map(|todo| todo_card(key, todo))),
         _ => Ok(None),
     }
 }
 
-fn proposal_card(key: &str, proposal: AgentProposal) -> Result<CardReference> {
-    let summary = proposal_summary(&proposal)?;
+fn proposal_card(key: &str, proposal: &AgentProposal) -> Result<CardReference> {
+    let summary = proposal_summary(proposal)?;
     let state = match proposal.resolution {
         Some(ProposalResolution::Withdrawn) => CardState::Withdrawn,
         None if summary.waiting => CardState::Waiting,
@@ -124,10 +152,10 @@ fn proposal_card(key: &str, proposal: AgentProposal) -> Result<CardReference> {
     })
 }
 
-fn todo_card(key: &str, todo: AgentTodo) -> CardReference {
+fn todo_card(key: &str, todo: &AgentTodo) -> CardReference {
     CardReference {
         reference: key.to_owned(),
-        title: todo.title,
+        title: todo.title.clone(),
         state: match todo.resolution {
             None => CardState::Waiting,
             Some(TodoResolution::Completed | TodoResolution::Rejected) => CardState::Done,
@@ -135,7 +163,7 @@ fn todo_card(key: &str, todo: AgentTodo) -> CardReference {
         },
         resolved_at: todo.completed_at.map(|at| at.to_rfc3339()),
         options: None,
-        detail: todo.detail,
+        detail: todo.detail.clone(),
     }
 }
 
@@ -290,6 +318,47 @@ mod tests {
         assert_eq!(
             answer(&sessions_dir, key).await,
             json!({"found": [], "failed": []}),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn answers_every_card_of_one_request(sessions_dir: TempDir) {
+        let store = WatchWebReadStore::open(sessions_dir.path());
+        let keys = [
+            "sample-session/todo-1",
+            "sample-session/proposal-1",
+            "sample-session/todo-99",
+            "sample-session/todo-3",
+        ]
+        .map(str::to_owned);
+
+        let answer = lookup(&store, &keys).await.expect("lookup should finish");
+
+        assert_eq!(
+            serde_json::to_value(answer).expect("lookup should serialize"),
+            json!({
+                "found": [
+                    {
+                        "reference": "sample-session/todo-1",
+                        "title": "Check the page",
+                        "state": "waiting",
+                    },
+                    {
+                        "reference": "sample-session/proposal-1",
+                        "title": "Pick a format",
+                        "state": "waiting",
+                        "options": options([false, false]),
+                    },
+                    {
+                        "reference": "sample-session/todo-3",
+                        "title": "Check the page",
+                        "state": "done",
+                        "resolvedAt": RESOLVED_AT,
+                    },
+                ],
+                "failed": [],
+            }),
         );
     }
 
