@@ -1,13 +1,6 @@
 import '#components/tool-summary.css'
 
-import {
-  Fragment,
-  type ReactNode,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-} from 'react'
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
 import { SyntaxCodeBlock } from '#components/syntax-code-block'
 import type { ToolFailure, ToolGroupItem, ToolOperation } from '#types'
@@ -220,10 +213,9 @@ function ToolFailureDetails({
             tabIndex={0}
           >
             {failure.output.split('\n').map((line, index) => (
-              <Fragment key={`${String(index)}:${line}`}>
-                {index === 0 ? null : '\n'}
-                <span className="chat-tool-output-line">{line}</span>
-              </Fragment>
+              <span className="chat-tool-output-line" key={index}>
+                {line}
+              </span>
             ))}
           </pre>
         </>

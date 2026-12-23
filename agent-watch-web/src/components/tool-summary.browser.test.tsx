@@ -137,10 +137,26 @@ function getOutputOpenState(
   const region = container.querySelector<HTMLPreElement>(
     '[role="region"][aria-label="Output"]',
   )
+  const outputLines =
+    region === null
+      ? []
+      : [...region.querySelectorAll<HTMLElement>('.chat-tool-output-line')]
+  const outputLineRects = outputLines.map((line) =>
+    line.getBoundingClientRect(),
+  )
   return {
     buttonText: button.textContent,
     expanded: button.getAttribute('aria-expanded'),
-    output: region?.textContent ?? null,
+    output:
+      region === null
+        ? null
+        : outputLines.map((line) => line.textContent).join('\n'),
+    maxLineGap: outputLineRects.slice(1).reduce((maximum, rect, index) => {
+      const previous = outputLineRects[index]
+      return previous === undefined
+        ? maximum
+        : Math.max(maximum, Math.round(rect.top - previous.bottom))
+    }, 0),
     atEnd:
       region !== null &&
       region.scrollTop + region.clientHeight >= region.scrollHeight - 1,
@@ -327,6 +343,7 @@ it('opens the failed output at its end and closes it from the same button', asyn
     buttonText: 'Hide output',
     expanded: 'true',
     output,
+    maxLineGap: 0,
     atEnd: true,
     maxHeight: '320px',
   })
