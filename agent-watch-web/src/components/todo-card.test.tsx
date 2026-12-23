@@ -916,32 +916,53 @@ const pullRequestIssuesUrl =
   'https://github.com/sample-org/example-service/issues/2061'
 const titleText =
   'retry() limit: sample-org/example-service#2061Move notification retries into retry() or tq-2048Pass the retry limit through the config, see the guide'
+const titleLinks = [
+  pullRequestIssuesUrl,
+  'https://tq.fohte.net/tasks/2048',
+  'https://example.test/guide',
+]
 
 it.each([
   {
     name: 'links the references of the title in a heading',
+    resolution: null,
     folded: false,
     selector: 'h3',
-    links: [
-      pullRequestIssuesUrl,
-      'https://tq.fohte.net/tasks/2048',
-      'https://example.test/guide',
-    ],
+    links: titleLinks,
+    whiteSpace: 'normal',
+  },
+  {
+    name: 'links the references of the title of a resolved to-do',
+    resolution: 'completed' as const,
+    folded: false,
+    selector: 'h3',
+    links: titleLinks,
+    whiteSpace: 'normal',
+  },
+  {
+    name: 'links the references of the title of a withdrawn to-do',
+    resolution: 'withdrawn' as const,
+    folded: false,
+    selector: 'h3',
+    links: titleLinks,
     whiteSpace: 'normal',
   },
   {
     name: 'puts no link inside the row button of a folded to-do',
+    resolution: null,
     folded: true,
     selector: '.chat-todo-folded-title',
     links: [],
     whiteSpace: 'nowrap',
   },
-])('$name', ({ folded, selector, links, whiteSpace }) => {
+])('$name', ({ resolution, folded, selector, links, whiteSpace }) => {
   root ??= createRoot(container)
   act(() => {
     root?.render(
       <TitleReferences>
-        <TodoCard {...props({ title: titleWithReferences, folded })} />
+        <TodoCard
+          {...props({ title: titleWithReferences, resolution, folded })}
+        />
       </TitleReferences>,
     )
   })
