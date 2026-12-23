@@ -69,7 +69,7 @@ async fn chosen_option_is_notified_before_the_answer_is_stored(action_context: A
                     "kind": "message",
                     "sessionId": "sample-session",
                     "content": indoc! {"
-                        Proposal 1 \"Pick a format\": chose A (Format A).
+                        proposal-1 Pick a format chose Format A
 
                         Keep the simpler format.
                     "}.trim_end(),
@@ -114,7 +114,7 @@ async fn proposal_answer_without_expected_body_is_accepted(action_context: Actio
                 "calls": [{
                     "kind": "message",
                     "sessionId": "sample-session",
-                    "content": "Proposal 1 \"Pick a format\": chose A (Format A).",
+                    "content": "proposal-1 Pick a format chose Format A",
                 }],
             }),
             Some(r#"{"choice":0,"comment":null}"#),
@@ -236,7 +236,7 @@ async fn answering_a_proposal_saves_and_forwards_image_attachments(action_contex
                     "kind": "message",
                     "sessionId": "sample-session",
                     "content": indoc! {"
-                        Proposal 1 \"Pick a format\": chose A (Format A).
+                        proposal-1 Pick a format chose Format A
 
                         Keep the simpler format.
 
@@ -306,7 +306,7 @@ async fn consecutive_proposals_remain_individually_answerable(action_context: Ac
                 "calls": [{
                     "kind": "message",
                     "sessionId": "sample-session",
-                    "content": "Proposal 1 \"Pick a format\": chose A (Format A).",
+                    "content": "proposal-1 Pick a format chose Format A",
                 }],
             }),
             json!({
@@ -316,12 +316,12 @@ async fn consecutive_proposals_remain_individually_answerable(action_context: Ac
                     {
                         "kind": "message",
                         "sessionId": "sample-session",
-                        "content": "Proposal 1 \"Pick a format\": chose A (Format A).",
+                        "content": "proposal-1 Pick a format chose Format A",
                     },
                     {
                         "kind": "message",
                         "sessionId": "sample-session",
-                        "content": "Proposal 2 \"Pick a format\": chose B (Format B).",
+                        "content": "proposal-2 Pick a format chose Format B",
                     },
                 ],
             }),
@@ -397,7 +397,7 @@ async fn concurrent_answers_notify_the_agent_only_once(action_context: ActionCon
                 "calls": [{
                     "kind": "message",
                     "sessionId": "sample-session",
-                    "content": "Proposal 1 \"Pick a format\": chose A (Format A).",
+                    "content": "proposal-1 Pick a format chose Format A",
                 }],
             }),
             json!({
@@ -406,7 +406,7 @@ async fn concurrent_answers_notify_the_agent_only_once(action_context: ActionCon
                 "calls": [{
                     "kind": "message",
                     "sessionId": "sample-session",
-                    "content": "Proposal 1 \"Pick a format\": chose A (Format A).",
+                    "content": "proposal-1 Pick a format chose Format A",
                 }],
             }),
             Some(r#"{"choice":0,"comment":null}"#.to_string()),
@@ -460,7 +460,7 @@ async fn proposal_answers_use_a_marker_only_for_claude(
                 "calls": [{
                     "kind": "message",
                     "sessionId": "sample-session",
-                    "content": "Proposal 1 \"Pick a format\": none of the options fit. Propose another option.",
+                    "content": "proposal-1 Pick a format: none of the options fit. Propose another option.",
                 }],
             }),
             expects_marker,
@@ -593,7 +593,7 @@ async fn failed_peer_notification_does_not_store_the_answer(action_context: Acti
                     "kind": "message",
                     "sessionId": "sample-session",
                     "content": indoc! {"
-                        Proposal 1 \"Pick a format\": chose A (Format A).
+                        proposal-1 Pick a format chose Format A
 
                         Attached file(s):
                         - <attachment-path>
@@ -640,7 +640,7 @@ async fn save_failure_after_peer_notification_reports_the_partial_send(
             "calls": [{
                 "kind": "message",
                 "sessionId": "sample-session",
-                "content": "Proposal 1 \"Pick a format\": chose A (Format A).",
+                "content": "proposal-1 Pick a format chose Format A",
             }],
         }),
     );

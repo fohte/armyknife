@@ -97,6 +97,74 @@ const childProposal: PendingCard = {
   },
 }
 
+const phoneLongCommandProposal: PendingCard = {
+  sessionId: parentSession.id,
+  sessionTitle: parentSession.title,
+  own: true,
+  item: {
+    type: 'proposal',
+    seq: 6,
+    title: 'Inspect the sample report',
+    summary: 'Choose how to validate the sample report.',
+    options: [
+      {
+        label: 'Run the full inspection',
+        description:
+          'Use this command to inspect the sample report:\n\n```sh\ndemo-inspector inspect --profile example-profile --resource demo-resource --output /tmp/example-inspection-report.json --include-metadata --timeout 45s\n```',
+        pros: [],
+        cons: [],
+        recommended: false,
+      },
+      {
+        label: 'Skip the inspection',
+        description: 'Continue without running the sample command.',
+        pros: [],
+        cons: [],
+        recommended: false,
+      },
+    ],
+    answer: null,
+    resolved: false,
+    resolution: null,
+    createdAt: '2026-01-01T00:05:00Z',
+    comment: null,
+  },
+}
+
+const longTitleCards: PendingCard[] = [
+  {
+    ...childProposal,
+    sessionId: parentSession.id,
+    sessionTitle: parentSession.title,
+    own: true,
+    item: {
+      ...childProposal.item,
+      seq: 7,
+      title:
+        'Decide whether a sample notification that still fails after every retry should be discarded, or reported to an operator who can send it again by hand',
+      createdAt: '2026-01-01T00:00:00Z',
+    },
+  },
+  {
+    ...descendantTodo,
+    item: {
+      ...descendantTodo.item,
+      seq: 8,
+      title:
+        'Pause the sample destination in staging, confirm that delivery stops after three retries, and check that exactly one failure reason is left in the sample delivery log',
+    },
+  },
+  {
+    ...laterTodo,
+    item: {
+      ...laterTodo.item,
+      seq: 9,
+      title:
+        'Open https://example.com/sample/reports/a-very-long-path-segment-without-any-spaces-to-wrap-at and compare the totals',
+    },
+  },
+]
+
 const cards: PendingCard[] = [
   {
     sessionId: parentSession.id,
@@ -177,23 +245,30 @@ const meta = {
     onCardEditingChange: () => undefined,
   },
   decorators: [
-    (Story, { args }) => (
-      <div
-        className={args.isMobile ? 'story-mobile-layout' : undefined}
-        data-layout={args.isMobile ? 'mobile' : 'desktop'}
-        style={{
-          width: args.isMobile ? '390px' : '760px',
-          height: args.isMobile ? '844px' : '440px',
-          position: 'relative',
-          display: 'flex',
-          flexDirection: 'column',
-          justifyContent: 'flex-end',
-          background: 'var(--aw-bg-app)',
-        }}
-      >
-        <Story />
-      </div>
-    ),
+    (Story, { args, parameters }) => {
+      const desktopHeight = parameters['isTall'] === true ? '760px' : '440px'
+      const frame = args.isMobile
+        ? { width: '390px', height: '844px' }
+        : parameters['isNarrow'] === true
+          ? { width: '440px', height: '760px' }
+          : { width: '760px', height: desktopHeight }
+      return (
+        <div
+          className={args.isMobile ? 'story-mobile-layout' : undefined}
+          data-layout={args.isMobile ? 'mobile' : 'desktop'}
+          style={{
+            ...frame,
+            position: 'relative',
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'flex-end',
+            background: 'var(--aw-bg-app)',
+          }}
+        >
+          <Story />
+        </div>
+      )
+    },
   ],
 } satisfies Meta<typeof PendingCards>
 
@@ -201,32 +276,33 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const ManyWaiting: Story = {
-  name: 'The line counts proposals, to-dos, and reviews together',
+  name: 'Rows from several sessions are listed under the counts',
 }
 
 export const ManyWaitingOpen: Story = {
   name: 'The open list shows one expanded proposal',
+  parameters: { isTall: true },
   args: { defaultOpen: true },
 }
 
 export const OnlyLater: Story = {
   name: 'Only later to-dos leave the line gray',
-  args: { cards: laterOnlyCards },
+  args: { sessions: [], cards: laterOnlyCards },
 }
 
 export const OnlyLaterOpen: Story = {
   name: 'The open desktop list keeps a later to-do ready to answer',
-  args: { cards: laterOnlyCards, defaultOpen: true },
+  args: { sessions: [], cards: laterOnlyCards, defaultOpen: true },
 }
 
 export const OnlyLaterMany: Story = {
   name: 'Two later to-dos use a count in the gray line',
-  args: { cards: laterOnlyCardsMany },
+  args: { sessions: [], cards: laterOnlyCardsMany },
 }
 
 export const WaitingAndLater: Story = {
   name: 'One waiting card stays ahead of one later to-do',
-  args: { cards: waitingAndLaterCards },
+  args: { sessions: [], cards: waitingAndLaterCards },
 }
 
 export const ChildTodoOpen: Story = {
@@ -235,7 +311,7 @@ export const ChildTodoOpen: Story = {
 }
 
 export const PhoneLine: Story = {
-  name: 'The phone line keeps its larger tap target',
+  name: 'The phone lists rows under a line with a larger tap target',
   args: { isMobile: true },
 }
 
@@ -246,12 +322,35 @@ export const PhoneList: Story = {
 
 export const PhoneOnlyLaterOpen: Story = {
   name: 'The phone sheet keeps a later to-do ready to answer',
-  args: { cards: laterOnlyCards, isMobile: true, defaultOpen: true },
+  args: {
+    sessions: [],
+    cards: laterOnlyCards,
+    isMobile: true,
+    defaultOpen: true,
+  },
 }
 
 export const PhoneProposalOpen: Story = {
   name: 'The phone sheet shows the open proposal without a keyboard hint',
-  args: { cards: ownProposalCards, isMobile: true, defaultOpen: true },
+  args: {
+    sessions: [],
+    cards: ownProposalCards,
+    isMobile: true,
+    defaultOpen: true,
+  },
+}
+
+export const PhoneProposalLongCommandOpen: Story = {
+  name: 'The phone sheet contains a long command inside a proposal option',
+  parameters: {
+    overflowCheck: { ignoreSelectors: ['.syntax-code-block'] },
+  },
+  args: {
+    sessions: [],
+    cards: [phoneLongCommandProposal],
+    isMobile: true,
+    defaultOpen: true,
+  },
 }
 
 export const PhoneChildTodoOpen: Story = {
@@ -269,11 +368,111 @@ export const ChildProposalOpen: Story = {
   args: { sessions: [], cards: [childProposal], defaultOpen: true },
 }
 
+export const NarrowLongTitles: Story = {
+  name: 'A narrow desktop list wraps long titles and clamps closed rows',
+  parameters: { isNarrow: true },
+  args: { sessions: [], cards: longTitleCards, defaultOpen: true },
+}
+
+export const PhoneLongTitles: Story = {
+  name: 'The phone sheet wraps long titles and clamps closed rows',
+  args: {
+    sessions: [],
+    cards: longTitleCards,
+    isMobile: true,
+    defaultOpen: true,
+  },
+}
+
 export const PhoneChildProposalOpen: Story = {
   name: 'The phone sheet shows the open child proposal',
   args: {
     sessions: [],
     cards: [childProposal],
+    isMobile: true,
+    defaultOpen: true,
+  },
+}
+
+export const ChildRow: Story = {
+  name: 'A single child item is listed under its session heading',
+  args: { sessions: [], cards: [descendantTodo] },
+}
+
+export const PhoneChildRow: Story = {
+  name: 'The phone lists a single child item under its session heading',
+  args: { sessions: [], cards: [descendantTodo], isMobile: true },
+}
+
+export const Folded: Story = {
+  name: 'Folded rows leave only the counts on the line',
+  args: { defaultFolded: true },
+}
+
+export const PhoneFolded: Story = {
+  name: 'The phone folds the rows away under the counts',
+  args: { defaultFolded: true, isMobile: true },
+}
+
+export const ChildLine: Story = {
+  name: 'The folded line names the child that sent the only waiting item',
+  args: { sessions: [], cards: [descendantTodo], defaultFolded: true },
+}
+
+export const PhoneChildLine: Story = {
+  name: 'The folded phone line names the child that sent the only waiting item',
+  args: {
+    sessions: [],
+    cards: [descendantTodo],
+    isMobile: true,
+    defaultFolded: true,
+  },
+}
+
+export const PhoneOnlyLater: Story = {
+  name: 'Only later to-dos leave a single gray line on the phone',
+  args: { sessions: [], cards: laterOnlyCards, isMobile: true },
+}
+
+const manyTodos: PendingCard[] = Array.from({ length: 12 }, (_, index) => ({
+  ...descendantTodo,
+  item: {
+    ...descendantTodo.item,
+    seq: index + 10,
+    title: `Check sample result ${String(index + 1)}`,
+  },
+}))
+
+export const ManyRows: Story = {
+  name: 'Rows past four tenths of the screen scroll inside the list',
+  parameters: { isTall: true },
+  args: { sessions: [], cards: manyTodos },
+}
+
+export const PhoneManyRows: Story = {
+  name: 'The phone rows past four tenths of the screen scroll inside the list',
+  args: { sessions: [], cards: manyTodos, isMobile: true },
+}
+
+const longChildTitleCards: PendingCard[] = [
+  {
+    ...descendantTodo,
+    sessionTitle:
+      'Move the sample delivery log to a separate store, keep only daily totals there, and delete every old entry in one batch each night after the totals have been checked',
+  },
+]
+
+export const LongChildTitle: Story = {
+  name: 'A long child title is clamped to two lines in its heading',
+  parameters: { isNarrow: true },
+  args: { sessions: [], cards: longChildTitleCards, defaultOpen: true },
+}
+
+export const PhoneLongChildTitle: Story = {
+  name: 'The phone sheet clamps a long child title to two lines',
+  args: {
+    sessions: [],
+    cards: longChildTitleCards,
     isMobile: true,
     defaultOpen: true,
   },

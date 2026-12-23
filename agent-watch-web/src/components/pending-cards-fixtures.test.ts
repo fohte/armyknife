@@ -1,4 +1,4 @@
-import type { Session } from '#types'
+import type { PendingCard, Session } from '#types'
 
 export function sessionWaitingForCritReview(
   id: string,
@@ -28,5 +28,30 @@ export function sessionWaitingForCritReview(
       },
     ],
     ...overrides,
+  }
+}
+
+// A to-do of the given session itself; a larger seq has waited less.
+export function sampleTodo(
+  session: Session,
+  seq: number,
+  { folded = false }: { folded?: boolean } = {},
+): PendingCard {
+  return {
+    sessionId: session.id,
+    sessionTitle: session.title,
+    own: true,
+    item: {
+      type: 'todo',
+      seq,
+      title: `Sample to-do ${String(seq)}`,
+      detail: null,
+      folded,
+      addedFolded: false,
+      completed: false,
+      resolution: null,
+      createdAt: `2026-01-01T00:${String(seq).padStart(2, '0')}:00Z`,
+      comment: null,
+    },
   }
 }

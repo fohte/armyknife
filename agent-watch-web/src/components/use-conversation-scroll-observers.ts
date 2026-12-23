@@ -135,6 +135,18 @@ export function useConversationScrollObservers({
     })
     mutationObserver.observe(scrollContainer, { childList: true })
 
+    // What sits below the conversation, such as the rows waiting for you,
+    // resizes it without resizing any of its children.
+    let containerHeight = scrollContainer.clientHeight
+    const containerObserver = new ResizeObserver(() => {
+      if (scrollContainer.clientHeight === containerHeight) return
+      containerHeight = scrollContainer.clientHeight
+      if (!followLatestRef.current) return
+      scrollContainer.scrollTop =
+        scrollContainer.scrollHeight - scrollContainer.clientHeight
+    })
+    containerObserver.observe(scrollContainer)
+
     const markUserLayoutChange = () => {
       userLayoutChangeRef.current = true
       if (userLayoutChangeTimeoutRef.current !== null) {
@@ -198,6 +210,7 @@ export function useConversationScrollObservers({
     return () => {
       resizeObserver.disconnect()
       mutationObserver.disconnect()
+      containerObserver.disconnect()
       scrollContainer.removeEventListener('click', markUserLayoutChange, true)
       scrollContainer.removeEventListener('input', markUserLayoutChange, true)
       scrollContainer.removeEventListener('change', markUserLayoutChange, true)

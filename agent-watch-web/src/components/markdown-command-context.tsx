@@ -40,6 +40,15 @@ export function MarkdownCommandContextProvider({
   )
 }
 
+// For a document, whose `! command` spans were not written to be run from here.
+export function WithoutMarkdownCommands({ children }: { children: ReactNode }) {
+  return (
+    <MarkdownCommandContext.Provider value={undefined}>
+      {children}
+    </MarkdownCommandContext.Provider>
+  )
+}
+
 export function useMarkdownCommandContext() {
   return useContext(MarkdownCommandContext)
 }

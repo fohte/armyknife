@@ -17,6 +17,34 @@ const nonTextInputTypes = new Set([
   'submit',
 ])
 
+function isEditableElement(target: EventTarget | null): target is HTMLElement {
+  return (
+    target instanceof HTMLElement &&
+    ((target instanceof HTMLInputElement &&
+      !nonTextInputTypes.has(target.type)) ||
+      target instanceof HTMLTextAreaElement ||
+      target.isContentEditable)
+  )
+}
+
+function subscribeToFocus(listener: () => void) {
+  document.addEventListener('focusin', listener)
+  document.addEventListener('focusout', listener)
+  return () => {
+    document.removeEventListener('focusin', listener)
+    document.removeEventListener('focusout', listener)
+  }
+}
+
+// Stands in for "the phone keyboard is up", which browsers do not report.
+export function useTextFieldFocused(enabled: boolean) {
+  return useSyncExternalStore(
+    subscribeToFocus,
+    () => enabled && isEditableElement(document.activeElement),
+    () => false,
+  )
+}
+
 export function useMobileLayout() {
   const isMobile = useSyncExternalStore(
     (listener) => {
@@ -60,14 +88,6 @@ export function useMobileLayout() {
         `${String(viewport.height)}px`,
       )
     }
-    const isEditableElement = (
-      target: EventTarget | null,
-    ): target is HTMLElement =>
-      target instanceof HTMLElement &&
-      ((target instanceof HTMLInputElement &&
-        !nonTextInputTypes.has(target.type)) ||
-        target instanceof HTMLTextAreaElement ||
-        target.isContentEditable)
     let focusOutFrame: number | null = null
     const handleFocusOut = (event: FocusEvent) => {
       if (

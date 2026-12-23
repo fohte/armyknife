@@ -20,6 +20,7 @@ export type ReferenceStore<T> = ReturnType<typeof createReferenceStore<T>>
 export function createReferenceStore<T>({
   lookUp,
   complete,
+  carryOver,
   keyOf = (reference) => reference,
   staleAfterMs = Number.POSITIVE_INFINITY,
 }: {
@@ -27,6 +28,9 @@ export function createReferenceStore<T>({
   lookUp: (keys: string[]) => ReferenceAnswer<T | typeof lookupFailed>
   // Answers again for the found keys, with what `lookUp` did not wait for.
   complete?: (keys: string[]) => ReferenceAnswer<T>
+  // Adds to a new `lookUp` answer what it lacks of the shown one, to keep that
+  // until `complete` answers.
+  carryOver?: (shown: T, next: T) => T
   // Gives references written differently the same key.
   keyOf?: (reference: string) => string
   // An answer this old is looked up again when asked for, and stays shown until
@@ -39,6 +43,10 @@ export function createReferenceStore<T>({
   const refreshing = new Set<string>()
   let linkableKeys: ReadonlySet<string> = new Set()
   let batch: string[] = []
+  let batchNumber = 0
+  // The batch that each key waits for, so that an older answer cannot replace a
+  // newer one.
+  const awaited = new Map<string, number>()
 
   const publish = () => {
     const next = Array.from(entries).flatMap(([key, { status }]) =>
@@ -61,17 +69,26 @@ export function createReferenceStore<T>({
     const found = new Map<string, ReferenceEntry<T>>()
     for (const key of keys) {
       const refreshed = refreshing.delete(key)
-      const status = entries.get(key)?.status
+      const shown = entries.get(key)
+      const status = shown?.status
       // A key that has been forgotten meanwhile stays forgotten.
       if (status === undefined || (status !== 'loading' && !refreshed)) continue
       const value = answer === null ? lookupFailed : answer.get(key)
       if (value === lookupFailed) {
         // A failed refresh keeps what is shown.
-        if (!refreshed) entries.set(key, { status: 'failed' })
+        if (status === 'loading') entries.set(key, { status: 'failed' })
         continue
       }
       const entry: ReferenceEntry<T> =
-        value === undefined ? { status: 'missing' } : { status: 'found', value }
+        value === undefined
+          ? { status: 'missing' }
+          : {
+              status: 'found',
+              value:
+                shown?.status === 'found' && carryOver !== undefined
+                  ? carryOver(shown.value, value)
+                  : value,
+            }
       entries.set(key, entry)
       answeredAt.set(key, Date.now())
       if (entry.status === 'found') found.set(key, entry)
@@ -99,13 +116,15 @@ export function createReferenceStore<T>({
 
   const lookUpBatch = () => {
     const keys = batch
+    const sent = batchNumber
     batch = []
+    const current = () => keys.filter((key) => awaited.get(key) === sent)
     void lookUp(keys).match(
       (values) => {
-        completeFound(settle(keys, values))
+        completeFound(settle(current(), values))
       },
       () => {
-        settle(keys, null)
+        settle(current(), null)
       },
     )
   }
@@ -113,7 +132,10 @@ export function createReferenceStore<T>({
   // Keys asked for in the same task go in one request.
   const enqueue = (keys: readonly string[]) => {
     if (keys.length === 0) return
-    if (batch.length === 0) queueMicrotask(lookUpBatch)
+    if (batch.length === 0) {
+      batchNumber += 1
+      queueMicrotask(lookUpBatch)
+    }
     for (const key of keys) {
       const status = entries.get(key)?.status
       if (status === undefined || status === 'failed') {
@@ -121,7 +143,8 @@ export function createReferenceStore<T>({
       } else {
         refreshing.add(key)
       }
-      batch.push(key)
+      if (!batch.includes(key)) batch.push(key)
+      awaited.set(key, batchNumber)
     }
     publish()
   }
@@ -149,8 +172,19 @@ export function createReferenceStore<T>({
     if (entries.get(key)?.status === 'failed') enqueue([key])
   }
 
+  // For what is known to have changed: looks it up even while an earlier lookup
+  // is under way, and keeps it shown meanwhile.
+  const refresh = (references: readonly string[]) => {
+    enqueue(
+      Array.from(new Set(references.map(keyOf))).filter((key) =>
+        entries.has(key),
+      ),
+    )
+  }
+
   return {
     request,
+    refresh,
     retry,
     subscribe: (listener: () => void) => {
       listeners.add(listener)
@@ -197,17 +231,23 @@ const subscribeToNothing = () => () => undefined
 const noKeys: ReadonlySet<string> = new Set()
 
 export function useReference<T>(
-  store: ReferenceStore<T> | undefined,
+  store: Pick<ReferenceStore<T>, 'subscribe' | 'get'> | undefined,
   reference: string | null,
 ) {
-  return useSyncExternalStore(store?.subscribe ?? subscribeToNothing, () =>
-    reference === null ? undefined : store?.get(reference),
+  const getSnapshot = () =>
+    reference === null ? undefined : store?.get(reference)
+  return useSyncExternalStore(
+    store?.subscribe ?? subscribeToNothing,
+    getSnapshot,
+    getSnapshot,
   )
 }
 
 export function useReferenceKeys<T>(store: ReferenceStore<T> | undefined) {
+  const getSnapshot = () => store?.linkableKeys() ?? noKeys
   return useSyncExternalStore(
     store?.subscribe ?? subscribeToNothing,
-    () => store?.linkableKeys() ?? noKeys,
+    getSnapshot,
+    getSnapshot,
   )
 }

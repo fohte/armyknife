@@ -157,7 +157,7 @@ export const QuestionWaitsForAnAnswer: Story = {
 }
 
 export const ReplyWaitingCardsStayInConversation: Story = {
-  name: 'Answered cards stay in history while replies wait in one line.',
+  name: 'Cards awaiting a reply stay in history above the listed waiting items',
   args: {
     messages: [
       {
@@ -428,7 +428,7 @@ export const ParentShowsChildTodoOnPhone: Story = {
 }
 
 export const ParentShowsCardsFromTwoChildren: Story = {
-  name: 'One pending line counts cards from two child sessions.',
+  name: 'Rows from two child sessions are listed above the composer',
   args: {
     messages: [],
     pendingDescendantCards: [
@@ -479,6 +479,12 @@ export const ParentShowsCardsFromTwoChildren: Story = {
       },
     ],
   },
+}
+
+export const ParentShowsCardsFromTwoChildrenOnPhone: Story = {
+  name: 'The iPhone lists rows from two child sessions above the composer',
+  decorators: [iPhoneViewportDecorator],
+  args: { ...ParentShowsCardsFromTwoChildren.args, isMobile: true },
 }
 
 export const ParentShowsOwnProposalWithChildCard: Story = {

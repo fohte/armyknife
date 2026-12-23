@@ -1,0 +1,260 @@
+.file-view {
+  position: relative;
+  display: flex;
+  box-sizing: border-box;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--aw-bg-nav);
+  color: var(--aw-text-primary);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.file-view[data-form='inline'] {
+  border: 1px solid var(--aw-border-control);
+}
+
+.file-view[data-form='overlay'] {
+  height: 100%;
+}
+
+.file-view-header {
+  display: flex;
+  box-sizing: border-box;
+  min-height: 44px;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 0 14px;
+  border-bottom: 1px solid var(--aw-border);
+}
+
+.file-view[data-form='inline'] .file-view-header {
+  min-height: 36px;
+}
+
+.file-view[data-mobile='true'] .file-view-header {
+  min-height: 48px;
+  padding-right: 4px;
+}
+
+.file-view-title {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: baseline;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+.file-view-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-view-path > span,
+.file-view-lines {
+  color: var(--aw-text-muted);
+}
+
+.file-view-lines {
+  flex: none;
+}
+
+.file-view-toggle {
+  display: flex;
+  flex: none;
+  border: 1px solid var(--aw-border-control);
+}
+
+.file-view-toggle > button {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: var(--aw-text-body);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.file-view[data-mobile='true'] .file-view-toggle > button {
+  height: 36px;
+}
+
+.file-view-toggle > button[aria-pressed='true'] {
+  background: var(--aw-bg-active);
+  color: var(--aw-text-primary);
+}
+
+.file-view-button {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--aw-text-body);
+  cursor: pointer;
+}
+
+.file-view[data-mobile='true'] .file-view-button {
+  width: 44px;
+  height: 44px;
+}
+
+.file-view-button > svg {
+  width: 15px;
+  height: 15px;
+}
+
+.file-view-close > svg {
+  width: 17px;
+  height: 17px;
+}
+
+.file-view-body {
+  /* The lines are positioned against it when scrolling to them. */
+  position: relative;
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+}
+
+/* 20 lines, and the padding around them. */
+.file-view[data-form='inline'] :is(.file-view-body, .file-view-pending) {
+  max-height: 436px;
+}
+
+/* As tall as the lines to come: 21px each, and the padding around them. */
+.file-view-pending {
+  box-sizing: border-box;
+  height: calc(var(--file-view-lines) * 21px + 16px);
+  overflow: hidden;
+}
+
+.file-view[data-form='overlay'] .file-view-pending {
+  height: 100%;
+}
+
+.file-view-loading {
+  padding: 8px 14px;
+}
+
+.file-view-loading > div {
+  display: flex;
+  height: 21px;
+  align-items: center;
+}
+
+.file-view-loading span {
+  height: 10px;
+  background: var(--aw-bg-selected);
+}
+
+.file-view-code {
+  padding: 8px 0;
+  color: var(--aw-text-body);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 21px;
+}
+
+/* So that the background of a long line reaches its end. */
+.file-view-code > * {
+  width: max-content;
+  min-width: 100%;
+}
+
+.file-view-row {
+  display: flex;
+  min-height: 21px;
+  gap: 14px;
+  padding-right: 14px;
+  white-space: pre;
+}
+
+.file-view-number {
+  min-width: 42px;
+  flex: none;
+  color: var(--aw-text-secondary);
+  text-align: right;
+  user-select: none;
+}
+
+.file-view[data-mobile='true'] .file-view-number {
+  min-width: 30px;
+}
+
+.file-view-code > [data-file-target],
+.file-view-preview .file-view-target {
+  background: var(--aw-bg-selected);
+  box-shadow: inset 2px 0 0 var(--aw-color-working);
+}
+
+.file-view-code > [data-file-target] .file-view-number {
+  color: var(--aw-text-primary);
+}
+
+.file-view-preview {
+  padding: 18px 24px;
+  color: var(--aw-text-body);
+}
+
+.file-view-preview .file-view-target {
+  margin-inline: -10px;
+  padding: 8px 10px;
+}
+
+.file-view-preview .file-view-target > * {
+  margin: 0;
+}
+
+.file-view-preview .file-view-target > * + * {
+  margin-top: 0.75rem;
+}
+
+/* A file that is gone, or could not be loaded. */
+.file-view-message {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 24px;
+  text-align: center;
+}
+
+.file-view-message > strong {
+  font-size: 15px;
+}
+
+.file-view-message > div {
+  color: var(--aw-text-muted);
+}
+
+.file-view-jump {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  display: inline-flex;
+  height: 32px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 14px;
+  border: 1px solid var(--aw-border-control);
+  background: var(--aw-bg-popover);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 45%);
+  color: var(--aw-text-primary);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.file-view[data-mobile='true'] .file-view-jump {
+  height: 44px;
+}

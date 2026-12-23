@@ -143,15 +143,17 @@ export function MobileConversationActionsMenu({
                   </span>
                 </Menu.Item>
               )}
-              <Menu.Item
-                className="mobile-conversation-actions-menu-item"
-                onClick={() => {
-                  onLater?.()
-                }}
-              >
-                <Clock3 aria-hidden="true" size={16} />
-                <span>Later</span>
-              </Menu.Item>
+              {onLater === undefined ? null : (
+                <Menu.Item
+                  className="mobile-conversation-actions-menu-item"
+                  onClick={() => {
+                    onLater()
+                  }}
+                >
+                  <Clock3 aria-hidden="true" size={16} />
+                  <span>Later</span>
+                </Menu.Item>
+              )}
               {isDone && onClose !== undefined ? (
                 <Menu.Item
                   className="mobile-conversation-actions-menu-item"
@@ -163,22 +165,24 @@ export function MobileConversationActionsMenu({
                   <span>Close</span>
                 </Menu.Item>
               ) : null}
-              <Menu.Item
-                className="mobile-conversation-actions-menu-item"
-                onClick={() => {
-                  onToggleStarred?.(!isStarred)
-                }}
-              >
-                <Star
-                  aria-hidden="true"
-                  className="mobile-conversation-actions-menu-star"
-                  fill={isStarred ? 'currentColor' : 'none'}
-                  size={16}
-                />
-                <span>
-                  {isStarred ? 'Remove from Starred' : 'Add to Starred'}
-                </span>
-              </Menu.Item>
+              {onToggleStarred === undefined ? null : (
+                <Menu.Item
+                  className="mobile-conversation-actions-menu-item"
+                  onClick={() => {
+                    onToggleStarred(!isStarred)
+                  }}
+                >
+                  <Star
+                    aria-hidden="true"
+                    className="mobile-conversation-actions-menu-star"
+                    fill={isStarred ? 'currentColor' : 'none'}
+                    size={16}
+                  />
+                  <span>
+                    {isStarred ? 'Remove from Starred' : 'Add to Starred'}
+                  </span>
+                </Menu.Item>
+              )}
               <Menu.Item
                 className="mobile-conversation-actions-menu-item"
                 onClick={() => {

@@ -26,7 +26,13 @@ export function useFocusTrap<T extends HTMLElement>({
     const previouslyFocused = document.activeElement
     // Before the initial focus, so that the trap underneath lets it happen.
     activeContainers.push(container)
-    const isOnTop = () => activeContainers.at(-1) === container
+    // A modal dialog, such as the full view of a file, makes what is outside it
+    // inert without being a trap.
+    const isOnTop = () =>
+      activeContainers.at(-1) === container &&
+      [...document.querySelectorAll('dialog:modal')].every((dialog) =>
+        dialog.contains(container),
+      )
     const getFocusableElements = () =>
       Array.from(
         container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
