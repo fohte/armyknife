@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1209](https://github.com/fohte/armyknife/compare/v0.1.1208...v0.1.1209) (2026-12-23)
+
+
+### Features
+
+* **agent-watch-web:** run inline commands ([#3008](https://github.com/fohte/armyknife/issues/3008)) ([9185b5f](https://github.com/fohte/armyknife/commit/9185b5f6999bb3e6f04a40d22f06102af4d60029))
+
 ## [0.1.1208](https://github.com/fohte/armyknife/compare/v0.1.1207...v0.1.1208) (2026-12-23)
 
 
