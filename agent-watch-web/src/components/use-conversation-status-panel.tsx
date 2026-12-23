@@ -393,6 +393,7 @@ export function useConversationStatusPanel({
             name={webUi.name}
             url={webUi.url}
             exposedUrl={webUi.exposedUrl ?? null}
+            hostname={hostname}
             {...(overrideMatchesRegistration
               ? {
                   targetUrlOverride: targetOverride.targetUrl,

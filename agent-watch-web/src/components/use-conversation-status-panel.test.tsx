@@ -9,7 +9,7 @@ import type { WebUiLinkTarget } from '#components/markdown-session-links'
 import type { ReviewDocumentSummary } from '#components/review-document-summary'
 import { SessionPullRequests } from '#components/session-pull-requests'
 import { SessionStatusPanel } from '#components/session-status-panel'
-import { SessionViewTabs } from '#components/session-view-tabs'
+import { SessionViewPanelStack } from '#components/session-view-panel-stack'
 import { useConversationStatusPanel } from '#components/use-conversation-status-panel'
 import type { BackgroundTask, Session } from '#types'
 
@@ -39,20 +39,15 @@ function SessionTabsHarness({
   panel: ReturnType<typeof useConversationStatusPanel>
 }) {
   return (
-    <>
-      <SessionViewTabs
-        tabs={panel.sessionTabs}
-        activeTabId={panel.selectedSessionTabId}
-        onSelect={panel.selectSessionTab}
-      />
-      {panel.sessionTabPanels.map(({ id, content }) =>
-        panel.visitedSessionTabIds.has(id) ? (
-          <div key={id} hidden={panel.selectedSessionTabId !== id}>
-            {content}
-          </div>
-        ) : null,
-      )}
-    </>
+    <SessionViewPanelStack
+      tabs={panel.sessionTabs}
+      activeTabId={panel.selectedSessionTabId}
+      visitedTabIds={panel.visitedSessionTabIds}
+      panels={panel.sessionTabPanels}
+      onSelect={panel.selectSessionTab}
+    >
+      <div>Conversation</div>
+    </SessionViewPanelStack>
   )
 }
 
@@ -523,12 +518,13 @@ it.each(['Todo', 'Proposal'] as const)(
           selected: tab.getAttribute('aria-selected'),
         }),
       ),
-      paneTitle: container.querySelector('.web-ui-pane-title')?.textContent,
     })
 
     expect(snapshot()).toEqual({
-      tabs: [{ label: 'crit', selected: 'true' }],
-      paneTitle: 'crit',
+      tabs: [
+        { label: 'Conversation', selected: 'true' },
+        { label: 'crit', selected: 'false' },
+      ],
     })
   },
 )
@@ -551,11 +547,9 @@ it('does not synthesize a legacy Crit tab outside needs_action', () => {
       container.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
       (tab) => tab.textContent,
     ),
-    paneTitle:
-      container.querySelector('.web-ui-pane-title')?.textContent ?? null,
   })
 
-  expect(snapshot()).toEqual({ tabs: [], paneTitle: null })
+  expect(snapshot()).toEqual({ tabs: ['Conversation'] })
 })
 
 it('fetches and renders the review document when the status panel opens', async () => {
@@ -724,7 +718,7 @@ it('loads each selected draft and restores the previous draft when switching bac
       '2 / 2 · Issue comment example/web-app #412 · Delivery checks fail on the fourth attempt',
     selectedDraft: '1 / 2PR draftfirst',
     body: 'First draft body',
-    reviewTab: 'Review2',
+    reviewTab: 'Drafts2',
   })
 })
 
@@ -2411,13 +2405,21 @@ it('opens a linked web UI in a phone session tab and returns to conversation', a
 
   const snapshot = () => ({
     opened,
-    returned: container.querySelector('iframe')?.parentElement?.hidden,
+    webUiPanel: (() => {
+      const panel = container
+        .querySelector('iframe')
+        ?.closest('.session-view-panel-content')
+      return {
+        ariaHidden: panel?.getAttribute('aria-hidden') ?? null,
+        inert: panel?.hasAttribute('inert') ?? false,
+      }
+    })(),
   })
   expect(snapshot()).toEqual({
     opened: {
       activeTab: 'Canvas editor',
       iframe: 'http://localhost:43123/studio/pages/sample#page-fakehash',
     },
-    returned: true,
+    webUiPanel: { ariaHidden: 'true', inert: true },
   })
 })

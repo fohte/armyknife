@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 
 import type { SessionTabReference } from '#components/session-view-tabs'
 
@@ -31,6 +31,7 @@ export function useConversationSessionTabs<TWebUi>({
   onOpenCrit,
   onOpenWebUi,
 }: UseConversationSessionTabsOptions<TWebUi>) {
+  const lastReportedSessionView = useRef<SessionTabReference | null>(null)
   const openSessionView = useCallback(
     (id: string) => {
       selectSessionTab(id)
@@ -51,7 +52,18 @@ export function useConversationSessionTabs<TWebUi>({
   )
 
   useEffect(() => {
-    onSessionViewChange?.(sessionId, selectedSessionTabId)
+    if (onSessionViewChange === undefined) return
+    const previousView = lastReportedSessionView.current
+    if (
+      previousView?.sessionId === sessionId &&
+      previousView.tabId === selectedSessionTabId
+    ) {
+      return
+    }
+
+    const nextView = { sessionId, tabId: selectedSessionTabId }
+    lastReportedSessionView.current = nextView
+    onSessionViewChange(sessionId, selectedSessionTabId)
   }, [onSessionViewChange, selectedSessionTabId, sessionId])
 
   useEffect(() => {

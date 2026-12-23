@@ -10,24 +10,29 @@ const noop = () => undefined
 
 function ShortcutHarness({
   showModal,
+  sessionId = 'fixture-session',
   tabs = sessionTabs,
   sessionTabRequest = null,
   onSessionTabRequestHandled,
+  onSessionViewChange,
 }: {
   showModal: boolean
+  sessionId?: string
   tabs?: readonly { id: string }[]
   sessionTabRequest?: SessionTabReference | null
   onSessionTabRequestHandled?: () => void
+  onSessionViewChange?: (sessionId: string, tabId: string) => void
 }) {
   const [selectedTabId, setSelectedTabId] = useState('conversation')
   useConversationSessionTabs({
-    sessionId: 'fixture-session',
+    sessionId,
     sessionTabs: tabs,
     selectedSessionTabId: selectedTabId,
     selectSessionTab: setSelectedTabId,
     isMobile: false,
     statusPanelOpen: false,
     onCloseStatusPanel: noop,
+    onSessionViewChange,
     sessionTabRequest,
     onSessionTabRequestHandled,
     onOpenCrit: () => undefined,
@@ -42,6 +47,47 @@ function ShortcutHarness({
     </>
   )
 }
+
+it('reports a session view only when the session or selected tab changes', () => {
+  const onSessionViewChange =
+    vi.fn<(sessionId: string, tabId: string) => void>()
+  const renderHarness = (sessionId = 'fixture-session') => (
+    <ShortcutHarness
+      showModal={false}
+      sessionId={sessionId}
+      onSessionViewChange={(sessionId, tabId) => {
+        onSessionViewChange(sessionId, tabId)
+      }}
+    />
+  )
+
+  act(() => {
+    root?.render(renderHarness())
+  })
+  act(() => {
+    root?.render(renderHarness())
+  })
+  const reply = container.querySelector<HTMLInputElement>('input')
+  const event = new KeyboardEvent('keydown', {
+    key: '™',
+    code: 'Digit2',
+    altKey: true,
+    bubbles: true,
+    cancelable: true,
+  })
+  act(() => {
+    reply?.dispatchEvent(event)
+  })
+  act(() => {
+    root?.render(renderHarness('another-fixture-session'))
+  })
+
+  expect(onSessionViewChange.mock.calls).toEqual([
+    ['fixture-session', 'conversation'],
+    ['fixture-session', 'crit'],
+    ['another-fixture-session', 'crit'],
+  ])
+})
 
 let container: HTMLDivElement
 let root: Root | null = null

@@ -10331,7 +10331,7 @@ it('keeps web UI tabs out of the status panel and unopened by default', () => {
     selectedTab: container.querySelector('[role="tab"][aria-selected="true"]')
       ?.textContent,
     webUiPane: container.querySelector('.web-ui-pane') !== null,
-    iframe: container.querySelector('iframe')?.getAttribute('src'),
+    iframe: container.querySelector('iframe')?.getAttribute('src') ?? null,
   })
   expect(snapshot()).toEqual({
     tabs: [{ label: 'Running1', selected: 'true' }],
@@ -12078,7 +12078,7 @@ it('returns from DraftFocus with the Back to conversation button', async () => {
   expect(snapshot()).toEqual({
     focusCount: 0,
     reviewPanelCount: 1,
-    statusPanelCount: 1,
+    statusPanelCount: 0,
   })
 })
 
@@ -12243,16 +12243,16 @@ it('opens DraftFocus and exits Review after a draft load failure', async () => {
   expect(failureSnapshot()).toEqual({
     alert: 'Could not load the draft: Request failed (503)Retry draft',
   })
-  const closeReviewPanel = requireElement(
+  const conversationTab = requireElement(
     container.querySelector<HTMLButtonElement>(
-      '.session-status-panel-close[aria-label="Close session status panel"]',
+      '#session-view-tab-conversation',
     ),
   )
-  await act(async () => userEvent.click(closeReviewPanel))
-  const reviewClosed = await waitForState(
-    () => container.querySelector('.session-status-panel') === null,
+  await act(async () => userEvent.click(conversationTab))
+  const conversationRestored = await waitForState(
+    () => conversationTab.getAttribute('aria-selected') === 'true',
   )
-  expect(reviewClosed).toBe(true)
+  expect(conversationRestored).toBe(true)
 })
 
 it('directs Codex questions and permissions to the terminal', () => {
