@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { page } from 'vitest/browser'
 
 import { AsyncActionFeedbackProvider } from '#async-action-feedback'
+import { replaceDraftBody } from '#components/replace-draft-body.test'
 import type { ReviewDocumentSummary } from '#components/review-document-summary'
 import { SessionViewTabs } from '#components/session-view-tabs'
 import { useConversationStatusPanel } from '#components/use-conversation-status-panel'
@@ -145,8 +146,8 @@ async function editDraft(title: string, body: string, previewText = body) {
   await act(async () => {
     await page.getByRole('button', { name: 'Edit', exact: true }).click()
   })
-  await act(async () => {
-    await page.getByRole('textbox', { name: 'Markdown body' }).fill(body)
+  act(() => {
+    replaceDraftBody(container, body)
   })
   await waitForState(
     () =>

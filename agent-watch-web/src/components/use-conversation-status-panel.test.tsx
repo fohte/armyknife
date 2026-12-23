@@ -6,6 +6,7 @@ import { page } from 'vitest/browser'
 
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import type { WebUiLinkTarget } from '#components/markdown-session-links'
+import { replaceDraftBody } from '#components/replace-draft-body.test'
 import type { ReviewDocumentSummary } from '#components/review-document-summary'
 import { SessionPullRequests } from '#components/session-pull-requests'
 import { SessionStatusPanel } from '#components/session-status-panel'
@@ -988,10 +989,8 @@ it('saves the edited document and sends the same edits before finishing review',
   await act(async () => {
     await page.getByRole('button', { name: 'Edit' }).click()
   })
-  await act(async () => {
-    await page
-      .getByRole('textbox', { name: 'Markdown body' })
-      .fill('Edited body.')
+  act(() => {
+    replaceDraftBody(container, 'Edited body.')
   })
   await act(async () => {
     await page.getByRole('button', { name: 'Preview' }).click()
@@ -1199,10 +1198,8 @@ it.each([
     await act(async () => {
       await page.getByRole('button', { name: 'Edit' }).click()
     })
-    await act(async () => {
-      await page
-        .getByRole('textbox', { name: 'Markdown body' })
-        .fill('Edited body.')
+    act(() => {
+      replaceDraftBody(container, 'Edited body.')
     })
     await waitForState(
       () =>
