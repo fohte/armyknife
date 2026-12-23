@@ -520,3 +520,30 @@ it('scrolls inside the list past its height limit', async () => {
 
   expect(listBox()).toEqual({ height: 198, scrolls: true })
 })
+
+it.each([
+  {
+    name: 'opens what waits once the later item is answered',
+    cards: [todo(1)],
+    expected: onlyOpen,
+  },
+  {
+    name: 'keeps the later item open once what waits is answered',
+    cards: [todo(2, { folded: true })],
+    expected: {
+      line: '|1 for later|Hide ▾',
+      rows: [],
+      item: 'Sample to-do 2',
+      back: null,
+    },
+  },
+])('$name, with the later one opened by hand', async ({ cards, expected }) => {
+  render({ cards: oneEach })
+  await click('.pending-cards-line')
+  await click(
+    `.pending-card-row-trigger[data-pending-key="${pendingCardKey(session.id, 'todo', 2)}"]`,
+  )
+  render({ cards })
+
+  expect(shown()).toEqual(expected)
+})

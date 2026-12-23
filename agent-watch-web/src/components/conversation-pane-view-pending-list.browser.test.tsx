@@ -378,3 +378,21 @@ it('grows the list to 198 px and an item to 580 px on a tall screen', async () =
   const actual = () => ({ list, item: height('.pending-card-item') })
   expect(actual()).toEqual({ list: 198, item: 580 })
 })
+
+it('keeps the phone comment field in view when the keyboard takes room', async () => {
+  const props = { pendingDescendantCards: manyCards, isMobile: true }
+  await render(props, 800)
+  await openItem(-1)
+  act(() => {
+    find('.chat-todo-comment').focus()
+  })
+  await nextFrames()
+  await render(props, 350)
+
+  const fieldInView = () => {
+    const item = find('.pending-card-item').getBoundingClientRect()
+    const field = find('.chat-todo-comment').getBoundingClientRect()
+    return field.top >= item.top && field.bottom <= item.bottom
+  }
+  expect(fieldInView()).toBe(true)
+})

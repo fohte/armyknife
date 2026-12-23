@@ -460,3 +460,27 @@ it('keeps Question shortcuts active while only the titles are listed', async () 
 
   expect(onAction.mock.calls.length).toBe(1)
 })
+
+it('closes the pending list on switching to another conversation', async () => {
+  const pendingDescendantCards = [1, 2].map(waitingTodo)
+  const listState = () => ({
+    expanded: container
+      .querySelector('.pending-cards-line')
+      ?.getAttribute('aria-expanded'),
+    panels: container.querySelectorAll('.pending-cards-panel').length,
+  })
+  renderConversation({ pendingDescendantCards })
+  await act(async () => {
+    await userEvent.click(
+      requireElement(container.querySelector('.pending-cards-line')),
+    )
+  })
+  const opened = listState()
+  renderConversation({ session: child, pendingDescendantCards })
+  const states = () => [opened, listState()]
+
+  expect(states()).toEqual([
+    { expanded: 'true', panels: 1 },
+    { expanded: 'false', panels: 0 },
+  ])
+})
