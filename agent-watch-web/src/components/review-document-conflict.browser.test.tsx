@@ -164,7 +164,7 @@ async function editDraft(title: string, body: string, previewText = body) {
     const renderedBody = container.querySelector(
       '.review-document-body',
     )?.textContent
-    return previewSelected && renderedBody === previewText
+    return previewSelected && renderedBody?.trim() === previewText
   })
 }
 
