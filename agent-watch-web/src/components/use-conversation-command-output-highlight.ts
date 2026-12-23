@@ -32,7 +32,13 @@ export function useConversationCommandOutputHighlight({
     [],
   )
   useEffect(() => {
-    if (loading || action?.commandOutputIndex === undefined) return
+    if (loading || action === undefined) return
+    // A failure without a result message only opens its conversation. A request
+    // left pending would keep bringing the user back to it.
+    if (action.commandOutputIndex === undefined) {
+      feedback?.consumeCommandOutput(action.id)
+      return
+    }
 
     const target = scrollRef.current?.querySelector<HTMLElement>(
       `[data-command-result="true"][data-conversation-index="${String(action.commandOutputIndex)}"]`,

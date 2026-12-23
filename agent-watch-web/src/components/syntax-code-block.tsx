@@ -3,7 +3,10 @@ import '#components/syntax-code-block.css'
 import { Fragment, type ReactNode } from 'react'
 import type { TokensResult } from 'shiki/types'
 
-import { CodeBlockCopyButton } from '#components/code-block-copy-button'
+import {
+  type CodeBlockRun,
+  CodeBlockToolbar,
+} from '#components/code-block-toolbar'
 import { useCopyToClipboard } from '#components/use-copy-to-clipboard'
 import { useHighlightedCode } from '#components/use-highlighted-code'
 
@@ -14,6 +17,8 @@ type SyntaxCodeBlockSharedProps = {
   className?: string
   highlightingEnabled?: boolean
   copyable?: boolean
+  // Shown in the toolbar, so only with `copyable`.
+  run?: CodeBlockRun | undefined
   preserveTrailingEmptyLine?: boolean
 }
 
@@ -185,6 +190,7 @@ export function SyntaxCodeBlock({
   children,
   links = [],
   copyable = false,
+  run,
 }: SyntaxCodeBlockProps) {
   const { status, copy } = useCopyToClipboard(code)
   const visibleCode = displayCode ?? code
@@ -230,10 +236,12 @@ export function SyntaxCodeBlock({
 
   return (
     <div className="syntax-code-block-container">
-      <div className="syntax-code-block-toolbar">
-        <span className="syntax-code-block-language">{language}</span>
-        <CodeBlockCopyButton onCopy={copy} status={status} />
-      </div>
+      <CodeBlockToolbar
+        language={language}
+        copyStatus={status}
+        onCopy={copy}
+        run={run}
+      />
       {pre}
     </div>
   )

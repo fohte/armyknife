@@ -1,7 +1,6 @@
 import { useState } from 'react'
 
-import { useAsyncActionStarter } from '#async-action-feedback'
-import { executeCommands } from '#command-execution'
+import type { AsyncActionOutcome } from '#async-action-model'
 import {
   BangCommandButton,
   type CommandStatus,
@@ -11,11 +10,10 @@ import type {
   CommandOutputRefresh,
   CommandOutputStart,
 } from '#components/command-result-message'
-import { useSessionOperations } from '#session-operation-context'
-import { createSessionOperation } from '#session-operations'
+import { useCommandActions } from '#components/use-command-actions'
 
 type BangCommandActionsProps = {
-  commands: readonly string[]
+  command: string
   messageText: string
   sessionTitle: string
   sessionId: string
@@ -24,19 +22,8 @@ type BangCommandActionsProps = {
   onCommandStarted?: CommandOutputStart
 }
 
-type CommandPreview = { cwd: string }
-
-function isCommandPreview(value: unknown): value is CommandPreview {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'cwd' in value &&
-    typeof value.cwd === 'string'
-  )
-}
-
 export function BangCommandActions({
-  commands,
+  command,
   messageText,
   sessionTitle,
   sessionId,
@@ -44,178 +31,82 @@ export function BangCommandActions({
   onCommandExecuted,
   onCommandStarted,
 }: BangCommandActionsProps) {
-  const { run } = useSessionOperations()
-  const startAsyncAction = useAsyncActionStarter(() => undefined)
-  const [activeKey, setActiveKey] = useState<string | null>(null)
-  const [selectedCommands, setSelectedCommands] = useState<string[]>([])
+  const { preview, execute } = useCommandActions()
+  const [dialogOpen, setDialogOpen] = useState(false)
   const [cwd, setCwd] = useState('')
-  const [previewing, setPreviewing] = useState(false)
-  const [executing, setExecuting] = useState(false)
-  const [statuses, setStatuses] = useState<Record<string, CommandStatus>>({})
-  const [messages, setMessages] = useState<Record<string, string>>({})
-  const onFailure = (key: string, error: Error) => {
-    setPreviewing(false)
-    setActiveKey(null)
-    setStatuses((current) => ({ ...current, [key]: 'failed' }))
-    setMessages((current) => ({ ...current, [key]: error.message }))
+  const [busy, setBusy] = useState(false)
+  const [status, setStatus] = useState<CommandStatus>('idle')
+  const [message, setMessage] = useState<string>()
+  const request = {
+    sessionId,
+    sessionTitle,
+    messageText,
+    commands: [command],
   }
 
-  const openDialog = (key: string, selected: string[]) => {
-    setActiveKey(key)
-    setSelectedCommands(selected)
-    setPreviewing(true)
-    setStatuses((current) => ({ ...current, [key]: 'running' }))
-    const operation = createSessionOperation(sessionId, 'commands/preview', {
-      messageText,
-      commands: selected,
-    })
-    operation.match(
-      (value) => {
-        void run(value).then((result) => {
-          result.match(
-            (response) => {
-              if (!isCommandPreview(response)) {
-                onFailure(
-                  key,
-                  new Error('The server returned an invalid response'),
-                )
-                return
-              }
-              setCwd(response.cwd)
-              setPreviewing(false)
-              setStatuses((current) => ({ ...current, [key]: 'idle' }))
-            },
-            (error) => {
-              onFailure(key, error)
-            },
-          )
-        })
+  const openDialog = () => {
+    setBusy(true)
+    setStatus('running')
+    preview(
+      request,
+      (nextCwd) => {
+        setCwd(nextCwd)
+        setBusy(false)
+        setStatus('idle')
+        setDialogOpen(true)
       },
       (error) => {
-        onFailure(key, error)
+        setBusy(false)
+        setStatus('failed')
+        setMessage(error.message)
       },
     )
   }
 
+  const onFinished = (outcome: AsyncActionOutcome) => {
+    setBusy(false)
+    setStatus(outcome.status === 'ranCommand' ? 'succeeded' : 'failed')
+    if (outcome.status === 'ranCommand') setMessage('Completed')
+    else if (outcome.status === 'commandTimedOut') setMessage('Timed out')
+    else if (outcome.status === 'commandFailed') {
+      setMessage(
+        outcome.error ?? `Failed (exit code ${String(outcome.exitCode)})`,
+      )
+    }
+  }
+
   const confirm = () => {
-    if (activeKey === null || executing) return
-    const key = activeKey
-    setStatuses((current) => ({ ...current, [key]: 'running' }))
-    const commands = [...selectedCommands]
-    const outputStartIndex = onCommandStarted?.() ?? null
-    setExecuting(true)
-    startAsyncAction({
-      kind: 'command',
-      sessionId,
-      sessionTitle,
-      command: commands.join('\n'),
-      run: async () => {
-        try {
-          return await executeCommands(run, {
-            sessionId,
-            messageText,
-            commands,
-          }).match(
-            async (response) => {
-              const commandOutputIndex =
-                (await onCommandExecuted?.(commands, outputStartIndex)) ?? null
-              setStatuses((current) => ({
-                ...current,
-                [key]: response.succeeded ? 'succeeded' : 'failed',
-              }))
-              setMessages((current) => ({
-                ...current,
-                [key]: response.timedOut
-                  ? 'Timed out'
-                  : response.succeeded
-                    ? 'Completed'
-                    : `Failed (exit code ${String(response.exitCode)})`,
-              }))
-              return response.timedOut
-                ? {
-                    status: 'commandTimedOut',
-                    ...(commandOutputIndex === null
-                      ? {}
-                      : { commandOutputIndex }),
-                  }
-                : response.succeeded
-                  ? {
-                      status: 'ranCommand',
-                      ...(commandOutputIndex === null
-                        ? {}
-                        : { commandOutputIndex }),
-                    }
-                  : {
-                      status: 'commandFailed',
-                      exitCode: response.exitCode,
-                      ...(commandOutputIndex === null
-                        ? {}
-                        : { commandOutputIndex }),
-                    }
-            },
-            (error) => {
-              onFailure(key, error)
-              return { status: 'commandFailed', error: error.message }
-            },
-          )
-        } finally {
-          setExecuting(false)
-        }
-      },
-    })
-    setActiveKey(null)
+    if (busy) return
+    setDialogOpen(false)
+    setBusy(true)
+    setStatus('running')
+    execute(request, { onCommandExecuted, onCommandStarted, onFinished })
   }
 
-  const statusFor = (key: string) => statuses[key] ?? 'idle'
-  const labelFor = (key: string, label: string) => {
-    const status = statusFor(key)
-    return status === 'succeeded'
-      ? 'Succeeded'
-      : status === 'failed'
-        ? 'Failed'
-        : label
-  }
-
-  const busy = previewing || executing
   return (
     <span className="bang-command-actions">
-      {commands.map((command, index) => {
-        const key = `command-${String(index)}`
-        return (
-          <BangCommandButton
-            key={key}
-            label={labelFor(key, `Run command ${String(index + 1)}`)}
-            busy={busy}
-            {...(messages[key] === undefined ? {} : { message: messages[key] })}
-            onClick={() => {
-              openDialog(key, [command])
-            }}
-            status={statusFor(key)}
-          />
-        )
-      })}
-      {commands.length > 1 && (
-        <BangCommandButton
-          label={labelFor('all', 'Run all')}
-          busy={busy}
-          {...(messages['all'] === undefined
-            ? {}
-            : { message: messages['all'] })}
-          onClick={() => {
-            openDialog('all', [...commands])
-          }}
-          status={statusFor('all')}
-        />
-      )}
+      <BangCommandButton
+        label={
+          status === 'succeeded'
+            ? 'Succeeded'
+            : status === 'failed'
+              ? 'Failed'
+              : 'Run command 1'
+        }
+        busy={busy}
+        {...(message === undefined ? {} : { message })}
+        onClick={openDialog}
+        status={status}
+      />
       <BangCommandDialog
-        commands={selectedCommands}
+        command={command}
         cwd={cwd}
         mobile={mobile}
         onCancel={() => {
-          setActiveKey(null)
+          setDialogOpen(false)
         }}
         onConfirm={confirm}
-        open={activeKey !== null && !previewing}
+        open={dialogOpen}
       />
     </span>
   )

@@ -59,8 +59,16 @@ pub(super) async fn preview(
     validate_request(&request)?;
     validate_message_source(state.clone(), &session, &request).await?;
     Ok(Json(PreviewResponse {
-        cwd: session.cwd.display().to_string(),
+        cwd: display_cwd(&session.cwd, crate::shared::dirs::home_dir().as_deref()),
     }))
+}
+
+fn display_cwd(cwd: &Path, home: Option<&Path>) -> String {
+    match home.and_then(|home| cwd.strip_prefix(home).ok()) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_string(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => cwd.display().to_string(),
+    }
 }
 
 pub(super) async fn execute(
@@ -349,9 +357,25 @@ fn markdown_code_block(content: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use indoc::indoc;
+    use std::path::Path;
 
-    use super::command_script;
+    use indoc::indoc;
+    use rstest::rstest;
+
+    use super::{command_script, display_cwd};
+
+    #[rstest]
+    #[case::home("/home/example", Some("/home/example"), "~")]
+    #[case::inside_home("/home/example/src/app", Some("/home/example"), "~/src/app")]
+    #[case::sibling_of_home("/home/example-2/src", Some("/home/example"), "/home/example-2/src")]
+    #[case::unknown_home("/home/example/src", None, "/home/example/src")]
+    fn display_cwd_shortens_the_home_directory(
+        #[case] cwd: &str,
+        #[case] home: Option<&str>,
+        #[case] expected: &str,
+    ) {
+        assert_eq!(display_cwd(Path::new(cwd), home.map(Path::new)), expected);
+    }
 
     #[test]
     fn command_script_runs_every_command_and_preserves_the_first_failure() {

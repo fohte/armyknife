@@ -6,7 +6,7 @@ const meta = {
   title: 'Conversation/Bang command dialog',
   component: BangCommandDialog,
   args: {
-    commands: ['git status --short'],
+    command: 'git status --short',
     cwd: '/workspace/example',
     onCancel: () => undefined,
     onConfirm: () => undefined,
@@ -27,13 +27,8 @@ export const IPhoneSheetShowsCommandAndDirectory: Story = {
   parameters: { viewport: { defaultViewport: 'mobile1' } },
 }
 
-export const ConfirmsEveryCommand: Story = {
-  name: 'The confirmation lists every command before running them',
-  args: { commands: ['git status --short', 'git diff --stat'] },
-}
-
 export const ShowsTheRunningState: Story = {
-  name: 'The confirmation stays open while commands run',
+  name: 'The confirmation stays open while the command runs',
   args: { running: true },
 }
 
