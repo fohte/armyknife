@@ -18,7 +18,7 @@ use super::session_state::is_canonical_github_blocker_url;
 use super::until_done::target_views;
 use crate::commands::agent::store::{self, WatchWebTargetCondition};
 use crate::commands::agent::types::{Session, WaitTarget};
-use crate::commands::agent::wait::{LiveSource, Lookup, Progress};
+use crate::commands::agent::wait::{LiveSource, Lookup, Progress, ends_on_changes};
 use crate::infra::github::{IssueOrPrKind, PrNumberQuery};
 
 const PREFIX: &str = "approved:";
@@ -70,17 +70,21 @@ pub(super) fn ends_merge_wait(
     session: &Session,
     lookup: &Lookup,
 ) -> bool {
-    PrNumberQuery::from_github_url(target).is_some_and(|query| {
-        lookup.progress(
-            &WaitTarget::PullRequest {
-                owner: query.owner,
-                repo: query.repo,
-                number: query.number,
-            },
-            registered_at,
-            &session.created_pr_urls,
-        ) == Progress::ChangesRequested
+    merge_target(target).is_some_and(|(merge, _)| {
+        lookup.progress(&merge, registered_at, &session.created_pr_urls)
+            == Progress::ChangesRequested
     })
+}
+
+/// Reads a merge target naming a pull request.
+fn merge_target(target: &str) -> Option<(WaitTarget, PrNumberQuery)> {
+    let query = PrNumberQuery::from_github_url(target)?;
+    let merge = WaitTarget::PullRequest {
+        owner: query.owner.clone(),
+        repo: query.repo.clone(),
+        number: query.number,
+    };
+    Some((merge, query))
 }
 
 /// Changes requested count only when `registered_at`, when the wait was saved,
@@ -219,11 +223,8 @@ async fn poll(sessions_dir: &Path, enrichment: &SessionEnrichmentCache) -> Optio
                 *registered_at = (*registered_at).max(wait.registered_at);
             } else if wait.registered_at.is_some()
                 // Other merge waits end through tq alone, so GitHub is not asked.
-                && session
-                    .created_pr_urls
-                    .iter()
-                    .any(|url| url.eq_ignore_ascii_case(target))
-                && let Some(query) = PrNumberQuery::from_github_url(target)
+                && let Some((merge, query)) = merge_target(target)
+                && ends_on_changes(&merge, &session.created_pr_urls)
             {
                 own_merges.push((query, target, wait.registered_at, session));
             }

@@ -413,8 +413,18 @@ async fn poll_asks_about_a_merge_wait_only_on_the_sessions_own_pull_request(
 
     let actual = poll(sessions_dir.path(), &enrichment).await;
 
+    // What the until-done worker reads to end the wait.
+    let states = (lookups > 0)
+        .then(|| (query(), changes_requested_pull_request(at(2))))
+        .into_iter()
+        .collect::<HashMap<_, _>>();
     assert_eq!(
-        (actual, calls.load(Ordering::SeqCst), enrichment.approvals()),
-        (settled, lookups, HashMap::new())
+        (
+            actual,
+            calls.load(Ordering::SeqCst),
+            enrichment.approvals(),
+            enrichment.pull_request_states().github.clone(),
+        ),
+        (settled, lookups, HashMap::new(), states)
     );
 }

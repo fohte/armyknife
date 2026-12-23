@@ -1,5 +1,6 @@
-//! What is known about the pull requests whose approval is waited for, kept by
-//! tq task so that it reads like the task's blockers.
+//! What is known about the pull requests waited for on GitHub: approval waits,
+//! kept by tq task so that they read like the task's blockers, and the states
+//! from the last poll, which also cover merge waits.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;

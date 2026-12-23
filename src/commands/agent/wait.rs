@@ -175,7 +175,7 @@ impl Lookup {
     }
 }
 
-fn ends_on_changes(target: &WaitTarget, created_pr_urls: &[String]) -> bool {
+pub(super) fn ends_on_changes(target: &WaitTarget, created_pr_urls: &[String]) -> bool {
     matches!(target, WaitTarget::PullRequestApproval { .. })
         // GitHub ignores the case of owners and repositories.
         || target.pull_request_url().is_some_and(|url| {
