@@ -4,6 +4,7 @@ use rstest::rstest;
 use serde_json::{Value, json};
 
 use super::*;
+use crate::commands::agent::types::SessionStatus;
 
 fn session(pending: &[(&str, &str)], last_message: Option<&str>) -> Session {
     let mut session: Session = serde_json::from_value(json!({
