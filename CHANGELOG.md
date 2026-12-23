@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1200](https://github.com/fohte/armyknife/compare/v0.1.1199...v0.1.1200) (2026-12-23)
+
+
+### Features
+
+* **agent-watch-web:** add session review tabs ([#2947](https://github.com/fohte/armyknife/issues/2947)) ([0e56fe6](https://github.com/fohte/armyknife/commit/0e56fe6a8d8aef2ef31c097db9b8a62d085e8200))
+
 ## [0.1.1199](https://github.com/fohte/armyknife/compare/v0.1.1198...v0.1.1199) (2026-12-23)
 
 
