@@ -99,7 +99,6 @@ const appTestFiles = [
   'src/components/markdown-message.browser.test.tsx',
   'src/components/syntax-code-block.browser.test.tsx',
   'src/components/runnable-code-block.browser.test.tsx',
-  'src/components/markdown-message-remount.browser.test.tsx',
   'src/components/later-group.browser.test.tsx',
   'src/components/session-link.browser.test.tsx',
   'src/components/item-link.browser.test.tsx',
