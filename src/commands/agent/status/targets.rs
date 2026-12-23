@@ -106,6 +106,7 @@ fn shell_quote(value: &str) -> String {
 pub(super) async fn resolve(
     until: &[String],
     until_approved: &[String],
+    created_pr_urls: &[String],
     source: &impl StateSource,
 ) -> Result<(Vec<WaitTarget>, Option<String>)> {
     let requested = until
@@ -133,25 +134,30 @@ pub(super) async fn resolve(
         .map(|(value, requested)| target_of(value, requested, &lookup))
         .collect::<Result<Vec<_>>>()?;
     reject_unwaitable(&targets, &lookup)?;
-    let notice = standing_changes_notice(&targets, &lookup);
+    let notice = standing_changes_notice(&targets, &lookup, created_pr_urls);
     Ok((targets, notice))
 }
 
 /// Changes requested before the wait do not end it, so the agent may have
 /// overlooked them.
-fn standing_changes_notice(targets: &[WaitTarget], lookup: &Lookup) -> Option<String> {
+fn standing_changes_notice(
+    targets: &[WaitTarget],
+    lookup: &Lookup,
+    created_pr_urls: &[String],
+) -> Option<String> {
+    let since_ever = Some(DateTime::<Utc>::MIN_UTC);
     let requested = targets
         .iter()
         .filter(|target| {
-            lookup.progress(target, Some(DateTime::<Utc>::MIN_UTC)) == Progress::ChangesRequested
+            lookup.progress(target, since_ever, created_pr_urls) == Progress::ChangesRequested
         })
         .map(ToString::to_string)
         .collect::<Vec<_>>();
     (!requested.is_empty()).then(|| {
         format!(
-            "Changes are already requested on {}. This wait will not resume the session for them \
-             until a newer review approves or requests changes, so if they are not addressed yet, \
-             address them now instead of waiting.",
+            "Changes are already requested on {}. This wait does not end for changes requested \
+             before it was registered, so if they are not addressed yet, address them now instead \
+             of waiting.",
             requested.join(", "),
         )
     })
@@ -217,7 +223,7 @@ fn target_of(value: &str, requested: Requested, lookup: &Lookup) -> Result<WaitT
 fn reject_unwaitable(targets: &[WaitTarget], lookup: &Lookup) -> Result<()> {
     let progress = targets
         .iter()
-        .map(|target| lookup.progress(target, None))
+        .map(|target| lookup.progress(target, None, &[]))
         .collect::<Vec<_>>();
     if let Some((target, progress)) = targets
         .iter()
@@ -280,7 +286,7 @@ mod tests {
     }
 
     async fn resolved(until: &[&str], until_approved: &[&str]) -> Result<Vec<WaitTarget>, String> {
-        resolve(&strings(until), &strings(until_approved), &source())
+        resolve(&strings(until), &strings(until_approved), &[], &source())
             .await
             .map(|(targets, _)| targets)
             .map_err(|error| error.to_string())
