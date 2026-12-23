@@ -108,7 +108,7 @@ function expectedFullRow(preview: string | null) {
     preview,
     role: 'development',
     engine: 'codex',
-    task: 'P2 tq-17Improve request reliability',
+    task: 'P2 tq-17 Improve request reliability',
     repositoryLines: ['sample/service'],
   }
 }
@@ -501,12 +501,32 @@ it('shows compact rows without a preview and labels the missing role', () => {
     preview: null,
     role: 'No role',
     engine: 'codex',
-    task: 'P2 tq-17Improve request reliability +1',
+    task: 'P2 tq-17 Improve request reliability +1',
     repositoryLines: ['sample/service'],
   })
 })
 
 it('keeps the full layout for mobile Inbox rows', () => {
+  renderRow('full', session, true)
+  const line = container.querySelector<HTMLElement>('.session-meta-line')
+  console.log(
+    'meta-line-widths',
+    JSON.stringify({
+      line: line?.clientWidth,
+      children: Array.from(line?.children ?? [], (child) => [
+        child.className,
+        child.getBoundingClientRect().width,
+      ]),
+      title: line?.querySelector('.session-task-title')?.scrollWidth,
+      reference: line
+        ?.querySelector('.session-task-reference')
+        ?.getBoundingClientRect().width,
+      repository: line
+        ?.querySelector('.session-repo-measure')
+        ?.getBoundingClientRect().width,
+    }),
+  )
+  container.style.width = '600px'
   renderRow('full', session, true)
 
   expect(snapshot()).toEqual({
@@ -517,7 +537,7 @@ it('keeps the full layout for mobile Inbox rows', () => {
     preview: 'Should retries stop after three attempts?',
     role: 'development',
     engine: 'codex',
-    task: 'P2 tq-17Improve request reliability',
+    task: 'P2 tq-17 Improve request reliability',
     repositoryLines: ['sample/service'],
   })
 })

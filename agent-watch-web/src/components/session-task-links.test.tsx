@@ -83,6 +83,9 @@ it.each([
 
     const snapshot = () => ({
       primary: container.querySelector('.session-task-line > a')?.textContent,
+      primaryTitle: container.querySelector<HTMLAnchorElement>(
+        '.session-task-line > a',
+      )?.title,
       count:
         container.querySelector('.session-task-links')?.textContent ?? null,
       countLabel: container
@@ -92,6 +95,7 @@ it.each([
     })
     expect(snapshot()).toEqual({
       primary: 'P1 tq-2048 Improve request reliability',
+      primaryTitle: 'tq-2048 Improve request reliability',
       count: expectedCount,
       countLabel:
         expectedCount === null
@@ -129,6 +133,7 @@ it('hides the task title but not its number until there is room', () => {
       referenceVisible:
         reference.getBoundingClientRect().right <=
         link.getBoundingClientRect().right + 0.5,
+      titleSlotOverflowing: slot.scrollWidth > slot.clientWidth,
       titleVisible:
         title.getBoundingClientRect().top <
         slot.getBoundingClientRect().bottom - 1,
@@ -136,12 +141,20 @@ it('hides the task title but not its number until there is room', () => {
   }
   const referenceWidth = Math.ceil(reference.getBoundingClientRect().width)
 
+  // The link has no room left for the title at all.
+  expect(snapshot(referenceWidth)).toEqual({
+    referenceVisible: true,
+    titleSlotOverflowing: false,
+    titleVisible: false,
+  })
   expect(snapshot(referenceWidth + 15)).toEqual({
     referenceVisible: true,
+    titleSlotOverflowing: false,
     titleVisible: false,
   })
   expect(snapshot(600)).toEqual({
     referenceVisible: true,
+    titleSlotOverflowing: false,
     titleVisible: true,
   })
 })

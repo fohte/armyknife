@@ -156,7 +156,7 @@ it('shortens the repository owner before its name as the row narrows', async () 
       task: 'Keep the task readable beside long names +1',
       taskHasVisibleWidth: true,
       taskTitleOverflowing: false,
-      taskTooltip: 'P1 tq-27Keep the task readable beside long names +1',
+      taskTooltip: 'P1 tq-27 Keep the task readable beside long names +1',
       repository: 'example-platform/notification-delivery-service',
       repositoryTitle: 'example-platform/notification-delivery-service',
       repositoryNameOverflowing: false,
@@ -173,7 +173,7 @@ it('shortens the repository owner before its name as the row narrows', async () 
       task: 'Keep the task readable beside long names +1',
       taskHasVisibleWidth: true,
       taskTitleOverflowing: true,
-      taskTooltip: 'P1 tq-27Keep the task readable beside long names +1',
+      taskTooltip: 'P1 tq-27 Keep the task readable beside long names +1',
       repository: '…/notification-delivery-service',
       repositoryTitle: 'example-platform/notification-delivery-service',
       repositoryNameOverflowing: false,
@@ -190,7 +190,7 @@ it('shortens the repository owner before its name as the row narrows', async () 
       task: 'Keep the task readable beside long names +1',
       taskHasVisibleWidth: true,
       taskTitleOverflowing: false,
-      taskTooltip: 'P1 tq-27Keep the task readable beside long names +1',
+      taskTooltip: 'P1 tq-27 Keep the task readable beside long names +1',
       repository: 'example-platform/notification-delivery-service',
       repositoryTitle: 'example-platform/notification-delivery-service',
       repositoryNameOverflowing: false,
@@ -225,7 +225,7 @@ const fullRowSnapshots = [
     task: longFullRowTaskTitle,
     taskHasVisibleWidth: true,
     taskTitleOverflowing: false,
-    taskTooltip: `P1 tq-27${longFullRowTaskTitle}`,
+    taskTooltip: `P1 tq-27 ${longFullRowTaskTitle}`,
     repository:
       'sample-contributor-automation-team/notification-delivery-service',
     repositoryTitle:
@@ -244,7 +244,7 @@ const fullRowSnapshots = [
     task: longFullRowTaskTitle,
     taskHasVisibleWidth: true,
     taskTitleOverflowing: true,
-    taskTooltip: `P1 tq-27${longFullRowTaskTitle}`,
+    taskTooltip: `P1 tq-27 ${longFullRowTaskTitle}`,
     repository: '…/notification-delivery-service',
     repositoryTitle:
       'sample-contributor-automation-team/notification-delivery-service',
@@ -262,7 +262,7 @@ const fullRowSnapshots = [
     task: longFullRowTaskTitle,
     taskHasVisibleWidth: true,
     taskTitleOverflowing: false,
-    taskTooltip: `P1 tq-27${longFullRowTaskTitle}`,
+    taskTooltip: `P1 tq-27 ${longFullRowTaskTitle}`,
     repository:
       'sample-contributor-automation-team/notification-delivery-service',
     repositoryTitle:
@@ -351,7 +351,7 @@ it('truncates a long task title only after the repository reaches its minimum wi
 
   expect(rowState()).toEqual({
     taskTitleOverflowing: true,
-    taskTooltip: `P1 tq-27${longFullRowTaskTitle}`,
+    taskTooltip: `P1 tq-27 ${longFullRowTaskTitle}`,
     repositoryNameAtMinimumWidth: true,
     ownerMarkerVisible: true,
     ownerSeparatorVisible: true,

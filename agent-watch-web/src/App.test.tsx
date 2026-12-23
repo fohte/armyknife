@@ -8366,8 +8366,19 @@ it('omits resolved work and done sessions from WaitPalette candidates', async ()
 })
 
 it.each([
-  { name: 'a title word', typed: 'sample', requested: 'sample' },
-  { name: 'the displayed task number', typed: 'tq-44', requested: '44' },
+  {
+    name: 'a title word',
+    typed: 'sample',
+    requested: 'sample',
+    found: ['tq-44 Find a sample task'],
+  },
+  {
+    name: 'the displayed task number',
+    typed: 'tq-44',
+    requested: '44',
+    found: ['tq-44 Find a sample task'],
+  },
+  { name: 'the number prefix alone', typed: 'tq', requested: 'tq', found: [] },
 ])('shows the WaitPalette task match for $name', async (query) => {
   const candidates = {
     related: [],
@@ -8447,7 +8458,7 @@ it.each([
       .filter((url) => url.includes('/wait-candidates')),
   })
   expect(snapshot()).toEqual({
-    candidateTitles: ['tq-44 Find a sample task'],
+    candidateTitles: query.found,
     requests: [
       '/api/sessions/session-a/wait-candidates',
       `/api/sessions/session-a/wait-candidates?q=${query.requested}`,

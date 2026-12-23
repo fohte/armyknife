@@ -215,7 +215,7 @@ it('shows the primary task and the count of other linked tasks for a session', (
     repo: container.querySelector('.session-repo-label')?.textContent,
   })
   expect(snapshot()).toEqual({
-    task: 'P1 tq-42Improve notifications +1',
+    task: 'P1 tq-42 Improve notifications +1',
     repo: 'example/web-app',
   })
 })
@@ -687,7 +687,7 @@ it('matches a session by branch name and renders the shared session row', () => 
   })
   expect(snapshot()).toEqual({
     title: 'Review notification settings',
-    task: 'P1 tq-42Improve notifications',
+    task: 'P1 tq-42 Improve notifications',
     repo: 'example/web-app',
     branch: 'feature/sample-change',
   })
@@ -714,7 +714,7 @@ it.each([
       branch: container.querySelector('.session-branch')?.textContent ?? null,
     })
     expect(snapshot()).toEqual({
-      task: 'P1 tq-42Improve notifications',
+      task: 'P1 tq-42 Improve notifications',
       repo: 'example/web-app',
       branch: null,
     })
@@ -738,7 +738,7 @@ it('keeps the branch after the task when the repository is blank', () => {
     branch: container.querySelector('.session-branch')?.textContent,
   })
   expect(snapshot()).toEqual({
-    task: 'P1 tq-42Improve notifications',
+    task: 'P1 tq-42 Improve notifications',
     repo: '—',
     branch: 'feature/sample-change',
   })

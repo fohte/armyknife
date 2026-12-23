@@ -339,7 +339,7 @@ it('shows the primary task and the count of other linked tasks on a card', () =>
   })
   expect(rowSnapshot()).toEqual({
     title: 'Document the deployment procedure',
-    task: 'P1 tq-42Improve delivery reliability +1',
+    task: 'P1 tq-42 Improve delivery reliability +1',
     repo: 'example/service',
   })
 })

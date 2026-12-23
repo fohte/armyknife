@@ -15,7 +15,7 @@
   font-size: 12px;
 }
 
-/* A title narrower than its minimum wraps below the clipped line. */
+/* A title with less room than its flex-basis wraps below the clipped line. */
 .session-task-title-slot {
   display: flex;
   overflow: hidden;
@@ -30,7 +30,6 @@
 }
 
 .session-task-title-slot .session-task-title {
-  min-width: 2.5em;
   flex: 1 1 2.5em;
 }
 

@@ -43,6 +43,7 @@ export function SessionTaskLinks({
         href={`https://tq.fohte.net/tasks/${encodeURIComponent(task.id)}`}
         target="_blank"
         rel="noreferrer"
+        title={`tq-${String(task.number)} ${task.title}`}
       >
         <SessionTaskId
           priority={task.priority}

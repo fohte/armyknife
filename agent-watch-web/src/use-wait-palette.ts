@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { WaitCandidate } from '#components/wait-palette-types'
+import { searchableTaskNumber } from '#task-reference'
 import type { Session } from '#types'
 import {
   getWaitCandidates,
@@ -115,7 +116,9 @@ function matchesQuery(candidate: WaitCandidate, query: string) {
     candidate.status ?? '',
     candidate.number === undefined
       ? ''
-      : `${candidate.kind === 'task' ? 'tq-' : ''}${String(candidate.number)}`,
+      : candidate.kind === 'task'
+        ? searchableTaskNumber(query, candidate.number)
+        : String(candidate.number),
     session?.engine ?? '',
     session?.workType ?? '',
     session?.task?.title ?? '',

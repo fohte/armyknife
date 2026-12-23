@@ -86,6 +86,13 @@ it.each([
   ).toEqual(expected)
 })
 
+it.each(['tq', 'tq-', '#tq'])(
+  'does not find a task by the number prefix alone: %s',
+  (query) => {
+    expect(buildCommandPaletteGroups(sessions, query, 'all', [])).toEqual([])
+  },
+)
+
 it('builds default groups from needs-action, recent, and available commands', () => {
   expect(buildCommandPaletteGroups(sessions, '', 'all', ['session-b'])).toEqual(
     [

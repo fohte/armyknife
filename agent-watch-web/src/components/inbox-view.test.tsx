@@ -1573,6 +1573,40 @@ it.each([
   )
 })
 
+it('lists tq tasks as tq-N in the dialog and filters by the bare number', () => {
+  const task = {
+    id: 'sample-task',
+    number: 73,
+    title: 'Sample task',
+    priority: null,
+  }
+  renderInbox({ sessions: sessions.map((session) => ({ ...session, task })) })
+  act(() => {
+    container.querySelector<HTMLButtonElement>('.inbox-filter-open')?.click()
+  })
+  act(() => {
+    Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.inbox-filter-field'),
+    )
+      .find((button) => button.textContent.includes('tq task'))
+      ?.click()
+  })
+  act(() => {
+    clickFilterOption('tq-73')
+  })
+
+  const snapshot = () => ({
+    options: Array.from(
+      container.querySelectorAll('.inbox-filter-option-label'),
+      (label) => label.textContent,
+    ),
+    query: container.querySelector<HTMLInputElement>(
+      '[aria-label="Inbox filter query"]',
+    )?.value,
+  })
+  expect(snapshot()).toEqual({ options: ['tq-73'], query: 'task:73' })
+})
+
 it('clears all active inbox filters from the mobile filter bar', () => {
   const onFilterQueryChange = vi.fn()
   renderInbox({
