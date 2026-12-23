@@ -11,7 +11,7 @@ import { sessionWaitingForCritReview } from '#components/pending-cards-fixtures.
 import {
   selectWebUiTab,
   SessionTabHarness,
-} from '#components/session-view-tab-test-fixtures'
+} from '#components/session-view-tab-fixtures.test'
 import { clearSessionAttachments } from '#components/use-attachments'
 import {
   createReferencedItemStores,

@@ -12,7 +12,7 @@ import { QuestionCard } from '#components/question-card'
 import {
   selectWebUiTab,
   SessionTabHarness,
-} from '#components/session-view-tab-test-fixtures'
+} from '#components/session-view-tab-fixtures.test'
 import type { SessionLinkTarget } from '#types'
 
 type Props = ComponentProps<typeof QuestionCard>

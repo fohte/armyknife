@@ -136,6 +136,7 @@ const unitTestExcludedFiles = [
   'src/components/pending-cards-fixtures.test.ts',
   'src/components/peer-message-fixtures.test.ts',
   'src/components/use-session-work-type-fixtures.test.ts',
+  'src/components/session-view-tab-fixtures.test.tsx',
   'src/image-lightbox-state.test.ts',
   'src/components/permission-command-helpers.test.ts',
 ]

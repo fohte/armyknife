@@ -6,7 +6,7 @@ import { useSessionConversationKeyboardActive } from '#components/session-conver
 import {
   selectWebUiTab,
   SessionTabHarness,
-} from '#components/session-view-tab-test-fixtures'
+} from '#components/session-view-tab-fixtures.test'
 import { useConversationMessageKeyboardNavigation } from '#components/use-conversation-message-keyboard-navigation'
 import { useConversationSelectionReply } from '#components/use-conversation-selection-reply'
 import { useOwnMessageKeyboardNavigation } from '#components/use-own-message-keyboard-navigation'

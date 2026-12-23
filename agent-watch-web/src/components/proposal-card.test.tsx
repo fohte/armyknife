@@ -8,7 +8,7 @@ import { ProposalCard } from '#components/proposal-card'
 import {
   selectWebUiTab,
   SessionTabHarness,
-} from '#components/session-view-tab-test-fixtures'
+} from '#components/session-view-tab-fixtures.test'
 import type { SessionLinkTarget } from '#types'
 
 const { optimizeImageAttachmentMock } = vi.hoisted(() => ({
