@@ -30,8 +30,9 @@ function load() {
         listener()
       })
     },
-    () => {
+    (error) => {
       loading = false
+      console.warn('Failed to read the list of shell commands', error)
     },
   )
 }
