@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.1206](https://github.com/fohte/armyknife/compare/v0.1.1205...v0.1.1206) (2026-12-23)
+
+
+### Features
+
+* **watch-web:** show tq task numbers as tq-2048 ([#3007](https://github.com/fohte/armyknife/issues/3007)) ([b304e88](https://github.com/fohte/armyknife/commit/b304e88e5e89e45de4fa397c0520c42a43e5c660))
+
+
+### Bug Fixes
+
+* **agent/sweep:** prune empty task directories ([#2977](https://github.com/fohte/armyknife/issues/2977)) ([1dbed13](https://github.com/fohte/armyknife/commit/1dbed13c5c7ca9d917e969e6f0480f49c82f697a))
+
 ## [0.1.1205](https://github.com/fohte/armyknife/compare/v0.1.1204...v0.1.1205) (2026-12-23)
 
 
