@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.1216](https://github.com/fohte/armyknife/compare/v0.1.1215...v0.1.1216) (2026-12-23)
+
+
+### Features
+
+* **agent-watch-web:** replace the session info toggles with a dot column ([#3037](https://github.com/fohte/armyknife/issues/3037)) ([fe47e6c](https://github.com/fohte/armyknife/commit/fe47e6ca26ac2fc667863e2cc78ea01c066d4c36))
+* **agent-watch-web:** show running commands on every page ([#3034](https://github.com/fohte/armyknife/issues/3034)) ([f744184](https://github.com/fohte/armyknife/commit/f7441843b29b771ef29d650976688f1f7585ec37))
+
+
+### Bug Fixes
+
+* **agent:** record PRs created from watch-web ([#3033](https://github.com/fohte/armyknife/issues/3033)) ([7786cbc](https://github.com/fohte/armyknife/commit/7786cbce4e0541b8dadc3b0706fe5b3b74061334))
+
 ## [0.1.1215](https://github.com/fohte/armyknife/compare/v0.1.1214...v0.1.1215) (2026-12-23)
 
 
