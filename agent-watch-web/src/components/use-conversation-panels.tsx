@@ -358,6 +358,7 @@ export function useConversationPanels({
       }
       revealTasks={revealTasks}
       onTasksRevealed={onTasksRevealed}
+      onClose={onCloseSessionInfo}
     />
   ) : null
   return {

@@ -87,7 +87,17 @@ function HeaderWithMergeBandTarget(
         pullRequestListTarget={pullRequestTarget}
       />
       <div ref={setTarget} />
-      {sessionInfoOpen ? <div ref={setPullRequestTarget} /> : null}
+      {sessionInfoOpen ? (
+        <>
+          <div ref={setPullRequestTarget} />
+          {/* Stands in for the info column, which owns the close button. */}
+          <button
+            type="button"
+            aria-label="Close session info"
+            onClick={toggleSessionInfo}
+          />
+        </>
+      ) : null}
     </>
   )
 }

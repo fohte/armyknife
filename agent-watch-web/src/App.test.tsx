@@ -3503,7 +3503,7 @@ it('keeps the crit tab available on mobile without changing the desktop layout',
   })
   act(() => {
     container
-      .querySelector<HTMLButtonElement>('.conversation-session-info-toggle')
+      .querySelector<HTMLButtonElement>('.conversation-session-info-open')
       ?.click()
   })
   clickButton('#session-view-tab-crit')
@@ -3563,7 +3563,7 @@ it('updates the crit frame when keyboard navigation selects another review', () 
   })
   act(() => {
     container
-      .querySelector<HTMLButtonElement>('.conversation-session-info-toggle')
+      .querySelector<HTMLButtonElement>('.conversation-session-info-open')
       ?.click()
   })
   clickButton('#session-view-tab-crit')
@@ -3582,7 +3582,7 @@ it('updates the crit frame when keyboard navigation selects another review', () 
       ?.getAttribute('src'),
     selectedTitle: readSelectedTitle(),
     panelOpen: container
-      .querySelector('.conversation-session-info-toggle')
+      .querySelector('.session-info-close')
       ?.getAttribute('aria-expanded'),
   })
   expect(snapshot()).toEqual({
@@ -3612,10 +3612,12 @@ it('auto-collapses the Inbox for the session info unless manually overridden', (
     container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
   })
 
-  const panelToggle = container.querySelector<HTMLButtonElement>(
-    '.conversation-session-info-toggle',
-  )
-  act(() => panelToggle?.click())
+  act(() => {
+    container
+      .querySelector<HTMLButtonElement>('.conversation-session-info-open')
+      ?.click()
+  })
+  const focusedAfterOpen = document.activeElement?.getAttribute('aria-label')
   const autoCollapsed = container.querySelector(
     '.resizable-columns[data-first-collapsed="true"]',
   )
@@ -3640,13 +3642,19 @@ it('auto-collapses the Inbox for the session info unless manually overridden', (
       container.querySelector(
         '.resizable-columns[data-first-collapsed="true"]',
       ) === null,
-    panelOpen: panelToggle?.getAttribute('aria-expanded'),
+    panelOpen: container
+      .querySelector('.conversation-session-info-open')
+      ?.getAttribute('aria-expanded'),
+    focusedAfterOpen,
+    focusedAfterClose: document.activeElement?.getAttribute('aria-label'),
   })
   expect(snapshot()).toEqual({
     autoCollapsed: true,
     manuallyExpanded: true,
     staysExpandedAfterClose: true,
     panelOpen: 'false',
+    focusedAfterOpen: 'Close session info',
+    focusedAfterClose: 'Open session info',
   })
 })
 
@@ -3688,8 +3696,10 @@ it('toggles the Inbox and session info by keyboard while keeping j and k navigat
         '.resizable-columns[data-first-collapsed="true"]',
       ) !== null,
     panelOpen: container
-      .querySelector('.conversation-session-info-toggle')
+      .querySelector('.session-info-close')
       ?.getAttribute('aria-expanded'),
+    focusMovedToClose:
+      document.activeElement === container.querySelector('.session-info-close'),
     prevented: [
       collapseEvent?.defaultPrevented,
       moveEvent?.defaultPrevented,
@@ -3700,6 +3710,7 @@ it('toggles the Inbox and session info by keyboard while keeping j and k navigat
     afterMove: 'Next session',
     inboxCollapsed: true,
     panelOpen: 'true',
+    focusMovedToClose: false,
     prevented: [true, true, true],
   })
 })

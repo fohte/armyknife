@@ -53,6 +53,7 @@ function sessionInfo(isMobile: boolean) {
       tasks={[]}
       primaryTaskId={null}
       tree={null}
+      onClose={() => undefined}
     />
   )
 }
@@ -960,11 +961,6 @@ export const PermissionApprovalWasSent: Story = {
       },
     ],
   },
-}
-
-export const SessionInfoToggleIsActive: Story = {
-  name: 'The conversation header shows an active session info toggle',
-  args: { sessionInfoOpen: true },
 }
 
 export const IPhoneReviewHeaderOffersSessionInfo: Story = {

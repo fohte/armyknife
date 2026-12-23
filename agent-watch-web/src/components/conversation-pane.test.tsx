@@ -10795,21 +10795,24 @@ it('shows running tasks in the desktop session info and counts them in the heade
     .mockResolvedValueOnce(jsonResponse(actions))
   vi.stubGlobal('fetch', fetcher)
   root = createRoot(container)
-  act(() => {
-    root?.render(
-      <ConversationPane
-        session={{
-          ...session,
-          category: 'needs_action',
-          elapsedSeconds: 30,
-        }}
-        refreshKey={0}
-        sessionTreeRefreshKey={0}
-        onSelectSession={() => undefined}
-        sessionInfoOpen
-      />,
-    )
-  })
+  const renderPane = (sessionInfoOpen: boolean) => {
+    act(() => {
+      root?.render(
+        <ConversationPane
+          session={{
+            ...session,
+            category: 'needs_action',
+            elapsedSeconds: 30,
+          }}
+          refreshKey={0}
+          sessionTreeRefreshKey={0}
+          onSelectSession={() => undefined}
+          sessionInfoOpen={sessionInfoOpen}
+        />,
+      )
+    })
+  }
+  renderPane(true)
   await act(async () => {
     for (let index = 0; index < 6; index += 1) await Promise.resolve()
   })
@@ -10826,8 +10829,6 @@ it('shows running tasks in the desktop session info and counts them in the heade
       container.querySelectorAll('.running-tasks-panel li'),
       (task) => task.textContent,
     ),
-    headerCount: container.querySelector('.conversation-session-info-toggle')
-      ?.textContent,
     workingStatus: container.querySelector('.conversation-status-band-label')
       ?.textContent,
     backgroundTaskCount: container.querySelector(
@@ -10836,20 +10837,31 @@ it('shows running tasks in the desktop session info and counts them in the heade
     legacyTaskList:
       container.querySelector('.conversation-status-band-tasks') !== null,
   })
-  expect(snapshot()).toEqual({
-    sections: ['Running 2'],
-    titles: [
-      'FixtureExplorer: Inspect the fictional module',
-      'cargo test -p fictional-crate',
-    ],
-    tasks: [
-      'Inspect the fictional module2h 0m',
-      'cargo test -p fictional-crate2h 0m',
-    ],
-    headerCount: '2',
-    workingStatus: 'Waiting',
-    backgroundTaskCount: 'Background tasks (2)',
-    legacyTaskList: false,
+  const open = snapshot()
+  renderPane(false)
+
+  const result = () => ({
+    open,
+    closedHeaderCount: container.querySelector(
+      '.conversation-session-info-open',
+    )?.textContent,
+  })
+  expect(result()).toEqual({
+    open: {
+      sections: ['Running 2'],
+      titles: [
+        'FixtureExplorer: Inspect the fictional module',
+        'cargo test -p fictional-crate',
+      ],
+      tasks: [
+        'Inspect the fictional module2h 0m',
+        'cargo test -p fictional-crate2h 0m',
+      ],
+      workingStatus: 'Waiting',
+      backgroundTaskCount: 'Background tasks (2)',
+      legacyTaskList: false,
+    },
+    closedHeaderCount: '2',
   })
 })
 
@@ -11137,8 +11149,7 @@ it('opens a registered deep link in the session web UI tab', async () => {
   })
 })
 
-it('shows the session info toggle and reports its open state', () => {
-  const onToggleSessionInfo = vi.fn<() => void>()
+it('leaves the session info button out of the header while the column is open', () => {
   renderView(
     vi.fn(() => Promise.resolve(true)),
     session,
@@ -11149,11 +11160,28 @@ it('shows the session info toggle and reports its open state', () => {
     [],
     [],
     true,
+  )
+
+  expect(container.querySelector('.conversation-session-info-open')).toBeNull()
+})
+
+it('shows the open action when the session info is closed', () => {
+  const onToggleSessionInfo = vi.fn<() => void>()
+  renderView(
+    vi.fn(() => Promise.resolve(true)),
+    session,
+    () => undefined,
+    [question],
+    actions,
+    false,
+    [],
+    [],
+    false,
     onToggleSessionInfo,
   )
   const toggle = requireElement(
     container.querySelector<HTMLButtonElement>(
-      '.conversation-session-info-toggle',
+      '.conversation-session-info-open',
     ),
   )
   act(() => {
@@ -11168,31 +11196,11 @@ it('shows the session info toggle and reports its open state', () => {
     calls: onToggleSessionInfo.mock.calls,
   })
   expect(snapshot()).toEqual({
-    label: 'Close session info',
-    icon: 'lucide lucide-panel-right-close',
-    expanded: 'true',
-    controls: 'session-info',
-    calls: [[]],
-  })
-})
-
-it('shows the open action when the session info is closed', () => {
-  renderView(vi.fn(() => Promise.resolve(true)))
-  const toggle = requireElement(
-    container.querySelector<HTMLButtonElement>(
-      '.conversation-session-info-toggle',
-    ),
-  )
-
-  const snapshot = () => ({
-    label: toggle.getAttribute('aria-label'),
-    icon: toggle.querySelector('svg')?.getAttribute('class'),
-    expanded: toggle.getAttribute('aria-expanded'),
-  })
-  expect(snapshot()).toEqual({
     label: 'Open session info',
     icon: 'lucide lucide-panel-right-open',
     expanded: 'false',
+    controls: 'session-info',
+    calls: [[]],
   })
 })
 
@@ -12117,7 +12125,7 @@ it('keeps the session info toggle available without a waiting crit URL', () => {
     },
   )
   const missingUrl =
-    container.querySelector('.conversation-session-info-toggle') !== null
+    container.querySelector('.conversation-session-info-open') !== null
 
   renderView(
     vi.fn(() => Promise.resolve(true)),
@@ -12129,7 +12137,7 @@ it('keeps the session info toggle available without a waiting crit URL', () => {
     },
   )
   const notWaiting =
-    container.querySelector('.conversation-session-info-toggle') !== null
+    container.querySelector('.conversation-session-info-open') !== null
 
   const snapshot = () => ({ missingUrl, notWaiting })
   expect(snapshot()).toEqual({
