@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.1.1219](https://github.com/fohte/armyknife/compare/v0.1.1218...v0.1.1219) (2026-12-23)
+
+
+### Bug Fixes
+
+* **agent:** drop answered permissions and questions from the waiting list ([#3047](https://github.com/fohte/armyknife/issues/3047)) ([14d0c1a](https://github.com/fohte/armyknife/commit/14d0c1a9bea0902c8971bd278714a42a353672c4))
+
+## [0.1.1218](https://github.com/fohte/armyknife/compare/v0.1.1217...v0.1.1218) (2026-12-23)
+
+
+### Features
+
+* **agent:** return waiting items from the session list API ([#3043](https://github.com/fohte/armyknife/issues/3043)) ([ba6d637](https://github.com/fohte/armyknife/commit/ba6d63785ef2b6372b533ba8ba15e7928e9c8224))
+
+## [0.1.1217](https://github.com/fohte/armyknife/compare/v0.1.1216...v0.1.1217) (2026-12-23)
+
+
+### Features
+
+* **agent-watch-web:** show opened conversations at full width ([#3042](https://github.com/fohte/armyknife/issues/3042)) ([da87fbb](https://github.com/fohte/armyknife/commit/da87fbb3726d176e41f245971db2e7f9c84ebb03))
+* **agent:** end Later merge waits on rejection ([#3041](https://github.com/fohte/armyknife/issues/3041)) ([a4dd25e](https://github.com/fohte/armyknife/commit/a4dd25e77c6e6d088efa2dec2488341d98944276))
+
+
+### Bug Fixes
+
+* **agent-watch-web:** unclip narrow send button ([#3040](https://github.com/fohte/armyknife/issues/3040)) ([62ae39f](https://github.com/fohte/armyknife/commit/62ae39fc275e1526ac6a676f521939b6d286e4fa))
+
 ## [0.1.1216](https://github.com/fohte/armyknife/compare/v0.1.1215...v0.1.1216) (2026-12-23)
 
 

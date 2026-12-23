@@ -1,11 +1,15 @@
 use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
+use chrono::{DateTime, Utc};
 use serde::Serialize;
 
 use crate::commands::agent::store;
 use crate::commands::agent::store::WatchWebTargetCondition;
+use crate::commands::agent::types::{Session, SessionStatus};
+use crate::commands::agent::user_turn::UserTurnKind;
 use crate::commands::agent::watch_web::blockers::SessionBlockerView;
+use crate::shared::config::AgentStatusState;
 
 use super::blocker_summary::until_done_targets_for_session;
 use super::category::SessionCategory;
@@ -135,6 +139,46 @@ fn pending_target_views(
         }
     }
     views
+}
+
+/// Whether the session has asked for the user since its wait until done was registered. What it
+/// had asked for by then stays in Later.
+///
+/// `started` holds when each proposal, to-do, and draft review started; an unrecorded start counts
+/// as new. A crit review never counts: its start is not recorded, so one opened before the
+/// registration cannot be told from a later one.
+pub(super) fn asks_since_registration(
+    state: &store::WatchWebSessionState,
+    session: &Session,
+    turn: Option<UserTurnKind>,
+    interrupted: bool,
+    agent_status_state: Option<AgentStatusState>,
+    started: impl IntoIterator<Item = Option<DateTime<Utc>>>,
+) -> bool {
+    // Permissions, questions, plans, errors, and interrupts record no start, so any activity since
+    // the snapshot makes them count as new.
+    let active_since = state
+        .activity_snapshot
+        .is_none_or(|snapshot| session.updated_at > snapshot);
+    let registered_at = state.until_done_registered_at.or(state.activity_snapshot);
+    let is_new = |at: DateTime<Utc>| registered_at.is_none_or(|registered_at| at > registered_at);
+    let prompted = interrupted
+        || matches!(
+            turn,
+            Some(UserTurnKind::Failed | UserTurnKind::Allow | UserTurnKind::Ask)
+        )
+        || session.is_current_tool_named("ExitPlanMode");
+    let new_user_status = session.status != SessionStatus::Running
+        && agent_status_state == Some(AgentStatusState::User)
+        && session
+            .agent_status
+            .as_ref()
+            .and_then(|status| status.set_at)
+            .map_or(active_since, is_new);
+
+    (prompted && active_since)
+        || new_user_status
+        || started.into_iter().any(|at| at.is_none_or(is_new))
 }
 
 pub(super) fn needs_action_categories(

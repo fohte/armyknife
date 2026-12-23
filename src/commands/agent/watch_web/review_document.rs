@@ -6,6 +6,7 @@ use axum::extract::{DefaultBodyLimit, Path as RoutePath, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Extension, Json};
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -26,7 +27,10 @@ mod pull_request_number;
 mod related_issue_titles;
 mod save;
 use displayable::{displayable_markers, load_error_status};
-use metadata::{ReviewDocumentRoots, ReviewDocumentSummary, summarize};
+use metadata::{
+    ReviewDocumentKind, ReviewDocumentRoots, ReviewDocumentSummary, ReviewDocumentTarget, classify,
+    summarize,
+};
 use pull_request_number::{
     PullRequestNumberLookup, github_open_pull_request_number_lookup,
     lookup_open_pull_request_numbers,
@@ -388,16 +392,41 @@ async fn save_review_document_for_id(
     }))
 }
 
-/// IDs of each session's open drafts, oldest first.
-pub(super) fn open_review_document_ids(sessions: &[Session]) -> HashMap<String, Vec<String>> {
+/// An open draft as the session list shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct OpenReviewDocument {
+    pub(super) id: String,
+    kind: ReviewDocumentKind,
+    target: ReviewDocumentTarget,
+    /// When the review started. Legacy markers do not record it.
+    #[serde(skip)]
+    pub(super) since: Option<DateTime<Utc>>,
+}
+
+/// Each session's open drafts, oldest first.
+pub(super) fn open_review_documents(
+    sessions: &[Session],
+) -> HashMap<String, Vec<OpenReviewDocument>> {
+    let roots = ReviewDocumentRoots::default();
     sessions
         .iter()
         .filter_map(|session| {
-            let ids = displayable_markers(session)
+            let documents = displayable_markers(session)
                 .into_iter()
-                .map(|marker| marker.id)
+                .map(|marker| {
+                    let (kind, target) = classify(&marker.path, &roots, &session.cwd);
+                    OpenReviewDocument {
+                        since: i64::try_from(marker.started_at)
+                            .ok()
+                            .filter(|nanos| *nanos > 0)
+                            .map(DateTime::from_timestamp_nanos),
+                        id: marker.id,
+                        kind,
+                        target,
+                    }
+                })
                 .collect::<Vec<_>>();
-            (!ids.is_empty()).then(|| (session.session_id.clone(), ids))
+            (!documents.is_empty()).then(|| (session.session_id.clone(), documents))
         })
         .collect()
 }
@@ -487,7 +516,7 @@ mod tests {
     use super::{
         ReviewDocumentOperationLock, ReviewDocumentResponse, ReviewDocumentRoots,
         ReviewDocumentSummary, finish_ack_fifo_path, finish_request_fifo_path,
-        no_issue_title_lookup, open_review_document_ids, review_document_revision,
+        no_issue_title_lookup, open_review_documents, review_document_revision,
         router_with_action_executor, router_with_dependencies,
         router_with_injected_action_executor, router_with_path_roots_and_pr_number_lookup,
         router_with_session_loader,
@@ -3131,7 +3160,13 @@ mod tests {
             ("queued-review", queued_path),
         ]);
         std::fs::remove_file(&document_paths[deleted_id]).expect("document should be removed");
-        let open_ids = open_review_document_ids(std::slice::from_ref(&session));
+        let open_ids = open_review_documents(std::slice::from_ref(&session))
+            .into_iter()
+            .map(|(session_id, documents)| {
+                let ids = documents.into_iter().map(|document| document.id).collect();
+                (session_id, ids)
+            })
+            .collect::<HashMap<String, Vec<String>>>();
         let app = router_with_session_loader(move |_| Ok(Some(session.clone())));
         let mut remaining_document = remaining_summary.clone();
         remaining_document["revision"] =

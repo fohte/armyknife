@@ -76,6 +76,14 @@ impl RouteLoaders {
         }
         Ok(None)
     }
+
+    pub(in crate::commands::agent::watch_web) fn permission_request(
+        &self,
+        session_id: &str,
+        request_id: &str,
+    ) -> Result<Option<PermissionRequestData>> {
+        (self.permission_request_data)(session_id, request_id)
+    }
 }
 
 fn transcript_question_preview(session: &Session, cache: &QuestionPreviewCache) -> Option<String> {
@@ -139,7 +147,10 @@ fn transcript_question_preview(session: &Session, cache: &QuestionPreviewCache) 
     }
 }
 
-fn permission_question_preview(request_id: &str, data: &PermissionRequestData) -> Option<String> {
+pub(in crate::commands::agent::watch_web) fn permission_question_preview(
+    request_id: &str,
+    data: &PermissionRequestData,
+) -> Option<String> {
     if data.tool_name.as_deref() != Some("AskUserQuestion") {
         return None;
     }

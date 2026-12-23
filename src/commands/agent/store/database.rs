@@ -111,7 +111,7 @@ pub(crate) use until_done::{
     watch_web_until_done_delivery_sent_at, watch_web_until_done_needs_action,
     watch_web_until_done_results, watch_web_until_done_wait_matches,
 };
-pub(crate) use watch_web_reader::{IncompleteAgentTodo, WatchWebReadStore};
+pub(crate) use watch_web_reader::{IncompleteAgentTodo, UnansweredProposalRow, WatchWebReadStore};
 pub(crate) use web_state::WatchWebSessionState;
 pub(crate) use web_state::{
     cancel_watch_web_restart_when_idle, has_latest_model_update, mark_latest_model_update_resumed,

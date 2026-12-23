@@ -30,6 +30,7 @@ pub(crate) use archive::{ArchiveLogContext, archive_codex_thread_before_delete_w
 pub(crate) use database::AgentFile;
 pub(crate) use database::IncompleteAgentTodo;
 pub(crate) use database::ProposalResolution;
+pub(crate) use database::UnansweredProposalRow;
 pub(crate) use database::WatchWebReadStore;
 pub(crate) use database::WithdrawalReason;
 pub(crate) use database::check_unreported_stop;
