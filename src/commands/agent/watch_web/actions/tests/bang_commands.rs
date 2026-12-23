@@ -185,9 +185,17 @@ async fn command_from_a_todo_body_can_be_previewed_and_executed(action_context: 
 }
 
 #[rstest]
+#[case::indented_bang_line("    ! printf safe", "printf safe")]
+#[case::unmarked_block_in_nested_list(
+    "- step\n\n      ```\n      printf first\n      printf second\n      ```",
+    "printf first\nprintf second"
+)]
 #[tokio::test]
-async fn command_preview_accepts_indented_code_commands(action_context: ActionContext) {
-    let message = "    ! printf safe";
+async fn command_preview_accepts_commands_in_code(
+    #[case] message: &str,
+    #[case] command: &str,
+    action_context: ActionContext,
+) {
     let session = save_command_session(&action_context, message);
 
     let response = action_context
@@ -196,7 +204,7 @@ async fn command_preview_accepts_indented_code_commands(action_context: ActionCo
             "/sessions/sample-session/commands/preview",
             json!({
                 "messageText": message,
-                "commands": ["printf safe"],
+                "commands": [command],
             }),
         ))
         .await
