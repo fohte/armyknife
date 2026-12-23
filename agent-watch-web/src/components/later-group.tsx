@@ -8,7 +8,7 @@ type LaterGroupTarget = {
   href: string
   reference: string
   title: string
-  state: 'Waiting'
+  state: 'Waiting' | 'Waiting for approval'
 }
 
 type LaterGroupProps = {

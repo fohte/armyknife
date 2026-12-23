@@ -36,7 +36,7 @@ export function untilDoneTargetHref(target: UntilDoneTarget) {
 export function untilDoneTargetAction(target: UntilDoneTarget) {
   switch (`${target.kind}:${target.state}`) {
     case 'github_pull_request:resolved':
-      return 'was merged'
+      return target.condition === 'approved' ? 'was approved' : 'was merged'
     case 'github_pull_request:failed':
       return 'was closed without merging'
     case 'github_issue:resolved':

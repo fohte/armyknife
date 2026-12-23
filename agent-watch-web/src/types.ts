@@ -37,6 +37,8 @@ export type PullRequest = {
   isCurrentBranch?: boolean
 }
 
+export type PullRequestCondition = 'merged' | 'approved'
+
 export type UntilDoneTarget = {
   id: string
   kind: 'tq_task' | 'github_issue' | 'github_pull_request'
@@ -44,6 +46,8 @@ export type UntilDoneTarget = {
   title: string
   url: string | null
   state: 'waiting' | 'resolved' | 'failed'
+  // Only for pull requests. A target without it waits for a merge.
+  condition?: PullRequestCondition
 }
 
 export type UntilDone = {

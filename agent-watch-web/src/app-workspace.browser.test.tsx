@@ -53,6 +53,7 @@ const emptyWaitPalette: AppWorkspaceProps['state']['waitPalette'] = {
   setQuery: noop,
   toggleCandidate: noop,
   removeCandidate: noop,
+  setCandidateCondition: noop,
 }
 
 let container: HTMLDivElement

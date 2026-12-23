@@ -31,6 +31,8 @@ const appTestFiles = [
   'src/use-app-session-close.browser.test.tsx',
   'src/use-session-refresh-revisions.browser.test.tsx',
   'src/app-workspace.browser.test.tsx',
+  'src/app-workspace-later-overlays.browser.test.tsx',
+  'src/inbox-later-content.browser.test.tsx',
   'src/use-app-session-projection.browser.test.tsx',
   'src/components/session-elapsed-context.browser.test.tsx',
   'src/components/collapsible-text.test.tsx',

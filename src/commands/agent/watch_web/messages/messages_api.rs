@@ -17,6 +17,7 @@ use super::conversation::{
 use super::pending_cards::{PendingCard, descendant_pending_cards};
 use super::range::MessageRange;
 use super::routes::MessagesRouteState;
+use crate::commands::agent::store::WatchWebTargetCondition;
 
 type LoadedConversationData = (
     super::ConversationResponse,
@@ -228,6 +229,11 @@ fn until_done_result_text(
         .filter(|target| matches!(target.state.as_str(), "resolved" | "failed"))
         .map(|target| {
             let action = match (target.kind.as_str(), target.state.as_str()) {
+                ("github_pull_request", "resolved")
+                    if target.condition == Some(WatchWebTargetCondition::Approved) =>
+                {
+                    "was approved"
+                }
                 ("github_pull_request", "resolved") => "was merged",
                 ("github_pull_request", "failed") => "was closed without merging",
                 ("github_issue", "resolved") => "was closed",
@@ -371,18 +377,35 @@ mod tests {
     #[case::resumed(
         WatchWebUntilDoneOutcome::Resumed,
         "resolved",
+        None,
+        "was merged · resumed",
+        false
+    )]
+    #[case::approved(
+        WatchWebUntilDoneOutcome::Resumed,
+        "resolved",
+        Some(WatchWebTargetCondition::Approved),
+        "was approved · resumed",
+        false
+    )]
+    #[case::merged_before_approval(
+        WatchWebUntilDoneOutcome::Resumed,
+        "resolved",
+        Some(WatchWebTargetCondition::Merged),
         "was merged · resumed",
         false
     )]
     #[case::failed(
         WatchWebUntilDoneOutcome::Failed,
         "failed",
+        None,
         "was closed without merging · needs action",
         true
     )]
     fn until_done_results_become_timed_conversation_dividers(
         #[case] outcome: WatchWebUntilDoneOutcome,
         #[case] target_state: &str,
+        #[case] condition: Option<WatchWebTargetCondition>,
         #[case] text_suffix: &str,
         #[case] failed: bool,
     ) {
@@ -397,7 +420,7 @@ mod tests {
                 title: "Sample change".to_owned(),
                 url: Some("https://github.com/sample-org/demo-repo/pull/18".to_owned()),
                 state: target_state.to_owned(),
-                condition: None,
+                condition,
             }],
             occurred_at,
             reason: failed.then(|| "Sample change was closed without merging".to_owned()),
@@ -421,6 +444,9 @@ mod tests {
         });
         if let Some(reason) = result.reason.as_ref() {
             expected_result["reason"] = json!(reason);
+        }
+        if let Some(condition) = condition {
+            expected_result["targets"][0]["condition"] = json!(condition);
         }
 
         assert_eq!(

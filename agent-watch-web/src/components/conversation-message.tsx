@@ -64,7 +64,7 @@ function untilDoneEventText(message: Extract<ChatItem, { type: 'event' }>) {
         className="chat-event-target"
         href={untilDoneTargetHref(target)}
         key={`target-${target.id}-${String(index)}`}
-        title={target.reference}
+        title={target.url ?? target.reference}
       >
         <span
           className={

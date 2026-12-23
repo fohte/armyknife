@@ -1,0 +1,225 @@
+import { useRef } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { userEvent } from 'vitest/browser'
+
+import { AppWorkspaceLaterOverlays } from '#app-workspace-later-overlays'
+import type { Session } from '#types'
+import { useWaitPalette } from '#use-wait-palette'
+
+const firstUrl = 'https://github.com/sample-org/paper-boat/pull/821'
+const secondUrl = 'https://github.com/sample-org/paper-boat/pull/822'
+
+const session: Session = {
+  id: 'session-imaginary',
+  workType: null,
+  category: 'needs_action',
+  isPaused: false,
+  kind: 'Question',
+  title: 'Prepare an imaginary announcement',
+  preview: null,
+  elapsedSeconds: 8,
+  unread: false,
+  task: {
+    id: 'task-imaginary-launch',
+    number: 52,
+    title: 'Prepare a fictional launch',
+    priority: null,
+  },
+  repo: 'sample-org/paper-boat',
+  project: 'paper-boat',
+  parent: null,
+  ancestorSessionIds: [],
+  pullRequest: null,
+}
+const sessions = [session]
+const recentSessionIds: string[] = []
+
+const onSubmit = vi.fn<(targets: readonly string[]) => void>()
+const onClose = vi.fn<() => void>()
+const noop = () => undefined
+
+function Palette() {
+  const waitPalette = useWaitPalette({
+    sessionId: session.id,
+    sessions,
+    recentSessionIds,
+  })
+  const mainFocusRef = useRef<HTMLElement>(null)
+  const laterSubmissionInFlight = useRef(false)
+  return (
+    <AppWorkspaceLaterOverlays
+      isMobile={false}
+      laterMutationPending={false}
+      laterSession={session}
+      laterSubmissionInFlight={laterSubmissionInFlight}
+      laterTimes={null}
+      laterTimesError={false}
+      mainFocusRef={mainFocusRef}
+      onBackNow={noop}
+      onCancel={noop}
+      onCloseWaitPalette={onClose}
+      onOpenWaitPalette={noop}
+      onSelectLater={noop}
+      onSubmitWaitForTargets={onSubmit}
+      waitPalette={waitPalette}
+      waitPaletteOpen
+      waitPaletteSubmissionError={null}
+    />
+  )
+}
+
+let container: HTMLDivElement
+let root: Root
+
+function find(selector: string) {
+  const element = container.querySelector<HTMLElement>(selector)
+  if (element === null) throw new Error(`${selector} was not rendered`)
+  return element
+}
+
+const row = (url: string) => find(`[data-candidate-id="pull_request:${url}"]`)
+const trigger = () => find('.wait-condition-trigger')
+const search = () => find('input[role="combobox"]')
+
+async function chooseApproved() {
+  await userEvent.click(trigger())
+  await userEvent.click(find('[role="menuitemradio"][aria-checked="false"]'))
+}
+
+function view() {
+  return {
+    summary:
+      container.querySelector('.wait-palette-summary p')?.textContent ?? null,
+    descriptions: Array.from(
+      container.querySelectorAll('.wait-palette-row-detail'),
+      (detail) => detail.textContent,
+    ),
+  }
+}
+
+function focus() {
+  const active = document.activeElement
+  return {
+    focused:
+      active?.getAttribute('role') === 'combobox'
+        ? 'search'
+        : (active?.getAttribute('aria-label') ?? active?.textContent),
+    menuOpen: container.querySelector('[role="menu"]') !== null,
+    cancels: onClose.mock.calls.length,
+  }
+}
+
+beforeEach(async () => {
+  onSubmit.mockClear()
+  onClose.mockClear()
+  vi.stubGlobal('fetch', () =>
+    Promise.resolve(
+      new Response(
+        JSON.stringify({
+          related: [firstUrl, secondUrl].map((reference) => ({
+            kind: 'pull_request',
+            reference,
+            title: 'Publish an imaginary update',
+            state: 'open',
+            isResolved: false,
+          })),
+          search: [],
+        }),
+        { headers: { 'Content-Type': 'application/json' } },
+      ),
+    ),
+  )
+  container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+  root.render(<Palette />)
+  await vi.waitFor(() => {
+    row(secondUrl)
+  })
+})
+
+afterEach(() => {
+  root.unmount()
+  container.remove()
+  vi.unstubAllGlobals()
+})
+
+it('sends only the pull request set to approved with the approval prefix', async () => {
+  await userEvent.click(row(firstUrl))
+  await userEvent.click(row(secondUrl))
+  await chooseApproved()
+  const shown = view()
+  await userEvent.click(find('.wait-palette-wait'))
+
+  const snapshot = () => ({ shown, submitted: onSubmit.mock.calls })
+  expect(snapshot()).toEqual({
+    shown: {
+      summary: 'Waits until PR #821 is approved and PR #822 is merged',
+      descriptions: [
+        'PR · waits until it is approved',
+        'PR · waits until it is merged',
+      ],
+    },
+    submitted: [[[`approved:${firstUrl}`, secondUrl]]],
+  })
+})
+
+it('waits for a merge again after a pull request is picked again', async () => {
+  await userEvent.click(row(firstUrl))
+  await chooseApproved()
+  await userEvent.click(row(firstUrl))
+  await userEvent.click(row(firstUrl))
+
+  expect(view()).toEqual({
+    summary: 'Waits until PR #821 is merged',
+    descriptions: [
+      'PR · waits until it is merged',
+      'PR · waits until it is merged',
+    ],
+  })
+})
+
+it('changes and submits the condition from the keyboard', async () => {
+  await userEvent.click(row(firstUrl))
+  search().focus()
+
+  await userEvent.keyboard('{Shift>}{Tab}{/Shift}')
+  const onTrigger = focus()
+  await userEvent.keyboard('{Enter}')
+  const onOpen = focus()
+  await userEvent.keyboard('{ArrowDown}{Enter}')
+  const onChosen = focus()
+  await userEvent.keyboard('{Escape}')
+  const onEscapeFromTrigger = focus()
+  await userEvent.keyboard('{Shift>}{Tab}{/Shift}{Enter}{Escape}')
+  const onEscapeFromMenu = focus()
+  await userEvent.keyboard('{Shift>}{Tab}{/Shift}{Enter}')
+  await userEvent.keyboard('{Meta>}{Enter}{/Meta}')
+
+  const inSearch = { focused: 'search', menuOpen: false, cancels: 0 }
+  const snapshot = () => ({
+    onTrigger,
+    onOpen,
+    onChosen,
+    onEscapeFromTrigger,
+    onEscapeFromMenu,
+    submitted: onSubmit.mock.calls,
+  })
+  expect(snapshot()).toEqual({
+    onTrigger: {
+      focused: 'Wait until PR #821 is merged',
+      menuOpen: false,
+      cancels: 0,
+    },
+    onOpen: { focused: 'merged', menuOpen: true, cancels: 0 },
+    onChosen: {
+      focused: 'Wait until PR #821 is approved',
+      menuOpen: false,
+      cancels: 0,
+    },
+    onEscapeFromTrigger: inSearch,
+    onEscapeFromMenu: inSearch,
+    submitted: [[[`approved:${firstUrl}`]]],
+  })
+})

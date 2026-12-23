@@ -1,4 +1,5 @@
 import type { SessionRowData } from '#components/session-row'
+import type { PullRequestCondition } from '#types'
 
 type WaitCandidateKind = 'task' | 'pull-request' | 'issue' | 'session'
 
@@ -15,6 +16,7 @@ export type WaitCandidate = {
   detail?: string
   status?: string
   disabled?: boolean
+  condition?: PullRequestCondition
   waitsForTask?: string
   sessionDetails?: SessionRowData
 }
