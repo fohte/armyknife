@@ -131,6 +131,40 @@ const phoneLongCommandProposal: PendingCard = {
   },
 }
 
+const longTitleCards: PendingCard[] = [
+  {
+    ...childProposal,
+    sessionId: parentSession.id,
+    sessionTitle: parentSession.title,
+    own: true,
+    item: {
+      ...childProposal.item,
+      seq: 7,
+      title:
+        'Decide whether a sample notification that still fails after every retry should be discarded, or reported to an operator who can send it again by hand',
+      createdAt: '2026-01-01T00:00:00Z',
+    },
+  },
+  {
+    ...descendantTodo,
+    item: {
+      ...descendantTodo.item,
+      seq: 8,
+      title:
+        'Pause the sample destination in staging, confirm that delivery stops after three retries, and check that exactly one failure reason is left in the sample delivery log',
+    },
+  },
+  {
+    ...laterTodo,
+    item: {
+      ...laterTodo.item,
+      seq: 9,
+      title:
+        'Open https://example.com/sample/reports/a-very-long-path-segment-without-any-spaces-to-wrap-at and compare the totals',
+    },
+  },
+]
+
 const cards: PendingCard[] = [
   {
     sessionId: parentSession.id,
@@ -211,13 +245,21 @@ const meta = {
     onCardEditingChange: () => undefined,
   },
   decorators: [
-    (Story, { args }) => (
+    (Story, { args, parameters }) => (
       <div
         className={args.isMobile ? 'story-mobile-layout' : undefined}
         data-layout={args.isMobile ? 'mobile' : 'desktop'}
         style={{
-          width: args.isMobile ? '390px' : '760px',
-          height: args.isMobile ? '844px' : '440px',
+          width: args.isMobile
+            ? '390px'
+            : parameters['isNarrow'] === true
+              ? '440px'
+              : '760px',
+          height: args.isMobile
+            ? '844px'
+            : parameters['isNarrow'] === true
+              ? '760px'
+              : '440px',
           position: 'relative',
           display: 'flex',
           flexDirection: 'column',
@@ -324,6 +366,22 @@ export const PhoneChildTodoOpen: Story = {
 export const ChildProposalOpen: Story = {
   name: 'The open child proposal links to its session',
   args: { sessions: [], cards: [childProposal], defaultOpen: true },
+}
+
+export const NarrowLongTitles: Story = {
+  name: 'A narrow desktop list wraps long titles and clamps closed rows',
+  parameters: { isNarrow: true },
+  args: { sessions: [], cards: longTitleCards, defaultOpen: true },
+}
+
+export const PhoneLongTitles: Story = {
+  name: 'The phone sheet wraps long titles and clamps closed rows',
+  args: {
+    sessions: [],
+    cards: longTitleCards,
+    isMobile: true,
+    defaultOpen: true,
+  },
 }
 
 export const PhoneChildProposalOpen: Story = {

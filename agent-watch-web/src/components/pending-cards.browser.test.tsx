@@ -3,7 +3,7 @@ import '#index.css'
 import { act, type ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { userEvent } from 'vitest/browser'
+import { page, userEvent } from 'vitest/browser'
 
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { PendingCards } from '#components/pending-cards'
@@ -1595,4 +1595,101 @@ it('opens a tq link from a sheet that leaves the phone list open', async () => {
     presses: 1,
     sheets: ['1 waiting for you'],
   })
+})
+
+const longTitle = 'Check every part of the sample result '.repeat(6).trim()
+
+function getTitleRows() {
+  return Array.from(
+    document.querySelectorAll('.pending-card-row-trigger'),
+    (row) => {
+      const title = requireElement(row.querySelector('strong'))
+      const lines = Math.round(
+        title.clientHeight / parseFloat(getComputedStyle(title).lineHeight),
+      )
+      // An empty inline-block sits on the baseline of the first line.
+      const baselines = [
+        '.pending-card-row-kind',
+        'strong',
+        '.pending-card-row-chevron',
+      ].map((selector) => {
+        const element = requireElement(row.querySelector(selector))
+        const probe = document.createElement('span')
+        probe.style.display = 'inline-block'
+        element.prepend(probe)
+        const baseline = Math.round(probe.getBoundingClientRect().bottom)
+        probe.remove()
+        return baseline
+      })
+      return {
+        cut: title.scrollHeight > title.clientHeight,
+        lines: lines > 2 ? 'more than 2' : lines,
+        alignedToFirstLine: new Set(baselines).size === 1,
+      }
+    },
+  )
+}
+
+it.each([
+  { name: 'a narrow desktop list', width: 440, isMobile: false },
+  { name: 'the phone sheet', width: 390, isMobile: true },
+])(
+  'shows the open title in full and two lines of a closed one in $name',
+  async ({ width, isMobile }) => {
+    const { innerWidth, innerHeight } = window
+    await page.viewport(width, 844)
+    render(
+      props({
+        cards: [
+          { ...todo, item: { ...todoItem, title: longTitle } },
+          {
+            ...todo,
+            item: {
+              ...todoItem,
+              seq: 8,
+              folded: true,
+              addedFolded: true,
+              title: longTitle,
+            },
+          },
+        ],
+        isMobile,
+        defaultOpen: true,
+      }),
+    )
+
+    expect(getTitleRows()).toEqual([
+      { cut: false, lines: 'more than 2', alignedToFirstLine: true },
+      { cut: true, lines: 2, alignedToFirstLine: true },
+    ])
+    await page.viewport(innerWidth, innerHeight)
+  },
+)
+
+it.each([
+  { name: 'beside a short title', title: 'Check it', placement: 'beside' },
+  { name: 'below a long title', title: longTitle, placement: 'below' },
+])('puts the desktop row note $name', ({ title, placement }) => {
+  render(
+    props({
+      cards: [
+        {
+          ...todo,
+          item: { ...todoItem, folded: true, addedFolded: true, title },
+        },
+      ],
+      defaultOpen: true,
+    }),
+  )
+  const heading = requireElement(
+    document.querySelector('.pending-card-row-heading'),
+  )
+  const titleBox = requireElement(
+    heading.querySelector('strong'),
+  ).getBoundingClientRect()
+  const noteBox = requireElement(
+    heading.querySelector('span'),
+  ).getBoundingClientRect()
+
+  expect(noteBox.top >= titleBox.bottom ? 'below' : 'beside').toBe(placement)
 })
