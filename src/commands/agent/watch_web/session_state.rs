@@ -2138,6 +2138,8 @@ mod tests {
             .unwrap()
             .unwrap();
         stopped_session.status = SessionStatus::Stopped;
+        // Registering again saves this time, which the first stop moved to now.
+        stopped_session.updated_at = session.updated_at;
         store::save_session_to(dir, &stopped_session).unwrap();
         let second_response = app.oneshot(request(FIXTURE_TASK_42_ID)).await.unwrap();
 
