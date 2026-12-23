@@ -1,7 +1,8 @@
-//! Whether issues and pull requests are closed, merged or approved.
+//! Whether issues and pull requests are closed, merged or reviewed.
 
 use std::collections::HashMap;
 
+use chrono::{DateTime, Utc};
 use serde::Deserialize;
 
 use super::client::GitHubClient;
@@ -18,13 +19,15 @@ pub struct IssueOrPrProgress {
     pub state: IssueOrPrState,
     /// Whether reviews approve the pull request; false for an issue.
     pub approved: bool,
+    /// When the newest standing review that requests changes was submitted.
+    pub changes_requested_at: Option<DateTime<Utc>>,
 }
 
 const PROGRESS_FIELDS: &str = "__typename \
      ... on Issue { title issueState: state } \
      ... on PullRequest { title pullRequestState: state reviewDecision \
      latestOpinionatedReviews(first: 100, writersOnly: true) \
-     { nodes { state author { __typename } } } }";
+     { nodes { state submittedAt author { __typename } } } }";
 
 #[derive(Deserialize)]
 #[serde(tag = "__typename")]
@@ -53,6 +56,8 @@ struct Reviews {
 #[derive(Deserialize)]
 struct Review {
     state: String,
+    #[serde(rename = "submittedAt")]
+    submitted_at: Option<DateTime<Utc>>,
     author: Option<Author>,
 }
 
@@ -88,21 +93,27 @@ impl From<ProgressNode> for IssueOrPrProgress {
                 title,
                 state,
                 approved: false,
+                changes_requested_at: None,
             },
             ProgressNode::PullRequest {
                 title,
                 state,
                 review_decision,
                 reviews,
-            } => Self {
-                kind: IssueOrPrKind::PullRequest,
-                title,
-                state,
-                approved: is_approved(
-                    review_decision.as_deref(),
-                    &reviews.map_or_else(Vec::new, |reviews| reviews.nodes),
-                ),
-            },
+            } => {
+                let reviews = reviews.map_or_else(Vec::new, |reviews| reviews.nodes);
+                Self {
+                    kind: IssueOrPrKind::PullRequest,
+                    title,
+                    state,
+                    approved: is_approved(review_decision.as_deref(), &reviews),
+                    changes_requested_at: reviews
+                        .iter()
+                        .filter(|review| review.state == "CHANGES_REQUESTED")
+                        .filter_map(|review| review.submitted_at)
+                        .max(),
+                }
+            }
         }
     }
 }
@@ -202,6 +213,7 @@ mod tests {
                     title: "Sample change".to_string(),
                     state: IssueOrPrState::Open,
                     approved,
+                    changes_requested_at: None,
                 }),
             )]),
         );
@@ -236,6 +248,54 @@ mod tests {
                     title: "Sample issue".to_string(),
                     state: IssueOrPrState::Closed,
                     approved: false,
+                    changes_requested_at: None,
+                }),
+            )]),
+        );
+    }
+
+    #[tokio::test]
+    async fn reads_when_changes_were_last_requested() {
+        let reviewed = |state: &str, at: &str| json!({ "state": state, "submittedAt": at, "author": { "__typename": "User" } });
+        let mock = GitHubMockServer::start().await;
+        mock.graphql_writer_reviews(json!({
+            "data": {
+                "repo0": {
+                    "item0": {
+                        "__typename": "PullRequest",
+                        "title": "Sample change",
+                        "pullRequestState": "OPEN",
+                        "reviewDecision": "CHANGES_REQUESTED",
+                        "latestOpinionatedReviews": { "nodes": [
+                            reviewed("CHANGES_REQUESTED", "2026-01-01T00:00:00Z"),
+                            reviewed("CHANGES_REQUESTED", "2026-01-03T00:00:00Z"),
+                            reviewed("APPROVED", "2026-01-04T00:00:00Z"),
+                            reviewed("CHANGES_REQUESTED", "2026-01-02T00:00:00Z"),
+                        ] },
+                    },
+                },
+            },
+        }))
+        .await;
+        let query = PrNumberQuery {
+            owner: "example-org".to_string(),
+            repo: "sample".to_string(),
+            number: 1,
+        };
+
+        assert_eq!(
+            mock.client()
+                .get_issue_or_pr_progress_batch(std::slice::from_ref(&query))
+                .await
+                .unwrap(),
+            HashMap::from([(
+                query,
+                Some(IssueOrPrProgress {
+                    kind: IssueOrPrKind::PullRequest,
+                    title: "Sample change".to_string(),
+                    state: IssueOrPrState::Open,
+                    approved: false,
+                    changes_requested_at: Some("2026-01-03T00:00:00Z".parse().unwrap()),
                 }),
             )]),
         );
