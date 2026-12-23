@@ -1,0 +1,50 @@
+/* A button lays out as an inline block, so a long command wraps inside it. */
+.command-code {
+  max-width: 100%;
+  padding: 0.1em 0.35em;
+  border: 0;
+  border-radius: var(--aw-radius);
+  background: var(--aw-bg-pressed);
+  color: inherit;
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  font-weight: inherit;
+  line-height: inherit;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .command-code:hover {
+    background: var(--aw-bg-active);
+  }
+}
+
+.command-code:focus-visible {
+  outline: 2px solid var(--aw-border-emphasis);
+  outline-offset: 2px;
+}
+
+/* Tailwind preflight makes svg a block. */
+.command-code svg {
+  display: inline-block;
+  margin-left: 6px;
+  color: var(--aw-text-muted);
+  vertical-align: -1px;
+}
+
+.command-code[data-status='running'] svg {
+  color: var(--aw-color-working);
+  animation: code-block-spin 1s linear infinite;
+}
+
+.command-code[data-status='succeeded'] svg {
+  color: var(--aw-color-success);
+}
+
+.command-code[data-status='failed'] svg,
+.command-code[data-status='timedOut'] svg {
+  color: var(--aw-color-error);
+}

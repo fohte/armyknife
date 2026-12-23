@@ -33,17 +33,20 @@ type EndedState = Exclude<
   { status: 'idle' | 'counting' | 'running' }
 >
 
-function formatRunningTime(seconds: number) {
+export function formatRunningTime(seconds: number) {
   return `${String(Math.floor(seconds / 60))}:${String(seconds % 60).padStart(2, '0')}`
 }
 
+export function describeEndedRun(state: EndedState) {
+  return state.status === 'failed'
+    ? { Icon: X, label: `Exit ${String(state.exitCode)}` }
+    : state.status === 'timedOut'
+      ? { Icon: Clock, label: 'Timed out' }
+      : { Icon: Check, label: 'Ran' }
+}
+
 function RunResult({ state }: { state: EndedState }) {
-  const [Icon, label] =
-    state.status === 'failed'
-      ? [X, `Exit ${String(state.exitCode)}`]
-      : state.status === 'timedOut'
-        ? [Clock, 'Timed out']
-        : [Check, 'Ran']
+  const { Icon, label } = describeEndedRun(state)
   const content = (
     <>
       <Icon size={13} aria-hidden="true" />

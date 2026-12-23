@@ -8,6 +8,7 @@ import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react'
 import { belongsToAnotherControl } from '#components/belongs-to-another-control'
 import { numberShortcutChoice } from '#components/conversation-keyboard'
 import { MarkdownMessage } from '#components/markdown-message'
+import { OPEN_COMMAND } from '#components/open-command'
 import { OpenInTerminalAction } from '#components/open-in-terminal-action'
 import {
   questionPromptHeader,
@@ -283,6 +284,8 @@ export function QuestionCard({
       // React still bubbles its keys to the card.
       (event.target instanceof Node &&
         !event.currentTarget.contains(event.target)) ||
+      (event.target instanceof Element &&
+        event.target.closest(OPEN_COMMAND) !== null) ||
       !canAnswer ||
       resolved ||
       isSending

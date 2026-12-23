@@ -827,7 +827,7 @@ it('trims non-ASCII text from automatic links and preserves explicit links', () 
   )
 })
 
-it('adds a confirmation button to agent inline bang commands', () => {
+it('makes a marked inline command of an agent pressable as a whole', () => {
   const html = renderToStaticMarkup(
     <MarkdownMessage sessionId="sample-session">
       {'Run `! printf safe`.'}
@@ -835,8 +835,29 @@ it('adds a confirmation button to agent inline bang commands', () => {
   )
 
   expect(html).toBe(
-    '<div class="markdown-message"><p>Run <span class="bang-command-inline"><code>! printf safe</code><span class="bang-command-actions"><span class="bang-command-control"><button aria-label="Run command 1" class="bang-command-button" type="button">Run command 1</button></span></span></span>.</p></div>',
+    '<div class="markdown-message"><p>Run <button aria-expanded="false" type="button" class="command-code" aria-label="! printf safe, run" data-status="idle">! printf safe<svg xmlns="http://www.w3.org/2000/svg" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-play" aria-hidden="true"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"></path></svg></button>.</p></div>',
   )
+})
+
+it.each([
+  {
+    name: 'the label of a link',
+    message: (
+      <MarkdownMessage sessionId="sample-session">
+        {'[`! printf safe`](https://example.invalid/guide)'}
+      </MarkdownMessage>
+    ),
+  },
+  {
+    name: 'a title',
+    message: (
+      <MarkdownMessage asTitle="link" sessionId="sample-session">
+        {'Run `! printf safe`'}
+      </MarkdownMessage>
+    ),
+  },
+])('offers no inline command in $name', ({ message }) => {
+  expect(renderToStaticMarkup(message).split('command-code').length - 1).toBe(0)
 })
 
 it('adds one Run button to a fenced block of bang commands', () => {

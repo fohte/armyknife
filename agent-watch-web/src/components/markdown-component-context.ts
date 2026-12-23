@@ -12,7 +12,6 @@ export type MarkdownComponentContextValue = {
   imageSources?: Readonly<Record<string, string | null>>
   unmappedImagePathsAreLocal?: boolean
   onOpenWebUi?: (webUi: WebUiLinkTarget, url: string) => void
-  mobile?: boolean
   commandContext?: {
     messageText: string
     sessionId: string
@@ -26,3 +25,6 @@ export const MarkdownComponentContext =
   createContext<MarkdownComponentContextValue>({
     webUis: [],
   })
+
+// Set in the label of a link, where nothing else can be pressed.
+export const InLinkContext = createContext(false)

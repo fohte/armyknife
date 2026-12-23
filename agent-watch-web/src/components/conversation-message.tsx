@@ -262,7 +262,6 @@ function renderMessageContent({
             {...(sessionId === undefined ? {} : { sessionId })}
             {...(onCommandExecuted === undefined ? {} : { onCommandExecuted })}
             {...(onCommandStarted === undefined ? {} : { onCommandStarted })}
-            mobile={isMobile}
           >
             {message.text}
           </MarkdownMessage>

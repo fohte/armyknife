@@ -82,16 +82,36 @@ function markedCommands(lines: readonly string[]): string[] | null {
   return marked ? commands : null
 }
 
-function startsWithCommand(
-  line: string,
-  shellCommands: ReadonlySet<string>,
-): boolean {
+// The first word of a line after its assignments, and what follows it.
+function splitCommand(line: string) {
   let rest = line.trim()
   while (ASSIGNMENT.test(rest)) rest = rest.replace(ASSIGNMENT, '')
   const word = rest.split(/[\s;|&<>]/, 1)[0] ?? ''
+  return { word, after: rest.slice(word.length) }
+}
+
+function isCommand(word: string, shellCommands: ReadonlySet<string>): boolean {
   // A path with a colon is a location in a file, such as `./src/a.ts:12`.
   if (/^(?:\.\.?|~)\//.test(word)) return !word.includes(':')
   return shellCommands.has(word)
+}
+
+/**
+ * The command inline code of a message can run, or null. `shellCommands` is
+ * null until the list of the commands of the shell has been read.
+ */
+export function inlineCommand(
+  code: string,
+  shellCommands: ReadonlySet<string> | null,
+): string | null {
+  if (code.startsWith('! ') || code.startsWith('$ ')) {
+    return code.slice(2).trim() || null
+  }
+  if (shellCommands === null) return null
+  const command = code.trim()
+  const { word, after } = splitCommand(command)
+  // A command without arguments is more often a name than something to run.
+  return /^\s+\S/.test(after) && isCommand(word, shellCommands) ? command : null
 }
 
 /**
@@ -111,7 +131,8 @@ export function codeBlockCommands(
   if (first === undefined) return []
   const runnable =
     language === undefined
-      ? shellCommands !== null && startsWithCommand(first, shellCommands)
+      ? shellCommands !== null &&
+        isCommand(splitCommand(first).word, shellCommands)
       : SHELL_LANGUAGES.has(language)
   return runnable ? [lines.join('\n').trimEnd()] : []
 }

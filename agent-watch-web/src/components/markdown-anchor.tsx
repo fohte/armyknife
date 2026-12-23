@@ -2,16 +2,20 @@ import { type MouseEvent, type ReactNode, useContext } from 'react'
 import type { Components } from 'react-markdown'
 
 import { isModifiedClick } from '#components/is-modified-click'
-import { MarkdownComponentContext } from '#components/markdown-component-context'
+import {
+  InLinkContext,
+  MarkdownComponentContext,
+} from '#components/markdown-component-context'
 import { useReferenceLinks } from '#components/markdown-reference-links'
 import { findWebUiLink } from '#components/web-ui-link-target'
 import { FileScopeContext } from '#referenced-files'
 
-// A link inside a link is not valid, so a file path in one stays as code.
-function withoutFileLinks(children: ReactNode) {
+// A link inside a link is not valid, so a file path or a command in one stays
+// as code.
+function withoutControls(children: ReactNode) {
   return (
     <FileScopeContext.Provider value={null}>
-      {children}
+      <InLinkContext.Provider value>{children}</InLinkContext.Provider>
     </FileScopeContext.Provider>
   )
 }
@@ -69,7 +73,7 @@ export const MarkdownAnchor: NonNullable<Components['a']> = ({
   )
   const { renderAnchor } = useReferenceLinks()
   if (node?.tagName !== 'a') return null
-  const children = withoutFileLinks(written)
+  const children = withoutControls(written)
   const referenceLink = renderAnchor(href, children)
   const webUiLink = findWebUiLink(href, webUis)
   const linkedMarkdownImage =
@@ -168,7 +172,7 @@ export const StillMarkdownAnchor: NonNullable<Components['a']> = ({
 }) => {
   const { renderAnchor } = useReferenceLinks()
   if (node?.tagName !== 'a') return null
-  const children = withoutFileLinks(written)
+  const children = withoutControls(written)
   return renderAnchor(href, children) ?? children
 }
 
@@ -179,7 +183,7 @@ export const InlineMarkdownAnchor: NonNullable<Components['a']> = ({
 }) => {
   const { renderAnchor } = useReferenceLinks()
   if (node?.tagName !== 'a') return null
-  const children = withoutFileLinks(written)
+  const children = withoutControls(written)
   return (
     renderAnchor(href, children) ?? (
       <span className="markdown-link-text">{href ?? children}</span>

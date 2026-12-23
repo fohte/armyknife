@@ -76,7 +76,7 @@ it('renders mobile confirmation details inside a bottom sheet', () => {
         onConfirm={() => undefined}
       >
         <code className="pull-request-merge-head-sha">fixture-head-sha</code>
-        <dl className="bang-command-dialog-details">
+        <dl className="sample-details">
           <dt>Working directory</dt>
           <dd>
             <code>/workspace/example</code>
@@ -94,9 +94,7 @@ it('renders mobile confirmation details inside a bottom sheet', () => {
     backdrop: container.querySelector('.confirm-dialog-backdrop')?.className,
     head: container.querySelector('.pull-request-merge-head-sha')?.textContent,
     details: Array.from(
-      container.querySelectorAll(
-        '.bang-command-dialog-details dt, .bang-command-dialog-details dd',
-      ),
+      container.querySelectorAll('.sample-details dt, .sample-details dd'),
       (element) => element.textContent,
     ),
   })
