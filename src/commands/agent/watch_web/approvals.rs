@@ -61,11 +61,14 @@ pub(super) fn live_lookup() -> ApprovalLookup {
 }
 
 fn view(target: &str, query: &PrNumberQuery, lookup: &Lookup) -> SessionBlockerView {
-    let progress = lookup.progress(&WaitTarget::PullRequestApproval {
-        owner: query.owner.clone(),
-        repo: query.repo.clone(),
-        number: query.number,
-    });
+    let progress = lookup.progress(
+        &WaitTarget::PullRequestApproval {
+            owner: query.owner.clone(),
+            repo: query.repo.clone(),
+            number: query.number,
+        },
+        None,
+    );
     let item = lookup.github.get(query).and_then(Option::as_ref);
     let mut view = blocker_from_target(target);
     view.state = match progress {

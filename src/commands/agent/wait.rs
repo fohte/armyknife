@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use anyhow::{Context, Result};
+use chrono::{DateTime, Utc};
 
 use super::types::WaitTarget;
 use crate::infra::github::{GitHubClient, IssueOrPrProgress, IssueOrPrState, PrNumberQuery};
@@ -46,6 +47,7 @@ pub(super) enum Progress {
     Unknown,
     Merged,
     Approved,
+    ChangesRequested,
     Closed,
     Completed,
     ClosedWithoutMerging,
@@ -60,9 +62,12 @@ impl Progress {
         )
     }
 
-    /// Whether the target can no longer settle.
-    pub(super) fn is_failed(self) -> bool {
-        matches!(self, Self::ClosedWithoutMerging | Self::NotFound)
+    /// Whether the target will not settle unless the session does something.
+    pub(super) fn needs_decision(self) -> bool {
+        matches!(
+            self,
+            Self::ClosedWithoutMerging | Self::NotFound | Self::ChangesRequested
+        )
     }
 
     pub(super) fn label(self) -> &'static str {
@@ -70,6 +75,7 @@ impl Progress {
             Self::Pending | Self::Unknown => "still pending",
             Self::Merged => "merged",
             Self::Approved => "approved",
+            Self::ChangesRequested => "changes requested",
             Self::Closed => "closed",
             Self::Completed => "completed",
             Self::ClosedWithoutMerging => "closed without merging",
@@ -79,9 +85,9 @@ impl Progress {
 }
 
 /// Whether a wait with targets this far is over: all have settled, or one
-/// never will.
+/// needs the session to decide what to do.
 pub(super) fn is_over(progress: &[Progress]) -> bool {
-    progress.iter().any(|one| one.is_failed()) || progress.iter().all(|one| one.is_settled())
+    progress.iter().any(|one| one.needs_decision()) || progress.iter().all(|one| one.is_settled())
 }
 
 /// The states fetched for some targets. A target whose lookup failed has no
@@ -123,7 +129,14 @@ impl Lookup {
         lookup
     }
 
-    pub(super) fn progress(&self, target: &WaitTarget) -> Progress {
+    /// Changes requested on an approval target count only when requested after
+    /// `registered_at`: the review stands until its author reviews again, even
+    /// once it has been addressed.
+    pub(super) fn progress(
+        &self,
+        target: &WaitTarget,
+        registered_at: Option<DateTime<Utc>>,
+    ) -> Progress {
         if let WaitTarget::TqTask { number } = target {
             return match self.tasks.get(number) {
                 None => Progress::Unknown,
@@ -146,6 +159,14 @@ impl Lookup {
             (_, IssueOrPrState::Merged) => Progress::Merged,
             (_, IssueOrPrState::Closed) => Progress::ClosedWithoutMerging,
             (WaitTarget::PullRequestApproval { .. }, _) if item.approved => Progress::Approved,
+            (WaitTarget::PullRequestApproval { .. }, _)
+                if item
+                    .changes_requested_at
+                    .zip(registered_at)
+                    .is_some_and(|(requested, registered)| requested > registered) =>
+            {
+                Progress::ChangesRequested
+            }
             _ => Progress::Pending,
         }
     }
@@ -194,6 +215,7 @@ pub(super) mod testing {
             title: "Sample change".to_string(),
             state,
             approved: false,
+            changes_requested_at: None,
         })
     }
 
@@ -203,6 +225,17 @@ pub(super) mod testing {
             title: "Sample change".to_string(),
             state: IssueOrPrState::Open,
             approved: true,
+            changes_requested_at: None,
+        })
+    }
+
+    /// An open pull request with changes requested at `at`.
+    pub(in super::super) fn changes_requested_pull_request(
+        at: DateTime<Utc>,
+    ) -> Option<IssueOrPrProgress> {
+        pull_request(IssueOrPrState::Open).map(|item| IssueOrPrProgress {
+            changes_requested_at: Some(at),
+            ..item
         })
     }
 
@@ -212,6 +245,7 @@ pub(super) mod testing {
             title: "Sample issue".to_string(),
             state,
             approved: false,
+            changes_requested_at: None,
         })
     }
 
@@ -227,9 +261,13 @@ pub(super) mod testing {
 
 #[cfg(test)]
 mod tests {
+    use chrono::TimeDelta;
     use rstest::rstest;
 
-    use super::testing::{approved_pull_request, issue, merge_target, pull_request, query};
+    use super::testing::{
+        approved_pull_request, changes_requested_pull_request, issue, merge_target, pull_request,
+        query,
+    };
     use super::*;
 
     fn approval_target() -> WaitTarget {
@@ -290,7 +328,82 @@ mod tests {
             ..Lookup::default()
         };
 
-        assert_eq!(lookup.progress(&target), expected);
+        assert_eq!(lookup.progress(&target, None), expected);
+    }
+
+    fn at(second: i64) -> DateTime<Utc> {
+        DateTime::UNIX_EPOCH + TimeDelta::seconds(second)
+    }
+
+    /// Changes were requested at second 10.
+    #[rstest]
+    #[case::after_registration(
+        approval_target(),
+        IssueOrPrState::Open,
+        false,
+        Some(9),
+        Progress::ChangesRequested
+    )]
+    #[case::before_registration(
+        approval_target(),
+        IssueOrPrState::Open,
+        false,
+        Some(11),
+        Progress::Pending
+    )]
+    #[case::unknown_registration(
+        approval_target(),
+        IssueOrPrState::Open,
+        false,
+        None,
+        Progress::Pending
+    )]
+    #[case::merge_wait(
+        merge_target(1),
+        IssueOrPrState::Open,
+        false,
+        Some(9),
+        Progress::Pending
+    )]
+    #[case::approved_wins(
+        approval_target(),
+        IssueOrPrState::Open,
+        true,
+        Some(9),
+        Progress::Approved
+    )]
+    #[case::merged_wins(
+        approval_target(),
+        IssueOrPrState::Merged,
+        false,
+        Some(9),
+        Progress::Merged
+    )]
+    #[case::closed_wins(
+        approval_target(),
+        IssueOrPrState::Closed,
+        false,
+        Some(9),
+        Progress::ClosedWithoutMerging
+    )]
+    fn judges_requested_changes(
+        #[case] target: WaitTarget,
+        #[case] state: IssueOrPrState,
+        #[case] approved: bool,
+        #[case] registered_at: Option<i64>,
+        #[case] expected: Progress,
+    ) {
+        let item = changes_requested_pull_request(at(10)).map(|item| IssueOrPrProgress {
+            state,
+            approved,
+            ..item
+        });
+        let lookup = Lookup {
+            github: HashMap::from([(query(1), item)]),
+            ..Lookup::default()
+        };
+
+        assert_eq!(lookup.progress(&target, registered_at.map(at)), expected);
     }
 
     #[rstest]
@@ -307,7 +420,10 @@ mod tests {
             ..Lookup::default()
         };
 
-        assert_eq!(lookup.progress(&WaitTarget::TqTask { number: 1 }), expected);
+        assert_eq!(
+            lookup.progress(&WaitTarget::TqTask { number: 1 }, None),
+            expected
+        );
     }
 
     #[rstest]
@@ -316,6 +432,7 @@ mod tests {
     #[case::one_not_fetched(&[Progress::Merged, Progress::Unknown], false)]
     #[case::one_closed_unmerged(&[Progress::Pending, Progress::ClosedWithoutMerging], true)]
     #[case::one_missing(&[Progress::Unknown, Progress::NotFound], true)]
+    #[case::one_with_changes_requested(&[Progress::Pending, Progress::ChangesRequested], true)]
     fn wait_ends_when_all_settle_or_one_cannot(
         #[case] progress: &[Progress],
         #[case] expected: bool,
