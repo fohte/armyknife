@@ -838,7 +838,7 @@ it('adds a confirmation button to agent inline bang commands', () => {
   )
 })
 
-it('adds per-line and run-all buttons to fenced bang commands', () => {
+it('adds one Run button to a fenced block of bang commands', () => {
   const html = renderToStaticMarkup(
     <MarkdownMessage sessionId="sample-session">
       {'```sh\n! printf first\n! printf second\n```'}
@@ -854,7 +854,7 @@ it('adds per-line and run-all buttons to fenced bang commands', () => {
   )
 })
 
-it('adds a confirmation button to an indented bang command block', () => {
+it('adds a Run button to an indented bang command block', () => {
   const html = renderToStaticMarkup(
     <MarkdownMessage sessionId="sample-session">
       {'    ! printf safe'}

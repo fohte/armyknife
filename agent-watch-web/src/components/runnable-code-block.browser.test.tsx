@@ -248,6 +248,30 @@ it('does not run a command whose preview failed, and reports the error', async (
   ])
 })
 
+it('does not run the command of a block that is gone while counting', async () => {
+  render()
+  click('.code-block-run-button')
+  await advance(1)
+  render([])
+  await advance(5)
+
+  expect(requests).toEqual(['commands/preview'])
+})
+
+it('counts the running time of a retried run from the retry', async () => {
+  render()
+  click('.code-block-run-button')
+  await advance(3)
+  await finish({ exitCode: 1, succeeded: false, timedOut: false })
+  await advance(60)
+  act(() => {
+    feedback?.retry(0)
+  })
+  await flush()
+
+  expect(toolbar()).toEqual('shRunning 0:00Copy')
+})
+
 // The list of commands is kept for the page, so only this test can read it.
 it('reads the list of commands again after a failure, then keeps it', async () => {
   const message = '```\necho first\n```'
