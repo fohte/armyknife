@@ -704,7 +704,16 @@ it.each([
 
     await tapFirstLink()
 
-    expect(sessionsSection()).toEqual({
+    const getActual = () => ({
+      ...sessionsSection(),
+      pressable: document.querySelectorAll(
+        'section[aria-label="Sessions"] :is(a, button)',
+      ).length,
+      pressableAroundMore: document
+        .querySelector('.task-sessions-more')
+        ?.closest('a, button'),
+    })
+    expect(getActual()).toEqual({
       status: undefined,
       rows: Array.from({ length: 5 }, (_, index) => [
         index < open ? 'Working' : 'Closed',
@@ -712,6 +721,8 @@ it.each([
         `${String(index + 1)}m`,
       ]),
       more,
+      pressable: 5,
+      pressableAroundMore: null,
     })
   },
 )
@@ -848,11 +859,23 @@ it.each(
   'closes the $surface on a press of a row and opens $name',
   async ({ isMobile, session, listed, view, app: opened }) => {
     const app = await showSessionRow(isMobile, session, listed)
+    // Taken while capturing, as the row stops the click from propagating.
+    const clicks: Event[] = []
+    document.addEventListener('click', (click) => clicks.push(click), {
+      capture: true,
+      once: true,
+    })
 
     await act(async () => userEvent.click(rowLink()))
     await settle()
 
-    expect(afterRowClick(app)).toEqual({
+    const getActual = () => ({
+      // Otherwise the browser also opens the row in a new tab.
+      defaultPrevented: clicks.map((click) => click.defaultPrevented),
+      ...afterRowClick(app),
+    })
+    expect(getActual()).toEqual({
+      defaultPrevented: [true],
       card: null,
       view,
       app: opened,
