@@ -144,6 +144,7 @@ fn active_tool_with_thinking(
                 tool: tool.clone(),
                 target: target.clone(),
                 failed: false,
+                failure: None,
             });
             ChatItem::ToolInProgressWithThinking {
                 tool,
@@ -161,6 +162,7 @@ fn active_tool_with_thinking(
                 tool: tool.clone(),
                 target: None,
                 failed: false,
+                failure: None,
             });
             ChatItem::PermissionWithThinking {
                 request_id,
@@ -242,23 +244,24 @@ fn render_timed_event(
                 tool_assistant_uuid_id,
                 name,
                 input,
-                failed,
+                failure,
                 started_at,
             } if is_on_active_branch(*tool_assistant_uuid_id, context.active_record_ids) => tools
-                .record(
+                .record_failure(
                     name,
                     input.as_ref(),
-                    *failed,
+                    failure.clone(),
                     started_at.or(event.timestamp),
                 ),
             ClaudeEffect::ToolAction { .. } => {}
-            ClaudeEffect::SendUserFile { tool_use, failed } => {
+            ClaudeEffect::SendUserFile { tool_use, failure } => {
                 if !is_on_active_branch(tool_use.assistant_uuid_id, context.active_record_ids) {
                     continue;
                 }
+                let failed = failure.is_some();
                 let file_item = send_user_file_item(
                     tool_use,
-                    *failed,
+                    failed,
                     context.additions.session_id,
                     event.timestamp,
                 );
@@ -266,10 +269,10 @@ fn render_timed_event(
                     tools.flush_into(items);
                     items.push(file_item);
                 } else {
-                    tools.record(
+                    tools.record_failure(
                         "SendUserFile",
                         tool_use.input.as_ref(),
-                        *failed,
+                        failure.clone(),
                         tool_use.started_at.or(event.timestamp),
                     );
                 }

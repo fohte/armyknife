@@ -339,6 +339,11 @@ mod tests {
                     tool: "SendUserFile".to_string(),
                     target: None,
                     failed: true,
+                    failure: Some(ToolFailure::Failed {
+                        title: "Failed".to_string(),
+                        reason: Some("File was not sent.".to_string()),
+                        output: Some("File was not sent.".to_string()),
+                    }),
                 }],
                 timestamp: Some("2030-01-01T12:00:00+00:00".to_string()),
             }]
@@ -350,8 +355,8 @@ mod tests {
         WatchWebQueuedAttachment, WatchWebQueuedPrompt,
     };
     use crate::commands::agent::watch_web::messages::{
-        ChatItem, ParentSession, PeerDirection, QuestionChoice, SkillSuggestion, ToolOperation,
-        UserContentPart,
+        ChatItem, ParentSession, PeerDirection, QuestionChoice, SkillSuggestion, ToolFailure,
+        ToolOperation, UserContentPart,
     };
 
     #[rstest]
@@ -1124,6 +1129,7 @@ mod tests {
                             tool: "Bash".to_string(),
                             target: Some("a agent proposal add".to_string()),
                             failed: false,
+                            failure: None,
                         }],
                         timestamp: Some("2026-06-01T12:00:00+00:00".to_string()),
                     },
@@ -1277,6 +1283,7 @@ mod tests {
                             tool: "Bash".to_string(),
                             target: Some("a agent proposal add".to_string()),
                             failed: false,
+                            failure: None,
                         }],
                         timestamp: Some("2026-06-01T12:03:00+00:00".to_string()),
                     },
@@ -1362,6 +1369,7 @@ mod tests {
                             tool: "Bash".to_string(),
                             target: Some("a agent proposal add".to_string()),
                             failed: false,
+                            failure: None,
                         }],
                         timestamp: Some("2026-06-01T12:03:00+00:00".to_string()),
                     },
@@ -1777,6 +1785,7 @@ mod tests {
                         tool: "Bash".to_string(),
                         target: Some("cargo check --example sample && a agent peer notify --message 'Please verify the fictional result.' $sid".to_string()),
                         failed: false,
+                        failure: None,
                     }],
                     timestamp: None,
                 },
@@ -1891,6 +1900,7 @@ mod tests {
                             .to_string()
                     ),
                     failed: false,
+                    failure: None,
                 }],
                 timestamp: None,
             }],
@@ -2201,15 +2211,46 @@ mod tests {
                         tool: "Read".to_string(),
                         target: Some("fixture/source.rs".to_string()),
                         failed: true,
+                        failure: Some(ToolFailure::Failed {
+                            title: "Failed".to_string(),
+                            reason: Some("fixture read failed".to_string()),
+                            output: Some("fixture read failed".to_string()),
+                        }),
                     },
                     ToolOperation {
                         tool: "Edit".to_string(),
                         target: Some("fixture/change.rs".to_string()),
                         failed: false,
+                        failure: None,
                     },
                 ],
                 timestamp: None,
             }]
+        );
+    }
+
+    #[test]
+    fn tool_denial_kind_marks_a_watch_web_rejection_as_denied_by_you() {
+        let transcript = indoc! {r#"
+            {"type":"assistant","message":{"content":[{"type":"tool_use","id":"fixture-tool-call","name":"Read","input":{"file_path":"fixture/source.rs"}}]}}
+            {"type":"user","toolDenialKind":"permission-rule","message":{"content":[{"type":"tool_result","tool_use_id":"fixture-tool-call","is_error":true,"content":"Rejected from watch-web."}]}}
+        "#};
+
+        assert_eq!(
+            parse(Cursor::new(transcript), None, None, None).unwrap(),
+            vec![ChatItem::ToolSummary {
+                summary: "Read ×1 · 1 failed".to_string(),
+                operations: vec![ToolOperation {
+                    tool: "Read".to_string(),
+                    target: Some("fixture/source.rs".to_string()),
+                    failed: true,
+                    failure: Some(ToolFailure::Denied {
+                        title: "Denied by you".to_string(),
+                        reason: None,
+                    }),
+                }],
+                timestamp: None,
+            }],
         );
     }
 
@@ -3205,6 +3246,7 @@ mod tests {
             tool: tool.to_string(),
             target: target.map(str::to_owned),
             failed: false,
+            failure: None,
         }
     }
 

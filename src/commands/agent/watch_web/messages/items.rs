@@ -255,6 +255,25 @@ pub(super) enum ToolGroupItem {
         #[serde(skip_serializing_if = "Option::is_none")]
         target: Option<String>,
         failed: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        failure: Option<ToolFailure>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub(super) enum ToolFailure {
+    Failed {
+        title: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        output: Option<String>,
+    },
+    Denied {
+        title: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
     },
 }
 
@@ -359,6 +378,8 @@ pub(super) struct ToolOperation {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) target: Option<String>,
     pub(super) failed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) failure: Option<ToolFailure>,
 }
 
 #[derive(Clone, PartialEq, Eq)]

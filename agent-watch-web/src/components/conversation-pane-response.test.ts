@@ -490,7 +490,16 @@ it('accepts narration and grouped thinking from the conversation API', () => {
           type: 'tool_summary',
           summary: 'Read ×1',
           operations: [
-            { tool: 'Read', target: 'fixture/source.rs', failed: false },
+            {
+              tool: 'Read',
+              target: 'fixture/source.rs',
+              failed: true,
+              failure: {
+                type: 'denied',
+                title: 'Denied by hook',
+                reason: 'fixture permission rule',
+              },
+            },
           ],
           items: [
             {
@@ -502,7 +511,12 @@ it('accepts narration and grouped thinking from the conversation API', () => {
               type: 'tool_use',
               tool: 'Read',
               target: 'fixture/source.rs',
-              failed: false,
+              failed: true,
+              failure: {
+                type: 'denied',
+                title: 'Denied by hook',
+                reason: 'fixture permission rule',
+              },
             },
           ],
         },
@@ -551,6 +565,32 @@ it('accepts narration and grouped thinking from the conversation API', () => {
 })
 
 it.each([
+  {
+    name: 'a denied tool with an output field',
+    message: response(
+      groupedToolSummary([
+        {
+          type: 'tool_use',
+          tool: 'Read',
+          failed: true,
+          failure: { type: 'denied', title: 'Denied', output: 'fixture' },
+        },
+      ]),
+    ),
+  },
+  {
+    name: 'a tool failure with a non-string title',
+    message: response(
+      groupedToolSummary([
+        {
+          type: 'tool_use',
+          tool: 'Read',
+          failed: true,
+          failure: { type: 'failed', title: 42 },
+        },
+      ]),
+    ),
+  },
   {
     name: 'a tool use with a non-boolean failure state',
     message: response(

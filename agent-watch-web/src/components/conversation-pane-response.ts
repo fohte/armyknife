@@ -11,6 +11,7 @@ import type {
   PendingCard,
   SessionActions,
   SkillSuggestion,
+  ToolFailure,
   ToolGroupItem,
   UntilDone,
   UntilDoneResult,
@@ -99,8 +100,23 @@ function isToolGroupItem(value: unknown): value is ToolGroupItem {
     value['type'] === 'tool_use' &&
     typeof value['tool'] === 'string' &&
     (value['target'] === undefined || typeof value['target'] === 'string') &&
-    typeof value['failed'] === 'boolean'
+    typeof value['failed'] === 'boolean' &&
+    (value['failure'] === undefined || isToolFailure(value['failure']))
   )
+}
+
+function isToolFailure(value: unknown): value is ToolFailure {
+  if (
+    !isRecord(value) ||
+    (value['type'] !== 'failed' && value['type'] !== 'denied') ||
+    typeof value['title'] !== 'string' ||
+    (value['reason'] !== undefined && typeof value['reason'] !== 'string')
+  ) {
+    return false
+  }
+  return value['type'] === 'denied'
+    ? value['output'] === undefined
+    : value['output'] === undefined || typeof value['output'] === 'string'
 }
 
 function hasValidOptionalToolGroupItems(
@@ -267,7 +283,9 @@ function isChatItem(value: unknown): value is ChatItem {
                 (operation['target'] === undefined ||
                   typeof operation['target'] === 'string') &&
                 (operation['failed'] === undefined ||
-                  typeof operation['failed'] === 'boolean'),
+                  typeof operation['failed'] === 'boolean') &&
+                (operation['failure'] === undefined ||
+                  isToolFailure(operation['failure'])),
             )))
       )
     case 'tool_in_progress':

@@ -3,7 +3,11 @@ use serde_json::{Map, Value};
 
 use crate::commands::agent::peer_message::task_notification_envelope;
 
-use super::super::super::record_timestamp;
+use super::super::super::super::ToolFailure;
+use super::super::super::{
+    record_timestamp,
+    tool_summary::{denied_tool_result, failed_tool_result},
+};
 use super::super::events::ClaudeEffect;
 use super::super::questions::{append_questions, parse_question_answers, tool_use_result_answers};
 use super::super::thinking;
@@ -85,15 +89,19 @@ impl ClaudeParserState {
                             self.tool_uses.iter().position(|tool_use| tool_use.id == id)
                         {
                             let tool_use = self.tool_uses.remove(index);
-                            let failed = tool_result_failed(record, block);
+                            let output = block
+                                .get("content")
+                                .and_then(tool_result_text)
+                                .or_else(|| tool_use_result.and_then(tool_result_text));
+                            let failure = tool_result_failure(record, block, output.as_deref());
                             if tool_use.name == "SendUserFile" {
-                                effects.push(ClaudeEffect::SendUserFile { tool_use, failed });
+                                effects.push(ClaudeEffect::SendUserFile { tool_use, failure });
                             } else {
                                 effects.push(ClaudeEffect::ToolAction {
                                     tool_assistant_uuid_id: tool_use.assistant_uuid_id,
                                     name: tool_use.name.clone(),
                                     input: tool_use.input.clone(),
-                                    failed,
+                                    failure,
                                     started_at: tool_use.started_at,
                                 });
                                 self.background_tasks
@@ -300,6 +308,24 @@ fn classifier_record(record: &Value) -> Value {
     Value::Object(projected)
 }
 
+fn tool_result_failure(record: &Value, block: &Value, output: Option<&str>) -> Option<ToolFailure> {
+    let denial_kind = record.get("toolDenialKind");
+    let interrupted = denial_kind
+        .and_then(Value::as_str)
+        .is_some_and(|kind| kind == "interrupted");
+    let denied = denial_kind.is_some() && !interrupted;
+    if denied {
+        Some(denied_tool_result(
+            denial_kind.and_then(Value::as_str),
+            output,
+        ))
+    } else if interrupted || tool_result_failed(record, block) {
+        Some(failed_tool_result(output, None))
+    } else {
+        None
+    }
+}
+
 pub(in crate::commands::agent::watch_web::messages::parser::claude) fn tool_result_text(
     content: &Value,
 ) -> Option<String> {
@@ -325,4 +351,53 @@ fn tool_result_failed(record: &Value, block: &Value) -> bool {
                 .into_iter()
                 .any(|key| result.get(key).and_then(Value::as_bool) == Some(true))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+    use serde_json::json;
+
+    use super::tool_result_failure;
+    use crate::commands::agent::watch_web::messages::ToolFailure;
+
+    #[rstest]
+    #[case::interrupted(
+        "interrupted",
+        "[Tool call interrupted: the session ended before this call's result was recorded.]",
+        ToolFailure::Failed {
+            title: "Failed".to_owned(),
+            reason: Some("[Tool call interrupted: the session ended before this call's result was recorded.]".to_owned()),
+            output: Some("[Tool call interrupted: the session ended before this call's result was recorded.]".to_owned()),
+        }
+    )]
+    #[case::permission_rule(
+        "permission-rule",
+        "Rejected from watch-web.",
+        ToolFailure::Denied {
+            title: "Denied by you".to_owned(),
+            reason: None,
+        }
+    )]
+    fn classifies_tool_denial_kinds(
+        #[case] denial_kind: &str,
+        #[case] output: &str,
+        #[case] expected: ToolFailure,
+    ) {
+        let record = json!({
+            "toolDenialKind": denial_kind,
+            "message": {
+                "content": [{
+                    "type": "tool_result",
+                    "content": output,
+                }],
+            },
+        });
+        let block = &record["message"]["content"][0];
+
+        assert_eq!(
+            tool_result_failure(&record, block, Some(output)),
+            Some(expected),
+        );
+    }
 }
