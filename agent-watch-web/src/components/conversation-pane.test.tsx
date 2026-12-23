@@ -10837,25 +10837,32 @@ it('shows running tasks in the desktop session info and counts them in the heade
     legacyTaskList:
       container.querySelector('.conversation-status-band-tasks') !== null,
   })
-  expect(snapshot()).toEqual({
-    sections: ['Running 2'],
-    titles: [
-      'FixtureExplorer: Inspect the fictional module',
-      'cargo test -p fictional-crate',
-    ],
-    tasks: [
-      'Inspect the fictional module2h 0m',
-      'cargo test -p fictional-crate2h 0m',
-    ],
-    workingStatus: 'Waiting',
-    backgroundTaskCount: 'Background tasks (2)',
-    legacyTaskList: false,
-  })
-
+  const open = snapshot()
   renderPane(false)
-  expect(
-    container.querySelector('.conversation-session-info-open')?.textContent,
-  ).toBe('2')
+
+  const result = () => ({
+    open,
+    closedHeaderCount: container.querySelector(
+      '.conversation-session-info-open',
+    )?.textContent,
+  })
+  expect(result()).toEqual({
+    open: {
+      sections: ['Running 2'],
+      titles: [
+        'FixtureExplorer: Inspect the fictional module',
+        'cargo test -p fictional-crate',
+      ],
+      tasks: [
+        'Inspect the fictional module2h 0m',
+        'cargo test -p fictional-crate2h 0m',
+      ],
+      workingStatus: 'Waiting',
+      backgroundTaskCount: 'Background tasks (2)',
+      legacyTaskList: false,
+    },
+    closedHeaderCount: '2',
+  })
 })
 
 it('updates running task elapsed time from the loaded conversation timestamp', async () => {

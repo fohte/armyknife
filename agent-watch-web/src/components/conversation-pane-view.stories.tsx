@@ -962,11 +962,6 @@ export const PermissionApprovalWasSent: Story = {
   },
 }
 
-export const SessionInfoToggleIsActive: Story = {
-  name: 'The conversation header shows an active session info toggle',
-  args: { sessionInfoOpen: true },
-}
-
 export const IPhoneReviewHeaderOffersSessionInfo: Story = {
   name: 'The iPhone review header offers the session info from its title',
   args: {
