@@ -22,9 +22,7 @@ pub(super) fn spawn_recent(sessions_dir: &Path, dry_run: bool) -> Result<usize> 
 
 /// `spawn_recent` for the given sessions only.
 pub(super) fn spawn_recent_among(sessions: Vec<Session>, dry_run: bool) -> usize {
-    let since = SystemTime::now()
-        .checked_sub(MAX_MESSAGE_AGE)
-        .unwrap_or(SystemTime::UNIX_EPOCH);
+    let since = recent_message_cutoff();
     spawn_recent_with(
         sessions,
         dry_run,
@@ -68,6 +66,16 @@ fn spawn_recent_with(
         }
     }
     started
+}
+
+pub(super) fn has_recent_message(session_id: &str) -> Result<bool> {
+    bg::has_undelivered_since(session_id, recent_message_cutoff())
+}
+
+fn recent_message_cutoff() -> SystemTime {
+    SystemTime::now()
+        .checked_sub(MAX_MESSAGE_AGE)
+        .unwrap_or(SystemTime::UNIX_EPOCH)
 }
 
 pub(super) fn can_receive_redelivery(session: &Session) -> bool {

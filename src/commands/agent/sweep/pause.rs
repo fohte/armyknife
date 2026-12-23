@@ -253,6 +253,7 @@ mod tests {
         drafts: RefCell<HashSet<String>>,
         codex_process_states: RefCell<HashMap<String, bool>>,
         failed_queries: RefCell<HashSet<String>>,
+        recent_notification_sessions: HashSet<String>,
         remote_control_pids: HashSet<u32>,
         outside_pane_pids: HashSet<u32>,
         process_start_token_mismatches: HashSet<u32>,
@@ -327,6 +328,15 @@ mod tests {
             self
         }
 
+        fn with_recent_notifications(mut self, session_ids: &[&str]) -> Self {
+            self.recent_notification_sessions.extend(
+                session_ids
+                    .iter()
+                    .map(|session_id| (*session_id).to_string()),
+            );
+            self
+        }
+
         fn with_pids_outside_session_pane(mut self, pids: &[u32]) -> Self {
             self.outside_pane_pids.extend(pids);
             self
@@ -368,6 +378,12 @@ mod tests {
     }
 
     impl SessionProbe for FakeProbe {
+        fn has_recent_undelivered_notification(&self, session: &Session) -> Result<bool> {
+            Ok(self
+                .recent_notification_sessions
+                .contains(&session.session_id))
+        }
+
         fn resolve_pid(&self, session: &Session) -> Result<Option<u32>> {
             if self.failed_queries.borrow().contains(&session.session_id) {
                 return Err(anyhow::anyhow!("fixture tmux query failure"));
@@ -1531,6 +1547,107 @@ mod tests {
                 report,
                 session.status,
                 session.sweep_signaled,
+                sender.calls.borrow().clone(),
+            ),
+            (
+                SweepReport {
+                    scanned: 1,
+                    active: 1,
+                    ..SweepReport::default()
+                },
+                SessionStatus::Paused,
+                false,
+                Vec::new(),
+            ),
+        );
+    }
+
+    #[rstest]
+    #[case::recent_message(true, false)]
+    #[case::no_recent_message(false, true)]
+    fn defers_paused_reaping_while_a_recent_notification_is_pending(
+        test_dir: TestDir,
+        #[case] has_recent_message: bool,
+        #[case] expected_sweep_signaled: bool,
+    ) {
+        let now = Utc::now();
+        let mut session = make_session("fixture-paused-session", SessionStatus::Paused, now);
+        session.sweep_signaled = true;
+        save_session_to(&test_dir.path, &session).expect("save");
+
+        let deferred = super::super::paused_process::defer_for_recent_redelivery(
+            &test_dir.path,
+            &session,
+            |_| Ok(has_recent_message),
+        )
+        .expect("redelivery state should be checked");
+        let reloaded = store::load_session_from(&test_dir.path, &session.session_id)
+            .expect("load")
+            .expect("session exists");
+
+        assert_eq!(
+            (deferred, reloaded.status, reloaded.sweep_signaled,),
+            (
+                has_recent_message,
+                SessionStatus::Paused,
+                expected_sweep_signaled,
+            ),
+        );
+    }
+
+    #[rstest]
+    fn defers_paused_reaping_when_recent_notification_scan_fails(test_dir: TestDir) {
+        let now = Utc::now();
+        let mut session = make_session("fixture-paused-session", SessionStatus::Paused, now);
+        session.sweep_signaled = true;
+        save_session_to(&test_dir.path, &session).expect("save");
+
+        let deferred = super::super::paused_process::defer_for_recent_redelivery(
+            &test_dir.path,
+            &session,
+            |_| anyhow::bail!("fixture scan failure"),
+        )
+        .expect("scan failures should defer reaping");
+        let reloaded = store::load_session_from(&test_dir.path, &session.session_id)
+            .expect("load")
+            .expect("session exists");
+
+        assert_eq!(
+            (deferred, reloaded.status, reloaded.sweep_signaled),
+            (true, SessionStatus::Paused, false),
+        );
+    }
+
+    #[rstest]
+    fn does_not_reap_a_paused_process_while_a_recent_notification_is_pending(test_dir: TestDir) {
+        let now = Utc::now();
+        let session_id = "fixture-paused-session";
+        let mut session = make_session(session_id, SessionStatus::Paused, now);
+        session.sweep_signaled = true;
+        save_session_to(&test_dir.path, &session).expect("save");
+
+        let probe = FakeProbe::with_pids(&[(session_id, 4242)])
+            .with_process_start_times(&[(4242, now - TimeDelta::minutes(1))])
+            .with_recent_notifications(&[session_id]);
+        let sender = RecordingSender::default();
+        let report = sweep_impl(
+            &test_dir.path,
+            None,
+            &sender,
+            &probe,
+            &RecordingTmuxStatusSyncer::default(),
+            false,
+        )
+        .expect("sweep");
+        let reloaded = store::load_session_from(&test_dir.path, session_id)
+            .expect("load")
+            .expect("session exists");
+
+        assert_eq!(
+            (
+                report,
+                reloaded.status,
+                reloaded.sweep_signaled,
                 sender.calls.borrow().clone(),
             ),
             (

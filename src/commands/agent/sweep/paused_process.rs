@@ -59,6 +59,28 @@ fn count_active_once(report: &mut SweepReport, active_reported: &mut bool) {
     }
 }
 
+pub(super) fn defer_for_recent_redelivery(
+    sessions_dir: &Path,
+    session: &Session,
+    has_recent_message: impl FnOnce(&str) -> Result<bool>,
+) -> Result<bool> {
+    let should_defer = match has_recent_message(&session.session_id) {
+        Ok(should_defer) => should_defer,
+        Err(error) => {
+            tracing::warn!(
+                event = "agent.sweep.paused_redelivery_scan_failed",
+                session = %session.session_id,
+                error = %format!("{error:#}"),
+            );
+            true
+        }
+    };
+    if should_defer && session.sweep_signaled {
+        clear_paused_reap_marker(sessions_dir, session)?;
+    }
+    Ok(should_defer)
+}
+
 /// Checks the record under its lock before signaling a previously observed paused process.
 fn signal_paused_process<S: SignalSender, P: SessionProbe>(
     sessions_dir: &Path,
@@ -120,6 +142,13 @@ pub(super) fn reap_paused_session<S: SignalSender, P: SessionProbe>(
             clear_paused_reap_marker(sessions_dir, session)?;
         }
         return Ok(Wait::default());
+    }
+
+    if defer_for_recent_redelivery(sessions_dir, session, |session| {
+        probe.has_recent_undelivered_notification(session)
+    })? {
+        report.active += 1;
+        return Ok(retry);
     }
 
     match probe.resolve_pids_for_paused(session) {

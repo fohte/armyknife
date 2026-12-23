@@ -80,6 +80,11 @@ pub(crate) trait SessionProbe: DraftProbe {
         false
     }
 
+    /// Returns whether a recent notification is waiting to be delivered.
+    fn has_recent_undelivered_notification(&self, _session: &Session) -> Result<bool> {
+        Ok(false)
+    }
+
     /// Returns whether the agent process `pid` has a Claude Code Remote
     /// Control connection, which a pause would take offline.
     fn has_remote_control(&self, _session: &Session, _pid: u32) -> bool {
@@ -269,6 +274,10 @@ impl<A: DraftProbe> SessionProbe for TmuxSessionProbe<'_, A> {
                 true
             }
         }
+    }
+
+    fn has_recent_undelivered_notification(&self, session: &Session) -> Result<bool> {
+        super::undelivered_redelivery::has_recent_message(&session.session_id)
     }
 
     fn has_remote_control(&self, session: &Session, pid: u32) -> bool {
