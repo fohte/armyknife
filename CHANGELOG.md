@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1198](https://github.com/fohte/armyknife/compare/v0.1.1197...v0.1.1198) (2026-12-23)
+
+
+### Features
+
+* **agent-watch-web:** show related sessions on the tq card ([#2970](https://github.com/fohte/armyknife/issues/2970)) ([c09fcb1](https://github.com/fohte/armyknife/commit/c09fcb1b48b97771cc05c09710b108820e1b4721))
+
 ## [0.1.1197](https://github.com/fohte/armyknife/compare/v0.1.1196...v0.1.1197) (2026-12-23)
 
 
