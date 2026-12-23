@@ -1,12 +1,53 @@
+.review-document-actions {
+  box-sizing: border-box;
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 24px;
+  border-top: 1px solid #2a2a2a;
+  background: #0a0a0a;
+}
+
+.review-document-actions button {
+  width: auto;
+  height: 30px;
+  flex: 0 0 auto;
+  margin: 0;
+  border: 1px solid #3f3f46;
+  border-radius: 0;
+  padding: 0 12px;
+  color: #fafafa;
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.review-document-actions button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.review-document-actions .review-document-save {
+  border: 0;
+  color: #d4d4d8;
+}
+
+.review-document-actions .review-document-finish {
+  border-color: #fafafa;
+  padding: 0 14px;
+  color: #0a0a0a;
+  background: #fafafa;
+  font-weight: 700;
+}
+
 .review-document-actions.review-document-direct-actions {
   align-items: stretch;
-  min-height: 0;
   flex-direction: column;
   flex-wrap: nowrap;
   gap: 10px;
-  padding: 10px 24px 10px;
-  border-color: #2a2a2a;
-  background: #0f0f0f;
 }
 
 .review-document-direct-button-row {
@@ -27,39 +68,8 @@
   opacity: 1;
 }
 
-.review-document-direct-actions button {
-  flex: 0 0 auto;
-  height: 30px;
-  min-height: 30px;
-  border-radius: 0;
-  padding: 0 12px;
-  color: #fafafa;
-  background: transparent;
-  font-size: 12px;
-}
-
-.review-document-direct-actions .review-document-save {
-  border: 0;
-  padding: 0 12px;
-  color: #d4d4d8;
-  background: transparent;
-  font-weight: 400;
-}
-
 .review-document-direct-actions .review-document-send-back {
   margin-left: auto;
-  padding: 0 12px;
-  border-color: #3f3f46;
-  background: transparent;
-  font-weight: 400;
-}
-
-.review-document-direct-actions .review-document-finish {
-  border-color: #fafafa;
-  padding: 0 14px;
-  color: #0a0a0a;
-  background: #fafafa;
-  font-weight: 700;
 }
 
 .review-document-direct-help {
@@ -166,18 +176,21 @@
   color: #52525b;
 }
 
-.session-review-panel[data-size='phone'] .review-document-direct-actions {
-  padding-top: 10px;
-  padding-right: 16px;
-  padding-left: 16px;
-  padding-bottom: 24px;
+.session-review-panel[data-size='phone'] .review-document-actions {
+  padding: 10px 16px max(16px, env(safe-area-inset-bottom));
+}
+
+.session-review-panel[data-size='phone'] .review-document-actions button {
+  height: 44px;
+  font-size: 14px;
 }
 
 .session-review-panel[data-size='phone']
+  .review-document-actions
+  .review-document-finish,
+.session-review-panel[data-size='phone']
   .review-document-direct-button-row
   button {
-  height: 44px;
-  min-height: 44px;
   flex: 1 1 auto;
 }
 

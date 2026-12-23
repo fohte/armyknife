@@ -33,8 +33,17 @@ struct SessionReason {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RestartTarget {
+    session_id: String,
+    engine: Engine,
+}
+
+#[derive(Serialize)]
 struct RestartAllPreview {
-    targets: Vec<SessionReference>,
+    targets: Vec<RestartTarget>,
+    /// Paused Claude sessions, which can only take a model update for their next resume.
+    stopped: Vec<SessionReference>,
     excluded: Vec<SessionReason>,
     unknown: Vec<SessionReason>,
 }
@@ -60,6 +69,11 @@ impl From<RestartAllMode> for RestartMode {
 struct RestartAllRequest {
     mode: RestartAllMode,
     session_ids: Vec<String>,
+    #[serde(default)]
+    update_to_latest_model: bool,
+    /// Ignored unless `update_to_latest_model` is set. These are never restarted.
+    #[serde(default)]
+    stopped_session_ids: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -129,14 +143,23 @@ fn preview_from(
 ) -> RestartAllPreview {
     let mut preview = RestartAllPreview {
         targets: Vec::new(),
+        stopped: Vec::new(),
         excluded: Vec::new(),
         unknown: Vec::new(),
     };
     for session in sessions {
         match liveness.get(&session.session_id) {
-            Some(AgentLiveness::Running) => preview.targets.push(SessionReference {
+            Some(AgentLiveness::Running) => preview.targets.push(RestartTarget {
                 session_id: session.session_id,
+                engine: session.engine,
             }),
+            Some(AgentLiveness::Exited)
+                if session.engine == Engine::Claude && session.status == SessionStatus::Paused =>
+            {
+                preview.stopped.push(SessionReference {
+                    session_id: session.session_id,
+                });
+            }
             Some(AgentLiveness::Exited) => preview.excluded.push(SessionReason {
                 session_id: session.session_id,
                 reason: "agent process is not running".to_string(),
@@ -190,7 +213,16 @@ async fn process_restart_all(
     let mut seen = HashSet::new();
     let mut candidates = Vec::new();
     let mut requested = Vec::new();
-    for session_id in request.session_ids {
+    let mut model_updates = Vec::new();
+    let stopped_session_ids = if request.update_to_latest_model {
+        request.stopped_session_ids
+    } else {
+        Vec::new()
+    };
+    let session_ids = request.session_ids.into_iter().map(|id| (id, false));
+    for (session_id, stopped) in
+        session_ids.chain(stopped_session_ids.into_iter().map(|id| (id, true)))
+    {
         if !seen.insert(session_id.clone()) {
             continue;
         }
@@ -225,9 +257,37 @@ async fn process_restart_all(
             ));
             continue;
         }
+        if request.update_to_latest_model && session.engine == Engine::Claude {
+            model_updates.push(session_id.clone());
+        }
+        if stopped {
+            if session.engine == Engine::Claude {
+                requested.push((
+                    session_id.clone(),
+                    None,
+                    Some(RestartResult {
+                        session_id,
+                        outcome: "updatesOnResume",
+                        reason: None,
+                    }),
+                ));
+            }
+            continue;
+        }
         candidates.push(session.clone());
         requested.push((session_id, Some(session.clone()), None));
     }
+
+    // Saved before restarting: the restarted `a agent resume` reads it.
+    let sessions_dir =
+        resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
+    run_blocking(move || {
+        for session_id in model_updates {
+            store::request_latest_model_update(&sessions_dir, &session_id)?;
+        }
+        Ok(())
+    })
+    .await?;
 
     let liveness = inspect_liveness(&state, candidates).await?;
     let mode = RestartMode::from(request.mode);

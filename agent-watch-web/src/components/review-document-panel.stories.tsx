@@ -232,7 +232,7 @@ const issueBodyActionStoryArgs = {
 } satisfies Story['args']
 
 export const EditingTheReviewDocument: Story = {
-  name: 'The editor shows an issue comment as raw Markdown',
+  name: 'The editor shows raw Markdown beside its rendered preview',
   args: {
     summary: issueComment,
     frontmatter: null,

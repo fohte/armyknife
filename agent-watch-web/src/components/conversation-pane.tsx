@@ -11,9 +11,7 @@ import { BackgroundTaskElapsedStartedAtProvider } from '#components/background-t
 import { commandResultMatchesCommands } from '#components/command-result-message'
 import { ConversationPaneView } from '#components/conversation-pane-view'
 import { MarkdownSessionLinksProvider } from '#components/markdown-message'
-import { ReferencesAsWritten } from '#components/markdown-reference-links'
 import { ResizableColumns } from '#components/resizable-columns'
-import { ReviewDocumentFocus } from '#components/review-document-focus'
 import { SessionStatusPanel } from '#components/session-status-panel'
 import type { SessionTabReference } from '#components/session-view-tabs'
 import { useConversationCards } from '#components/use-conversation-cards'
@@ -350,9 +348,6 @@ export function ConversationPane({
     selectedSessionTabId,
     visitedSessionTabIds,
     selectSessionTab,
-    isReviewFocusOpen,
-    reviewFocusBody,
-    onCloseReviewFocus,
     onOpenCrit,
     onOpenWebUi,
     onTabChange,
@@ -536,17 +531,7 @@ export function ConversationPane({
       }}
     >
       <BackgroundTaskElapsedStartedAtProvider value={messagesLoadedAt}>
-        {isReviewFocusOpen && reviewFocusBody !== null ? (
-          <ReferencesAsWritten value>
-            <ReviewDocumentFocus
-              sessionTitle={session.title}
-              body={reviewFocusBody}
-              onBack={onCloseReviewFocus}
-            />
-          </ReferencesAsWritten>
-        ) : (
-          conversationLayout
-        )}
+        {conversationLayout}
       </BackgroundTaskElapsedStartedAtProvider>
     </MarkdownSessionLinksProvider>
   )

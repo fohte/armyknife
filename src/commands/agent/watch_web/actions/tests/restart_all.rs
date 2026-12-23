@@ -68,7 +68,9 @@ async fn restart_all_preview_uses_process_liveness_instead_of_database_status(
     live_paused.status = SessionStatus::Paused;
     let mut exited_paused = session("fixture-exited-paused");
     exited_paused.status = SessionStatus::Paused;
-    let unknown = session("fixture-unknown");
+    let exited_waiting = session("fixture-exited-waiting");
+    let mut unknown = session("fixture-unknown");
+    unknown.status = SessionStatus::Paused;
     let mut live_codex = session("fixture-live-codex");
     live_codex.engine = crate::commands::agent::types::Engine::Codex;
     live_codex.created_at = live_paused.created_at - chrono::Duration::days(1);
@@ -79,6 +81,7 @@ async fn restart_all_preview_uses_process_liveness_instead_of_database_status(
     for session in [
         live_paused,
         exited_paused,
+        exited_waiting,
         unknown,
         live_codex,
         ended,
@@ -91,6 +94,7 @@ async fn restart_all_preview_uses_process_liveness_instead_of_database_status(
             ("fixture-live-paused".to_string(), AgentLiveness::Running),
             ("fixture-live-codex".to_string(), AgentLiveness::Running),
             ("fixture-exited-paused".to_string(), AgentLiveness::Exited),
+            ("fixture-exited-waiting".to_string(), AgentLiveness::Exited),
             (
                 "fixture-unknown".to_string(),
                 AgentLiveness::Unknown("recorded tmux pane is unavailable".to_string()),
@@ -109,11 +113,12 @@ async fn restart_all_preview_uses_process_liveness_instead_of_database_status(
             "status": StatusCode::OK.as_u16(),
             "body": {
                 "targets": [
-                    {"sessionId": "fixture-live-paused"},
-                    {"sessionId": "fixture-live-codex"},
+                    {"sessionId": "fixture-live-paused", "engine": "claude"},
+                    {"sessionId": "fixture-live-codex", "engine": "codex"},
                 ],
+                "stopped": [{"sessionId": "fixture-exited-paused"}],
                 "excluded": [{
-                    "sessionId": "fixture-exited-paused",
+                    "sessionId": "fixture-exited-waiting",
                     "reason": "agent process is not running",
                 }],
                 "unknown": [{
@@ -161,9 +166,48 @@ async fn restart_all_preview_filters_by_engine_before_checking_liveness(
         json!({
             "status": StatusCode::OK.as_u16(),
             "body": {
-                "targets": [{"sessionId": "fixture-live-claude"}],
+                "targets": [{"sessionId": "fixture-live-claude", "engine": "claude"}],
+                "stopped": [{"sessionId": "fixture-exited-claude"}],
+                "excluded": [],
+                "unknown": [],
+            },
+            "calls": [],
+        }),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn restart_all_preview_offers_no_stopped_codex_sessions(action_context: ActionContext) {
+    let mut exited_codex = session("fixture-exited-codex");
+    exited_codex.engine = crate::commands::agent::types::Engine::Codex;
+    exited_codex.status = SessionStatus::Paused;
+    let mut exited_claude = session("fixture-exited-claude");
+    exited_claude.status = SessionStatus::Paused;
+    for session in [exited_codex, exited_claude] {
+        action_context.save_session(&session);
+    }
+    *action_context.restart_all_liveness_values.lock().unwrap() =
+        std::collections::HashMap::from([
+            ("fixture-exited-codex".to_string(), AgentLiveness::Exited),
+            ("fixture-exited-claude".to_string(), AgentLiveness::Exited),
+        ]);
+
+    let response = action_context
+        .router()
+        .oneshot(get("/restart-all?engine=codex"))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        response_snapshot(response, &action_context).await,
+        json!({
+            "status": StatusCode::OK.as_u16(),
+            "body": {
+                "targets": [],
+                "stopped": [],
                 "excluded": [{
-                    "sessionId": "fixture-exited-claude",
+                    "sessionId": "fixture-exited-codex",
                     "reason": "agent process is not running",
                 }],
                 "unknown": [],
@@ -230,7 +274,8 @@ async fn restart_all_excludes_a_session_that_exits_after_preview(action_context:
             json!({
                 "status": StatusCode::OK.as_u16(),
                 "body": {
-                    "targets": [{"sessionId": "fixture-live-paused"}],
+                    "targets": [{"sessionId": "fixture-live-paused", "engine": "claude"}],
+                    "stopped": [],
                     "excluded": [],
                     "unknown": [],
                 },
@@ -583,5 +628,201 @@ async fn restart_all_cancel_reports_failed_sessions_and_continues(action_context
             }),
             vec!["fixture-invalid/id".to_string()],
         ),
+    );
+}
+
+fn latest_model_updates(context: &ActionContext) -> Vec<(String, String)> {
+    let connection = store::open_connection(&context.temp_dir.path().join("sessions")).unwrap();
+    let mut statement = connection
+        .prepare(
+            "SELECT session_id, latest_model_update FROM watch_web_session_state
+             WHERE latest_model_update IS NOT NULL ORDER BY session_id",
+        )
+        .unwrap();
+    statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+fn requested(session_ids: &[&str]) -> Vec<(String, String)> {
+    session_ids
+        .iter()
+        .map(|session_id| (session_id.to_string(), "requested".to_string()))
+        .collect()
+}
+
+#[rstest]
+#[tokio::test]
+async fn restart_all_with_a_model_update_restarts_only_the_listed_targets(
+    action_context: ActionContext,
+) {
+    let codex = |session_id| {
+        let mut session = session(session_id);
+        session.engine = crate::commands::agent::types::Engine::Codex;
+        session
+    };
+    let paused = |session_id| {
+        let mut session = session(session_id);
+        session.status = SessionStatus::Paused;
+        session
+    };
+    for session in [
+        session("fixture-live"),
+        paused("fixture-exited"),
+        codex("fixture-codex"),
+        paused("fixture-stopped"),
+        session("fixture-resumed-meanwhile"),
+        codex("fixture-stopped-codex"),
+    ] {
+        action_context.save_session(&session);
+    }
+    *action_context.restart_all_liveness_values.lock().unwrap() =
+        std::collections::HashMap::from([
+            ("fixture-live".to_string(), AgentLiveness::Running),
+            ("fixture-exited".to_string(), AgentLiveness::Exited),
+            ("fixture-codex".to_string(), AgentLiveness::Running),
+            (
+                "fixture-resumed-meanwhile".to_string(),
+                AgentLiveness::Running,
+            ),
+        ]);
+
+    let response = action_context
+        .router()
+        .oneshot(post(
+            "/restart-all",
+            json!({
+                "mode": "immediate",
+                "updateToLatestModel": true,
+                "sessionIds": ["fixture-live", "fixture-exited", "fixture-codex"],
+                "stoppedSessionIds": [
+                    "fixture-stopped",
+                    "fixture-resumed-meanwhile",
+                    "fixture-stopped-codex",
+                    "fixture-missing",
+                ],
+            }),
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        (
+            response_snapshot(response, &action_context).await,
+            latest_model_updates(&action_context),
+        ),
+        (
+            json!({
+                "status": StatusCode::OK.as_u16(),
+                "body": {
+                    "results": [
+                        {"sessionId": "fixture-live", "outcome": "restarted"},
+                        {
+                            "sessionId": "fixture-exited",
+                            "outcome": "excluded",
+                            "reason": "agent process is not running",
+                        },
+                        {"sessionId": "fixture-codex", "outcome": "restarted"},
+                        {"sessionId": "fixture-stopped", "outcome": "updatesOnResume"},
+                        {"sessionId": "fixture-resumed-meanwhile", "outcome": "updatesOnResume"},
+                        {
+                            "sessionId": "fixture-missing",
+                            "outcome": "failed",
+                            "reason": "session not found",
+                        },
+                    ],
+                },
+                "calls": [
+                    {"kind": "restart", "sessionId": "fixture-live", "engine": "claude"},
+                    {"kind": "restart", "sessionId": "fixture-codex", "engine": "codex"},
+                ],
+            }),
+            requested(&[
+                "fixture-exited",
+                "fixture-live",
+                "fixture-resumed-meanwhile",
+                "fixture-stopped",
+            ]),
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn restart_all_without_a_model_update_ignores_stopped_sessions(
+    action_context: ActionContext,
+) {
+    let live = session("fixture-live");
+    let mut stopped = session("fixture-stopped");
+    stopped.status = SessionStatus::Paused;
+    action_context.save_session(&live);
+    action_context.save_session(&stopped);
+    action_context
+        .restart_all_liveness_values
+        .lock()
+        .unwrap()
+        .insert(live.session_id, AgentLiveness::Running);
+
+    let response = action_context
+        .router()
+        .oneshot(post(
+            "/restart-all",
+            json!({
+                "mode": "immediate",
+                "sessionIds": ["fixture-live"],
+                "stoppedSessionIds": ["fixture-stopped"],
+            }),
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        (
+            response_snapshot(response, &action_context).await,
+            latest_model_updates(&action_context),
+        ),
+        (
+            json!({
+                "status": StatusCode::OK.as_u16(),
+                "body": {
+                    "results": [{"sessionId": "fixture-live", "outcome": "restarted"}],
+                },
+                "calls": [
+                    {"kind": "restart", "sessionId": "fixture-live", "engine": "claude"},
+                ],
+            }),
+            requested(&[]),
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn cancelling_restart_when_idle_drops_only_the_reserved_model_update(
+    action_context: ActionContext,
+) {
+    let sessions_dir = action_context.temp_dir.path().join("sessions");
+    for session_id in ["fixture-reserved", "fixture-restarted"] {
+        action_context.save_session(&session(session_id));
+        store::request_latest_model_update(&sessions_dir, session_id).unwrap();
+    }
+    store::set_watch_web_restart_when_idle(&sessions_dir, "fixture-reserved", true).unwrap();
+
+    let mut statuses = Vec::new();
+    for session_id in ["fixture-reserved", "fixture-restarted"] {
+        let uri = format!("/sessions/{session_id}/restart/cancel");
+        let response = action_context
+            .router()
+            .oneshot(post_empty(&uri))
+            .await
+            .unwrap();
+        statuses.push(response.status());
+    }
+
+    assert_eq!(
+        (statuses, latest_model_updates(&action_context)),
+        (vec![StatusCode::OK; 2], requested(&["fixture-restarted"]),),
     );
 }
