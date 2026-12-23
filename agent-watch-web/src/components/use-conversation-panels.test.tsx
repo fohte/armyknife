@@ -2446,3 +2446,40 @@ it('opens a linked web UI in a phone session tab and returns to conversation', a
     webUiPanel: { ariaHidden: 'true', inert: true },
   })
 })
+
+it('closes the open row when the session changes', () => {
+  const currentSession = {
+    ...session,
+    tasks: [
+      {
+        id: 'example-completed-task',
+        number: 17,
+        title: 'Document request behavior',
+        priority: null,
+        isClosed: true,
+      },
+    ],
+  }
+  const render = (id: string) => {
+    act(() => {
+      root?.render(<PanelsHarness currentSession={{ ...currentSession, id }} />)
+    })
+  }
+  const completedRow = () =>
+    container.querySelector<HTMLButtonElement>(
+      '.session-tasks-panel-completed-toggle',
+    )
+  render('fixture-session')
+  act(() => {
+    completedRow()?.click()
+  })
+  const opened = completedRow() === null
+
+  render('fixture-other-session')
+
+  const snapshot = () => ({
+    opened,
+    completedRow: completedRow()?.textContent,
+  })
+  expect(snapshot()).toEqual({ opened: true, completedRow: '1 completed ›' })
+})
