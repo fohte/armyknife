@@ -62,6 +62,7 @@ export function useReferenceLinks() {
     githubReferences,
     cardKeys,
     writerId,
+    asWritten,
   }
 
   const renderReference = (

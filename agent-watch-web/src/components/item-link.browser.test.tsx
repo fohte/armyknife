@@ -10,6 +10,7 @@ import {
   MarkdownMessage,
   MarkdownSessionLinksProvider,
 } from '#components/markdown-message'
+import { ReferencesAsWritten } from '#components/markdown-reference-links'
 import {
   createReferencedItemStores,
   type ReferencedGithubItem,
@@ -81,13 +82,18 @@ async function settle() {
   })
 }
 
-async function renderMessage(markdown: string, { isMobile = false } = {}) {
+async function renderMessage(
+  markdown: string,
+  { isMobile = false, asWritten = false } = {},
+) {
   const items = createReferencedItemStores()
   act(() => {
     root.render(
       <ReferencedItemsContext.Provider value={items}>
         <MarkdownSessionLinksProvider sessions={[]} isMobile={isMobile}>
-          <MarkdownMessage>{markdown}</MarkdownMessage>
+          <ReferencesAsWritten.Provider value={asWritten}>
+            <MarkdownMessage>{markdown}</MarkdownMessage>
+          </ReferencesAsWritten.Provider>
         </MarkdownSessionLinksProvider>
       </ReferencedItemsContext.Provider>,
     )
@@ -138,6 +144,173 @@ it('gives the first mention in a message its title and keeps code as written', a
   ])
 })
 
+const reference = 'sample-org/example-service#2061'
+const writtenPullUrl = 'https://github.com/sample-org/example-service/pull/2061'
+
+const codeTexts = () =>
+  Array.from(container.querySelectorAll('code'), (code) => code.textContent)
+
+function stubPullRequest() {
+  return stubReferences({
+    github: [answer({ github: { found: [pullRequest], failed: [] } })],
+  })
+}
+
+it('shows a link and inline code as the bare reference, with one title', async () => {
+  stubPullRequest()
+
+  await renderMessage(
+    `[PR #2061](${writtenPullUrl}), \`${reference}\`, ${reference}`,
+  )
+
+  const getActual = () => ({
+    text: container.textContent,
+    links: links(),
+    code: codeTexts(),
+  })
+  const link = (text: string) => ({
+    href: pullRequestUrl,
+    text,
+    state: 'Open',
+    target: '_blank',
+  })
+  expect(getActual()).toEqual({
+    text: `${reference}${pullRequest.title}, ${reference}, ${reference}`,
+    links: [
+      link(`${reference}${pullRequest.title}`),
+      link(reference),
+      link(reference),
+    ],
+    code: [],
+  })
+})
+
+it.each([
+  {
+    name: 'an emphasized number',
+    markdown: `[**#2061**](${writtenPullUrl})`,
+    text: `${reference}${pullRequest.title}`,
+  },
+  {
+    name: 'a bare URL that Japanese text follows',
+    markdown: `${writtenPullUrl}を確認`,
+    text: `${reference}${pullRequest.title}を確認`,
+  },
+  {
+    name: 'a link with other words',
+    markdown: `[通知の修正](${writtenPullUrl})`,
+    text: `通知の修正 ${reference}${pullRequest.title}`,
+  },
+])('looks up a reference from $name', async ({ markdown, text }) => {
+  const fetcher = stubPullRequest()
+
+  await renderMessage(markdown)
+
+  const getActual = () => ({
+    text: container.textContent,
+    links: links(),
+    requests: fetcher.mock.calls.map(([, init]) => init?.body),
+  })
+  expect(getActual()).toEqual({
+    text,
+    links: [
+      {
+        href: pullRequestUrl,
+        text: `${reference}${pullRequest.title}`,
+        state: 'Open',
+        target: '_blank',
+      },
+    ],
+    requests: [JSON.stringify({ github: [reference], wait: true })],
+  })
+})
+
+it('leaves links and inline code to what does not exist as written', async () => {
+  stubPullRequest()
+  const missingUrl = 'https://github.com/sample-org/example-service/pull/9999'
+  const missing = 'sample-org/example-service#9999'
+  const commentUrl = `${writtenPullUrl}#issuecomment-1`
+
+  await renderMessage(
+    `[#9999](${missingUrl}) \`${missing}\` [#2061](${commentUrl})`,
+  )
+
+  const link = (href: string, text: string) => ({
+    href,
+    text,
+    state: null,
+    target: '_blank',
+  })
+  const getActual = () => ({ links: links(), code: codeTexts() })
+  expect(getActual()).toEqual({
+    links: [link(missingUrl, '#9999'), link(commentUrl, '#2061')],
+    code: [missing],
+  })
+})
+
+it.each([
+  {
+    place: 'a conversation',
+    asWritten: false,
+    text: `tq-2048 の修正 ${reference}${pullRequest.title}`,
+    link: { text: `${reference}${pullRequest.title}`, state: 'Open' },
+  },
+  {
+    place: 'a document',
+    asWritten: true,
+    text: 'tq-2048 の修正',
+    link: { text: 'tq-2048 の修正', state: null },
+  },
+])(
+  'gives the code in a link label no link of its own in $place',
+  async ({ asWritten, text, link }) => {
+    stubReferences({
+      tasks: [answer({ tasks: { found: [task], failed: [] } })],
+      github: [answer({ github: { found: [pullRequest], failed: [] } })],
+    })
+
+    await renderMessage(`[\`tq-2048\` の修正](${writtenPullUrl})`, {
+      asWritten,
+    })
+
+    const getActual = () => ({
+      text: container.textContent,
+      links: links(),
+      code: codeTexts(),
+    })
+    expect(getActual()).toEqual({
+      text,
+      links: [{ href: pullRequestUrl, target: '_blank', ...link }],
+      code: ['tq-2048'],
+    })
+  },
+)
+
+it('keeps the characters of a link and inline code in a document', async () => {
+  stubPullRequest()
+
+  await renderMessage(`[通知の修正](${writtenPullUrl}) と \`${reference}\``, {
+    asWritten: true,
+  })
+
+  const link = (text: string) => ({
+    href: pullRequestUrl,
+    text,
+    state: null,
+    target: '_blank',
+  })
+  const getActual = () => ({
+    text: container.textContent,
+    links: links(),
+    code: codeTexts(),
+  })
+  expect(getActual()).toEqual({
+    text: `通知の修正 と ${reference}`,
+    links: [link('通知の修正'), link(reference)],
+    code: [reference],
+  })
+})
+
 it('keeps a missing task as text and a failed lookup as a gray link', async () => {
   const message =
     'tq-9999 does not exist, and sample-org/example-service#2061 cannot be read.'
@@ -163,6 +336,31 @@ it('keeps a missing task as text and a failed lookup as a gray link', async () =
         target: '_blank',
       },
     ],
+  })
+})
+
+it('shows a link and inline code with a failed lookup as gray links', async () => {
+  stubReferences({
+    github: [answer({ github: { found: [], failed: [reference] } })],
+  })
+
+  await renderMessage(`[#2061](${writtenPullUrl}) \`${reference}\``)
+
+  const link = {
+    href: pullRequestUrl,
+    text: reference,
+    state: 'GitHub',
+    target: '_blank',
+  }
+  const getActual = () => ({
+    text: container.textContent,
+    links: links(),
+    code: codeTexts(),
+  })
+  expect(getActual()).toEqual({
+    text: `${reference} ${reference}`,
+    links: [link, link],
+    code: [],
   })
 })
 

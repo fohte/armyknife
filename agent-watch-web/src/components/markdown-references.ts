@@ -28,6 +28,8 @@ type ReferenceScope = {
   cardKeys?: ReadonlySet<string> | undefined
   // The session that wrote the text. Null when unknown.
   writerId?: string | null | undefined
+  // For a document, whose links and inline code keep their characters.
+  asWritten?: boolean | undefined
 }
 
 type ReferenceTextPart = { reference: Reference | null; text: string }
@@ -52,6 +54,12 @@ const cardPattern =
 // `<owner>/<repo>#<number>`, not within a longer path or a URL.
 const githubPattern =
   /(?<![\w./-])[a-z0-9][a-z0-9-]*\/[\w.-]+#(?<!:\/\/[!-~]*)[1-9]\d{0,8}(?![\w-])/gi
+
+// The URL of an issue or pull request itself, with no fragment, query or
+// sub-page.
+const githubUrlSource = String.raw`https://github\.com/([a-z0-9][a-z0-9-]*)/([\w.-]+)/(?:issues|pull)/([1-9]\d{0,8})(?![\w/?#-])`
+const githubUrlPattern = new RegExp(githubUrlSource, 'gi')
+const wholeGithubUrlPattern = new RegExp(`^${githubUrlSource}$`, 'i')
 
 // An ID that runs on into more hex digits is part of a longer string.
 function sessionIdsIn(value: string) {
@@ -84,7 +92,13 @@ export function findTaskNumbers(value: string): string[] {
 }
 
 export function findGithubReferences(value: string): string[] {
-  return Array.from(value.matchAll(githubPattern), ([text]) => text)
+  return [
+    ...Array.from(value.matchAll(githubPattern), ([text]) => text),
+    ...Array.from(
+      value.matchAll(githubUrlPattern),
+      ([, owner = '', repo = '', number = '']) => `${owner}/${repo}#${number}`,
+    ),
+  ]
 }
 
 function cardsIn(value: string, writerId: string | null | undefined) {
@@ -237,6 +251,51 @@ function mentionKey(
   return cardKey(reference.sessionId, reference.type, reference.seq)
 }
 
+// The text of a link label, or null if it has something else, such as an image.
+function labelText(nodes: readonly MarkdownNode[]): string | null {
+  let text = ''
+  for (const node of nodes) {
+    const part = ['text', 'inlineCode'].includes(node.type)
+      ? (node.value ?? '')
+      : ['emphasis', 'strong', 'delete'].includes(node.type)
+        ? labelText(node.children ?? [])
+        : null
+    if (part === null) return null
+    text += part
+  }
+  return text
+}
+
+// Whether a label says no more than which issue or pull request it is.
+function onlyNames(
+  label: string,
+  owner: string,
+  repo: string,
+  number: string,
+): boolean {
+  const name = repo.replaceAll('.', String.raw`\.`)
+  return new RegExp(
+    String.raw`^(?:${owner}|${name}|#?${number}(?!\d)|pull\s+request|pr|issue|の|[()（）/\s])*$`,
+    'i',
+  ).test(label)
+}
+
+function hasImage(node: MarkdownNode): boolean {
+  return (
+    node.type === 'image' ||
+    node.type === 'imageReference' ||
+    (node.children?.some(hasImage) ?? false)
+  )
+}
+
+// Keeps references and file paths in the code of a label from becoming links.
+function keepCodePlain(node: MarkdownNode) {
+  if (node.type === 'inlineCode') {
+    node.data = { hProperties: { 'data-plain': true } }
+  }
+  node.children?.forEach(keepCodePlain)
+}
+
 // A link node can only carry a URL, so the matched text travels in it and is
 // matched again when the anchor renders.
 export function remarkLinkReferences(scope: ReferenceScope) {
@@ -253,6 +312,59 @@ export function remarkLinkReferences(scope: ReferenceScope) {
       return `${prefix}${text}`
     }
 
+    const referenceLink = (
+      reference: Reference,
+      text: string,
+    ): MarkdownNode => ({
+      type: 'link',
+      url: urlFor(reference, text),
+      children: [{ type: 'text', value: text }],
+    })
+
+    // What takes the place of a link to an issue or pull request. Null for a
+    // link that stays as it is.
+    const replaceLink = (node: MarkdownNode): MarkdownNode[] | null => {
+      const [, owner, repo, number] =
+        node.url?.match(wholeGithubUrlPattern) ?? []
+      if (owner === undefined || repo === undefined || number === undefined) {
+        return null
+      }
+      const text = `${owner}/${repo}#${number}`
+      if (scope.githubReferences?.has(text.toLowerCase()) !== true) return null
+      const reference: Reference = { kind: 'github', text }
+      const children = node.children ?? []
+
+      if (scope.asWritten === true) {
+        // An image has its own click, which a card cannot share.
+        if (hasImage(node)) return null
+        keepCodePlain(node)
+        return [{ ...node, url: urlFor(reference, text) }]
+      }
+
+      const label = labelText(children)
+      if (
+        label !== null &&
+        (label === node.url || onlyNames(label, owner, repo, number))
+      ) {
+        return [referenceLink(reference, text)]
+      }
+      children.forEach(keepCodePlain)
+      return [
+        ...children,
+        { type: 'text', value: ' ' },
+        referenceLink(reference, text),
+      ]
+    }
+
+    // For inline code that is a GitHub reference and nothing else.
+    const replaceCode = ({ value = '' }: MarkdownNode) => {
+      if (scope.asWritten === true) return null
+      const [part] = splitReferences(value, scope)
+      return part?.reference?.kind === 'github' && part.text === value
+        ? [referenceLink(part.reference, value)]
+        : null
+    }
+
     function visit(node: MarkdownNode) {
       const children = node.children
       if (
@@ -266,6 +378,16 @@ export function remarkLinkReferences(scope: ReferenceScope) {
       const nextChildren: MarkdownNode[] = []
       for (const child of children) {
         if (child.type !== 'text' || child.value === undefined) {
+          const replaced =
+            child.type === 'link'
+              ? replaceLink(child)
+              : child.type === 'inlineCode'
+                ? replaceCode(child)
+                : null
+          if (replaced !== null) {
+            nextChildren.push(...replaced)
+            continue
+          }
           visit(child)
           nextChildren.push(child)
           continue
@@ -281,11 +403,7 @@ export function remarkLinkReferences(scope: ReferenceScope) {
           nextChildren.push(
             part.reference === null
               ? { type: 'text', value: part.text }
-              : {
-                  type: 'link',
-                  url: urlFor(part.reference, part.text),
-                  children: [{ type: 'text', value: part.text }],
-                },
+              : referenceLink(part.reference, part.text),
           )
         }
       }
