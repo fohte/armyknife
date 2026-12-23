@@ -9,7 +9,7 @@ import {
   Pencil,
   Star,
 } from 'lucide-react'
-import { type SubmitEvent, useContext, useState } from 'react'
+import { useState } from 'react'
 import { createPortal } from 'react-dom'
 
 import { ConversationHeaderActionsMenu } from '#components/conversation-header-actions-menu'
@@ -28,9 +28,9 @@ import {
 } from '#components/session-pull-requests'
 import { StarredSessionToggle } from '#components/starred-session-toggle'
 import { useConversationPaneHeaderMerge } from '#components/use-conversation-pane-header-merge'
+import { useSessionTitleEditor } from '#components/use-session-title-editor'
 import { VibeIndicator } from '#components/vibe-indicator'
 import { VibeModeControl } from '#components/vibe-mode-control'
-import { ReferencedSessionsContext } from '#referenced-sessions'
 
 export function ConversationPaneHeader({
   session,
@@ -41,7 +41,7 @@ export function ConversationPaneHeader({
   backgroundTasks,
   openInTerminalStatus,
   isToday: isStarred,
-  titleEditing = false,
+  titleEditing,
   mobileActionsMenuOpen,
   pullRequestsOpen,
   pullRequestListTarget = null,
@@ -74,10 +74,11 @@ export function ConversationPaneHeader({
   const onToggleToday = unlisted ? undefined : toggleToday
   const onLater = unlisted ? undefined : later
   const onClose = unlisted ? undefined : close
-  const references = useContext(ReferencedSessionsContext)
-  const [isEditingTitle, setIsEditingTitle] = useState(titleEditing)
-  const [titleDraft, setTitleDraft] = useState(session.title)
-  const [isSavingTitle, setIsSavingTitle] = useState(false)
+  const { titleEditor, editTitle } = useSessionTitleEditor({
+    session,
+    titleEditing,
+    onAction,
+  })
   const [internalPullRequestListOpen, setInternalPullRequestListOpen] =
     useState(false)
   const pullRequestListOpen = pullRequestsOpen ?? internalPullRequestListOpen
@@ -131,59 +132,7 @@ export function ConversationPaneHeader({
           />,
           mergeBandTarget,
         )
-  const saveTitle = async (event: SubmitEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    setIsSavingTitle(true)
-    const saved = await onAction('title', { title: titleDraft })
-    setIsSavingTitle(false)
-    if (!saved) return
-    // Nothing else updates the title of an unlisted session.
-    references?.store.refresh([session.id])
-    setIsEditingTitle(false)
-  }
-
-  const editTitle = () => {
-    setTitleDraft(session.title)
-    setIsEditingTitle(true)
-  }
-
-  const handleTitleSubmit = (event: SubmitEvent<HTMLFormElement>) => {
-    void saveTitle(event)
-  }
-
-  const titleHeading = isEditingTitle ? (
-    <form className="session-title-editor" onSubmit={handleTitleSubmit}>
-      <input
-        aria-label="Session title"
-        autoFocus
-        value={titleDraft}
-        disabled={isSavingTitle}
-        onChange={(event) => {
-          setTitleDraft(event.currentTarget.value)
-        }}
-      />
-      <Button
-        className="cursor-pointer"
-        type="submit"
-        variant="plain"
-        disabled={isSavingTitle}
-      >
-        {isSavingTitle ? 'Saving…' : 'Save'}
-      </Button>
-      <Button
-        className="cursor-pointer"
-        type="button"
-        variant="plain"
-        disabled={isSavingTitle}
-        onClick={() => {
-          setTitleDraft(session.title)
-          setIsEditingTitle(false)
-        }}
-      >
-        Cancel
-      </Button>
-    </form>
-  ) : (
+  const titleHeading = titleEditor ?? (
     <div className="session-title-heading">
       <SessionHeading
         title={session.title}
