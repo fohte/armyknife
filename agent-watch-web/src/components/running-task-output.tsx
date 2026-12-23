@@ -12,7 +12,12 @@ export function BackgroundTaskOutput({
   error,
 }: BackgroundTaskOutputProps) {
   return (
-    <pre aria-live="polite" className="running-task-output" id={id}>
+    <pre
+      aria-label="Output"
+      aria-live="polite"
+      className="running-task-output"
+      id={id}
+    >
       {error ?? output ?? 'Loading output…'}
     </pre>
   )

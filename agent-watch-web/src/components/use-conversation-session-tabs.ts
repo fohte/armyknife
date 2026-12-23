@@ -8,8 +8,8 @@ type UseConversationSessionTabsOptions<TWebUi> = {
   selectedSessionTabId: string
   selectSessionTab: (id: string) => void
   isMobile: boolean
-  statusPanelOpen: boolean
-  onCloseStatusPanel: () => void
+  sessionInfoOpen: boolean
+  onCloseSessionInfo: () => void
   sessionTabRequest: SessionTabReference | null
   onSessionTabRequestHandled?: () => void
   onSessionViewChange?: (sessionId: string, tabId: string) => void
@@ -23,8 +23,8 @@ export function useConversationSessionTabs<TWebUi>({
   selectedSessionTabId,
   selectSessionTab,
   isMobile,
-  statusPanelOpen,
-  onCloseStatusPanel,
+  sessionInfoOpen,
+  onCloseSessionInfo,
   sessionTabRequest,
   onSessionTabRequestHandled,
   onSessionViewChange,
@@ -35,20 +35,20 @@ export function useConversationSessionTabs<TWebUi>({
   const openSessionView = useCallback(
     (id: string) => {
       selectSessionTab(id)
-      if (isMobile && statusPanelOpen) onCloseStatusPanel()
+      if (isMobile && sessionInfoOpen) onCloseSessionInfo()
     },
-    [isMobile, onCloseStatusPanel, selectSessionTab, statusPanelOpen],
+    [isMobile, onCloseSessionInfo, selectSessionTab, sessionInfoOpen],
   )
   const openCrit = useCallback(() => {
     onOpenCrit()
-    if (isMobile && statusPanelOpen) onCloseStatusPanel()
-  }, [isMobile, onCloseStatusPanel, onOpenCrit, statusPanelOpen])
+    if (isMobile && sessionInfoOpen) onCloseSessionInfo()
+  }, [isMobile, onCloseSessionInfo, onOpenCrit, sessionInfoOpen])
   const openWebUi = useCallback(
     (webUi: TWebUi, url: string) => {
       onOpenWebUi(webUi, url)
-      if (isMobile && statusPanelOpen) onCloseStatusPanel()
+      if (isMobile && sessionInfoOpen) onCloseSessionInfo()
     },
-    [isMobile, onCloseStatusPanel, onOpenWebUi, statusPanelOpen],
+    [isMobile, onCloseSessionInfo, onOpenWebUi, sessionInfoOpen],
   )
 
   useEffect(() => {

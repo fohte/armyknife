@@ -5,8 +5,9 @@ import { SessionTasksPanel } from '#components/session-tasks-panel'
 const meta = {
   component: SessionTasksPanel,
   args: {
-    repo: 'example/service',
     primaryTaskId: 'example-open-task',
+    completedOpen: false,
+    onOpenCompleted: () => undefined,
     onMakePrimary: () => Promise.resolve(true),
     tasks: [
       {
@@ -21,30 +22,18 @@ const meta = {
         title: 'Outline verification steps',
         priority: 2,
       },
-      {
-        id: 'example-completed-task-a',
-        number: 2047,
-        title: 'Document request behavior',
+      ...Array.from({ length: 5 }, (_, index) => ({
+        id: `example-completed-task-${String(index + 1)}`,
+        number: 2047 - index,
+        title: `Document request behavior ${String(index + 1)}`,
         priority: null,
         isClosed: true,
-        updatedAt: new Date(Date.now() - 3_600_000).toISOString(),
-      },
-      {
-        id: 'example-completed-task-b',
-        number: 2046,
-        title: 'Add a retry example',
-        priority: 3,
-        isClosed: true,
-        updatedAt: new Date(Date.now() - 86_400_000).toISOString(),
-      },
+      })),
     ],
   },
   decorators: [
     (Story) => (
-      <div
-        className="session-status-panel"
-        style={{ height: 540, maxWidth: 540 }}
-      >
+      <div className="session-info" style={{ width: 300, height: 360 }}>
         <Story />
       </div>
     ),
@@ -54,23 +43,27 @@ const meta = {
 export default meta
 type Story = StoryObj<typeof meta>
 
-export const InProgressAndCompletedTasks: Story = {
-  name: 'The Tasks tab groups open and completed tasks.',
+export const CompletedTasksAreCollapsed: Story = {
+  name: 'The open tasks are followed by one row that counts the completed ones',
+}
+
+export const FourCompletedTasksAreShown: Story = {
+  name: 'Four completed tasks are followed by a row that shows the rest',
+  args: { completedOpen: true },
 }
 
 export const OnlyCompletedTasks: Story = {
+  name: 'A session with only completed tasks shows their count row alone',
   args: {
-    primaryTaskId: 'example-completed-task-a',
+    primaryTaskId: 'example-completed-task',
     tasks: [
       {
-        id: 'example-completed-task-a',
+        id: 'example-completed-task',
         number: 2047,
         title: 'Document request behavior',
         priority: null,
         isClosed: true,
-        updatedAt: new Date(Date.now() - 3_600_000).toISOString(),
       },
     ],
   },
-  name: 'The Tasks tab shows completed tasks when none are open.',
 }

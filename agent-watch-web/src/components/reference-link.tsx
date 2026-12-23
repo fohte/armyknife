@@ -1,7 +1,14 @@
 import '#components/reference-link.css'
 
 import { Tooltip } from '@base-ui/react/tooltip'
-import { type MouseEvent, type ReactNode, useRef, useState } from 'react'
+import {
+  createContext,
+  type MouseEvent,
+  type ReactNode,
+  useContext,
+  useRef,
+  useState,
+} from 'react'
 
 import { isModifiedClick } from '#components/is-modified-click'
 import { MobileSheet } from '#components/mobile-sheet'
@@ -24,7 +31,7 @@ type ReferenceLinkText =
       children?: undefined
       state: ReferenceState
       identifier?: string | undefined
-      title?: string | undefined
+      title?: ReactNode
     }
 
 export type ReferenceLinkProps = ReferenceLinkText & {
@@ -46,7 +53,11 @@ export type ReferenceLinkProps = ReferenceLinkText & {
   anchorTitle?: string | undefined
 }
 
+// Set where a reference is shown but cannot be pressed, such as inside a button.
+export const StillReferences = createContext(false)
+
 export function ReferenceLink(props: ReferenceLinkProps) {
+  const still = useContext(StillReferences)
   const { href, newTab = false, onOpen, card, sheet = false, open } = props
   const { opensInPlace = false, expanded } = props
   const [internalOpen, setInternalOpen] = useState(false)
@@ -78,6 +89,28 @@ export function ReferenceLink(props: ReferenceLinkProps) {
     onOpen()
   }
 
+  const content =
+    props.state === undefined ? (
+      props.children
+    ) : (
+      <>
+        <ReferenceIcon
+          className="reference-link-icon"
+          path={props.state.icon}
+          color={props.state.color}
+          label={props.state.label}
+        />
+        {props.identifier === undefined ? null : (
+          <span className="reference-link-identifier">{props.identifier}</span>
+        )}
+        {props.title === undefined ? null : (
+          <span className="reference-link-title">{props.title}</span>
+        )}
+      </>
+    )
+
+  if (still) return <span className="reference-link">{content}</span>
+
   const link = (
     <a
       ref={anchorRef}
@@ -97,26 +130,7 @@ export function ReferenceLink(props: ReferenceLinkProps) {
         openOnClick(event)
       }}
     >
-      {props.state === undefined ? (
-        props.children
-      ) : (
-        <>
-          <ReferenceIcon
-            className="reference-link-icon"
-            path={props.state.icon}
-            color={props.state.color}
-            label={props.state.label}
-          />
-          {props.identifier === undefined ? null : (
-            <span className="reference-link-identifier">
-              {props.identifier}
-            </span>
-          )}
-          {props.title === undefined ? null : (
-            <span className="reference-link-title">{props.title}</span>
-          )}
-        </>
-      )}
+      {content}
     </a>
   )
 

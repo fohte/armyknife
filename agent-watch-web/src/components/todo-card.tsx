@@ -232,7 +232,9 @@ export function TodoCard({
             ? {}
             : { sourceSession, onSelectSession })}
         />
-        <h3>{title}</h3>
+        <h3>
+          <MarkdownMessage asTitle="link">{title}</MarkdownMessage>
+        </h3>
         {completionComment !== '' ? (
           <WithoutMarkdownCommands>
             <MarkdownMessage
@@ -284,7 +286,9 @@ export function TodoCard({
             {addedFolded ? <span> · set by the session</span> : null}
           </span>
           <span className="chat-todo-folded-title-row">
-            <strong className="chat-todo-folded-title">{title}</strong>
+            <strong className="chat-todo-folded-title">
+              <MarkdownMessage asTitle="still">{title}</MarkdownMessage>
+            </strong>
             <ChevronDown aria-hidden="true" className="chat-todo-chevron" />
           </span>
         </Button>
@@ -329,7 +333,9 @@ export function TodoCard({
               <ChevronUp aria-hidden="true" />
             </Button>
           </header>
-          <h3>{title}</h3>
+          <h3>
+            <MarkdownMessage asTitle="link">{title}</MarkdownMessage>
+          </h3>
         </>
       )}
       {detailContent !== null ? (

@@ -45,6 +45,9 @@ beforeEach(() => {
       const url = input instanceof Request ? input.url : String(input)
       requests.push(url.replace('/api/sessions/sample-session/', ''))
       if (url.endsWith('/commands/execute')) {
+        return Promise.resolve(json({ runId: 'run-1' }))
+      }
+      if (url.includes('/commands/runs/')) {
         return new Promise<Response>((resolve) => {
           executions.push(resolve)
         })
@@ -128,10 +131,10 @@ function click(selector: string) {
   })
 }
 
-async function finish(body: unknown) {
+async function finish(result: object) {
   const resolve = executions.shift()
   if (resolve === undefined) throw new Error('Expected an execution')
-  resolve(json(body))
+  resolve(json({ status: 'finished', ...result }))
   await flush()
 }
 
@@ -186,8 +189,10 @@ it('counts down, runs, keeps the result after leaving, and runs again', async ()
     [
       'commands/preview',
       'commands/execute',
+      'commands/runs/run-1',
       'commands/preview',
       'commands/execute',
+      'commands/runs/run-1',
     ],
   ])
 })

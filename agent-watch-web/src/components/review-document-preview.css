@@ -134,6 +134,10 @@
   background: #0a0a0a;
 }
 
+.review-document-issue-fields input.review-document-issue-milestone {
+  width: 100%;
+}
+
 .review-document-issue-reference-link,
 .review-document-issue-reference code {
   flex: 0 0 auto;
@@ -296,6 +300,12 @@
   input:not([type='checkbox']) {
   min-height: 40px;
   font-size: 16px;
+}
+
+.session-review-panel[data-size='phone']
+  .review-document-issue-fields
+  input.review-document-issue-milestone {
+  min-height: 44px;
 }
 
 .session-review-panel[data-size='phone'] .review-document-issue-chip {

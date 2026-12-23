@@ -12,7 +12,7 @@ export type ConversationPaneHeaderProps = {
   vibeMode?: VibeMode | undefined
   actions: SessionActions | null
   isMobile: boolean
-  statusPanelOpen: boolean
+  sessionInfoOpen: boolean
   backgroundTasks: readonly BackgroundTask[]
   openInTerminalStatus: OpenInTerminalStatus
   isToday: boolean
@@ -30,7 +30,7 @@ export type ConversationPaneHeaderProps = {
   ) => Promise<boolean>
   onOpenInTerminal: () => void
   onSelectSession: (id: string) => void
-  onToggleStatusPanel: () => void
+  onToggleSessionInfo: () => void
   onOpenTasks?: () => void
   onToggleToday?: (isToday: boolean) => void
   onBack?: () => void

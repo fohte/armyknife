@@ -59,6 +59,10 @@ pub(crate) use database::{
     WatchWebUntilDoneWait,
 };
 pub(crate) use database::{
+    cancel_watch_web_restart_when_idle, has_latest_model_update, mark_latest_model_update_resumed,
+    request_latest_model_update,
+};
+pub(crate) use database::{
     event_subscription_ids, forget_event_subscription, record_event_subscription,
 };
 pub(crate) use peer_out_messages::insert_watch_web_peer_out_message_from;

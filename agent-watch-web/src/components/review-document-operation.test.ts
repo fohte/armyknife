@@ -777,7 +777,6 @@ function recordingFeedback() {
   > = {
     actions: [],
     toastIds: [],
-    toastRef: { current: null },
     activityOpen: false,
     activityPosition: null,
     toastBottomOffset: null,

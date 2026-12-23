@@ -1,4 +1,5 @@
 import '#components/running-tasks-panel.css'
+import '#components/session-info.css'
 
 import type { ReactNode } from 'react'
 
@@ -16,51 +17,27 @@ export function RunningTasksPanelView({
   backgroundTaskRows,
 }: RunningTasksPanelViewProps) {
   return (
-    <div className="running-tasks-panel">
-      {subagents.length > 0 ? (
-        <section className="running-tasks-group" aria-label="Subagents">
-          <h2>SUBAGENTS</h2>
-          <ul>
-            {subagents.map((task) => (
-              <li className="running-task" key={task.id}>
-                <span className="running-task-icon" aria-hidden="true">
-                  ◐
-                </span>
-                <div className="running-task-content">
-                  <div className="running-task-subagent-heading">
-                    <span
-                      className="running-task-agent-type"
-                      title={task.agentType ?? 'Agent'}
-                    >
-                      {task.agentType ?? 'Agent'}
-                    </span>
-                    <span
-                      className="running-task-subagent-description"
-                      title={task.description}
-                    >
-                      {task.description}
-                    </span>
-                  </div>
-                  <SubagentElapsedTime elapsedSeconds={task.elapsedSeconds} />
-                </div>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
-      {backgroundTaskRows.length > 0 ? (
-        <section className="running-tasks-group" aria-label="Background tasks">
-          <h2>BACKGROUND TASKS</h2>
-          <ul>{backgroundTaskRows}</ul>
-        </section>
-      ) : null}
-    </div>
+    <ul className="running-tasks-panel">
+      {subagents.map((task) => (
+        <li className="session-info-row" key={task.id}>
+          <span className="session-info-mark" aria-hidden="true" />
+          <span
+            className="session-info-row-title"
+            title={`${task.agentType ?? 'Agent'}: ${task.description}`}
+          >
+            {task.description}
+          </span>
+          <SubagentElapsedTime elapsedSeconds={task.elapsedSeconds} />
+        </li>
+      ))}
+      {backgroundTaskRows}
+    </ul>
   )
 }
 
 function SubagentElapsedTime({ elapsedSeconds }: { elapsedSeconds: number }) {
   return (
-    <span className="running-task-elapsed">
+    <span className="session-info-row-meta">
       {formatElapsedTime(useBackgroundTaskElapsedSeconds(elapsedSeconds))}
     </span>
   )

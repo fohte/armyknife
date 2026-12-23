@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it } from 'vitest'
 
+import { MarkdownCommandContextProvider } from '#components/markdown-command-context'
 import { MarkdownMessage } from '#components/markdown-message'
 
 function renderMessage(
@@ -907,5 +908,41 @@ it.each([
   expect(html).toBe(
     ['<div class="markdown-message"><h1>Waits</h1>', ...body].join('\n') +
       '</div>',
+  )
+})
+
+function renderTitle(title: string) {
+  return renderToStaticMarkup(
+    <MarkdownCommandContextProvider
+      sessionId="fixture-session"
+      sessionTitle="Sample session"
+    >
+      <MarkdownMessage asTitle="link">{title}</MarkdownMessage>
+    </MarkdownCommandContextProvider>,
+  )
+}
+
+it.each([
+  { name: 'an ordered list', title: '1. foo', body: '1. foo' },
+  { name: 'a heading', title: '# foo', body: '# foo' },
+  { name: 'a bullet list', title: '- foo', body: '- foo' },
+  { name: 'a quote', title: '> foo', body: '&gt; foo' },
+  { name: 'a rule', title: '---', body: '---' },
+  { name: 'a code fence', title: '```foo', body: '```foo' },
+  { name: 'an indented line', title: '    foo', body: 'foo' },
+  { name: 'a definition', title: '[x]: y', body: '[x]: y' },
+  {
+    name: 'an image, which is not shown',
+    title: '![foo](https://example.test/a.png)',
+    body: '!<a href="https://example.test/a.png" target="_blank" rel="noopener noreferrer">foo</a>',
+  },
+  {
+    name: 'a command, which cannot be run',
+    title: '`! ls`',
+    body: '<code>! ls</code>',
+  },
+])('keeps a title that looks like $name in one line', ({ title, body }) => {
+  expect(renderTitle(title)).toBe(
+    `<span class="markdown-message markdown-title"><span>${body}</span></span>`,
   )
 })

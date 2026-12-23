@@ -55,7 +55,8 @@ export function SessionTaskLinks({
         <button
           className="session-task-links"
           type="button"
-          aria-label={`Open ${String(additionalTaskCount)} linked tq ${additionalTaskCount === 1 ? 'task' : 'tasks'}`}
+          aria-label={`Show ${String(additionalTaskCount)} linked tq ${additionalTaskCount === 1 ? 'task' : 'tasks'} in the session info`}
+          title="Show linked tq tasks"
           onClick={() => {
             onOpenTasks()
           }}

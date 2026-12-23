@@ -3558,6 +3558,7 @@ mod tests {
             super::super::actions::PendingSessionResumes::new(EnrichmentUpdates::new()),
             SessionEnrichmentCache::new(EnrichmentUpdates::new()),
             locks.clone(),
+            super::super::actions::CommandRuns::default(),
             super::super::actions::RestartWhenIdleRetryScheduler::default(),
             None,
         );

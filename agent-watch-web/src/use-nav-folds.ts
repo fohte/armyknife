@@ -5,15 +5,23 @@ import type { Session } from '#types'
 
 const STORAGE_KEY = 'agent-watch-web:nav-folds'
 
-type StoredFolds = { repositories: string[]; parents: string[] }
+type StoredFolds = {
+  repositories: string[]
+  // Collapsed parents.
+  parents: string[]
+  // Parents whose delegates are expanded.
+  delegates: string[]
+}
 
 export type NavFolds = {
   collapsedRepositories: ReadonlySet<string>
   collapsedParents: ReadonlySet<string>
   expandedMores: ReadonlySet<string>
+  expandedDelegates: ReadonlySet<string>
   toggleRepository: (key: string) => void
   toggleParent: (sessionId: string) => void
   toggleMore: (key: string) => void
+  toggleDelegates: (parentId: string) => void
 }
 
 function strings(value: unknown) {
@@ -32,6 +40,7 @@ function readStoredFolds(): StoredFolds {
       'repositories' in record ? record.repositories : null,
     ),
     parents: strings('parents' in record ? record.parents : null),
+    delegates: strings('delegates' in record ? record.delegates : null),
   }
 }
 
@@ -74,13 +83,20 @@ export function useNavFolds(
         .map((session) => session.id),
     )
     const parents = folds.parents.filter((id) => listed.has(id))
-    if (parents.length !== folds.parents.length) save({ ...folds, parents })
+    const delegates = folds.delegates.filter((id) => listed.has(id))
+    if (
+      parents.length !== folds.parents.length ||
+      delegates.length !== folds.delegates.length
+    ) {
+      save({ ...folds, parents, delegates })
+    }
   }, [sessions, loaded])
 
   return {
     collapsedRepositories: new Set(folds.repositories),
     collapsedParents: new Set(folds.parents),
     expandedMores,
+    expandedDelegates: new Set(folds.delegates),
     toggleRepository: (key) => {
       save({
         ...folds,
@@ -92,6 +108,9 @@ export function useNavFolds(
     },
     toggleMore: (key) => {
       setExpandedMores((current) => toggled(current, key))
+    },
+    toggleDelegates: (parentId) => {
+      save({ ...folds, delegates: [...toggled(folds.delegates, parentId)] })
     },
   }
 }

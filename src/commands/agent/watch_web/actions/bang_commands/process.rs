@@ -13,15 +13,17 @@ use crate::infra::process::{
 };
 use crate::shared::command;
 
-pub(super) const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 const OUTPUT_TAIL_BYTES: usize = 8 * 1024;
 // Detached descendants may keep inherited output pipes open after cleanup.
 const OUTPUT_DRAIN_TIMEOUT: Duration = Duration::from_millis(100);
+// shortcut: the process and its pipes are polled for as long as the command runs; wait on events
+// instead if commands that sit idle for minutes become common.
 const PROCESS_CHECK_INTERVAL: Duration = Duration::from_millis(25);
 
 pub(in crate::commands::agent::watch_web::actions) fn execute_command(
     cwd: &std::path::Path,
     command_text: &str,
+    timeout: Duration,
 ) -> Result<CommandResult> {
     let shell = std::env::var_os("SHELL").context("SHELL is not set")?;
     let mut process = command::new(shell);
@@ -68,7 +70,7 @@ pub(in crate::commands::agent::watch_web::actions) fn execute_command(
     let stderr_reader = thread::spawn(move || {
         read_output_tail(stderr, stderr_stop_reading, output_tail_options).map(format_output_tail)
     });
-    let (status, timed_out) = wait_for_process(&mut child, COMMAND_TIMEOUT)?;
+    let (status, timed_out) = wait_for_process(&mut child, timeout)?;
     stop_reading.store(true, Ordering::Release);
     let stdout = stdout_reader
         .join()
@@ -103,8 +105,10 @@ fn wait_for_process(
                 return Err(error).context("child PID is out of range");
             }
         };
+        let started = Instant::now();
         wait_for_completion(
             timeout,
+            || started.elapsed(),
             || child_has_exited_without_reaping(process_id).map_err(Into::into),
             || {
                 terminate_process(child);
@@ -115,8 +119,10 @@ fn wait_for_process(
     #[cfg(not(unix))]
     {
         let mut observed_status = None;
+        let started = Instant::now();
         wait_for_completion(
             timeout,
+            || started.elapsed(),
             || {
                 observed_status = child.try_wait().context("failed to wait for login shell")?;
                 Ok(observed_status.is_some())
@@ -135,10 +141,10 @@ fn wait_for_process(
 
 fn wait_for_completion<T>(
     timeout: Duration,
+    mut elapsed: impl FnMut() -> Duration,
     mut has_exited: impl FnMut() -> Result<bool>,
     stop: impl FnOnce() -> Result<T>,
 ) -> Result<(T, bool)> {
-    let deadline = Instant::now() + timeout;
     loop {
         match has_exited() {
             Ok(true) => return stop().map(|status| (status, false)),
@@ -148,7 +154,7 @@ fn wait_for_completion<T>(
                 return Err(error);
             }
         }
-        if Instant::now() >= deadline {
+        if elapsed() >= timeout {
             return stop().map(|status| (status, true));
         }
         // This polls child status through try_wait; a child-exit notification and deadline timer can wake it.
@@ -236,13 +242,23 @@ mod tests {
     }
 
     #[rstest]
-    #[case::finished(true, false)]
-    #[case::timed_out(false, true)]
-    fn stops_after_completion_or_deadline(#[case] exited: bool, #[case] expected_timed_out: bool) {
+    #[case::finished_past_thirty_seconds(&[31], 2, false)]
+    #[case::still_running_at_the_deadline(&[599, 600], usize::MAX, true)]
+    fn stops_after_completion_or_deadline(
+        #[case] elapsed_seconds: &[u64],
+        #[case] exits_on_check: usize,
+        #[case] expected_timed_out: bool,
+    ) {
+        let mut elapsed = elapsed_seconds.iter().copied().map(Duration::from_secs);
+        let mut checks = 0;
         let mut stopped = false;
         let result = wait_for_completion(
-            Duration::ZERO,
-            || Ok(exited),
+            Duration::from_secs(600),
+            || elapsed.next().unwrap(),
+            || {
+                checks += 1;
+                Ok(checks == exits_on_check)
+            },
             || {
                 stopped = true;
                 Ok(23)

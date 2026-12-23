@@ -50,7 +50,7 @@ export type SessionRowData = Pick<
 
 type SessionRowProps = {
   session: SessionRowData
-  density?: 'full' | 'compact' | 'compact-phone'
+  density?: 'full' | 'compact'
   isMobile?: boolean
   showWaitingReason?: boolean
   showAge?: boolean

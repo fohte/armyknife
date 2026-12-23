@@ -1,5 +1,9 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
+import {
+  TitleReferences,
+  titleWithReferences,
+} from '#components/title-reference-fixtures.test'
 import { WithdrawnCard } from '#components/withdrawn-card'
 
 const meta = {
@@ -59,4 +63,16 @@ export const SessionEndedTodoOnPhone: Story = {
     now: new Date(2026, 10, 21),
   },
   parameters: { viewport: { defaultViewport: 'mobile1' } },
+}
+
+export const WithdrawnTitleShowsCodeAndReferences: Story = {
+  name: 'A withdrawn title shows its references in the muted color of the heading',
+  decorators: [
+    (Story) => (
+      <TitleReferences>
+        <Story />
+      </TitleReferences>
+    ),
+  ],
+  args: { title: titleWithReferences },
 }

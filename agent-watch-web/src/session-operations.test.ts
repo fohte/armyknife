@@ -302,7 +302,7 @@ const requests: {
       messageText: 'Run `! printf safe`.',
       commands: ['printf safe'],
     },
-    response: { exitCode: 0, succeeded: true, timedOut: false },
+    response: { runId: 'run-1' },
   },
   {
     name: 'answer question',

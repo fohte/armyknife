@@ -10,7 +10,7 @@ export type ReferenceCardContent = {
   reference: string
   side?: ReactNode
   status?: 'loading' | 'failed' | undefined
-  title?: string | undefined
+  title?: ReactNode
   state?: Pick<ReferenceState, 'color' | 'label'> | undefined
   meta?: ReactNode
   // What only some kinds have, such as answer options or a code excerpt.
