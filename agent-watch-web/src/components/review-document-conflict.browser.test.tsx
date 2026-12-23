@@ -143,8 +143,19 @@ async function editDraft(title: string, body: string) {
     await page.getByRole('textbox', { name: 'Draft title' }).fill(title)
     await page.getByRole('button', { name: 'Edit', exact: true }).click()
     await page.getByRole('textbox', { name: 'Markdown body' }).fill(body)
+  })
+  await waitForState(
+    () =>
+      container.querySelector('.review-document-editor .cm-content')
+        ?.textContent === body,
+  )
+  await act(async () => {
     await page.getByRole('button', { name: 'Preview', exact: true }).click()
   })
+  await waitForState(
+    () =>
+      container.querySelector('.review-document-body')?.textContent === body,
+  )
 }
 
 it('keeps draft edits after switching to Conversation and back', async () => {

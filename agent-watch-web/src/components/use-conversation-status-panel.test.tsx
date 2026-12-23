@@ -1207,8 +1207,8 @@ it.each([
     })
     await waitForState(
       () =>
-        container.querySelector('.review-document-body')?.textContent ===
-        'Edited body.',
+        container.querySelector('.review-document-editor .cm-content')
+          ?.textContent === 'Edited body.',
     )
     await act(async () => {
       await page.getByRole('button', { name: 'Preview' }).click()
