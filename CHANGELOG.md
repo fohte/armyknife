@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.1221](https://github.com/fohte/armyknife/compare/v0.1.1220...v0.1.1221) (2026-12-23)
+
+
+### Features
+
+* **agent:** remove Later from individual to-dos ([#3046](https://github.com/fohte/armyknife/issues/3046)) ([94db64b](https://github.com/fohte/armyknife/commit/94db64bcb2571985b3f05ec38a37fa40e7aaa719))
+
+
+### Bug Fixes
+
+* **agent/sweep:** reap stale Paused processes ([#3051](https://github.com/fohte/armyknife/issues/3051)) ([e4f4c91](https://github.com/fohte/armyknife/commit/e4f4c9180b124199464e6294f221890c25d11484))
+
 ## [0.1.1220](https://github.com/fohte/armyknife/compare/v0.1.1219...v0.1.1220) (2026-12-23)
 
 
