@@ -96,14 +96,7 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const Repositories: Story = {
-  name: 'Sessions are grouped by repository with children indented and idle ones folded',
-}
-
-export const Expanded: Story = {
-  name: 'An expanded repository ends with Show less',
-  args: {
-    folds: { ...noNavFolds, expandedMores: new Set(['repo:example/garden']) },
-  },
+  name: 'Sessions are grouped by repository with children indented, long-idle ones included',
 }
 
 export const Collapsed: Story = {
@@ -123,16 +116,6 @@ export const ClosedParent: Story = {
     sessions: sessions.map((item) =>
       item.id === 'sensor' ? { ...item, category: 'in_progress' } : item,
     ),
-  },
-}
-
-export const OpenIdleSession: Story = {
-  name: 'The open session stays visible and shaded just above N more',
-  args: {
-    openSession: session('seeds', {
-      title: 'Sort the seed list',
-      elapsedSeconds: 9 * DAY,
-    }),
   },
 }
 
