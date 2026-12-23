@@ -143,6 +143,8 @@
 }
 
 .markdown-message.markdown-title :not(pre) > code {
+  padding: 1px 4px;
+  background: var(--aw-bg-selected);
   font-weight: 400;
 }
 
