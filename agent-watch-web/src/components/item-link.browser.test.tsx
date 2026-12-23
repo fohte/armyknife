@@ -248,6 +248,44 @@ it('leaves links and inline code to what does not exist as written', async () =>
   })
 })
 
+it.each([
+  {
+    place: 'a conversation',
+    asWritten: false,
+    text: `tq-2048 の修正 ${reference}${pullRequest.title}`,
+    link: { text: `${reference}${pullRequest.title}`, state: 'Open' },
+  },
+  {
+    place: 'a document',
+    asWritten: true,
+    text: 'tq-2048 の修正',
+    link: { text: 'tq-2048 の修正', state: null },
+  },
+])(
+  'gives the code in a link label no link of its own in $place',
+  async ({ asWritten, text, link }) => {
+    stubReferences({
+      tasks: [answer({ tasks: { found: [task], failed: [] } })],
+      github: [answer({ github: { found: [pullRequest], failed: [] } })],
+    })
+
+    await renderMessage(`[\`tq-2048\` の修正](${writtenPullUrl})`, {
+      asWritten,
+    })
+
+    const getActual = () => ({
+      text: container.textContent,
+      links: links(),
+      code: codeTexts(),
+    })
+    expect(getActual()).toEqual({
+      text,
+      links: [{ href: pullRequestUrl, target: '_blank', ...link }],
+      code: ['tq-2048'],
+    })
+  },
+)
+
 it('keeps the characters of a link and inline code in a document', async () => {
   stubPullRequest()
 

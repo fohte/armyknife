@@ -183,14 +183,23 @@ const replacement = linkNode(
   textNode('Example-Org/sample#12'),
 )
 
-function transform(node: MarkdownNode) {
+function transform(node: MarkdownNode, { asWritten = false } = {}) {
   const tree = {
     type: 'root',
     children: [{ type: 'paragraph', children: [structuredClone(node)] }],
   }
-  remarkLinkReferences(itemScope)(tree)
+  remarkLinkReferences({ ...itemScope, asWritten })(tree)
   return tree.children[0]?.children
 }
+
+it('leaves a link around an image in a document as it is', () => {
+  const node = linkNode(pullUrl, {
+    type: 'strong',
+    children: [{ type: 'image', url: 'https://example.invalid/badge.png' }],
+  })
+
+  expect(transform(node, { asWritten: true })).toEqual([node])
+})
 
 it.each([
   '#12',

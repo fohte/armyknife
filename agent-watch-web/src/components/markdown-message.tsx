@@ -173,7 +173,7 @@ const MarkdownCode: NonNullable<Components['code']> = ({ node, ...props }) => {
   const asWritten = useContext(ReferencesAsWritten)
   if (node?.tagName !== 'code') return props.children
   const { className, children, ...codeProps } = props
-  // Code from the label of a link that a reference has taken apart.
+  // Code in the label of a GitHub link gets no links of its own.
   if (node.properties['data-plain'] !== undefined) {
     return <code className={className}>{children}</code>
   }
