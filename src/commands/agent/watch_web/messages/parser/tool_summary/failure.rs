@@ -81,11 +81,12 @@ pub(in crate::commands::agent::watch_web::messages::parser) fn denial_title_from
     output: Option<&str>,
 ) -> Option<&'static str> {
     let output = output?.to_ascii_lowercase();
-    if output.contains("pretooluse hook") || output.contains("hook error:") {
+    let cause = output.split("the user said:").next().unwrap_or(&output);
+    if cause.contains("pretooluse hook") || cause.contains("hook error:") {
         Some("Denied by hook")
-    } else if output.contains("rejected by user")
-        || output.contains("the user doesn't want to proceed")
-        || output.contains("rejected from watch-web")
+    } else if cause.contains("rejected by user")
+        || cause.contains("the user doesn't want to proceed")
+        || cause.contains("rejected from watch-web")
     {
         Some("Denied by you")
     } else {
@@ -94,6 +95,9 @@ pub(in crate::commands::agent::watch_web::messages::parser) fn denial_title_from
 }
 
 fn denial_reason_from_output(output: &str) -> Option<&str> {
+    if denial_title_from_output(Some(output)) == Some("Denied by you") {
+        return after_ci(output, "the user said:");
+    }
     if let Some(reason) = after_ci(output, "hook error: ") {
         return Some(reason);
     }
@@ -102,9 +106,6 @@ fn denial_reason_from_output(output: &str) -> Option<&str> {
     }
     if let Some(reason) = after_ci(output, "the user said:") {
         return Some(reason);
-    }
-    if denial_title_from_output(Some(output)) == Some("Denied by you") {
-        return None;
     }
     script_error_reason(output).or_else(|| first_non_empty_line(output))
 }
@@ -225,7 +226,14 @@ fn has_error_term(words: &[ErrorWord<'_>]) -> bool {
             && ((index > 0 && words[index - 1].text == "0")
                 || (index + 1 < words.len()
                     && words[index + 1].text == "0"
-                    && matches!(words[index + 1].separator_before.trim(), ":" | "=")));
+                    && matches!(
+                        words[index + 1]
+                            .separator_before
+                            .trim_matches(|character: char| {
+                                character.is_whitespace() || matches!(character, '\"' | '\'' | '`')
+                            }),
+                        ":" | "="
+                    )));
         !is_zero_count
             && (matches!(
                 lower.as_str(),
@@ -414,6 +422,17 @@ mod tests {
                 fixture completed"#}.trim_end().to_string()),
         }
     )]
+    #[case::quoted_zero_failed_count_is_ignored(
+        Some(indoc! {r#"{"passed": 3, "failed": 0}
+            fixture connection refused"#}),
+        None,
+        ToolFailure::Failed {
+            title: "Failed".to_string(),
+            reason: Some("fixture connection refused".to_string()),
+            output: Some(indoc! {r#"{"passed": 3, "failed": 0}
+                fixture connection refused"#}.trim_end().to_string()),
+        }
+    )]
     #[case::nonzero_error_count_is_detected(
         Some("10 errors"),
         None,
@@ -531,6 +550,15 @@ mod tests {
         ToolFailure::Denied {
             title: "Denied by you".to_string(),
             reason: Some("Please inspect the fixture first.".to_string()),
+        }
+    )]
+    #[case::user_reason_mentions_a_hook(
+        Some("user-rejected"),
+        Some(indoc! {r#"The user doesn't want to proceed with this tool use. The tool use was rejected. To tell you how to proceed, the user said:
+            Fix the PreToolUse hook first."#}),
+        ToolFailure::Denied {
+            title: "Denied by you".to_string(),
+            reason: Some("Fix the PreToolUse hook first.".to_string()),
         }
     )]
     #[case::codex_hook(
