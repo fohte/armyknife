@@ -27,9 +27,9 @@ impl StateSource for LiveSource {
         &self,
         queries: &[PrNumberQuery],
     ) -> Result<HashMap<PrNumberQuery, Option<IssueOrPrProgress>>> {
-        Ok(GitHubClient::get()?
+        GitHubClient::get()?
             .get_issue_or_pr_progress_batch(queries)
-            .await?)
+            .await
     }
 
     async fn tq_task_status(&self, number: u64) -> Result<Option<String>> {
