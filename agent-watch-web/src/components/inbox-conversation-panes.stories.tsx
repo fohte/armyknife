@@ -48,6 +48,17 @@ const inboxProps = {
   onCloseDone: () => undefined,
 }
 
+const actionsHandler = (message: boolean) =>
+  http.get('/api/sessions/:sessionId/actions', () =>
+    HttpResponse.json({
+      message,
+      answerQuestion: false,
+      interrupt: false,
+      openInTerminal: true,
+      rewind: false,
+    }),
+  )
+
 const meta = {
   component: InboxConversationPanes,
   args: {
@@ -77,68 +88,63 @@ const meta = {
   ],
   parameters: {
     msw: {
-      handlers: [
-        http.get('/api/sessions/:sessionId/messages', () =>
-          HttpResponse.json({
-            messages: [
-              {
-                type: 'assistant',
-                text: 'The retry policy is ready for review.',
-              },
-            ],
-            backgroundTasks: [],
-            start: 0,
-            total: 1,
-            hasUnansweredProposal: false,
-            activeQuestionIndex: null,
-          }),
-        ),
-        http.get('/api/sessions/:sessionId/actions', () =>
-          HttpResponse.json({
-            message: false,
-            answerQuestion: false,
-            interrupt: false,
-            openInTerminal: true,
-            rewind: false,
-          }),
-        ),
-        http.get('/api/sessions/:sessionId/work-type', () =>
-          HttpResponse.json({
-            status: {
-              session_id: 'sample-session',
-              engine: 'claude',
-              work_type: null,
-              pinned: false,
-              persistent: null,
-              current_skill_path: null,
-              current_skill_version: null,
-              version_in_context: null,
-              context_skill_name: null,
-              injected_at: null,
-              delivery_next_part: null,
-              delivery_parts: null,
-              error: null,
-              status: 'not_persistent',
-            },
-            workTypes: [],
-            skillModifiedAt: null,
-          }),
-        ),
-        http.get(
-          '/api/sessions/:sessionId/messages/events',
-          () =>
-            new HttpResponse(
-              new ReadableStream({
-                start(controller) {
-                  controller.enqueue(
-                    new TextEncoder().encode(': connected\n\n'),
-                  )
+      // Keyed so that a story can override a single handler.
+      handlers: {
+        actions: actionsHandler(false),
+        others: [
+          http.get('/api/sessions/:sessionId/messages', () =>
+            HttpResponse.json({
+              messages: [
+                {
+                  type: 'assistant',
+                  text: 'The retry policy is ready for review.',
                 },
-              }),
-              { headers: { 'Content-Type': 'text/event-stream' } },
-            ),
-        ),
-      ],
+              ],
+              backgroundTasks: [],
+              start: 0,
+              total: 1,
+              hasUnansweredProposal: false,
+              activeQuestionIndex: null,
+            }),
+          ),
+          http.get('/api/sessions/:sessionId/work-type', () =>
+            HttpResponse.json({
+              status: {
+                session_id: 'sample-session',
+                engine: 'claude',
+                work_type: null,
+                pinned: false,
+                persistent: null,
+                current_skill_path: null,
+                current_skill_version: null,
+                version_in_context: null,
+                context_skill_name: null,
+                injected_at: null,
+                delivery_next_part: null,
+                delivery_parts: null,
+                error: null,
+                status: 'not_persistent',
+              },
+              workTypes: [],
+              skillModifiedAt: null,
+            }),
+          ),
+          http.get(
+            '/api/sessions/:sessionId/messages/events',
+            () =>
+              new HttpResponse(
+                new ReadableStream({
+                  start(controller) {
+                    controller.enqueue(
+                      new TextEncoder().encode(': connected\n\n'),
+                    )
+                  },
+                }),
+                { headers: { 'Content-Type': 'text/event-stream' } },
+              ),
+          ),
+        ],
+      },
     },
   },
 } satisfies Meta<typeof InboxConversationPanes>
@@ -171,6 +177,9 @@ export const NarrowDesktopOverlaysTheSessionInfo: Story = {
       </div>
     ),
   ],
+  // An ended session replaces the composer once `/actions` answers, which would
+  // leave the narrow composer out of the overflow check.
+  parameters: { msw: { handlers: { actions: actionsHandler(true) } } },
 }
 
 export const DoneSessionCanBeClosed: Story = {
