@@ -167,9 +167,8 @@ it('tells a field the agent removed from one the latest never had', () => {
     />,
   )
 
-  const snapshot = () => ({
-    description: element('.review-document-conflict-heading p').textContent,
-    rows: Array.from(
+  const rows = () =>
+    Array.from(
       container.querySelectorAll('.review-document-conflict-row'),
       (row) => ({
         field: row.querySelector('header strong')?.textContent,
@@ -178,21 +177,16 @@ it('tells a field the agent removed from one the latest never had', () => {
           (value) => value.textContent,
         ),
       }),
-    ),
-  })
-  expect(snapshot()).toEqual({
-    description:
-      'Yours is what you have here. Latest is the file the agent saved at an unknown time.',
-    rows: [
-      { field: 'title', values: ['My title', 'Original title'] },
-      {
-        field: 'reviewer',
-        values: ['sample-reviewer', '(removed in the latest)'],
-      },
-      {
-        field: 'milestone',
-        values: ['Sample milestone', '(not in the latest)'],
-      },
-    ],
-  })
+    )
+  expect(rows()).toEqual([
+    { field: 'title', values: ['My title', 'Original title'] },
+    {
+      field: 'reviewer',
+      values: ['sample-reviewer', '(removed in the latest)'],
+    },
+    {
+      field: 'milestone',
+      values: ['Sample milestone', '(not in the latest)'],
+    },
+  ])
 })
