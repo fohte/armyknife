@@ -22,7 +22,7 @@ function pullRequest(
   }
 }
 
-function waitingSession(id: string, target: UntilDoneTarget): Session {
+function waitingSession(id: string, targets: UntilDoneTarget[]): Session {
   return {
     id,
     workType: null,
@@ -39,14 +39,14 @@ function waitingSession(id: string, target: UntilDoneTarget): Session {
     parent: null,
     ancestorSessionIds: [],
     pullRequest: null,
-    untilDone: { waiting: true, targets: [target] },
+    untilDone: { waiting: true, targets },
   }
 }
 
-function renderGroups(targets: readonly UntilDoneTarget[]) {
+function renderGroups(targetsBySession: readonly UntilDoneTarget[][]) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  const sessions = targets.map((target, index) =>
-    waitingSession(`sample-session-${String(index)}`, target),
+  const sessions = targetsBySession.map((targets, index) =>
+    waitingSession(`sample-session-${String(index)}`, targets),
   )
   const container = document.createElement('div')
   const root = createRoot(container)
@@ -85,9 +85,22 @@ it.each([
   {
     name: 'splits an approval wait from a merge wait on one pull request',
     targets: [
-      pullRequest('upload-service', 'approved'),
-      pullRequest('upload-service', 'merged'),
-      pullRequest('upload-service'),
+      [pullRequest('upload-service', 'approved')],
+      [pullRequest('upload-service', 'merged')],
+      [pullRequest('upload-service')],
+    ],
+    expected: [
+      { reference: 'PR #731', state: 'Waiting for approval' },
+      { reference: 'PR #731', state: 'Waiting' },
+    ],
+  },
+  {
+    name: 'lists a session that waits for both in both groups',
+    targets: [
+      [
+        pullRequest('upload-service', 'approved'),
+        pullRequest('upload-service', 'merged'),
+      ],
     ],
     expected: [
       { reference: 'PR #731', state: 'Waiting for approval' },
@@ -97,8 +110,8 @@ it.each([
   {
     name: 'names the repository of pull requests that share a number',
     targets: [
-      pullRequest('upload-service', 'approved'),
-      pullRequest('billing-service'),
+      [pullRequest('upload-service', 'approved')],
+      [pullRequest('billing-service')],
     ],
     expected: [
       {

@@ -74,6 +74,9 @@ export function WaitConditionSelect({
         ref={triggerRef}
         type="button"
         onClick={() => {
+          // Closing unmounts the focused option, which would drop the focus out
+          // of the dialog and its key handling.
+          triggerRef.current?.focus()
           setOpen(!open)
         }}
       >

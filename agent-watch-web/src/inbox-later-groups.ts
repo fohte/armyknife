@@ -7,8 +7,6 @@ export type LaterGroupData = {
   sessions: Session[]
 }
 
-// Waiting for the approval of a pull request is a group apart from waiting for
-// its merge.
 function laterGroupId(target: UntilDoneTarget) {
   return target.condition === 'approved' ? `${target.id}#approved` : target.id
 }

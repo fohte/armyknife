@@ -216,8 +216,8 @@ export function WaitPalette({
             event.shiftKey &&
             event.target === searchRef.current
           ) {
-            // The chips come before the search field, so the browser order
-            // would not reach the summary.
+            // Shortcut to the summary: forward Tab passes every candidate
+            // first, and Shift+Tab would otherwise go to the chips.
             const condition = dialogRef.current?.querySelector<HTMLElement>(
               '.wait-condition-trigger',
             )

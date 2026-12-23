@@ -180,6 +180,18 @@ it('waits for a merge again after a pull request is picked again', async () => {
   })
 })
 
+it('keeps the focus in the dialog when the trigger closes the menu', async () => {
+  await userEvent.click(row(firstUrl))
+  await userEvent.click(trigger())
+  await userEvent.click(trigger())
+
+  expect(focus()).toEqual({
+    focused: 'Wait until PR #821 is merged',
+    menuOpen: false,
+    cancels: 0,
+  })
+})
+
 it('changes and submits the condition from the keyboard', async () => {
   await userEvent.click(row(firstUrl))
   search().focus()
