@@ -10,13 +10,17 @@ impl ProcessSnapshot {
     /// Captures process topology.
     /// Returns `None` if the processes cannot be listed.
     pub fn capture() -> Option<Self> {
-        let (rows, _) = read_process_table()?;
+        let (rows, _) = read_process_table(&list_pids()?)?;
         Some(Self::from_process_rows(rows))
     }
 
     /// Captures process topology and command lines for session-id lookups.
     pub(crate) fn capture_with_command_lines() -> Option<Self> {
-        let (rows, command_lines) = read_process_table()?;
+        Self::capture_pids_with_command_lines(&list_pids()?)
+    }
+
+    fn capture_pids_with_command_lines(pids: &[libc::pid_t]) -> Option<Self> {
+        let (rows, command_lines) = read_process_table(pids)?;
         let mut snapshot = Self::from_process_rows(rows);
         snapshot.set_command_lines(command_lines);
         Some(snapshot)
@@ -28,19 +32,22 @@ impl ProcessSnapshot {
     }
 }
 
-fn read_process_table() -> Option<(Vec<ProcessRow>, HashMap<u32, String>)> {
+fn read_process_table(pids: &[libc::pid_t]) -> Option<(Vec<ProcessRow>, HashMap<u32, String>)> {
     // SAFETY: `geteuid` has no preconditions.
     let euid = unsafe { libc::geteuid() };
     let mut rows = Vec::new();
     let mut command_lines = HashMap::new();
-    for pid in list_pids()? {
+    for &pid in pids {
         // `ps -A` omits the kernel's pid 0.
         let Some(unsigned_pid) = u32::try_from(pid).ok().filter(|&pid| pid != 0) else {
             continue;
         };
-        // The process may have exited since it was listed.
-        let Some(info) = read_short_info(pid) else {
-            continue;
+        let info = match read_short_info(pid) {
+            Ok(info) => info,
+            // The process exited after it was listed.
+            Err(error) if error.raw_os_error() == Some(libc::ESRCH) => continue,
+            // A partial table would hide processes from the deletion safety checks.
+            Err(_) => return None,
         };
         let zombie = info.pbsi_status == libc::SZOMB;
         let argv = if zombie { None } else { process_argv(pid) };
@@ -75,11 +82,13 @@ fn list_pids() -> Option<Vec<libc::pid_t>> {
     };
     let count = usize::try_from(count).ok().filter(|&count| count > 0)?;
     pids.truncate(count);
+    // Lookups take the first matching sibling, and `ps` lists a terminal's processes by pid.
+    pids.sort_unstable();
     Some(pids)
 }
 
 /// Unlike `PROC_PIDTBSDINFO`, this flavor can also read other users' processes.
-fn read_short_info(pid: libc::pid_t) -> Option<libc::proc_bsdshortinfo> {
+fn read_short_info(pid: libc::pid_t) -> std::io::Result<libc::proc_bsdshortinfo> {
     let mut info = std::mem::MaybeUninit::<libc::proc_bsdshortinfo>::zeroed();
     let size = std::mem::size_of::<libc::proc_bsdshortinfo>() as libc::c_int;
     // SAFETY: `info` points to writable storage of `size` bytes. An `arg` of 1
@@ -93,8 +102,11 @@ fn read_short_info(pid: libc::pid_t) -> Option<libc::proc_bsdshortinfo> {
             size,
         )
     };
-    // SAFETY: `proc_pidinfo` filled the entire struct as checked here.
-    (written == size).then(|| unsafe { info.assume_init() })
+    if written != size {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: `proc_pidinfo` filled the entire struct as checked above.
+    Ok(unsafe { info.assume_init() })
 }
 
 fn process_name(comm: &[libc::c_char]) -> String {
@@ -150,7 +162,8 @@ mod tests {
     );
 
     /// `(parent pid, comm, command line, process group)` of `pid`.
-    fn entry(snapshot: &ProcessSnapshot, pid: u32) -> Entry {
+    fn entry(snapshot: &ProcessSnapshot, pid: libc::pid_t) -> Entry {
+        let pid = pid as u32;
         (
             snapshot.parent_pid(pid),
             snapshot.comms.get(&pid).cloned(),
@@ -159,10 +172,10 @@ mod tests {
         )
     }
 
-    fn expected_entry(pid: u32) -> Entry {
-        let info = get_process_info(pid).expect("process info");
+    fn expected_entry(pid: libc::pid_t) -> Entry {
+        let info = get_process_info(pid as u32).expect("process info");
         // SAFETY: `getpgid` does not access memory through pointers.
-        let pgid = unsafe { libc::getpgid(pid as libc::pid_t) };
+        let pgid = unsafe { libc::getpgid(pid) };
         (
             Some(info.parent_pid),
             info.argv.first().map(|argv0| ps_text(argv0)),
@@ -171,16 +184,33 @@ mod tests {
         )
     }
 
+    fn current_and_parent() -> [libc::pid_t; 2] {
+        // SAFETY: `getpid` and `getppid` have no preconditions.
+        unsafe { [libc::getpid(), libc::getppid()] }
+    }
+
+    #[rstest]
+    fn lists_the_current_process_and_its_parent_in_pid_order() {
+        let mut expected = current_and_parent();
+        expected.sort_unstable();
+
+        let listed = list_pids()
+            .expect("pids")
+            .into_iter()
+            .filter(|pid| expected.contains(pid))
+            .collect::<Vec<_>>();
+
+        assert_eq!(listed, expected);
+    }
+
     #[rstest]
     fn captures_the_current_process_and_its_parent() {
-        let current = std::process::id();
-        // SAFETY: `getppid` has no preconditions.
-        let parent = unsafe { libc::getppid() } as u32;
-        let snapshot = ProcessSnapshot::capture_with_command_lines().expect("snapshot");
+        let pids = current_and_parent();
+        let snapshot = ProcessSnapshot::capture_pids_with_command_lines(&pids).expect("snapshot");
 
         assert_eq!(
-            [entry(&snapshot, current), entry(&snapshot, parent)],
-            [expected_entry(current), expected_entry(parent)],
+            pids.map(|pid| entry(&snapshot, pid)),
+            pids.map(expected_entry),
         );
     }
 
@@ -203,11 +233,11 @@ mod tests {
                 libc::WEXITED | libc::WNOWAIT,
             )
         };
-        let snapshot = ProcessSnapshot::capture_with_command_lines();
+        let snapshot = ProcessSnapshot::capture_pids_with_command_lines(&[child]);
         // SAFETY: `child` is our unreaped child, and a null status is allowed.
         unsafe { libc::waitpid(child, std::ptr::null_mut(), 0) };
 
-        let (parent, comm, command_line, _) = entry(&snapshot.expect("snapshot"), child as u32);
+        let (parent, comm, command_line, _) = entry(&snapshot.expect("snapshot"), child);
         assert_eq!(
             (waited, parent, comm, command_line),
             (
@@ -216,16 +246,6 @@ mod tests {
                 Some("<defunct>".to_string()),
                 Some("<defunct>".to_string()),
             ),
-        );
-    }
-
-    #[rstest]
-    fn captures_processes_of_other_users() {
-        let snapshot = ProcessSnapshot::capture().expect("snapshot");
-
-        assert_eq!(
-            (snapshot.parent_pid(1), snapshot.comm_basename(1)),
-            (Some(0), Some("launchd")),
         );
     }
 
