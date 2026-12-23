@@ -445,8 +445,8 @@ it('keeps a command running after the sheet is closed', async () => {
   expect(seen).toEqual([null, '! echo first, ran'])
 })
 
-it('opens the frame of a command in a choice without choosing it', async () => {
-  const onAction = vi.fn(() => Promise.resolve(true))
+// A question with a command in its choice.
+function renderQuestion(onAction: () => Promise<boolean>) {
   mount(
     <MarkdownCommandContextProvider
       sessionId="sample-session"
@@ -484,11 +484,83 @@ it('opens the frame of a command in a choice without choosing it', async () => {
       })}
     </MarkdownCommandContextProvider>,
   )
+}
+
+it('opens the frame of a command in a choice without choosing it', async () => {
+  const onAction = vi.fn(() => Promise.resolve(true))
+  renderQuestion(onAction)
   await click('.command-code')
 
   const seen: unknown[] = []
   seen.push(frame(), onAction.mock.calls.length)
   expect(seen).toEqual(['in ~/src/exampleRunCopy', 0])
+})
+
+it('closes only the frame of a command in a question with Escape', async () => {
+  const onAction = vi.fn(() => Promise.resolve(true))
+  renderQuestion(onAction)
+  const seen: unknown[] = []
+  const see = () => seen.push([frame(), focused(), onAction.mock.calls.length])
+  act(() => {
+    command().focus()
+  })
+  await settle()
+  await press('{Escape}')
+  see()
+  await press('{Enter}')
+  see()
+  await press('{Escape}')
+  see()
+  // With the frame closed, the key skips the question as before.
+  await press('{Escape}')
+  seen.push(onAction.mock.calls.length)
+
+  const closed = [null, 'the command', 0]
+  expect(seen).toEqual([
+    closed,
+    ['in ~/src/exampleRunCopy', 'Run', 0],
+    closed,
+    1,
+  ])
+})
+
+it('leaves Escape to the page while the frame is only hovered open', async () => {
+  render()
+  await act(async () => userEvent.hover(command()))
+  await settle()
+  const reached: boolean[] = []
+  const listen = (event: KeyboardEvent) => {
+    reached.push(event.defaultPrevented)
+  }
+  window.addEventListener('keydown', listen)
+  await press('{Escape}')
+  window.removeEventListener('keydown', listen)
+
+  // It reaches the page, and nothing has taken it on the way.
+  expect(reached).toEqual([false])
+})
+
+it('leaves the directory empty when the frame is reopened and it cannot be read', async () => {
+  render()
+  const seen: unknown[] = []
+  await click('.command-code')
+  seen.push(frame())
+  await leave()
+  await settle()
+  previewResponse = () => json({ error: 'session has ended' }, 409)
+  await click('.command-code')
+  seen.push(frame())
+
+  expect(seen).toEqual(['in ~/src/exampleRunCopy', 'RunCopy'])
+})
+
+it('keeps the focus in the sheet when the count ends', async () => {
+  render([MESSAGE], true)
+  await click('.command-code')
+  await click('.command-frame-run')
+  await advance(3)
+
+  expect(focused()).toEqual('Copy')
 })
 
 it('keeps the width of a command in every state', () => {

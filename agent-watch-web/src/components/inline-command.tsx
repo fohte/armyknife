@@ -81,7 +81,11 @@ function RunnableCommand({ code, command, context }: RunnableCommandProps) {
       commands: [command],
       context,
       onCountEnd: (cancelHadFocus) => {
-        if (cancelHadFocus) triggerRef.current?.focus()
+        if (!cancelHadFocus) return
+        // The sheet of a phone keeps the focus inside, on whatever takes the
+        // place of Cancel.
+        if (isMobile) focusFrame.current = true
+        else triggerRef.current?.focus()
       },
       onShowOutput: close,
     },
@@ -96,6 +100,7 @@ function RunnableCommand({ code, command, context }: RunnableCommandProps) {
 
   useEffect(() => {
     if (!open) return
+    let current = true
     // The directory is left empty until the server answers, or if it cannot.
     preview(
       {
@@ -104,9 +109,15 @@ function RunnableCommand({ code, command, context }: RunnableCommandProps) {
         messageText: context.messageText,
         commands: [command],
       },
-      setCwd,
+      (answer) => {
+        if (current) setCwd(answer)
+      },
       () => undefined,
     )
+    return () => {
+      current = false
+      setCwd(null)
+    }
   }, [open])
 
   const held = hovered || focused || state.status === 'counting'
@@ -127,6 +138,7 @@ function RunnableCommand({ code, command, context }: RunnableCommandProps) {
     [],
   )
 
+  // A new function on every render, so that React calls it after each one.
   const setFrame = (frame: HTMLDivElement | null) => {
     frameRef.current = frame
     if (frame === null || !focusFrame.current) return
@@ -208,7 +220,15 @@ function RunnableCommand({ code, command, context }: RunnableCommandProps) {
           {frame}
         </MobileSheet>
       ) : (
-        <Tooltip.Root open>
+        <Tooltip.Root
+          open
+          // Only the handlers here close it. Without this, Escape would be taken
+          // from the rest of the page while the frame is just hovered open.
+          onOpenChange={(_, details) => {
+            details.cancel()
+            details.allowPropagation()
+          }}
+        >
           <Tooltip.Portal container={dialog}>
             <Tooltip.Positioner
               className="command-popover"

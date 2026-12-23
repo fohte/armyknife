@@ -9685,8 +9685,9 @@ it.each([
   },
 )
 
-it('runs a descendant to-do command in its owning session', async () => {
-  const markdown = 'Check `! printf child-only`.'
+// Opens a to-do of a child session in the pending cards of its parent, and
+// returns the requests made and the command in the to-do.
+async function openDescendantTodo(markdown: string) {
   const childTodo: PendingCard = {
     sessionId: 'child-session',
     sessionTitle: 'Update retry strategy',
@@ -9753,14 +9754,53 @@ it('runs a descendant to-do command in its owning session', async () => {
   })
   await openPendingCards()
 
-  const runButton = requireElement(
+  const commandButton = requireElement(
     (await waitForState(() =>
       Boolean(container.querySelector('.chat-todo-detail button')),
     ))
       ? container.querySelector<HTMLButtonElement>('.chat-todo-detail button')
       : null,
   )
-  await runMessageCommand(runButton)
+  return { requests, commandButton }
+}
+
+it('closes only the frame of a command in a pending card with Escape', async () => {
+  const { commandButton } = await openDescendantTodo(
+    'Check `! printf child-only`.',
+  )
+  const shown = () => ({
+    card: container.querySelector('.chat-todo-detail') !== null,
+    frame: document.querySelector('.command-frame') !== null,
+    focus: document.activeElement?.textContent,
+  })
+  const press = (key: string) => act(async () => userEvent.keyboard(key))
+  const seen: unknown[] = []
+  act(() => {
+    commandButton.focus()
+  })
+  await press('{Escape}')
+  seen.push(shown())
+  await press('{Enter}')
+  seen.push(shown())
+  await press('{Escape}')
+  seen.push(shown())
+  // With the frame closed, the key is the list's again.
+  await press('{Escape}')
+  seen.push(shown().card)
+
+  const closed = { card: true, frame: false, focus: '! printf child-only' }
+  expect(seen).toEqual([
+    closed,
+    { card: true, frame: true, focus: 'Run' },
+    closed,
+    false,
+  ])
+})
+
+it('runs a descendant to-do command in its owning session', async () => {
+  const markdown = 'Check `! printf child-only`.'
+  const { requests, commandButton } = await openDescendantTodo(markdown)
+  await runMessageCommand(commandButton)
   const commandRequestsSent = await waitForState(
     () => requests.filter(({ url }) => url.includes('/commands/')).length === 4,
   )
