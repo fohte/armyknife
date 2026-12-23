@@ -57,7 +57,12 @@ const viewport = (Story: ComponentType) => (
   <div
     className="session-review-panel"
     data-size="desktop"
-    style={{ width: '640px', minHeight: '120px', display: 'flex' }}
+    style={{
+      width: '640px',
+      minHeight: '120px',
+      display: 'flex',
+      flexDirection: 'column',
+    }}
   >
     <Story />
   </div>

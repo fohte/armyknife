@@ -994,12 +994,19 @@ ${reply}`}
     new Promise((resolve) => window.requestAnimationFrame(resolve))
   const scroller = queryRequiredElement('.review-document-editor .cm-scroller')
   const preview = queryRequiredElement('.review-document-preview-column')
+  // CodeMirror shifts scrollTop when its first measure replaces estimated line
+  // heights, so scroll only after that frame
+  await act(async () => {
+    await nextFrame()
+    await nextFrame()
+  })
   await act(async () => {
     scroller.scrollTop = 200
     await nextFrame()
     await nextFrame()
   })
   const previewScrollTop = preview.scrollTop
+  const scrollTopBeforeClick = Math.round(scroller.scrollTop)
   await act(async () => {
     await userEvent.click(
       queryRequiredElement(
@@ -1012,6 +1019,7 @@ ${reply}`}
 
   const snapshot = () => ({
     previewScrollTop,
+    editorWasScrolled: scrollTopBeforeClick > 0,
     editorScrollTop: Math.round(scroller.scrollTop),
     resolveLine: EditorView.findFromDOM(
       queryRequiredElement('.review-document-editor .cm-content'),
@@ -1020,7 +1028,8 @@ ${reply}`}
 
   expect(snapshot()).toEqual({
     previewScrollTop: 0,
-    editorScrollTop: 200,
+    editorWasScrolled: true,
+    editorScrollTop: scrollTopBeforeClick,
     resolveLine: '- [x] resolve',
   })
 })
