@@ -16706,6 +16706,72 @@ it('closes only the session info on Escape while the pending list is open', asyn
   })
 })
 
+it('does not leave the session info shown after ⌘. in a full screen web UI', () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(() => new Promise<Response>(() => undefined)),
+  )
+  const webUi = {
+    name: 'Canvas editor',
+    url: 'http://localhost:43123/studio/',
+  }
+  function SessionInfoHarness() {
+    const [sessionInfoOpen, setSessionInfoOpen] = useState(false)
+    const toggle = () => {
+      setSessionInfoOpen((open) => !open)
+    }
+    return (
+      <>
+        <ConversationPane
+          session={{ ...session, webUis: [webUi] }}
+          shouldSkipSessionTreeFetch
+          initialSessionTree={[]}
+          refreshKey={0}
+          sessionTreeRefreshKey={0}
+          onSelectSession={() => undefined}
+          sessionInfoOpen={sessionInfoOpen}
+          onToggleSessionInfo={toggle}
+        />
+        {/* Stands in for the ⌘. shortcut. */}
+        <button type="button" aria-label="Shortcut" onClick={toggle} />
+      </>
+    )
+  }
+  const click = (selector: string) => {
+    act(() => {
+      requireElement(container.querySelector<HTMLElement>(selector)).click()
+    })
+  }
+  const state = () => ({
+    fullScreen:
+      container.querySelector('.web-ui-pane[data-full-screen]') !== null,
+    column: container.querySelector('.session-info') !== null,
+  })
+  root = createRoot(container)
+  act(() => root?.render(<SessionInfoHarness />))
+  act(() => {
+    requireElement(
+      [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+        (tab) => tab.textContent.includes(webUi.name),
+      ) ?? null,
+    ).click()
+  })
+  click('button[aria-label="Full screen"]')
+
+  click('[aria-label="Shortcut"]')
+  const pressed = state()
+  click('button[aria-label="Exit full screen"]')
+  const exited = state()
+  click('[aria-label="Shortcut"]')
+
+  const snapshot = () => ({ pressed, exited, pressedAgain: state() })
+  expect(snapshot()).toEqual({
+    pressed: { fullScreen: true, column: false },
+    exited: { fullScreen: false, column: false },
+    pressedAgain: { fullScreen: false, column: true },
+  })
+})
+
 it('keeps conversation DOM connected while toggling the session info', async () => {
   const jsonResponse = (body: unknown) =>
     new Response(JSON.stringify(body), {
