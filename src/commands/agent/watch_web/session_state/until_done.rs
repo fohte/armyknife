@@ -165,6 +165,9 @@ pub(super) async fn set_later(
                     tracing::warn!(%error, session_id = %id, "failed to resolve an already-stopped AskUserQuestion");
                     LaterError::new(StatusCode::BAD_GATEWAY)
                 })?;
+            // Registering again moves the time changes requested are counted from.
+            save_later_after_until_done(state, id, &task.id, &targets, fresh_primary.updated_at)
+                .map_err(LaterError::from)?;
             super::clear_until_done_needs_action(state, id).map_err(LaterError::from)?;
             return Ok(StatusCode::NO_CONTENT);
         }

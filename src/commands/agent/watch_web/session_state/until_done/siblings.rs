@@ -186,6 +186,9 @@ async fn stop_sibling_session(
             tracing::warn!(%error, session_id = %id, "failed to resolve a sibling AskUserQuestion after its Later stop was delivered");
             return Err(LaterError::new(StatusCode::BAD_GATEWAY));
         }
+        // Registering again moves the time changes requested are counted from.
+        save_later_after_until_done(state, id, task_id, targets, session.updated_at)
+            .map_err(LaterError::from)?;
         super::super::clear_until_done_needs_action(state, id).map_err(LaterError::from)?;
         return Ok(());
     }
