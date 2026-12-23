@@ -31,7 +31,7 @@
   opacity: 0.55;
 }
 
-button.session-tasks-panel-completed-toggle {
+button.session-info-row.session-tasks-panel-completed-toggle {
   padding-left: var(--info-indent, 17px);
   color: var(--aw-text-muted);
 }
