@@ -113,7 +113,7 @@ pub(crate) use until_done::{
 pub(crate) use watch_web_reader::{IncompleteAgentTodo, WatchWebReadStore};
 pub(crate) use web_state::WatchWebSessionState;
 pub(crate) use web_state::{
-    cancel_watch_web_restart_when_idle, mark_latest_model_update_resumed,
+    cancel_watch_web_restart_when_idle, has_latest_model_update, mark_latest_model_update_resumed,
     pending_watch_web_restart_when_idle_session_ids, request_latest_model_update,
     set_watch_web_compacting, set_watch_web_restart_when_idle, watch_web_restart_when_idle,
 };

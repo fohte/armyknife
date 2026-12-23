@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use anyhow::Result;
+use rusqlite::OptionalExtension;
 
 use super::super::{SessionLock, open_connection, validate_session_id};
 
@@ -19,18 +20,30 @@ pub(crate) fn request_latest_model_update(sessions_dir: &Path, session_id: &str)
     })
 }
 
-/// Returns false when no update is asked for.
+pub(crate) fn has_latest_model_update(sessions_dir: &Path, session_id: &str) -> Result<bool> {
+    validate_session_id(session_id)?;
+    let found = open_connection(sessions_dir)?
+        .query_row(
+            "SELECT 1 FROM watch_web_session_state
+             WHERE session_id = ?1 AND latest_model_update IS NOT NULL",
+            [session_id],
+            |_| Ok(()),
+        )
+        .optional()?;
+    Ok(found.is_some())
+}
+
 pub(crate) fn mark_latest_model_update_resumed(
     sessions_dir: &Path,
     session_id: &str,
-) -> Result<bool> {
+) -> Result<()> {
     validate_session_id(session_id)?;
-    let changed = open_connection(sessions_dir)?.execute(
+    open_connection(sessions_dir)?.execute(
         "UPDATE watch_web_session_state SET latest_model_update = 'resumed'
          WHERE session_id = ?1 AND latest_model_update IS NOT NULL",
         [session_id],
     )?;
-    Ok(changed > 0)
+    Ok(())
 }
 
 impl SessionLock {

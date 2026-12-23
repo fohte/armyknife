@@ -9,7 +9,7 @@ use super::{increment_revision, open_connection};
 mod latest_model_update;
 mod restart_when_idle;
 pub(crate) use latest_model_update::{
-    mark_latest_model_update_resumed, request_latest_model_update,
+    has_latest_model_update, mark_latest_model_update_resumed, request_latest_model_update,
 };
 pub(crate) use restart_when_idle::{
     cancel_watch_web_restart_when_idle, pending_watch_web_restart_when_idle_session_ids,

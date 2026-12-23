@@ -57,7 +57,7 @@ pub(crate) use database::{
     WatchWebUntilDoneWait,
 };
 pub(crate) use database::{
-    cancel_watch_web_restart_when_idle, mark_latest_model_update_resumed,
+    cancel_watch_web_restart_when_idle, has_latest_model_update, mark_latest_model_update_resumed,
     request_latest_model_update,
 };
 pub(crate) use database::{
