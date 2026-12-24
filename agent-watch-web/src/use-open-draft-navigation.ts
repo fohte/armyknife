@@ -26,8 +26,8 @@ export function useOpenDraftNavigation({
     const session = sessions.find(({ id }) => id === action.sessionId)
     if (session === undefined) return
     const documentId = action.reviewDocumentId
-    // A request for a closed draft would stay pending and switch the tab once
-    // another draft opens.
+    // Asking for a closed draft would show another one, or, with none left,
+    // stay pending until the next draft opens.
     setSessionTabRequest(
       documentId !== undefined &&
         session.reviewDocumentIds?.includes(documentId) === true

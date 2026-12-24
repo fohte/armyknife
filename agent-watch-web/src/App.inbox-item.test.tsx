@@ -953,8 +953,21 @@ it('opens only the conversation once the refused draft has closed', async () => 
     session('b', [1]),
   ])
 
-  expect(opened).toEqual('session-view-tab-conversation')
-  expect(selectedTab()).toEqual('session-view-tab-conversation')
+  const actual = () => ({ opened, afterNextDraft: selectedTab() })
+  expect(actual()).toEqual({
+    opened: 'session-view-tab-conversation',
+    afterNextDraft: 'session-view-tab-conversation',
+  })
+})
+
+it('does not return to the refused draft again after opening it', async () => {
+  await refuseSecondDraft('Create PR')
+  await openDraftFrom('.async-action-toast-stack')
+  await draftTitleBox('My title')
+  await leaveForSession('Check b 1')
+  await publish([twoDraftSession(['second-draft']), session('b', [1])])
+
+  expect(text('.conversation-pane h1')).toEqual('Session b')
 })
 
 it('stays where it is when the refused session is gone', async () => {
