@@ -431,8 +431,13 @@ it('follows the end of the output until it is scrolled up', async () => {
   const atEnd = () =>
     frame.scrollHeight - frame.scrollTop - frame.clientHeight <= 1
   const scrollTo = async (top: number) => {
-    frame.scrollTop = top
-    await flush()
+    const scrolled = new Promise((resolve) => {
+      frame.addEventListener('scroll', resolve, { once: true })
+    })
+    await act(async () => {
+      frame.scrollTop = top
+      await scrolled
+    })
   }
   frame.focus()
   const seen: unknown[] = [document.activeElement === frame, atEnd()]
