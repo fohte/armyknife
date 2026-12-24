@@ -211,6 +211,7 @@ async fn completed_watch_web_issue_actions_are_not_pushed_again(
         None,
     )
     .await
+    .map(drop)
     .map_err(|error| error.to_string());
     let writes = mutation_requests(&mock).await;
 
@@ -256,6 +257,7 @@ async fn completed_watch_web_issue_action_advances_converged_issue_snapshot(test
     let client = mock.client();
     let first_result = run_with_context(&make_args(false, false, false), &context, &client, None)
         .await
+        .map(drop)
         .map_err(|error| error.to_string());
     let base_title_after_convergence = storage
         .read_base_issue()
@@ -276,6 +278,7 @@ async fn completed_watch_web_issue_action_advances_converged_issue_snapshot(test
     repo.issue(123).get().await;
     let second_result = run_with_context(&make_args(false, false, false), &context, &client, None)
         .await
+        .map(drop)
         .map_err(|error| error.to_string());
     let writes = mutation_requests(&mock).await;
 
@@ -1212,7 +1215,7 @@ async fn test_review_comment_push_refreshes_its_baseline_for_a_later_edit(test_d
             ),
         ),
         (
-            Ok(()),
+            Ok("https://github.com/owner/repo/issues/123#issuecomment-12345".to_string()),
             Some(vec![CommentSnapshot {
                 id: "IC_abc".to_string(),
                 body: "Published".to_string(),
@@ -1282,7 +1285,7 @@ async fn test_review_new_comment_push_records_the_published_comment(test_dir: Te
                 .exists(),
         ),
         (
-            Ok(()),
+            Ok("https://github.com/owner/repo/issues/123#issuecomment-99999".to_string()),
             Some(vec![CommentSnapshot {
                 id: "IC_new_comment".to_string(),
                 body: "New comment".to_string(),
@@ -1357,6 +1360,7 @@ async fn retry_after_reloading_adopts_a_posted_comment(
                 None,
             )
             .await
+            .map(drop)
             .map_err(|error| error.to_string()),
         )
     };
@@ -1379,7 +1383,7 @@ async fn retry_after_reloading_adopts_a_posted_comment(
             storage.read_base_comments().unwrap(),
         ),
         (
-            Ok(()),
+            Ok("https://github.com/owner/repo/issues/123#issuecomment-99999".to_owned()),
             (!use_watch_web_scope).then_some(Ok(())),
             Vec::new(),
             false,
@@ -1517,7 +1521,7 @@ async fn retry_after_a_lost_comment_response_adopts_the_post_without_reposting(
                     .with_timezone(&chrono::Utc),
                 body: "New comment".to_owned(),
             }),
-            Ok(()),
+            Ok("https://github.com/owner/repo/issues/123#issuecomment-99999".to_owned()),
             1,
             false,
             false,
@@ -1561,6 +1565,7 @@ async fn retry_posts_a_comment_when_the_previous_attempt_is_not_remote(test_dir:
         None,
     )
     .await
+    .map(drop)
     .map_err(|error| error.to_string());
     let posts = mutation_requests(&mock).await;
 
@@ -1871,5 +1876,63 @@ async fn test_rejects_new_issue_path() {
     assert_eq!(
         err.to_string(),
         "run_with_client_and_storage does not support new issue creation"
+    );
+}
+
+#[rstest]
+#[case::updated_issue_body(
+    "issue.md",
+    |path| ReviewDocumentPushScope::IssueBody { path },
+    ("PATCH", "/repos/owner/repo/issues/123"),
+)]
+#[case::posted_comment_not_returned_by_github(
+    "comments/new_unlisted.md",
+    |path| ReviewDocumentPushScope::Comment { path },
+    ("POST", "/repos/owner/repo/issues/123/comments"),
+)]
+#[tokio::test]
+async fn review_push_without_an_identified_comment_returns_the_issue_url(
+    test_dir: TempDir,
+    #[case] document: &str,
+    #[case] scope: fn(PathBuf) -> ReviewDocumentPushScope,
+    #[case] write: (&str, &str),
+) {
+    let (mock, storage) = TestSetup::new(test_dir.path())
+        .local_body("Local")
+        .remote_body("Remote")
+        .build()
+        .await;
+    storage.save_base_comments(&[]).unwrap();
+    setup_local_comment(test_dir.path(), "new_unlisted.md", "New comment");
+    let document_path = storage.dir().join(document);
+    approve_file(&document_path);
+    let repo = mock.repo("owner", "repo");
+    repo.issue(123).update().await;
+    repo.issue(123).get().await;
+    repo.issue(123).create_comment().await;
+    let context = IssueContext {
+        owner: "owner".to_owned(),
+        repo_name: "repo".to_owned(),
+        issue_number: 123,
+        storage,
+        current_user: "testuser".to_owned(),
+    };
+
+    let result = run_with_context(
+        &make_args(false, false, false),
+        &context,
+        &mock.client(),
+        Some(scope(document_path)),
+    )
+    .await
+    .map_err(|error| error.to_string());
+    let writes = mutation_requests(&mock).await;
+
+    assert_eq!(
+        (result, writes),
+        (
+            Ok("https://github.com/owner/repo/issues/123".to_owned()),
+            vec![(write.0.to_owned(), write.1.to_owned())],
+        ),
     );
 }

@@ -24,6 +24,13 @@ pub(super) fn attempt_path_for_storage(
         .join(format!("{filename}.post-attempt"))
 }
 
+fn comment_url(ctx: &IssueContext, database_id: i64) -> String {
+    format!(
+        "https://github.com/{}/{}/issues/{}#issuecomment-{database_id}",
+        ctx.owner, ctx.repo_name, ctx.issue_number
+    )
+}
+
 pub(super) fn find_posted_comment<'a>(
     body: &str,
     remote_comments: &'a [Comment],
@@ -75,10 +82,7 @@ pub(super) fn load_attempts(
                 if !dry_run {
                     post_attempt::remove(&path)?;
                 }
-                let url = format!(
-                    "https://github.com/{}/{}/issues/{}#issuecomment-{}",
-                    ctx.owner, ctx.repo_name, ctx.issue_number, posted.database_id
-                );
+                let url = comment_url(ctx, posted.database_id);
                 anyhow::bail!(
                     "The previous comment was already posted ({url}), but its draft has changed. Run 'a gh issue-agent pull {} -R {}/{}', move the desired edits into the fetched numbered comment file, and delete the new_*.md draft to continue editing it. Run this command again without pulling to post a separate comment.",
                     ctx.issue_number,
@@ -135,7 +139,7 @@ pub(super) async fn reconcile(
     changeset: &ChangeSet<'_>,
     attempts: &HashMap<String, PostAttempt>,
     selected_path: Option<&Path>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Option<String>> {
     let new_remote_comments = client
         .get_comments(&ctx.owner, &ctx.repo_name, ctx.issue_number)
         .await?;
@@ -173,6 +177,9 @@ pub(super) async fn reconcile(
     } else {
         ctx.storage.save_comments(&new_remote_comments)?;
     }
+    let mut url = posted_comments
+        .first()
+        .map(|(_, comment)| comment_url(ctx, comment.database_id));
     remove_posted_drafts(
         ctx,
         &posted_comments
@@ -202,7 +209,8 @@ pub(super) async fn reconcile(
                 .join(&local_comment.filename),
             content,
         )?;
+        url = Some(comment_url(ctx, remote_comment.database_id));
     }
 
-    Ok(())
+    Ok(url)
 }

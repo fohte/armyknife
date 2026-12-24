@@ -10,6 +10,9 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
 
+mod run_action;
+pub(super) use run_action::run_action;
+
 use super::approved_document::{approved_document_hash, snapshot_approved_document};
 use super::metadata::{ReviewDocumentKind, ReviewDocumentTarget};
 use super::related_issue_titles::IssueTitleLookup;
@@ -22,8 +25,8 @@ use crate::commands::agent::types::Session;
 use crate::commands::ai::pr_draft::{ExpectedPullRequestTarget, ExpectedPullRequestTargetMismatch};
 pub(super) use crate::shared::human_in_the_loop::ReviewDocumentAction;
 use crate::shared::human_in_the_loop::{
-    LockGuard, ReviewDocumentActionResult, ReviewDocumentMarker, clear_action_result,
-    document_hash, save_action_result,
+    LockGuard, ReviewDocumentActionOutcome, ReviewDocumentActionResult, ReviewDocumentMarker,
+    clear_action_result, document_hash, save_action_result,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,13 +49,16 @@ pub(super) struct ActionRecord {
     status: ActionStatus,
     revision: String,
     document_hash: String,
+    /// Set once the action succeeds, to answer a repeated request.
+    url: Option<String>,
 }
+
+type ActionFuture =
+    Pin<Box<dyn Future<Output = anyhow::Result<ReviewDocumentActionOutcome>> + Send>>;
 
 pub(super) type ActionExecutor = Arc<
     // The first argument is the ID of the session that owns the draft.
-    dyn Fn(String, ActionRecord) -> Pin<Box<dyn Future<Output = anyhow::Result<String>> + Send>>
-        + Send
-        + Sync,
+    dyn Fn(String, ActionRecord) -> ActionFuture + Send + Sync,
 >;
 
 #[derive(Deserialize)]
@@ -76,6 +82,8 @@ pub(super) struct ReviewDocumentActionResponse {
     error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     retryable: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
 }
 
 #[derive(Debug)]
@@ -158,6 +166,7 @@ pub(super) async fn execute_review_document(
                             .to_string(),
                     ),
                     retryable: Some(false),
+                    url: None,
                 }));
             }
             if !starts_new_review
@@ -171,6 +180,7 @@ pub(super) async fn execute_review_document(
                     revision: record.revision,
                     error: None,
                     retryable: None,
+                    url: record.url,
                 }));
             }
             if starts_new_review {
@@ -207,6 +217,7 @@ pub(super) async fn execute_review_document(
                     status: ActionStatus::Running,
                     revision: saved_revision.clone(),
                     document_hash,
+                    url: None,
                 };
                 (updated, saved_revision)
             } else {
@@ -284,6 +295,7 @@ pub(super) async fn execute_review_document(
                 status: ActionStatus::Running,
                 revision: saved_revision.clone(),
                 document_hash,
+                url: None,
             };
             (record, saved_revision)
         }
@@ -312,6 +324,7 @@ pub(super) async fn execute_review_document(
             revision,
             error: Some(refusal.message.to_owned()),
             retryable: refusal.retryable,
+            url: None,
         }));
     }
 
@@ -335,7 +348,7 @@ pub(super) async fn execute_review_document(
     }
     .await;
     let (succeeded, message) = match &result {
-        Ok(message) => (true, message.clone()),
+        Ok(outcome) => (true, outcome.message.clone()),
         Err(error) => (false, format!("{error:#}")),
     };
     let needs_review = result.as_ref().is_err_and(|error| {
@@ -360,13 +373,15 @@ pub(super) async fn execute_review_document(
             (false, true) => ActionStatus::NeedsReview,
             (false, false) => ActionStatus::Failed,
         };
+        current.url = result.as_ref().ok().map(|outcome| outcome.url.clone());
     }
     match result {
-        Ok(_) => Ok(Json(ReviewDocumentActionResponse {
+        Ok(outcome) => Ok(Json(ReviewDocumentActionResponse {
             success: true,
             revision,
             error: None,
             retryable: None,
+            url: Some(outcome.url),
         })),
         Err(error) => {
             tracing::warn!(%error, "review document action failed");
@@ -375,6 +390,7 @@ pub(super) async fn execute_review_document(
                 revision,
                 error: Some(error.to_string()),
                 retryable: needs_review.then_some(false),
+                url: None,
             }))
         }
     }
@@ -505,96 +521,6 @@ fn approved_frontmatter(
         root.insert("submit".to_owned(), serde_json::Value::Bool(true));
     }
     Ok(frontmatter)
-}
-
-pub(super) async fn run_action(session_id: &str, record: &ActionRecord) -> anyhow::Result<String> {
-    match record.action {
-        ReviewDocumentAction::CreatePr => {
-            let target_repo_id = record
-                .summary
-                .target
-                .repository
-                .as_deref()
-                .ok_or_else(|| anyhow::anyhow!("Repository is unavailable"))?;
-            crate::commands::ai::pr_draft::submit_draft_for_review(
-                record.path.clone(),
-                &record.session_cwd,
-                session_id,
-                target_repo_id,
-                record.expected_pr_target,
-            )
-            .await
-        }
-        ReviewDocumentAction::PostComment => {
-            let (issue_number, repo) = issue_target(record)?;
-            crate::commands::gh::issue_agent::commands::push::push_review_document(
-                issue_number,
-                repo,
-                crate::commands::gh::issue_agent::commands::push::ReviewDocumentPushScope::Comment {
-                    path: record.path.clone(),
-                },
-            )
-            .await?;
-            Ok("Issue comment posted.".to_owned())
-        }
-        ReviewDocumentAction::UpdateIssue => {
-            let (issue_number, repo) = issue_target(record)?;
-            crate::commands::gh::issue_agent::commands::push::push_review_document(
-                issue_number,
-                repo,
-                crate::commands::gh::issue_agent::commands::push::ReviewDocumentPushScope::IssueBody {
-                    path: record.path.clone(),
-                },
-            )
-            .await?;
-            Ok("Issue body updated.".to_owned())
-        }
-        ReviewDocumentAction::CreateIssue => {
-            let repo = record
-                .summary
-                .target
-                .repository
-                .as_deref()
-                .ok_or_else(|| anyhow::anyhow!("Repository is unavailable"))?;
-            crate::commands::gh::issue_agent::commands::push::create_review_document_issue(
-                crate::infra::github::GitHubClient::get()?,
-                &record.path,
-                repo,
-            )
-            .await
-        }
-        ReviewDocumentAction::PostReplies => {
-            let pr_number = record
-                .summary
-                .target
-                .pull_request_number
-                .ok_or_else(|| anyhow::anyhow!("Pull request number is unavailable"))?;
-            let repo = record
-                .summary
-                .target
-                .repository
-                .clone()
-                .ok_or_else(|| anyhow::anyhow!("Repository is unavailable"))?;
-            crate::commands::gh::pr_review::push_review_replies(pr_number, repo).await?;
-            Ok("Pull request replies posted.".to_owned())
-        }
-    }
-}
-
-fn issue_target(record: &ActionRecord) -> anyhow::Result<(u64, String)> {
-    let issue_number = record
-        .summary
-        .target
-        .issue_number
-        .and_then(|number| u64::try_from(number).ok())
-        .ok_or_else(|| anyhow::anyhow!("Issue number is unavailable"))?;
-    let repo = record
-        .summary
-        .target
-        .repository
-        .clone()
-        .ok_or_else(|| anyhow::anyhow!("Repository is unavailable"))?;
-    Ok((issue_number, repo))
 }
 
 #[cfg(test)]

@@ -15,7 +15,7 @@ use crate::commands::gh::issue_agent::storage::{IssueContent, IssueStorage};
 use crate::infra::git::parse_repo;
 use crate::infra::github::GitHubClient;
 use crate::shared::human_in_the_loop::{
-    ApprovalManager, ReviewDocumentAction, successful_action_result,
+    ApprovalManager, ReviewDocumentAction, ReviewDocumentActionOutcome, successful_action_result,
 };
 
 /// Run create for new issue.
@@ -67,12 +67,12 @@ pub async fn run_create_with_client(
 }
 
 /// Create the issue for a draft approved on the watch-web review screen and
-/// return the message describing the result.
+/// return the message describing the result and the issue URL.
 pub(crate) async fn create_review_document_issue(
     client: &GitHubClient,
     document_path: &Path,
     repo: &str,
-) -> anyhow::Result<String> {
+) -> anyhow::Result<ReviewDocumentActionOutcome> {
     let draft_dir = document_path
         .parent()
         .context("Cannot determine the draft directory")?;
@@ -81,12 +81,16 @@ pub(crate) async fn create_review_document_issue(
     let created = create_from_draft(client, draft_dir, &owner, &repo_name, &new_issue).await?;
     // A failed action is retried from the review screen, which would create the
     // same issue again, so failures after creation are reported as a success.
-    Ok(match created.local_dir {
-        Ok(_) => created.url,
+    let message = match created.local_dir {
+        Ok(_) => created.url.clone(),
         Err(error) => {
             tracing::warn!(%error, "issue created but a later step failed");
             format!("{}\n{error:#}", created.url)
         }
+    };
+    Ok(ReviewDocumentActionOutcome {
+        message,
+        url: created.url,
     })
 }
 
@@ -758,7 +762,10 @@ mod tests {
                 ),
                 (
                     true,
-                    Ok("https://github.com/owner/repo/issues/42".to_string()),
+                    Ok(ReviewDocumentActionOutcome {
+                        message: "https://github.com/owner/repo/issues/42".to_string(),
+                        url: "https://github.com/owner/repo/issues/42".to_string(),
+                    }),
                     false,
                     1,
                 )
@@ -1220,7 +1227,10 @@ mod tests {
                     file_names(&repo_dir.join("42")),
                 ),
                 (
-                    "https://github.com/owner/repo/issues/42".to_string(),
+                    ReviewDocumentActionOutcome {
+                        message: "https://github.com/owner/repo/issues/42".to_string(),
+                        url: "https://github.com/owner/repo/issues/42".to_string(),
+                    },
                     vec![
                         "issue.md.done".to_string(),
                         "issue.md.lock".to_string(),
@@ -1285,9 +1295,12 @@ mod tests {
             let failure = failure.replace("<issue_dir>", &issue_dir.display().to_string());
             assert_eq!(
                 message,
-                Ok(formatdoc! {"
-                    https://github.com/owner/repo/issues/42
-                    Issue #42 created on GitHub, but {failure}. Run 'a gh issue-agent {pull} 42 -R owner/repo' to fetch it."})
+                Ok(ReviewDocumentActionOutcome {
+                    message: formatdoc! {"
+                        https://github.com/owner/repo/issues/42
+                        Issue #42 created on GitHub, but {failure}. Run 'a gh issue-agent {pull} 42 -R owner/repo' to fetch it."},
+                    url: "https://github.com/owner/repo/issues/42".to_string(),
+                })
             );
         }
 
