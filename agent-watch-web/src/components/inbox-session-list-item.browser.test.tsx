@@ -42,7 +42,6 @@ function renderRow(defaultSwiped = false) {
         selectedId={session.id}
         onSelect={() => undefined}
         isMobile
-        onLater={() => undefined}
         onCloseSession={() => undefined}
         onOpenActions={() => undefined}
         defaultSwiped={defaultSwiped}
@@ -140,7 +139,7 @@ it('offers Close on the item row of a finished session', () => {
   ])
 })
 
-it('hides swipe actions from a selected phone row at rest', () => {
+it('hides the swipe action from a selected phone row at rest', () => {
   renderRow()
 
   expect(snapshot()).toEqual({
@@ -148,14 +147,14 @@ it('hides swipe actions from a selected phone row at rest', () => {
     actionsContainerPresent: true,
     actionsVisible: false,
     actionLabels: [],
-    actionsClipPath: 'inset(0px 0px 0px 176px)',
+    actionsClipPath: 'inset(0px 0px 0px 88px)',
     actionsTransitionProperty: 'clip-path',
     actionsTransitionDuration: '0.16s',
     actionsHiddenFromAccessibility: 'true',
   })
 })
 
-it('reveals swipe actions while dragging and keeps them after release', () => {
+it('reveals the swipe action while dragging and keeps it after release', () => {
   renderRow()
   const row = container.querySelector('.session-row')
   if (row === null) throw new Error('The selected session row is missing')
@@ -179,7 +178,7 @@ it('reveals swipe actions while dragging and keeps them after release', () => {
       actionsContainerPresent: true,
       actionsVisible: false,
       actionLabels: [],
-      actionsClipPath: 'inset(0px 0px 0px 176px)',
+      actionsClipPath: 'inset(0px 0px 0px 88px)',
       actionsTransitionProperty: 'clip-path',
       actionsTransitionDuration: '0.16s',
       actionsHiddenFromAccessibility: 'true',
@@ -188,11 +187,8 @@ it('reveals swipe actions while dragging and keeps them after release', () => {
       selected: true,
       actionsContainerPresent: true,
       actionsVisible: true,
-      actionLabels: [
-        'Later: Review the sample service changes',
-        'Close: Review the sample service changes',
-      ],
-      actionsClipPath: 'inset(0px 0px 0px 116px)',
+      actionLabels: ['Close: Review the sample service changes'],
+      actionsClipPath: 'inset(0px 0px 0px 28px)',
       actionsTransitionProperty: 'clip-path',
       actionsTransitionDuration: '0.16s',
       actionsHiddenFromAccessibility: 'true',
@@ -201,10 +197,7 @@ it('reveals swipe actions while dragging and keeps them after release', () => {
       selected: true,
       actionsContainerPresent: true,
       actionsVisible: true,
-      actionLabels: [
-        'Later: Review the sample service changes',
-        'Close: Review the sample service changes',
-      ],
+      actionLabels: ['Close: Review the sample service changes'],
       actionsClipPath: 'inset(0px)',
       actionsTransitionProperty: 'clip-path',
       actionsTransitionDuration: '0.16s',
@@ -213,43 +206,32 @@ it('reveals swipe actions while dragging and keeps them after release', () => {
   ])
 })
 
-it.each([
-  { label: 'Later', action: 'later' },
-  { label: 'Close', action: 'close' },
-])(
-  'runs the $action callback after the row is fully swiped',
-  ({ label, action }) => {
-    const calls: string[] = []
-    root = createRoot(container)
-    act(() => {
-      root?.render(
-        <InboxSessionListItem
-          session={session}
-          selectedId={session.id}
-          onSelect={() => undefined}
-          isMobile
-          onLater={() => {
-            calls.push('later')
-          }}
-          onCloseSession={() => {
-            calls.push('close')
-          }}
-          defaultSwiped
-        />,
-      )
-    })
-    const button = container.querySelector<HTMLButtonElement>(
-      `.inbox-row-swipe-actions button[aria-label="${label}: ${session.title}"]`,
+it('runs the close callback after the row is fully swiped', () => {
+  const calls: string[] = []
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <InboxSessionListItem
+        session={session}
+        selectedId={session.id}
+        onSelect={() => undefined}
+        isMobile
+        onCloseSession={(id) => {
+          calls.push(id)
+        }}
+        defaultSwiped
+      />,
     )
-    if (button === null) throw new Error(`The ${label} action is missing`)
+  })
 
-    act(() => {
-      button.click()
-    })
+  act(() => {
+    container
+      .querySelector<HTMLButtonElement>('.inbox-row-swipe-actions button')
+      ?.click()
+  })
 
-    expect(calls).toEqual([action])
-  },
-)
+  expect(calls).toEqual(['sample-session'])
+})
 
 const item: InboxItem = {
   key: 'sample-item',
@@ -435,4 +417,13 @@ it.each([
     return row === null ? null : getComputedStyle(row).backgroundColor
   }
   expect(rowBackground()).toBe(background)
+})
+
+it('keeps the size of the swipe button inside the shell', () => {
+  // The shell sets the size of every button inside it.
+  container.className = 'agent-watch-shell'
+  renderRow(true)
+
+  const close = container.querySelector('.inbox-row-swipe-actions button')
+  expect(close === null ? null : getComputedStyle(close).fontSize).toBe('13px')
 })

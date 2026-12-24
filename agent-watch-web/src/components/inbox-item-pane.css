@@ -129,7 +129,144 @@
   border-top: 1px solid var(--aw-border);
 }
 
-.inbox-item-pane-footer .conversation-composer {
+.inbox-item-pane-footer .conversation-composer:not([data-mobile='true']) {
   width: min(680px, calc(100% - 48px));
   margin: 12px auto;
+}
+
+/* A phone reuses the conversation's styles and only sets what differs. */
+.inbox-phone-item {
+  display: contents;
+}
+
+.inbox-item-pane[data-mobile='true'] {
+  font-size: 15px;
+}
+
+.inbox-item-pane[data-mobile='true'] .inbox-item-pane-header {
+  height: calc(48px + env(safe-area-inset-top));
+  padding: env(safe-area-inset-top) 6px 0;
+}
+
+.inbox-item-pane[data-mobile='true']
+  .inbox-item-pane-header
+  .inbox-item-pane-back[data-slot='button'] {
+  width: 40px;
+  height: 44px;
+  padding: 0;
+  color: var(--aw-text-primary);
+  font-size: 22px;
+}
+
+.inbox-item-pane[data-mobile='true']
+  .inbox-item-pane-moves
+  [data-slot='button'] {
+  width: 40px;
+  height: 40px;
+}
+
+.inbox-item-pane[data-mobile='true'] .inbox-item-pane-scroll {
+  padding: 16px 0;
+}
+
+.inbox-item-pane[data-mobile='true']
+  :is(.inbox-item-pane-head, .inbox-item-pane-excerpt, .inbox-item-pane-links) {
+  padding-inline: 14px;
+}
+
+.inbox-item-pane[data-mobile='true'] .inbox-item-pane-link[data-slot='button'] {
+  min-height: 44px;
+}
+
+.inbox-item-pane[data-mobile='true'] .inbox-item-pane-reply {
+  margin-inline: 14px;
+}
+
+.inbox-item-pane[data-mobile='true']
+  .inbox-item-pane-body
+  > .pending-card-body {
+  padding: 2px 14px 14px;
+  font-size: 15px;
+}
+
+.inbox-item-pane[data-mobile='true']
+  .pending-card-review-open[data-slot='button'] {
+  min-height: 44px;
+  align-self: stretch;
+  font-size: 13.5px;
+}
+
+.inbox-item-pane[data-mobile='true']
+  .chat-question-choices
+  .chat-question-choice-content {
+  padding-inline: 14px;
+  font-size: 15px;
+}
+
+.inbox-item-pane[data-mobile='true']
+  .chat-question-card
+  .chat-question-composer {
+  margin: 10px 14px;
+}
+
+.inbox-item-pane[data-mobile='true'] .chat-question-composer textarea {
+  padding: 6px 8px;
+}
+
+.inbox-item-pane[data-mobile='true']
+  .chat-question-card
+  .chat-question-actions {
+  justify-content: flex-start;
+  padding-inline: 14px;
+}
+
+.inbox-item-pane[data-mobile='true']
+  .inbox-item-pane-card
+  :is(.chat-question-actions, .permission-actions)
+  [data-slot='button'] {
+  height: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
+.inbox-item-pane[data-mobile='true'] .permission-command {
+  margin: 0 14px 10px;
+  font-size: 13px;
+}
+
+.inbox-item-pane[data-mobile='true'] .permission-actions {
+  padding-inline: 14px;
+}
+
+/* Below the reply box, an error is what reaches the bottom of the screen. */
+.inbox-item-pane[data-mobile='true']
+  .inbox-item-pane-footer
+  > .conversation-error:last-child {
+  margin-bottom: env(safe-area-inset-bottom);
+}
+
+/* With the keyboard up for a comment, the reply box would push the card away. */
+.inbox-item-pane[data-typing='card'] .conversation-composer {
+  display: none;
+}
+
+/* The question and permission cards indent their text by the desktop's 16px. */
+.inbox-item-pane[data-mobile='true']
+  .inbox-item-pane-card
+  :is(
+    .chat-question-text,
+    .chat-question-multi-select,
+    .chat-question-choice-description,
+    .chat-question-send-error,
+    .chat-question-answer,
+    .chat-permission-card > p,
+    .permission-tool-activity,
+    .conversation-terminal-fallback
+  ) {
+  padding-inline: 14px;
+}
+
+.inbox-item-pane[data-mobile='true'] .chat-question-prompt h3 {
+  margin-inline: 14px;
 }

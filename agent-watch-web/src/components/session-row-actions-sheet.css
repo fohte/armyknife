@@ -1,3 +1,8 @@
+/* Beats the bottom padding every mobile sheet has. */
+.mobile-sheet.session-row-actions-sheet {
+  padding-bottom: max(30px, env(safe-area-inset-bottom));
+}
+
 .session-row-actions-sheet {
   display: flex;
   flex-direction: column;
@@ -10,7 +15,6 @@
   align-items: center;
   gap: 8px;
   padding: 0 16px 10px;
-  color: var(--aw-text-secondary);
   font-size: 13px;
 }
 
@@ -22,57 +26,35 @@
   white-space: nowrap;
 }
 
-.session-row-actions-dot {
-  width: 7px;
-  height: 7px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--aw-color-warning);
-}
-
 .session-row-actions-menu {
   display: flex;
   flex-direction: column;
   border-top: 1px solid var(--aw-border-row);
 }
 
-.session-row-actions-menu > button {
+.session-row-actions-menu > button[data-slot='button'] {
   display: flex;
   min-height: 48px;
   align-items: center;
   gap: 12px;
   padding: 0 16px;
-  color: var(--aw-text-primary);
+  color: var(--aw-color-error);
   font-size: 15px;
   text-align: left;
 }
 
 .session-row-actions-menu > button svg {
   flex: none;
-  color: var(--aw-text-secondary);
-}
-
-.session-row-actions-menu > .session-row-actions-close {
-  border-top: 6px solid var(--aw-bg-app);
-  color: var(--aw-color-error);
-}
-
-.session-row-actions-menu > .session-row-actions-close svg {
-  color: inherit;
-}
-
-.session-row-actions-chevron {
-  margin-left: auto;
-  color: var(--aw-text-muted);
 }
 
 .session-row-actions-cancel {
   padding: 10px 16px 0;
 }
 
-.session-row-actions-cancel > button {
+.session-row-actions-cancel > button[data-slot='button'] {
   width: 100%;
   min-height: 44px;
   border: 1px solid var(--aw-border-control);
   color: var(--aw-text-primary);
+  font-size: 13px;
 }

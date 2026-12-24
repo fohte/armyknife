@@ -24,6 +24,7 @@ export function useAppSelectedSession({
   isMobile,
   view,
   conversationOpen,
+  itemOpen,
   navigate,
   openSession,
 }: {
@@ -37,6 +38,7 @@ export function useAppSelectedSession({
   isMobile: boolean
   view: ReturnType<typeof useSessionHistory>['view']
   conversationOpen: boolean
+  itemOpen: boolean
   navigate: ReturnType<typeof useSessionHistory>['navigate']
   openSession: (id: string) => void
 }) {
@@ -84,6 +86,7 @@ export function useAppSelectedSession({
   const { showConversation } = useSessionMobileNavigation({
     isMobile,
     conversationOpen,
+    itemOpen,
     navigableSessions,
     selectedId,
     selectedSessionExists: selectedSession !== undefined,
@@ -95,17 +98,21 @@ export function useAppSelectedSession({
   // A URL whose session has ended, or has no row in the Inbox, opens the
   // conversation itself.
   const [urlSelection, setUrlSelection] = useState(selectedId)
+  // A phone's item screen falls back to the list instead.
+  const phoneItem = isMobile && itemOpen
   const opensFromUrl =
-    lookup?.status === 'found' ||
-    listedSession?.isEnded === true ||
-    (!isMobile &&
-      listedSession !== undefined &&
-      !navigationAnchorRows.some(({ session }) => session.id === selectedId))
+    !phoneItem &&
+    (lookup?.status === 'found' ||
+      listedSession?.isEnded === true ||
+      (!isMobile &&
+        listedSession !== undefined &&
+        !navigationAnchorRows.some(({ session }) => session.id === selectedId)))
   // The Inbox must not choose another session before that happens.
   const isOpeningFromUrl =
     urlSelection !== null &&
     urlSelection === selectedId &&
     !conversationOpen &&
+    !phoneItem &&
     (isLookingUp || opensFromUrl)
   useEffect(() => {
     if (urlSelection === null || !loaded || isLookingUp) return

@@ -1,26 +1,27 @@
 import '#components/session-row-actions-sheet.css'
+import '#components/session-row.css'
 
 import { Button } from '@fohte/ui/button'
-import { Clock3, X } from 'lucide-react'
+import { X } from 'lucide-react'
 
 import { MobileSheet } from '#components/mobile-sheet'
 import { getSessionCloseCopy } from '#session-close-copy'
+import { sessionRowStatusClassName } from '#session-row-status'
 import type { Session } from '#types'
 
 type SessionRowActionsSheetProps = {
   session: Session
-  onLater: () => void
   onCloseSession?: (() => void) | undefined
   onCancel: () => void
 }
 
 export function SessionRowActionsSheet({
   session,
-  onLater,
   onCloseSession,
   onCancel,
 }: SessionRowActionsSheetProps) {
-  const state = getSessionCloseCopy(session).state
+  const state =
+    session.category === 'done' ? 'Done' : getSessionCloseCopy(session).state
 
   return (
     <MobileSheet
@@ -29,8 +30,12 @@ export function SessionRowActionsSheet({
       onClose={onCancel}
     >
       <div className="session-row-actions-heading">
-        <span aria-hidden="true" className="session-row-actions-dot" />
-        <span>{state}</span>
+        <span
+          className={`${sessionRowStatusClassName(session)} session-row-status--confirmation`}
+        >
+          <span aria-hidden="true" className="session-row-status-mark" />
+          <span>{state}</span>
+        </span>
         <strong title={session.title}>{session.title}</strong>
       </div>
       <div
@@ -38,23 +43,15 @@ export function SessionRowActionsSheet({
         className="session-row-actions-menu"
         role="menu"
       >
-        <Button type="button" variant="plain" role="menuitem" onClick={onLater}>
-          <Clock3 aria-hidden="true" size={18} />
-          <span>Later</span>
-          <span aria-hidden="true" className="session-row-actions-chevron">
-            ›
-          </span>
-        </Button>
         {onCloseSession === undefined ? null : (
           <Button
             type="button"
             variant="plain"
             role="menuitem"
-            className="session-row-actions-close"
             onClick={onCloseSession}
           >
             <X aria-hidden="true" size={18} />
-            Close session…
+            {session.category === 'done' ? 'Close' : 'Close session…'}
           </Button>
         )}
       </div>

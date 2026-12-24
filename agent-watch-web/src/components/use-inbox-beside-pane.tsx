@@ -6,8 +6,8 @@ import type { SessionOperation } from '#session-operations'
 import type { Session } from '#types'
 import type { InboxItemPaneState } from '#use-inbox-item-pane'
 
-// What a desktop Inbox puts where the conversation would be, and the element
-// around it, which has to wrap whatever is shown there.
+// What the Inbox puts where the conversation would be, and the element around
+// it, which has to wrap whatever is shown there.
 export function useInboxBesidePane({
   itemPane,
   sessions,
@@ -20,6 +20,7 @@ export function useInboxBesidePane({
   onSelectMessage,
   onClose,
   onOptimisticSessionOperation,
+  mobileUpdateNotice,
 }: {
   itemPane: InboxItemPaneState | null
   sessions: readonly Session[]
@@ -33,6 +34,7 @@ export function useInboxBesidePane({
   onClose: (sessionId: string) => void
   onOptimisticSessionOperation:
     ((operation: SessionOperation) => void) | undefined
+  mobileUpdateNotice: ReactNode
 }) {
   const contentRef = useRef<HTMLDivElement>(null)
   const itemTitleRef = useRef<HTMLHeadingElement>(null)
@@ -83,6 +85,8 @@ export function useInboxBesidePane({
         position={itemPane.position}
         onPrevious={itemPane.onPrevious}
         onNext={itemPane.onNext}
+        onBack={itemPane.onBack}
+        notice={mobileUpdateNotice}
         refreshKey={sessionRefreshRevisions.get(id) ?? 0}
         titleRef={itemTitleRef}
         composerFocusRequestId={composerFocusRequestIdFor(id)}

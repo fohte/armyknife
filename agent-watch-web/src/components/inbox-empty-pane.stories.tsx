@@ -53,6 +53,21 @@ export const Starred: Story = {
   name: 'Starred sessions are listed below the empty message',
 }
 
+export const PhoneStarred: Story = {
+  name: 'The iPhone lists the starred sessions at its larger text size',
+  decorators: [
+    (Story) => (
+      <div
+        className="story-mobile-layout"
+        data-layout="mobile"
+        style={{ width: 390 }}
+      >
+        <Story />
+      </div>
+    ),
+  ],
+}
+
 export const NothingStarred: Story = {
   name: 'Without starred sessions only the empty message remains',
   args: { sessions: [] },

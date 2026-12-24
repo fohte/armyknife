@@ -5,7 +5,7 @@ import { SessionStatus } from '#components/session-status'
 import { navStarredSessions } from '#nav-session-tree'
 import type { Session } from '#types'
 
-// What the desktop Inbox shows beside its list while no item waits.
+// Shown while no item waits: beside the list on a desktop, under it on a phone.
 export function InboxEmptyPane({
   sessions,
   onSelectSession,

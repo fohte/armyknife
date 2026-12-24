@@ -93,6 +93,7 @@ type Case = {
   sessionIds?: string[]
   // Rows the list holds beside its items.
   otherRows?: SessionNavigationRow[]
+  picksFirst?: boolean
 }
 
 function resolve({
@@ -102,6 +103,7 @@ function resolve({
   succeeded = 0,
   sessionIds = ['a', 'b', 'c', 'later'],
   otherRows = [],
+  picksFirst = true,
 }: Case) {
   const items = keys.map(item)
   return outcome(
@@ -114,6 +116,7 @@ function resolve({
       selectedRow: typeof selected === 'object' ? selected : null,
       open: open ?? null,
       succeededCount: () => succeeded,
+      picksFirst,
     }),
   )
 }
@@ -125,6 +128,38 @@ const row = (key: string) => ({
 
 describe('resolveInboxPane', () => {
   it.each<Case & { name: string; expected: Outcome }>([
+    {
+      name: 'shows the item of the selected session on a phone',
+      keys: ['a:1', 'b:1'],
+      selected: 'b',
+      picksFirst: false,
+      expected: listed('b:1'),
+    },
+    {
+      name: 'shows no item on a phone whose selected session has none',
+      keys: ['a:1'],
+      selected: 'later',
+      otherRows: [{ session: session('later'), groupId: null }],
+      picksFirst: false,
+      expected: { type: 'empty' },
+    },
+    {
+      name: 'does not fall back to the first item on return to a phone screen',
+      keys: ['b:1'],
+      selected: row('a:1'),
+      open: { ...opened('a:1', ['a:1', 'b:1']), away: true },
+      picksFirst: false,
+      expected: { type: 'empty' },
+    },
+    {
+      name: 'moves on from an ended session on a phone',
+      keys: ['b:1'],
+      selected: row('a:1'),
+      open: opened('a:1', ['a:1', 'b:1']),
+      sessionIds: ['b'],
+      picksFirst: false,
+      expected: advanced('b:1'),
+    },
     {
       name: 'opens the first item when nothing is selected',
       keys: ['a:1', 'b:1'],

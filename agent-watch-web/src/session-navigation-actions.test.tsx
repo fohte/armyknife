@@ -36,6 +36,7 @@ it('requests composer focus through shared session-opening actions', () => {
     view: 'inbox',
     conversationOpen: false,
     newSessionMode: null,
+    itemOpen: false,
   }
   const { selectSession, openConversation, openSessionInInbox } =
     createSessionNavigationActions({
@@ -70,6 +71,7 @@ it('requests composer focus through shared session-opening actions', () => {
           view: 'inbox',
           conversationOpen: true,
           newSessionMode: null,
+          itemOpen: false,
         },
         mode: undefined,
       },
@@ -80,6 +82,7 @@ it('requests composer focus through shared session-opening actions', () => {
           view: 'inbox',
           conversationOpen: false,
           newSessionMode: null,
+          itemOpen: false,
         },
         mode: undefined,
       },
@@ -90,6 +93,7 @@ it('requests composer focus through shared session-opening actions', () => {
           view: 'inbox',
           conversationOpen: true,
           newSessionMode: null,
+          itemOpen: false,
         },
         mode: 'replace',
       },
@@ -100,6 +104,7 @@ it('requests composer focus through shared session-opening actions', () => {
           view: 'inbox',
           conversationOpen: true,
           newSessionMode: null,
+          itemOpen: false,
         },
         mode: 'push',
       },

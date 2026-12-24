@@ -15,7 +15,6 @@ type InboxViewDialogLayersProps = {
   onApplyFilter: () => void
   onCloseFilter: () => void
   actionSheetSession: Session | null
-  onLater?: ((id: string) => void) | undefined
   onCloseSession?: ((id: string) => void) | undefined
   onDismissActions: () => void
 }
@@ -32,7 +31,6 @@ export function InboxViewDialogLayers({
   onApplyFilter,
   onCloseFilter,
   actionSheetSession,
-  onLater,
   onCloseSession,
   onDismissActions,
 }: InboxViewDialogLayersProps) {
@@ -54,10 +52,6 @@ export function InboxViewDialogLayers({
       {actionSheetSession === null ? null : (
         <SessionRowActionsSheet
           session={actionSheetSession}
-          onLater={() => {
-            onDismissActions()
-            onLater?.(actionSheetSession.id)
-          }}
           onCloseSession={
             onCloseSession === undefined
               ? undefined

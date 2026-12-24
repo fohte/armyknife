@@ -1734,6 +1734,20 @@ function clickButton(selector: string) {
   })
 }
 
+// A phone opens an item row as its own screen, which links to the conversation.
+function openConversationFromItem(row = '[data-session-row]') {
+  clickButton(row)
+  clickButton('.inbox-item-pane-link')
+}
+
+async function pressBackAndWait() {
+  const popped = waitForPopState()
+  clickButton('[aria-label="Back to Inbox"]')
+  await act(async () => {
+    await popped
+  })
+}
+
 async function clickMobileSessionAction(label: string) {
   const trigger = container.querySelector<HTMLButtonElement>(
     'button[aria-label="More actions"]',
@@ -1808,20 +1822,20 @@ function swipeMobileInboxRow() {
   })
 }
 
-it('opens the mobile Later sheet from an inbox row', async () => {
+it('opens the mobile Later sheet from the conversation menu', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>().mockImplementation(mockSessionActionFetch),
+  )
   renderMobileApp()
   publishSessions({
     revision: 1,
-    sessions: [session('session-later', 'Defer the sample request')],
+    sessions: [session('session-later', 'Defer the sample request', 'done')],
   })
-  swipeMobileInboxRow()
-  act(() => {
-    container
-      .querySelector<HTMLButtonElement>(
-        '[aria-label="Later: Defer the sample request"]',
-      )
-      ?.click()
-  })
+  // A Done row opens the conversation itself.
+  clickButton('.done-toggle')
+  clickButton('.done-section [data-session-row]')
+  await clickMobileSessionAction('Later')
   await act(async () => {
     await flushAsyncState()
   })
@@ -3328,13 +3342,13 @@ it('uses browser back when Inbox is the previous entry for the same session', as
   publishSessions({
     revision: 1,
     sessions: [
-      session('session-a', 'First session'),
+      session('session-a', 'First session', 'done'),
       session('session-b', 'Second session'),
     ],
   })
-  act(() => {
-    container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
-  })
+  // A Done row opens the conversation itself.
+  clickButton('.done-toggle')
+  clickButton('.done-section [data-session-row]')
 
   const returnedFromConversation = waitForPopState()
   act(() => {
@@ -3496,11 +3510,7 @@ it.each([
         revision: 1,
         sessions: [session('session-phone', 'A sample conversation')],
       })
-      act(() => {
-        container
-          .querySelector<HTMLButtonElement>('[data-session-row]')
-          ?.click()
-      })
+      openConversationFromItem()
     }
     if (screen === 'new session') {
       clickButton('[aria-label="New session"]')
@@ -3919,7 +3929,7 @@ it('preserves views written to storage after this tab was opened', async () => {
   ])
 })
 
-it('switches between the Inbox and conversation at the mobile breakpoint', () => {
+it('switches between the Inbox and conversation at the mobile breakpoint', async () => {
   renderApp()
   publishSessions({
     revision: 1,
@@ -3929,9 +3939,7 @@ it('switches between the Inbox and conversation at the mobile breakpoint', () =>
   act(() => {
     setMobileViewport(true)
   })
-  act(() => {
-    container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
-  })
+  openConversationFromItem()
 
   const mobileConversation = {
     layout: container
@@ -3947,20 +3955,19 @@ it('switches between the Inbox and conversation at the mobile breakpoint', () =>
     ).length,
   }
 
-  act(() => {
-    container
-      .querySelector<HTMLButtonElement>('[aria-label="Back to Inbox"]')
-      ?.click()
-  })
+  // Back to the item screen, then to the list.
+  await pressBackAndWait()
+  await pressBackAndWait()
+  const mobileInboxScreen = container
+    .querySelector('.agent-watch-shell')
+    ?.getAttribute('data-mobile-screen')
   act(() => {
     setMobileViewport(false)
   })
 
   const snapshot = () => ({
     mobileConversation,
-    mobileInboxScreen: container
-      .querySelector('.agent-watch-shell')
-      ?.getAttribute('data-mobile-screen'),
+    mobileInboxScreen,
     desktopLayout: container
       .querySelector('.agent-watch-shell')
       ?.getAttribute('data-layout'),
@@ -4328,9 +4335,7 @@ it('keeps the phone session info available when a Review session has no crit URL
   act(() => {
     setMobileViewport(true)
   })
-  act(() => {
-    container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
-  })
+  openConversationFromItem()
 
   const snapshot = () => ({
     guidance: container.querySelector('.mobile-review-note')?.textContent,
@@ -4546,9 +4551,7 @@ it('opens Later for the session shown in a mobile conversation', async () => {
   act(() => {
     setMobileViewport(true)
   })
-  act(() => {
-    container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
-  })
+  openConversationFromItem()
   const conversationState = () => ({
     screen: container
       .querySelector('.agent-watch-shell')
@@ -4596,9 +4599,7 @@ it('closes the mobile Later menu with Escape', async () => {
   act(() => {
     setMobileViewport(true)
   })
-  act(() => {
-    container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
-  })
+  openConversationFromItem()
   await clickMobileSessionAction('Later')
   await act(async () => {
     await flushAsyncState()
@@ -4631,9 +4632,7 @@ it('returns to the Inbox after submitting Later for a mobile conversation', asyn
   act(() => {
     setMobileViewport(true)
   })
-  act(() => {
-    container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
-  })
+  openConversationFromItem()
   await clickMobileSessionAction('Later')
   await act(async () => {
     await flushAsyncState()
@@ -4704,7 +4703,7 @@ it('skips the folded Later sessions when selecting after a mobile Later', async 
     ],
   })
   clickButton('.later-collapsed-row')
-  clickButton('.inbox-item-group [data-session-row]')
+  openConversationFromItem('.inbox-item-group [data-session-row]')
   await clickMobileSessionAction('Later')
   await act(async () => {
     await flushAsyncState()
@@ -4737,9 +4736,7 @@ it('selects the next mobile Inbox session in the active project order after Late
   act(() => {
     setMobileViewport(true)
   })
-  act(() => {
-    container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
-  })
+  openConversationFromItem()
   await clickMobileSessionAction('Later')
   await act(async () => {
     await flushAsyncState()
@@ -4802,9 +4799,7 @@ it('returns to the Inbox when the mobile conversation disappears from the feed',
   act(() => {
     setMobileViewport(true)
   })
-  act(() => {
-    container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
-  })
+  openConversationFromItem()
 
   publishSessions({
     revision: 2,
@@ -5139,7 +5134,7 @@ it('opens mobile navigation from the conversation header', () => {
     revision: 1,
     sessions: [session('session-a', 'A sample conversation')],
   })
-  clickButton('[data-session-row]')
+  openConversationFromItem()
   clickButton('.mobile-conversation-nav-toggle')
 
   const snapshot = () => ({
@@ -5167,7 +5162,7 @@ it('returns to Inbox after selecting Inbox from a mobile conversation', () => {
     revision: 1,
     sessions: [session('session-a', 'A sample conversation')],
   })
-  clickButton('[data-session-row]')
+  openConversationFromItem()
   clickButton('.mobile-conversation-nav-toggle')
   clickButton('.mobile-nav-drawer .view-switch-button[aria-pressed="true"]')
 
@@ -5193,7 +5188,7 @@ it('returns focus to the navigation button after closing a mobile conversation d
     revision: 1,
     sessions: [session('session-a', 'A sample conversation')],
   })
-  clickButton('[data-session-row]')
+  openConversationFromItem()
   const navigationButton = container.querySelector<HTMLButtonElement>(
     '.mobile-conversation-nav-toggle',
   )
@@ -8220,9 +8215,7 @@ it('offers a guarded close action at the bottom of the mobile menu', async () =>
     revision: 1,
     sessions: [session('session-mobile', 'Answer a question', 'needs_action')],
   })
-  act(() => {
-    container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
-  })
+  openConversationFromItem()
   await act(async () => {
     await flushAsyncState()
   })
@@ -10966,9 +10959,7 @@ it('does not focus the reply field on a mobile session selection', async () => {
     revision: 1,
     sessions: [session('fixture-mobile-session', 'Mobile session')],
   })
-  act(() => {
-    container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
-  })
+  openConversationFromItem()
   await waitForComposerActions()
 
   const textarea = container.querySelector<HTMLTextAreaElement>(
@@ -10996,9 +10987,7 @@ it('ignores the i shortcut on mobile', async () => {
     revision: 1,
     sessions: [session('fixture-mobile-shortcut-session', 'Mobile session')],
   })
-  act(() => {
-    container.querySelector<HTMLButtonElement>('[data-session-row]')?.click()
-  })
+  openConversationFromItem()
   await waitForComposerActions()
 
   const textarea = container.querySelector<HTMLTextAreaElement>(

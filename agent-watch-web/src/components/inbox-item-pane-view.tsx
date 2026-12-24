@@ -1,10 +1,11 @@
 import '#components/conversation-pane.css'
 import '#components/conversation-pane-view.css'
 import '#components/pending-cards.css'
+import '#components/mobile-conversation-layout.css'
 import '#components/inbox-item-pane.css'
 
 import { Button } from '@fohte/ui/button'
-import type { ComponentProps, ReactNode, Ref } from 'react'
+import { type ComponentProps, type ReactNode, type Ref, useRef } from 'react'
 
 import { ConversationMessageRow } from '#components/conversation-message-row'
 import { FileDropIndicator } from '#components/file-drop-indicator'
@@ -15,6 +16,10 @@ import { MarkdownCommandContextProvider } from '#components/markdown-command-con
 import { MarkdownMessage } from '#components/markdown-message'
 import { ReferenceWriter } from '#components/markdown-reference-links'
 import type { PendingPermissionActions } from '#components/permission-card'
+import {
+  keepFieldFocused,
+  useRevealedField,
+} from '#components/use-pending-cards-layout'
 import { WaitingDuration } from '#components/waiting-duration'
 import {
   type InboxItem,
@@ -22,12 +27,16 @@ import {
   inboxItemWaitingSince,
   inboxKindLabel,
 } from '#inbox-items'
+import { useFocusedTextField } from '#mobile-layout'
 import type { ChatItem } from '#types'
 
 type RowProps = ComponentProps<typeof ConversationMessageRow>
 
 export type InboxItemPaneViewProps = {
   item: InboxItem
+  // Goes back to the list. Set only on a phone, so it also selects the layout.
+  onBack?: (() => void) | undefined
+  notice?: ReactNode
   // Where the item is in the list. An item that has left the list keeps being
   // shown without it.
   position: { number: number; total: number } | null
@@ -61,6 +70,8 @@ export type InboxItemPaneViewProps = {
 
 export function InboxItemPaneView({
   item,
+  onBack,
+  notice,
   position,
   onPrevious,
   onNext,
@@ -79,6 +90,10 @@ export function InboxItemPaneView({
   const title = inboxItemTitle(item)
   const repository = session.repo.trim()
   const isError = waiting.kind === 'Error'
+  const isMobile = onBack !== undefined
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const typing = useFocusedTextField(isMobile, scrollRef) === 'inside'
+  useRevealedField(scrollRef, typing)
 
   const row = (
     message: ChatItem,
@@ -98,7 +113,7 @@ export function InboxItemPaneView({
       <ConversationMessageRow
         {...cardProps}
         {...extra}
-        isMobile={false}
+        isMobile={isMobile}
         message={message}
         {...(imageSources === undefined ? {} : { imageSources })}
         pendingAction={
@@ -124,6 +139,8 @@ export function InboxItemPaneView({
     <section
       className="conversation-pane inbox-item-pane"
       aria-label={title}
+      data-mobile={isMobile ? 'true' : undefined}
+      data-typing={typing ? 'card' : undefined}
       {...dragHandlers}
     >
       {fileDropActive ? (
@@ -134,6 +151,17 @@ export function InboxItemPaneView({
         />
       ) : null}
       <header className="inbox-item-pane-header">
+        {onBack === undefined ? null : (
+          <Button
+            type="button"
+            variant="plain"
+            className="inbox-item-pane-back"
+            aria-label="Back to Inbox"
+            onClick={onBack}
+          >
+            ‹
+          </Button>
+        )}
         {position === null ? null : (
           <span>
             {position.number} of {position.total}
@@ -160,8 +188,14 @@ export function InboxItemPaneView({
           </Button>
         </span>
       </header>
+      {notice}
       {/* A card keeps its own state, which the next item must not inherit. */}
-      <div className="inbox-item-pane-scroll" key={item.key}>
+      <div
+        className="inbox-item-pane-scroll"
+        key={item.key}
+        ref={scrollRef}
+        onMouseDown={typing ? keepFieldFocused : undefined}
+      >
         <div className={`inbox-item-pane-body${isError ? ' is-error' : ''}`}>
           <ReferenceWriter.Provider value={session.id}>
             <FileReferenceScope

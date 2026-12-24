@@ -1321,55 +1321,165 @@ it.each([
   expect(container.querySelectorAll('.session-row-actions').length).toEqual(0)
 })
 
-it.each<{
-  row: string
-  pullRequests: NonNullable<Session['pullRequests']>
-  expected: string[]
-}>([
+it.each<{ row: string; session: Partial<Session>; label: string }>([
   {
-    row: 'item',
-    pullRequests: [
-      {
-        number: 12,
-        state: 'Open',
-        owner: 'sample-org',
-        repo: 'service',
-        title: 'Limit the retries',
-        readyToMergeSince: since,
-      },
-    ],
-    expected: ['Later›', 'Close session…'],
+    row: 'item row of a finished session',
+    session: {
+      category: 'done',
+      pullRequests: [
+        {
+          number: 12,
+          state: 'Open',
+          owner: 'sample-org',
+          repo: 'service',
+          title: 'Limit the retries',
+          readyToMergeSince: since,
+        },
+      ],
+    },
+    label: 'Close',
   },
-  { row: 'session', pullRequests: [], expected: ['Later›'] },
+  { row: 'Done row', session: { category: 'done' }, label: 'Close' },
+  { row: 'Later row', session: { category: 'later' }, label: 'Close session…' },
+  {
+    row: 'item row of a waiting question',
+    session: {
+      category: 'needs_action',
+      waitingItems: [{ kind: 'Question', since }],
+    },
+    label: 'Close session…',
+  },
+])('offers only $label in the sheet of the $row', ({ session, label }) => {
+  renderInbox({
+    sessions: [{ ...waitingSession('sample-row'), ...session }],
+    isMobile: true,
+    onCloseSession: () => undefined,
+  })
+
+  act(() => {
+    container
+      .querySelector('[data-session-row]')
+      ?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
+  })
+
+  expect(
+    Array.from(
+      document.querySelectorAll('[aria-label="Session actions"] button'),
+      (button) => button.textContent,
+    ),
+  ).toEqual([label, 'Cancel'])
+})
+
+it.each([
+  {
+    name: 'nothing waits',
+    props: { isMobile: true },
+    expected: {
+      message: 'Nothing is waiting for you.',
+      starred: ['Rework the resend'],
+      loadMessages: [],
+    },
+  },
+  {
+    name: 'there is no session at all',
+    props: { isMobile: true, sessions: [] },
+    expected: {
+      message: 'Nothing is waiting for you.',
+      starred: [],
+      loadMessages: [],
+    },
+  },
+  {
+    name: 'a filter hides every item',
+    props: { isMobile: true, sessions, filterQuery: 'project:absent' },
+    expected: {
+      message: undefined,
+      starred: [],
+      loadMessages: ['No sessions match these filters.'],
+    },
+  },
+  {
+    name: 'the sessions are still loading',
+    props: { isMobile: true, sessions: [], loaded: false },
+    expected: {
+      message: undefined,
+      starred: [],
+      loadMessages: ['Loading sessions…'],
+    },
+  },
+  {
+    name: 'a desktop has no session',
+    props: { isMobile: false, sessions: [] },
+    expected: {
+      message: undefined,
+      starred: [],
+      loadMessages: ['No sessions to show.'],
+    },
+  },
 ])(
-  'decides whether to offer Close in the sheet of the $row row of a finished session',
-  ({ pullRequests, expected }) => {
+  'decides whether the list shows the empty state when $name',
+  ({ props, expected }) => {
     renderInbox({
       sessions: [
         {
-          ...waitingSession('sample-done-pr'),
-          category: 'done',
-          pullRequests,
+          ...waitingSession('sample-starred', 'Rework the resend'),
+          isToday: true,
         },
       ],
-      isMobile: true,
-      onCloseSession: () => undefined,
+      ...props,
     })
 
-    act(() => {
-      container
-        .querySelector('[data-session-row]')
-        ?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
-    })
-
-    expect(
-      Array.from(
-        document.querySelectorAll('[role="menuitem"]'),
-        (menuItem) => menuItem.textContent,
+    const snapshot = () => ({
+      message: container.querySelector('.inbox-empty-message')?.textContent,
+      starred: Array.from(
+        container.querySelectorAll('.inbox-empty-row-title'),
+        (title) => title.textContent,
       ),
-    ).toEqual(expected)
+      loadMessages: Array.from(
+        container.querySelectorAll('.load-message'),
+        (message) => message.textContent,
+      ),
+    })
+    expect(snapshot()).toEqual(expected)
   },
 )
+
+it('opens a starred session from the empty state of the phone list', () => {
+  const onSelect = vi.fn()
+  renderInbox({
+    isMobile: true,
+    onSelect,
+    sessions: [{ ...waitingSession('sample-starred'), isToday: true }],
+  })
+
+  act(() => {
+    container.querySelector<HTMLButtonElement>('.inbox-empty-row')?.click()
+  })
+
+  expect(onSelect.mock.calls).toEqual([['sample-starred']])
+})
+
+it('draws the empty state at its phone size inside the iPhone shell', () => {
+  container.className = 'agent-watch-shell'
+  container.setAttribute('data-layout', 'mobile')
+  renderInbox({ isMobile: true, sessions: [] })
+
+  const styleOf = (selector: string) => {
+    const element = container.querySelector(selector)
+    if (element === null) throw new Error(`${selector} was not rendered`)
+    return getComputedStyle(element)
+  }
+  const snapshot = () => ({
+    padding: styleOf('.inbox-empty-pane').padding,
+    fontSize: styleOf('.inbox-empty-pane').fontSize,
+    messageMarginBottom: styleOf('.inbox-empty-message').marginBottom,
+  })
+  expect(snapshot()).toEqual({
+    padding: '20px 16px',
+    fontSize: '15px',
+    messageMarginBottom: '18px',
+  })
+})
 
 it('places the mobile connection after the brand and before header actions', () => {
   renderInbox({ isMobile: true })
@@ -1769,98 +1879,7 @@ it('clears all active inbox filters from the mobile filter bar', () => {
   expect(onFilterQueryChange.mock.calls).toEqual([['']])
 })
 
-it('shows swipe actions and runs Later or Close without opening the session', () => {
-  const onSelect = vi.fn()
-  const onLater = vi.fn()
-  const onCloseSession = vi.fn()
-  renderInbox({ isMobile: true, onSelect, onLater, onCloseSession })
-  const row = container.querySelector<HTMLButtonElement>(
-    '.inbox-item-group [data-session-row]',
-  )
-  if (row === null) throw new Error('Expected the sample inbox row')
-  const pointer = (type: string, x: number) =>
-    row.dispatchEvent(
-      new PointerEvent(type, {
-        bubbles: true,
-        cancelable: true,
-        pointerId: 1,
-        pointerType: 'touch',
-        clientX: x,
-        clientY: 20,
-      }),
-    )
-
-  act(() => {
-    pointer('pointerdown', 260)
-    pointer('pointermove', 120)
-    pointer('pointerup', 120)
-  })
-  const swipeSnapshot = () => ({
-    isSwiped: row
-      .closest('.session-list-item')
-      ?.classList.contains('is-swiped'),
-    actions: Array.from(
-      row
-        .closest('.session-list-item')
-        ?.querySelectorAll('button[aria-label]') ?? [],
-      (button) => button.getAttribute('aria-label'),
-    ),
-    selectCalls: onSelect.mock.calls,
-  })
-  const initialSwipeState = swipeSnapshot()
-
-  act(() => {
-    container
-      .querySelector<HTMLButtonElement>(
-        '[aria-label="Later: Check the retry policy"]',
-      )
-      ?.click()
-  })
-  act(() => {
-    pointer('pointerdown', 260)
-    pointer('pointermove', 120)
-    pointer('pointerup', 120)
-  })
-  act(() => {
-    container
-      .querySelector<HTMLButtonElement>(
-        '[aria-label="Close: Check the retry policy"]',
-      )
-      ?.click()
-  })
-
-  const snapshot = () => ({
-    initialSwipeState,
-    laterCalls: onLater.mock.calls,
-    closeCalls: onCloseSession.mock.calls,
-    selectCalls: onSelect.mock.calls,
-  })
-  expect(snapshot()).toEqual({
-    initialSwipeState: {
-      isSwiped: true,
-      actions: [
-        'Later: Check the retry policy',
-        'Close: Check the retry policy',
-      ],
-      selectCalls: [],
-    },
-    laterCalls: [['sample-needs-action']],
-    closeCalls: [['sample-needs-action']],
-    selectCalls: [],
-  })
-})
-
-it('reveals only Later for a done session', () => {
-  renderInbox({
-    isMobile: true,
-    onLater: () => undefined,
-    onCloseSession: () => undefined,
-  })
-  const row = container.querySelector<HTMLButtonElement>(
-    '.done-section [data-session-row]',
-  )
-  if (row === null) throw new Error('Expected the sample done row')
-
+function swipeLeft(row: Element) {
   act(() => {
     for (const [type, x] of [
       ['pointerdown', 260],
@@ -1879,20 +1898,72 @@ it('reveals only Later for a done session', () => {
       )
     }
   })
+}
+
+it('runs Close from the swipe action without opening the session', () => {
+  const onSelect = vi.fn()
+  const onCloseSession = vi.fn()
+  renderInbox({ isMobile: true, onSelect, onCloseSession })
+  const row = container.querySelector<HTMLButtonElement>(
+    '.inbox-item-group [data-session-row]',
+  )
+  if (row === null) throw new Error('Expected the sample inbox row')
+
+  swipeLeft(row)
+  act(() => {
+    container
+      .querySelector<HTMLButtonElement>(
+        '[aria-label="Close: Check the retry policy"]',
+      )
+      ?.click()
+  })
+
+  const snapshot = () => ({
+    closeCalls: onCloseSession.mock.calls,
+    selectCalls: onSelect.mock.calls,
+  })
+  expect(snapshot()).toEqual({
+    closeCalls: [['sample-needs-action']],
+    selectCalls: [],
+  })
+})
+
+it.each([
+  {
+    name: 'an item row',
+    selector: '.inbox-item-group [data-session-row]',
+    title: 'Check the retry policy',
+  },
+  {
+    name: 'a Later row',
+    selector: '.later-session-list [data-session-row]',
+    title: 'Review the changes',
+  },
+  {
+    name: 'a Done row',
+    selector: '.done-section [data-session-row]',
+    title: 'Document request limits',
+  },
+])('reveals only Close on $name', ({ selector, title }) => {
+  renderInbox({ isMobile: true, onCloseSession: () => undefined })
+  const row = container.querySelector<HTMLButtonElement>(selector)
+  if (row === null) throw new Error('Expected the sample row')
+
+  swipeLeft(row)
 
   const item = row.closest('.session-list-item')
   const snapshot = () => ({
     isSwiped: item?.classList.contains('is-swiped'),
     transform: row.style.transform,
     actions: Array.from(
-      item?.querySelectorAll('button[aria-label]') ?? [],
+      item?.querySelectorAll('.inbox-row-swipe-actions button') ?? [],
       (button) => button.getAttribute('aria-label'),
     ),
   })
   expect(snapshot()).toEqual({
     isSwiped: true,
     transform: 'translateX(-88px)',
-    actions: ['Later: Document request limits'],
+    actions: [`Close: ${title}`],
   })
 })
 
@@ -1900,7 +1971,6 @@ it('keeps swipe actions visible when vertical scrolling starts on a swiped row',
   const onSelect = vi.fn()
   renderInbox({
     isMobile: true,
-    onLater: () => undefined,
     onCloseSession: () => undefined,
     onSelect,
   })
@@ -1946,16 +2016,15 @@ it('keeps swipe actions visible when vertical scrolling starts on a swiped row',
   })
   expect(snapshot()).toEqual({
     isSwiped: true,
-    transform: 'translateX(-176px)',
-    actions: ['Later: Check the retry policy', 'Close: Check the retry policy'],
+    transform: 'translateX(-88px)',
+    actions: ['Close: Check the retry policy'],
     selectCalls: [],
   })
 })
 
 it('opens the mobile row actions sheet after a long press', () => {
-  const onLater = vi.fn()
   const onCloseSession = vi.fn()
-  renderInbox({ isMobile: true, onLater, onCloseSession })
+  renderInbox({ isMobile: true, onCloseSession })
   const row = container.querySelector<HTMLButtonElement>(
     '.inbox-item-group [data-session-row]',
   )
@@ -1988,16 +2057,11 @@ it('opens the mobile row actions sheet after a long press', () => {
     ),
   }
   act(() => {
-    actionSheet
-      ?.querySelector<HTMLButtonElement>(
-        '[role="menuitem"].session-row-actions-close',
-      )
-      ?.click()
+    actionSheet?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.click()
   })
   const snapshot = () => ({
     actionSheetSnapshot,
     closeCalls: onCloseSession.mock.calls,
-    laterCalls: onLater.mock.calls,
     sheetOpen:
       container.querySelector('[aria-label="Session actions"]') !== null,
   })
@@ -2005,58 +2069,16 @@ it('opens the mobile row actions sheet after a long press', () => {
     actionSheetSnapshot: {
       open: 'dialog',
       focusInside: true,
-      actions: ['Later›', 'Close session…'],
+      actions: ['Close session…'],
     },
     closeCalls: [['sample-needs-action']],
-    laterCalls: [],
     sheetOpen: false,
   })
   vi.useRealTimers()
 })
 
-it('runs Later and dismisses the row actions sheet after a long press', () => {
-  const onLater = vi.fn()
-  renderInbox({ isMobile: true, onLater })
-  const row = container.querySelector<HTMLButtonElement>(
-    '.inbox-item-group [data-session-row]',
-  )
-  if (row === null) throw new Error('Expected the sample inbox row')
-  vi.useFakeTimers()
-
-  act(() => {
-    row.dispatchEvent(
-      new PointerEvent('pointerdown', {
-        bubbles: true,
-        cancelable: true,
-        pointerId: 1,
-        pointerType: 'touch',
-        clientX: 100,
-        clientY: 20,
-      }),
-    )
-    vi.advanceTimersByTime(500)
-  })
-  act(() => {
-    container
-      .querySelector<HTMLButtonElement>(
-        '[aria-label="Session actions"] [role="menuitem"]',
-      )
-      ?.click()
-  })
-
-  const snapshot = () => ({
-    laterCalls: onLater.mock.calls,
-    sheetOpen:
-      container.querySelector('[aria-label="Session actions"]') !== null,
-  })
-  expect(snapshot()).toEqual({
-    laterCalls: [['sample-needs-action']],
-    sheetOpen: false,
-  })
-})
-
 it('cancels a long press when another pointer touches the row', () => {
-  renderInbox({ isMobile: true, onLater: () => undefined })
+  renderInbox({ isMobile: true, onCloseSession: () => undefined })
   const row = container.querySelector<HTMLButtonElement>(
     '.inbox-item-group [data-session-row]',
   )

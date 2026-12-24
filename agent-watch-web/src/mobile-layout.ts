@@ -141,6 +141,7 @@ export function useMobileLayout() {
 type MobileNavigationOptions = {
   isMobile: boolean
   conversationOpen: boolean
+  itemOpen: boolean
   navigableSessions: readonly Session[]
   selectedId: string | null
   selectedSessionExists: boolean
@@ -152,6 +153,7 @@ type MobileNavigationOptions = {
 function useMobileNavigation({
   isMobile,
   conversationOpen,
+  itemOpen,
   navigableSessions,
   selectedId,
   selectedSessionExists,
@@ -170,8 +172,10 @@ function useMobileNavigation({
       setConversationOpen(false)
     }
     // A desktop chooses what its Inbox shows by the items it lists.
+    // An item screen moves on to the next item instead.
     if (
       isMobile &&
+      !itemOpen &&
       !selectedSessionExists &&
       selectedId !== firstNavigableSessionId
     ) {
@@ -181,6 +185,7 @@ function useMobileNavigation({
     conversationOpen,
     firstNavigableSessionId,
     isMobile,
+    itemOpen,
     selectedId,
     sessionsLoaded,
     selectedSessionExists,

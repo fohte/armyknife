@@ -208,7 +208,7 @@
   transition: clip-path 160ms ease;
 }
 
-.inbox-row-swipe-actions > button {
+.inbox-row-swipe-actions > button[data-slot='button'] {
   display: flex;
   width: 88px;
   height: 100%;
@@ -217,14 +217,9 @@
   justify-content: center;
   gap: 4px;
   border: 0;
-  background: var(--aw-bg-active);
-  color: var(--aw-text-primary);
-  font-size: 13px;
-}
-
-.inbox-row-swipe-actions > button:last-child {
   background: #b91c1c;
   color: #fff;
+  font-size: 13px;
 }
 
 .inbox-row-swipe-actions[aria-hidden='true'] > button {

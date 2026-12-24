@@ -408,7 +408,7 @@ export const IPhoneInboxShowsItsLastUpdateWhenDisconnected: Story = {
 }
 
 export const IPhoneInboxHasNoLaterSessions: Story = {
-  name: 'The iPhone inbox shows its empty Later section',
+  name: 'The iPhone inbox says nothing is waiting under its empty Later section',
   args: {
     isMobile: true,
     sessions: [],
@@ -610,4 +610,23 @@ export const InboxHasOnlyLaterAndDoneSessions: Story = {
       (session) => session.category === 'later' || session.category === 'done',
     ),
   },
+}
+
+export const IPhoneInboxShowsStarredSessionsWhenNothingWaits: Story = {
+  name: 'The iPhone inbox lists starred replies under Later and Done when nothing waits',
+  args: {
+    isMobile: true,
+    selectedId: null,
+    sessions: [
+      ...sessions.filter(
+        (session) =>
+          session.category === 'later' || session.category === 'done',
+      ),
+      sampleSession('sample-starred', 'in_progress', 'Rework the resend', {
+        preview: 'Capping the retries at three and adding a test.',
+        isToday: true,
+      }),
+    ],
+  },
+  decorators: [iPhoneViewportDecorator],
 }

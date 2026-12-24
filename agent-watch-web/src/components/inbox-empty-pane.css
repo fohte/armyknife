@@ -14,6 +14,19 @@
   color: #a1a1aa;
 }
 
+/* A phone shows the pane at the end of its list. */
+.agent-watch-shell[data-layout='mobile'] .inbox-empty-pane,
+.story-mobile-layout .inbox-empty-pane {
+  height: auto;
+  padding: 20px 16px;
+  font-size: 15px;
+}
+
+.agent-watch-shell[data-layout='mobile'] .inbox-empty-message,
+.story-mobile-layout .inbox-empty-message {
+  margin-bottom: 18px;
+}
+
 .inbox-empty-heading {
   margin: 0 0 4px;
   color: #a1a1aa;

@@ -1720,7 +1720,6 @@ function renderInboxPanes(
     onSelect: () => undefined,
     laterExpanded: false,
     onToggleLater: () => undefined,
-    onLater: () => undefined,
     onToggleToday: () => undefined,
     doneExpanded: false,
     onToggleDone: () => undefined,

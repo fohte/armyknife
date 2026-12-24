@@ -15,6 +15,7 @@ import { ResizableColumns } from '#components/resizable-columns'
 import { RestartAllDialog } from '#components/restart-all-dialog'
 import { UpdateNotice } from '#components/update-notice'
 import { sessionHref } from '#components/use-session-opener'
+import { listInboxItems } from '#inbox-items'
 import { isInboxListHidden, switchView } from '#session-history'
 import { useAppWorkspaceSessionCallbacks } from '#use-app-workspace-session-callbacks'
 import { useNavFolds } from '#use-nav-folds'
@@ -37,8 +38,12 @@ export function AppWorkspace({
     setSelectedInboxRow: actions.setSelectedInboxRow,
     selectSession: actions.selectSession,
     openConversation: actions.openConversation,
+    isItemRow: (groupId) =>
+      listInboxItems(state.inboxSessions).some(({ key }) => key === groupId),
+    navigate: actions.navigate,
   })
   const closeConfirmationSession = state.closeConfirmationSession
+  const showMobileItem = state.isMobile && state.itemPane?.type === 'item'
   const openSession =
     state.view === 'inbox' &&
     state.newSessionMode !== 'form' &&
@@ -80,7 +85,6 @@ export function AppWorkspace({
     onSelectSavedView: actions.selectInboxSavedView,
     onDeleteSavedView: savedViews.deleteView,
     onSelect: onSelectInboxSession,
-    onLater: actions.onLater,
     onCloseSession: actions.requestCloseSession,
     laterExpanded: state.laterExpanded,
     collapsedLaterGroupIds: state.collapsedLaterGroupIds,
@@ -239,7 +243,9 @@ export function AppWorkspace({
         data-mobile-screen={
           state.showMobileConversation || state.newSessionMode === 'form'
             ? 'conversation'
-            : 'inbox'
+            : showMobileItem
+              ? 'item'
+              : 'inbox'
         }
       >
         {state.isMobile ? (
@@ -260,7 +266,8 @@ export function AppWorkspace({
             onClose={actions.closeMobileNav}
             open={state.mobileNavOpen}
           >
-            {state.showMobileConversation && !state.mobileNavOpen
+            {(state.showMobileConversation || showMobileItem) &&
+            !state.mobileNavOpen
               ? null
               : navigation}
           </MobileNavDrawer>

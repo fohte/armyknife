@@ -48,7 +48,6 @@ export function InboxLaterContent({
   groupByProject,
   collapsedGroupIds,
   onToggleGroup,
-  onLater,
   onCloseSession,
   onOpenActions,
 }: {
@@ -60,9 +59,8 @@ export function InboxLaterContent({
   groupByProject: boolean
   collapsedGroupIds: ReadonlySet<string>
   onToggleGroup: (groupId: string) => void
-  onLater?: ((id: string) => void) | undefined
   onCloseSession?: ((id: string) => void) | undefined
-  onOpenActions?: ((session: Session, closable: boolean) => void) | undefined
+  onOpenActions?: ((session: Session) => void) | undefined
 }) {
   const { groups, regularLater } = separateLaterSessions(sessions)
   const selectedGroupIdForRows =
@@ -100,7 +98,6 @@ export function InboxLaterContent({
               rowGroupId={group.id}
               onSelect={onSelect}
               isMobile={isMobile}
-              onLater={onLater}
               onCloseSession={onCloseSession}
               onOpenActions={onOpenActions}
             />
@@ -145,7 +142,6 @@ export function InboxLaterContent({
           isMobile={isMobile}
           groupByProject={groupByProject}
           className="later-session-list"
-          onLater={onLater}
           onCloseSession={onCloseSession}
           onOpenActions={onOpenActions}
         />
