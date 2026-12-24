@@ -146,19 +146,14 @@ export function useSessionKeyboardNavigation({
           action.key,
           navigationAnchorRows,
         )
-        if (selectedRow === null) {
-          setSelectedInboxRow(null)
-        } else {
-          setSelectedInboxRow({
-            sessionId: selectedRow.session.id,
-            groupId: selectedRow.groupId,
-          })
-        }
+        // With no listed row, the open conversation has to stay.
+        if (selectedRow === null) return
+        setSelectedInboxRow({
+          sessionId: selectedRow.session.id,
+          groupId: selectedRow.groupId,
+        })
         navigate(
-          (current) => ({
-            ...current,
-            selectedId: selectedRow?.session.id ?? null,
-          }),
+          (current) => ({ ...current, selectedId: selectedRow.session.id }),
           'replace',
         )
       } else if (action?.type === 'new-session') {

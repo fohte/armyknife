@@ -1256,6 +1256,30 @@ it.each(['in_progress', 'waiting'] as const)(
   },
 )
 
+it.each(['j', 'k'])(
+  'keeps the conversation open on %s when the Inbox has no listed row',
+  (key) => {
+    renderApp()
+    publishSessions({
+      revision: 1,
+      sessions: [session('session-a', 'First session')],
+    })
+    publishSessions({
+      revision: 2,
+      sessions: [session('session-a', 'First session', 'in_progress')],
+    })
+    act(() => {
+      dispatchKey(window, key)
+    })
+
+    const snapshot = () => ({
+      listed: readSessionTitles(),
+      conversation: readConversationTitle(),
+    })
+    expect(snapshot()).toEqual({ listed: [], conversation: 'First session' })
+  },
+)
+
 it.each([
   ['desktop', renderApp],
   ['mobile', renderMobileApp],
