@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.1.1233](https://github.com/fohte/armyknife/compare/v0.1.1232...v0.1.1233) (2026-12-24)
+
+
+### Features
+
+* **agent-watch-web:** allow merging a pull request from its Inbox item ([#3084](https://github.com/fohte/armyknife/issues/3084)) ([4acd511](https://github.com/fohte/armyknife/commit/4acd511d55a8c1a1badd07946f0b31ff3c68a747))
+* **agent-watch-web:** mark a to-do done when its commands succeed ([#3081](https://github.com/fohte/armyknife/issues/3081)) ([88a75a5](https://github.com/fohte/armyknife/commit/88a75a5203d1a43ae59671c809e2fe6ea833345c))
+* **agent-watch-web:** return review target URLs ([#3079](https://github.com/fohte/armyknife/issues/3079)) ([ad6e236](https://github.com/fohte/armyknife/commit/ad6e2366b8290a0ecb21386d39c85a71ec24e16d))
+
+
+### Bug Fixes
+
+* **human-in-the-loop:** keep a hung editor from counting as exited ([#3083](https://github.com/fohte/armyknife/issues/3083)) ([d2f2da6](https://github.com/fohte/armyknife/commit/d2f2da611dca98b59262d2ee56b615b27742be5c))
+* **human-in-the-loop:** stop polling while a review changes over ([#3086](https://github.com/fohte/armyknife/issues/3086)) ([9fb061f](https://github.com/fohte/armyknife/commit/9fb061f05f0b34737a8d958c82ebed374040c675))
+* **human-in-the-loop:** stop polling while waiting for the editor on macOS ([#3080](https://github.com/fohte/armyknife/issues/3080)) ([23e7ea4](https://github.com/fohte/armyknife/commit/23e7ea431c1660d7a9b2163b40691afc94bc9447))
+* **watch-web:** skip refetching for tq events that change nothing on screen ([#3085](https://github.com/fohte/armyknife/issues/3085)) ([6af4628](https://github.com/fohte/armyknife/commit/6af462811d9c157d55f6ab09caf149e5d646d260))
+
 ## [0.1.1232](https://github.com/fohte/armyknife/compare/v0.1.1231...v0.1.1232) (2026-12-24)
 
 
