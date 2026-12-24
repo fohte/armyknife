@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1240](https://github.com/fohte/armyknife/compare/v0.1.1239...v0.1.1240) (2026-12-24)
+
+
+### Bug Fixes
+
+* **watch-web:** use ▸ for closed status bands ([#3104](https://github.com/fohte/armyknife/issues/3104)) ([a4a9700](https://github.com/fohte/armyknife/commit/a4a97000916b8002a177426667e2cbfda640153f))
+
 ## [0.1.1239](https://github.com/fohte/armyknife/compare/v0.1.1238...v0.1.1239) (2026-12-24)
 
 
