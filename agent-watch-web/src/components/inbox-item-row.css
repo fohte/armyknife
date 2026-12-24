@@ -139,3 +139,11 @@
 .session-list-item.session-list-item > .session-row:has(> .inbox-item-row) {
   min-height: 0;
 }
+
+/* The selection also covers the close failure below the button. The iPhone
+   shows none. */
+.session-list-item:has(
+  > .session-row.is-selected > .inbox-item-row:not(.is-mobile)
+) {
+  background: var(--aw-bg-pressed);
+}

@@ -250,6 +250,7 @@ function StartCloseAction({
 async function renderItemRow(
   kind: 'close' | 'discard',
   run: () => Promise<AsyncActionOutcome>,
+  selected = false,
 ) {
   root = createRoot(container)
   await act(async () => {
@@ -259,7 +260,9 @@ async function renderItemRow(
         <InboxSessionListItem
           session={session}
           item={item}
-          selectedId={null}
+          rowGroupId={item.key}
+          selectedGroupId={item.key}
+          selectedId={selected ? session.id : null}
           onSelect={() => undefined}
           isMobile={false}
         />
@@ -373,4 +376,33 @@ it.each<{
     failure,
     buttons,
   })
+})
+
+it.each([
+  {
+    name: 'covers the close failure with the selection of the row',
+    selected: true,
+    background: 'rgb(38, 38, 38)',
+  },
+  {
+    name: 'gives an unselected row with a close failure no background',
+    selected: false,
+    background: 'rgba(0, 0, 0, 0)',
+  },
+])('$name', async ({ selected, background }) => {
+  await renderItemRow(
+    'close',
+    () =>
+      Promise.resolve({
+        status: 'closeFailed',
+        error: 'The server did not respond',
+      }),
+    selected,
+  )
+
+  const rowBackground = () => {
+    const row = container.querySelector('li')
+    return row === null ? null : getComputedStyle(row).backgroundColor
+  }
+  expect(rowBackground()).toBe(background)
 })
