@@ -162,6 +162,7 @@ const unitTestExcludedFiles = [
   'src/components/nav-folds-fixtures.test.ts',
   'src/components/task-sessions-fixtures.test.ts',
   'src/components/title-reference-fixtures.test.tsx',
+  'src/components/async-action-result-fixtures.test.tsx',
   'src/image-lightbox-state.test.ts',
   'src/command-outputs-fixtures.test.ts',
   'src/components/command-output-fixtures.test.ts',

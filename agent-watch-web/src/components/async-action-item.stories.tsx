@@ -1,17 +1,18 @@
 import '#components/async-action-feedback-host.css'
 
-import type { Decorator, Meta, StoryObj } from '@storybook/react-vite'
+import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import type { AsyncAction } from '#async-action-feedback'
 import { AsyncActionItem } from '#components/async-action-item'
+import {
+  resultFor,
+  resultIssue,
+  resultPullRequest,
+  withGithubItem,
+} from '#components/async-action-result-fixtures.test'
 import type { CodeBlockRunState } from '#components/code-block-toolbar'
 import { CommandCode } from '#components/command-code'
 import { UserWithContent } from '#components/user-with-content'
-import {
-  createReferencedItemStores,
-  type ReferencedGithubItem,
-  ReferencedItemsContext,
-} from '#referenced-items'
 import type { ChatItem } from '#types'
 
 const meta = {
@@ -785,56 +786,11 @@ export const ReviewDocumentPostSucceeded: Story = {
   },
 }
 
-// Stands in for what the store knows about the item the result links to.
-function withGithubItem(item?: ReferencedGithubItem): Decorator {
-  return function GithubItem(Story) {
-    const stores = createReferencedItemStores()
-    const lookup =
-      item === undefined
-        ? ({ status: 'failed' } as const)
-        : ({ status: 'found', value: item } as const)
-    return (
-      <ReferencedItemsContext.Provider
-        value={{
-          ...stores,
-          github: {
-            ...stores.github,
-            get: () => lookup,
-            request: () => undefined,
-          },
-        }}
-      >
-        <Story />
-      </ReferencedItemsContext.Provider>
-    )
-  }
-}
-
-const resultIssue: ReferencedGithubItem = {
-  reference: 'sample-org/example-service#412',
-  title: 'Delivery stops after the third retry',
-  kind: 'issue',
-  state: 'open',
-}
-
-const resultPullRequest: ReferencedGithubItem = {
-  reference: 'sample-org/example-service#2058',
-  title: 'Make the retry limit configurable',
-  kind: 'pull_request',
-  state: 'open',
-}
-
-function succeededAction(did: string, item: ReferencedGithubItem) {
-  const [repository, number] = item.reference.split('#')
-  const path = item.kind === 'issue' ? 'issues' : 'pull'
+function succeededAction(did: string, item: typeof resultIssue) {
   return {
     ...reviewDocumentAction,
     status: 'reviewDocumentActionSucceeded' as const,
-    result: {
-      did,
-      reference: item.reference,
-      url: `https://github.com/${String(repository)}/${path}/${String(number)}`,
-    },
+    result: resultFor(did, item),
   }
 }
 
@@ -894,15 +850,6 @@ export const PostedRepliesRow: Story = {
     form: 'row',
     time: '11:52',
     action: succeededAction('Posted replies on', resultPullRequest),
-  },
-}
-
-export const ResultWithoutTitle: Story = {
-  name: 'A result whose title could not be loaded links with a gray icon and ID',
-  decorators: [withGithubItem()],
-  args: {
-    form: 'toast',
-    action: succeededAction('Submitted', resultPullRequest),
   },
 }
 
