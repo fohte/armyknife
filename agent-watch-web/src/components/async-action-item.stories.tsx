@@ -1,6 +1,6 @@
 import '#components/async-action-feedback-host.css'
 
-import type { Meta, StoryObj } from '@storybook/react-vite'
+import type { Decorator, Meta, StoryObj } from '@storybook/react-vite'
 
 import type { AsyncAction } from '#async-action-feedback'
 import { AsyncActionItem } from '#components/async-action-item'
@@ -813,9 +813,18 @@ export const PostedCommentLine: Story = {
   },
 }
 
+// The Activity list is what puts the time at the right of a row.
+const inActivityList: Decorator = (Story) => (
+  <div className="async-action-activity-list">
+    <div>
+      <Story />
+    </div>
+  </div>
+)
+
 export const PostedCommentRow: Story = {
   name: 'A posted comment links to the issue in Activity',
-  decorators: [withGithubItem(resultIssue)],
+  decorators: [inActivityList, withGithubItem(resultIssue)],
   args: {
     form: 'row',
     time: '12:31',
@@ -837,7 +846,7 @@ export const PostedCommentRowOnIPhone: Story = {
 
 export const CreatedPullRequestRow: Story = {
   name: 'A created pull request is linked from Activity',
-  decorators: [withGithubItem(resultPullRequest)],
+  decorators: [inActivityList, withGithubItem(resultPullRequest)],
   args: {
     form: 'row',
     time: '12:18',
@@ -847,7 +856,7 @@ export const CreatedPullRequestRow: Story = {
 
 export const UpdatedIssueRow: Story = {
   name: 'An updated issue is linked from Activity',
-  decorators: [withGithubItem(resultIssue)],
+  decorators: [inActivityList, withGithubItem(resultIssue)],
   args: {
     form: 'row',
     time: '12:05',
@@ -857,7 +866,7 @@ export const UpdatedIssueRow: Story = {
 
 export const PostedRepliesRow: Story = {
   name: 'Posted replies link to the pull request from Activity',
-  decorators: [withGithubItem(resultPullRequest)],
+  decorators: [inActivityList, withGithubItem(resultPullRequest)],
   args: {
     form: 'row',
     time: '11:52',
