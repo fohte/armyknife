@@ -5,8 +5,13 @@ import { page, userEvent } from 'vitest/browser'
 
 import { BackgroundTaskElapsedStartedAtProvider } from '#components/background-task-elapsed-context'
 import { ConversationStatusBand } from '#components/conversation-status-band'
+import { MarkdownSessionLinksProvider } from '#components/markdown-message'
 import { RunningTasksPanel } from '#components/running-tasks-panel'
 import { SessionElapsedStartedAtProvider } from '#components/session-elapsed-context'
+import {
+  createReferencedItemStores,
+  ReferencedItemsContext,
+} from '#referenced-items'
 
 let container: HTMLDivElement
 let root: Root | null = null
@@ -663,6 +668,97 @@ it.each([
     })
   },
 )
+
+it.each([
+  {
+    name: 'permission',
+    state: {
+      kind: 'permission',
+      detail: 'Bash  rm **/*.log https://example.com/a',
+    } as const,
+    activeTool: undefined,
+    detail: 'Bash  rm **/*.log https://example.com/a',
+  },
+  {
+    name: 'working',
+    state: { kind: 'working', detail: null } as const,
+    activeTool: {
+      tool: 'exec',
+      target: 'cat __init__.py https://example.com/a',
+    },
+    detail: 'Bash  cat __init__.py https://example.com/a',
+  },
+])('shows the $name command as written', ({ state, activeTool, detail }) => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationStatusBand
+        state={state}
+        elapsedSeconds={0}
+        activeTool={activeTool}
+        backgroundTasks={[]}
+      />,
+    )
+  })
+
+  const snapshot = () => ({
+    detail: container.querySelector('.conversation-status-band-inline-detail')
+      ?.textContent,
+    links: container.querySelectorAll('a').length,
+  })
+  expect(snapshot()).toEqual({ detail, links: 0 })
+})
+
+it('links a proposal in the text as one of the session of the band', async () => {
+  const proposal = {
+    reference: 'fixture-session/proposal-4',
+    title: 'Choose the sample limit',
+    state: 'waiting',
+    options: [],
+  }
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({ cards: { found: [proposal], failed: [] } }),
+        ),
+      ),
+    ),
+  )
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ReferencedItemsContext.Provider value={createReferencedItemStores()}>
+        <MarkdownSessionLinksProvider sessions={[]}>
+          <ConversationStatusBand
+            state={{ kind: 'waiting', detail: 'Waiting for proposal-4' }}
+            elapsedSeconds={0}
+            sessionId="fixture-session"
+            activeTool={undefined}
+            backgroundTasks={[]}
+          />
+        </MarkdownSessionLinksProvider>
+      </ReferencedItemsContext.Provider>,
+    )
+  })
+  // Lets the lookup answer and React render what it says.
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  })
+
+  const links = () =>
+    Array.from(container.querySelectorAll('a'), (link) => ({
+      href: link.getAttribute('href'),
+      text: link.textContent,
+    }))
+  expect(links()).toEqual([
+    {
+      href: '?session=fixture-session&message=proposal-4',
+      text: 'proposal-4Choose the sample limit',
+    },
+  ])
+})
 
 it('links the next waited target and lists all of them when opened', async () => {
   const pending = {

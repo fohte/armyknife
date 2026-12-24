@@ -107,7 +107,8 @@ export function ConversationStatusBand({
     ) : (
       statusLabels[state.kind]
     )
-  // The other bands show a command or a text that names no reference.
+  // Only these bands show prose whose references should be links. A command
+  // parsed as Markdown would lose characters such as `**`.
   const hasLinks =
     state.kind === 'waiting' ||
     state.kind === 'question' ||

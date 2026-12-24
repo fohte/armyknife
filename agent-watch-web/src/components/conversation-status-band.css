@@ -338,6 +338,7 @@
 .conversation-pane[data-mobile='true']
   .conversation-status-band--compact
   .conversation-status-band-inline-detail {
+  /* As tall as a link's tap area, which the overflow would clip otherwise. */
   padding-block: 12px;
   margin-block: -12px;
   font-size: 12.5px;
@@ -415,6 +416,7 @@
   }
 
   .conversation-status-band--compact .conversation-status-band-inline-detail {
+    /* As tall as a link's tap area, which the overflow would clip otherwise. */
     padding-block: 12px;
     margin-block: -12px;
     font-size: 12.5px;
