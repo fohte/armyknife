@@ -2,7 +2,8 @@ import '#components/user-with-content.css'
 
 import { useEffect, useState } from 'react'
 
-import { isCommandResultText } from '#components/command-result-message'
+import { CommandResult } from '#components/command-result'
+import { parseCommandResult } from '#components/command-result-message'
 import { ImageLightbox } from '#components/image-lightbox'
 import { MarkdownMessage } from '#components/markdown-message'
 import { MessageActions } from '#components/message-actions'
@@ -116,9 +117,13 @@ export function UserWithContent({
     )
     .map((part) => part.text)
     .join('\n')
-  const isCommandResultMessage = isCommandResultText(draftText)
   const queued = message.type === 'queued_user'
   const isOwnMessage = queued || message.from == null || message.from === ''
+  // The server sends the result of a command as a message of the user.
+  const commandResult =
+    isOwnMessage && content.every((part) => part.type === 'text')
+      ? parseCommandResult(draftText)
+      : null
   const time = formatMessageTime(message.timestamp, now)
   const label = queued
     ? message.undelivered === true
@@ -133,14 +138,20 @@ export function UserWithContent({
       : undefined
   return (
     <article
-      className="chat-user-group"
+      className={
+        commandResult === null
+          ? 'chat-user-group'
+          : 'chat-user-group chat-command-result'
+      }
       data-conversation-index={conversationIndex}
       data-message-id={'id' in message ? message.id : undefined}
-      data-command-result={isCommandResultMessage ? 'true' : undefined}
+      data-command-result={commandResult === null ? undefined : 'true'}
       data-command-output-highlighted={
         commandOutputHighlighted ? 'true' : undefined
       }
-      data-own-message={isOwnMessage ? 'true' : undefined}
+      data-own-message={
+        isOwnMessage && commandResult === null ? 'true' : undefined
+      }
       data-own-message-highlighted={navigationHighlighted ? 'true' : undefined}
       data-undelivered={
         undeliveredState !== 'no' ? undeliveredState : undefined
@@ -152,54 +163,31 @@ export function UserWithContent({
       }
       data-mobile={isMobile ? 'true' : undefined}
       aria-label={
-        undeliveredState === 'no' ? undefined : 'Your message, not delivered'
+        undeliveredState === 'no'
+          ? undefined
+          : commandResult === null
+            ? 'Your message, not delivered'
+            : 'Command result, not delivered'
       }
     >
-      <div className="chat-from">
-        {label}
-        {time !== null && (
-          <>
-            {' · '}
-            <time dateTime={message.timestamp}>{time}</time>
-          </>
-        )}
-        {canRewind === true && rewindId !== undefined ? (
-          <details className="chat-rewind-menu" open={rewindMenuOpen}>
-            <summary>Rewind</summary>
-            <div
-              className="chat-rewind-menu-options"
-              role="group"
-              aria-label="Rewind options"
-            >
-              {sessionEngine === 'codex' ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    void onRewind(
-                      rewindId,
-                      'conversation',
-                      draftText,
-                      message.timestamp,
-                    )
-                  }}
-                >
-                  Conversation only
-                </button>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void onRewind(
-                        rewindId,
-                        'conversation_and_code',
-                        draftText,
-                        message.timestamp,
-                      )
-                    }}
-                  >
-                    Conversation and code
-                  </button>
+      {commandResult === null ? (
+        <div className="chat-from">
+          {label}
+          {time !== null && (
+            <>
+              {' · '}
+              <time dateTime={message.timestamp}>{time}</time>
+            </>
+          )}
+          {canRewind === true && rewindId !== undefined ? (
+            <details className="chat-rewind-menu" open={rewindMenuOpen}>
+              <summary>Rewind</summary>
+              <div
+                className="chat-rewind-menu-options"
+                role="group"
+                aria-label="Rewind options"
+              >
+                {sessionEngine === 'codex' ? (
                   <button
                     type="button"
                     onClick={() => {
@@ -213,25 +201,54 @@ export function UserWithContent({
                   >
                     Conversation only
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void onRewind(
-                        rewindId,
-                        'code',
-                        draftText,
-                        message.timestamp,
-                      )
-                    }}
-                  >
-                    Code only
-                  </button>
-                </>
-              )}
-            </div>
-          </details>
-        ) : null}
-      </div>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void onRewind(
+                          rewindId,
+                          'conversation_and_code',
+                          draftText,
+                          message.timestamp,
+                        )
+                      }}
+                    >
+                      Conversation and code
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void onRewind(
+                          rewindId,
+                          'conversation',
+                          draftText,
+                          message.timestamp,
+                        )
+                      }}
+                    >
+                      Conversation only
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void onRewind(
+                          rewindId,
+                          'code',
+                          draftText,
+                          message.timestamp,
+                        )
+                      }}
+                    >
+                      Code only
+                    </button>
+                  </>
+                )}
+              </div>
+            </details>
+          ) : null}
+        </div>
+      ) : null}
       <MessageActions
         isMobile={isMobile}
         messageId={message.type === 'queued_user' ? undefined : message.id}
@@ -241,25 +258,37 @@ export function UserWithContent({
         messageActionsIndex={messageActionsIndex}
         {...(onMobileMessageTap === undefined ? {} : { onMobileMessageTap })}
       >
-        {content.map((part, partIndex) =>
-          part.type === 'text' ? (
-            <MarkdownMessage
-              className="chat-user-message"
-              key={`text-${String(partIndex)}`}
-            >
-              {part.text}
-            </MarkdownMessage>
-          ) : part.type === 'image' ? (
-            <UserImage
-              key={`image-${String(partIndex)}`}
-              source={part.source}
-              available={part.available}
-            />
-          ) : (
-            <p className="chat-user-file" key={`file-${String(partIndex)}`}>
-              {part.name}
-            </p>
-          ),
+        {commandResult === null ? (
+          content.map((part, partIndex) =>
+            part.type === 'text' ? (
+              <MarkdownMessage
+                className="chat-user-message"
+                key={`text-${String(partIndex)}`}
+              >
+                {part.text}
+              </MarkdownMessage>
+            ) : part.type === 'image' ? (
+              <UserImage
+                key={`image-${String(partIndex)}`}
+                source={part.source}
+                available={part.available}
+              />
+            ) : (
+              <p className="chat-user-file" key={`file-${String(partIndex)}`}>
+                {part.name}
+              </p>
+            ),
+          )
+        ) : (
+          <CommandResult
+            result={commandResult}
+            isMobile={isMobile}
+            {...(queued && message.undelivered !== true
+              ? { time: 'Queued' }
+              : time === null
+                ? {}
+                : { time, dateTime: message.timestamp })}
+          />
         )}
       </MessageActions>
       {undeliveredState !== 'no' && undeliveredState !== 'grouped' ? (

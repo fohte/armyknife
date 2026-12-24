@@ -1,14 +1,12 @@
 //! The message that hands the result of a command to its session.
 
-use std::path::Path;
-
 use indoc::indoc;
 
 use super::CommandResult;
 
 pub(super) fn command_result_message(
     commands: &[String],
-    cwd: &Path,
+    cwd: &str,
     result: &CommandResult,
     cancelled: bool,
 ) -> String {
@@ -38,7 +36,7 @@ pub(super) fn command_result_message(
             {}
         "},
         status,
-        cwd.display(),
+        cwd,
         markdown_code_block(&command_lines),
         markdown_code_block(output),
     )

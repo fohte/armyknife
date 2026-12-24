@@ -186,7 +186,9 @@ async fn run_and_deliver(
     if !cancelled && result.exit_code == 0 {
         todo_completion::record_success(&state.command_runs, &sessions_dir, &run_id).await;
     }
-    let result_message = command_result_message(&commands, &session.cwd, &result, cancelled);
+    let home = crate::shared::dirs::home_dir();
+    let cwd = display_cwd(&session.cwd, home.as_deref());
+    let result_message = command_result_message(&commands, &cwd, &result, cancelled);
     deliver(
         state,
         session.session_id,
@@ -223,8 +225,9 @@ async fn wait_for_adopted(
     let result =
         wait_for_command(move || process::wait_for_adopted_shell(shell, &command_control)).await?;
     let cancelled = control.end();
-    let result_message =
-        command_result_message(&handed.listed.commands, &handed.cwd, &result, cancelled);
+    let home = crate::shared::dirs::home_dir();
+    let cwd = display_cwd(&handed.cwd, home.as_deref());
+    let result_message = command_result_message(&handed.listed.commands, &cwd, &result, cancelled);
 
     let sessions_dir =
         resolve_sessions_dir(state.sessions_dir.clone()).map_err(ApiError::internal)?;
@@ -297,7 +300,7 @@ async fn deliver(
     if session.status == SessionStatus::Ended {
         // Cancelling is how a command of an ended session is stopped, so it is not a failure.
         if cancelled {
-            return Ok(RunStatus::Cancelled);
+            return Ok(RunStatus::Cancelled { undelivered: true });
         }
         return Err(ApiError::conflict("session has ended"));
     }
@@ -318,7 +321,7 @@ async fn deliver(
     .await?;
 
     if cancelled {
-        return Ok(RunStatus::Cancelled);
+        return Ok(RunStatus::Cancelled { undelivered: false });
     }
     Ok(RunStatus::Finished {
         exit_code: result.exit_code,

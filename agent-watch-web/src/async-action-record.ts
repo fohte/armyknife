@@ -94,5 +94,10 @@ export function finishAsyncAction(
   } else {
     delete next.commandOutputIndex
   }
+  if ('undelivered' in outcome) {
+    next.undelivered = outcome.undelivered
+  } else {
+    delete next.undelivered
+  }
   return next
 }

@@ -33,8 +33,7 @@
   object-fit: contain;
 }
 
-.chat-user-group[data-own-message-highlighted='true'],
-.chat-user-group[data-command-output-highlighted='true'] {
+.chat-user-group[data-own-message-highlighted='true'] {
   outline: 2px solid var(--aw-color-working);
   outline-offset: 4px;
   border-radius: var(--aw-radius);
@@ -295,4 +294,34 @@
 .chat-user-group[data-mobile='true'][data-undelivered-only-discard='true']
   .chat-undelivered-actions {
   grid-template-columns: 1fr;
+}
+
+/* Outweighs the bubble rules of other stylesheets in any load order. */
+.chat-user-group.chat-command-result,
+.conversation-pane[data-mobile='true'] .chat-user-group.chat-command-result {
+  max-width: 100%;
+  align-self: stretch;
+}
+
+.conversation-scroll
+  > .chat-user-group.chat-command-result:not([data-mobile='true'])
+  > .message-actions,
+.conversation-scroll
+  > .chat-user-group.chat-command-result:not([data-mobile='true'])
+  > .chat-undelivered-band {
+  width: 100%;
+  max-width: 100%;
+  align-self: stretch;
+}
+
+/* Keeps the toolbar off the frame, and the undelivered band attached to it. */
+.chat-user-group.chat-command-result
+  > .message-actions:not([data-mobile='true']) {
+  margin-top: 0;
+  padding: 14px 0 0;
+}
+
+.chat-command-result[data-command-output-highlighted='true'] .command-result {
+  outline: 2px solid var(--aw-color-working);
+  outline-offset: 2px;
 }

@@ -224,6 +224,39 @@ async fn command_from_a_todo_body_can_be_previewed_and_executed(action_context: 
 }
 
 #[rstest]
+#[tokio::test]
+async fn command_result_names_a_directory_under_home_from_the_home(action_context: ActionContext) {
+    let mut session = save_command_session(&action_context, "Run `! printf safe` now.");
+    let home = action_context.temp_dir.path().to_path_buf();
+    session.cwd = home.join("workspace");
+    std::fs::create_dir(&session.cwd).unwrap();
+    action_context.save_session(&session);
+    let router = action_context.router();
+
+    temp_env::async_with_vars([("HOME", Some(home.as_os_str()))], async {
+        execute_and_wait(&router, &action_context, printf_safe_request()).await
+    })
+    .await;
+
+    assert_eq!(
+        sent_messages(&action_context),
+        vec![json!(indoc! {"
+            Command exited with code 0 in ~/workspace.
+
+            Command:
+            ```
+            $ printf safe
+            ```
+
+            Output:
+            ```
+            fixture output
+            ```
+            <!-- armyknife-queued-prompt-id:<message-id> -->"})],
+    );
+}
+
+#[rstest]
 #[case::indented_bang_line("    ! printf safe", "printf safe")]
 #[case::unmarked_block_in_nested_list(
     indoc! {"
@@ -1074,7 +1107,10 @@ async fn command_of_an_ended_session_can_be_cancelled(action_context: ActionCont
         (response, status, message_calls(&action_context)),
         (
             (StatusCode::OK, json!({})),
-            (StatusCode::OK, json!({"status": "cancelled"})),
+            (
+                StatusCode::OK,
+                json!({"status": "cancelled", "undelivered": true}),
+            ),
             0,
         ),
     );

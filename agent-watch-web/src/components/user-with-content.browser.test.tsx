@@ -1,4 +1,5 @@
 import '#index.css'
+import '#components/mobile-conversation-layout.css'
 
 import { act, type ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -250,6 +251,195 @@ Output:
         ?.getAttribute('data-command-output-highlighted') ?? null,
   })
   expect(actual()).toEqual({ isCommandResult: 'true', isHighlighted: 'true' })
+})
+
+const scriptResult = `Command exited with code 0 in ~/src/example.
+
+Command:
+\`\`\`
+$ cd packages/example
+make
+\`\`\`
+
+Output:
+\`\`\`
+built
+\`\`\``
+
+function commandResultSnapshot() {
+  const group = container.querySelector('.chat-user-group')
+  return {
+    ownMessage: group?.getAttribute('data-own-message') ?? null,
+    label: group?.getAttribute('aria-label') ?? null,
+    hasSender: container.querySelector('.chat-from') !== null,
+    heading: container.querySelector('.command-result-heading')?.textContent,
+    lines:
+      container.querySelector('.command-result-lines')?.textContent ?? null,
+    output: container.querySelector('.command-result-output')?.textContent,
+  }
+}
+
+it('shows a command result as a frame whose lines open and close', async () => {
+  const timestamp = '2026-06-01T12:00:00Z'
+  const localTime = formatMessageTime(timestamp, now) ?? 'invalid timestamp'
+  render(
+    { type: 'user', text: scriptResult, timestamp, rewindId: 'fixture' },
+    { canRewind: true },
+  )
+  const toggle = async () => {
+    const button = container.querySelector('button[aria-expanded]')
+    if (button !== null) await act(async () => userEvent.click(button))
+    return commandResultSnapshot()
+  }
+  const closed = {
+    ownMessage: null,
+    label: null,
+    hasSender: false,
+    heading: `Rancd packages/example+1 line${localTime}`,
+    lines: null,
+    output: '~/src/example\nbuilt',
+  }
+
+  const toggledStates = async () => [
+    commandResultSnapshot(),
+    await toggle(),
+    await toggle(),
+  ]
+  const opened = {
+    ...closed,
+    heading: `Rancd packages/exampleHide lines${localTime}`,
+    lines: 'cd packages/example\nmake',
+  }
+
+  expect(await toggledStates()).toEqual([closed, opened, closed])
+})
+
+it.each([
+  { status: 'exited with code 1', expected: 'Exit 1' },
+  { status: 'cancelled', expected: 'Cancelled' },
+  { status: 'timed out after 30 minutes', expected: 'Timed out' },
+])(
+  'heads the frame of a command that $status with $expected',
+  ({ status, expected }) => {
+    render({
+      type: 'user',
+      text: scriptResult.replace('exited with code 0', status),
+    })
+
+    expect(
+      container.querySelector('.command-result-status')?.textContent,
+    ).toEqual(expected)
+  },
+)
+
+it('opens the message actions when the output is tapped on a phone', async () => {
+  const onMobileMessageTap = vi.fn()
+  render(
+    { type: 'user', text: scriptResult },
+    { isMobile: true, messageActionsIndex: 0, onMobileMessageTap },
+  )
+
+  const output = container.querySelector('.command-result-output')
+  if (output === null) throw new Error('Expected the output of the result')
+  await act(async () => userEvent.click(output))
+
+  expect(onMobileMessageTap.mock.calls).toEqual([[0]])
+})
+
+it.each([
+  {
+    name: 'a phone',
+    pane: { className: 'conversation-pane', mobile: true },
+    expected: { maxWidth: '100%', marginTop: '0px', paddingTop: '0px' },
+  },
+  {
+    name: 'a desktop',
+    pane: { className: 'conversation-scroll', mobile: false },
+    expected: { maxWidth: '100%', marginTop: '0px', paddingTop: '14px' },
+  },
+])('lays the frame out in full width on $name', ({ pane, expected }) => {
+  container.className = pane.className
+  if (pane.mobile) container.dataset['mobile'] = 'true'
+  render({ type: 'user', text: scriptResult }, { isMobile: pane.mobile })
+
+  const group = container.querySelector('.chat-command-result')
+  const actions = container.querySelector('.message-actions')
+  if (group === null || actions === null) {
+    throw new Error('Expected a command result')
+  }
+  const styles = () => ({
+    maxWidth: getComputedStyle(group).maxWidth,
+    marginTop: getComputedStyle(actions).marginTop,
+    paddingTop: getComputedStyle(actions).paddingTop,
+  })
+  expect(styles()).toEqual(expected)
+})
+
+it.each([
+  {
+    name: 'queued',
+    undelivered: false,
+    expected: { time: 'Queued', label: null, band: false },
+  },
+  {
+    name: 'not delivered',
+    undelivered: true,
+    expected: {
+      time: null,
+      label: 'Command result, not delivered',
+      band: true,
+    },
+  },
+])('shows a $name command result', ({ undelivered, expected }) => {
+  render(
+    {
+      type: 'queued_user',
+      content: [{ type: 'text', text: scriptResult }],
+      ...(undelivered ? { undelivered: true } : {}),
+    },
+    undelivered ? { undelivered: { state: 'resend' } } : {},
+  )
+
+  const actual = () => ({
+    time: container.querySelector('.command-result-time')?.textContent ?? null,
+    label:
+      container.querySelector('.chat-user-group')?.getAttribute('aria-label') ??
+      null,
+    band: container.querySelector('.chat-undelivered-band') !== null,
+  })
+  expect(actual()).toEqual(expected)
+})
+
+it.each<{
+  name: string
+  message: Parameters<typeof render>[0]
+  expected: { hasSender: boolean; image: boolean }
+}>([
+  {
+    name: 'from another session',
+    message: { type: 'user', text: scriptResult, from: 'Example session' },
+    expected: { hasSender: true, image: false },
+  },
+  {
+    name: 'with an image',
+    message: {
+      type: 'user_with_content',
+      content: [
+        { type: 'text', text: scriptResult },
+        { type: 'image', source: imageSource, available: true },
+      ],
+    },
+    expected: { hasSender: true, image: true },
+  },
+])('keeps the bubble of a command result $name', ({ message, expected }) => {
+  render(message)
+
+  const actual = () => ({
+    frame: container.querySelector('.command-result') !== null,
+    hasSender: container.querySelector('.chat-from') !== null,
+    image: container.querySelector('img') !== null,
+  })
+  expect(actual()).toEqual({ frame: false, ...expected })
 })
 
 it('shows the local send time above a user message', () => {

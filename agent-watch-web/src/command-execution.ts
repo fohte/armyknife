@@ -7,7 +7,8 @@ import { requestPostJson } from '#session-operation-http'
 import { createSessionOperation } from '#session-operations'
 
 export type CommandExecution =
-  { cancelled: true } | { exitCode: number; succeeded: boolean }
+  | { cancelled: true; undelivered?: boolean }
+  | { exitCode: number; succeeded: boolean }
 
 type RunState =
   | { status: 'running' }
@@ -17,7 +18,7 @@ type RunState =
       succeeded: boolean
     }
   | { status: 'failed'; error: string }
-  | { status: 'cancelled' }
+  | { status: 'cancelled'; undelivered?: boolean }
 
 const MAX_NETWORK_FAILURES = 30
 const RETRY_DELAY_MS = 1000
@@ -85,7 +86,13 @@ async function waitForRun(
     if (state.value.status === 'failed') {
       return err(new Error(state.value.error))
     }
-    if (state.value.status === 'cancelled') return ok({ cancelled: true })
+    if (state.value.status === 'cancelled') {
+      return ok(
+        state.value.undelivered === true
+          ? { cancelled: true, undelivered: true }
+          : { cancelled: true },
+      )
+    }
     if (state.value.status === 'finished') {
       const { exitCode, succeeded } = state.value
       return ok({ exitCode, succeeded })
