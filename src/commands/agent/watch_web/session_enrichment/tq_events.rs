@@ -218,7 +218,10 @@ fn reports_unchanged_links(
     else {
         return false;
     };
-    has_reliable_links(state, &session.session_id)
+    // With the TTL disabled, a failed lookup is retried only along with another refetch,
+    // so no report can be skipped while any session has one.
+    state.failed_at.is_empty()
+        && has_reliable_links(state, &session.session_id)
         && state
             .value
             .links
@@ -1366,6 +1369,67 @@ mod tests {
         assert_eq!(
             refetched_sessions(cache_factory, "session-a", CachedLinks::Reliable, event).await,
             Some(session_set(&["session-a"])),
+        );
+    }
+
+    #[rstest]
+    #[tokio::test]
+    async fn unchanged_report_retries_another_sessions_failed_lookup(cache_factory: CacheFactory) {
+        let fetched = Arc::new(Mutex::new(Vec::new()));
+        let recorded_fetches = Arc::clone(&fetched);
+        let task_fetcher: TaskMetadataFetcher = Arc::new(move |session_ids, _, _| {
+            let mut fetches = recorded_fetches.lock().unwrap();
+            fetches.push(session_ids.clone());
+            let fails = fetches.len() == 2;
+            Box::pin(async move {
+                if fails {
+                    Err("temporary failure".to_string())
+                } else {
+                    Ok(metadata(session_ids))
+                }
+            })
+        });
+        let super::super::test_support::CacheHarness {
+            cache,
+            mut receiver,
+        } = cache_factory(task_fetcher, None);
+        let sessions = [session("session-a", None), session("session-b", None)];
+        let _ = cache.task_metadata(&sessions).await;
+        wait_for_refresh(&mut receiver).await;
+
+        let events = [
+            TqChangeEvent {
+                resource: TqChangeResource::Task,
+                id: Some("task-session-a".to_string()),
+                origin: None,
+                task_ids: None,
+                provider_session_ids: None,
+            },
+            TqChangeEvent {
+                resource: TqChangeResource::AgentSession,
+                id: None,
+                origin: None,
+                task_ids: Some(vec!["task-session-b".to_string()]),
+                provider_session_ids: Some(vec![TqProviderSessionId {
+                    provider: TqSessionProvider::ClaudeCode,
+                    session_id: "session-b".to_string(),
+                }]),
+            },
+        ];
+        for event in events {
+            cache.apply_tq_event(&TqEvent::Change(event)).await;
+            wait_for_refresh(&mut receiver).await;
+            let _ = cache.task_metadata(&sessions).await;
+            wait_for_refresh(&mut receiver).await;
+        }
+
+        assert_eq!(
+            fetched.lock().unwrap().clone(),
+            vec![
+                session_set(&["session-a", "session-b"]),
+                session_set(&["session-a"]),
+                session_set(&["session-a", "session-b"]),
+            ],
         );
     }
 
