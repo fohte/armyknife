@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1230](https://github.com/fohte/armyknife/compare/v0.1.1229...v0.1.1230) (2026-12-24)
+
+
+### Features
+
+* **agent-watch-web:** show only the item and reply box in the desktop Inbox ([#3074](https://github.com/fohte/armyknife/issues/3074)) ([c41229d](https://github.com/fohte/armyknife/commit/c41229d9e7c99446eec895d1efa16ea160b00d65))
+
 ## [0.1.1229](https://github.com/fohte/armyknife/compare/v0.1.1228...v0.1.1229) (2026-12-24)
 
 
