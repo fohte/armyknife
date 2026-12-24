@@ -70,8 +70,9 @@ export function CommandResult({
       <pre
         className="command-result-output"
         aria-label="Output"
-        // So that it can be scrolled with the keyboard.
-        tabIndex={0}
+        // So that it can be scrolled with the keyboard. A phone opens the message
+        // actions on a tap, which skips focusable elements.
+        tabIndex={isMobile ? undefined : 0}
       >
         <span className="command-result-cwd">{result.cwd}</span>
         {`\n${result.output}`}

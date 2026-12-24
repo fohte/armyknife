@@ -1,4 +1,5 @@
 import '#index.css'
+import '#components/mobile-conversation-layout.css'
 
 import { act, type ComponentProps } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -311,6 +312,67 @@ it('shows a command result as a frame whose lines open and close', async () => {
   }
 
   expect(await toggledStates()).toEqual([closed, opened, closed])
+})
+
+it.each([
+  { status: 'exited with code 1', expected: 'Exit 1' },
+  { status: 'cancelled', expected: 'Cancelled' },
+  { status: 'timed out after 30 minutes', expected: 'Timed out' },
+])(
+  'heads the frame of a command that $status with $expected',
+  ({ status, expected }) => {
+    render({
+      type: 'user',
+      text: scriptResult.replace('exited with code 0', status),
+    })
+
+    expect(
+      container.querySelector('.command-result-status')?.textContent,
+    ).toEqual(expected)
+  },
+)
+
+it('opens the message actions when the output is tapped on a phone', async () => {
+  const onMobileMessageTap = vi.fn()
+  render(
+    { type: 'user', text: scriptResult },
+    { isMobile: true, messageActionsIndex: 0, onMobileMessageTap },
+  )
+
+  const output = container.querySelector('.command-result-output')
+  if (output === null) throw new Error('Expected the output of the result')
+  await act(async () => userEvent.click(output))
+
+  expect(onMobileMessageTap.mock.calls).toEqual([[0]])
+})
+
+it.each([
+  {
+    name: 'a phone',
+    pane: { className: 'conversation-pane', mobile: true },
+    expected: { maxWidth: '100%', marginTop: '0px', paddingTop: '0px' },
+  },
+  {
+    name: 'a desktop',
+    pane: { className: 'conversation-scroll', mobile: false },
+    expected: { maxWidth: '100%', marginTop: '0px', paddingTop: '14px' },
+  },
+])('lays the frame out in full width on $name', ({ pane, expected }) => {
+  container.className = pane.className
+  if (pane.mobile) container.dataset['mobile'] = 'true'
+  render({ type: 'user', text: scriptResult }, { isMobile: pane.mobile })
+
+  const group = container.querySelector('.chat-command-result')
+  const actions = container.querySelector('.message-actions')
+  if (group === null || actions === null) {
+    throw new Error('Expected a command result')
+  }
+  const styles = () => ({
+    maxWidth: getComputedStyle(group).maxWidth,
+    marginTop: getComputedStyle(actions).marginTop,
+    paddingTop: getComputedStyle(actions).paddingTop,
+  })
+  expect(styles()).toEqual(expected)
 })
 
 it.each([
