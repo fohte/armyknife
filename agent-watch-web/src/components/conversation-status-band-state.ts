@@ -184,3 +184,24 @@ export function getConversationStatusBandState({
 
   return null
 }
+
+export type RunningWorkGroup = {
+  label: string
+  tasks: readonly BackgroundTask[]
+}
+
+// Kinds with nothing running are left out.
+export function groupRunningWork(
+  backgroundTasks: readonly BackgroundTask[],
+): RunningWorkGroup[] {
+  const kinds = [
+    ['Background tasks', 'background_task'],
+    ['Subagents', 'subagent'],
+  ] as const
+  return kinds.flatMap(([name, kind]) => {
+    const tasks = backgroundTasks.filter((task) => task.kind === kind)
+    return tasks.length === 0
+      ? []
+      : [{ label: `${name} (${String(tasks.length)})`, tasks }]
+  })
+}

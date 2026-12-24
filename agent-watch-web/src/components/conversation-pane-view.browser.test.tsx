@@ -509,3 +509,37 @@ it('closes the pending list on switching to another conversation', async () => {
     { expanded: 'false', panels: 0 },
   ])
 })
+
+it('counts the running work in the status band of a pending restart', () => {
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ConversationPaneView
+        session={{
+          ...parent,
+          category: 'in_progress',
+          activityStatus: 'working',
+          restartWhenIdle: true,
+        }}
+        messages={[]}
+        backgroundTasks={[
+          {
+            id: 'fixture-subagent',
+            description: 'Survey the sample retry rules',
+            elapsedSeconds: 150,
+            kind: 'subagent',
+          },
+        ]}
+        actions={actions}
+        loading={false}
+        error={null}
+        onAction={() => Promise.resolve(true)}
+        onSelectSession={() => undefined}
+      />,
+    )
+  })
+
+  expect(
+    container.querySelector('.conversation-status-band-counts')?.textContent,
+  ).toBe('Subagents (1)')
+})

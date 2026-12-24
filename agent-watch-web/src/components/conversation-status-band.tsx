@@ -4,8 +4,15 @@ import { Button } from '@fohte/ui/button'
 import { Hourglass } from 'lucide-react'
 import { useId, useState } from 'react'
 
-import { useBackgroundTaskElapsedSeconds } from '#components/background-task-elapsed-context'
-import type { ConversationStatusBandState } from '#components/conversation-status-band-state'
+import {
+  BackgroundTaskElapsedTime,
+  RunningWorkCounts,
+  RunningWorkDetails,
+} from '#components/conversation-status-band-running-work'
+import {
+  type ConversationStatusBandState,
+  groupRunningWork,
+} from '#components/conversation-status-band-state'
 import { formatElapsedTime } from '#components/format-elapsed-time'
 import { useSessionElapsedStartedAt } from '#components/session-elapsed-context'
 import { WaitingTargetsBand } from '#components/waiting-targets-band'
@@ -18,6 +25,7 @@ type ConversationStatusBandProps = {
   sessionId?: string | undefined
   activeTool: ToolOperation | undefined
   backgroundTasks: readonly BackgroundTask[]
+  restartPending?: boolean
   isMobile?: boolean
   defaultExpanded?: boolean
   defaultBackgroundTasksExpanded?: boolean
@@ -72,6 +80,7 @@ export function ConversationStatusBand({
   sessionId,
   activeTool,
   backgroundTasks,
+  restartPending = false,
   isMobile = false,
   defaultExpanded = false,
   defaultBackgroundTasksExpanded = false,
@@ -96,11 +105,27 @@ export function ConversationStatusBand({
   const isDraftReview = state.kind === 'draft-review'
   const isWarning =
     isReview || state.kind === 'question' || state.kind === 'permission'
+  // A pending restart waits for all running work, so several items are counted.
+  // Between turns, the first count takes the place of the label.
+  const runningWork =
+    restartPending &&
+    (state.kind === 'working' || state.kind === 'background-tasks')
+      ? groupRunningWork(backgroundTasks)
+      : []
+  const showCounts = runningWork.length > (state.kind === 'working' ? 0 : 1)
   const title =
     state.kind === 'working' ? (
-      <WorkingTitle elapsedSeconds={elapsedSeconds} sessionId={sessionId} />
+      showCounts && isMobile ? (
+        statusLabels.working
+      ) : (
+        <WorkingTitle elapsedSeconds={elapsedSeconds} sessionId={sessionId} />
+      )
     ) : state.kind === 'background-tasks' ? (
-      `Background tasks (${String(backgroundTasks.length)})`
+      showCounts ? (
+        runningWork[0]?.label
+      ) : (
+        `Background tasks (${String(backgroundTasks.length)})`
+      )
     ) : (
       statusLabels[state.kind]
     )
@@ -208,17 +233,23 @@ export function ConversationStatusBand({
         <span className="conversation-status-band-dot" aria-hidden="true" />
       )}
       <strong className="conversation-status-band-label">{title}</strong>
-      {hasInlineDetail ? (
+      {hasInlineDetail || showCounts ? (
         <span className="conversation-status-band-separator" aria-hidden="true">
           ·
         </span>
       ) : null}
-      <span
-        className={`conversation-status-band-inline-detail${state.kind === 'working' || state.kind === 'permission' ? ' is-monospace' : ''}`}
-        aria-hidden={hasInlineDetail ? undefined : true}
-      >
-        {hasInlineDetail ? inlineDetail : null}
-      </span>
+      {showCounts ? (
+        <RunningWorkCounts
+          groups={state.kind === 'working' ? runningWork : runningWork.slice(1)}
+        />
+      ) : (
+        <span
+          className={`conversation-status-band-inline-detail${state.kind === 'working' || state.kind === 'permission' ? ' is-monospace' : ''}`}
+          aria-hidden={hasInlineDetail ? undefined : true}
+        >
+          {hasInlineDetail ? inlineDetail : null}
+        </span>
+      )}
       <span className="conversation-status-band-chevron" aria-hidden="true">
         {isCardReturn ? '↑' : isExpanded ? '▾' : '▸'}
       </span>
@@ -242,7 +273,13 @@ export function ConversationStatusBand({
       ) : (
         statusToggle
       )}
-      {isExpanded && !isCardReturn ? (
+      {isExpanded && showCounts ? (
+        <RunningWorkDetails
+          id={detailsId}
+          command={state.kind === 'working' ? detail : null}
+          groups={runningWork}
+        />
+      ) : isExpanded && !isCardReturn ? (
         <div
           className="conversation-status-band-expanded"
           id={detailsId}
@@ -264,14 +301,6 @@ function BackgroundTaskDetail({ task }: { task: BackgroundTask }) {
       <BackgroundTaskElapsedTime elapsedSeconds={task.elapsedSeconds} />
     </>
   )
-}
-
-function BackgroundTaskElapsedTime({
-  elapsedSeconds,
-}: {
-  elapsedSeconds: number
-}) {
-  return formatElapsedTime(useBackgroundTaskElapsedSeconds(elapsedSeconds))
 }
 
 function BackgroundTaskDisclosure({

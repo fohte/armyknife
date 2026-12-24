@@ -55,19 +55,14 @@ beforeEach(() => {
   root = createRoot(container)
 })
 
-it('explains which work delays a pending restart', () => {
+it('shows only the pending restart and its cancel action', () => {
   act(() => {
     root?.render(<LifecycleHarness restartWhenIdle />)
   })
 
-  const title =
-    container.querySelector('.conversation-ended-title')?.textContent ?? ''
-  const hint =
-    container.querySelector('.conversation-ended-hint')?.textContent ?? ''
-  const copy = `${title}\n${hint}`
-  expect(copy).toBe(
-    'Restarts when idle\nAfter this turn, background tasks, and subagents finish',
-  )
+  expect(
+    container.querySelector('.conversation-restart-pending')?.textContent,
+  ).toBe('Restarts when idleCancel restart')
 })
 
 it('cancels a pending restart from the lifecycle band', async () => {

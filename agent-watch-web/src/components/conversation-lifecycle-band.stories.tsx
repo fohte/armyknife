@@ -44,7 +44,7 @@ export const SessionIsResuming: Story = {
 }
 
 export const RestartWaitsForIdle: Story = {
-  name: 'The lifecycle band explains when the session will restart',
+  name: 'The lifecycle band shows a pending restart and its cancel action',
   args: {
     startup: undefined,
     startupAt: undefined,
