@@ -530,7 +530,7 @@ mod tests {
         &[
             "/tmp/draft.md",
             "-c",
-            "call writefile([v:servername, v:progpath], '/tmp/draft.md.nvim-server')",
+            "call writefile([v:servername, v:progpath, getpid()], '/tmp/draft.md.nvim-server')",
         ]
     )]
     #[case::other_editor("/usr/bin/vi", &["/tmp/draft.md"])]
