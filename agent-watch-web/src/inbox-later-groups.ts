@@ -52,19 +52,6 @@ export function separateLaterSessions(sessions: readonly Session[]) {
   return { groups: Array.from(groups.values()), regularLater }
 }
 
-export function orderLaterSessionsForDisplay(sessions: readonly Session[]) {
-  const { groups, regularLater } = separateLaterSessions(sessions)
-  const seenSessionIds = new Set<string>()
-  const groupedSessions = groups.flatMap((group) =>
-    group.sessions.filter((session) => {
-      if (seenSessionIds.has(session.id)) return false
-      seenSessionIds.add(session.id)
-      return true
-    }),
-  )
-  return [...groupedSessions, ...regularLater]
-}
-
 export function laterSessionRowsForDisplay(
   sessions: readonly Session[],
 ): SessionNavigationRow[] {

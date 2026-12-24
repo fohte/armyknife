@@ -1,13 +1,17 @@
 import '#components/later-today.css'
 
-import { Button } from '@fohte/ui/button'
 import { type ReactNode, useCallback, useState } from 'react'
 
 import { InboxFilterBar } from '#components/inbox-filter-bar'
 import { InboxSortControl } from '#components/inbox-sort-control'
 import { InboxViewDialogLayers } from '#components/inbox-view-dialog-layers'
 import { MobileNavigationActions } from '#components/mobile-navigation-actions'
-import { filterInboxSessions, parseInboxFilterQuery } from '#inbox-filter'
+import {
+  filterInboxItems,
+  filterInboxSessions,
+  parseInboxFilterQuery,
+} from '#inbox-filter'
+import { groupInboxItems, listInboxItems } from '#inbox-items'
 import { type InboxSort, isListedInInbox, sortInboxSessions } from '#inbox-sort'
 import { renderInboxViewSessionSections } from '#inbox-view-session-sections'
 import { formatMobileConnectionTime } from '#inbox-view-utils'
@@ -36,8 +40,6 @@ type InboxViewProps = {
   collapsedLaterGroupIds?: ReadonlySet<string> | undefined
   onToggleLaterGroup?: ((groupId: string) => void) | undefined
   onToggleToday: (id: string, isToday: boolean) => void
-  todaySessions: readonly Session[]
-  onSelectToday: (id: string) => void
   isMobile: boolean
   doneExpanded: boolean
   onToggleDone: () => void
@@ -61,7 +63,7 @@ type InboxViewProps = {
 }
 
 export function InboxView({
-  sort: inboxSort = 'priority',
+  sort: inboxSort = 'updated',
   sortStorageAvailable = true,
   onSortChange = () => undefined,
   sessions,
@@ -78,8 +80,6 @@ export function InboxView({
   onToggleLater,
   collapsedLaterGroupIds = EMPTY_COLLAPSED_LATER_GROUPS,
   onToggleLaterGroup = () => undefined,
-  todaySessions,
-  onSelectToday,
   isMobile,
   doneExpanded,
   onToggleDone,
@@ -111,15 +111,14 @@ export function InboxView({
   const filterQuery = controlledFilterQuery ?? localFilterQuery
   const filterDialogOpen = controlledFilterDialogOpen ?? localDialogOpen
   const filters = parseInboxFilterQuery(filterQuery)
-  const listedSessions = sessions.filter(isListedInInbox)
-  const filteredSessions = filterInboxSessions(listedSessions, filters)
-  const allNeedsActionCount = sessions.filter(
-    (session) => session.category === 'needs_action',
-  ).length
-  const needsAction = sortInboxSessions(
-    filteredSessions.filter((session) => session.category === 'needs_action'),
-    inboxSort,
+  const items = listInboxItems(sessions)
+  const filteredItems = filterInboxItems(items, filters)
+  // Needs action sessions are listed as their items.
+  const otherSessions = sessions.filter(
+    (session) =>
+      isListedInInbox(session) && session.category !== 'needs_action',
   )
+  const filteredSessions = filterInboxSessions(otherSessions, filters)
   const done = sortInboxSessions(
     filteredSessions.filter((session) => session.category === 'done'),
     inboxSort,
@@ -187,7 +186,14 @@ export function InboxView({
       </div>
       {isMobile ? mobileUpdateNotice : null}
       <header className="view-header">
-        <h1 id="inbox-title">Inbox</h1>
+        <h1 id="inbox-title">
+          Inbox{' '}
+          <span
+            className={`inbox-title-count${items.length === 0 ? ' is-empty' : ''}`}
+          >
+            {items.length}
+          </span>
+        </h1>
         <InboxSortControl
           sort={inboxSort}
           storageAvailable={sortStorageAvailable}
@@ -199,8 +205,8 @@ export function InboxView({
       </header>
       <InboxFilterBar
         filters={filters}
-        matchingNeedsActionCount={needsAction.length}
-        totalNeedsActionCount={allNeedsActionCount}
+        matchingItemCount={filteredItems.length}
+        totalItemCount={items.length}
         onFilterQueryChange={setFilterQuery}
         onOpenFilterDialog={openFilterDialog}
         saveViewOpen={saveViewOpen}
@@ -211,34 +217,12 @@ export function InboxView({
         isMobile={isMobile}
         query={filterQuery}
       />
-      <div
-        className="mobile-today-strip"
-        role="group"
-        aria-label="Starred sessions"
-      >
-        {filterInboxSessions(todaySessions, filters).map((session) => (
-          <Button
-            key={session.id}
-            type="button"
-            variant="plain"
-            className={`mobile-today-chip cursor-pointer${session.category === 'needs_action' ? ' is-needs-action' : ''}`}
-            onClick={() => {
-              onSelectToday(session.id)
-            }}
-          >
-            <span aria-hidden="true" className="today-star">
-              ★
-            </span>
-            <span>{session.title}</span>
-          </Button>
-        ))}
-      </div>
       {renderInboxViewSessionSections({
         error,
         loaded,
-        sessionCount: listedSessions.length,
-        filteredSessionCount: filteredSessions.length,
-        needsAction,
+        sessionCount: items.length + otherSessions.length,
+        filteredSessionCount: filteredItems.length + filteredSessions.length,
+        itemGroups: groupInboxItems(filteredItems, inboxSort),
         later,
         laterExpanded,
         onToggleLater,
@@ -260,28 +244,13 @@ export function InboxView({
       })}
       <footer className="inbox-footer" aria-label="Keyboard shortcuts">
         <span>
-          <kbd>c</kbd> New session
-        </span>
-        <span>
-          <kbd>i</kbd> Reply
-        </span>
-        <span>
           <kbd>j</kbd> <kbd>k</kbd> Move
-        </span>
-        <span>
-          <kbd>L</kbd> Later
         </span>
         <span>
           <kbd>E</kbd> Close
         </span>
         <span>
           <kbd>⇧B</kbd> Board
-        </span>
-        <span>
-          <kbd>[</kbd> Inbox
-        </span>
-        <span>
-          <kbd>⌘.</kbd> Session info
         </span>
       </footer>
       <InboxViewDialogLayers

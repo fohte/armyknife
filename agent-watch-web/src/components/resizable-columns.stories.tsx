@@ -34,7 +34,7 @@ function navigation(activeView: 'inbox' | 'board') {
         label: '⌘K',
         ariaLabel: 'Command K',
       }}
-      needsActionCount={3}
+      inboxItemCount={3}
       sessions={[todaySession]}
       folds={noNavFolds}
       onViewChange={() => undefined}

@@ -35,7 +35,6 @@ type AppWorkspaceState = {
   mobileNavOpen: boolean
   sessions: readonly Session[]
   inboxSessions: readonly Session[]
-  todaySessions: readonly Session[]
   sessionRefreshRevisions: ReadonlyMap<string, number>
   sessionsReceivedAt: number
   loaded: boolean
@@ -52,7 +51,7 @@ type AppWorkspaceState = {
   projects: readonly BoardProject[]
   focusedProjectName: string | null
   hideQuietProjects: boolean
-  needsActionCount: number
+  inboxItemCount: number
   composerFocusRequest: { sessionId: string; requestId: number } | null
   laterSession: Session | undefined
   waitPaletteOpen: boolean
@@ -98,7 +97,6 @@ type AppWorkspaceActions = {
   openNewSession: (mode: 'form' | 'palette') => void
   closeNewSession: () => void
   openConversation: (id: string) => void
-  openTodaySession: (id: string) => void
   openSessionInInbox: (id: string) => void
   closeDoneSessions: (sessions: readonly Session[]) => void
   closeDoneSession: (id: string, keepWorktree?: boolean) => void

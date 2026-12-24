@@ -71,22 +71,34 @@ export function untilDoneNamedTargets(result: UntilDoneResult) {
     : result.targets
 }
 
-export function untilDoneResultPreview(result: UntilDoneResult) {
-  const completedTargets = untilDoneNamedTargets(result)
+function untilDoneResultDetail(result: UntilDoneResult) {
+  const completedDetail = untilDoneNamedTargets(result)
     .filter((target) => target.state !== 'waiting')
     .map(
       (target) =>
         `${untilDoneTargetReference(target)} ${untilDoneTargetAction(target)}`,
     )
-  const completedDetail = completedTargets.join(', ')
-  const detail =
-    completedDetail.length > 0 ? completedDetail : (result.reason ?? '')
+    .join(', ')
+  return completedDetail.length > 0 ? completedDetail : (result.reason ?? '')
+}
+
+// What happened to the waited work, without the resume.
+export function untilDoneResultNote(result: UntilDoneResult) {
+  const detail = untilDoneResultDetail(result)
   if (isUntilDoneChangesRequested(result)) {
-    return `${detail} · changes requested · resumed`
+    return `${detail} · changes requested`
   }
-  const status = result.outcome === 'failed' ? 'Wait failed' : 'resumed'
-  const prefix = result.outcome === 'failed' ? '!' : '✓'
-  return `${prefix} ${detail.length > 0 ? `${detail} · ` : ''}${status}`
+  if (result.outcome !== 'failed') return detail
+  return detail.length > 0 ? `${detail} · Wait failed` : 'Wait failed'
+}
+
+export function untilDoneResultPreview(result: UntilDoneResult) {
+  if (isUntilDoneChangesRequested(result)) {
+    return `${untilDoneResultNote(result)} · resumed`
+  }
+  if (result.outcome === 'failed') return `! ${untilDoneResultNote(result)}`
+  const detail = untilDoneResultDetail(result)
+  return `✓ ${detail.length > 0 ? `${detail} · ` : ''}resumed`
 }
 
 export function shouldShowUntilDoneResultPreview(

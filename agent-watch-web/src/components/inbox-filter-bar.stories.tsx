@@ -6,8 +6,8 @@ const meta = {
   component: InboxFilterBar,
   args: {
     filters: [],
-    matchingNeedsActionCount: 3,
-    totalNeedsActionCount: 3,
+    matchingItemCount: 3,
+    totalItemCount: 3,
     onFilterQueryChange: () => undefined,
     onOpenFilterDialog: () => undefined,
     onSaveViewOpenChange: () => undefined,
@@ -37,8 +37,8 @@ export const FiltersCanBeSaved: Story = {
       { key: 'project', values: ['web-app'] },
       { key: 'kind', values: ['Question', 'Review'] },
     ],
-    matchingNeedsActionCount: 3,
-    totalNeedsActionCount: 6,
+    matchingItemCount: 3,
+    totalItemCount: 6,
   },
 }
 
@@ -49,8 +49,8 @@ export const AViewNameIsBeingEntered: Story = {
       { key: 'project', values: ['sample-project'] },
       { key: 'kind', values: ['question', 'review'] },
     ],
-    matchingNeedsActionCount: 2,
-    totalNeedsActionCount: 5,
+    matchingItemCount: 2,
+    totalItemCount: 5,
     saveViewOpen: true,
     saveViewName: 'Sample questions',
   },

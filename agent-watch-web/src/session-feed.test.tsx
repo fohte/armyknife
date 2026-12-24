@@ -657,6 +657,26 @@ const invalidSessionCases: {
       },
     },
   },
+  {
+    name: 'a non-array waiting item list',
+    overrides: { waitingItems: 'Question' },
+  },
+  {
+    name: 'a waiting item without its start',
+    overrides: { waitingItems: [{ kind: 'Question' }] },
+  },
+  {
+    name: 'a waiting item whose document has no target',
+    overrides: {
+      waitingItems: [
+        {
+          kind: 'Review',
+          since: '2030-01-01T10:00:00.000Z',
+          document: { id: 'fixture-review', kind: 'pr_draft' },
+        },
+      ],
+    },
+  },
 ]
 
 it.each(invalidSessionCases)(
@@ -737,6 +757,31 @@ it.each([
   {
     name: 'open review document IDs',
     fields: { reviewDocumentIds: ['fixture-review-a', 'fixture-review-b'] },
+  },
+  {
+    name: 'waiting items of every shape',
+    fields: {
+      waitingItems: [
+        { kind: 'Question', since: '2030-01-01T10:00:00.000Z' },
+        {
+          kind: 'Todo',
+          title: 'Check the sample page',
+          since: '2030-01-01T10:00:00.000Z',
+          seq: 3,
+        },
+        {
+          kind: 'Approve',
+          since: '2030-01-01T10:00:00.000Z',
+          requestId: 'fixture-request',
+          tool: 'Bash',
+        },
+        {
+          kind: 'Review',
+          since: '2030-01-01T10:00:00.000Z',
+          document: { id: 'fixture-review', kind: 'pr_draft', target: {} },
+        },
+      ],
+    },
   },
 ])('accepts $name in the session feed', async ({ fields }) => {
   const source = new FakeEventSource()

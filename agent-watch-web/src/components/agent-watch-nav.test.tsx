@@ -58,7 +58,7 @@ function Nav({
         label: 'Ctrl K',
         ariaLabel: 'Control K',
       }}
-      needsActionCount={0}
+      inboxItemCount={0}
       onViewChange={() => undefined}
       onSelectSession={() => undefined}
       onOpenPalette={() => undefined}

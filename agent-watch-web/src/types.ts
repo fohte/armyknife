@@ -1,3 +1,5 @@
+import type { ReviewDocumentSummary } from '#components/review-document-summary'
+
 type SessionCategory =
   'needs_action' | 'later' | 'waiting' | 'in_progress' | 'done' | (string & {})
 
@@ -79,6 +81,17 @@ export type WorkTypeDisplay = {
   color: string | null
 }
 
+export type WaitingItem = {
+  kind: SessionKind
+  since: string
+  title?: string
+  seq?: number
+  requestId?: string
+  tool?: string
+  // The draft under review.
+  document?: Pick<ReviewDocumentSummary, 'id' | 'kind' | 'target'>
+}
+
 export type Session = {
   id: string
   launchId?: string | null
@@ -131,6 +144,7 @@ export type Session = {
   untilDone?: UntilDone
   untilDoneResult?: UntilDoneResult
   untilDoneNeedsAction?: boolean
+  waitingItems?: WaitingItem[]
 }
 
 export type SessionTreeNode = {

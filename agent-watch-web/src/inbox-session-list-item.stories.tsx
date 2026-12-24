@@ -59,3 +59,19 @@ export const SelectedPhoneRowAtRest: Story = {
   name: 'The selected phone row hides Later and Close at rest',
   args: { selectedId: session.id },
 }
+
+export const SwipedItemRow: Story = {
+  name: 'A swiped item row reveals Later and Close beside one waiting item',
+  args: {
+    defaultSwiped: true,
+    item: {
+      key: 'sample-item',
+      session,
+      waiting: {
+        kind: 'Review',
+        since: new Date(Date.now() - 120_000).toISOString(),
+        title: 'Check the sample service changes',
+      },
+    },
+  },
+}

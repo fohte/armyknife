@@ -37,26 +37,22 @@ it('requests composer focus through shared session-opening actions', () => {
     conversationOpen: false,
     newSessionMode: null,
   }
-  const {
-    selectSession,
-    openConversation,
-    openSessionInInbox,
-    openTodaySession,
-  } = createSessionNavigationActions({
-    sessions: [session('sample-later-session', 'later')],
-    requestComposerFocus: (sessionId) => focusRequests.push(sessionId),
-    navigate: (update, mode) => {
-      navigations.push({ state: update(initialState), mode })
-    },
-    navigateToMessage: () => undefined,
-    setLaterExpanded: (expanded) => expandedStates.push(expanded),
-    toggleToday: () => undefined,
-  })
+  const { selectSession, openConversation, openSessionInInbox } =
+    createSessionNavigationActions({
+      sessions: [session('sample-later-session', 'later')],
+      requestComposerFocus: (sessionId) => focusRequests.push(sessionId),
+      navigate: (update, mode) => {
+        navigations.push({ state: update(initialState), mode })
+      },
+      navigateToMessage: () => undefined,
+      setLaterExpanded: (expanded) => expandedStates.push(expanded),
+      toggleToday: () => undefined,
+    })
 
   openConversation('sample-conversation-session')
   selectSession('sample-linked-session')
   openSessionInInbox('sample-inbox-session', 'replace')
-  openTodaySession('sample-later-session')
+  openSessionInInbox('sample-later-session')
 
   const snapshot = () => ({ focusRequests, navigations, expandedStates })
   expect(snapshot()).toEqual({
@@ -105,7 +101,7 @@ it('requests composer focus through shared session-opening actions', () => {
           conversationOpen: true,
           newSessionMode: null,
         },
-        mode: undefined,
+        mode: 'push',
       },
     ],
     expandedStates: [true],

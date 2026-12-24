@@ -50,7 +50,7 @@ const meta = {
       label: '⌘K',
       ariaLabel: 'Command K',
     },
-    needsActionCount: 3,
+    inboxItemCount: 3,
     sessions: [starredSession, childSession],
     openSession: starredSession,
     folds: noNavFolds,

@@ -1,4 +1,9 @@
-import type { PullRequest, SessionTask, WorkTypeDisplay } from '#types'
+import type {
+  PullRequest,
+  SessionTask,
+  WaitingItem,
+  WorkTypeDisplay,
+} from '#types'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -24,6 +29,25 @@ export function isSessionTask(value: unknown): value is SessionTask {
     (value['updatedAt'] === undefined ||
       value['updatedAt'] === null ||
       typeof value['updatedAt'] === 'string')
+  )
+}
+
+export function isWaitingItem(value: unknown): value is WaitingItem {
+  if (!isRecord(value)) return false
+  const document = value['document']
+  return (
+    typeof value['kind'] === 'string' &&
+    typeof value['since'] === 'string' &&
+    (value['title'] === undefined || typeof value['title'] === 'string') &&
+    (value['seq'] === undefined || typeof value['seq'] === 'number') &&
+    (value['requestId'] === undefined ||
+      typeof value['requestId'] === 'string') &&
+    (value['tool'] === undefined || typeof value['tool'] === 'string') &&
+    (document === undefined ||
+      (isRecord(document) &&
+        typeof document['id'] === 'string' &&
+        typeof document['kind'] === 'string' &&
+        isRecord(document['target'])))
   )
 }
 

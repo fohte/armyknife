@@ -1,0 +1,371 @@
+import { expect, it } from 'vitest'
+
+import {
+  groupInboxItems,
+  inboxItemTitle,
+  inboxItemWaitingSince,
+  listInboxItems,
+} from '#inbox-items'
+import type { InboxSort } from '#inbox-sort'
+import type { PullRequest, Session, WaitingItem } from '#types'
+
+const since = '2030-01-01T10:00:00.000Z'
+
+function session(
+  id: string,
+  waitingItems: WaitingItem[],
+  overrides: Partial<Session> = {},
+): Session {
+  return {
+    id,
+    category: 'needs_action',
+    isPaused: false,
+    kind: null,
+    title: 'Rework the retry policy',
+    preview: null,
+    elapsedSeconds: 0,
+    unread: false,
+    task: null,
+    repo: 'sample-org/service',
+    project: 'service',
+    parent: null,
+    ancestorSessionIds: [],
+    pullRequest: null,
+    waitingItems,
+    ...overrides,
+  }
+}
+
+function onlyItem(waiting: WaitingItem, overrides: Partial<Session> = {}) {
+  const [item] = listInboxItems([session('sample', [waiting], overrides)])
+  if (item === undefined) throw new Error('Expected an Inbox item')
+  return item
+}
+
+it('lists the items of needs action sessions except Stopped', () => {
+  const question: WaitingItem = { kind: 'Question', since }
+  const todo: WaitingItem = { kind: 'Todo', since, seq: 3 }
+  const stopped: WaitingItem = { kind: 'Stopped', since }
+  const withoutItems = session('sample-without-items', [])
+  delete withoutItems.waitingItems
+  const first = session('sample-first', [question, stopped, todo])
+  const second = session('sample-second', [question])
+
+  expect(
+    listInboxItems([
+      first,
+      withoutItems,
+      session('sample-stopped', [stopped]),
+      session('sample-ended', [question], { isEnded: true }),
+      session('sample-later', [question], { category: 'later' }),
+      session('sample-done', [question], { category: 'done' }),
+      second,
+    ]),
+  ).toEqual([
+    {
+      key: '["sample-first","Question",null]:0',
+      session: first,
+      waiting: question,
+    },
+    { key: '["sample-first","Todo",3]:0', session: first, waiting: todo },
+    {
+      key: '["sample-second","Question",null]:0',
+      session: second,
+      waiting: question,
+    },
+  ])
+})
+
+it('gives every item its own key', () => {
+  const approve: WaitingItem = { kind: 'Approve', since, tool: 'Bash' }
+
+  expect(
+    listInboxItems([
+      session('sample', [
+        { kind: 'Todo', since, seq: 1 },
+        { kind: 'Todo', since, seq: 2 },
+        { ...approve, requestId: 'sample-request' },
+        approve,
+        approve,
+        {
+          kind: 'Review',
+          since,
+          document: { id: 'sample-draft', kind: 'pr_draft', target: {} },
+        },
+      ]),
+    ]).map(({ key }) => key),
+  ).toEqual([
+    '["sample","Todo",1]:0',
+    '["sample","Todo",2]:0',
+    '["sample","Approve","sample-request"]:0',
+    '["sample","Approve",null]:0',
+    '["sample","Approve",null]:1',
+    '["sample","Review","sample-draft"]:0',
+  ])
+})
+
+it('keeps an item the same object while its session does', () => {
+  const listed = session('sample', [{ kind: 'Question', since }])
+  const [before] = listInboxItems([listed])
+  const [after] = listInboxItems([listed])
+
+  expect(before === after).toEqual(true)
+})
+
+it.each<{
+  name: string
+  waiting: Omit<WaitingItem, 'since'>
+  preview?: string
+  expected: string
+}>([
+  {
+    name: 'the title of the item',
+    waiting: { kind: 'Todo', title: 'Check the staging page' },
+    preview: 'The change is ready.',
+    expected: 'Check the staging page',
+  },
+  {
+    name: 'the tool to approve',
+    waiting: { kind: 'Approve', tool: 'Bash' },
+    preview: 'The change is ready.',
+    expected: 'Bash の実行',
+  },
+  {
+    name: 'an approval of an unknown tool',
+    waiting: { kind: 'Approve' },
+    expected: 'ツールの実行',
+  },
+  {
+    name: 'the first line of the preview',
+    waiting: { kind: 'Question' },
+    preview: '  Which limit should it use?\r\nThe default is 3.',
+    expected: 'Which limit should it use?',
+  },
+  {
+    name: 'the session title without a preview',
+    waiting: { kind: 'Error' },
+    expected: 'Rework the retry policy',
+  },
+  {
+    name: 'the session title when the preview starts with an empty line',
+    waiting: { kind: 'Question' },
+    preview: '\nThe default is 3.',
+    expected: 'Rework the retry policy',
+  },
+])('titles an item with $name', ({ waiting, preview = null, expected }) => {
+  expect(inboxItemTitle(onlyItem({ ...waiting, since }, { preview }))).toEqual(
+    expected,
+  )
+})
+
+const pullRequest: PullRequest = {
+  number: 12,
+  state: 'Open',
+  owner: 'sample-org',
+  repo: 'service',
+  title: 'Limit the retries',
+}
+
+it.each<{
+  name: string
+  document?: WaitingItem['document']
+  overrides?: Partial<Session>
+  expected: string
+}>([
+  {
+    name: 'crit without a pull request',
+    expected: 'crit のレビュー',
+  },
+  {
+    name: 'crit of a pull request',
+    overrides: { pullRequest },
+    expected: 'PR #12 Limit the retries',
+  },
+  {
+    name: 'crit of a pull request whose title is unknown',
+    overrides: { pullRequest: { number: 12, state: 'Open' } },
+    expected: 'PR #12',
+  },
+  {
+    name: 'replies on a pull request of the session',
+    document: {
+      id: 'sample-replies',
+      kind: 'review_replies',
+      target: { repository: 'sample-org/service', pullRequestNumber: 12 },
+    },
+    overrides: {
+      pullRequests: [
+        { ...pullRequest, repo: 'worker', title: 'Rename the worker' },
+        pullRequest,
+      ],
+    },
+    expected: 'PR #12 Limit the retries',
+  },
+  {
+    name: 'replies on a pull request the session does not have',
+    document: {
+      id: 'sample-replies',
+      kind: 'review_replies',
+      target: { repository: 'sample-org/worker', pullRequestNumber: 12 },
+    },
+    overrides: { pullRequest },
+    expected: 'Review replies PR #12',
+  },
+  {
+    name: 'replies without a pull request number',
+    document: { id: 'sample-replies', kind: 'review_replies', target: {} },
+    expected: 'Review replies',
+  },
+  {
+    name: 'a titled pull request draft',
+    document: {
+      id: 'sample-draft',
+      kind: 'pr_draft',
+      target: { title: 'Limit the retries', branch: 'sample/limit-retries' },
+    },
+    overrides: { pullRequest },
+    expected: 'Limit the retries',
+  },
+  {
+    name: 'a pull request draft without a title',
+    document: {
+      id: 'sample-draft',
+      kind: 'pr_draft',
+      target: { title: '', branch: 'sample/limit-retries' },
+    },
+    expected: 'PR draft sample/limit-retries',
+  },
+  {
+    name: 'an issue comment',
+    document: {
+      id: 'sample-comment',
+      kind: 'issue_comment',
+      target: { repository: 'sample-org/service', issueNumber: 34 },
+    },
+    expected: 'Issue comment #34',
+  },
+])('titles the review of $name', ({ document, overrides, expected }) => {
+  const waiting: WaitingItem = {
+    kind: 'Review',
+    since,
+    ...(document === undefined ? {} : { document }),
+  }
+
+  expect(inboxItemTitle(onlyItem(waiting, overrides))).toEqual(expected)
+})
+
+it.each<{ name: string; occurredAt?: string; expected: string }>([
+  { name: 'the item without a wait result', expected: since },
+  {
+    name: 'a wait that ended after the item appeared',
+    occurredAt: '2030-01-01T11:00:00.000Z',
+    expected: '2030-01-01T11:00:00.000Z',
+  },
+  {
+    name: 'an item newer than the end of the wait',
+    occurredAt: '2030-01-01T09:00:00.000Z',
+    expected: since,
+  },
+  {
+    name: 'an item whose wait result has an invalid time',
+    occurredAt: 'unknown',
+    expected: since,
+  },
+])('counts the age from $name', ({ occurredAt, expected }) => {
+  const item = onlyItem(
+    { kind: 'Question', since },
+    occurredAt === undefined
+      ? {}
+      : {
+          untilDoneResult: {
+            outcome: 'resumed',
+            taskId: 'sample-wait',
+            targets: [],
+            occurredAt,
+          },
+        },
+  )
+
+  expect(inboxItemWaitingSince(item)).toEqual(Date.parse(expected))
+})
+
+it.each<{ sort: InboxSort; expected: { name: string; titles: string[] }[] }>([
+  {
+    sort: 'updated',
+    expected: [
+      { name: 'Starred', titles: ['starred 13:00', 'starred 09:00'] },
+      {
+        name: 'Others',
+        titles: ['zeta low 14:00', 'alpha 12:00', 'zeta high 11:00'],
+      },
+    ],
+  },
+  {
+    // The first listed session has the first priority, whatever its number.
+    sort: 'priority',
+    expected: [
+      { name: 'Starred', titles: ['starred 13:00', 'starred 09:00'] },
+      {
+        name: 'Others',
+        titles: ['zeta high 11:00', 'zeta low 14:00', 'alpha 12:00'],
+      },
+    ],
+  },
+  {
+    sort: 'project',
+    expected: [
+      { name: 'Starred', titles: ['starred 13:00', 'starred 09:00'] },
+      {
+        name: 'Others',
+        titles: ['alpha 12:00', 'zeta high 11:00', 'zeta low 14:00'],
+      },
+    ],
+  },
+])('groups the items and sorts them by $sort', ({ sort, expected }) => {
+  const todo = (name: string, time: string): WaitingItem => ({
+    kind: 'Todo',
+    title: `${name} ${time}`,
+    since: `2030-01-01T${time}:00.000Z`,
+  })
+  const task = (priority: number | null) => ({
+    id: 'sample-task',
+    number: 1,
+    title: 'Sample task',
+    priority,
+  })
+  const items = listInboxItems([
+    session('sample-zeta-high', [todo('zeta high', '11:00')], {
+      project: 'zeta',
+      task: task(2),
+    }),
+    session('sample-alpha', [todo('alpha', '12:00')], {
+      project: 'alpha',
+      task: task(1),
+    }),
+    session('sample-zeta-low', [todo('zeta low', '14:00')], {
+      project: 'zeta',
+      task: task(1),
+    }),
+    session(
+      'sample-starred',
+      [todo('starred', '09:00'), todo('starred', '13:00')],
+      { isToday: true },
+    ),
+  ])
+
+  expect(
+    groupInboxItems(items, sort).map((group) => ({
+      name: group.name,
+      titles: group.items.map(inboxItemTitle),
+    })),
+  ).toEqual(expected)
+})
+
+it('keeps the given order of items that wait since the same time', () => {
+  const items = listInboxItems([
+    session('sample-first', [{ kind: 'Question', since }]),
+    session('sample-second', [{ kind: 'Question', since }]),
+  ])
+
+  expect(groupInboxItems(items, 'updated')).toEqual([{ name: 'Others', items }])
+})

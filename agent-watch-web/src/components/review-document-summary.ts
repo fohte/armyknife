@@ -16,13 +16,13 @@ export type ReviewDocumentSummary = {
   canFinish: boolean
 }
 
-export function isNewIssueDraft(
-  summary: ReviewDocumentSummary | undefined,
-): boolean {
+type DocumentTarget = Pick<ReviewDocumentSummary, 'kind' | 'target'>
+
+export function isNewIssueDraft(summary: DocumentTarget | undefined): boolean {
   return summary?.kind === 'draft' && summary.target.repository !== undefined
 }
 
-export function kindLabel(summary: ReviewDocumentSummary) {
+export function kindLabel(summary: DocumentTarget) {
   if (isNewIssueDraft(summary)) return 'New issue'
   switch (summary.kind) {
     case 'pr_draft':
@@ -38,7 +38,7 @@ export function kindLabel(summary: ReviewDocumentSummary) {
   }
 }
 
-export function targetLabel(summary: ReviewDocumentSummary) {
+export function targetLabel(summary: DocumentTarget) {
   const { target } = summary
   switch (summary.kind) {
     case 'pr_draft':
@@ -67,7 +67,7 @@ export function targetLabel(summary: ReviewDocumentSummary) {
   }
 }
 
-export function shortTargetLabel(summary: ReviewDocumentSummary) {
+export function shortTargetLabel(summary: DocumentTarget) {
   const { target } = summary
   switch (summary.kind) {
     case 'pr_draft':
