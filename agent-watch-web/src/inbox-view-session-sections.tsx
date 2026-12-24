@@ -58,6 +58,13 @@ export function renderInboxViewSessionSections({
   onOpenActions,
   groupByProject,
 }: InboxViewSessionSectionsProps) {
+  // A selected item is marked on its own row, not on the rows of its session below.
+  const sectionSelectedId = itemGroups.some(({ items }) =>
+    items.some(({ key }) => key === selectedGroupId),
+  )
+    ? null
+    : selectedId
+
   return (
     <div className="inbox-scroll-area">
       {error !== null ? (
@@ -106,7 +113,7 @@ export function renderInboxViewSessionSections({
       {laterExpanded && later.length > 0 ? (
         <InboxLaterContent
           sessions={later}
-          selectedId={selectedId}
+          selectedId={sectionSelectedId}
           selectedGroupId={selectedGroupId}
           onSelect={onSelect}
           isMobile={isMobile}
@@ -148,7 +155,7 @@ export function renderInboxViewSessionSections({
         <section className="session-section done-section" aria-label="Done">
           <InboxSessionList
             sessions={done}
-            selectedId={selectedId}
+            selectedId={sectionSelectedId}
             onSelect={onSelect}
             isMobile={isMobile}
             groupByProject={groupByProject}
