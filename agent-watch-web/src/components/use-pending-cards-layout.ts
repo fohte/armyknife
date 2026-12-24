@@ -1,4 +1,23 @@
-import { type RefObject, useEffect, useLayoutEffect, useRef } from 'react'
+import {
+  type MouseEvent,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+} from 'react'
+
+// A press that took the focus off the text field would close the phone keyboard
+// and move what is being pressed.
+export function keepFieldFocused(event: MouseEvent) {
+  if (
+    event.target instanceof Element &&
+    event.target.closest(
+      'textarea, input:not([type="radio"], [type="checkbox"])',
+    ) === null
+  ) {
+    event.preventDefault()
+  }
+}
 
 // Puts the comment field and its buttons right above the phone keyboard.
 export function useRevealedField(
@@ -12,7 +31,7 @@ export function useRevealedField(
     // user scrolled it.
     const observer = new ResizeObserver(() => {
       document.activeElement
-        ?.closest('.pending-card-body')
+        ?.closest('.pending-card-body, .inbox-item-pane-card')
         ?.scrollIntoView({ block: 'end' })
     })
     observer.observe(root)

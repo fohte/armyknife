@@ -23,12 +23,14 @@ export type InboxItemPaneState =
       onPrevious: (() => void) | undefined
       onNext: (() => void) | undefined
       advanced: boolean
+      // Set on a phone, where the item is a screen of its own.
+      onBack?: (() => void) | undefined
     }
   | { type: 'conversation' }
   | { type: 'empty' }
 
-// Chooses what the desktop Inbox shows beside its list, and keeps the selected
-// row in step with it.
+// Chooses what the Inbox shows beside its list, or as its item screen on a
+// phone, and keeps the selected row in step with it.
 export function useInboxItemPane({
   active,
   items,
@@ -41,9 +43,12 @@ export function useInboxItemPane({
   closableSessions,
   setSelectedRow,
   navigate,
+  phoneBack,
 }: {
-  // Whether the Inbox shows its list, with room for a pane beside it.
+  // Whether the Inbox shows an item pane.
   active: boolean
+  // Leaves a phone's item screen. Unset on a desktop.
+  phoneBack?: (() => void) | undefined
   items: readonly InboxItem[]
   anchorRows: readonly SessionNavigationRow[]
   sessions: readonly Session[]
@@ -68,6 +73,7 @@ export function useInboxItemPane({
         selectedRow,
         open: openRef.current,
         succeededCount: (sessionId) => succeededCounts.get(sessionId) ?? 0,
+        picksFirst: phoneBack === undefined,
       })
     : null
 
@@ -103,8 +109,11 @@ export function useInboxItemPane({
     }
   })
 
+  // A phone leaves for its list, which shows its own empty state.
   let pane: InboxItemPaneState | null =
-    decision === null || decision.type === 'item' ? null : decision
+    decision === null || decision.type === 'item' || phoneBack !== undefined
+      ? null
+      : decision
   // The row the list highlights, which an item that left it no longer has.
   let listSelection = { selectedId, selectedGroupId: selectedVisibleGroupId }
   // Where `j` and `k` move from, and what `E` can close.
@@ -136,6 +145,7 @@ export function useInboxItemPane({
               open(next)
             },
       advanced: decision.advanced,
+      onBack: phoneBack,
     }
     listSelection = decision.listed
       ? { selectedId: item.session.id, selectedGroupId: item.key }

@@ -1,7 +1,7 @@
 import '#components/session-row-actions-sheet.css'
 
 import { Button } from '@fohte/ui/button'
-import { Clock3, X } from 'lucide-react'
+import { X } from 'lucide-react'
 
 import { MobileSheet } from '#components/mobile-sheet'
 import { getSessionCloseCopy } from '#session-close-copy'
@@ -9,14 +9,12 @@ import type { Session } from '#types'
 
 type SessionRowActionsSheetProps = {
   session: Session
-  onLater: () => void
   onCloseSession?: (() => void) | undefined
   onCancel: () => void
 }
 
 export function SessionRowActionsSheet({
   session,
-  onLater,
   onCloseSession,
   onCancel,
 }: SessionRowActionsSheetProps) {
@@ -38,23 +36,15 @@ export function SessionRowActionsSheet({
         className="session-row-actions-menu"
         role="menu"
       >
-        <Button type="button" variant="plain" role="menuitem" onClick={onLater}>
-          <Clock3 aria-hidden="true" size={18} />
-          <span>Later</span>
-          <span aria-hidden="true" className="session-row-actions-chevron">
-            ›
-          </span>
-        </Button>
         {onCloseSession === undefined ? null : (
           <Button
             type="button"
             variant="plain"
             role="menuitem"
-            className="session-row-actions-close"
             onClick={onCloseSession}
           >
             <X aria-hidden="true" size={18} />
-            Close session…
+            {session.category === 'done' ? 'Close' : 'Close session…'}
           </Button>
         )}
       </div>

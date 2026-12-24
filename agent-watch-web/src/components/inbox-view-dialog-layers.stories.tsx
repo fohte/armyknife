@@ -33,7 +33,6 @@ const meta = {
     onApplyFilter: () => undefined,
     onCloseFilter: () => undefined,
     actionSheetSession: null,
-    onLater: () => undefined,
     onCloseSession: () => undefined,
     onDismissActions: () => undefined,
   },
@@ -62,6 +61,6 @@ export const IPhoneFilterIsFullScreen: Story = {
 }
 
 export const IPhoneRowActionsAreOpen: Story = {
-  name: 'The long press sheet offers Later and Close session actions',
+  name: 'The long press sheet offers only Close session',
   args: { actionSheetSession: session },
 }

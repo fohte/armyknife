@@ -24,7 +24,6 @@ const meta = {
   component: SessionRowActionsSheet,
   args: {
     session,
-    onLater: () => undefined,
     onCloseSession: () => undefined,
     onCancel: () => undefined,
   },
@@ -45,5 +44,10 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const SessionActionsAreOpen: Story = {
-  name: 'The long press sheet offers Later and Close session actions',
+  name: 'The long press sheet offers only Close session',
+}
+
+export const DoneSession: Story = {
+  name: 'The long press sheet of a Done session offers Close',
+  args: { session: { ...session, category: 'done', kind: null } },
 }

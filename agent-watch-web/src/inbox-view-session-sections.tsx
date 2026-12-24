@@ -1,4 +1,5 @@
 import { Button } from '@fohte/ui/button'
+import type { ReactNode } from 'react'
 
 import { InboxItemList } from '#components/inbox-item-list'
 import { InboxSessionList } from '#components/inbox-session-list'
@@ -27,10 +28,11 @@ type InboxViewSessionSectionsProps = {
   selectedGroupId: string | null
   onSelect: (id: string, groupId?: string | null) => void
   isMobile: boolean
-  onLater?: ((id: string) => void) | undefined
   onCloseSession?: ((id: string) => void) | undefined
-  onOpenActions: (session: Session, closable: boolean) => void
+  onOpenActions: (session: Session) => void
   groupByProject: boolean
+  // Takes the place of `No sessions to show.`.
+  emptyPane: ReactNode
 }
 
 export function renderInboxViewSessionSections({
@@ -53,10 +55,10 @@ export function renderInboxViewSessionSections({
   selectedGroupId,
   onSelect,
   isMobile,
-  onLater,
   onCloseSession,
   onOpenActions,
   groupByProject,
+  emptyPane,
 }: InboxViewSessionSectionsProps) {
   // A selected item is marked on its own row, not on the rows of its session below.
   const sectionSelectedId = itemGroups.some(({ items }) =>
@@ -77,7 +79,7 @@ export function renderInboxViewSessionSections({
           Loading sessions…
         </p>
       ) : null}
-      {loaded && rowCount === 0 ? (
+      {loaded && rowCount === 0 && emptyPane === null ? (
         <p className="load-message">No sessions to show.</p>
       ) : null}
       {loaded && rowCount > 0 && filteredRowCount === 0 ? (
@@ -90,7 +92,6 @@ export function renderInboxViewSessionSections({
         onSelect={onSelect}
         isMobile={isMobile}
         groupByProject={groupByProject}
-        onLater={onLater}
         onCloseSession={onCloseSession}
         onOpenActions={onOpenActions}
       />
@@ -120,7 +121,6 @@ export function renderInboxViewSessionSections({
           groupByProject={groupByProject}
           collapsedGroupIds={collapsedLaterGroupIds}
           onToggleGroup={onToggleLaterGroup}
-          onLater={onLater}
           onCloseSession={onCloseSession}
           onOpenActions={onOpenActions}
         />
@@ -159,12 +159,12 @@ export function renderInboxViewSessionSections({
             onSelect={onSelect}
             isMobile={isMobile}
             groupByProject={groupByProject}
-            onLater={onLater}
             onCloseSession={onCloseSession}
             onOpenActions={onOpenActions}
           />
         </section>
       ) : null}
+      {emptyPane}
     </div>
   )
 }

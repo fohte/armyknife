@@ -27,6 +27,7 @@ import { isInboxListHidden, useSessionHistory } from '#session-history'
 import { SessionOperationProvider } from '#session-operation-context'
 import type { Session } from '#types'
 import { useAppNavigationActions } from '#use-app-navigation-actions'
+import { useAppNewSession } from '#use-app-new-session'
 import { useAppSelectedSession } from '#use-app-selected-session'
 import { useAppSessionClose } from '#use-app-session-close'
 import { useAppSessionFeed } from '#use-app-session-feed'
@@ -39,9 +40,7 @@ import { useInboxItemPane } from '#use-inbox-item-pane'
 import { useLaterDeadlineClock } from '#use-later-deadline-clock'
 import { useLaterSessionActions } from '#use-later-session-actions'
 import { useNewSession } from '#use-new-session'
-import { useNewSessionNavigation } from '#use-new-session-navigation'
 import { usePendingMergeRetryNavigation } from '#use-pending-merge-retry-navigation'
-import { useSessionLaunch } from '#use-session-launch'
 import { useSessionRefreshRevisions } from '#use-session-refresh-revisions'
 import { useWaitPalette } from '#use-wait-palette'
 
@@ -88,7 +87,9 @@ function AppContent() {
     linkedMessageRequestId,
     view,
     conversationOpen,
+    itemOpen,
     newSessionMode,
+    backFromItem,
     backFromNewSession,
     backToInbox,
     clearLinkedMessage,
@@ -254,13 +255,14 @@ function AppContent() {
     isMobile,
     view,
     conversationOpen,
+    itemOpen,
     navigate,
     openSession: openSessionInInbox,
   })
   const inboxItemPane = useInboxItemPane({
     active:
       loaded &&
-      !isMobile &&
+      (!isMobile || itemOpen) &&
       view === 'inbox' &&
       !isInboxListHidden({ conversationOpen, newSessionMode }) &&
       !isOpeningFromUrl,
@@ -274,6 +276,7 @@ function AppContent() {
     closableSessions,
     setSelectedRow: setSelectedInboxRow,
     navigate,
+    phoneBack: isMobile ? backFromItem : undefined,
   })
   // The information column has no place beside an item or the empty screen.
   const conversationBesideList =
@@ -293,9 +296,10 @@ function AppContent() {
     openSessionInInbox,
     openMessageInInbox,
   })
+  const showMobileItem = inboxItemPane.pane?.type === 'item'
   useEffect(() => {
-    if (!isMobile || showMobileConversation) closeMobileNav()
-  }, [closeMobileNav, isMobile, showMobileConversation])
+    if (!isMobile || showMobileConversation || showMobileItem) closeMobileNav()
+  }, [closeMobileNav, isMobile, showMobileConversation, showMobileItem])
   useAppSessionFeed({
     sessionElapsedStore,
     recordSessionSnapshot,
@@ -310,27 +314,19 @@ function AppContent() {
     notifyReviewDocumentsChanged,
     openSession: openSessionFromNavigation,
   })
-  const {
-    pendingLaunch,
-    start: startSessionLaunch,
-    handOff,
-  } = useSessionLaunch({
-    sessions: sessionsWithElapsedTime,
-    newSessionMode,
-    view,
-    newSession,
-    setCommandPaletteOpen,
-    openSessionInInbox,
-    openSessionFromNavigation,
-    navigate,
-  })
-  const { closeNewSession, openNewSession } = useNewSessionNavigation({
-    backFromNewSession,
-    closeMobileNav,
-    navigate,
-    setCommandPaletteOpen,
-    handOffSessionLaunch: handOff,
-  })
+  const { pendingLaunch, startSessionLaunch, closeNewSession, openNewSession } =
+    useAppNewSession({
+      sessions: sessionsWithElapsedTime,
+      newSessionMode,
+      view,
+      newSession,
+      backFromNewSession,
+      closeMobileNav,
+      setCommandPaletteOpen,
+      openSessionInInbox,
+      openSessionFromNavigation,
+      navigate,
+    })
   useAppSessionNavigationEffects({
     isMobile,
     navigableSessions: inboxSort.navigableSessions,

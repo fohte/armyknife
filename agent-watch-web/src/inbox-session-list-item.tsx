@@ -1,5 +1,5 @@
 import { Button } from '@fohte/ui/button'
-import { Clock3, X } from 'lucide-react'
+import { X } from 'lucide-react'
 import {
   memo,
   type PointerEvent as ReactPointerEvent,
@@ -36,7 +36,6 @@ export const InboxSessionListItem = memo(function InboxSessionListItem({
   rowGroupId = null,
   onSelect,
   isMobile,
-  onLater,
   onCloseSession,
   onOpenActions,
   defaultSwiped = false,
@@ -50,18 +49,13 @@ export const InboxSessionListItem = memo(function InboxSessionListItem({
   rowGroupId?: string | null
   onSelect: (id: string, groupId?: string | null) => void
   isMobile: boolean
-  onLater?: ((id: string) => void) | undefined
   onCloseSession?: ((id: string) => void) | undefined
-  onOpenActions?: ((session: Session, closable: boolean) => void) | undefined
+  onOpenActions?: ((session: Session) => void) | undefined
   defaultSwiped?: boolean
   defaultDragOffset?: number
 }) {
   const selected = session.id === selectedId && rowGroupId === selectedGroupId
-  const showLaterAction = onLater !== undefined
-  // An item of a Done session closes like any other item.
-  const closable = item !== undefined || session.category !== 'done'
-  const showCloseAction = onCloseSession !== undefined && closable
-  const swipeWidth = (showLaterAction ? 88 : 0) + (showCloseAction ? 88 : 0)
+  const swipeWidth = onCloseSession === undefined ? 0 : 88
   const [swiped, setSwiped] = useState(defaultSwiped)
   const [dragOffset, setDragOffset] = useState(
     defaultSwiped
@@ -86,10 +80,7 @@ export const InboxSessionListItem = memo(function InboxSessionListItem({
       action.sessionId === session.id,
   )
   const canShowActions =
-    isMobile &&
-    (onLater !== undefined ||
-      onCloseSession !== undefined ||
-      onOpenActions !== undefined)
+    isMobile && (onCloseSession !== undefined || onOpenActions !== undefined)
   const swipeActionsVisible = swiped || dragOffset < 0
 
   useEffect(
@@ -146,7 +137,7 @@ export const InboxSessionListItem = memo(function InboxSessionListItem({
         pointerStart.current = null
         setSwiped(false)
         setDragOffset(0)
-        onOpenActions(session, closable)
+        onOpenActions(session)
       }, 500)
       longPressTimer.current = { pointerId, timeout }
     }
@@ -196,23 +187,7 @@ export const InboxSessionListItem = memo(function InboxSessionListItem({
             clipPath: `inset(0 0 0 ${String(swipeWidth + dragOffset)}px)`,
           }}
         >
-          {!swipeActionsVisible || !showLaterAction ? null : (
-            <Button
-              type="button"
-              variant="plain"
-              aria-label={`Later: ${session.title}`}
-              tabIndex={swiped ? 0 : -1}
-              onClick={() => {
-                setSwiped(false)
-                setDragOffset(0)
-                onLater(session.id)
-              }}
-            >
-              <Clock3 aria-hidden="true" size={18} />
-              Later
-            </Button>
-          )}
-          {!swipeActionsVisible || !showCloseAction ? null : (
+          {!swipeActionsVisible || onCloseSession === undefined ? null : (
             <Button
               type="button"
               variant="plain"
@@ -241,7 +216,7 @@ export const InboxSessionListItem = memo(function InboxSessionListItem({
           clearLongPress()
           pointerStart.current = null
           suppressClick.current = true
-          onOpenActions(session, closable)
+          onOpenActions(session)
         }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}

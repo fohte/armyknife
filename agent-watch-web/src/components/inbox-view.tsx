@@ -2,6 +2,7 @@ import '#components/later-today.css'
 
 import { type ReactNode, useCallback, useState } from 'react'
 
+import { InboxEmptyPane } from '#components/inbox-empty-pane'
 import { InboxFilterBar } from '#components/inbox-filter-bar'
 import { InboxSortControl } from '#components/inbox-sort-control'
 import { InboxViewDialogLayers } from '#components/inbox-view-dialog-layers'
@@ -33,7 +34,6 @@ type InboxViewProps = {
   connectionError: string | null
   lastUpdatedAt: number
   onSelect: (id: string, groupId?: string | null) => void
-  onLater?: (id: string) => void
   onCloseSession?: (id: string) => void
   laterExpanded: boolean
   onToggleLater: () => void
@@ -74,7 +74,6 @@ export function InboxView({
   connectionError,
   lastUpdatedAt,
   onSelect,
-  onLater,
   onCloseSession,
   laterExpanded,
   onToggleLater,
@@ -105,14 +104,9 @@ export function InboxView({
   const [localFilterQuery, setLocalFilterQuery] = useState('')
   const [localDialogOpen, setLocalDialogOpen] = useState(false)
   const [draftQuery, setDraftQuery] = useState(controlledFilterQuery ?? '')
-  const [actionSheet, setActionSheet] = useState<{
-    session: Session
-    closable: boolean
-  } | null>(null)
-  // Stable, as the rows that receive it are memoized.
-  const openActions = useCallback((session: Session, closable: boolean) => {
-    setActionSheet({ session, closable })
-  }, [])
+  const [actionSheetSession, setActionSheetSession] = useState<Session | null>(
+    null,
+  )
   const filterQuery = controlledFilterQuery ?? localFilterQuery
   const filterDialogOpen = controlledFilterDialogOpen ?? localDialogOpen
   const filters = parseInboxFilterQuery(filterQuery)
@@ -242,10 +236,14 @@ export function InboxView({
         selectedGroupId,
         onSelect,
         isMobile,
-        onLater,
         onCloseSession,
-        onOpenActions: openActions,
+        onOpenActions: setActionSheetSession,
         groupByProject: inboxSort === 'project',
+        // A desktop shows this beside the list instead.
+        emptyPane:
+          isMobile && loaded && items.length === 0 ? (
+            <InboxEmptyPane sessions={sessions} onSelectSession={onSelect} />
+          ) : null,
       })}
       <footer className="inbox-footer" aria-label="Keyboard shortcuts">
         <span>
@@ -277,13 +275,10 @@ export function InboxView({
         onCloseFilter={() => {
           setFilterDialogOpen(false)
         }}
-        actionSheetSession={actionSheet?.session ?? null}
-        onLater={onLater}
-        onCloseSession={
-          actionSheet?.closable === false ? undefined : onCloseSession
-        }
+        actionSheetSession={actionSheetSession}
+        onCloseSession={onCloseSession}
         onDismissActions={() => {
-          setActionSheet(null)
+          setActionSheetSession(null)
         }}
       />
     </section>

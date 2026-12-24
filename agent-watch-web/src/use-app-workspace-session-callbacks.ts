@@ -1,6 +1,10 @@
 import { useCallback, useRef } from 'react'
 
+import type { useSessionHistory } from '#session-history'
+
 type SessionSelection = {
+  isItemRow: (groupId: string) => boolean
+  navigate: ReturnType<typeof useSessionHistory>['navigate']
   isMobile: boolean
   setSelectedInboxRow: (row: {
     sessionId: string
@@ -15,6 +19,8 @@ export function useAppWorkspaceSessionCallbacks({
   setSelectedInboxRow,
   selectSession,
   openConversation,
+  isItemRow,
+  navigate,
 }: SessionSelection) {
   const selectRef = useRef<(id: string, groupId: string | null) => void>(
     () => undefined,
@@ -23,8 +29,15 @@ export function useAppWorkspaceSessionCallbacks({
     setSelectedInboxRow({ sessionId: id, groupId })
     // A phone shows one screen at a time; a desktop keeps the list beside the
     // conversation.
-    if (isMobile) openConversation(id)
-    else selectSession(id)
+    if (!isMobile) selectSession(id)
+    else if (groupId !== null && isItemRow(groupId)) {
+      navigate((current) => ({
+        ...current,
+        selectedId: id,
+        conversationOpen: false,
+        itemOpen: true,
+      }))
+    } else openConversation(id)
   }
   return useCallback((id: string, groupId: string | null = null) => {
     selectRef.current(id, groupId)

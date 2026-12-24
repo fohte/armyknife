@@ -387,6 +387,7 @@ export function InboxConversationPanes({
     onSelectMessage,
     onClose: closeSession,
     onOptimisticSessionOperation,
+    mobileUpdateNotice,
   })
   const conversationPane =
     newSessionPane ??
@@ -445,7 +446,16 @@ export function InboxConversationPanes({
     return (
       <>
         {inboxView}
-        {showMobileNewSession ? newSessionPane : conversationPane}
+        {showMobileNewSession ? (
+          newSessionPane
+        ) : besidePane === null ? (
+          conversationPane
+        ) : (
+          // Wrapped so that the focus is tracked, as beside a list.
+          <div className="inbox-phone-item" ref={contentRef}>
+            {conversationPane}
+          </div>
+        )}
       </>
     )
   }

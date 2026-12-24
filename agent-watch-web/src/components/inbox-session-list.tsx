@@ -11,9 +11,8 @@ type InboxSessionListProps = {
   isMobile: boolean
   groupByProject?: boolean
   className?: string
-  onLater?: ((id: string) => void) | undefined
   onCloseSession?: ((id: string) => void) | undefined
-  onOpenActions?: ((session: Session, closable: boolean) => void) | undefined
+  onOpenActions?: ((session: Session) => void) | undefined
 }
 
 export function InboxSessionList({
@@ -23,7 +22,6 @@ export function InboxSessionList({
   isMobile,
   groupByProject = false,
   className = '',
-  onLater,
   onCloseSession,
   onOpenActions,
 }: InboxSessionListProps) {
@@ -35,7 +33,6 @@ export function InboxSessionList({
         selectedId={selectedId}
         onSelect={onSelect}
         isMobile={isMobile}
-        onLater={onLater}
         onCloseSession={onCloseSession}
         onOpenActions={onOpenActions}
       />

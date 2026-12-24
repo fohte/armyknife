@@ -26,6 +26,7 @@ import { useSessionConversationKeyboardActive } from '#components/session-conver
 import { useSessionElapsedStore } from '#components/session-elapsed-context'
 import { usePendingCardSelection } from '#components/use-pending-card-selection'
 import {
+  keepFieldFocused,
   useKeptFocus,
   useRevealedField,
 } from '#components/use-pending-cards-layout'
@@ -203,19 +204,7 @@ export function PendingCards({
           // Hidden rather than removed, so that closing the keyboard shows the
           // panel as it was.
           hidden={typingReply}
-          onMouseDown={(event) => {
-            // A press that took the focus off the text field would close the
-            // keyboard and move what is being pressed.
-            if (
-              typingInCard &&
-              event.target instanceof Element &&
-              event.target.closest(
-                'textarea, input:not([type="radio"], [type="checkbox"])',
-              ) === null
-            ) {
-              event.preventDefault()
-            }
-          }}
+          onMouseDown={typingInCard ? keepFieldFocused : undefined}
         >
           {openedItem === undefined ? (
             <PendingCardList

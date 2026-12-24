@@ -1,6 +1,6 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { userEvent } from 'vitest/browser'
 
 import { App } from '#App'
@@ -847,4 +847,166 @@ it('opens the conversation from the Later row of a session with a pull request t
   const expectedMerge = { conversation: null, selected: ['item'] }
   expect(fromLater).toEqual(expectedLater)
   expect(readSides()).toEqual(expectedMerge)
+})
+
+describe('on a phone', () => {
+  beforeEach(() => {
+    vi.stubGlobal('matchMedia', nativeMatchMedia)
+  })
+
+  function readShell() {
+    return {
+      screen: element('.agent-watch-shell').dataset['mobileScreen'],
+      item: text('.inbox-item-pane h2'),
+    }
+  }
+
+  function readPhone() {
+    return {
+      url: window.location.search,
+      ...readShell(),
+      position: text(
+        '.inbox-item-pane-header > span:not(.inbox-item-pane-moves)',
+      ),
+      conversation: text('.conversation-pane h1'),
+    }
+  }
+
+  function phoneItem(id: string, position: string) {
+    return {
+      url: `?session=${id}&screen=item`,
+      screen: 'item',
+      item: `Check ${id} 1`,
+      position,
+      conversation: null,
+    }
+  }
+
+  function phoneList(id: string) {
+    return {
+      url: `?session=${id}`,
+      screen: 'inbox',
+      item: null,
+      position: null,
+      conversation: null,
+    }
+  }
+
+  async function popHistory(action: () => void) {
+    await act(async () => {
+      const popped = new Promise((resolve) => {
+        window.addEventListener('popstate', resolve, { once: true })
+      })
+      action()
+      await popped
+    })
+    await settle()
+  }
+
+  const backToInbox = () => {
+    element('button[aria-label="Back to Inbox"]').click()
+  }
+
+  it('goes back a screen at a time from a conversation opened from an item', async () => {
+    await render([session('a', [1]), session('b', [1])])
+    const list = readPhone()
+    await clickRow('item')
+    const first = readPhone()
+    await clickElement(element('button[aria-label="Next item"]'))
+    const second = readPhone()
+    await click('Open conversation ↗')
+    const conversation = readPhone()
+    await popHistory(() => {
+      element('.mobile-conversation-back').click()
+    })
+    const returned = readPhone()
+    await popHistory(backToInbox)
+
+    const screens = () => ({
+      list,
+      first,
+      second,
+      conversation,
+      returned,
+      last: readPhone(),
+    })
+    expect(screens()).toEqual({
+      list: phoneList('a'),
+      first: phoneItem('a', '1 of 2'),
+      second: phoneItem('b', '2 of 2'),
+      conversation: {
+        url: '?session=b&screen=conversation',
+        screen: 'conversation',
+        item: null,
+        position: null,
+        conversation: 'Session b',
+      },
+      returned: phoneItem('b', '2 of 2'),
+      last: phoneList('a'),
+    })
+  })
+
+  it('shows the list for an item URL whose session no longer waits', async () => {
+    window.history.replaceState(null, '', '/?session=a&screen=item')
+    await render([session('a', [], 'in_progress'), session('b', [1])])
+
+    expect(readPhone()).toEqual(phoneList('b'))
+  })
+
+  it('moves to the next item after an answer, then to the list', async () => {
+    await render([session('a', [1]), session('b', [1])])
+    await clickRow('item')
+    await click('Mark done')
+    await publish([session('a', [], 'in_progress'), session('b', [1])])
+    const advanced = readPhone()
+    await click('Mark done')
+    await publish([
+      session('a', [], 'in_progress'),
+      session('b', [], 'in_progress'),
+    ])
+
+    const screens = () => ({ advanced, last: readShell() })
+    expect(screens()).toEqual({
+      advanced: phoneItem('b', '1 of 1'),
+      last: { screen: 'inbox', item: null },
+    })
+  })
+
+  it('opens the conversation from a Later row', async () => {
+    await render([mergeSession()])
+    await clickElement(element('.later-collapsed-row'))
+    await clickRow('session')
+
+    expect(readShell()).toEqual({ screen: 'conversation', item: null })
+  })
+
+  it('keeps the error and one-tap buttons while a card comment is typed', async () => {
+    respondToOperation = failure
+    await render([session('a', [1])])
+    await clickRow('item')
+    act(() => {
+      element('.inbox-item-pane .pending-card-body textarea').focus()
+    })
+    const done = Array.from(container.querySelectorAll('button')).find(
+      (button) => button.textContent === 'Mark done',
+    )
+    if (done === undefined) throw new Error('Button not found: Mark done')
+    await act(async () => {
+      await userEvent.click(done)
+    })
+    await settle()
+
+    const actual = () => ({
+      sent: operations.length,
+      composer: getComputedStyle(
+        element('.inbox-item-pane .conversation-composer'),
+      ).display,
+      error: text('.inbox-item-pane-footer .conversation-error[role="alert"]'),
+    })
+    expect(actual()).toEqual({
+      sent: 1,
+      composer: 'none',
+      error: 'Sample failure',
+    })
+  })
 })

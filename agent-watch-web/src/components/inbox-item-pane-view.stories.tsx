@@ -243,3 +243,75 @@ export const LeftTheList: Story = {
   name: 'An item that left the list is shown without its number',
   args: { position: null },
 }
+
+const onPhone: Story['args'] = {
+  onBack: () => undefined,
+  footer: (
+    <MessageComposer
+      draft=""
+      placeholder="Reply to this session"
+      disabled={false}
+      isSending={false}
+      isProcessingAttachments={false}
+      isMobile
+      canInterrupt={false}
+      attachments={[]}
+      onDraftChange={() => undefined}
+      onKeyDown={() => undefined}
+      onPasteFiles={() => undefined}
+      onRemoveAttachment={() => undefined}
+      onSend={() => undefined}
+      onInterrupt={() => undefined}
+    />
+  ),
+}
+
+// Inside the app shell, whose button styles the phone sizes have to beat.
+const phoneDecorators: Story['decorators'] = [
+  (Story) => (
+    <div
+      className="agent-watch-shell story-mobile-layout"
+      data-layout="mobile"
+      data-mobile-screen="item"
+      style={{ width: 390, height: 800 }}
+    >
+      <Story />
+    </div>
+  ),
+]
+
+export const PhoneQuestion: Story = {
+  name: 'On a phone, a question has a back button above tall choices',
+  args: onPhone,
+  decorators: phoneDecorators,
+}
+
+export const PhoneApprove: Story = {
+  name: 'On a phone, a permission request has tall answer buttons',
+  args: { ...Approve.args, ...onPhone },
+  decorators: phoneDecorators,
+}
+
+export const PhoneError: Story = {
+  name: 'On a phone, an error shows the latest reply above the reply box',
+  args: { ...ErrorItem.args, ...onPhone },
+  decorators: phoneDecorators,
+}
+
+export const PhoneProposal: Story = {
+  name: 'On a phone, a proposal stretches its buttons across the screen',
+  args: { ...Proposal.args, ...onPhone },
+  decorators: phoneDecorators,
+}
+
+export const PhoneTodo: Story = {
+  name: 'On a phone, a to-do stretches its buttons across the screen',
+  args: { ...Todo.args, ...onPhone },
+  decorators: phoneDecorators,
+}
+
+export const PhoneReview: Story = {
+  name: 'On a phone, a review has one full-width button',
+  args: { ...CritReview.args, ...onPhone },
+  decorators: phoneDecorators,
+}

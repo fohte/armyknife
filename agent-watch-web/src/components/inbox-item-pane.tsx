@@ -1,4 +1,4 @@
-import { type Ref, useRef } from 'react'
+import { type ReactNode, type Ref, useRef } from 'react'
 
 import { cardMessageId, type CardType } from '#card-references'
 import {
@@ -29,6 +29,8 @@ export type InboxItemPaneProps = {
   position: InboxItemPaneViewProps['position']
   onPrevious?: (() => void) | undefined
   onNext?: (() => void) | undefined
+  onBack?: InboxItemPaneViewProps['onBack']
+  notice?: ReactNode
   refreshKey: number
   titleRef?: Ref<HTMLHeadingElement>
   composerFocusRequestId?: number | null
@@ -50,6 +52,8 @@ export function InboxItemPane({
   position,
   onPrevious,
   onNext,
+  onBack,
+  notice,
   refreshKey,
   titleRef,
   composerFocusRequestId = null,
@@ -61,6 +65,7 @@ export function InboxItemPane({
   onOptimisticSessionOperation,
 }: InboxItemPaneProps) {
   const { session } = item
+  const isMobile = onBack !== undefined
   const sessionLinkTargets = useSessionLinkTargets(sessions)
   const {
     actions,
@@ -92,7 +97,7 @@ export function InboxItemPane({
       ...sessionLifecycleOptions(session, actions ?? null),
       sessionRefreshKey: refreshKey,
       isResuming: false,
-      isMobile: false,
+      isMobile,
       retryPending: isRetryingResume,
       onAction,
       onOpenInTerminal,
@@ -110,7 +115,7 @@ export function InboxItemPane({
     actions,
     actionsSettled,
     skills: conversation.skills,
-    isMobile: false,
+    isMobile,
     externalSending: false,
     interruptPending,
     onAction: onLifecycleAction,
@@ -151,7 +156,7 @@ export function InboxItemPane({
   return (
     <MarkdownSessionLinksProvider
       sessions={sessionLinkTargets}
-      isMobile={false}
+      isMobile={isMobile}
       onSelectSession={onSelectSession}
       {...(onSelectMessage === undefined
         ? {}
@@ -175,6 +180,8 @@ export function InboxItemPane({
         position={position}
         onPrevious={onPrevious}
         onNext={onNext}
+        onBack={onBack}
+        notice={notice}
         onOpenConversation={() => {
           onOpenSessionTab(session.id, 'conversation')
         }}

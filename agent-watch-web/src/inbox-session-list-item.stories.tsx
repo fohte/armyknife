@@ -27,7 +27,6 @@ const meta = {
     selectedId: null,
     onSelect: () => undefined,
     isMobile: true,
-    onLater: () => undefined,
     onCloseSession: () => undefined,
     onOpenActions: () => undefined,
   },
@@ -46,22 +45,22 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const PhoneRowIsSwiped: Story = {
-  name: 'The phone row reveals Later and Close after a left swipe',
+  name: 'The phone row reveals only Close after a left swipe',
   args: { defaultSwiped: true },
 }
 
 export const PhoneRowIsPartiallySwiped: Story = {
-  name: 'The phone row reveals actions within the swiped distance',
-  args: { defaultDragOffset: -56 },
+  name: 'The phone row reveals Close within the swiped distance',
+  args: { defaultDragOffset: -48 },
 }
 
 export const SelectedPhoneRowAtRest: Story = {
-  name: 'The selected phone row hides Later and Close at rest',
+  name: 'The selected phone row hides Close at rest',
   args: { selectedId: session.id },
 }
 
 export const SwipedItemRow: Story = {
-  name: 'A swiped item row reveals Later and Close beside one waiting item',
+  name: 'A swiped item row reveals only Close beside one waiting item',
   args: {
     defaultSwiped: true,
     item: {

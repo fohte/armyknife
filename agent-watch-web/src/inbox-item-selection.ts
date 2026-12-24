@@ -38,7 +38,7 @@ export function inboxItemNeighbours(
   }
 }
 
-// What the desktop Inbox shows beside its list.
+// What the Inbox shows beside its list, or as its item screen on a phone.
 export function resolveInboxPane({
   items,
   anchorRows,
@@ -47,6 +47,7 @@ export function resolveInboxPane({
   selectedRow,
   open,
   succeededCount,
+  picksFirst,
 }: {
   // The listed items, in the order of the list.
   items: readonly InboxItem[]
@@ -58,6 +59,9 @@ export function resolveInboxPane({
   selectedRow: { sessionId: string; groupId: string | null } | null
   open: OpenInboxItem | null
   succeededCount: (sessionId: string) => number
+  // Whether something is shown without being chosen, as beside a list. A phone
+  // shows only the items of the selected session.
+  picksFirst: boolean
 }): InboxPaneDecision {
   const listed = new Map(items.map((item) => [item.key, item]))
   const show = (item: InboxItem, advanced = false): InboxPaneDecision => ({
@@ -78,6 +82,11 @@ export function resolveInboxPane({
     const first = items[0]
     return first === undefined ? { type: 'empty' } : show(first)
   }
+  const own = items.find((item) => item.session.id === selectedId)
+  const showDefault = (): InboxPaneDecision => {
+    if (picksFirst) return showFirst()
+    return own === undefined ? { type: 'empty' } : show(own)
+  }
 
   // `undefined` while no row of the selected session has been chosen.
   const chosen =
@@ -91,7 +100,8 @@ export function resolveInboxPane({
     )
   ) {
     const item = chosen === null ? undefined : listed.get(chosen)
-    return item === undefined ? { type: 'conversation' } : show(item)
+    if (item !== undefined) return show(item)
+    if (picksFirst) return { type: 'conversation' }
   }
 
   if (
@@ -101,7 +111,7 @@ export function resolveInboxPane({
   ) {
     const current = listed.get(open.item.key)
     if (current !== undefined) return show(current)
-    if (open.away) return showFirst()
+    if (open.away) return showDefault()
     // Only an answer from here, or the end of the session, moves on by itself,
     // so that the screen does not change under someone reading or typing.
     if (
@@ -115,11 +125,10 @@ export function resolveInboxPane({
     return target === undefined ? { type: 'empty' } : show(target, true)
   }
 
-  const own = items.find((item) => item.session.id === selectedId)
   if (own !== undefined) return show(own)
-  return anchorRows.some((row) => row.session.id === selectedId)
+  return picksFirst && anchorRows.some((row) => row.session.id === selectedId)
     ? { type: 'conversation' }
-    : showFirst()
+    : showDefault()
 }
 
 // The rows with the open item put back where it was, so that moving from an item

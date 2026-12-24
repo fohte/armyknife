@@ -7,6 +7,8 @@ export type SessionHistoryState = {
   messageId: string | null
   view: SessionView
   conversationOpen: boolean
+  // Whether a phone shows one Inbox item as its own screen.
+  itemOpen: boolean
   newSessionMode: 'form' | 'palette' | null
 }
 
@@ -35,8 +37,20 @@ export function switchView(
     view,
     messageId: null,
     conversationOpen: false,
+    itemOpen: false,
     newSessionMode: null,
   }
+}
+
+// An item screen needs a session, and gives way to every other screen.
+function withoutStaleItem(state: SessionHistoryState): SessionHistoryState {
+  return state.itemOpen &&
+    (state.selectedId === null ||
+      state.view === 'board' ||
+      state.conversationOpen ||
+      state.newSessionMode === 'form')
+    ? { ...state, itemOpen: false }
+    : state
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -58,6 +72,8 @@ function isSessionHistoryState(value: unknown): value is SessionHistoryState {
       typeof record['messageId'] === 'string') &&
     (record['view'] === 'inbox' || record['view'] === 'board') &&
     typeof record['conversationOpen'] === 'boolean' &&
+    (record['itemOpen'] === undefined ||
+      typeof record['itemOpen'] === 'boolean') &&
     (record['newSessionMode'] === undefined ||
       record['newSessionMode'] === null ||
       record['newSessionMode'] === 'form' ||
@@ -81,15 +97,16 @@ function readSessionHistoryState(url: URL): SessionHistoryState {
   const view = url.searchParams.get('view')
   const newSession = url.searchParams.get('newSession')
   const messageId = url.searchParams.get('message')
-  return {
+  return withoutStaleItem({
     selectedId: url.searchParams.get('session'),
     messageId,
     view: view === 'board' ? 'board' : 'inbox',
     conversationOpen:
       url.searchParams.get('screen') === 'conversation' || messageId !== null,
+    itemOpen: url.searchParams.get('screen') === 'item',
     newSessionMode:
       newSession === 'form' || newSession === 'palette' ? newSession : null,
-  }
+  })
 }
 
 function sessionHistoryUrl(state: SessionHistoryState, currentUrl: URL): URL {
@@ -110,6 +127,9 @@ function sessionHistoryUrl(state: SessionHistoryState, currentUrl: URL): URL {
   }
   if (state.conversationOpen) {
     url.searchParams.set('screen', 'conversation')
+  }
+  if (state.itemOpen) {
+    url.searchParams.set('screen', 'item')
   }
   if (state.newSessionMode !== null) {
     url.searchParams.set('newSession', state.newSessionMode)
@@ -169,10 +189,11 @@ export function useSessionHistory() {
       const currentState = stateRef.current
       const requestedState =
         typeof update === 'function' ? update(stateRef.current) : update
-      const nextState =
+      const nextState = withoutStaleItem(
         requestedState.selectedId !== currentState.selectedId
           ? { ...requestedState, messageId: null }
-          : requestedState
+          : requestedState,
+      )
       if (
         nextState.messageId !== null &&
         nextState.messageId === currentState.messageId
@@ -195,6 +216,7 @@ export function useSessionHistory() {
         messageId,
         view: 'inbox',
         conversationOpen: true,
+        itemOpen: false,
         newSessionMode: null,
       }
       stateRef.current = nextState
@@ -211,13 +233,16 @@ export function useSessionHistory() {
   const backToInbox = useCallback(() => {
     const currentState = stateRef.current
     const previousNavigation = readPreviousNavigation(window.history.state)
+    // A conversation opened from an item goes back to it, whichever session
+    // the conversation is of.
     if (
-      currentState.selectedId !== null &&
-      currentState.view === 'inbox' &&
-      previousNavigation?.selectedId === currentState.selectedId &&
-      previousNavigation.view === 'inbox' &&
-      previousNavigation.messageId === null &&
-      !previousNavigation.conversationOpen
+      previousNavigation?.itemOpen === true ||
+      (currentState.selectedId !== null &&
+        currentState.view === 'inbox' &&
+        previousNavigation?.selectedId === currentState.selectedId &&
+        previousNavigation.view === 'inbox' &&
+        previousNavigation.messageId === null &&
+        !previousNavigation.conversationOpen)
     ) {
       window.history.back()
       return
@@ -230,6 +255,20 @@ export function useSessionHistory() {
       }),
       'replace',
     )
+  }, [navigate])
+
+  const backFromItem = useCallback(() => {
+    const previousNavigation = readPreviousNavigation(window.history.state)
+    if (
+      previousNavigation?.view === 'inbox' &&
+      !previousNavigation.conversationOpen &&
+      !previousNavigation.itemOpen &&
+      previousNavigation.newSessionMode === null
+    ) {
+      window.history.back()
+      return
+    }
+    navigate((current) => ({ ...current, itemOpen: false }), 'replace')
   }, [navigate])
 
   const backFromNewSession = useCallback(() => {
@@ -247,6 +286,7 @@ export function useSessionHistory() {
   return {
     ...state,
     linkedMessageRequestId,
+    backFromItem,
     backFromNewSession,
     backToInbox,
     clearLinkedMessage,

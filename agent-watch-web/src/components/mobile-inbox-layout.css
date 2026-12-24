@@ -217,8 +217,6 @@
   justify-content: center;
   gap: 4px;
   border: 0;
-  background: var(--aw-bg-active);
-  color: var(--aw-text-primary);
   font-size: 13px;
 }
 
