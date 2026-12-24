@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1239](https://github.com/fohte/armyknife/compare/v0.1.1238...v0.1.1239) (2026-12-24)
+
+
+### Features
+
+* **watch-web:** show the source to-do and its state in command results ([#3101](https://github.com/fohte/armyknife/issues/3101)) ([8819b86](https://github.com/fohte/armyknife/commit/8819b8640d2fd345d4418cc00f62c57b57039ed6))
+
 ## [0.1.1238](https://github.com/fohte/armyknife/compare/v0.1.1237...v0.1.1238) (2026-12-24)
 
 
