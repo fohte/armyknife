@@ -47,6 +47,7 @@ export function resolveInboxPane({
   selectedRow,
   open,
   succeededCount,
+  openMerged = false,
   picksFirst,
 }: {
   // The listed items, in the order of the list.
@@ -59,6 +60,9 @@ export function resolveInboxPane({
   selectedRow: { sessionId: string; groupId: string | null } | null
   open: OpenInboxItem | null
   succeededCount: (sessionId: string) => number
+  // Whether a merge started from the open item's screen went through. It may
+  // be another session's operation, which the count above does not see.
+  openMerged?: boolean
   // Whether to fall back to the first item or a conversation, as beside a list.
   // Moving on from an open item happens either way.
   picksFirst: boolean
@@ -115,6 +119,7 @@ export function resolveInboxPane({
     // Only an answer from here, or the end of the session, moves on by itself,
     // so that the screen does not change under someone reading or typing.
     if (
+      !openMerged &&
       sessionIds.has(selectedId) &&
       succeededCount(selectedId) <= open.succeeded
     ) {

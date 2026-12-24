@@ -12,6 +12,8 @@ export type InboxItem = {
   session: Session
   // A PR to merge has the kind `Merge`, which the server never sends.
   waiting: WaitingItem
+  // Set on a `Merge` item, as it was when the item was listed.
+  pullRequest?: PullRequest
 }
 
 export type InboxItemGroup = {
@@ -79,6 +81,7 @@ function mergeInboxItems(session: Session): InboxItem[] {
       {
         key: JSON.stringify([session.id, 'Merge', owner, repo, number]),
         session,
+        pullRequest,
         waiting: {
           kind: 'Merge',
           since: readyToMergeSince,

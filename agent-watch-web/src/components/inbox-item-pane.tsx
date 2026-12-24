@@ -5,6 +5,7 @@ import {
   findInboxItemContent,
   type InboxItemContent,
 } from '#components/inbox-item-content'
+import { InboxItemMerge } from '#components/inbox-item-merge'
 import {
   InboxItemPaneView,
   type InboxItemPaneViewProps,
@@ -19,6 +20,7 @@ import { useConversationPaneSession } from '#components/use-conversation-pane-se
 import { useSessionReplyComposer } from '#components/use-session-reply-composer'
 import { webUiTabId } from '#components/web-ui-tab-id'
 import type { InboxItem } from '#inbox-items'
+import { findItemPullRequest } from '#pull-request-merge-action'
 import { useSessionLinkTargets } from '#session-link-targets'
 import type { SessionOperation } from '#session-operations'
 import type { Session } from '#types'
@@ -30,6 +32,8 @@ export type InboxItemPaneProps = {
   onPrevious?: (() => void) | undefined
   onNext?: (() => void) | undefined
   onBack?: InboxItemPaneViewProps['onBack']
+  // A merge was started from this screen for the shown item.
+  onMergeStart: () => void
   notice?: ReactNode
   refreshKey: number
   titleRef?: Ref<HTMLHeadingElement>
@@ -53,6 +57,7 @@ export function InboxItemPane({
   onPrevious,
   onNext,
   onBack,
+  onMergeStart,
   notice,
   refreshKey,
   titleRef,
@@ -148,6 +153,8 @@ export function InboxItemPane({
       : { ...found, card: found.card ?? shown?.card ?? null }
   shownRef.current = { key: item.key, content }
 
+  const current = findItemPullRequest(sessions, item)
+
   const displayedError =
     attachmentError !== null && attachmentError !== ''
       ? attachmentError
@@ -189,6 +196,17 @@ export function InboxItemPane({
           onOpenSessionTab(session.id, tabId)
         }}
         content={content}
+        merge={
+          current === undefined ? null : (
+            <InboxItemMerge
+              key={item.key}
+              session={current.session}
+              pullRequest={current.pullRequest}
+              isMobile={isMobile}
+              onMergeStart={onMergeStart}
+            />
+          )
+        }
         loading={loading && displayedConversation.messages.length === 0}
         cardProps={{
           actions,

@@ -424,6 +424,7 @@ it.each<{ name: string; overrides: Partial<Session>; listed: boolean }>([
             {
               key: '["sample","Merge","sample-org","service",12]',
               session: owner,
+              pullRequest: mergeablePullRequest,
               waiting: {
                 kind: 'Merge',
                 since,

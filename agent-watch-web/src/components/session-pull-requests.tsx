@@ -87,7 +87,7 @@ function currentMergeStatus(
     : null
 }
 
-function mergeEntryStatus(
+export function mergeEntryStatus(
   pullRequest: PullRequest,
   status: AsyncActionStatus | null | undefined,
   canRetry: boolean,
@@ -100,11 +100,12 @@ function mergeEntryStatus(
   return isPullRequestMergeable(pullRequest) ? 'ready' : 'unavailable'
 }
 
-function RowMergeButton({
+export function RowMergeButton({
   pullRequest,
   status,
   canRetry,
   isMobile,
+  placement = 'row',
   mergeError,
   onMerge,
   onRetryMerge,
@@ -113,6 +114,7 @@ function RowMergeButton({
   status: ReturnType<typeof mergeEntryStatus>
   canRetry: boolean
   isMobile: boolean
+  placement?: 'row' | 'item'
 }) {
   const error = mergeError?.(pullRequest)
   return (
@@ -120,7 +122,7 @@ function RowMergeButton({
       status={status}
       pullRequestNumber={pullRequest.number}
       isMobile={isMobile}
-      placement="row"
+      placement={placement}
       {...(pullRequest.owner === undefined || pullRequest.repo === undefined
         ? {}
         : { pullRequestRepo: `${pullRequest.owner}/${pullRequest.repo}` })}

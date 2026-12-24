@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 
+import { InboxItemMergeView } from '#components/inbox-item-merge-view'
 import {
   InboxItemPaneView,
   type InboxItemPaneViewProps,
@@ -234,6 +235,39 @@ export const Todo: Story = {
   },
 }
 
+const pullRequest = {
+  number: 12,
+  state: 'Open',
+  owner: 'example',
+  repo: 'service',
+  title: 'Limit the retries',
+  headSha: 'sample-head',
+  ciState: 'Successful',
+} as const
+
+function mergeStory(isMobile: boolean): NonNullable<Story['args']> {
+  return {
+    item: {
+      ...item({ kind: 'Merge', title: 'PR #12 Limit the retries' }),
+      pullRequest,
+    },
+    content: replyOnly,
+    merge: (
+      <InboxItemMergeView
+        pullRequest={pullRequest}
+        isMobile={isMobile}
+        onMerge={() => undefined}
+        onRetry={() => undefined}
+      />
+    ),
+  }
+}
+
+export const Merge: Story = {
+  name: 'A pull request to merge shows its checks, the button, and two links',
+  args: mergeStory(false),
+}
+
 export const Loading: Story = {
   name: 'While loading, the title stands above the loading message',
   args: { content: { card: null, latestReply: null }, loading: true },
@@ -313,5 +347,11 @@ export const PhoneTodo: Story = {
 export const PhoneReview: Story = {
   name: 'On a phone, a review has one full-width button',
   args: { ...CritReview.args, ...onPhone },
+  decorators: phoneDecorators,
+}
+
+export const PhoneMerge: Story = {
+  name: 'On a phone, a pull request to merge has a tall button and links',
+  args: { ...mergeStory(true), ...onPhone },
   decorators: phoneDecorators,
 }

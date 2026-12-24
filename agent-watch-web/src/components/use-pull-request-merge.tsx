@@ -6,6 +6,11 @@ import {
   isPullRequestMergeable,
   pullRequestMergeReason,
 } from '#components/session-pull-requests'
+import {
+  findMergeAction,
+  isMergeActionOf,
+  pullRequestIdentity,
+} from '#pull-request-merge-action'
 import { useSessionOperations } from '#session-operation-context'
 import type { SessionOperation } from '#session-operations'
 import type { PullRequest, Session } from '#types'
@@ -42,33 +47,28 @@ function isMergeResponse(value: unknown): value is MergeResponse {
   )
 }
 
-type UseConversationPaneHeaderMergeOptions = {
+type UsePullRequestMergeOptions = {
   session: Session
   pullRequests: readonly PullRequest[]
-  onOpenMergeConfirmation: () => void
+  onOpenMergeConfirmation?: () => void
 }
 
-export function useConversationPaneHeaderMerge({
+export function usePullRequestMerge({
   session,
   pullRequests,
   onOpenMergeConfirmation,
-}: UseConversationPaneHeaderMergeOptions) {
+}: UsePullRequestMergeOptions) {
   const [mergeConfirmationOpen, setMergeConfirmationOpen] = useState(false)
   const [mergeTarget, setMergeTarget] =
     useState<PullRequestMergeOperation | null>(null)
   const [retryingActionId, setRetryingActionId] = useState<number | null>(null)
   const { pendingOperations, run } = useSessionOperations()
   const actionFeedback = useOptionalAsyncActionFeedback()
-  const sessionRepoParts = session.repo.split('/')
   const mergeIdentity = (target: {
     number: number
     owner?: string
     repo?: string
-  }) => ({
-    number: target.number,
-    owner: target.owner ?? sessionRepoParts[0],
-    repo: target.repo ?? sessionRepoParts.at(-1),
-  })
+  }) => pullRequestIdentity(target, session.repo)
   const mergeOperationFor = (
     target: PullRequest,
   ): PullRequestMergeOperation | null => {
@@ -95,29 +95,20 @@ export function useConversationPaneHeaderMerge({
       pendingOperations.some(
         ({ operation }) =>
           operation.type === 'merge' &&
-          operation.sessionId === session.id &&
           operation.number === identity.number &&
           operation.owner === identity.owner &&
           operation.repo === identity.repo,
       )
     )
   }
-  const mergeFeedbackFor = (target: MergeFeedbackTarget) => {
-    const identity = mergeIdentity(target)
-    const targetHeadSha = target.expectedHeadSha ?? target.headSha
-    return actionFeedback?.actions.find(
-      (action) =>
-        action.kind === 'merge' &&
-        action.sessionId === session.id &&
-        action.pullRequestNumber === identity.number &&
-        action.pullRequestOwner === identity.owner &&
-        action.pullRequestRepo === identity.repo &&
-        (action.status === 'merging' ||
-          targetHeadSha == null ||
-          action.pullRequestHeadSha === undefined ||
-          action.pullRequestHeadSha === targetHeadSha),
-    )
-  }
+  const mergeFeedbackFor = (target: MergeFeedbackTarget) =>
+    actionFeedback === null
+      ? undefined
+      : findMergeAction(
+          actionFeedback.actions,
+          mergeIdentity(target),
+          target.expectedHeadSha ?? target.headSha,
+        )
   const mergeActionFor = (target: MergeFeedbackTarget) =>
     mergeFeedbackFor(target)
   const mergeStatusFor = (target: PullRequest) => {
@@ -169,7 +160,7 @@ export function useConversationPaneHeaderMerge({
     if (operation === null) return
     setRetryingActionId(null)
     setMergeTarget(operation)
-    onOpenMergeConfirmation()
+    onOpenMergeConfirmation?.()
     setMergeConfirmationOpen(true)
   }
 
@@ -184,28 +175,17 @@ export function useConversationPaneHeaderMerge({
     const action = actionFeedback.actions.find(
       (candidate) =>
         actionFeedback.pendingMergeRetryActionIds.includes(candidate.id) &&
-        candidate.kind === 'merge' &&
-        candidate.sessionId === session.id &&
         candidate.status === 'mergeFailed' &&
-        pullRequests.some((pullRequest) => {
-          const identity = mergeIdentity(pullRequest)
-          return (
-            pullRequest.number === candidate.pullRequestNumber &&
-            identity.owner === candidate.pullRequestOwner &&
-            identity.repo === candidate.pullRequestRepo &&
-            mergeOperationFor(pullRequest) !== null
-          )
-        }),
+        pullRequests.some(
+          (pullRequest) =>
+            isMergeActionOf(candidate, mergeIdentity(pullRequest)) &&
+            mergeOperationFor(pullRequest) !== null,
+        ),
     )
     if (action === undefined) return
-    const latestPullRequest = pullRequests.find((candidate) => {
-      const identity = mergeIdentity(candidate)
-      return (
-        candidate.number === action.pullRequestNumber &&
-        identity.owner === action.pullRequestOwner &&
-        identity.repo === action.pullRequestRepo
-      )
-    })
+    const latestPullRequest = pullRequests.find((candidate) =>
+      isMergeActionOf(action, mergeIdentity(candidate)),
+    )
     if (
       latestPullRequest === undefined ||
       mergeOperationFor(latestPullRequest) === null
@@ -221,7 +201,6 @@ export function useConversationPaneHeaderMerge({
     mergeOperationFor,
     openMergeConfirmation,
     pullRequests,
-    session.id,
   ])
 
   const mergeActionOptionsFor = (
@@ -284,6 +263,36 @@ export function useConversationPaneHeaderMerge({
     setRetryingActionId(null)
   }
 
+  const retryMerge = (id: number) => {
+    if (actionFeedback === null) return
+    const action = actionFeedback.actions.find(
+      (candidate) => candidate.id === id,
+    )
+    const pullRequest =
+      action === undefined
+        ? undefined
+        : pullRequests.find((candidate) =>
+            isMergeActionOf(action, mergeIdentity(candidate)),
+          )
+    const operation =
+      pullRequest === undefined ? null : mergeOperationFor(pullRequest)
+    // Retrying sends to the session that started the merge, which fails once it
+    // has ended. A stale head is confirmed again first, and sent from here.
+    if (
+      action !== undefined &&
+      operation !== null &&
+      action.sessionId !== session.id &&
+      !isStaleHeadFailure(action.error ?? '')
+    ) {
+      actionFeedback.start({
+        ...mergeActionOptionsFor(operation),
+        replacesActionId: action.id,
+      })
+      return
+    }
+    actionFeedback.retry(id)
+  }
+
   return {
     confirmMerge,
     isMerging,
@@ -303,6 +312,6 @@ export function useConversationPaneHeaderMerge({
     isMergeable,
     mergeablePullRequests,
     mergeRows,
-    retryMerge: (id: number) => actionFeedback?.retry(id),
+    retryMerge,
   }
 }

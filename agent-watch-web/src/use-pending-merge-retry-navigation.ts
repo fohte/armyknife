@@ -1,6 +1,16 @@
 import { useEffect } from 'react'
 
-import { useOptionalAsyncActionFeedback } from '#async-action-feedback'
+import {
+  type AsyncAction,
+  useOptionalAsyncActionFeedback,
+} from '#async-action-feedback'
+import { isPullRequestMergeable } from '#components/session-pull-requests'
+import type { InboxItem } from '#inbox-items'
+import {
+  findSessionPullRequest,
+  isMergeActionOf,
+  pullRequestIdentity,
+} from '#pull-request-merge-action'
 import type { Session } from '#types'
 
 type PendingMergeRetryNavigationOptions = {
@@ -11,6 +21,8 @@ type PendingMergeRetryNavigationOptions = {
   newSessionMode: 'form' | 'palette' | null
   // Whether something else stands where the conversation would be.
   conversationReplaced?: boolean
+  // The Inbox item on screen, which can confirm the merge of its own PR.
+  shownItem?: InboxItem | null
   sessions: readonly Session[]
   openSessionInInbox: (id: string) => void
 }
@@ -52,6 +64,7 @@ export function usePendingMergeRetryNavigation({
   conversationOpen,
   newSessionMode,
   conversationReplaced = false,
+  shownItem = null,
   sessions,
   openSessionInInbox,
 }: PendingMergeRetryNavigationOptions) {
@@ -80,13 +93,43 @@ export function usePendingMergeRetryNavigation({
     newSessionMode,
     conversationReplaced,
   }
+  // The action's pull request, as held by the conversation or item on screen.
+  const findPullRequestOnScreen = (action: AsyncAction) => {
+    const findIn = (sessionId: string) => {
+      const session = sessions.find(({ id }) => id === sessionId)
+      return session === undefined
+        ? undefined
+        : findSessionPullRequest(session, {
+            number: action.pullRequestNumber ?? 0,
+            owner: action.pullRequestOwner,
+            repo: action.pullRequestRepo,
+          })
+    }
+    if (
+      selectedId !== null &&
+      isConversationVisibleFor(selectedId, visibility)
+    ) {
+      return findIn(selectedId)
+    }
+    return shownItem?.pullRequest !== undefined &&
+      isMergeActionOf(
+        action,
+        pullRequestIdentity(shownItem.pullRequest, shownItem.session.repo),
+      )
+      ? findIn(shownItem.session.id)
+      : undefined
+  }
+  // Whether the screen already shows something that can confirm the retry.
+  const isConfirmableHere = (action: AsyncAction) =>
+    isConversationVisibleFor(action.sessionId, visibility) ||
+    findPullRequestOnScreen(action) !== undefined
 
   useEffect(() => {
     if (
       activeRetryAction !== undefined &&
       (activeRetryAction.status === 'mergeFailed' ||
         activeRetryAction.status === 'merging') &&
-      isConversationVisibleFor(activeRetryAction.sessionId, visibility)
+      isConfirmableHere(activeRetryAction)
     ) {
       return
     }
@@ -94,20 +137,29 @@ export function usePendingMergeRetryNavigation({
       actionFeedback?.finishMergeRetryConfirmation(activeRetryActionId)
     }
 
-    if (
-      pendingAction === undefined ||
-      !sessions.some((session) => session.id === pendingAction.sessionId) ||
-      isConversationVisibleFor(pendingAction.sessionId, visibility)
-    ) {
-      return
+    if (pendingAction === undefined) return
+    const pullRequest = findPullRequestOnScreen(pendingAction)
+    if (pullRequest === undefined) {
+      // The request waits until a session that can confirm it is listed.
+      if (!sessions.some(({ id }) => id === pendingAction.sessionId)) return
+      if (!isConversationVisibleFor(pendingAction.sessionId, visibility)) {
+        actionFeedback?.closeActivity()
+        openSessionInInbox(pendingAction.sessionId)
+        return
+      }
     }
-
-    actionFeedback?.closeActivity()
-    openSessionInInbox(pendingAction.sessionId)
+    // Kept, a request the screen cannot confirm would open the dialog later by
+    // itself, or pull the user back on leaving.
+    if (pullRequest === undefined || !isPullRequestMergeable(pullRequest)) {
+      actionFeedback?.consumeMergeRetryConfirmation(pendingAction.id)
+      actionFeedback?.finishMergeRetryConfirmation(pendingAction.id)
+    }
   }, [
     actionFeedback,
     activeRetryAction,
     activeRetryActionId,
+    findPullRequestOnScreen,
+    isConfirmableHere,
     openSessionInInbox,
     pendingAction,
     sessions,

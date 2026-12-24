@@ -17,7 +17,7 @@ import { SessionHeading } from '#components/session-heading'
 import { getSessionPullRequests } from '#components/session-pull-request-utils'
 import { SessionPullRequestRows } from '#components/session-pull-requests'
 import { StarredSessionToggle } from '#components/starred-session-toggle'
-import { useConversationPaneHeaderMerge } from '#components/use-conversation-pane-header-merge'
+import { usePullRequestMerge } from '#components/use-pull-request-merge'
 import { useSessionTitleEditor } from '#components/use-session-title-editor'
 import { VibeIndicator } from '#components/vibe-indicator'
 import { VibeModeControl } from '#components/vibe-mode-control'
@@ -81,7 +81,7 @@ export function ConversationPaneHeader({
     onOpenTasks,
     worktreePathTooltipOpen,
   }
-  const merge = useConversationPaneHeaderMerge({
+  const merge = usePullRequestMerge({
     session,
     pullRequests,
     onOpenMergeConfirmation: () => {

@@ -92,12 +92,43 @@
 .pr-merge-entry.is-row.is-alreadyMerged {
   min-width: 0;
   padding: 0;
-  color: var(--aw-color-success);
 }
 
 .pr-merge-entry.is-row.is-merging svg,
 .pr-merge-entry.is-row.is-queued svg {
   color: var(--aw-text-muted);
+}
+
+/* Three classes, to beat the font size the app shell gives every button. */
+.pr-merge-entry.is-item.is-mobile {
+  height: 44px;
+  font-size: 13px;
+}
+
+.pr-merge-entry.is-item.is-unavailable {
+  height: auto;
+  min-width: 0;
+  padding: 0;
+}
+
+.pr-merge-entry.is-item.is-ready {
+  min-width: 0;
+  height: 28px;
+  padding: 0 14px;
+  border-color: var(--aw-text-primary);
+  background: var(--aw-text-primary);
+  color: var(--aw-bg-app);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.pr-merge-entry.is-item.is-mobile.is-ready {
+  height: 44px;
+  font-size: 12px;
+}
+
+.pr-merge-entry-row-group.is-item.is-mobile .pr-merge-entry-failure-label {
+  font-size: 13px;
 }
 
 @keyframes pr-merge-entry-spin {

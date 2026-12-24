@@ -98,11 +98,44 @@
   padding: 0 16px 12px;
 }
 
-.inbox-item-pane .inbox-item-pane-link[data-slot='button'] {
+.inbox-item-pane .inbox-item-pane-link[data-slot='button'],
+.inbox-item-pane a.inbox-item-pane-link {
   min-height: 28px;
   padding: 0;
   color: var(--aw-text-body);
   font-size: 13px;
+}
+
+.inbox-item-pane a.inbox-item-pane-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  text-decoration: none;
+}
+
+/* Beside the plain link to the pull request, at the same weight. */
+.inbox-item-pane-links.is-merge .inbox-item-pane-link[data-slot='button'] {
+  height: auto;
+  font-weight: 400;
+}
+
+.inbox-item-merge {
+  padding: 0 16px 14px;
+}
+
+.inbox-item-merge-checks {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  color: var(--aw-text-body);
+}
+
+.inbox-item-merge-checks > span {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  background: var(--aw-color-success);
 }
 
 .inbox-item-pane-reply {
@@ -170,11 +203,17 @@
 }
 
 .inbox-item-pane[data-mobile='true']
-  :is(.inbox-item-pane-head, .inbox-item-pane-excerpt, .inbox-item-pane-links) {
+  :is(
+    .inbox-item-pane-head,
+    .inbox-item-pane-excerpt,
+    .inbox-item-merge,
+    .inbox-item-pane-links
+  ) {
   padding-inline: 14px;
 }
 
-.inbox-item-pane[data-mobile='true'] .inbox-item-pane-link[data-slot='button'] {
+.inbox-item-pane[data-mobile='true'] .inbox-item-pane-link[data-slot='button'],
+.inbox-item-pane[data-mobile='true'] a.inbox-item-pane-link {
   min-height: 44px;
 }
 
