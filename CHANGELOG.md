@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1237](https://github.com/fohte/armyknife/compare/v0.1.1236...v0.1.1237) (2026-12-24)
+
+
+### Features
+
+* **agent-watch-web:** frame command results ([#3098](https://github.com/fohte/armyknife/issues/3098)) ([fafb9a5](https://github.com/fohte/armyknife/commit/fafb9a5b0a9fcee1a44b91df0299f1dbe64bf4a3))
+* **agent-watch-web:** show what a waiting session waits for in its band ([#3096](https://github.com/fohte/armyknife/issues/3096)) ([ee50eea](https://github.com/fohte/armyknife/commit/ee50eea32dd48ed2f6330d10dfe733899e482ce3))
+
 ## [0.1.1236](https://github.com/fohte/armyknife/compare/v0.1.1235...v0.1.1236) (2026-12-24)
 
 
