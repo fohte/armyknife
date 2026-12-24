@@ -109,12 +109,13 @@ export function ConversationStatusBand({
   const isDraftReview = state.kind === 'draft-review'
   const isWarning =
     isReview || state.kind === 'question' || state.kind === 'permission'
+  const workByKind = groupRunningWork(backgroundTasks)
   // A pending restart waits for all running work, so count it by kind.
   // Between turns, a single kind keeps the usual line, which names the task.
   const runningWork =
     restartPending &&
     (state.kind === 'working' || state.kind === 'background-tasks')
-      ? groupRunningWork(backgroundTasks)
+      ? workByKind
       : []
   const showCounts = runningWork.length > (state.kind === 'working' ? 0 : 1)
   const title =
@@ -125,8 +126,8 @@ export function ConversationStatusBand({
         <WorkingTitle elapsedSeconds={elapsedSeconds} sessionId={sessionId} />
       )
     ) : state.kind === 'background-tasks' ? (
-      showCounts ? (
-        runningWork[0]?.label
+      showCounts || workByKind.length === 1 ? (
+        workByKind[0]?.label
       ) : (
         `Background tasks (${String(backgroundTasks.length)})`
       )

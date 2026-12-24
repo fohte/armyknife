@@ -305,6 +305,29 @@ const runningWork = [
   },
 ]
 
+export const OnlyASubagentIsRunning: Story = {
+  name: 'Between turns, a lone subagent is labelled as a subagent and named',
+  args: {
+    state: state('background-tasks', null),
+    backgroundTasks: runningWork.slice(2),
+  },
+}
+
+export const ThePhoneShowsOnlyASubagent: Story = {
+  name: 'The phone band labels and names a lone subagent between turns',
+  args: {
+    ...OnlyASubagentIsRunning.args,
+    isMobile: true,
+  },
+  decorators: [
+    (Story) => (
+      <div style={{ width: '390px' }}>
+        <Story />
+      </div>
+    ),
+  ],
+}
+
 export const ThePendingRestartCountsTheWorkOfTheTurn: Story = {
   name: 'A pending restart counts the background tasks and subagent of the turn',
   args: {
