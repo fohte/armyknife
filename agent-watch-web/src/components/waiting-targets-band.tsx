@@ -144,7 +144,7 @@ export function WaitingTargetsBand({
               setIsExpanded((expanded) => !expanded)
             }}
           >
-            {isOpen ? '▾' : '›'}
+            {isOpen ? '▾' : '▸'}
           </Button>
         ) : null}
       </div>
