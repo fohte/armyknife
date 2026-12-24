@@ -413,7 +413,25 @@ it('keeps a command in the toast while it runs and reports its success', async (
   })
 })
 
-it('hides a cancellable command toast while it runs and shows the result again', async () => {
+it.each<{
+  name: string
+  outcome: AsyncActionOutcome
+  result: string
+  later: string
+}>([
+  {
+    name: 'a cancelled run, which leaves again',
+    outcome: { status: 'cancelledCommand' },
+    result: "Cancelled commandprintf 'sample output'",
+    later: '',
+  },
+  {
+    name: 'a failure, which stays',
+    outcome: { status: 'commandFailed', exitCode: 1 },
+    result: "Command failed · exit 1printf 'sample output'Show output",
+    later: "Command failed · exit 1printf 'sample output'Show output",
+  },
+])('hides a cancellable command toast until $name', async (scenario) => {
   vi.useFakeTimers()
   let finishCommand: (outcome: AsyncActionOutcome) => void = () => undefined
   const run = () =>
@@ -448,7 +466,7 @@ it('hides a cancellable command toast while it runs and shows the result again',
     document.activeElement?.className ?? null,
   )
   await act(async () => {
-    finishCommand({ status: 'cancelledCommand' })
+    finishCommand(scenario.outcome)
     await Promise.resolve()
   })
   seen.push(toast())
@@ -460,8 +478,8 @@ it('hides a cancellable command toast while it runs and shows the result again',
     '',
     '["runningCommand"]',
     'async-action-toast-stack',
-    "Cancelled commandprintf 'sample output'",
-    '',
+    scenario.result,
+    scenario.later,
   ])
 })
 

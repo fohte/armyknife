@@ -311,6 +311,27 @@ it('cancels a running command and keeps the focus on the toolbar', async () => {
   ])
 })
 
+it('keeps a command running when Escape is pressed', async () => {
+  render()
+  click('.code-block-run-button')
+  await advance(3)
+  pressEscape()
+  act(() => {
+    container
+      .querySelector('.code-block-stop-button')
+      ?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+      )
+  })
+  await flush()
+
+  const snapshot = () => ({ toolbar: toolbar(), requests })
+  expect(snapshot()).toEqual({
+    toolbar: 'shRunning 0:00CancelCopy',
+    requests: ['commands/preview', 'commands/execute', 'commands/runs/run-1'],
+  })
+})
+
 // The list of commands is kept for the page, so only this test can read it.
 it('reads the list of commands again after a failure, then keeps it', async () => {
   const message = '```\necho first\n```'

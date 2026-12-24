@@ -564,8 +564,38 @@ it('keeps a command running after the sheet is closed', async () => {
   await finish({ exitCode: 0, succeeded: true, timedOut: false })
 
   const seen: unknown[] = []
-  seen.push(frame(), label())
-  expect(seen).toEqual([null, '! echo first, ran'])
+  seen.push(frame(), label(), urls())
+  expect(seen).toEqual([
+    null,
+    '! echo first, ran',
+    [
+      'commands/preview',
+      'commands/preview',
+      'commands/execute',
+      'commands/runs/run-1',
+    ],
+  ])
+})
+
+it('keeps a command running when Escape closes its frame', async () => {
+  render()
+  await click('.command-code')
+  await click('.command-frame-run')
+  await advance(3)
+  await press('{Escape}')
+  await settle()
+
+  const snapshot = () => ({ frame: frame(), label: label(), urls: urls() })
+  expect(snapshot()).toEqual({
+    frame: null,
+    label: '! echo first, running',
+    urls: [
+      'commands/preview',
+      'commands/preview',
+      'commands/execute',
+      'commands/runs/run-1',
+    ],
+  })
 })
 
 // A question with a command in its choice.
