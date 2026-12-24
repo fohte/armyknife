@@ -612,17 +612,20 @@ mod tests {
         "TaskStop",
         json!({"task_id": "fixture-task-id"}),
         "TaskStop",
+        r#"{"task_id":"fixture-task-id"}"#,
     )]
     #[case::kill_shell(
         "KillShell",
         json!({"shell_id": "fixture-task-id"}),
         "KillShell",
+        r#"{"shell_id":"fixture-task-id"}"#,
     )]
     fn stop_tool_calls_remove_running_tasks(
         background_bash_transcript: String,
         #[case] tool: &str,
         #[case] input: Value,
         #[case] result_tool: &str,
+        #[case] result_target: &str,
     ) {
         let mut transcript = background_bash_transcript;
         let stop_call = json!({
@@ -684,7 +687,7 @@ mod tests {
                             },
                             ToolOperation {
                                 tool: result_tool.to_string(),
-                                target: None,
+                                target: Some(result_target.to_string()),
                                 failed: false,
                                 failure: None,
                             },

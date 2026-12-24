@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use super::super::super::ChatItem;
 use super::super::cards::{CardKind, CardTimeline, TimedCard, cards_from_sources};
-use super::super::{ToolSummary, append_assistant_text_with_id, classifier, tool_target};
+use super::super::{ToolSummary, append_assistant_text_with_id, classifier, operation_target};
 use super::events::{ClaudeEffect, TimedClaudeEvent};
 use super::questions::apply_question_answers;
 use super::state::{ClaudeParserState, ToolUse};
@@ -376,7 +376,7 @@ fn active_tool_item(
         Some((
             ChatItem::ToolInProgress {
                 tool: tool_use.name.clone(),
-                target: tool_target(&tool_use.name, tool_use.input.as_ref()),
+                target: operation_target(&tool_use.name, tool_use.input.as_ref()),
             },
             tool_use.started_at,
         ))
@@ -394,7 +394,7 @@ fn latest_matching_pending_tool_use<'a>(
 }
 
 fn tool_detail(name: &str, input: Option<&Value>) -> String {
-    let Some(target) = tool_target(name, input) else {
+    let Some(target) = operation_target(name, input) else {
         return name.to_owned();
     };
     format!("{name}: {target}")

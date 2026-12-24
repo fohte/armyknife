@@ -2,6 +2,10 @@ use std::path::Path;
 
 use chrono::{DateTime, Utc};
 
+mod target;
+use target::codex_target;
+pub(in crate::commands::agent::watch_web::messages) use target::operation_target;
+
 mod failure;
 pub(super) use failure::{
     denial_title_from_output, denied_tool_result, failed_tool_result, last_script_error_body,
@@ -247,7 +251,7 @@ pub(super) fn codex_tool_summary_record(
     CodexToolSummaryRecord {
         operation: ToolOperation {
             tool: tool.to_owned(),
-            target: operation_target(tool, detail),
+            target: codex_target(tool, detail),
             failed: failure.is_some(),
             failure,
         },
@@ -314,65 +318,6 @@ fn is_file_edit_tool(name: &str) -> bool {
             | "FileChange"
             | "fileChange"
     )
-}
-
-pub(super) fn operation_target(name: &str, detail: Option<&serde_json::Value>) -> Option<String> {
-    let nested_detail = detail.and_then(|value| {
-        value
-            .get("arguments")
-            .or_else(|| value.get("input"))
-            .or_else(|| value.get("parameters"))
-    });
-    if let Some(target) = tool_target(name, detail).or_else(|| tool_target(name, nested_detail)) {
-        return Some(target);
-    }
-    if matches!(name, "exec" | "shell" | "CommandExecution")
-        && let Some(target) = detail.and_then(serde_json::Value::as_str)
-    {
-        return Some(target.to_owned());
-    }
-
-    let paths = detail
-        .and_then(|value| value.get("changes"))
-        .map(|changes| match changes {
-            serde_json::Value::Object(changes) => changes.keys().cloned().collect::<Vec<_>>(),
-            serde_json::Value::Array(changes) => changes
-                .iter()
-                .filter_map(|change| {
-                    change
-                        .get("path")
-                        .and_then(serde_json::Value::as_str)
-                        .map(str::to_owned)
-                })
-                .collect(),
-            _ => Vec::new(),
-        })?;
-    if paths.is_empty() {
-        return None;
-    }
-    Some(paths.join(", "))
-}
-
-pub(super) fn tool_target(name: &str, input: Option<&serde_json::Value>) -> Option<String> {
-    let input = input?;
-    if matches!(name, "Agent" | "Task") {
-        let subagent_type = input
-            .get("subagent_type")
-            .and_then(serde_json::Value::as_str);
-        let description = input.get("description").and_then(serde_json::Value::as_str);
-        return match (subagent_type, description) {
-            (Some(subagent_type), Some(description)) => {
-                Some(format!("{subagent_type} · {description}"))
-            }
-            (Some(subagent_type), None) => Some(subagent_type.to_owned()),
-            (None, Some(description)) => Some(description.to_owned()),
-            (None, None) => None,
-        };
-    }
-    let target = ["command", "file_path", "path", "pattern", "url", "query"]
-        .into_iter()
-        .find_map(|key| input.get(key).and_then(serde_json::Value::as_str))?;
-    Some(target.to_owned())
 }
 
 #[cfg(test)]

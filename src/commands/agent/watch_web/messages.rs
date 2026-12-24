@@ -3530,6 +3530,56 @@ mod tests {
         );
     }
 
+    #[rstest]
+    #[case::skill("Skill", json!({"skill": "fixture-skill"}), "Skill(fixture-skill)")]
+    #[case::unknown_input(
+        "mcp__fixture__run",
+        json!({"limit": 1}),
+        r#"mcp__fixture__run({"limit":1})"#
+    )]
+    fn pending_permission_card_shows_what_is_being_allowed(
+        #[case] tool_name: &'static str,
+        #[case] tool_input: serde_json::Value,
+        #[case] expected_tool: &str,
+    ) {
+        let mut session = stored_session();
+        session.pending_permission_agent_ids = BTreeSet::from([MAIN_THREAD_AGENT_KEY.to_string()]);
+        session.pending_permission_request_ids = BTreeMap::from([(
+            MAIN_THREAD_AGENT_KEY.to_string(),
+            "permission-request-main".to_string(),
+        )]);
+        let loaders = RouteLoaders::new(
+            |_| Ok(Vec::new()),
+            |_| Ok(Vec::new()),
+            |_, _| Ok(()),
+            |_| Ok(Vec::new()),
+        )
+        .with_permission_request_data_loader(move |_, _| {
+            Ok(Some(PermissionRequestData {
+                tool_name: Some(tool_name.to_string()),
+                tool_input: tool_input.clone(),
+                pending: true,
+            }))
+        });
+
+        assert_eq!(
+            load_conversation_with_queued_prompts(
+                "fixture-session",
+                |id| Ok((id == "fixture-session").then(|| session.clone())),
+                |_| Ok(None),
+                &loaders,
+            )
+            .unwrap()
+            .map(|conversation| conversation.messages),
+            Some(vec![ChatItem::Permission {
+                request_id: Some("permission-request-main".to_string()),
+                tool: expected_tool.to_string(),
+                description: "Waiting for permission".to_string(),
+                command: None,
+            }]),
+        );
+    }
+
     #[tokio::test]
     async fn peer_message_route_includes_a_resolved_sender_title() {
         let directory = tempfile::tempdir().unwrap();

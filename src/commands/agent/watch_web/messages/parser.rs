@@ -7,9 +7,9 @@ pub(super) mod queue;
 pub(super) mod skill_suggestions;
 pub(super) mod tool_summary;
 
+pub(super) use tool_summary::operation_target;
 use tool_summary::{
     CodexToolSummaryRecord, ToolSummary, codex_edited_file_paths, codex_tool_summary_record,
-    operation_target, tool_target,
 };
 
 use std::path::Path;

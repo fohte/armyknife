@@ -7,7 +7,7 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 use super::parser::cards::{CardKind, TimedCard};
-use super::parser::claude;
+use super::parser::{claude, operation_target};
 use super::questions::question_item_from_input;
 use super::subagent_reports;
 use super::{ChatItem, RouteLoaders};
@@ -113,12 +113,7 @@ pub(super) fn collect_pending_permission_cards(
             ),
             None => fallback_bash_command
                 .filter(|_| fallback_command.is_none())
-                .map(|command| {
-                    format!(
-                        "Command preview: {}",
-                        permission_request_command_preview(command)
-                    )
-                })
+                .map(|command| format!("Command preview: {}", truncated_preview(command)))
                 .unwrap_or_else(|| "Waiting for permission".to_string()),
         };
         cards.push(TimedCard::new(
@@ -221,7 +216,7 @@ fn bash_command_from_current_tool(current_tool: &str) -> Option<&str> {
 
 fn permission_request_pending_tool(data: &PermissionRequestData) -> Option<String> {
     let tool_name = data.tool_name.as_deref()?;
-    let detail = tool_input_detail(&data.tool_input);
+    let detail = operation_target(tool_name, Some(&data.tool_input));
     Some(match detail {
         Some(detail) => format!("{tool_name}({detail})"),
         None => tool_name.to_string(),
@@ -282,11 +277,11 @@ pub(in crate::commands::agent::watch_web) fn permission_request_command_summary(
     let command = tool_input
         .and_then(|input| input.get("command"))
         .and_then(Value::as_str)?;
-    Some(permission_request_command_preview(command))
+    Some(truncated_preview(command))
 }
 
-fn permission_request_command_preview(command: &str) -> String {
-    let mut chars = command.chars();
+pub(super) fn truncated_preview(text: &str) -> String {
+    let mut chars = text.chars();
     let preview = chars.by_ref().take(200).collect::<String>();
     if chars.next().is_some() {
         format!("{preview}…")
@@ -321,12 +316,6 @@ fn permission_denied_input_summary(tool_name: &str, input: &Value) -> String {
     .map(str::to_string)
     .unwrap_or_else(|| serde_json::to_string(input).unwrap_or_else(|_| "{}".to_string()));
     detail.chars().take(200).collect()
-}
-
-fn tool_input_detail(tool_input: &Value) -> Option<&str> {
-    ["command", "file_path", "pattern"]
-        .into_iter()
-        .find_map(|key| tool_input.get(key).and_then(Value::as_str))
 }
 
 trait SeekableBufRead: BufRead + Seek {}

@@ -337,7 +337,7 @@ mod tests {
                 summary: "SendUserFile ×1 · 1 failed".to_string(),
                 operations: vec![ToolOperation {
                     tool: "SendUserFile".to_string(),
-                    target: None,
+                    target: Some(r#"{"files":["/fixture/sample.png"]}"#.to_string()),
                     failed: true,
                     failure: Some(ToolFailure::Failed {
                         title: "Failed".to_string(),
@@ -2433,6 +2433,34 @@ mod tests {
                     command: Some("echo awaiting approval".to_string()),
                 },
             ]
+        );
+    }
+
+    #[rstest]
+    #[case::without_args(json!({"skill": "fixture-skill"}), "fixture-skill")]
+    #[case::with_args(
+        json!({"skill": "fixture-skill", "args": "--fixture"}),
+        "fixture-skill · --fixture"
+    )]
+    fn skill_rows_name_the_skill(#[case] input: serde_json::Value, #[case] expected: &str) {
+        let transcript = [
+            json!({"type": "assistant", "message": {"content": [{
+                "type": "tool_use", "id": "fixture-skill-call", "name": "Skill", "input": input,
+            }]}}),
+            json!({"type": "user", "message": {"content": [{
+                "type": "tool_result", "tool_use_id": "fixture-skill-call", "content": "Loaded.",
+            }]}}),
+        ]
+        .map(|record| record.to_string())
+        .join("\n");
+
+        assert_eq!(
+            parse(Cursor::new(transcript), None, None, None).unwrap(),
+            vec![ChatItem::ToolSummary {
+                summary: "Skill ×1".to_string(),
+                operations: vec![operation("Skill", Some(expected))],
+                timestamp: None,
+            }]
         );
     }
 
