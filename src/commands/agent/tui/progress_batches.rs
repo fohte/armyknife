@@ -670,6 +670,7 @@ mod tests {
             head_sha: None,
             mergeable: None,
             closed_at: None,
+            ready_to_merge_since: None,
         }
     }
 
@@ -686,6 +687,7 @@ mod tests {
             head_sha: None,
             mergeable: None,
             closed_at: None,
+            ready_to_merge_since: None,
         }
     }
 
@@ -975,6 +977,7 @@ mod tests {
                     head_sha: None,
                     mergeable: None,
                     closed_at: None,
+                    ready_to_merge_since: None,
                 }),
                 lookup_unavailable: false,
             }],
@@ -1114,6 +1117,7 @@ mod tests {
             head_sha: None,
             mergeable: None,
             closed_at: None,
+            ready_to_merge_since: None,
         };
         let plan = build_implementation_plan(
             &checklist,

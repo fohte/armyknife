@@ -663,6 +663,7 @@ mod tests {
             head_sha: Some("sample-head".to_string()),
             mergeable: None,
             closed_at: None,
+            ready_to_merge_since: None,
         }
     }
 

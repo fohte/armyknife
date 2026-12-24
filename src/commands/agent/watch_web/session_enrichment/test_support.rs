@@ -473,6 +473,7 @@ pub(super) fn pull_request_progress(number: u64, state: PrState) -> PrProgressIn
         head_sha: Some("sample-head".to_string()),
         mergeable: None,
         closed_at: None,
+        ready_to_merge_since: None,
     }
 }
 
