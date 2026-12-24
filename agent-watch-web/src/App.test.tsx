@@ -134,6 +134,14 @@ function session(
     parent,
     ancestorSessionIds,
     pullRequest: null,
+    // Items that wait since the same time keep the order of their sessions.
+    ...(category === 'needs_action'
+      ? {
+          waitingItems: [
+            { kind: 'Question', since: '2020-01-01T00:00:00.000Z' },
+          ],
+        }
+      : {}),
   }
 }
 
@@ -1177,10 +1185,11 @@ function waitForPopState() {
     )
   })
 }
+// The title of an item row, or of the session row of Later and Done.
 function readSelectedTitle() {
   return (
     container.querySelector<HTMLElement>(
-      '[data-session-row][aria-current="true"] .session-title',
+      '[data-session-row][aria-current="true"] :is(.inbox-item-title, .session-title)',
     )?.textContent ?? null
   )
 }
@@ -1192,11 +1201,181 @@ function readConversationTitle() {
 function readSessionTitles() {
   return Array.from(
     container.querySelectorAll<HTMLElement>(
-      '[data-session-row] .session-title',
+      '[data-session-row] :is(.inbox-item-title, .session-title)',
     ),
     (element) => element.textContent,
   )
 }
+
+function applyInboxFilter(query: string) {
+  act(() => {
+    container.querySelector<HTMLButtonElement>('.inbox-filter-open')?.click()
+  })
+  const input = container.querySelector<HTMLInputElement>(
+    '[aria-label="Inbox filter query"]',
+  )
+  act(() => {
+    const valueSetter = Reflect.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      'value',
+    )?.set
+    if (input !== null && valueSetter !== undefined) {
+      Reflect.apply(valueSetter, input, [query])
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      container
+        .querySelector('form.inbox-filter-search-row')
+        ?.dispatchEvent(
+          new Event('submit', { bubbles: true, cancelable: true }),
+        )
+    }
+  })
+}
+
+it('moves through the items of the sessions with j, k, and a click', () => {
+  const todo = (title: string, hour: string) => ({
+    kind: 'Todo',
+    title,
+    since: `2020-01-01T${hour}:00:00.000Z`,
+  })
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      {
+        ...session('session-a', 'First session'),
+        waitingItems: [
+          todo('Read the release note', '10'),
+          todo('Check the staging page', '12'),
+        ],
+      },
+      {
+        ...session('session-b', 'Second session'),
+        waitingItems: [todo('Rename the worker', '11')],
+      },
+    ],
+  })
+
+  const selected = () => ({
+    items: Array.from(
+      container.querySelectorAll('[aria-current="true"] .inbox-item-title'),
+      (element) => element.textContent,
+    ),
+    conversation: readConversationTitle(),
+  })
+  const press = (key: string) => {
+    act(() => {
+      dispatchKey(window, key)
+    })
+    return selected()
+  }
+  const click = (index: number) => {
+    act(() => {
+      container
+        .querySelectorAll<HTMLButtonElement>('[data-session-row]')
+        .item(index)
+        .click()
+    })
+    return selected()
+  }
+  const sequence = () => [
+    selected(),
+    press('j'),
+    press('j'),
+    press('j'),
+    press('k'),
+    click(2),
+    click(0),
+  ]
+
+  const staging = {
+    items: ['Check the staging page'],
+    conversation: 'First session',
+  }
+  const worker = {
+    items: ['Rename the worker'],
+    conversation: 'Second session',
+  }
+  const releaseNote = {
+    items: ['Read the release note'],
+    conversation: 'First session',
+  }
+  expect(sequence()).toEqual([
+    staging,
+    worker,
+    releaseNote,
+    releaseNote,
+    worker,
+    releaseNote,
+    staging,
+  ])
+})
+
+it('selects the remaining item of the session when the selected one is answered', () => {
+  const todo = (title: string, hour: string) => ({
+    kind: 'Todo',
+    title,
+    since: `2020-01-01T${hour}:00:00.000Z`,
+  })
+  const releaseNote = todo('Read the release note', '10')
+  const publish = (revision: number, waitingItems: (typeof releaseNote)[]) => {
+    publishSessions({
+      revision,
+      sessions: [{ ...session('session-a', 'First session'), waitingItems }],
+    })
+  }
+  renderApp()
+  publish(1, [releaseNote, todo('Check the staging page', '12')])
+  act(() => {
+    container
+      .querySelectorAll<HTMLButtonElement>('[data-session-row]')
+      .item(1)
+      .click()
+  })
+
+  publish(2, [releaseNote])
+
+  const snapshot = () => ({
+    selected: readSelectedTitle(),
+    conversation: readConversationTitle(),
+  })
+  expect(snapshot()).toEqual({
+    selected: 'Read the release note',
+    conversation: 'First session',
+  })
+})
+
+it('counts every item in the header and the navigation while a filter is on', () => {
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      {
+        ...session('session-a', 'First session'),
+        waitingItems: [
+          { kind: 'Todo', since: '2020-01-01T10:00:00.000Z' },
+          { kind: 'Question', since: '2020-01-01T11:00:00.000Z' },
+        ],
+      },
+      session('session-b', 'Second session', 'needs_action', 8, 'other'),
+      {
+        ...session('session-c', 'Third session'),
+        waitingItems: [{ kind: 'Stopped', since: '2020-01-01T10:00:00.000Z' }],
+      },
+    ],
+  })
+  applyInboxFilter('project:other')
+
+  const snapshot = () => ({
+    header: container.querySelector('.inbox-title-count')?.textContent,
+    navigation: container.querySelector('.view-switch-count')?.textContent,
+    listed: readSessionTitles(),
+  })
+  expect(snapshot()).toEqual({
+    header: '3',
+    navigation: '3',
+    listed: ['Second session'],
+  })
+})
 
 it('selects nothing when the Inbox has no listed row', () => {
   renderApp()
@@ -1297,8 +1476,8 @@ it.each([
 
   expect(
     Array.from(
-      container.querySelectorAll('.inbox-view .session-title'),
-      (title) => title.textContent,
+      container.querySelectorAll('.inbox-view [data-session-row]'),
+      (row) => row.textContent,
     ),
   ).toEqual([])
 })
@@ -1455,7 +1634,7 @@ function renderMobileApp(view: 'Inbox' | 'Board' = 'Inbox') {
 
 function swipeMobileInboxRow() {
   const row = container.querySelector<HTMLButtonElement>(
-    '.needs-action-section [data-session-row]',
+    '.inbox-item-group [data-session-row]',
   )
   if (row === null) throw new Error('Expected the inbox row')
   act(() => {
@@ -3364,6 +3543,52 @@ it('saves a filtered view, restores it, and opens it from the filter dialog', as
   })
 })
 
+it('counts the waiting items of each saved view', () => {
+  window.localStorage.setItem(
+    'agent-watch-web:saved-inbox-views',
+    JSON.stringify([
+      { id: 'view-all', name: 'Worker', query: 'project:worker' },
+      { id: 'view-question', name: 'Questions', query: 'kind:question' },
+      { id: 'view-other', name: 'Other', query: 'project:other' },
+    ]),
+  )
+  renderApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      {
+        ...session(
+          'session-worker',
+          'Worker session',
+          'needs_action',
+          8,
+          'worker',
+        ),
+        waitingItems: [
+          { kind: 'Question', since: '2020-01-01T10:00:00.000Z' },
+          { kind: 'Error', since: '2020-01-01T11:00:00.000Z' },
+        ],
+      },
+      session('session-later', 'Later session', 'later', 8, 'worker'),
+    ],
+  })
+  clickButton('.inbox-filter-open')
+
+  expect(
+    Array.from(
+      container.querySelectorAll('.inbox-filter-view-count'),
+      (element) => ({
+        count: element.textContent,
+        className: element.className,
+      }),
+    ),
+  ).toEqual([
+    { count: '2', className: 'inbox-filter-view-count is-error' },
+    { count: '1', className: 'inbox-filter-view-count is-needs-action' },
+    { count: '0', className: 'inbox-filter-view-count' },
+  ])
+})
+
 it('deletes a saved view from the filter dialog and storage', () => {
   window.localStorage.setItem(
     'agent-watch-web:saved-inbox-views',
@@ -4106,41 +4331,6 @@ it('resets the mobile viewport after an editable element loses focus', () => {
   nextInput.remove()
 })
 
-it('opens a Later session from its mobile Starred chip', () => {
-  renderApp()
-  publishSessions({
-    revision: 1,
-    sessions: [
-      {
-        ...session('session-today-later', 'Wait for the build', 'later'),
-        categoryWhenNotLater: 'needs_action',
-        isToday: true,
-      },
-    ],
-  })
-  act(() => {
-    setMobileViewport(true)
-  })
-  act(() => {
-    container.querySelector<HTMLButtonElement>('.mobile-today-chip')?.click()
-  })
-
-  const snapshot = () => ({
-    mobileScreen: container
-      .querySelector('.agent-watch-shell')
-      ?.getAttribute('data-mobile-screen'),
-    title: container.querySelector('.conversation-pane h1')?.textContent,
-    laterExpanded: container
-      .querySelector('.later-collapsed-row')
-      ?.getAttribute('aria-expanded'),
-  })
-  expect(snapshot()).toEqual({
-    mobileScreen: 'conversation',
-    title: 'Wait for the build',
-    laterExpanded: 'true',
-  })
-})
-
 it('opens Later for the session shown in a mobile conversation', async () => {
   const fetchMock = vi
     .fn<typeof fetch>()
@@ -4312,7 +4502,7 @@ it('skips the folded Later sessions when selecting after a mobile Later', async 
     ],
   })
   clickButton('.later-collapsed-row')
-  clickButton('.needs-action-section [data-session-row]')
+  clickButton('.inbox-item-group [data-session-row]')
   await clickMobileSessionAction('Later')
   await act(async () => {
     await flushAsyncState()
@@ -4479,7 +4669,7 @@ it('keeps Later and Done collapsed until opened on mobile', () => {
   const visibleTitles = () =>
     Array.from(
       container.querySelectorAll<HTMLElement>(
-        '.inbox-view [data-session-row] .session-title',
+        '.inbox-view [data-session-row] :is(.inbox-item-title, .session-title)',
       ),
       (element) => element.textContent,
     )
@@ -4602,27 +4792,7 @@ it('limits keyboard navigation to sessions matching the Inbox filters', () => {
       ),
     ],
   })
-  act(() => {
-    container.querySelector<HTMLButtonElement>('.inbox-filter-open')?.click()
-  })
-  const input = container.querySelector<HTMLInputElement>(
-    '[aria-label="Inbox filter query"]',
-  )
-  act(() => {
-    const valueSetter = Reflect.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
-      'value',
-    )?.set
-    if (input !== null && valueSetter !== undefined) {
-      Reflect.apply(valueSetter, input, ['project:worker'])
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-      container
-        .querySelector('form.inbox-filter-search-row')
-        ?.dispatchEvent(
-          new Event('submit', { bubbles: true, cancelable: true }),
-        )
-    }
-  })
+  applyInboxFilter('project:worker')
 
   act(() => {
     dispatchKey(window, 'j')
@@ -7746,13 +7916,12 @@ it('confirms closing a non-Done session from the Inbox shortcut', async () => {
       document.querySelector('.async-action-toast-stack')?.textContent ?? ''
     ).trim(),
     rowStatus:
-      document.querySelector('.async-action-item--line strong')?.textContent ??
-      null,
+      document.querySelector('.inbox-item-closing')?.textContent ?? null,
   })
   expect(closeConfirmationSnapshot()).toEqual({
     confirmationOpen: false,
     toast: 'Closing sessionAnswer a question',
-    rowStatus: 'Closing session…',
+    rowStatus: 'Closing…',
   })
   await act(async () => {
     await flushAsyncState()
@@ -10469,13 +10638,14 @@ it('returns a Later session after its deadline without a feed update', async () 
         ...session('session-later', 'Deferred session', 'later'),
         categoryWhenNotLater: 'needs_action',
         laterUntil: new Date(Date.now() + 1_000).toISOString(),
+        waitingItems: [{ kind: 'Question', since: '2026-11-09T00:00:00.000Z' }],
       },
     ],
   })
   const before = {
     needsActionTitles: Array.from(
       container.querySelectorAll<HTMLElement>(
-        '.needs-action-section .session-title',
+        '.inbox-item-group .inbox-item-title',
       ),
       (element) => element.textContent,
     ),
@@ -10489,7 +10659,7 @@ it('returns a Later session after its deadline without a feed update', async () 
   const after = {
     needsActionTitles: Array.from(
       container.querySelectorAll<HTMLElement>(
-        '.needs-action-section .session-title',
+        '.inbox-item-group .inbox-item-title',
       ),
       (element) => element.textContent,
     ),
@@ -11042,16 +11212,11 @@ it('advances elapsed time for all rows with one shared timer', async () => {
   })
 
   expect(snapshot()).toEqual({
-    before: ['8s', '30s', '8s', '30s'],
-    afterFirstTick: ['9s', '31s', '9s', '31s'],
-    tickMutationTargets: [
-      'session-age',
-      'session-age',
-      'session-age',
-      'session-age',
-    ],
-    afterUpdate: ['9s', '31s', '9s', '31s'],
-    afterSecondTick: ['10s', '32s', '10s', '32s'],
+    before: ['8s', '30s'],
+    afterFirstTick: ['9s', '31s'],
+    tickMutationTargets: ['session-age', 'session-age'],
+    afterUpdate: ['9s', '31s'],
+    afterSecondTick: ['10s', '32s'],
     intervalCount: 1,
   })
 })
@@ -11102,8 +11267,8 @@ it('resets elapsed time only for sessions changed by a feed update', async () =>
   })
 
   expect(snapshot()).toEqual({
-    afterUpdate: ['20s', '31s', '20s', '31s'],
-    afterTick: ['21s', '33s', '21s', '33s'],
+    afterUpdate: ['20s', '31s'],
+    afterTick: ['21s', '33s'],
   })
 })
 

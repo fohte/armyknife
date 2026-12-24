@@ -25,7 +25,13 @@ export function useAppInboxRowSelection({
     selectedInboxRow?.sessionId === selectedId &&
     selectedInboxRow.groupId !== null &&
     selectedSession !== undefined &&
-    laterSessionGroupIds(selectedSession).includes(selectedInboxRow.groupId)
+    // A folded Later group has no listed row, but stays the selected one.
+    (laterSessionGroupIds(selectedSession).includes(selectedInboxRow.groupId) ||
+      navigationRows.some(
+        (row) =>
+          row.session.id === selectedId &&
+          row.groupId === selectedInboxRow.groupId,
+      ))
       ? selectedInboxRow.groupId
       : null
   const selectedVisibleRow =

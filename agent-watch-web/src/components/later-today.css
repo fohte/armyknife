@@ -90,20 +90,6 @@
     border-bottom-color: var(--aw-border);
   }
 
-  .inbox-view .section-heading {
-    gap: 8px;
-    padding-right: 18px;
-    padding-left: 18px;
-  }
-
-  .inbox-view .section-count {
-    font-size: 12.5px;
-  }
-
-  .inbox-view .needs-action-section .section-heading {
-    color: var(--aw-text-primary);
-  }
-
   .inbox-view .inbox-footer {
     gap: 12px;
     padding-right: 18px;

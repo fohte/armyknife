@@ -33,8 +33,6 @@ const inboxProps = {
   onToggleLater: () => undefined,
   onLater: () => undefined,
   onToggleToday: () => undefined,
-  todaySessions: [],
-  onSelectToday: () => undefined,
   doneExpanded: false,
   onToggleDone: () => undefined,
   onCloseDone: () => undefined,

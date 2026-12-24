@@ -1,12 +1,14 @@
 import { expect, it } from 'vitest'
 
 import {
+  filterInboxItems,
   filterInboxSessions,
   formatInboxFilterQuery,
   getInboxFilterKeyAt,
   getInboxFilterOptions,
   parseInboxFilterQuery,
 } from '#inbox-filter'
+import { listInboxItems } from '#inbox-items'
 import type { Session } from '#types'
 
 const sessions: Session[] = [
@@ -31,6 +33,7 @@ const sessions: Session[] = [
     parent: null,
     ancestorSessionIds: [],
     pullRequest: null,
+    waitingItems: [{ kind: 'Question', since: '2030-01-01T10:00:00.000Z' }],
   },
   {
     id: 'sample-review',
@@ -172,12 +175,105 @@ it('round trips quoted values containing spaces, commas, quotes, and field token
   )
 })
 
-it('counts each value after applying the other selected filters', () => {
+it('counts the items of each value after applying the other selected filters', () => {
   const filters = parseInboxFilterQuery('project:web-app kind:question,review')
 
   expect(getInboxFilterOptions(sessions, filters, 'kind')).toEqual([
     { value: 'Question', count: 1 },
+    { value: 'Review', count: 0 },
+  ])
+})
+
+const sessionWithItems: Session = {
+  id: 'sample-items',
+  category: 'needs_action',
+  isPaused: false,
+  kind: 'Stopped',
+  title: 'Rework the retry policy',
+  preview: null,
+  elapsedSeconds: 5,
+  unread: false,
+  task: null,
+  repo: 'sample-org/worker',
+  project: 'api',
+  parent: null,
+  ancestorSessionIds: [],
+  pullRequest: null,
+  waitingItems: [
+    {
+      kind: 'Todo',
+      title: 'Check the page',
+      since: '2030-01-01T10:00:00.000Z',
+    },
+    { kind: 'Todo', title: 'Run the job', since: '2030-01-01T11:00:00.000Z' },
+    {
+      kind: 'Review',
+      title: 'Read the draft',
+      since: '2030-01-01T12:00:00.000Z',
+    },
+    { kind: 'Stopped', since: '2030-01-01T13:00:00.000Z' },
+  ],
+}
+
+it.each([
+  { query: 'kind:todo', expected: ['Check the page', 'Run the job'] },
+  { query: 'kind:to-do', expected: ['Check the page', 'Run the job'] },
+  { query: 'kind:To-do', expected: ['Check the page', 'Run the job'] },
+  { query: 'kind:review', expected: ['Read the draft'] },
+  { query: 'kind:stopped', expected: [] },
+  {
+    query: 'project:api',
+    expected: ['Check the page', 'Run the job', 'Read the draft'],
+  },
+  { query: 'project:web-app kind:todo', expected: [] },
+])('judges each item of a session by $query', ({ query, expected }) => {
+  const filters = parseInboxFilterQuery(query)
+  const result = () => ({
+    items: filterInboxItems(listInboxItems([sessionWithItems]), filters).map(
+      ({ waiting }) => waiting.title,
+    ),
+    sessions: filterInboxSessions([sessionWithItems], filters),
+  })
+
+  expect(result()).toEqual({
+    items: expected,
+    sessions: expected.length === 0 ? [] : [sessionWithItems],
+  })
+})
+
+it('keeps one kind condition for both spellings of To-do', () => {
+  expect(parseInboxFilterQuery('kind:to-do,todo')).toEqual([
+    { key: 'kind', values: ['to-do'] },
+  ])
+})
+
+it('offers the kinds the Inbox lists, without Stopped', () => {
+  const stoppedLater: Session = {
+    ...sessionWithItems,
+    id: 'sample-stopped-later',
+    category: 'later',
+  }
+
+  expect(
+    getInboxFilterOptions(
+      [...sessions, sessionWithItems, stoppedLater],
+      [],
+      'kind',
+    ),
+  ).toEqual([
+    { value: 'Error', count: 0 },
+    { value: 'Question', count: 1 },
     { value: 'Review', count: 1 },
+    { value: 'To-do', count: 2 },
+  ])
+})
+
+it('counts items for a field other than the kind', () => {
+  expect(
+    getInboxFilterOptions([...sessions, sessionWithItems], [], 'repo'),
+  ).toEqual([
+    { value: 'sample-org/service', count: 1 },
+    { value: 'sample-org/worker', count: 3 },
   ])
 })
 

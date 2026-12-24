@@ -132,8 +132,7 @@ html[data-agent-watch-desktop='true']
   color: var(--primary);
 }
 
-.mobile-inbox-brand,
-.mobile-today-strip {
+.mobile-inbox-brand {
   display: none;
 }
 
@@ -227,6 +226,18 @@ html[data-agent-watch-desktop='true']
   line-height: 1;
 }
 
+.inbox-title-count {
+  margin-left: 5px;
+  color: var(--aw-color-warning);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.inbox-title-count.is-empty {
+  color: var(--aw-text-muted);
+}
+
 .inbox-scroll-area {
   flex: 1;
   min-height: 0;
@@ -235,32 +246,6 @@ html[data-agent-watch-desktop='true']
 
 .session-section {
   padding-bottom: 2px;
-}
-
-.section-heading {
-  display: flex;
-  height: 32px;
-  align-items: center;
-  gap: 7px;
-  margin: 0;
-  padding: 0 16px;
-  color: var(--aw-text-body);
-  font-size: 12.5px;
-  font-weight: 700;
-}
-
-.needs-action-section .section-heading {
-  color: var(--aw-color-warning);
-}
-
-.needs-action-section .section-heading .section-count {
-  color: var(--aw-color-warning);
-}
-
-.section-count {
-  color: var(--aw-text-muted);
-  font-family: var(--font-mono);
-  font-size: 11px;
 }
 
 .session-list {

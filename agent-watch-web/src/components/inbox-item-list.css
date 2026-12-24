@@ -1,0 +1,28 @@
+.inbox-item-group-heading {
+  display: flex;
+  height: 34px;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 0 18px;
+  color: var(--aw-text-body);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.inbox-item-group-count {
+  color: var(--aw-text-muted);
+  font-family: var(--font-mono);
+  font-weight: 400;
+}
+
+/* Item rows draw their line below on the iPhone too. */
+.inbox-item-group .inbox-item-list > li.session-list-item {
+  border-top: 0;
+  border-bottom: 1px solid var(--aw-border-row-mobile);
+}
+
+.agent-watch-shell[data-layout='mobile'] .inbox-item-group-heading,
+.story-mobile-layout .inbox-item-group-heading {
+  padding: 0 16px;
+}

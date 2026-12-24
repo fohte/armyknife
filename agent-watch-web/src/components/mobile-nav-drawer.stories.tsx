@@ -38,7 +38,7 @@ function createNavigation(sessionCount: number, waiting = false) {
         label: '⌘K',
         ariaLabel: 'Command K',
       }}
-      needsActionCount={2}
+      inboxItemCount={2}
       sessions={sessions}
       folds={noNavFolds}
       onViewChange={() => undefined}

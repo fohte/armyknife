@@ -7,6 +7,7 @@ import {
 import {
   isPullRequest,
   isSessionTask,
+  isWaitingItem,
   isWorkTypeDisplay,
 } from '#session-record-validation'
 import type { Session, SessionsResponse } from '#types'
@@ -110,7 +111,10 @@ export function isSession(value: unknown): value is Session {
     typeof value['repo'] === 'string' &&
     (value['vibeMode'] === undefined || isVibeMode(value['vibeMode'])) &&
     validPullRequest &&
-    validPullRequests
+    validPullRequests &&
+    (value['waitingItems'] === undefined ||
+      (Array.isArray(value['waitingItems']) &&
+        value['waitingItems'].every(isWaitingItem)))
   )
 }
 

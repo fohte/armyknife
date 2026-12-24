@@ -110,7 +110,7 @@ function withDesktopLayout(
             label: '⌘K',
             ariaLabel: 'Command K',
           }}
-          needsActionCount={5}
+          inboxItemCount={5}
           sessions={[desktopNavStarredSession]}
           folds={noNavFolds}
           onViewChange={() => undefined}
@@ -323,7 +323,7 @@ function withPhoneNavigation(activityCount: number, activityFailed: boolean) {
             label: '⌘K',
             ariaLabel: 'Command K',
           }}
-          needsActionCount={3}
+          inboxItemCount={3}
           sessions={[phoneSheetStarredSession, phoneSheetPmSession]}
           folds={noNavFolds}
           onViewChange={() => undefined}

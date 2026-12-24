@@ -1,3 +1,9 @@
+import {
+  type InboxItem,
+  inboxKindLabel,
+  listInboxItems,
+  sessionInboxItems,
+} from '#inbox-items'
 import type { Session } from '#types'
 
 export const INBOX_FILTER_FIELDS = [
@@ -13,7 +19,9 @@ export type InboxFilter = { key: InboxFilterKey; values: string[] }
 
 export function normalizeInboxFilterValue(key: InboxFilterKey, value: string) {
   const normalized = value.trim().toLowerCase()
-  return key === 'task' ? normalized.replace(/^(?:#|tq-)/, '') : normalized
+  if (key === 'task') return normalized.replace(/^(?:#|tq-)/, '')
+  // The Inbox writes To-do for the kind the server calls Todo.
+  return key === 'kind' && normalized === 'to-do' ? 'todo' : normalized
 }
 
 function splitClauses(query: string) {
@@ -91,12 +99,19 @@ function formatValue(value: string) {
     : value
 }
 
-function sessionValues(session: Session, key: InboxFilterKey): string[] {
+// What the filters judge: one item of a session, or a whole session without
+// items.
+type FilterSubject = { session: Session; kind: string | null }
+
+function subjectValues(
+  { session, kind }: FilterSubject,
+  key: InboxFilterKey,
+): string[] {
   switch (key) {
     case 'project':
       return [session.project]
     case 'kind':
-      return session.kind === null ? [] : [session.kind]
+      return kind === null ? [] : [kind]
     case 'task': {
       const linkedTasks = session.tasks ?? []
       const tasks =
@@ -160,27 +175,49 @@ export function formatInboxFilterQuery(filters: readonly InboxFilter[]) {
   }).join(' ')
 }
 
+function matchesFilters(
+  subject: FilterSubject,
+  filters: readonly InboxFilter[],
+) {
+  return filters.every((filter) => {
+    const values = subjectValues(subject, filter.key)
+    return (
+      values.length > 0 &&
+      filter.values.some((candidate) =>
+        values.some(
+          (value) =>
+            normalizeInboxFilterValue(filter.key, candidate) ===
+            normalizeInboxFilterValue(filter.key, value),
+        ),
+      )
+    )
+  })
+}
+
+function itemSubject({ session, waiting }: InboxItem): FilterSubject {
+  return { session, kind: waiting.kind }
+}
+
+export function filterInboxItems(
+  items: readonly InboxItem[],
+  filters: readonly InboxFilter[],
+) {
+  return items.filter((item) => matchesFilters(itemSubject(item), filters))
+}
+
+// A session with items matches when one of its items does.
 export function filterInboxSessions(
   sessions: readonly Session[],
   filters: readonly InboxFilter[],
 ) {
   if (filters.length === 0) return [...sessions]
 
-  return sessions.filter((session) =>
-    filters.every((filter) => {
-      const values = sessionValues(session, filter.key)
-      return (
-        values.length > 0 &&
-        filter.values.some((candidate) =>
-          values.some(
-            (value) =>
-              normalizeInboxFilterValue(filter.key, candidate) ===
-              normalizeInboxFilterValue(filter.key, value),
-          ),
-        )
-      )
-    }),
-  )
+  return sessions.filter((session) => {
+    const items = sessionInboxItems(session)
+    return items.length > 0
+      ? filterInboxItems(items, filters).length > 0
+      : matchesFilters({ session, kind: session.kind }, filters)
+  })
 }
 
 export function getInboxFilterOptions(
@@ -189,16 +226,33 @@ export function getInboxFilterOptions(
   key: InboxFilterKey,
 ) {
   const otherFilters = filters.filter((filter) => filter.key !== key)
-  const matchingSessions = filterInboxSessions(sessions, otherFilters)
+  // The values come from everything the Inbox lists, the counts from its items.
+  const subjects = [
+    ...listInboxItems(sessions).map((item) => ({
+      ...itemSubject(item),
+      count: 1,
+    })),
+    ...sessions
+      .filter(
+        (session) =>
+          session.isEnded !== true &&
+          (session.category === 'later' || session.category === 'done'),
+      )
+      .map((session) => ({ session, kind: session.kind, count: 0 })),
+  ]
   const counts = new Map<string, { value: string; count: number }>()
 
-  for (const session of matchingSessions) {
-    for (const value of sessionValues(session, key)) {
+  for (const subject of subjects) {
+    if (!matchesFilters(subject, otherFilters)) continue
+    for (const value of subjectValues(subject, key)) {
       const normalized = normalizeInboxFilterValue(key, value)
+      // Stopped sessions have nothing to answer, so it is not offered.
+      if (key === 'kind' && normalized === 'stopped') continue
       const existing = counts.get(normalized)
       counts.set(normalized, {
-        value: existing?.value ?? value,
-        count: (existing?.count ?? 0) + 1,
+        value:
+          existing?.value ?? (key === 'kind' ? inboxKindLabel(value) : value),
+        count: (existing?.count ?? 0) + subject.count,
       })
     }
   }

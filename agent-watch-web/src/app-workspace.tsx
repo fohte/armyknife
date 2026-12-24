@@ -90,8 +90,6 @@ export function AppWorkspace({
       actions.setLaterExpanded((expanded) => !expanded)
     },
     onToggleToday: actions.toggleToday,
-    todaySessions: state.todaySessions,
-    onSelectToday: actions.openTodaySession,
     doneExpanded: state.doneExpanded,
     onToggleDone: () => {
       actions.setDoneExpanded((expanded) => !expanded)
@@ -110,7 +108,7 @@ export function AppWorkspace({
       activeView={state.view === 'inbox' && inboxHidden ? 'none' : state.view}
       isMobile={state.isMobile}
       paletteShortcut={paletteShortcut}
-      needsActionCount={state.needsActionCount}
+      inboxItemCount={state.inboxItemCount}
       sessions={state.sessions}
       openSession={openSession}
       folds={navFolds}

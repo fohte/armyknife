@@ -1,7 +1,7 @@
 .later-group {
   box-sizing: border-box;
-  width: calc(100% - 24px);
-  margin-inline: 12px;
+  width: calc(100% - 20px);
+  margin: 8px 10px;
   border: 1px solid var(--aw-border-control);
   color: var(--aw-text-primary);
   font-size: 13.5px;
