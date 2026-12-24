@@ -335,3 +335,18 @@ it('keeps a reply draft while moving between items', async () => {
   expect(other).toEqual('')
   expect(replyBox().value).toEqual('Retry the sample job')
 })
+
+it('leaves the information column shortcut alone while an item is shown', async () => {
+  await render([session('a', [1])])
+  const event = new KeyboardEvent('keydown', {
+    key: '.',
+    metaKey: true,
+    bubbles: true,
+    cancelable: true,
+  })
+  act(() => {
+    window.dispatchEvent(event)
+  })
+
+  expect(event.defaultPrevented).toBe(false)
+})

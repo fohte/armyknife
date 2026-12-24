@@ -40,6 +40,7 @@ type UseAppSessionNavigationEffectsOptions = {
     mode?: 'push' | 'replace',
   ) => void
   toggleSessionInfo: () => void
+  sessionInfoAvailable: boolean
   focusComposer: () => boolean
   newSessionMode: SessionHistoryState['newSessionMode']
   openNewSession: (mode: 'form' | 'palette') => void
@@ -70,6 +71,7 @@ export function useAppSessionNavigationEffects({
   openLater,
   navigate,
   toggleSessionInfo,
+  sessionInfoAvailable,
   focusComposer,
   newSessionMode,
   openNewSession,
@@ -166,6 +168,7 @@ export function useAppSessionNavigationEffects({
     newSessionMode,
     navigate,
     toggleSessionInfo,
+    sessionInfoAvailable,
     focusComposer,
     openNewSession: () => {
       if (newSessionMode === null) openNewSession('form')

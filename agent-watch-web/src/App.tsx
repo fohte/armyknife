@@ -45,8 +45,6 @@ import { useSessionLaunch } from '#use-session-launch'
 import { useSessionRefreshRevisions } from '#use-session-refresh-revisions'
 import { useWaitPalette } from '#use-wait-palette'
 
-function ignoreSessionInfoToggle() {}
-
 export function App() {
   return (
     <AsyncActionFeedbackProvider>
@@ -356,9 +354,8 @@ function AppContent() {
     openWaitPalette,
     openLater,
     navigate,
-    toggleSessionInfo: conversationBesideList
-      ? toggleSessionInfo
-      : ignoreSessionInfoToggle,
+    toggleSessionInfo,
+    sessionInfoAvailable: conversationBesideList,
     focusComposer,
     newSessionMode,
     openNewSession,
