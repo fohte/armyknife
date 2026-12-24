@@ -284,6 +284,9 @@ it('cancels a running command and keeps the focus on the toolbar', async () => {
   click('.code-block-run-button')
   await advance(3)
   const seen: unknown[] = [toolbar(), focused()]
+  act(() => {
+    container.querySelector<HTMLElement>('.code-block-stop-button')?.focus()
+  })
   click('.code-block-stop-button')
   await flush()
   seen.push(toolbar(), focused())
@@ -294,7 +297,7 @@ it('cancels a running command and keeps the focus on the toolbar', async () => {
 
   expect(seen).toEqual([
     'shRunning 0:00CancelCopy',
-    'Cancel',
+    'Copy',
     'shCancelling…Copy',
     'Copy',
     'shCancelledRunCopy',

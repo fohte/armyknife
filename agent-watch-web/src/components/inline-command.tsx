@@ -143,7 +143,13 @@ function RunnableCommand({ code, command, context }: RunnableCommandProps) {
     if (frame === null || !focusFrame.current) return
     focusFrame.current = false
     // The popup may not be positioned yet, so focusing must not scroll the page.
-    frame.querySelector('button')?.focus({ preventScroll: true })
+    // On a phone this is the end of the count, after which a late key must not
+    // reach the Cancel of the running command.
+    frame
+      .querySelector<HTMLElement>(
+        isMobile ? 'button:not(.command-frame-stop)' : 'button',
+      )
+      ?.focus({ preventScroll: true })
   }
 
   const closeOnEscape = (event: KeyboardEvent) => {

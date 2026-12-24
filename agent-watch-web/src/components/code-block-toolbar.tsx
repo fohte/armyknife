@@ -107,9 +107,6 @@ export function CodeBlockToolbar({
               Runs in {run.state.seconds} s
             </span>
             <button
-              // The same key as the Cancel of the running command, so that the
-              // focus stays on it when the count ends.
-              key="cancel"
               type="button"
               className="code-block-cancel-button"
               ref={run.cancelButtonRef}
@@ -126,7 +123,8 @@ export function CodeBlockToolbar({
               Running {formatRunningTime(run.state.elapsedSeconds)}
             </span>
             <button
-              key="cancel"
+              // Keeps the focus of the Cancel of the count off this button.
+              key="stop"
               type="button"
               className="code-block-stop-button"
               ref={keepFocusOnRemoval}

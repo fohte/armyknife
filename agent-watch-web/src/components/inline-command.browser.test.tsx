@@ -683,7 +683,7 @@ it('keeps the focus in the sheet when the count ends', async () => {
   await click('.command-frame-run')
   await advance(3)
 
-  expect(focused()).toEqual('Cancel')
+  expect(focused()).toEqual('Copy')
 })
 
 it('keeps the width of a command in every state', () => {
