@@ -38,6 +38,7 @@ pub(in crate::commands::agent::watch_web) struct CommandControl {
     changes: Arc<watch::Sender<()>>,
     wakes: Sender<Wake>,
     woken: Mutex<Receiver<Wake>>,
+    output_path: watch::Sender<Option<PathBuf>>,
 }
 
 impl Default for CommandControl {
@@ -49,11 +50,17 @@ impl Default for CommandControl {
             changes: Arc::default(),
             wakes,
             woken: Mutex::new(woken),
+            output_path: watch::Sender::default(),
         }
     }
 }
 
 impl CommandControl {
+    /// Where the output of the command is collected, once its shell has started.
+    pub(super) fn output_path(&self) -> watch::Receiver<Option<PathBuf>> {
+        self.output_path.subscribe()
+    }
+
     pub(super) fn notifying(changes: Arc<watch::Sender<()>>) -> Self {
         Self {
             changes,
@@ -62,6 +69,8 @@ impl CommandControl {
     }
 
     pub(super) fn started(&self, shell: Shell) {
+        self.output_path
+            .send_replace(Some(shell.output_path.clone()));
         self.state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

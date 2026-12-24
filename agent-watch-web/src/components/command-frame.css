@@ -3,11 +3,8 @@
 }
 
 .command-frame {
-  display: flex;
   box-sizing: border-box;
   width: 400px;
-  min-height: 30px;
-  align-items: center;
   border: 1px solid var(--aw-border-control);
   background: var(--aw-bg-popover);
   color: var(--aw-text-muted);
@@ -18,6 +15,16 @@
   white-space: nowrap;
   user-select: none;
   -webkit-user-select: none;
+}
+
+.command-frame-row {
+  display: flex;
+  min-height: 30px;
+  align-items: center;
+}
+
+.command-frame[data-live] {
+  width: 560px;
 }
 
 .command-frame[data-ended] {
@@ -97,16 +104,26 @@
   color: var(--aw-color-success);
 }
 
+.command-frame .command-output {
+  max-height: 151px;
+  border-top-color: var(--aw-border-control);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
 /* The sheet draws the border and the background on a phone. */
 .mobile-sheet .command-frame {
-  /* The buttons of an ended run do not fit one line on the narrowest phones. */
-  flex-wrap: wrap;
   width: 100%;
-  min-height: 44px;
-  padding: 6px 0;
   border: 0;
   box-shadow: none;
   font-size: 13px;
+}
+
+.mobile-sheet .command-frame-row {
+  /* The buttons of an ended run do not fit one line on the narrowest phones. */
+  flex-wrap: wrap;
+  min-height: 44px;
+  padding: 6px 0;
 }
 
 .mobile-sheet .command-frame-status,

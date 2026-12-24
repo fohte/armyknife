@@ -12,7 +12,11 @@ pub(crate) struct OutputTail {
 
 /// Reads up to `max_bytes` from the end of the file without starting in the middle of a character.
 pub(crate) fn read_tail(path: &Path, max_bytes: usize) -> io::Result<OutputTail> {
-    let mut file = File::open(path)?;
+    read_file_tail(&mut File::open(path)?, max_bytes)
+}
+
+/// [`read_tail`] of an open file, which still reads a file that has been removed.
+pub(crate) fn read_file_tail(file: &mut File, max_bytes: usize) -> io::Result<OutputTail> {
     let length = file.metadata()?.len();
     let max_bytes = u64::try_from(max_bytes).unwrap_or(u64::MAX);
     let tail_length = length.min(max_bytes);
@@ -23,7 +27,7 @@ pub(crate) fn read_tail(path: &Path, max_bytes: usize) -> io::Result<OutputTail>
     let mut bytes = vec![0; tail_length];
     file.read_exact(&mut bytes)?;
 
-    let skipped_prefix = leading_partial_character_length(&mut file, start, &bytes)?;
+    let skipped_prefix = leading_partial_character_length(file, start, &bytes)?;
 
     Ok(OutputTail {
         text: String::from_utf8_lossy(&bytes[skipped_prefix..]).into_owned(),

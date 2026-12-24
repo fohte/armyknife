@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 
 import type { CodeBlockRunState } from '#components/code-block-toolbar'
 import { CommandFrame } from '#components/command-frame'
+import { sampleCommandOutput } from '#components/command-output-fixtures.test'
 import { MobileSheet } from '#components/mobile-sheet'
 
 const run = (state: CodeBlockRunState) => ({
@@ -83,6 +84,36 @@ export const IPhoneCancelling: Story = {
   ...Cancelling,
   ...phone,
   name: 'The sheet shows that the command is being cancelled',
+}
+
+export const RunningWithOutput: Story = {
+  name: 'The frame shows the output under the running command',
+  args: {
+    run: run({
+      status: 'running',
+      elapsedSeconds: 84,
+      output: sampleCommandOutput,
+    }),
+  },
+}
+
+export const IPhoneRunningWithOutput: Story = {
+  ...RunningWithOutput,
+  ...phone,
+  name: 'The sheet shows the output under the running command',
+}
+
+export const CancellingWithOutput: Story = {
+  name: 'The output stays while the command is being cancelled',
+  args: {
+    run: run({ status: 'cancelling', output: sampleCommandOutput }),
+  },
+}
+
+export const IPhoneCancellingWithOutput: Story = {
+  ...CancellingWithOutput,
+  ...phone,
+  name: 'The output stays in the sheet while the command is being cancelled',
 }
 
 export const Cancelled: Story = {
