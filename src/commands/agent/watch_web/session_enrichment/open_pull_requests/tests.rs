@@ -219,6 +219,29 @@ fn judged(head: &str, mergeable: PrMergeableState) -> PrProgressInfo {
     },
     true
 )]
+#[case::a_kept_conflict_is_not_ready_to_merge(
+    PrMergeableState::Conflicting,
+    PrMergeableState::Conflicting,
+    PrProgressInfo {
+        ready_to_merge_since: chrono::DateTime::from_timestamp(0, 0),
+        ..judged("sample-head", PrMergeableState::Unknown)
+    },
+    judged("sample-head", PrMergeableState::Conflicting),
+    false
+)]
+#[case::a_kept_mergeable_stays_ready_to_merge(
+    PrMergeableState::Mergeable,
+    PrMergeableState::Mergeable,
+    PrProgressInfo {
+        ready_to_merge_since: chrono::DateTime::from_timestamp(0, 0),
+        ..judged("sample-head", PrMergeableState::Unknown)
+    },
+    PrProgressInfo {
+        ready_to_merge_since: chrono::DateTime::from_timestamp(0, 0),
+        ..judged("sample-head", PrMergeableState::Mergeable)
+    },
+    true
+)]
 #[case::new_head(
     PrMergeableState::Conflicting,
     PrMergeableState::Conflicting,

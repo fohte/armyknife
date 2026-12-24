@@ -126,6 +126,10 @@ impl SessionEnrichmentCache {
                 && let Some(mergeable) = last_mergeability(&state, &keys, &progress)
             {
                 progress.mergeable = Some(mergeable);
+                // It was derived from `UNKNOWN`, which does not rule out merging.
+                if mergeable == PrMergeableState::Conflicting {
+                    progress.ready_to_merge_since = None;
+                }
             }
             for key in keys {
                 let previous = state.value.insert(key, Some(progress.clone()));
