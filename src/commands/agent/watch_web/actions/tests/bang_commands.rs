@@ -777,6 +777,7 @@ async fn a_command_is_listed_while_it_runs(action_context: ActionContext) {
             "messageText": "Run `! printf safe` now.",
             "commands": ["printf safe"],
             "startedAt": true,
+            "cancelling": false,
         }]),
     );
 }
@@ -897,6 +898,183 @@ async fn run_fails_when_the_session_ends_while_the_command_runs(action_context: 
                 json!({"status": "failed", "error": "session has ended"}),
             ),
             0,
+        ),
+    );
+}
+
+async fn cancel_run(router: &Router, run_uri: &str) -> (StatusCode, Value) {
+    let request = post(&format!("{run_uri}/cancel"), json!({}));
+    response_parts(router.clone().oneshot(request).await.unwrap()).await
+}
+
+fn sent_messages(context: &ActionContext) -> Vec<Value> {
+    let calls = context.runtime.calls.lock().unwrap();
+    calls
+        .iter()
+        .filter(|call| call["kind"] == "message")
+        .map(|call| {
+            let content = call["content"].as_str().unwrap();
+            // The queued prompt id differs on every run.
+            let (_, marker) = content
+                .split_once("<!-- armyknife-queued-prompt-id:")
+                .unwrap();
+            let (message_id, _) = marker.split_once(" -->").unwrap();
+            json!(content.replace(message_id, "<message-id>"))
+        })
+        .collect()
+}
+
+#[rstest]
+#[tokio::test]
+async fn cancelled_command_is_listed_as_cancelling_and_reports_its_output(
+    action_context: ActionContext,
+) {
+    let mut session = save_command_session(&action_context, "Run `! printf safe` now.");
+    session.label = Some("Sample session".to_string());
+    action_context.save_session(&session);
+    let router = action_context.router();
+    let (command_started, release_command) = action_context.block_next_command();
+    let uri = start_command(&router, printf_safe_request()).await;
+    command_started.await.unwrap();
+
+    let first = cancel_run(&router, &uri).await;
+    let second = cancel_run(&router, &uri).await;
+    let while_stopping = running_commands(&action_context);
+    let _ = release_command.send(());
+    let status = response_parts(get_run(&router, &uri).await).await;
+    let after_end = cancel_run(&router, &uri).await;
+    let status_after_end = response_parts(get_run(&router, &uri).await).await;
+    let expected_message = indoc! {r#"
+        Command cancelled in {cwd}.
+
+        Command:
+        ```
+        $ printf safe
+        ```
+
+        Output:
+        ```
+        fixture output
+        ```
+    "#}
+    .replace(
+        "{cwd}",
+        &action_context.temp_dir.path().display().to_string(),
+    );
+
+    let accepted = (StatusCode::OK, json!({}));
+    let cancelled = (StatusCode::OK, json!({"status": "cancelled"}));
+    assert_eq!(
+        (
+            first,
+            second,
+            while_stopping,
+            status,
+            after_end,
+            status_after_end,
+            sent_messages(&action_context),
+        ),
+        (
+            accepted.clone(),
+            accepted.clone(),
+            json!([{
+                "runId": "[run id]",
+                "sessionId": "sample-session",
+                "sessionTitle": "Sample session",
+                "messageText": "Run `! printf safe` now.",
+                "commands": ["printf safe"],
+                "startedAt": true,
+                "cancelling": true,
+            }]),
+            cancelled.clone(),
+            accepted,
+            cancelled,
+            vec![json!(
+                crate::commands::agent::watch_web::messages::queued_prompt::add_id_marker(
+                    expected_message.trim_end(),
+                    "<message-id>",
+                )
+            )],
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn cancelling_a_finished_run_keeps_its_result(action_context: ActionContext) {
+    save_command_session(&action_context, "Run `! printf safe` now.");
+    let router = action_context.router();
+    let uri = start_command(&router, printf_safe_request()).await;
+    get_run(&router, &uri).await;
+
+    let response = cancel_run(&router, &uri).await;
+    let status = response_parts(get_run(&router, &uri).await).await;
+
+    assert_eq!(
+        (response, status),
+        (
+            (StatusCode::OK, json!({})),
+            (
+                StatusCode::OK,
+                json!({"status": "finished", "exitCode": 0, "succeeded": true, "timedOut": false}),
+            ),
+        ),
+    );
+}
+
+#[rstest]
+#[tokio::test]
+async fn command_of_an_ended_session_can_be_cancelled(action_context: ActionContext) {
+    let mut session = save_command_session(&action_context, "Run `! printf safe` now.");
+    let router = action_context.router();
+    let (command_started, release_command) = action_context.block_next_command();
+    let uri = start_command(&router, printf_safe_request()).await;
+    command_started.await.unwrap();
+
+    session.status = SessionStatus::Ended;
+    action_context.save_session(&session);
+    let response = cancel_run(&router, &uri).await;
+    let _ = release_command.send(());
+    let status = response_parts(get_run(&router, &uri).await).await;
+
+    assert_eq!(
+        (response, status, message_calls(&action_context)),
+        (
+            (StatusCode::OK, json!({})),
+            (StatusCode::OK, json!({"status": "cancelled"})),
+            0,
+        ),
+    );
+}
+
+#[rstest]
+#[case::unknown_run("sample-session", Some("unknown-run"))]
+#[case::run_of_another_session("other-session", None)]
+#[tokio::test]
+async fn cancelling_an_untracked_run_is_not_found(
+    #[case] session_id: &str,
+    #[case] run_id: Option<&str>,
+    action_context: ActionContext,
+) {
+    save_command_session(&action_context, "Run `! printf safe` now.");
+    let router = action_context.router();
+    let uri = start_command(&router, printf_safe_request()).await;
+    let started_run_id = uri.rsplit('/').next().unwrap();
+    let run_id = run_id.unwrap_or(started_run_id);
+
+    let response = cancel_run(
+        &router,
+        &format!("/sessions/{session_id}/commands/runs/{run_id}"),
+    )
+    .await;
+
+    assert_eq!(
+        response,
+        (
+            StatusCode::NOT_FOUND,
+            json!({
+                "error": "the result of this command is no longer tracked; check the conversation",
+            }),
         ),
     );
 }

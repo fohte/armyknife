@@ -47,6 +47,7 @@ beforeEach(() => {
       if (url.endsWith('/commands/execute')) {
         return Promise.resolve(json({ runId: 'run-1' }))
       }
+      if (url.endsWith('/cancel')) return Promise.resolve(json({}))
       if (url.includes('/commands/runs/')) {
         return new Promise<Response>((resolve) => {
           executions.push(resolve)
@@ -182,7 +183,7 @@ it('counts down, runs, keeps the result after leaving, and runs again', async ()
     'in ~/src/exampleRuns in 3 sCancel',
     'in ~/src/exampleRuns in 2 sCancel',
     ['commands/preview'],
-    'shRunning 1:24Copy',
+    'shRunning 1:24CancelCopy',
     'shRanRunCopy',
     [0],
     'shExit 1RunCopy',
@@ -274,7 +275,72 @@ it('counts the running time of a retried run from the retry', async () => {
   })
   await flush()
 
-  expect(toolbar()).toEqual('shRunning 0:00Copy')
+  expect(toolbar()).toEqual('shRunning 0:00CancelCopy')
+})
+
+it('cancels a running command and keeps the focus on the toolbar', async () => {
+  const focused = () => document.activeElement?.textContent
+  render()
+  click('.code-block-run-button')
+  await advance(3)
+  const seen: unknown[] = [toolbar(), focused()]
+  act(() => {
+    container.querySelector<HTMLElement>('.code-block-stop-button')?.focus()
+  })
+  click('.code-block-stop-button')
+  await flush()
+  seen.push(toolbar(), focused())
+  await finish({ status: 'cancelled' })
+  seen.push(toolbar())
+  click('button.code-block-result')
+  seen.push(feedback?.pendingCommandOutputActionIds, requests)
+
+  expect(seen).toEqual([
+    'shRunning 0:00CancelCopy',
+    'Copy',
+    'shCancelling…Copy',
+    'Copy',
+    'shCancelledRunCopy',
+    [0],
+    [
+      'commands/preview',
+      'commands/execute',
+      'commands/runs/run-1',
+      'commands/runs/run-1/cancel',
+    ],
+  ])
+})
+
+it('keeps a command running when Escape is pressed', async () => {
+  render()
+  click('.code-block-run-button')
+  await advance(3)
+  pressEscape()
+  act(() => {
+    container
+      .querySelector('.code-block-stop-button')
+      ?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+      )
+  })
+  await flush()
+
+  const snapshot = () => ({ toolbar: toolbar(), requests })
+  expect(snapshot()).toEqual({
+    toolbar: 'shRunning 0:00CancelCopy',
+    requests: ['commands/preview', 'commands/execute', 'commands/runs/run-1'],
+  })
+})
+
+it('leaves the focus moved elsewhere while counting when the count ends', async () => {
+  render()
+  click('.code-block-run-button')
+  act(() => {
+    container.querySelector('textarea')?.focus()
+  })
+  await advance(3)
+
+  expect(document.activeElement?.getAttribute('aria-label')).toEqual('Reply')
 })
 
 // The list of commands is kept for the page, so only this test can read it.

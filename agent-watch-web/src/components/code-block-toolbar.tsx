@@ -1,7 +1,8 @@
-import { Check, Clock, LoaderCircle, Play, X } from 'lucide-react'
+import { Ban, Check, Clock, LoaderCircle, Play, X } from 'lucide-react'
 import type { Ref } from 'react'
 
 import { CodeBlockCopyButton } from '#components/code-block-copy-button'
+import { keepFocusOnRemoval } from '#components/keep-focus-on-removal'
 import type { CopyStatus } from '#components/use-copy-to-clipboard'
 
 export type CodeBlockRunState =
@@ -9,14 +10,21 @@ export type CodeBlockRunState =
   // `cwd` is null until the server has answered.
   | { status: 'counting'; seconds: number; cwd: string | null }
   | { status: 'running'; elapsedSeconds: number }
+  | { status: 'cancelling' }
   // `onShowOutput` is absent when the message of the result is not known.
-  | { status: 'succeeded' | 'timedOut'; onShowOutput?: () => void }
+  | {
+      status: 'succeeded' | 'timedOut' | 'cancelled'
+      onShowOutput?: () => void
+    }
   | { status: 'failed'; exitCode: number; onShowOutput?: () => void }
 
 export type CodeBlockRun = {
   state: CodeBlockRunState
   onRun: () => void
+  // Ends the count, before anything runs.
   onCancel: () => void
+  // Stops the running command.
+  onStop: () => void
   runButtonRef?: Ref<HTMLButtonElement>
   cancelButtonRef?: Ref<HTMLButtonElement>
 }
@@ -30,7 +38,7 @@ type CodeBlockToolbarProps = {
 
 type EndedState = Exclude<
   CodeBlockRunState,
-  { status: 'idle' | 'counting' | 'running' }
+  { status: 'idle' | 'counting' | 'running' | 'cancelling' }
 >
 
 export function formatRunningTime(seconds: number) {
@@ -42,7 +50,9 @@ export function describeEndedRun(state: EndedState) {
     ? { Icon: X, label: `Exit ${String(state.exitCode)}` }
     : state.status === 'timedOut'
       ? { Icon: Clock, label: 'Timed out' }
-      : { Icon: Check, label: 'Ran' }
+      : state.status === 'cancelled'
+        ? { Icon: Ban, label: 'Cancelled' }
+        : { Icon: Check, label: 'Ran' }
 }
 
 function RunResult({ state }: { state: EndedState }) {
@@ -107,9 +117,31 @@ export function CodeBlockToolbar({
             </button>
           </>
         ) : run.state.status === 'running' ? (
-          <span className="code-block-running" role="status">
+          <>
+            <span className="code-block-running" role="status">
+              <LoaderCircle size={13} aria-hidden="true" />
+              Running {formatRunningTime(run.state.elapsedSeconds)}
+            </span>
+            <button
+              // Keeps the focus of the Cancel of the count off this button.
+              key="stop"
+              type="button"
+              className="code-block-stop-button"
+              ref={keepFocusOnRemoval}
+              onClick={run.onStop}
+            >
+              <X size={13} aria-hidden="true" />
+              Cancel
+            </button>
+          </>
+        ) : run.state.status === 'cancelling' ? (
+          <span
+            className="code-block-running"
+            data-status="cancelling"
+            role="status"
+          >
             <LoaderCircle size={13} aria-hidden="true" />
-            Running {formatRunningTime(run.state.elapsedSeconds)}
+            Cancelling…
           </span>
         ) : (
           <>

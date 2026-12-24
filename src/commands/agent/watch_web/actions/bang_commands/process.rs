@@ -1,28 +1,49 @@
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::sync::mpsc::RecvTimeoutError;
+use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 
 use super::super::CommandResult;
+use super::control::{CommandControl, Wake};
+use super::stop::Stop;
 use crate::infra::process::wait_for_process_exit_event;
 use crate::shared::command;
 use crate::shared::output_tail::read_tail;
 
 const OUTPUT_TAIL_BYTES: usize = 16 * 1024;
+// How long a cancelled shell has to disappear after SIGKILL.
+const KILLED_SHELL_WAIT: Duration = Duration::from_secs(1);
 
 pub(in crate::commands::agent::watch_web::actions) fn execute_command(
     cwd: &std::path::Path,
     command_text: &str,
     timeout: Duration,
+    control: &Arc<CommandControl>,
 ) -> Result<CommandResult> {
     let shell = std::env::var_os("SHELL").context("SHELL is not set")?;
     let mut process = command::new(shell);
     process.arg("-lc").arg(command_text).current_dir(cwd);
-    run_to_completion(process, timeout)
+    run_to_completion(process, timeout, control, Stop::default())
 }
 
-fn run_to_completion(mut process: Command, timeout: Duration) -> Result<CommandResult> {
+fn run_to_completion(
+    mut process: Command,
+    timeout: Duration,
+    control: &Arc<CommandControl>,
+    stop: Stop,
+) -> Result<CommandResult> {
+    // A command cancelled before it started must not run at all.
+    if control.is_cancelled() {
+        return Ok(CommandResult {
+            exit_code: 1,
+            output: String::new(),
+            timed_out: false,
+        });
+    }
     // Removed when dropped, and readable only by the owner.
     // shortcut: the file grows with all the output until the command ends, or without limit if
     // watch-web stops first; cap it if commands that print gigabytes fill the disk.
@@ -46,10 +67,36 @@ fn run_to_completion(mut process: Command, timeout: Duration) -> Result<CommandR
         .process_group(0);
     let mut child = process.spawn().context("failed to start login shell")?;
 
-    let exited = wait_for_process_exit_event(child.id(), None, Some(timeout));
+    let pid = child.id();
+    let wakes = control.wakes();
+    let watched = Arc::clone(control);
+    thread::spawn(move || {
+        let exited = wait_for_process_exit_event(pid, None, None);
+        // Here, so that a cancel is refused as soon as the exit is known.
+        watched.end();
+        let _ = wakes.send(Wake::ShellExited(exited));
+    });
+    let exited = match control.wait(timeout) {
+        Ok(Wake::ShellExited(exited)) => exited,
+        Ok(Wake::Cancel) => {
+            stop.stop_tree(pid);
+            Ok(true)
+        }
+        // `control` holds a sender, so the channel cannot disconnect.
+        Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => Ok(false),
+    };
+    let cancelled = control.end();
     // Before reaping, so that the process group ID cannot have been reused.
     terminate_process_group(&mut child);
-    let status = child.wait().context("failed to stop login shell")?;
+    // A shell that became another user's process (`exec sudo`) survives SIGKILL.
+    let unkillable = cancelled
+        && !wait_for_process_exit_event(pid, None, Some(KILLED_SHELL_WAIT)).unwrap_or(true);
+    let exit_code = if unkillable {
+        thread::spawn(move || child.wait());
+        None
+    } else {
+        child.wait().context("failed to stop login shell")?.code()
+    };
     let timed_out = !exited.context("failed to wait for login shell")?;
 
     let tail = read_tail(output_file.path(), OUTPUT_TAIL_BYTES)
@@ -58,7 +105,7 @@ fn run_to_completion(mut process: Command, timeout: Duration) -> Result<CommandR
         exit_code: if timed_out {
             124
         } else {
-            status.code().unwrap_or(1)
+            exit_code.unwrap_or(1)
         },
         output: if tail.truncated {
             format!("[earlier output omitted]\n{}", tail.text)
@@ -81,14 +128,21 @@ fn terminate_process_group(child: &mut Child) {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::CString;
+    use std::io;
+    use std::os::unix::ffi::OsStrExt;
     use std::process::Command;
-    use std::time::Duration;
+    use std::sync::Arc;
+    use std::thread;
+    use std::time::{Duration, Instant};
 
     use indoc::indoc;
     use rstest::rstest;
 
-    use super::{CommandResult, run_to_completion};
-    use crate::infra::process::wait_for_process_exit;
+    use super::{CommandControl, CommandResult, Stop, run_to_completion};
+    use crate::infra::process::{
+        process_start_time, send_signal_to_process, wait_for_process_exit,
+    };
 
     // These tests spawn a real `sh`: the behavior under test is what the OS does with the
     // process, its group, and its output file. No login shell, so that no profile adds output.
@@ -99,7 +153,8 @@ mod tests {
             exit_code,
             output,
             timed_out,
-        } = run_to_completion(process, timeout).expect("command should run");
+        } = run_to_completion(process, timeout, &Arc::default(), Stop::default())
+            .expect("command should run");
         (exit_code, output, timed_out)
     }
 
@@ -149,5 +204,122 @@ mod tests {
             background_pid,
             Duration::from_secs(5)
         ));
+    }
+
+    struct Cancelled {
+        output: String,
+        cancelled: bool,
+        /// The PID the script wrote to `$ready`.
+        pid: u32,
+        elapsed: Duration,
+    }
+
+    /// Runs `script` and cancels it once it writes a PID to `$ready`.
+    fn cancel_once_ready(script: &str, stop: Stop) -> Cancelled {
+        let directory = tempfile::tempdir().expect("temporary directory should be created");
+        let ready = directory.path().join("ready");
+        let c_ready = CString::new(ready.as_os_str().as_bytes()).expect("path without NUL");
+        // SAFETY: `c_ready` is a NUL-terminated string that outlives the call.
+        assert_eq!(unsafe { libc::mkfifo(c_ready.as_ptr(), 0o600) }, 0);
+        let mut process = Command::new("sh");
+        process.args(["-c", script]).env("ready", &ready);
+        let control = Arc::<CommandControl>::default();
+        let canceller = thread::spawn({
+            let control = Arc::clone(&control);
+            move || {
+                // Blocks until the script has written and closed the FIFO.
+                let pid = std::fs::read_to_string(ready).expect("ready should be read");
+                let started = Instant::now();
+                control.cancel();
+                (pid.trim().parse().expect("a PID"), started)
+            }
+        });
+
+        let result = run_to_completion(process, Duration::from_secs(60), &control, stop)
+            .expect("command should run");
+        let (pid, started) = canceller.join().expect("canceller should finish");
+
+        Cancelled {
+            output: result.output,
+            cancelled: control.end(),
+            pid,
+            elapsed: started.elapsed(),
+        }
+    }
+
+    // `perl` moves to another process group and handles signals the same way on macOS and Linux.
+    #[rstest]
+    #[case::stops_on_sigterm(r#"sleep 30 & echo "$!" > "$ready"; wait"#, Duration::from_secs(30))]
+    #[case::ignores_sigterm(
+        r#"trap '' TERM; sleep 30 & echo "$!" > "$ready"; wait"#,
+        Duration::from_millis(500)
+    )]
+    #[case::in_another_group(
+        r#"perl -e 'setpgrp(0, 0); open F, ">", $ENV{ready}; print F $$; close F; sleep 30' & wait"#,
+        Duration::from_secs(30)
+    )]
+    #[case::in_another_group_and_ignores_sigterm(
+        r#"perl -e '$SIG{TERM} = "IGNORE"; setpgrp(0, 0); open F, ">", $ENV{ready}; print F $$; close F; sleep 30' & wait"#,
+        Duration::from_millis(500)
+    )]
+    fn cancel_stops_every_process(#[case] script: &str, #[case] grace: Duration) {
+        let run = cancel_once_ready(
+            script,
+            Stop {
+                grace,
+                ..Stop::default()
+            },
+        );
+
+        assert_eq!(
+            (
+                run.cancelled,
+                wait_for_process_exit(run.pid, Duration::from_secs(5)),
+                run.elapsed < Duration::from_secs(10),
+            ),
+            (true, true, true),
+        );
+    }
+
+    #[test]
+    fn cancel_keeps_the_output_of_a_child_that_cleans_up_after_the_shell_exits() {
+        let run = cancel_once_ready(
+            r#"perl -e '$SIG{TERM} = sub { select undef, undef, undef, 0.2; print "cleaned\n"; exit }; open F, ">", $ENV{ready}; print F $$; close F; sleep 30' & wait"#,
+            Stop::default(),
+        );
+
+        assert_eq!((run.cancelled, run.output.as_str()), (true, "cleaned\n"));
+    }
+
+    #[test]
+    fn cancel_returns_while_a_process_that_cannot_be_signalled_is_left() {
+        let run = cancel_once_ready(
+            r#"perl -e 'setpgrp(0, 0); open F, ">", $ENV{ready}; print F $$; close F; sleep 30' & wait"#,
+            Stop {
+                grace: Duration::from_millis(200),
+                send_signal: |_, _, _| Err(io::Error::from_raw_os_error(libc::EPERM)),
+            },
+        );
+        let left_running = !wait_for_process_exit(run.pid, Duration::ZERO);
+        let start_time = process_start_time(run.pid).expect("start time of the child");
+        send_signal_to_process(run.pid, &start_time, libc::SIGKILL).expect("cleanup");
+
+        assert_eq!((run.cancelled, left_running), (true, true));
+    }
+
+    #[test]
+    fn a_command_cancelled_before_it_starts_does_not_run() {
+        let mut process = Command::new("sh");
+        process.args(["-c", "echo started"]);
+        let control = Arc::<CommandControl>::default();
+        control.cancel();
+
+        let result = run_to_completion(process, Duration::from_secs(10), &control, Stop::default())
+            .expect("cancelled command should return");
+
+        assert_eq!(
+            (result.exit_code, result.output.as_str(), result.timed_out),
+            (1, "", false),
+        );
     }
 }

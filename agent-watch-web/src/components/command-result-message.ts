@@ -9,7 +9,7 @@ export type CommandOutputRefresh = (
 export function isCommandResultText(text: string) {
   // Conversations keep results that report the timeout in seconds.
   return (
-    /^Command (?:exited with code \d+|timed out after \d+ (?:minutes|seconds)) in /.test(
+    /^Command (?:exited with code \d+|cancelled|timed out after \d+ (?:minutes|seconds)) in /.test(
       text,
     ) && text.includes('\nCommand:\n')
   )

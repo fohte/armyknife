@@ -76,20 +76,18 @@ function RunnableCommand({ code, command, context }: RunnableCommandProps) {
     setFocused(false)
   }
 
-  const { state, start, cancel, runButtonRef, cancelButtonRef } = useCommandRun(
-    {
+  const { state, start, cancel, stop, runButtonRef, cancelButtonRef } =
+    useCommandRun({
       commands: [command],
       context,
       onCountEnd: (cancelHadFocus) => {
         if (!cancelHadFocus) return
-        // The sheet of a phone keeps the focus inside, on whatever takes the
-        // place of Cancel.
+        // The sheet of a phone keeps the focus inside.
         if (isMobile) focusFrame.current = true
         else triggerRef.current?.focus()
       },
       onShowOutput: close,
-    },
-  )
+    })
 
   const show = () => {
     window.clearTimeout(openTimer.current)
@@ -144,7 +142,13 @@ function RunnableCommand({ code, command, context }: RunnableCommandProps) {
     if (frame === null || !focusFrame.current) return
     focusFrame.current = false
     // The popup may not be positioned yet, so focusing must not scroll the page.
-    frame.querySelector('button')?.focus({ preventScroll: true })
+    // On a phone this is the end of the count, after which a late key must not
+    // reach the Cancel of the running command.
+    frame
+      .querySelector<HTMLElement>(
+        isMobile ? 'button:not(.command-frame-stop)' : 'button',
+      )
+      ?.focus({ preventScroll: true })
   }
 
   const closeOnEscape = (event: KeyboardEvent) => {
@@ -165,6 +169,7 @@ function RunnableCommand({ code, command, context }: RunnableCommandProps) {
         state,
         onRun: start,
         onCancel: cancel,
+        onStop: stop,
         runButtonRef,
         cancelButtonRef,
       }}

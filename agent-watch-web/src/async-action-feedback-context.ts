@@ -37,6 +37,7 @@ export type AsyncActionFeedbackValue = {
   requestCommandOutput: (id: number) => void
   consumeCommandOutput: (id: number) => void
   dismissToast: (id: number) => void
+  cancel: (id: number) => void
   clearFinished: () => void
   openActivity: (actionId?: number, anchor?: HTMLElement) => void
   closeActivity: () => void

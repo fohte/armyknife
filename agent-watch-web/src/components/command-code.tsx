@@ -1,7 +1,7 @@
 import '#components/syntax-code-block.css'
 import '#components/command-code.css'
 
-import { Check, LoaderCircle, Play, X } from 'lucide-react'
+import { Ban, Check, LoaderCircle, Play, X } from 'lucide-react'
 import type { ComponentProps } from 'react'
 
 import type { CodeBlockRunState } from '#components/code-block-toolbar'
@@ -17,7 +17,10 @@ type CommandCodeProps = Omit<ComponentProps<'button'>, 'children'> & {
 function describe(state: CodeBlockRunState) {
   switch (state.status) {
     case 'running':
+    case 'cancelling':
       return { Icon: LoaderCircle, label: 'running' }
+    case 'cancelled':
+      return { Icon: Ban, label: 'cancelled' }
     case 'succeeded':
       return { Icon: Check, label: 'ran' }
     case 'failed':
@@ -38,7 +41,7 @@ export function CommandCode({ code, state, ...props }: CommandCodeProps) {
       type="button"
       className="command-code"
       aria-label={`${code}, ${label}`}
-      data-status={state.status}
+      data-status={state.status === 'cancelling' ? 'running' : state.status}
     >
       {code}
       <Icon size={11} aria-hidden="true" />

@@ -9,11 +9,11 @@ import {
 import { useRecordUntilDoneActions } from '#async-action-feedback-record-until-done'
 import {
   type AsyncAction,
-  type AsyncActionOutcome,
   isAsyncActionRunningStatus,
   runningStatusFor,
   type StartAsyncActionOptions,
 } from '#async-action-model'
+import { createAsyncAction, finishAsyncAction } from '#async-action-record'
 import { createCommandRunTracker } from '#command-runs'
 import { AsyncActionFeedbackHost } from '#components/async-action-feedback-host'
 
@@ -64,7 +64,8 @@ export function AsyncActionFeedbackProvider({
   const [selectedActionId, setSelectedActionId] = useState<number | null>(null)
   const [commandRuns] = useState(createCommandRunTracker)
   const nextId = useRef(0)
-  const runs = useRef(new Map<number, () => Promise<AsyncActionOutcome>>())
+  const runs = useRef(new Map<number, StartAsyncActionOptions['run']>())
+  const cancelHandlers = useRef(new Map<number, () => void>())
   const retryHandlers = useRef(
     new Map<number, (retry: () => void, actionId: number) => void>(),
   )
@@ -78,6 +79,7 @@ export function AsyncActionFeedbackProvider({
     const timer = timers.current.get(id)
     if (timer !== undefined) clearTimeout(timer)
     timers.current.delete(id)
+    cancelHandlers.current.delete(id)
     retryHandlers.current.delete(id)
     closeActionHandlers.current.delete(id)
     openSessionHandlers.current.delete(id)
@@ -91,19 +93,38 @@ export function AsyncActionFeedbackProvider({
     setToastIds((current) => current.filter((toastId) => toastId !== id))
   }, [])
 
+  const cancel = useCallback((id: number) => {
+    cancelHandlers.current.get(id)?.()
+  }, [])
+
   const runAction = useCallback(
     async (
       id: number,
-      run: () => Promise<AsyncActionOutcome>,
+      run: StartAsyncActionOptions['run'],
       showToast = true,
     ) => {
-      const timer = timers.current.get(id)
-      if (timer !== undefined) clearTimeout(timer)
-      timers.current.delete(id)
-      if (showToast) {
+      const stopTimer = () => {
+        clearTimeout(timers.current.get(id))
+        timers.current.delete(id)
+      }
+      const dismissLater = () => {
+        const timer = setTimeout(() => {
+          dismissToast(id)
+        }, AUTO_DISMISS_MS)
+        timers.current.set(id, timer)
+      }
+      const addToast = () => {
         setToastIds((current) =>
           current.includes(id) ? current : [id, ...current],
         )
+      }
+      // A command can run longer than a toast should stay, so its toast leaves
+      // while it runs and comes back with the result.
+      const cancellable = cancelHandlers.current.has(id)
+      stopTimer()
+      if (showToast) {
+        addToast()
+        if (cancellable) dismissLater()
       }
       setActions((current) =>
         current.map((action) => {
@@ -125,46 +146,28 @@ export function AsyncActionFeedbackProvider({
           return next
         }),
       )
-      const outcome = await run()
+      const outcome = await run((cancelling) => {
+        const status = cancelling ? 'cancellingCommand' : 'runningCommand'
+        setActions((current) =>
+          current.map((action) =>
+            action.id === id && isAsyncActionRunningStatus(action.status)
+              ? { ...action, status }
+              : action,
+          ),
+        )
+      })
       const completedAt = Date.now()
       setActions((current) =>
-        current.map((action) => {
-          if (action.id !== id) return action
-          const next: AsyncAction = {
-            ...action,
-            status: outcome.status,
-            completedAt,
-          }
-          if ('message' in outcome) next.message = outcome.message
-          if ('title' in outcome) {
-            next.title = outcome.title
-            next.notes = outcome.notes
-          }
-          if ('error' in outcome) next.error = outcome.error
-          else delete next.error
-          if ('retryable' in outcome) {
-            next.retryable = outcome.retryable
-          } else {
-            delete next.retryable
-          }
-          if ('checks' in outcome) {
-            next.checks = outcome.checks
-          } else {
-            delete next.checks
-          }
-          if ('exitCode' in outcome) {
-            next.exitCode = outcome.exitCode
-          } else {
-            delete next.exitCode
-          }
-          if ('commandOutputIndex' in outcome) {
-            next.commandOutputIndex = outcome.commandOutputIndex
-          } else {
-            delete next.commandOutputIndex
-          }
-          return next
-        }),
+        current.map((action) =>
+          action.id === id
+            ? finishAsyncAction(action, outcome, completedAt)
+            : action,
+        ),
       )
+      if (showToast && cancellable) {
+        stopTimer()
+        addToast()
+      }
       if (
         showToast &&
         (outcome.status === 'merged' ||
@@ -174,6 +177,7 @@ export function AsyncActionFeedbackProvider({
           outcome.status === 'rewound' ||
           outcome.status === 'resumeRetried' ||
           outcome.status === 'ranCommand' ||
+          outcome.status === 'cancelledCommand' ||
           outcome.status === 'reviewDocumentActionSucceeded' ||
           outcome.status === 'untilDoneResumed' ||
           outcome.status === 'launched' ||
@@ -181,10 +185,7 @@ export function AsyncActionFeedbackProvider({
           outcome.status === 'canceledAllRestarts' ||
           outcome.status === 'workTypeSet')
       ) {
-        const timer = setTimeout(() => {
-          dismissToast(id)
-        }, AUTO_DISMISS_MS)
-        timers.current.set(id, timer)
+        dismissLater()
       }
     },
     [dismissToast],
@@ -201,6 +202,9 @@ export function AsyncActionFeedbackProvider({
       if (options.onRetry !== undefined) {
         retryHandlers.current.set(id, options.onRetry)
       }
+      if (options.onCancel !== undefined) {
+        cancelHandlers.current.set(id, options.onCancel)
+      }
       closeActionHandlers.current.register(id, options)
       if (options.kind === 'launch' || options.kind === 'until_done') {
         openSessionHandlers.current.set(id, options.onOpenSession)
@@ -208,54 +212,9 @@ export function AsyncActionFeedbackProvider({
       if (options.onOpenDraftConflict !== undefined) {
         draftConflictHandlers.current.set(id, options.onOpenDraftConflict)
       }
+      const record = createAsyncAction(id, options)
       setActions((current) => [
-        {
-          id,
-          kind: options.kind,
-          sessionId: options.sessionId,
-          sessionTitle: options.sessionTitle,
-          status: runningStatusFor(options.kind),
-          ...(options.command === undefined
-            ? {}
-            : { command: options.command }),
-          ...(options.commandMessageText === undefined
-            ? {}
-            : { commandMessageText: options.commandMessageText }),
-          ...(options.initialMessage === undefined
-            ? {}
-            : { initialMessage: options.initialMessage }),
-          ...(options.engine === undefined ? {} : { engine: options.engine }),
-          ...(options.repo === undefined ? {} : { repo: options.repo }),
-          ...(options.discardable === true ? { discardable: true } : {}),
-          ...(options.reviewDocumentAction === undefined
-            ? {}
-            : { reviewDocumentAction: options.reviewDocumentAction }),
-          ...(options.pullRequestNumber === undefined
-            ? {}
-            : { pullRequestNumber: options.pullRequestNumber }),
-          ...(options.pullRequestOwner === undefined
-            ? {}
-            : { pullRequestOwner: options.pullRequestOwner }),
-          ...(options.pullRequestRepo === undefined
-            ? {}
-            : { pullRequestRepo: options.pullRequestRepo }),
-          ...(options.pullRequestHeadSha === undefined
-            ? {}
-            : { pullRequestHeadSha: options.pullRequestHeadSha }),
-          ...(options.positionedAt === undefined
-            ? {}
-            : { positionedAt: options.positionedAt }),
-          ...(options.untilDoneTarget === undefined
-            ? {}
-            : { untilDoneTarget: options.untilDoneTarget }),
-          ...(options.workTypeName === undefined
-            ? {}
-            : { workTypeName: options.workTypeName }),
-          ...(options.runningTitle === undefined
-            ? {}
-            : { runningTitle: options.runningTitle }),
-          createdAt: options.createdAt ?? Date.now(),
-        },
+        record,
         ...current.filter((action) => action.id !== replacedActionId),
       ])
       if (options.showToast !== false) {
@@ -456,6 +415,7 @@ export function AsyncActionFeedbackProvider({
         requestCommandOutput,
         consumeCommandOutput,
         dismissToast,
+        cancel,
         clearFinished,
         openActivity,
         closeActivity,
@@ -477,6 +437,7 @@ export function AsyncActionFeedbackProvider({
         selectedActionId={selectedActionId}
         retry={retry}
         dismissToast={dismissToast}
+        cancel={cancel}
         clearFinished={clearFinished}
         openActivity={openActivity}
         closeActivity={closeActivity}

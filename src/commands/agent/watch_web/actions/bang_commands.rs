@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
@@ -15,10 +16,13 @@ use crate::commands::agent::store;
 use crate::commands::agent::types::{Engine, Session, SessionStatus};
 
 mod candidates;
+mod control;
 mod process;
 mod runs;
+mod stop;
 mod transcript;
 
+pub(in crate::commands::agent::watch_web) use control::CommandControl;
 pub(super) use process::execute_command;
 pub(in crate::commands::agent::watch_web) use runs::{
     CommandRuns, RunningCommand, finished_runs_path,
@@ -129,9 +133,11 @@ pub(super) async fn execute(
         ApiError::unavailable("watch-web is restarting to update; run the command again")
     })?;
     // Detached from the request so that the result reaches the session even if the client leaves.
+    let control = run.control();
     tokio::spawn(async move {
         let session_id = session.session_id.clone();
-        let status = run_and_deliver(state, session, sessions_dir, marker, request.commands)
+        let commands = request.commands;
+        let status = run_and_deliver(state, session, sessions_dir, marker, commands, control)
             .await
             .unwrap_or_else(|error| {
                 // No client may ever ask for this run, so the log is the only trace.
@@ -156,21 +162,29 @@ async fn run_and_deliver(
     sessions_dir: PathBuf,
     marker: Option<String>,
     commands: Vec<String>,
+    control: Arc<CommandControl>,
 ) -> Result<RunStatus, ApiError> {
     let script = command_script(&commands);
     let cwd = session.cwd.clone();
     let runtime = state.runtime.clone();
     let (sender, receiver) = oneshot::channel();
+    let command_control = Arc::clone(&control);
     // Not `spawn_blocking`: a stop signal must not wait for the command.
     std::thread::spawn(move || {
-        let _ = sender.send(runtime.execute_command(&cwd, &script, COMMAND_TIMEOUT));
+        let _ =
+            sender.send(runtime.execute_command(&cwd, &script, COMMAND_TIMEOUT, &command_control));
     });
     let result = receiver.await.map_err(ApiError::internal)??;
-    let result_message = command_result_message(&commands, &session.cwd, &result);
+    let cancelled = control.end();
+    let result_message = command_result_message(&commands, &session.cwd, &result, cancelled);
 
     // The session can end or be resumed while the command runs.
     let session = load_session(state.clone(), session.session_id).await?;
     if session.status == SessionStatus::Ended {
+        // Cancelling is how a command of an ended session is stopped, so it is not a failure.
+        if cancelled {
+            return Ok(RunStatus::Cancelled);
+        }
         return Err(ApiError::conflict("session has ended"));
     }
     super::messages::send_queued_prompt_best_effort(super::messages::QueuedPromptDelivery {
@@ -189,6 +203,9 @@ async fn run_and_deliver(
     })
     .await?;
 
+    if cancelled {
+        return Ok(RunStatus::Cancelled);
+    }
     Ok(RunStatus::Finished {
         exit_code: result.exit_code,
         succeeded: result.exit_code == 0 && !result.timed_out,
@@ -202,11 +219,10 @@ pub(super) async fn run_status(
     State(state): State<ActionState>,
     RoutePath((id, run_id)): RoutePath<(String, String)>,
 ) -> Result<Json<RunStatus>, ApiError> {
-    let mut status = state.command_runs.status(&id, &run_id).ok_or_else(|| {
-        ApiError::not_found_with(
-            "the result of this command is no longer tracked; check the conversation",
-        )
-    })?;
+    let mut status = state
+        .command_runs
+        .status(&id, &run_id)
+        .ok_or_else(untracked_run)?;
     let shutdown = state.restart_shutdown;
     let finished_or_shutting_down = async {
         let finished = async {
@@ -231,6 +247,24 @@ pub(super) async fn run_status(
     let _ = tokio::time::timeout(RUN_STATUS_WAIT, finished_or_shutting_down).await;
     let current = status.borrow().clone();
     Ok(Json(current))
+}
+
+/// Starts stopping a run and responds without waiting for it. Cancelling a run that has
+/// ended or is already being cancelled succeeds and changes nothing.
+pub(super) async fn cancel(
+    State(state): State<ActionState>,
+    RoutePath((id, run_id)): RoutePath<(String, String)>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    if !state.command_runs.cancel(&id, &run_id) {
+        return Err(untracked_run());
+    }
+    Ok(Json(serde_json::json!({})))
+}
+
+fn untracked_run() -> ApiError {
+    ApiError::not_found_with(
+        "the result of this command is no longer tracked; check the conversation",
+    )
 }
 
 fn validate_request(request: &ExecuteRequest) -> Result<(), ApiError> {
@@ -306,8 +340,15 @@ async fn validate_message_source(
     if found { Ok(()) } else { Err(not_present()) }
 }
 
-fn command_result_message(commands: &[String], cwd: &Path, result: &CommandResult) -> String {
-    let status = if result.timed_out {
+fn command_result_message(
+    commands: &[String],
+    cwd: &Path,
+    result: &CommandResult,
+    cancelled: bool,
+) -> String {
+    let status = if cancelled {
+        "cancelled".to_string()
+    } else if result.timed_out {
         format!("timed out after {} minutes", COMMAND_TIMEOUT.as_secs() / 60)
     } else {
         format!("exited with code {}", result.exit_code)

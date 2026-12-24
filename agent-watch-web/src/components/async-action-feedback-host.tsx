@@ -14,6 +14,7 @@ type AsyncActionFeedbackHostProps = {
   selectedActionId: number | null
   retry: (id: number) => void
   dismissToast: (id: number) => void
+  cancel: (id: number) => void
   clearFinished: () => void
   openActivity: (id?: number) => void
   closeActivity: () => void
@@ -35,6 +36,7 @@ export function AsyncActionFeedbackHost({
   selectedActionId,
   retry,
   dismissToast,
+  cancel,
   clearFinished,
   openActivity,
   closeActivity,
@@ -75,6 +77,8 @@ export function AsyncActionFeedbackHost({
       <div
         className="async-action-toast-stack"
         aria-live="polite"
+        // Takes the focus of a toast that leaves.
+        tabIndex={-1}
         style={
           toastBottomOffset === null
             ? undefined
@@ -119,6 +123,9 @@ export function AsyncActionFeedbackHost({
               onShowOutput={() => {
                 showCommandOutput(id)
               }}
+              onCancel={() => {
+                cancel(id)
+              }}
               onCompareDraftConflict={() => {
                 openDraftConflict(id)
               }}
@@ -136,6 +143,8 @@ export function AsyncActionFeedbackHost({
             aria-modal="true"
             className={`async-action-activity${activityPosition === null ? '' : ' is-anchored'}`}
             role="dialog"
+            // Takes the focus of a row button that leaves.
+            tabIndex={-1}
             style={
               activityPosition === null
                 ? undefined
@@ -207,6 +216,9 @@ export function AsyncActionFeedbackHost({
                     onShowOutput={() => {
                       closeActivity()
                       showCommandOutput(action.id)
+                    }}
+                    onCancel={() => {
+                      cancel(action.id)
                     }}
                   />
                 </div>

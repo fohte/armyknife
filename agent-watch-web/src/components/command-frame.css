@@ -54,6 +54,11 @@
   color: var(--aw-text-primary);
 }
 
+.command-frame .command-frame-stop {
+  color: var(--aw-text-primary);
+  font-weight: 700;
+}
+
 .command-frame-count {
   padding: 0 6px;
   color: var(--aw-text-primary);
@@ -78,7 +83,13 @@
   color: var(--aw-color-working);
 }
 
-.command-frame-status[data-status='running'] svg {
+.command-frame-status[data-status='cancelling'],
+.command-frame-status[data-status='cancelled'] {
+  color: var(--aw-text-muted);
+}
+
+.command-frame-status[data-status='running'] svg,
+.command-frame-status[data-status='cancelling'] svg {
   animation: code-block-spin 1s linear infinite;
 }
 

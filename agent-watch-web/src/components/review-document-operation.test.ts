@@ -788,7 +788,7 @@ function recordingFeedback() {
     activeMergeRetryConfirmationActionId: null,
     start: (options: StartAsyncActionOptions) => {
       starts.push(options)
-      runs.push(options.run())
+      runs.push(options.run(() => undefined))
       return starts.length
     },
     recordUntilDoneActions: () => undefined,
@@ -800,6 +800,7 @@ function recordingFeedback() {
     requestCommandOutput: () => undefined,
     consumeCommandOutput: () => undefined,
     dismissToast: () => undefined,
+    cancel: () => undefined,
     clearFinished: () => undefined,
     openActivity: () => undefined,
     closeActivity: () => undefined,

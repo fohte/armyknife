@@ -956,15 +956,65 @@ ${state === 'succeeded' ? 'sample output' : state === 'failed' ? 'sample error' 
 }
 
 export const RunCommandIsRunning: Story = {
-  name: 'A running command appears in a toast.',
+  name: 'A running command appears in a toast with Cancel.',
   args: { form: 'toast', action: commandAction },
 }
 
 export const RunningRunCommandInActivity: Story = {
-  name: 'Activity lists a running command.',
+  name: 'Activity lists a running command with Cancel.',
   args: {
     form: 'row',
     action: commandAction,
+  },
+}
+
+export const RunCommandIsCancelling: Story = {
+  name: 'The toast says the command is being cancelled.',
+  args: {
+    form: 'toast',
+    action: { ...commandAction, status: 'cancellingCommand' },
+  },
+}
+
+export const CancellingRunCommandInActivity: Story = {
+  name: 'Activity lists a command that is being cancelled.',
+  args: {
+    form: 'row',
+    action: { ...commandAction, status: 'cancellingCommand' },
+  },
+}
+
+export const RunCommandCancelled: Story = {
+  name: 'A cancelled command appears in a toast.',
+  args: {
+    form: 'toast',
+    action: { ...commandAction, status: 'cancelledCommand' },
+  },
+}
+
+export const CancelledRunCommandInActivity: Story = {
+  name: 'Activity keeps a cancelled command.',
+  args: {
+    form: 'row',
+    action: { ...commandAction, status: 'cancelledCommand' },
+  },
+}
+
+export const RunCommandIsCancellingInConversation: Story = {
+  name: 'The conversation shows that the command is being cancelled.',
+  args: {
+    form: 'line',
+    action: { ...commandAction, status: 'cancellingCommand' },
+    time: '12:03',
+  },
+}
+
+export const RunCommandCancelledInConversation: Story = {
+  name: 'The conversation shows the cancelled command.',
+  args: {
+    form: 'line',
+    action: { ...commandAction, status: 'cancelledCommand' },
+    time: '12:03',
   },
 }
 

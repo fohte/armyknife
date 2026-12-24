@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{OwnedMutexGuard, watch};
 
 use super::super::keyed_mutex_registry::KeyedMutexRegistry;
+use super::control::CommandControl;
 
 // How long a restart keeps the result of a finished run.
 const CARRIED_OVER_FOR_MS: i64 = 24 * 60 * 60 * 1000;
@@ -27,6 +28,7 @@ pub(in crate::commands::agent::watch_web::actions) enum RunStatus {
     Failed {
         error: String,
     },
+    Cancelled,
 }
 
 #[derive(Default)]
@@ -50,6 +52,8 @@ struct Record {
     status: watch::Receiver<RunStatus>,
     // Milliseconds since the Unix epoch.
     finished_at: Option<i64>,
+    // `None` once finished.
+    control: Option<Arc<CommandControl>>,
 }
 
 /// A command that has started and not yet finished.
@@ -63,6 +67,7 @@ pub(in crate::commands::agent::watch_web) struct RunningCommand {
     pub(in crate::commands::agent::watch_web) commands: Vec<String>,
     /// Milliseconds since the Unix epoch.
     pub(in crate::commands::agent::watch_web) started_at: i64,
+    pub(in crate::commands::agent::watch_web) cancelling: bool,
 }
 
 pub(super) struct NewRun {
@@ -111,6 +116,7 @@ impl CommandRuns {
         }
         let run_id = uuid::Uuid::new_v4().to_string();
         let (status, receiver) = watch::channel(RunStatus::Running);
+        let control = Arc::<CommandControl>::default();
         self.records
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -120,6 +126,7 @@ impl CommandRuns {
                     session_id: new.session_id.clone(),
                     status: receiver,
                     finished_at: None,
+                    control: Some(Arc::clone(&control)),
                 },
             );
         self.running.send_modify(|running| {
@@ -130,6 +137,7 @@ impl CommandRuns {
                 message_text: new.message_text,
                 commands: new.commands,
                 started_at: chrono::Utc::now().timestamp_millis(),
+                cancelling: false,
             });
         });
         let run = ActiveRun {
@@ -139,6 +147,7 @@ impl CommandRuns {
             run_id: run_id.clone(),
             status,
             lock: Some(lock),
+            control,
         };
         Some((run_id, run))
     }
@@ -154,6 +163,27 @@ impl CommandRuns {
             .get(run_id)
             .filter(|record| record.session_id == session_id)
             .map(|record| record.status.clone())
+    }
+
+    /// Returns `false` for a run that is not tracked.
+    pub(super) fn cancel(&self, session_id: &str, run_id: &str) -> bool {
+        let control = {
+            let records = self.records.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(record) = records
+                .get(run_id)
+                .filter(|record| record.session_id == session_id)
+            else {
+                return false;
+            };
+            record.control.clone()
+        };
+        if control.is_some_and(|control| control.cancel()) {
+            self.running.send_if_modified(|running| {
+                let run = running.iter_mut().find(|run| run.run_id == run_id);
+                run.map(|run| run.cancelling = true).is_some()
+            });
+        }
+        true
     }
 
     /// Writes the results that the process replacing this one has to keep answering.
@@ -212,6 +242,7 @@ impl CommandRuns {
                     session_id: run.session_id,
                     status: watch::channel(run.status).1,
                     finished_at: Some(run.finished_at),
+                    control: None,
                 },
             );
         }
@@ -249,9 +280,14 @@ pub(super) struct ActiveRun {
     run_id: String,
     status: watch::Sender<RunStatus>,
     lock: Option<OwnedMutexGuard<()>>,
+    control: Arc<CommandControl>,
 }
 
 impl ActiveRun {
+    pub(super) fn control(&self) -> Arc<CommandControl> {
+        Arc::clone(&self.control)
+    }
+
     pub(super) fn finish(mut self, status: RunStatus) {
         // A client that sees the result may run the same command again at once.
         self.lock = None;
@@ -278,6 +314,7 @@ impl Drop for ActiveRun {
             .get_mut(&self.run_id)
         {
             record.finished_at = Some(chrono::Utc::now().timestamp_millis());
+            record.control = None;
         }
         // After the status, which clients ask for once the run leaves the list.
         self.running
@@ -333,6 +370,23 @@ mod tests {
             (received.exists(), written),
             (false, Value::Array(expected))
         );
+    }
+
+    #[test]
+    fn hands_over_a_cancelled_run() {
+        let directory = tempfile::tempdir().unwrap();
+        let received = directory.path().join("received.json");
+        let handed_on = directory.path().join("handed-on.json");
+        let mut run = finished_run(chrono::Utc::now().timestamp_millis());
+        run["status"] = json!({"status": "cancelled"});
+        std::fs::write(&received, json!([run]).to_string()).unwrap();
+
+        let runs = CommandRuns::default();
+        runs.restore_finished(&received);
+        runs.save_finished(&handed_on);
+
+        let written: Value = serde_json::from_slice(&std::fs::read(&handed_on).unwrap()).unwrap();
+        assert_eq!(written, json!([run]));
     }
 
     #[rstest]

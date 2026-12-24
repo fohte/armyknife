@@ -1,12 +1,14 @@
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
 
 use super::super::super::types::{Engine, Session, TmuxInfo, resolve_session_option_with};
 use super::CommandResult;
+use super::bang_commands::CommandControl;
 use super::resume::{RetryResumeError, RetryResumeOutcome};
 use crate::shared::config::Config;
 
@@ -27,6 +29,7 @@ pub(in crate::commands::agent::watch_web) trait ActionRuntime:
         cwd: &Path,
         command: &str,
         timeout: Duration,
+        control: &Arc<CommandControl>,
     ) -> Result<CommandResult>;
     fn rewind_session(
         &self,
@@ -162,8 +165,9 @@ impl ActionRuntime for LiveActionRuntime {
         cwd: &std::path::Path,
         command: &str,
         timeout: Duration,
+        control: &Arc<CommandControl>,
     ) -> Result<CommandResult> {
-        super::bang_commands::execute_command(cwd, command, timeout)
+        super::bang_commands::execute_command(cwd, command, timeout, control)
     }
 
     fn send_message(&self, session: &Session, content: &str) -> Result<Option<u32>> {

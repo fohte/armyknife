@@ -201,8 +201,10 @@ function RewindFeedbackHarness({
 
 function CommandFeedbackHarness({
   run,
+  onCancel,
 }: {
   run: () => Promise<AsyncActionOutcome>
+  onCancel?: () => void
 }) {
   const feedback = useOptionalAsyncActionFeedback()
   const startAsyncAction = useAsyncActionStarter(() => undefined)
@@ -217,6 +219,7 @@ function CommandFeedbackHarness({
             sessionTitle: 'Example session',
             command: "printf 'sample output'",
             run,
+            ...(onCancel === undefined ? {} : { onCancel }),
           })
         }}
       >
@@ -403,11 +406,81 @@ it('keeps a command in the toast while it runs and reports its success', async (
   expect(snapshot()).toEqual({
     running: {
       status: '["runningCommand"]',
-      toast: "Running commandprintf 'sample output'",
+      toast: "Running commandprintf 'sample output'Cancel",
     },
     completedStatus: '["ranCommand"]',
     completedToast: "Ran commandprintf 'sample output'",
   })
+})
+
+it.each<{
+  name: string
+  outcome: AsyncActionOutcome
+  result: string
+  later: string
+}>([
+  {
+    name: 'a cancelled run, which leaves again',
+    outcome: { status: 'cancelledCommand' },
+    result: "Cancelled commandprintf 'sample output'",
+    later: '',
+  },
+  {
+    name: 'a failure, which stays',
+    outcome: { status: 'commandFailed', exitCode: 1 },
+    result: "Command failed · exit 1printf 'sample output'Show output",
+    later: "Command failed · exit 1printf 'sample output'Show output",
+  },
+])('hides a cancellable command toast until $name', async (scenario) => {
+  vi.useFakeTimers()
+  let finishCommand: (outcome: AsyncActionOutcome) => void = () => undefined
+  const run = () =>
+    new Promise<AsyncActionOutcome>((resolve) => {
+      finishCommand = resolve
+    })
+  act(() => {
+    root?.render(
+      <AsyncActionFeedbackProvider>
+        <CommandFeedbackHarness run={run} onCancel={() => undefined} />
+      </AsyncActionFeedbackProvider>,
+    )
+  })
+  const toast = () => textContent('.async-action-toast-stack')
+  const wait = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000)
+    })
+
+  act(() => {
+    container.querySelector<HTMLButtonElement>('button')?.click()
+  })
+  const seen = [toast()]
+  document
+    .querySelector<HTMLButtonElement>('.async-action-toast-stack button')
+    ?.focus()
+  await wait()
+  // The focus of the Cancel that left stays on the stack.
+  seen.push(
+    toast(),
+    textContent('output'),
+    document.activeElement?.className ?? null,
+  )
+  await act(async () => {
+    finishCommand(scenario.outcome)
+    await Promise.resolve()
+  })
+  seen.push(toast())
+  await wait()
+  seen.push(toast())
+
+  expect(seen).toEqual([
+    "Running commandprintf 'sample output'Cancel",
+    '',
+    '["runningCommand"]',
+    'async-action-toast-stack',
+    scenario.result,
+    scenario.later,
+  ])
 })
 
 it('dismisses a successful launch toast after five seconds and keeps its Activity row', async () => {
