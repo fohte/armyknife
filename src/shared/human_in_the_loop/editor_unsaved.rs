@@ -22,7 +22,8 @@ const CANCEL_PROMPT: &[u8] = b"\x93\x02\xaanvim_input\x91\xa5<Esc>";
 /// without holding input that a write would keep.
 const UNSAVED_BUFFER_COUNT: &str = "len(filter(getbufinfo({'bufmodified':1}), {_, b -> index(['','acwrite'], getbufvar(b.bufnr,'&buftype')) >= 0}))";
 
-/// The file beside a document that records its editor's RPC address and executable.
+/// The file beside a document that records its editor's RPC address, executable,
+/// and process ID.
 pub(super) fn editor_address_path(document_path: &Path) -> PathBuf {
     path_with_suffix(document_path, ".nvim-server")
 }
@@ -33,7 +34,7 @@ pub(super) fn record_editor_address_command(document_path: &Path) -> String {
     // Absolute, because the user's config can change nvim's working directory.
     let path = std::path::absolute(&path).unwrap_or(path);
     let quoted = path.display().to_string().replace('\'', "''");
-    format!("call writefile([v:servername, v:progpath], '{quoted}')")
+    format!("call writefile([v:servername, v:progpath, getpid()], '{quoted}')")
 }
 
 /// Whether the review editor of `document_path` holds input that ending the
@@ -45,6 +46,7 @@ pub(crate) fn editor_has_unsaved_input(document_path: &Path) -> bool {
         document_path,
         |command| crate::infra::process::run_with_timeout(command, QUERY_TIMEOUT),
         |address| UnixStream::connect(address),
+        crate::infra::process::is_process_alive,
     )
 }
 
@@ -52,6 +54,7 @@ fn has_unsaved_input_with<S: Write>(
     document_path: &Path,
     mut run: impl FnMut(Command) -> io::Result<Output>,
     mut connect: impl FnMut(&str) -> io::Result<S>,
+    is_alive: impl FnOnce(u32) -> bool,
 ) -> bool {
     let recorded = match fs::read_to_string(editor_address_path(document_path)) {
         Ok(recorded) => recorded,
@@ -66,6 +69,7 @@ fn has_unsaved_input_with<S: Write>(
     let (Some(address), Some(program)) = (lines.next(), lines.next()) else {
         return false;
     };
+    let pid = lines.next().and_then(|line| line.parse::<u32>().ok());
     let mut query = || -> io::Result<u32> {
         let mut command = crate::infra::process::new_command(program);
         command.args(["--server", address, "--remote-expr", UNSAVED_BUFFER_COUNT]);
@@ -97,13 +101,14 @@ fn has_unsaved_input_with<S: Write>(
         Err(error) => error,
     };
     // nvim exits with the same status when it is gone and when the evaluation
-    // fails, so only the socket tells them apart.
+    // fails. A refused connection does not prove it is gone either: macOS also
+    // refuses once the backlog of a hung nvim is full.
     let editor_is_gone = connect(address).is_err_and(|error| {
         matches!(
             error.kind(),
             io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
         )
-    });
+    }) && !pid.is_some_and(is_alive);
     if editor_is_gone {
         return false;
     }
@@ -237,6 +242,7 @@ mod tests {
                     socket,
                 }),
             },
+            |_| panic!("no process ID is recorded"),
         );
 
         assert_eq!(
@@ -254,6 +260,37 @@ mod tests {
     }
 
     #[rstest]
+    #[case::hung_and_refusing(timed_out(), io::ErrorKind::ConnectionRefused, true)]
+    #[case::running_without_a_socket(exit_with(2, ""), io::ErrorKind::NotFound, true)]
+    #[case::exited(exit_with(2, ""), io::ErrorKind::ConnectionRefused, false)]
+    fn treats_a_refusing_editor_as_gone_only_after_its_process_exits(
+        draft: Draft,
+        #[case] answer: io::Result<Output>,
+        #[case] refusal: io::ErrorKind,
+        #[case] alive: bool,
+    ) {
+        draft.record_editor(indoc! {"
+            /run/nvim.sock
+            /opt/nvim/bin/nvim
+            4242
+        "});
+        let mut answer = Some(answer);
+        let mut checked = None;
+
+        let unsaved = has_unsaved_input_with(
+            &draft.path,
+            |_| answer.take().expect("no further query should be made"),
+            |_| -> io::Result<io::Sink> { Err(refusal.into()) },
+            |pid| {
+                checked = Some(pid);
+                alive
+            },
+        );
+
+        assert_eq!((unsaved, checked), (alive, Some(4242)));
+    }
+
+    #[rstest]
     #[case::no_address_file(None)]
     #[case::address_file_being_written(Some("/run/nvim.sock\n"))]
     fn finds_nothing_unsaved_without_a_recorded_editor(
@@ -268,6 +305,7 @@ mod tests {
             &draft.path,
             |_| panic!("no editor should be queried"),
             |_| -> io::Result<io::Sink> { panic!("no socket should be opened") },
+            |_| panic!("no process should be checked"),
         ));
     }
 
@@ -280,6 +318,7 @@ mod tests {
             &draft.path,
             |_| panic!("no editor should be queried"),
             |_| -> io::Result<io::Sink> { panic!("no socket should be opened") },
+            |_| panic!("no process should be checked"),
         ));
     }
 
@@ -298,6 +337,7 @@ mod tests {
                 exit_with(0, "0")
             },
             |_| Ok(io::sink()),
+            |_| panic!("no process should be checked"),
         );
 
         assert_eq!(
@@ -317,7 +357,7 @@ mod tests {
     fn quotes_the_address_path_for_nvim() {
         assert_eq!(
             record_editor_address_command(Path::new("/tmp/it's/draft.md")),
-            "call writefile([v:servername, v:progpath], '/tmp/it''s/draft.md.nvim-server')"
+            "call writefile([v:servername, v:progpath, getpid()], '/tmp/it''s/draft.md.nvim-server')"
         );
     }
 }
