@@ -68,11 +68,12 @@ pub(crate) enum ReviewDocumentPushScope {
     IssueBody { path: PathBuf },
 }
 
+/// Returns the URL of the posted comment, or of the issue.
 pub(crate) async fn push_review_document(
     issue_number: u64,
     repo: String,
     scope: ReviewDocumentPushScope,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<String> {
     let args = PushArgs {
         target: issue_number.to_string(),
         repo: Some(repo),
@@ -143,7 +144,8 @@ async fn run_update(args: &PushArgs, issue_number: u64) -> anyhow::Result<()> {
         repo: args.repo.clone(),
     };
     let (ctx, client) = IssueContext::from_args(&issue_args).await?;
-    run_with_context(args, &ctx, client, None).await
+    run_with_context(args, &ctx, client, None).await?;
+    Ok(())
 }
 
 /// Internal implementation that accepts a client and storage for testability.
@@ -174,7 +176,8 @@ pub(super) async fn run_with_client_and_storage(
         storage: storage.clone(),
         current_user: current_user.to_string(),
     };
-    run_with_context(args, &ctx, client, None).await
+    run_with_context(args, &ctx, client, None).await?;
+    Ok(())
 }
 
 async fn run_with_context(
@@ -182,7 +185,7 @@ async fn run_with_context(
     ctx: &IssueContext,
     client: &GitHubClient,
     scope: Option<ReviewDocumentPushScope>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<String> {
     let remote = ctx.fetch_remote(client).await?;
     let mut local = ctx.load_local()?;
     if let Some(ReviewDocumentPushScope::Comment { path }) = &scope {
@@ -367,6 +370,10 @@ async fn run_with_context(
         ctx.storage.save_base_issue(&frontmatter, body)?;
     }
 
+    let mut url = format!(
+        "https://github.com/{}/{}/issues/{}",
+        ctx.owner, ctx.repo_name, ctx.issue_number
+    );
     let should_reconcile_comment_attempts =
         matches!(scope, Some(ReviewDocumentPushScope::Comment { .. }))
             || (scope.is_none() && !has_changes && !recovered_comments.is_empty());
@@ -375,7 +382,7 @@ async fn run_with_context(
             Some(ReviewDocumentPushScope::Comment { path }) => Some(path.as_path()),
             _ => None,
         };
-        comment_attempt::reconcile(
+        let comment_url = comment_attempt::reconcile(
             ctx,
             client,
             &local,
@@ -384,6 +391,7 @@ async fn run_with_context(
             selected_path,
         )
         .await?;
+        url = comment_url.unwrap_or(url);
     }
 
     if scope.is_none()
@@ -406,7 +414,7 @@ async fn run_with_context(
     // Show result
     print_result(args.dry_run, has_changes);
 
-    Ok(())
+    Ok(url)
 }
 
 fn paths_match(left: &std::path::Path, right: &std::path::Path) -> bool {

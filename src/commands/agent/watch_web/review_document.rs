@@ -508,7 +508,9 @@ mod tests {
     use tower::ServiceExt;
 
     use crate::commands::agent::types::{Engine, Session, SessionStatus};
-    use crate::shared::human_in_the_loop::{ApprovalManager, LockGuard};
+    use crate::shared::human_in_the_loop::{
+        ApprovalManager, LockGuard, ReviewDocumentActionOutcome,
+    };
 
     use super::metadata::{ReviewDocumentKind, ReviewDocumentTarget};
     use super::pull_request_number::{PullRequestNumberLookup, no_pull_request_number_lookup};
@@ -1841,7 +1843,7 @@ mod tests {
                         release.notified().await;
                         Err(anyhow::anyhow!("Temporary submission failure"))
                     } else {
-                        Ok("Pull request replies posted.".to_owned())
+                        Ok(fixture_outcome("Pull request replies posted."))
                     }
                 })
             }),
@@ -1995,11 +1997,13 @@ mod tests {
                 serde_json::json!({
                     "success": true,
                     "revision": current_revision(&document_path),
+                    "url": FIXTURE_URL,
                 }),
                 StatusCode::OK,
                 serde_json::json!({
                     "success": true,
                     "revision": current_revision(&document_path),
+                    "url": FIXTURE_URL,
                 }),
                 2,
             ),
@@ -2103,7 +2107,7 @@ mod tests {
             roots,
             Arc::new(move |_, _| {
                 let result_message = executor_result_message.clone();
-                Box::pin(async move { Ok(result_message) })
+                Box::pin(async move { Ok(fixture_outcome(&result_message)) })
             }),
         );
         let finish_fifo = finish_request_fifo_path(&document_path);
@@ -2181,6 +2185,7 @@ mod tests {
                 serde_json::json!({
                     "success": true,
                     "revision": current_revision(&document_path),
+                    "url": FIXTURE_URL,
                 }),
                 Some(ReviewDocumentActionResult::new(
                     action,
@@ -2191,6 +2196,15 @@ mod tests {
                 )),
             ),
         );
+    }
+
+    const FIXTURE_URL: &str = "https://example.invalid/posted";
+
+    fn fixture_outcome(message: &str) -> ReviewDocumentActionOutcome {
+        ReviewDocumentActionOutcome {
+            message: message.to_owned(),
+            url: FIXTURE_URL.to_owned(),
+        }
     }
 
     #[cfg(unix)]
@@ -2358,7 +2372,7 @@ mod tests {
                         if execution == 0 {
                             Err(anyhow::anyhow!("Fixture failure."))
                         } else {
-                            Ok("Issue comment posted.".to_owned())
+                            Ok(fixture_outcome("Issue comment posted."))
                         }
                     });
                 Box::pin(async move { result })
@@ -2372,8 +2386,9 @@ mod tests {
             "success": error.is_none(),
             "revision": review_document_revision(SAVED_COMMENT.as_bytes()),
         });
-        if let Some(error) = error {
-            body["error"] = error.into();
+        match error {
+            Some(error) => body["error"] = error.into(),
+            None => body["url"] = FIXTURE_URL.into(),
         }
         (StatusCode::OK, body)
     }
@@ -2492,7 +2507,7 @@ mod tests {
                     .lock()
                     .expect("session ID spy mutex")
                     .push(session_id);
-                Box::pin(async { Ok("https://example.invalid/pull/42".to_owned()) })
+                Box::pin(async { Ok(fixture_outcome("https://example.invalid/pull/42")) })
             }),
         );
 
@@ -2509,6 +2524,7 @@ mod tests {
                     serde_json::json!({
                         "success": true,
                         "revision": current_revision(&document_path),
+                        "url": FIXTURE_URL,
                     }),
                 ),
                 vec!["fixture-session".to_owned()],
@@ -2536,7 +2552,7 @@ mod tests {
                             crate::commands::ai::pr_draft::ExpectedPullRequestTargetMismatch,
                         ))
                     } else {
-                        Ok("https://example.invalid/pull/42".to_owned())
+                        Ok(fixture_outcome("https://example.invalid/pull/42"))
                     }
                 })
             }),
@@ -2569,6 +2585,7 @@ mod tests {
                     serde_json::json!({
                         "success": true,
                         "revision": current_revision(&document_path),
+                        "url": FIXTURE_URL,
                     }),
                 ),
                 2,
@@ -2741,7 +2758,7 @@ mod tests {
                     .expect("approved document state should be writable") = Some(approved_document);
                 std::fs::remove_file(&executor_path)
                     .expect("successful comment action should remove the local draft");
-                Box::pin(async { Ok("Issue comment posted.".to_owned()) })
+                Box::pin(async { Ok(fixture_outcome("Issue comment posted.")) })
             }),
         );
         let request = Request::post("/sessions/fixture-session/review-document/action")
@@ -2836,6 +2853,7 @@ mod tests {
         let expected_response_json = serde_json::json!({
             "success": true,
             "revision": expected_revision,
+            "url": FIXTURE_URL,
         });
         let expected_output = indoc! {"
             Watch-web issue comment succeeded: Issue comment posted.

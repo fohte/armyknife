@@ -41,6 +41,14 @@ impl ReviewDocumentAction {
     }
 }
 
+/// What a successful review document action reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReviewDocumentActionOutcome {
+    pub(crate) message: String,
+    /// Where the action posted to on GitHub.
+    pub(crate) url: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ReviewDocumentActionResult {
     pub(crate) action: ReviewDocumentAction,
