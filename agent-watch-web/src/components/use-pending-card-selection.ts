@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 
-import { isLater, type PendingItem } from '#components/pending-cards-model'
+import {
+  isLater,
+  type PendingItem,
+  senderOf,
+} from '#components/pending-cards-model'
 
 // null: closed. A null key: the titles.
 export type PendingView = { key: string | null } | null
 
-type Listed = { key: string; later: boolean }
+type Listed = { key: string; senderId: string; later: boolean }
 
 // What opens in place of an item that left the list, preferring one that is
 // waiting, or put off, as it was.
@@ -18,9 +22,14 @@ function successorOf(
   const removed = before[index]
   if (removed === undefined) return null
   const sameKind = now.filter((item) => item.later === removed.later)
-  const next = before
-    .slice(index + 1)
-    .find((item) => sameKind.some((other) => other.key === item.key))
+  const after = before.slice(index + 1)
+  const ofSender = (item: Listed) => item.senderId === removed.senderId
+  // The rest of the same session comes first, even what is listed above.
+  const next = [
+    ...after.filter(ofSender),
+    ...before.slice(0, index).filter(ofSender),
+    ...after,
+  ].find((item) => sameKind.some((other) => other.key === item.key))
   // After the last put-off item comes what waits. Not the other way round, as
   // answering the last waiting item closes.
   const fallback = sameKind[0] ?? (removed.later ? now[0] : undefined)
@@ -38,7 +47,11 @@ export function usePendingCardSelection({
   defaultView: PendingView
 }) {
   const [view, setView] = useState<PendingView>(defaultView)
-  const listed = items.map((item) => ({ key: item.key, later: isLater(item) }))
+  const listed = items.map((item) => ({
+    key: item.key,
+    senderId: senderOf(item).id,
+    later: isLater(item),
+  }))
   const previousListed = useRef<Listed[]>([])
   const previousWaiting = useRef<string[]>([])
 

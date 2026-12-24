@@ -186,6 +186,19 @@ it.each([
     ],
   },
   {
+    name: 'a review after an older card of the same session',
+    sessions: [
+      sessionWaitingForCritReview(childA.sessionId, {
+        ancestorSessionIds: [session.id],
+        title: childA.sessionTitle,
+      }),
+    ],
+    cards: [todo(childA, 'Older than the review', 1)],
+    expected: [
+      [`${childA.sessionTitle}|↗`, 'Older than the review', 'crit のレビュー'],
+    ],
+  },
+  {
     name: 'no heading for own items alone',
     sessions: [],
     cards: [todo(own, 'First', 1), todo(own, 'Second', 2)],
@@ -304,33 +317,58 @@ it('opens the rest of a session before the next one', () => {
 const a1 = todo(childA, 'A first', 1)
 const a2Later = todo(childA, 'A later', 2, true)
 const b1 = todo(childB, 'B first', 3)
+const ownFirst = todo(own, 'Own first', 4)
+const ownSecond = todo(own, 'Own second', 5)
+const aPutOff = todo(childA, 'A put off', 1, true)
+const aPutOffToo = todo(childA, 'A put off too', 2, true)
+const bPutOff = todo(childB, 'B put off', 3, true)
 
 it.each([
   {
     name: 'the next waiting item, past a later one',
+    cards: [a1, a2Later, b1],
     selected: 'A first',
     remaining: [a2Later, b1],
     expected: 'B first',
   },
   {
     name: 'the first waiting item when none follows',
+    cards: [a1, a2Later, b1],
     selected: 'B first',
     remaining: [a1, a2Later],
     expected: 'A first',
   },
   {
     name: 'nothing once only a later one is left',
+    cards: [a1, a2Later, b1],
     selected: 'A first',
     remaining: [a2Later],
     expected: undefined,
   },
-])('opens $name after an answer', async ({ selected, remaining, expected }) => {
-  render({ cards: [a1, a2Later, b1] })
-  await click(`[aria-label^="To-do ${selected}"]`)
-  render({ cards: remaining })
+  {
+    name: 'an earlier item of the same session before the next session',
+    cards: [ownFirst, ownSecond, b1],
+    selected: 'Own second',
+    remaining: [ownFirst, b1],
+    expected: 'Own first',
+  },
+  {
+    name: 'an earlier later item of the same session before the next session',
+    cards: [aPutOff, aPutOffToo, bPutOff],
+    selected: 'A put off too',
+    remaining: [aPutOff, bPutOff],
+    expected: 'A put off',
+  },
+])(
+  'opens $name after an answer',
+  async ({ cards, selected, remaining, expected }) => {
+    render({ cards })
+    await click(`[aria-label^="To-do ${selected}"]`)
+    render({ cards: remaining })
 
-  expect(openedTitle()).toBe(expected)
-})
+    expect(openedTitle()).toBe(expected)
+  },
+)
 
 it.each([
   {
