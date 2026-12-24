@@ -1292,9 +1292,71 @@ it.each([
     },
     expected: [
       '',
-      'Background tasks (1)',
+      'Subagents (1)',
       '·',
       'Survey the sample retry rules · 2m 30s',
+      '▸',
+    ],
+  },
+  {
+    name: 'only a subagent between turns on a phone',
+    props: {
+      kind: 'background-tasks' as const,
+      backgroundTasks: subagentOnly,
+      restartPending: true,
+      isMobile: true,
+    },
+    expected: [
+      '',
+      'Subagents (1)',
+      '·',
+      'Survey the sample retry rules · 2m 30s',
+      '▸',
+    ],
+  },
+  {
+    name: 'only a subagent between turns without a pending restart',
+    props: {
+      kind: 'background-tasks' as const,
+      backgroundTasks: subagentOnly,
+      restartPending: false,
+    },
+    expected: [
+      '',
+      'Subagents (1)',
+      '·',
+      'Survey the sample retry rules · 2m 30s',
+      '▸',
+    ],
+  },
+  {
+    name: 'only a subagent between turns on a phone without a pending restart',
+    props: {
+      kind: 'background-tasks' as const,
+      backgroundTasks: subagentOnly,
+      restartPending: false,
+      isMobile: true,
+    },
+    expected: [
+      '',
+      'Subagents (1)',
+      '·',
+      'Survey the sample retry rules · 2m 30s',
+      '▸',
+    ],
+  },
+  {
+    name: 'mixed work between turns without a pending restart',
+    props: {
+      kind: 'background-tasks' as const,
+      backgroundTasks: runningWork,
+      restartPending: false,
+    },
+    expected: [
+      '',
+      'Background tasks (3)',
+      '·',
+      'Rebuild the sample index · 2m 8s',
       '▸',
     ],
   },
