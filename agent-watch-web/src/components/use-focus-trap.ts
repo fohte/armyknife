@@ -1,7 +1,7 @@
 import { type RefObject, useEffect } from 'react'
 
 const FOCUSABLE_SELECTOR =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), iframe:not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])'
+  'a[href], button, input, select, textarea, iframe, [tabindex]'
 
 // Containers of the active traps, the one activated last at the end. Only that
 // one acts, so that a dialog opened over another does not fight it for focus.
@@ -27,16 +27,23 @@ export function useFocusTrap<T extends HTMLElement>({
     // Before the initial focus, so that the trap underneath lets it happen.
     activeContainers.push(container)
     // A modal dialog, such as the full view of a file, makes what is outside it
-    // inert without being a trap.
+    // inert without being a trap. The Activity dialog is marked, as it covers
+    // every trap without being one either.
     const isOnTop = () =>
       activeContainers.at(-1) === container &&
-      [...document.querySelectorAll('dialog:modal')].every((dialog) =>
-        dialog.contains(container),
-      )
+      [
+        ...document.querySelectorAll('dialog:modal, [data-covers-focus-traps]'),
+      ].every((dialog) => dialog.contains(container))
     const getFocusableElements = () =>
       Array.from(
         container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
-      ).filter((element) => element.getClientRects().length > 0)
+      ).filter(
+        (element) =>
+          // Tab skips these, so they must not count as an end of the loop.
+          !element.matches(':disabled') &&
+          element.getAttribute('tabindex') !== '-1' &&
+          element.getClientRects().length > 0,
+      )
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Tab' || !isOnTop()) return
       const focusableElements = getFocusableElements()
