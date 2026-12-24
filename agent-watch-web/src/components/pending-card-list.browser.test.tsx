@@ -107,7 +107,6 @@ function render(
   })
 }
 
-// The text of each heading and row, per group.
 function renderedGroups() {
   return Array.from(
     document.querySelectorAll('.pending-cards-group'),
@@ -247,7 +246,7 @@ it.each([
           Math.round(row.bottom) <= Math.round(list.bottom),
       }
     }
-    // Puts the row right under the heading, inside the list.
+    // Scrolls the row to the top of the list, behind the stuck heading.
     find('.pending-cards-list').scrollTop +=
       find(rowSelector).getBoundingClientRect().top -
       find('.pending-cards-list').getBoundingClientRect().top
