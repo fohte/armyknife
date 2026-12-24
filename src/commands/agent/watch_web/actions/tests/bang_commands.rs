@@ -1035,11 +1035,23 @@ async fn command_of_an_ended_session_can_be_cancelled(action_context: ActionCont
 }
 
 #[rstest]
+#[case::unknown_run("sample-session", Some("unknown-run"))]
+#[case::run_of_another_session("other-session", None)]
 #[tokio::test]
-async fn cancelling_an_untracked_run_is_not_found(action_context: ActionContext) {
+async fn cancelling_an_untracked_run_is_not_found(
+    #[case] session_id: &str,
+    #[case] run_id: Option<&str>,
+    action_context: ActionContext,
+) {
+    save_command_session(&action_context, "Run `! printf safe` now.");
+    let router = action_context.router();
+    let uri = start_command(&router, printf_safe_request()).await;
+    let started_run_id = uri.rsplit('/').next().unwrap();
+    let run_id = run_id.unwrap_or(started_run_id);
+
     let response = cancel_run(
-        &action_context.router(),
-        "/sessions/sample-session/commands/runs/unknown-run",
+        &router,
+        &format!("/sessions/{session_id}/commands/runs/{run_id}"),
     )
     .await;
 

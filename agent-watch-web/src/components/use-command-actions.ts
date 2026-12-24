@@ -15,7 +15,11 @@ import {
   executeCommands,
   followCommandRun,
 } from '#command-execution'
-import { createCommandRunTracker, type RunningCommand } from '#command-runs'
+import {
+  type CommandRunTracker,
+  createCommandRunTracker,
+  type RunningCommand,
+} from '#command-runs'
 import type {
   CommandOutputRefresh,
   CommandOutputStart,
@@ -89,6 +93,24 @@ const failedOutcome = (error: Error): AsyncActionOutcome => ({
   error: error.message,
 })
 
+// The Cancel of one record. A retry is a new run with its own cancellation.
+function cancellableRuns(tracker: CommandRunTracker, sessionId: string) {
+  let current: ReturnType<typeof createCommandCancel> | undefined
+  return {
+    cancel: () => current?.cancel(),
+    run: async <T>(
+      onChange: (cancelling: boolean) => void,
+      body: (started: (runId: string) => void) => PromiseLike<T>,
+    ) => {
+      const cancel = createCommandCancel(tracker, sessionId, onChange)
+      current = cancel
+      const result = await body(cancel.started)
+      cancel.ended()
+      return result
+    },
+  }
+}
+
 export function useCommandActions() {
   const { run } = useSessionOperations()
   const startAsyncAction = useAsyncActionStarter(() => undefined)
@@ -118,34 +140,28 @@ export function useCommandActions() {
   ) => {
     const { sessionId, sessionTitle, messageText, commands } = request
     const outputStartIndex = onCommandStarted?.() ?? null
-    let cancel: ReturnType<typeof createCommandCancel> | undefined
+    // Without the provider no record shows the outcome, so a long run may be
+    // left unresolved.
+    const tracker = commandRuns ?? createCommandRunTracker()
+    const cancellable = cancellableRuns(tracker, sessionId)
     startAsyncAction({
       kind: 'command',
       sessionId,
       sessionTitle,
       command: commandLabel(commands),
       commandMessageText: messageText,
-      onCancel: () => cancel?.cancel(),
+      onCancel: cancellable.cancel,
       run: async (setCancelling) => {
-        // Without the provider no record shows the outcome, so a long run may
-        // be left unresolved.
-        const tracker = commandRuns ?? createCommandRunTracker()
-        const current = createCommandCancel(tracker, sessionId, setCancelling)
-        cancel = current
-        const outcome = await executeCommands(
-          run,
-          tracker,
-          request,
-          current.started,
-        ).match(
-          async (response) =>
-            finishedOutcome(
-              response,
-              (await onCommandExecuted?.(commands, outputStartIndex)) ?? null,
-            ),
-          failedOutcome,
+        const outcome = await cancellable.run(setCancelling, (started) =>
+          executeCommands(run, tracker, request, started).match(
+            async (response) =>
+              finishedOutcome(
+                response,
+                (await onCommandExecuted?.(commands, outputStartIndex)) ?? null,
+              ),
+            failedOutcome,
+          ),
         )
-        current.ended()
         onFinished?.(outcome)
         return outcome
       },
@@ -158,7 +174,7 @@ export function useCommandActions() {
       if (commandRuns === undefined) return
       const { sessionId, sessionTitle, messageText, commands } = running
       let listedRunId: string | null = running.runId
-      let cancel: ReturnType<typeof createCommandCancel> | undefined
+      const cancellable = cancellableRuns(commandRuns, sessionId)
       startAsyncAction({
         kind: 'command',
         sessionId,
@@ -167,29 +183,22 @@ export function useCommandActions() {
         commandMessageText: messageText,
         createdAt: running.startedAt,
         showToast: false,
-        onCancel: () => cancel?.cancel(),
-        run: async (setCancelling) => {
-          const runId = listedRunId
-          listedRunId = null
-          const current = createCommandCancel(
-            commandRuns,
-            sessionId,
-            setCancelling,
-          )
-          cancel = current
-          if (runId !== null) current.started(runId)
-          const execution =
-            // A retry runs the commands again.
-            runId === null
-              ? executeCommands(run, commandRuns, running, current.started)
-              : followCommandRun(commandRuns, sessionId, runId)
-          const outcome = await execution.match(
-            (response) => finishedOutcome(response),
-            failedOutcome,
-          )
-          current.ended()
-          return outcome
-        },
+        onCancel: cancellable.cancel,
+        run: (setCancelling) =>
+          cancellable.run(setCancelling, (started) => {
+            const runId = listedRunId
+            listedRunId = null
+            if (runId !== null) started(runId)
+            const execution =
+              // A retry runs the commands again.
+              runId === null
+                ? executeCommands(run, commandRuns, running, started)
+                : followCommandRun(commandRuns, sessionId, runId)
+            return execution.match(
+              (response) => finishedOutcome(response),
+              failedOutcome,
+            )
+          }),
       })
     },
     [commandRuns, run, startAsyncAction],

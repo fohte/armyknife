@@ -219,7 +219,8 @@ type StartAsyncActionBaseOptions = {
   run: (
     setCancelling: (cancelling: boolean) => void,
   ) => Promise<AsyncActionOutcome>
-  // What Cancel does while the command runs.
+  // Passing it also lets the toast leave while the action runs, and come back
+  // with the result.
   onCancel?: () => void
   onRetry?: (retry: () => void, actionId: number) => void
   onCloseKeepWorktree?: () => void
@@ -264,6 +265,10 @@ export function isAsyncActionFailureStatus(status: AsyncActionStatus) {
     status === 'cancelAllRestartsFailed' ||
     status === 'workTypeFailed'
   )
+}
+
+export function hasShowOutputButton(status: AsyncActionStatus) {
+  return status === 'commandFailed' || status === 'commandTimedOut'
 }
 
 export function isAsyncActionRunningStatus(status: AsyncActionStatus) {

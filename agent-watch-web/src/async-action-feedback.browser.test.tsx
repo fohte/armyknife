@@ -437,8 +437,16 @@ it('hides a cancellable command toast while it runs and shows the result again',
     container.querySelector<HTMLButtonElement>('button')?.click()
   })
   const seen = [toast()]
+  document
+    .querySelector<HTMLButtonElement>('.async-action-toast-stack button')
+    ?.focus()
   await wait()
-  seen.push(toast(), textContent('output'))
+  // The focus of the Cancel that left stays on the stack.
+  seen.push(
+    toast(),
+    textContent('output'),
+    document.activeElement?.className ?? null,
+  )
   await act(async () => {
     finishCommand({ status: 'cancelledCommand' })
     await Promise.resolve()
@@ -451,6 +459,7 @@ it('hides a cancellable command toast while it runs and shows the result again',
     "Running commandprintf 'sample output'Cancel",
     '',
     '["runningCommand"]',
+    'async-action-toast-stack',
     "Cancelled commandprintf 'sample output'",
     '',
   ])

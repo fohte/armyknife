@@ -1,6 +1,9 @@
 import '#components/async-action-item.css'
 
-import type { AsyncActionStatus } from '#async-action-model'
+import {
+  type AsyncActionStatus,
+  hasShowOutputButton,
+} from '#async-action-model'
 import { keepFocusOnRemoval } from '#components/keep-focus-on-removal'
 
 type AsyncActionCommandControlsProps = {
@@ -24,7 +27,7 @@ export function AsyncActionCommandControls({
       </div>
     )
   }
-  return status === 'commandFailed' || status === 'commandTimedOut' ? (
+  return hasShowOutputButton(status) ? (
     <div className="async-action-controls async-action-controls--command-output">
       <button type="button" onClick={onShowOutput}>
         Show output

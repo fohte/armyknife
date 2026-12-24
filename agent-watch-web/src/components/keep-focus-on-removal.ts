@@ -1,6 +1,7 @@
 /**
  * Ref of a button that leaves while it may have the focus. The focus then goes
- * to another button of the same item, or else to what holds the item.
+ * to another button of the same item, or else to the item's nearest ancestor
+ * with `tabindex="-1"`. An item is an element matching the selector below.
  */
 export function keepFocusOnRemoval(button: HTMLButtonElement | null) {
   if (button === null) return undefined

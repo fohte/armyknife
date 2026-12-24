@@ -168,6 +168,7 @@ export function createCommandCancel(
       isRecord,
     )
     if (sent.isOk()) return
+    console.warn('Failed to cancel the command', sent.error)
     pressed = false
     report()
   }

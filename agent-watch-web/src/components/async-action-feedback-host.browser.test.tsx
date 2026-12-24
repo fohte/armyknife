@@ -44,15 +44,17 @@ const phoneActivityActions: AsyncAction[] = [
 function ActivityHarness({
   actions,
   calls,
+  toastIds = [],
 }: {
   actions: readonly AsyncAction[]
   calls: string[]
+  toastIds?: number[]
 }) {
   const [activityOpen, setActivityOpen] = useState(true)
   return (
     <AsyncActionFeedbackHost
       actions={actions}
-      toastIds={[]}
+      toastIds={toastIds}
       activityOpen={activityOpen}
       toastBottomOffset={null}
       selectedActionId={actions[0]?.id ?? null}
@@ -60,7 +62,9 @@ function ActivityHarness({
         calls.push('retry')
       }}
       dismissToast={() => undefined}
-      cancel={() => undefined}
+      cancel={(id) => {
+        calls.push(`cancel ${String(id)}`)
+      }}
       clearFinished={() => undefined}
       openActivity={() => undefined}
       closeActivity={() => {
@@ -213,6 +217,43 @@ it('closes Activity before opening discard and review-again dialogs', () => {
     discardActivityOpen: false,
     reviewActivityOpen: false,
   })
+})
+
+it('cancels a running command from its toast and its Activity row', () => {
+  const action: AsyncAction = {
+    id: 11,
+    sessionId: 'example-session',
+    sessionTitle: 'Example session',
+    kind: 'command',
+    command: "printf 'sample output'",
+    status: 'runningCommand',
+    createdAt: 1_800_000_000_004,
+  }
+  const calls: string[] = []
+  container = document.createElement('div')
+  document.body.append(container)
+  root = createRoot(container)
+  act(() => {
+    root?.render(
+      <ActivityHarness
+        actions={[action]}
+        calls={calls}
+        toastIds={[action.id]}
+      />,
+    )
+  })
+
+  for (const list of ['toast-stack', 'activity-list']) {
+    act(() => {
+      container
+        .querySelector<HTMLButtonElement>(
+          `.async-action-${list} .async-action-controls--cancel button`,
+        )
+        ?.click()
+    })
+  }
+
+  expect(calls).toEqual(['cancel 11', 'cancel 11'])
 })
 
 it('shows command output as the only command failure action', () => {
