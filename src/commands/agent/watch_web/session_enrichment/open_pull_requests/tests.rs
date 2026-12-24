@@ -145,15 +145,55 @@ async fn every_key_gets_the_new_state_and_screens_hear_only_of_changes(
     );
 }
 
+#[rstest]
+#[case::invalidated_before_the_refresh(PrState::Open, true)]
+#[case::only_one_key_left_open(PrState::Merged, false)]
+#[tokio::test]
+async fn a_refresh_brings_every_key_up_to_date(
+    #[case] number_state: PrState,
+    #[case] invalidate: bool,
+) {
+    let fetcher: PullRequestFetcher =
+        Arc::new(|_, _| Box::pin(async { Ok(cached(&[(number_key(11), 11, PrState::Merged)])) }));
+    let cache = cache(EnrichmentUpdates::new(), fetcher);
+    seed(
+        &cache,
+        cached(&[
+            (number_key(11), 11, number_state),
+            (branch_key("feature/example"), 11, PrState::Open),
+        ]),
+    )
+    .await;
+    if invalidate {
+        cache
+            .invalidate_pull_request("example-owner", "example-repository", 11)
+            .await;
+    }
+
+    cache
+        .refresh_open_pull_requests(&[creator("session-a", &[11])])
+        .await;
+
+    assert_eq!(
+        value(&cache).await,
+        cached(&[
+            (number_key(11), 11, PrState::Merged),
+            (branch_key("feature/example"), 11, PrState::Merged),
+        ]),
+    );
+}
+
 #[derive(Clone, Copy)]
 enum Failure {
     Error,
     Timeout,
+    NotFound,
 }
 
 #[rstest]
 #[case::error(Failure::Error)]
 #[case::timeout(Failure::Timeout)]
+#[case::not_found(Failure::NotFound)]
 #[tokio::test(start_paused = true)]
 async fn a_failed_refresh_keeps_the_value_and_is_retried(#[case] failure: Failure) {
     let calls = Arc::new(AtomicUsize::new(0));
@@ -163,6 +203,7 @@ async fn a_failed_refresh_keeps_the_value_and_is_retried(#[case] failure: Failur
             match (call, failure) {
                 (0, Failure::Error) => Err("sample failure".to_string()),
                 (0, Failure::Timeout) => std::future::pending().await,
+                (0, Failure::NotFound) => Ok(HashMap::from([(number_key(11), None)])),
                 _ => Ok(cached(&[(number_key(11), 11, PrState::Merged)])),
             }
         })
