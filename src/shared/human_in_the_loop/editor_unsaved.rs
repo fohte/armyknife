@@ -39,7 +39,7 @@ pub(super) fn record_editor_address_command(document_path: &Path) -> String {
 
 /// Whether the review editor of `document_path` holds input that ending the
 /// review would discard. An editor that was never recorded or has already
-/// exited holds none; one that is reachable but does not answer is assumed to.
+/// exited holds none; any other that does not answer is assumed to.
 /// An editor that times out is sent `<Esc>` and asked once more.
 pub(crate) fn editor_has_unsaved_input(document_path: &Path) -> bool {
     has_unsaved_input_with(
