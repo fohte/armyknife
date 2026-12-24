@@ -111,6 +111,25 @@ export function useLaterSessionActions({
     setLaterSubmissionPending(false)
   }, [])
 
+  const returnToInbox = useCallback(
+    (movedSessionId: string) => {
+      setLaterExpanded(false)
+      navigate(
+        (current) => ({
+          ...current,
+          selectedId:
+            navigableSessions.find(
+              (session) =>
+                session.id !== movedSessionId && session.category !== 'later',
+            )?.id ?? null,
+          conversationOpen: false,
+        }),
+        'push',
+      )
+    },
+    [navigableSessions, navigate, setLaterExpanded],
+  )
+
   const submitLater = useCallback(
     (sessionId: string, preset: LaterPreset) => {
       const expectedDeadline = laterTimes?.[preset].deadline
@@ -126,22 +145,7 @@ export function useLaterSessionActions({
           () => {
             finishLaterMutation()
             closeLater()
-            if (isMobile) {
-              setLaterExpanded(false)
-              navigate(
-                (current) => ({
-                  ...current,
-                  selectedId:
-                    navigableSessions.find(
-                      (session) =>
-                        session.id !== sessionId &&
-                        session.category !== 'later',
-                    )?.id ?? null,
-                  conversationOpen: false,
-                }),
-                'push',
-              )
-            }
+            if (isMobile) returnToInbox(sessionId)
             setError(null)
           },
           () => {
@@ -158,12 +162,10 @@ export function useLaterSessionActions({
       finishLaterMutation,
       isMobile,
       laterTimes,
-      navigableSessions,
-      navigate,
       openLater,
+      returnToInbox,
       runSessionOperation,
       setError,
-      setLaterExpanded,
     ],
   )
 
@@ -217,22 +219,7 @@ export function useLaterSessionActions({
           () => {
             finishLaterMutation()
             closeLater()
-            if (isMobile) {
-              setLaterExpanded(false)
-              navigate(
-                (current) => ({
-                  ...current,
-                  selectedId:
-                    navigableSessions.find(
-                      (session) =>
-                        session.id !== laterSessionId &&
-                        session.category !== 'later',
-                    )?.id ?? null,
-                  conversationOpen: false,
-                }),
-                'push',
-              )
-            }
+            if (isMobile) returnToInbox(laterSessionId)
             setError(null)
           },
           () => {
@@ -249,11 +236,9 @@ export function useLaterSessionActions({
       finishLaterMutation,
       isMobile,
       laterSessionId,
-      navigate,
-      navigableSessions,
+      returnToInbox,
       runSessionOperation,
       setError,
-      setLaterExpanded,
       setWaitPaletteSubmissionError,
     ],
   )

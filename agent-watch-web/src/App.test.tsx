@@ -4274,6 +4274,35 @@ it('returns to the Inbox after submitting Later for a mobile conversation', asyn
   })
 })
 
+it('skips the folded Later sessions when selecting after a mobile Later', async () => {
+  const fetchMock = vi
+    .fn<typeof fetch>()
+    .mockImplementation(mockSessionActionFetch)
+  vi.stubGlobal('fetch', fetchMock)
+  renderMobileApp()
+  publishSessions({
+    revision: 1,
+    sessions: [
+      session('session-a', 'Reply to the question'),
+      session('session-b', 'Wait for the build', 'later'),
+    ],
+  })
+  clickButton('.later-collapsed-row')
+  clickButton('.needs-action-section [data-session-row]')
+  await clickMobileSessionAction('Later')
+  await act(async () => {
+    await flushAsyncState()
+  })
+  clickButton('.later-menu-option:not(.later-menu-reset)')
+  await act(async () => {
+    await flushAsyncState()
+  })
+
+  expect(new URLSearchParams(window.location.search).get('session')).toEqual(
+    'session-a',
+  )
+})
+
 it('selects the next mobile Inbox session in the active project order after Later', async () => {
   const fetchMock = vi
     .fn<typeof fetch>()
