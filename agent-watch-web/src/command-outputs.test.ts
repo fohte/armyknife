@@ -20,14 +20,24 @@ it('shares one connection for a session, and closes it when the last one leaves'
   sources[0]?.send('run-1', 'one\n')
   unwatchFirst()
   sources[0]?.send('run-2', 'two\n')
-  const url = '/api/sessions/sample-session/commands/output/events'
-  expect(heard).toEqual(['first', 'second', 'second'])
-  expect(commandOutput('sample-session', 'run-1')).toEqual('one\n')
-  expect(commandOutput('sample-session', 'run-2')).toEqual('two\n')
-  expect(connections()).toEqual([{ url, closed: false }])
+  const seen: unknown[] = [
+    [...heard],
+    commandOutput('sample-session', 'run-1'),
+    commandOutput('sample-session', 'run-2'),
+    connections(),
+  ]
   unwatchSecond()
-  expect(connections()).toEqual([{ url, closed: true }])
-  expect(commandOutput('sample-session', 'run-1')).toEqual('')
+  seen.push(connections(), commandOutput('sample-session', 'run-1'))
+
+  const url = '/api/sessions/sample-session/commands/output/events'
+  expect(seen).toEqual([
+    ['first', 'second', 'second'],
+    'one\n',
+    'two\n',
+    [{ url, closed: false }],
+    [{ url, closed: true }],
+    '',
+  ])
 })
 
 it.each([
